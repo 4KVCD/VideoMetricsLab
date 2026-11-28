@@ -574,19 +574,32 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     }
     std::vector<std::pair<std::string, std::optional<ReadFolder>>> read;
     Statement settle(db, "UPDATE folder_state SET open = 0 WHERE name = ?1");
+    // A folder not read whole, marked as changed() marks one (`since` 0).
+    Statement unread(db,
+                     "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
+                     "DO UPDATE SET stamp = stamp + 1, open = 1, since = 0");
     const auto write_read = [&] {
         if (read.empty()) {
             return;
         }
         Transaction transaction(db);
         for (const auto& [name, folder] : read) {
-            // Changed since it was read (that change writes it), or not all
-            // of it read (read again next time).
-            if (!unchanged(name) || (folder && !folder->complete)) {
+            if (!unchanged(name)) {
+                continue;  // changed since it was read: that change writes it
+            }
+            const auto state = states.find(name);
+            if (folder && !folder->complete) {
+                // Not all of it read: its row (if any) as it was, read again
+                // next time. A row nothing marks (every folder read for a
+                // change the index could not take, whose marker then goes)
+                // is marked, or it would stand for good.
+                if (indexed.contains(name) && (state == states.end() || !state->second.open)) {
+                    unread.bind(1, name).run();
+                }
                 continue;
             }
             write_folder(db, name, folder);
-            if (const auto state = states.find(name); state != states.end() && state->second.stale) {
+            if (state != states.end() && state->second.stale) {
                 settle.bind(1, name).run();  // a crash's mark: read now as it was left
             }
         }

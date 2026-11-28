@@ -1469,6 +1469,38 @@ TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
     const std::vector<std::string> keys = listed.front().keys();
     EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0);
 }
+
+// A change the index could not take (its marker: every folder read at the
+// next listing), that listing made while a file of the folder was held
+// open: the folder was not written, the marker went, and its row stayed as
+// it was before the change for good. It is marked instead, and read again.
+TEST(MetricCache, AFolderHeldDuringAReadingOfEveryFolderIsReadAgain) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    identity["source"]["path"] = "Y:/elsewhere/s.mp4";
+    touch(saved / "identity.json", identity.dump());
+    touch(cache / "saved_results.stale", "");  // as a change the index could not take leaves it
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    const bool listed_while_held = saved_index::comparisons(cache).has_value();
+    _close(held);
+    EXPECT_TRUE(listed_while_held);
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    ASSERT_EQ(listed->size(), 1U);
+    EXPECT_EQ(listed->front().source_identity, "Y:/elsewhere/s.mp4");
+}
 #endif
 
 #ifdef _WIN32
