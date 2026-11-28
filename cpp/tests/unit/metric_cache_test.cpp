@@ -1589,6 +1589,35 @@ TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
 }
 #endif
 
+// The independent pass: Settings' count, the first reading of the index
+// for it (minutes, for a large cache on a share), could not be stopped, so
+// the app went on running hidden after its window closed until it ended.
+// Asked to stop, it reads no further and counts nothing (not falling back to
+// walking every folder); the next count goes on from what was read.
+TEST(MetricCache, SettingsCountStopsWhenAsked) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    int asked = 0;
+    const CacheSummary stopped = cache_summary(cache, [&asked] {
+        ++asked;
+        return true;
+    });
+    EXPECT_GE(asked, 1);
+    EXPECT_EQ(stopped.comparisons, 0);
+    EXPECT_TRUE(stopped.saved.empty());
+    EXPECT_EQ(cache_summary(cache).comparisons, 2);
+}
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.

@@ -2293,10 +2293,10 @@ std::uintmax_t saved_bitrate_bytes(const std::filesystem::path& base) {
 
 }  // namespace
 
-CacheSummary cache_summary(const std::filesystem::path& base) {
+CacheSummary cache_summary(const std::filesystem::path& base, const std::function<bool()>& stopped) {
     CacheSummary summary;
     // From the index (saved_index.h), which knows each comparison's files.
-    if (const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(base)) {
+    if (const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(base, stopped)) {
         for (const IndexedComparison& comparison : *indexed) {
             ++summary.comparisons;
             summary.bytes += comparison.bytes;
@@ -2305,6 +2305,9 @@ CacheSummary cache_summary(const std::filesystem::path& base) {
         }
         summary.bytes += saved_bitrate_bytes(base);
         return summary;
+    }
+    if (stopped && stopped()) {
+        return summary;  // not the walk either
     }
     // Without one, walked by directory entries, which come with their sizes
     // and times on Windows: asking each file for them takes about ten times
@@ -2316,6 +2319,9 @@ CacheSummary cache_summary(const std::filesystem::path& base) {
     std::filesystem::recursive_directory_iterator walk(
         base / format_folder, std::filesystem::directory_options::skip_permission_denied, error);
     for (; !error && walk != std::filesystem::recursive_directory_iterator(); walk.increment(error)) {
+        if (stopped && stopped()) {
+            return CacheSummary{};
+        }
         std::error_code ignored;
         if (!walk->is_regular_file(ignored)) {
             continue;

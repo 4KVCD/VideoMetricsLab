@@ -321,7 +321,10 @@ struct CacheSummary {
     std::uintmax_t bytes = 0;
     std::vector<Comparison> saved;  // newest first
 };
-CacheSummary cache_summary(const std::filesystem::path& base);
+// `stopped`, asked between the folders a first reading of the index reads
+// (and between the files of a count without one), ends the count early
+// with nothing counted: a window closed meanwhile does not wait for it.
+CacheSummary cache_summary(const std::filesystem::path& base, const std::function<bool()>& stopped = {});
 
 // Whether the reference of the comparison saved in `folder` is still where
 // its scores were saved from: a file at its path, and the same file, as its
