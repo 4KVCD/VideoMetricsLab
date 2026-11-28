@@ -81,6 +81,7 @@ class ClickTwice;
 class ElidedLabel;
 class CvvdpDisplayDialog;
 class FfmpegDownload;
+class FfmpegSetupDialog;
 class FileWrites;
 class StreamRecords;
 class BdRatePanel;
@@ -150,10 +151,8 @@ enum Column : int {
     col_vmaf_yuv_y,
     col_vmaf_yuv_u,
     col_vmaf_yuv_v,
-    // A row's remove mark and its send-to-graph mark (RemoveMarkDelegate),
-    // shown first.
+    // A row's remove mark (RemoveMarkDelegate), shown first.
     col_remove,
-    col_graph,
     column_count,
 };
 
@@ -195,7 +194,7 @@ struct CompletedRun {
     // when the rest arrives.
     bool partial = false;
     // Its line on Metric Graphs, kept by a run that replaces it to update
-    // the same line (its colour, whether it is hidden or removed stay).
+    // the same line (its colour and whether it is hidden stay).
     std::string graph_identity = new_graph_identity();
     // Its name in saved runs and the graphs: the test video's, or the one a
     // saved run or saved scores were given.
@@ -524,11 +523,8 @@ private:
     // Removes `rows` (indexes into rows_) and their CVVDP display rows, and
     // their lines from Metric Graphs: Remove selected's, a row's remove mark's.
     void remove_distorted_rows(std::set<int, std::greater<>> rows);
-    // Whether row `row` has scores whose line the user removed from Metric
-    // Graphs: its send mark brings it back.
-    bool line_removed(int row) const;
-    // The rows' marks drawn again (a run started or ended, a line removed or
-    // back), in the frozen columns' own view too.
+    // The rows' remove marks drawn again (a run started or ended), in the
+    // frozen columns' own view too.
     void repaint_row_marks();
     void on_remove_all_distorted();
     // The footer's note: Remove all's or Start over's line while one is
@@ -791,7 +787,6 @@ private:
     // answered by the window, as the tab open has them.
     void build_export_panel();
     ExportPanel::Videos export_panel_videos() const;
-    SaveButton* tab_save() const;
     void export_from_panel(bool selection);
     // The bitrate the Saved results tab's exports draw for the selected
     // comparisons' files that are not those their scores were saved for
@@ -1066,6 +1061,13 @@ private:
     QPushButton* locate_ffmpeg_button_ = nullptr;
     QPushButton* download_ffmpeg_button_ = nullptr;  // Windows only
     FfmpegDownload* ffmpeg_download_ = nullptr;  // while one runs
+    // FFmpeg's setup while it is open: the one dialog for an ffmpeg the app
+    // can't use, where what goes wrong on the way is said (issue #239).
+    QPointer<FfmpegSetupDialog> ffmpeg_setup_;
+    // Opens it (or keeps it open), `problem` on its line; empty: none.
+    void open_ffmpeg_setup(const QString& problem = {});
+    // What it says is wrong, from tools_status_.
+    QString ffmpeg_setup_text() const;
     QuietTabWidget* tabs_ = nullptr;
     QGroupBox* files_box_ = nullptr;
     QLineEdit* source_edit_ = nullptr;
