@@ -265,6 +265,30 @@ TEST(Keyboard, TheWheelCountsWholeNotches) {
     EXPECT_EQ(notches.add(wheel(600, Qt::ControlModifier, Qt::ScrollMomentum)), 0);  // the glide
 }
 
+// Saved keys that would clash (a default a later version gave a key the user
+// bound elsewhere, a file edited by hand) are left out as they are read: two
+// actions with one key would have Qt fire neither. The user's are kept first.
+TEST(Keyboard, SavedKeysThatClashAreLeftOutAsTheyAreRead) {
+    // F5 is Calculate metrics' by default: the user's Settings keeps it.
+    KeyBindings read = parse_key_bindings(R"({"settings": ["F5"]})");
+    EXPECT_EQ(read.at("settings"), std::vector<QKeySequence>{QKeySequence(Qt::Key_F5)});
+    EXPECT_TRUE(read.at("calculate").empty());
+    // Two of the user's: the first in the list keeps it.
+    read = parse_key_bindings(R"({"cancel": ["Ctrl+K"], "pause": ["Ctrl+K", "Ctrl+J"]})");
+    EXPECT_EQ(read.at("pause"),
+              (std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::CTRL | Qt::Key_J)}));
+    EXPECT_TRUE(read.at("cancel").empty());
+    // Refused (the window's own), and a plain key outside Video Compare.
+    read = parse_key_bindings(R"({"export_all": ["Tab", "Ctrl+E"], "settings": ["K"]})");
+    EXPECT_EQ(read.at("export_all"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_E)});
+    EXPECT_TRUE(read.at("settings").empty());
+    // Where the two can't both work: Video Compare's S and Videos' Delete as
+    // they are; nothing changed.
+    read = parse_key_bindings(R"({"show_source": ["Del"]})");
+    EXPECT_EQ(read.size(), 1U);
+    EXPECT_EQ(read.at("show_source"), std::vector<QKeySequence>{QKeySequence(Qt::Key_Delete)});
+}
+
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
     const std::string json = key_bindings_json(bindings);

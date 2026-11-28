@@ -37,6 +37,52 @@ std::vector<QKeySequence> keys_with(const KeyAction& action, const KeyBindings& 
 
 bool window_wide(KeyGroup group) { return group == KeyGroup::window || group == KeyGroup::tabs; }
 
+// Whether keys of the two groups would work in one place.
+bool same_place(KeyGroup one, KeyGroup other) { return one == other || window_wide(one) || window_wide(other); }
+
+// `bindings` without a key two actions would share where both work, or one
+// refused: a default a later version gave a key the user bound elsewhere, or
+// a settings file edited by hand. Two actions with one key would have Qt fire
+// neither. The user's own keys are kept first, in the table's order; then
+// the others' defaults, less a key taken, which leaves that action changed.
+// Each key left out is logged.
+KeyBindings without_clashes(KeyBindings bindings) {
+    std::vector<std::pair<KeyGroup, QKeySequence>> kept;
+    const auto taken = [&kept](KeyGroup group, const QKeySequence& keys) {
+        return std::any_of(kept.begin(), kept.end(), [&](const auto& one) {
+            return one.second == keys && same_place(one.first, group);
+        });
+    };
+    const auto keep = [&](const KeyAction& action, const std::vector<QKeySequence>& keys) {
+        std::vector<QKeySequence> left;
+        for (const QKeySequence& one : keys) {
+            const std::string named = one.toString(QKeySequence::PortableText).toStdString();
+            if (!refused_key(one, action.group).isEmpty()) {
+                logger.warning("Key bindings: " + named + " left out of " + action.id + ": kept for the window");
+            } else if (taken(action.group, one)) {
+                logger.warning("Key bindings: " + named + " left out of " + action.id + ": another action has it");
+            } else {
+                kept.emplace_back(action.group, one);
+                left.push_back(one);
+            }
+        }
+        return left;
+    };
+    for (const KeyAction& action : key_actions()) {
+        if (const auto changed = bindings.find(action.id); changed != bindings.end()) {
+            changed->second = keep(action, changed->second);
+        }
+    }
+    for (const KeyAction& action : key_actions()) {
+        if (!bindings.contains(action.id)) {
+            if (std::vector<QKeySequence> left = keep(action, action.defaults); left.size() != action.defaults.size()) {
+                bindings[action.id] = std::move(left);
+            }
+        }
+    }
+    return bindings;
+}
+
 }  // namespace
 
 const std::vector<KeyAction>& key_actions() {
@@ -177,7 +223,7 @@ KeyBindings parse_key_bindings(const std::string& json) {
         }
         bindings[item.key()] = std::move(keys);
     }
-    return bindings;
+    return without_clashes(std::move(bindings));
 }
 
 std::string key_bindings_json(const KeyBindings& bindings) {
@@ -329,8 +375,7 @@ std::optional<std::string> clashing_action(std::string_view id, const QKeySequen
         if (other.id == id) {
             continue;
         }
-        const bool same_place = other.group == action->group || window_wide(other.group) || window_wide(action->group);
-        if (!same_place) {
+        if (!same_place(other.group, action->group)) {
             continue;
         }
         const std::vector<QKeySequence> theirs = keys_with(other, bindings);

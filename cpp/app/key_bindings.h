@@ -62,7 +62,9 @@ bool matches(const QKeyEvent& event, std::string_view id);
 // unbound).
 using KeyBindings = std::map<std::string, std::vector<QKeySequence>>;
 // From and to settings.json's text. Unknown actions and keys Qt can't read
-// are left out.
+// are left out, and so are keys refused and keys two actions would share
+// where both work: the user's are kept first, and a default an action loses
+// so leaves it changed. Each is logged.
 KeyBindings parse_key_bindings(const std::string& json);
 std::string key_bindings_json(const KeyBindings& bindings);
 
