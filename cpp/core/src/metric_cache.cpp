@@ -1909,14 +1909,15 @@ bool record_test_stream(const std::filesystem::path& base, const std::filesystem
         (*identity)["distorted"]["stream_head"] = *head;
         (*identity)["distorted"]["stream"] = *stream;
         (*identity)["distorted"]["stream_format"] = stream_fingerprint_format;
+        saved_index::changing(folder);
         try {
             write_atomically(folder / "identity.json", python_json_compact(*identity));
             recorded_changed(folder);
-            saved_index::changed(folder);
             recorded_any = true;
         } catch (const std::exception&) {
             // a record only: the scores stay found by the file's path and sampled hash
         }
+        saved_index::changed(folder);
     }
     return recorded_any;
 }
@@ -2013,8 +2014,12 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
         // a remuxed reference.
         return folder_of_same_files(base, source, distorted, recipe).value_or(directory);
     }
+    std::vector<std::filesystem::path> merged = legacy;
+    merged.push_back(directory);
+    saved_index::changing(merged);
     std::filesystem::rename(legacy.front(), directory, error);
     if (error) {
+        saved_index::changed(merged);  // nothing moved: as they are
         return legacy.front();
     }
     recorded_changed(legacy.front());
@@ -2022,10 +2027,8 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
     for (std::size_t i = 1; i < legacy.size(); ++i) {
         merge_legacy(legacy[i], directory);
         recorded_changed(legacy[i]);
-        saved_index::changed(legacy[i]);
     }
-    saved_index::changed(legacy.front());
-    saved_index::changed(directory);
+    saved_index::changed(merged);
     return directory;
 }
 

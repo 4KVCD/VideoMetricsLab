@@ -169,13 +169,22 @@ comparison's folder name, label, videos, time, size and score files, and
 what its `identity.json` recorded of the reference. It is an index, not a
 store: the folders stay what the scores are, and the index can always be
 made again from them (a damaged file, an index of another form, Settings >
-Saved Results > Rebuild index). Every writer in core marks a folder before
-changing it and updates the index after (`changing`, `changed`); a mark left
-by a crash has the folder read again at the next listing. Each listing reads
-the cache folder's names once, to read in folders made by other programs and
-drop those deleted; a change another program makes *inside* a folder is
-seen only after a rebuild. A write-ahead log on a local drive; a rollback
-journal on a network drive, where the log's shared memory can't work.
+Saved Results > Rebuild index; damage found by any read or write deletes
+the file). Every writer in core marks a folder before changing it and
+updates the index after (`changing`, `changed`, which reads the folder under
+the write lock); a mark left by a crash has the folder read again at every
+listing (for a day). Each folder's changes are counted, and a listing,
+which reads folders outside the lock, writes a folder only where none
+was counted since it began, so a change made meanwhile is never overwritten
+by its older reading. Each listing reads the cache folder's names once, to
+read in folders made by other programs and drop those deleted (a cache
+folder it cannot open leaves the index as it is); a folder with a file
+that could not be read (held open by another program) is read again at the
+next listing; a change another program makes *inside* a folder is seen
+only after a rebuild. A rollback journal wherever the index is used from,
+with every commit on the disk before it returns: SQLite's write-ahead log
+cannot be shared over a network, and a cache can be used both on the PC
+that holds it and from another over the network.
 
 User data lives under `~/.videometricslab/` (settings, the saved scores by
 default, the log), whatever folder the app runs from.

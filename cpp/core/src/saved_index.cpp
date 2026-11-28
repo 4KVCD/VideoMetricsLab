@@ -316,7 +316,11 @@ sqlite3* open_database(const std::filesystem::path& base) {
         // has it open, it stays as it is this time (still on this PC only).
         exec(db, "PRAGMA journal_mode=DELETE");
     }
-    exec(db, "PRAGMA synchronous=NORMAL");
+    // Every commit on the disk before it returns: changing()'s mark must be
+    // there before the change it marks, so that a power loss after the
+    // change cannot lose the mark and leave the row out of date for good. A
+    // save commits twice; deleting many, twice in all.
+    exec(db, "PRAGMA synchronous=FULL");
     exec(db, "PRAGMA foreign_keys=ON");
     const auto form = [db] {
         Statement version(db, "PRAGMA user_version");

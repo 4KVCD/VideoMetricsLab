@@ -702,6 +702,7 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
     std::error_code error;
     if (std::filesystem::exists(directory / "context.json", error)) {
+        saved_index::changing(directory);
         record_identity(directory, source, distorted, recipe, true);
         saved_index::changed(directory);
     }
