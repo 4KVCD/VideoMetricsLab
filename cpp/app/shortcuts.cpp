@@ -120,7 +120,7 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("K
 void ShortcutsDialog::add_heading(const QString& text) {
     auto* heading = new QLabel(text);
     QFont bold = heading->font();
-    bold.setWeight(QFont::DemiBold);  // in both interfaces; Modern's title role is the same weight
+    bold.setWeight(QFont::DemiBold);  // the same weight as the title role
     heading->setFont(bold);
     theme::set_role(heading, "title");
     if (rows_ > 0) {
