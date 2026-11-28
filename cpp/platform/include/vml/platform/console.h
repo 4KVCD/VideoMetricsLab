@@ -3,6 +3,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,6 +19,12 @@ enum class Stream { output, error };
 // page lacks: UTF-8 keeps every file name as it is.) False when it could not
 // all be written: a full disk, a pipe's reader gone.
 bool write_text(Stream stream, std::string_view text);
+
+// The next line of standard input, without its line ending ("\n" or
+// "\r\n"), or nothing once it has ended: how a kept process of its own
+// (run_isolated's worker) gets its requests, one short line each. Reads the
+// system's handle a byte at a time, so nothing past the line is taken.
+std::optional<std::string> read_input_line();
 
 // Whether the stream is a terminal (where a progress line can be redrawn).
 bool is_terminal(Stream stream);

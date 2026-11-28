@@ -121,6 +121,19 @@ Pipe make_pipe(std::size_t bytes = 0) {
     return pipe;
 }
 
+// A pipe whose read end is handed to the program, as its standard input.
+Pipe make_input_pipe() {
+    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    HANDLE read = nullptr;
+    HANDLE write = nullptr;
+    if (!CreatePipe(&read, &write, &inheritable, 0)) {
+        fail("a pipe could not be made");
+    }
+    Pipe pipe{Handle(read), Handle(write)};
+    SetHandleInformation(pipe.write.get(), HANDLE_FLAG_INHERIT, 0);
+    return pipe;
+}
+
 // A job object that ends its processes when its last handle closes.
 Handle make_job() {
     Handle job(CreateJobObjectW(nullptr, nullptr));
@@ -185,6 +198,7 @@ struct ChildProcess::State {
     Handle process;
     Handle job;
     Handle output;  // the program's standard output, read by read_line
+    Handle input;   // the program's standard input, written by write_input (ProcessOptions::input_pipe)
     DWORD id = 0;
     std::string unread;  // read from the pipe, not yet given as lines
     bool output_ended = false;
@@ -236,15 +250,20 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     Handle job = make_job();
     Pipe output = make_pipe(options.output_pipe_bytes);
     Pipe error = make_pipe();
-    SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    Handle input(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING,
-                             0, nullptr));
-    if (!input) {
-        fail("NUL could not be opened");
+    Pipe input;  // input.read is the program's standard input
+    if (options.input_pipe) {
+        input = make_input_pipe();
+    } else {
+        SECURITY_ATTRIBUTES inheritable{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        input.read = Handle(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable,
+                                        OPEN_EXISTING, 0, nullptr));
+        if (!input.read) {
+            fail("NUL could not be opened");
+        }
     }
 
     // The three handles the program is given, and no others.
-    HANDLE handed_down[3] = {input.get(), output.write.get(), error.write.get()};
+    HANDLE handed_down[3] = {input.read.get(), output.write.get(), error.write.get()};
     SIZE_T list_size = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
     std::vector<char> list_memory(list_size);
@@ -258,7 +277,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof startup;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    startup.StartupInfo.hStdInput = input.get();
+    startup.StartupInfo.hStdInput = input.read.get();
     startup.StartupInfo.hStdOutput = output.write.get();
     startup.StartupInfo.hStdError = error.write.get();
     startup.lpAttributeList = attributes;
@@ -308,7 +327,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     // The program has its copies; ours must close, or the pipes never end.
     output.write.reset();
     error.write.reset();
+    input.read.reset();
     state->output = std::move(output.read);
+    state->input = std::move(input.write);
     state->error_reader = std::thread([raw = state.get(), pipe = std::move(error.read),
                                        lines = ErrorLines(options.on_error_line)]() mutable {
         char buffer[4096];
@@ -374,6 +395,20 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
 }
 
 int ChildProcess::output_error() const { return state_->output_error; }
+
+bool ChildProcess::write_input(std::string_view text) {
+    while (!text.empty()) {
+        DWORD written = 0;
+        const DWORD wanted = static_cast<DWORD>(std::min<std::size_t>(text.size(), 1u << 20));
+        if (!state_->input || !WriteFile(state_->input.get(), text.data(), wanted, &written, nullptr)) {
+            return false;  // ERROR_NO_DATA / ERROR_BROKEN_PIPE: the program closed it or ended
+        }
+        text.remove_prefix(written);
+    }
+    return true;
+}
+
+void ChildProcess::close_input() { state_->input.reset(); }
 
 void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
     if (!state_->unread.empty() || state_->output_ended) {

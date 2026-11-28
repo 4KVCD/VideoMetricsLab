@@ -1478,6 +1478,9 @@ void JobRun::send_result_so_far() const {
 // ---------------------------------------------------------------- Scheduler
 
 void Scheduler::run() {
+    // The processes that score the videos' passes are kept from one video to
+    // the next for the run (score_plan_apart), and end with it.
+    const KeptWorkers kept_workers;
     for (std::size_t index = 0; index < jobs_.size(); ++index) {
         runs_.push_back(std::make_unique<JobRun>(*this, index, jobs_[index]));
     }

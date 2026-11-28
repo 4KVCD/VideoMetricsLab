@@ -1063,7 +1063,7 @@ void MainWindow::refresh_length_note() {
 }
 
 void MainWindow::show_footer_note() {
-    // An armed button's line in the error colour; the length note muted.
+    // An armed button's line in the error colour; otherwise the notes, muted.
     if (footer_note_ == nullptr) {
         return;  // the footer is not built yet
     }
@@ -1074,8 +1074,17 @@ void MainWindow::show_footer_note() {
         return;
     }
     ClickTwice::style_as_armed(footer_note_, false);  // its role's: muted (hint)
-    footer_note_->setText(length_note_);
-    footer_note_->setToolTip(length_note_tip_);
+    QStringList text;
+    QStringList tip;
+    for (const auto& [note, note_tip] : {std::pair(removed_note_, removed_note_tip_),
+                                         std::pair(length_note_, length_note_tip_)}) {
+        if (!note.isEmpty()) {
+            text.append(note);
+            tip.append(note_tip);
+        }
+    }
+    footer_note_->setText(text.join(QString::fromUtf8(" \xC2\xB7 ")));
+    footer_note_->setToolTip(tip.join(QStringLiteral("\n\n")));
 }
 
 bool MainWindow::settle_frame_rates(const std::vector<int>& checked) {

@@ -1324,10 +1324,11 @@ GpuPlan plan_from(const nlohmann::json& text) {
     return plan;
 }
 
-// One attempt of score_plan_apart: the child's run, `vvdec_used` set where it opened vvdec-vulkan.
+// One attempt of score_plan_apart: the child's run, `vvdec_used` set where it opened vvdec-vulkan; `kept` as
+// run_isolated's.
 ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const VmafOptions& options,
                             const GpuPlan& plan, const ProgressCallback& on_progress, const StatusCallback& on_status,
-                            bool& vvdec_used) {
+                            KeptRequest& kept, bool& vvdec_used) {
     const nlohmann::json request{
         {"ffmpeg", run.environment.ffmpeg},
         {"ffprobe", run.environment.ffprobe},
@@ -1354,29 +1355,42 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         run.cancel,
         [&](const nlohmann::json& result, const std::filesystem::path& folder) {
             scores = read_scores(result, folder, run.distorted.fps);
-        });
+        },
+        &kept);
     return scores;
 }
 
 // The plan's metrics scored in a process of its own (score_plan in the
 // child, `task` "gpu-run" or "cpu-metrics", HDR VMAF's too), so that a crash in libvmaf, the
 // GPU's code or its driver ends that process and not the run (the Python
-// app's run_isolated(..., what="libvmaf")). A child that opened vvdec-vulkan
-// and then failed or crashed, where it did not turn vvdec-vulkan off itself,
-// is run once more with it off (the app's VVdeC on the CPU), still in the
-// caller's GPU turn. Throws what run_isolated throws.
+// app's run_isolated(..., what="libvmaf")); within a run, a process kept from
+// an earlier video's pass, where one waits (KeptWorkers). A pass that fails
+// is run once more, at most, always in a new process, still in the caller's
+// GPU turn: with vvdec-vulkan off (the app's VVdeC on the CPU) where its child
+// opened vvdec-vulkan and did not turn it off itself; else where it ran in a
+// kept process, in case that process's earlier work left it broken. Throws
+// what run_isolated throws.
 ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const VmafOptions& options,
                               const GpuPlan& plan, const ProgressCallback& on_progress,
                               const StatusCallback& on_status) {
+    KeptRequest kept;
     for (bool retried = false;; retried = true) {
         bool vvdec_used = false;
         try {
-            return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used);
+            return run_plan_child(task, run, options, plan, on_progress, on_status, kept, vvdec_used);
         } catch (const std::runtime_error& error) {
-            if (ends_the_run(error) || retried || !vvdec_used || vvdec_turned_off()) {
+            if (ends_the_run(error) || retried) {
                 throw;
             }
-            turn_off_vvdec(std::string("its pass failed: ") + error.what(), on_status);
+            if (vvdec_used && !vvdec_turned_off()) {
+                turn_off_vvdec(std::string("its pass failed: ") + error.what(), on_status);
+            } else if (kept.reused) {
+                logger.warning(std::string("The pass failed in a process kept from an earlier video's (") +
+                               error.what() + "); trying it once more in a new process");
+            } else {
+                throw;
+            }
+            kept = KeptRequest{.fresh = true};
         }
     }
 }
