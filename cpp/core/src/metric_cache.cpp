@@ -1485,13 +1485,12 @@ bool stream_of_this_format(const nlohmann::json& data) {
 // its identity.json and context.json: nothing where either is missing or
 // cannot be read (saved before identity.json was recorded: nothing to know
 // it by).
-ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
+ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
+                           const std::optional<nlohmann::json>& identity, const std::optional<nlohmann::json>& recipe) {
     ReadComparison read{folder_time, nullptr};
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
-    const std::optional<nlohmann::json> context = read_json(folder / "context.json");
-    if (identity && identity->is_object() && context && context->is_object()) {
+    if (identity && identity->is_object() && recipe) {
         RecordedComparison recorded{folder,
-                                    context->value("recipe", nlohmann::json()),
+                                    *recipe,
                                     text_at(*identity, "source", "path"),
                                     text_at(*identity, "source", "sampled"),
                                     text_at(*identity, "source", "video"),
@@ -1510,10 +1509,42 @@ ReadComparison read_comparison(const std::filesystem::path& folder, std::filesys
     return read;
 }
 
+// Its folder's files read.
+ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
+    const std::optional<nlohmann::json> context = read_json(folder / "context.json");
+    return recorded_as(folder, folder_time, read_json(folder / "identity.json"),
+                       context && context->is_object()
+                           ? std::optional(context->value("recipe", nlohmann::json()))
+                           : std::nullopt);
+}
+
+// As the index (saved_index.h) recorded them: the same, without reading the
+// folder's files. Its texts are empty where the folder had no such file.
+ReadComparison indexed_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
+                                  const IndexedRecord& record) {
+    const auto parsed = [](const std::string& text) -> std::optional<nlohmann::json> {
+        if (text.empty()) {
+            return std::nullopt;
+        }
+        nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
+        return json.is_discarded() ? std::nullopt : std::optional(std::move(json));
+    };
+    return recorded_as(folder, folder_time, parsed(record.identity), parsed(record.recipe));
+}
+
 // Every comparison under `base` with an identity.json. Issue #136: the
 // whole folder was listed at every lookup or save whose own folder is
 // missing, which with thousands of comparisons, or a cache on a network
 // share, held up every new row and every first save.
+//
+// What each folder recorded comes from the saved results' index where there
+// is one (saved_index::records): reading both files of 20,000 folders, the
+// first time in each session, took 3-6 min on a VM runner's disk after its
+// file cache was emptied and 6 s warm; the index, 2.7 s and 0.55 s. A
+// folder the index cannot vouch for (a change begun and not yet told) is
+// read from its files. A change another program makes inside a folder
+// without telling the index (an older version, an edit by hand) is seen once
+// the index is made again, as the Saved Results tab sees it.
 //
 // The listing is kept for the process. The folder is listed again (a
 // comparison read again only where its folder's time changed) where its own
@@ -1555,6 +1586,7 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
     bool listed_whole = false;  // the folder listed to its end
     std::vector<std::pair<std::filesystem::path, std::optional<ReadComparison>>> updates;
     if (whole) {
+        std::vector<std::pair<std::filesystem::path, std::filesystem::file_time_type>> to_read;
         std::filesystem::directory_iterator folder(root, error);
         for (; !error && folder != std::filesystem::directory_iterator(); folder.increment(error)) {
             std::error_code unread;
@@ -1568,9 +1600,33 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
                 now.insert(*known_read);
                 continue;
             }
-            now.emplace(folder->path(), read_comparison(folder->path(), time));
+            to_read.emplace_back(folder->path(), time);
         }
         listed_whole = !error;
+        // From the index where there is one: one read of it, not two files
+        // a folder (each listed again in its folder). Those this process
+        // changed are read from their files: the index may not have them yet.
+        std::vector<std::string> names;
+        for (const auto& [path, time] : to_read) {
+            if (!changed.contains(path)) {
+                names.push_back(platform::path_text(path.filename()));
+            }
+        }
+        std::map<std::string, IndexedRecord> indexed;
+        if (!names.empty()) {
+            if (std::optional<std::vector<IndexedRecord>> records = saved_index::records(base, names)) {
+                for (IndexedRecord& record : *records) {
+                    std::string name = record.name;
+                    indexed.emplace(std::move(name), std::move(record));
+                }
+            }
+        }
+        for (const auto& [path, time] : to_read) {
+            const auto found =
+                changed.contains(path) ? indexed.end() : indexed.find(platform::path_text(path.filename()));
+            now.emplace(path, found != indexed.end() ? indexed_comparison(path, time, found->second)
+                                                     : read_comparison(path, time));
+        }
     } else {
         for (const std::filesystem::path& folder : changed) {
             std::error_code unread;

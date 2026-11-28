@@ -28,8 +28,10 @@ namespace {
 // The form of the index's tables (PRAGMA user_version): raised with every
 // change to them. An index of an older form is made again from the folders:
 // it holds nothing they do not. 2: each folder's changes counted
-// (folder_state), not only marked.
-constexpr int index_form = 2;
+// (folder_state), not only marked. 3: a recipe kept for every context.json
+// that is a JSON object, as the lookups read it, not only for those the
+// app reads (record).
+constexpr int index_form = 3;
 
 constexpr const char* schema = R"(
 CREATE TABLE comparison(
@@ -253,6 +255,10 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         comparison.label = context->second;
         comparison.source = platform::path_text(context->first.source);
         comparison.distorted = platform::path_text(context->first.distorted);
+    }
+    // As the lookups read it (metric_cache.cpp's read_comparison): from any
+    // context.json that is a JSON object, whether or not the app reads it.
+    if (json && json->is_object()) {
         read.recipe = json->value("recipe", nlohmann::json()).dump();
     }
     if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json", unread);
@@ -878,6 +884,56 @@ void changed(const std::vector<std::filesystem::path>& folders) {
         if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
             stale(base);
         }
+    }
+}
+
+std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
+                                                  const std::vector<std::string>& names) {
+    std::unique_ptr<Index> index = index_of(base, false);
+    if (!index) {
+        return std::nullopt;
+    }
+    try {
+        if (!bring_up_to_date(*index, base, {})) {
+            return std::nullopt;
+        }
+        // Only rows that stand for their folder now: not those of a folder
+        // with a change begun and not yet told (a save going on, one cut
+        // short, a file that could not be read): those the caller reads
+        // from the files, as the walk does. One read transaction: the rows
+        // and the marks seen as of one moment.
+        exec(index->db, "BEGIN");
+        struct Done {
+            sqlite3* db;
+            ~Done() { sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr); }
+        } done{index->db};
+        std::vector<IndexedRecord> found;
+        const std::string select =
+            "SELECT comparison.name, record.recipe, record.identity FROM comparison JOIN record ON "
+            "record.comparison = comparison.id LEFT JOIN folder_state ON folder_state.name = comparison.name "
+            "WHERE coalesce(folder_state.open, 0) = 0";
+        if (names.size() > 64) {
+            // Many (a session's first lookup): one pass over them all.
+            const std::set<std::string> wanted(names.begin(), names.end());
+            Statement rows(index->db, select.c_str());
+            while (rows.step()) {
+                if (std::string name = rows.text(0); wanted.contains(name)) {
+                    found.push_back({std::move(name), rows.text(1), rows.text(2)});
+                }
+            }
+        } else {
+            Statement row(index->db, (select + " AND comparison.name = ?1").c_str());
+            for (const std::string& name : names) {
+                if (row.bind(1, name).step()) {
+                    found.push_back({name, row.text(1), row.text(2)});
+                }
+                row.reset();
+            }
+        }
+        return found;
+    } catch (const std::exception& failed) {
+        deleted_as_damaged(failed, base, index);  // made again by the next listing
+        return std::nullopt;
     }
 }
 
