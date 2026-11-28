@@ -139,56 +139,6 @@ TEST(Isolated, RunsWorkInAProcessOfItsOwn) {
     set_isolation_program(std::nullopt);
 }
 
-// Within a run (KeptWorkers), the process that answered one request answers
-// the next, unless a new one is asked for; one that crashed is not kept, so
-// the request after a crash goes to another process.
-TEST(Isolated, AProcessIsKeptForTheNextRequestOfARunButNotAfterACrash) {
-    set_isolation_program(std::filesystem::path(VML_CLI));
-    {
-        const KeptWorkers run(std::chrono::hours(1));  // no process waits too long here, however slow the PC
-        KeptRequest first, second, fresh, crashing, after_crash;
-        const auto process_id = [](KeptRequest& kept) {
-            return run_isolated("process-id", "the test", nlohmann::json::object(), {}, CancelToken(), {}, &kept)
-                .get<int>();
-        };
-        const int first_id = process_id(first);
-        EXPECT_FALSE(first.reused);
-        EXPECT_EQ(process_id(second), first_id);
-        EXPECT_TRUE(second.reused);
-        fresh.fresh = true;
-        const int fresh_id = process_id(fresh);
-        EXPECT_NE(fresh_id, first_id);
-        EXPECT_FALSE(fresh.reused);
-        // The first process (the first kept) has answered before, so it crashes.
-        EXPECT_THROW(run_isolated("test-fault-when-kept", "the test", nlohmann::json::object(), {}, CancelToken(),
-                                  {}, &crashing),
-                     IsolatedCrashError);
-        EXPECT_TRUE(crashing.reused);
-        // It is gone: the second process answers.
-        EXPECT_EQ(process_id(after_crash), fresh_id);
-        EXPECT_TRUE(after_crash.reused);
-    }
-    set_isolation_program(std::nullopt);
-}
-
-// A kept process that has waited the idle limit is not used again (the
-// reaper ends it): with a limit of 0, every request gets a new one.
-TEST(Isolated, AKeptProcessThatWaitedTheIdleLimitIsNotUsedAgain) {
-    set_isolation_program(std::filesystem::path(VML_CLI));
-    {
-        const KeptWorkers run(std::chrono::milliseconds(0));
-        KeptRequest first, second;
-        const auto process_id = [](KeptRequest& kept) {
-            return run_isolated("process-id", "the test", nlohmann::json::object(), {}, CancelToken(), {}, &kept)
-                .get<int>();
-        };
-        const int first_id = process_id(first);
-        EXPECT_NE(process_id(second), first_id);
-        EXPECT_FALSE(second.reused);
-    }
-    set_isolation_program(std::nullopt);
-}
-
 // Cancel ends the child and what it started. A program the child started
 // can still have a file in the child's folder open for a moment after that
 // (FFmpeg, a file it writes): the folder goes all the same.

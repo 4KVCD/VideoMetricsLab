@@ -71,26 +71,6 @@ bool write_text(Stream stream, std::string_view text) {
     return true;
 }
 
-std::optional<std::string> read_input_line() {
-    const HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
-    std::string line;
-    char c = 0;
-    DWORD count = 0;
-    while (ReadFile(input, &c, 1, &count, nullptr) && count == 1) {
-        if (c == '\n') {
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-            return line;
-        }
-        line += c;
-    }
-    if (line.empty()) {
-        return std::nullopt;  // ERROR_BROKEN_PIPE: the writer closed it
-    }
-    return line;
-}
-
 bool is_terminal(Stream stream) {
     DWORD mode = 0;
     return GetConsoleMode(handle_of(stream), &mode) != 0;

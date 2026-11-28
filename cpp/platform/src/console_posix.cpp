@@ -38,31 +38,6 @@ bool write_text(Stream stream, std::string_view text) {
     return std::fflush(file) == 0 && written == text.size();
 }
 
-std::optional<std::string> read_input_line() {
-    std::string line;
-    char c = 0;
-    while (true) {
-        const ssize_t count = read(STDIN_FILENO, &c, 1);
-        if (count < 0 && errno == EINTR) {
-            continue;
-        }
-        if (count != 1) {
-            break;
-        }
-        if (c == '\n') {
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-            return line;
-        }
-        line += c;
-    }
-    if (line.empty()) {
-        return std::nullopt;
-    }
-    return line;
-}
-
 bool is_terminal(Stream stream) { return isatty(stream == Stream::output ? STDOUT_FILENO : STDERR_FILENO) != 0; }
 
 std::vector<std::string> utf8_arguments(int argc, char** argv) {

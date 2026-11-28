@@ -241,7 +241,6 @@ struct ChildProcess::State {
     int holds = 0;
     bool stopped = false;
     Descriptor output;
-    Descriptor input;  // the program's standard input, written by write_input (ProcessOptions::input_pipe)
     std::string unread;
     bool output_ended = false;
     int output_error = 0;  // output_error()
@@ -360,16 +359,6 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     }
     Pipe output = make_pipe();
     Pipe error = make_pipe();
-    Pipe input;
-    if (options.input_pipe) {
-        input = make_pipe();
-        // A write to a program that has gone fails instead of ending this process.
-#ifdef F_SETNOSIGPIPE
-        fcntl(input.write.get(), F_SETNOSIGPIPE, 1);
-#else
-        std::signal(SIGPIPE, SIG_IGN);  // programs get it back (posix_spawnattr_setsigdefault)
-#endif
-    }
 #ifdef F_SETPIPE_SZ
     if (options.output_pipe_bytes > 0) {  // Linux: asked for; a size past the system's limit is refused
         const std::size_t bytes = std::min<std::size_t>(options.output_pipe_bytes, 1u << 30);
@@ -379,11 +368,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
 
     posix_spawn_file_actions_t actions;
     posix_spawn_file_actions_init(&actions);
-    if (options.input_pipe) {
-        posix_spawn_file_actions_adddup2(&actions, input.read.get(), STDIN_FILENO);
-    } else {
-        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    }
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&actions, output.write.get(), STDOUT_FILENO);
     posix_spawn_file_actions_adddup2(&actions, error.write.get(), STDERR_FILENO);
     const std::string folder = options.working_directory.string();
@@ -467,9 +452,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     // The program has its copies; ours must close, or the pipes never end.
     output.write.reset();
     error.write.reset();
-    input.read.reset();
     state->output = std::move(output.read);
-    state->input = std::move(input.write);
     state->error_reader = std::thread([raw = state.get(), pipe = std::move(error.read),
                                        lines = ErrorLines(options.on_error_line)]() mutable {
         char buffer[4096];
@@ -538,25 +521,6 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
 }
 
 int ChildProcess::output_error() const { return state_->output_error; }
-
-bool ChildProcess::write_input(std::string_view text) {
-    while (!text.empty()) {
-        if (state_->input.get() < 0) {
-            return false;
-        }
-        const ssize_t written = ::write(state_->input.get(), text.data(), text.size());
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-        if (written <= 0) {
-            return false;  // EPIPE: the program closed it or ended
-        }
-        text.remove_prefix(static_cast<std::size_t>(written));
-    }
-    return true;
-}
-
-void ChildProcess::close_input() { state_->input.reset(); }
 
 void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
     // Each read wakes the reading thread here too, but the Python app

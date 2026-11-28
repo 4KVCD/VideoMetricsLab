@@ -67,10 +67,6 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
    (`isolated.h`): a crash in libvmaf, Vship or the GPU's driver ends that
    process, not the run, and FFmpeg's filters then calculate VMAF and the
    others on the CPU, and the app's engines SSIMULACRA2 and Butteraugli.
-   Within a run, the process that scored one video's VMAF pass is kept for
-   the next (`KeptWorkers`), unless it failed or its GPU decoding did; a
-   pass that fails in a kept process is tried once more in a new one. A
-   kept process that waits 10 s unused ends, and all end with the run.
 5. Each task's scores come back as a `MetricResultSet` (`results.h`): each
    metric's frame or sequence result, with its provenance.
 6. The window shows each result as it arrives, saves its scores off its
