@@ -56,9 +56,9 @@ void ClickTwice::show_line_in(QLabel* label) {
 }
 
 void ClickTwice::style_as_armed(QLabel* label, bool armed) {
-    label->setStyleSheet(armed ? QStringLiteral("QLabel { color: %1; font-weight: 600; }")
-                                     .arg(theme::color("failed").name())
-                               : QString());
+    // A template, not the colour itself: a switch between light and dark
+    // recolours the line while it shows (theme::refresh fills it again).
+    theme::style(label, armed ? QStringLiteral("color: {failed}; font-weight: 600;") : QString());
 }
 
 }  // namespace vml::app
