@@ -15,6 +15,8 @@
 
 #ifdef _WIN32
 #include <share.h>
+#include <windows.h>
+#include <sddl.h>
 #endif
 
 #include <algorithm>
@@ -1317,6 +1319,47 @@ TEST(MetricCache, TheSavedResultsIndexKeepsOneJournal) {
     EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
     EXPECT_EQ(journal(), std::pair(1, 1));
 }
+
+#ifdef _WIN32
+// #286's bug check: one listing that could not open v2 (access denied, a
+// share dropping out) took every comparison for deleted and dropped them all
+// from the index, which then read every folder again at the next listing. It
+// keeps the index as it is, as for a listing cut short.
+TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const std::filesystem::path v2 = cache / "v2";
+    const auto set_access = [&v2](const wchar_t* sddl) {
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        const bool set = ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor,
+                                                                              nullptr) &&
+                         SetFileSecurityW(v2.c_str(), DACL_SECURITY_INFORMATION, descriptor);
+        LocalFree(descriptor);
+        return set;
+    };
+    // Its contents may not be listed (FILE_LIST_DIRECTORY denied to everyone).
+    ASSERT_TRUE(set_access(L"D:P(D;;0x1;;;WD)(A;OICI;FA;;;WD)"));
+    std::error_code unlisted;
+    std::filesystem::directory_iterator{v2, unlisted};
+    const std::optional<std::vector<IndexedComparison>> while_denied = saved_index::comparisons(cache);
+    ASSERT_TRUE(set_access(L"D:P(A;OICI;FA;;;WD)"));
+    EXPECT_TRUE(unlisted);
+    ASSERT_TRUE(while_denied.has_value());
+    EXPECT_EQ(while_denied->size(), 2U);
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+}
+#endif
 
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after

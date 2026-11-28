@@ -447,7 +447,6 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     std::set<std::string> folders;
     std::error_code error;
     std::filesystem::directory_iterator entry(root, error);
-    const bool no_folder = error.value() != 0;
     for (; !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
         std::error_code unread;
         if (!entry->is_directory(unread)) {
@@ -458,8 +457,12 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             folders.insert(std::move(name));
         }
     }
-    if (error && !no_folder) {
-        return true;  // a listing cut short (a share gone): the index as it is
+    if (error) {
+        // v2 not opened (access denied, a share dropping out) or its listing
+        // cut short: the index as it is. Taking every folder not listed for
+        // deleted dropped them all, to be read again at the next listing
+        // (callers find out first whether there is a v2 at all).
+        return true;
     }
     std::set<std::string> indexed;
     {
