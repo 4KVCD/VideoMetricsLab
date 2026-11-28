@@ -27,19 +27,16 @@ class RunWorker : public QThread {
     Q_OBJECT
 
 public:
-    // Runs `jobs`: the CPU's metrics of up to `parallel_jobs` videos at once,
-    // each video's GPU metrics in one pass when `gpu_metrics_together`
-    // (otherwise one at a time), with the FFmpeg `settings` find, which is
-    // checked as the run starts.
-    RunWorker(std::vector<VmafJob> jobs, int parallel_jobs, bool gpu_metrics_together, Settings settings,
-              QObject* parent = nullptr);
+    // Runs `jobs` (run_jobs in job_runner.h): each video's GPU metrics in one
+    // pass when `gpu_metrics_together` (otherwise one at a time), with the
+    // FFmpeg `settings` find, which is checked as the run starts.
+    RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Settings settings, QObject* parent = nullptr);
     ~RunWorker() override;
 
     // From the window's thread, at any time.
     void cancel();
     void pause();
     void resume();
-    void set_parallel_jobs(int count);
 
     // The FFmpeg the run used and its version ("" before the run has
     // found it, or where it could not be used): from the window's thread

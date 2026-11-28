@@ -523,7 +523,7 @@
   "Video preparation (calculation only)": "Videovorbereitung (nur für die Berechnung)",
   "Auto": "Automatisch",
   "libvmaf threads:": "libvmaf-Threads:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Steuert die Extraktion von VMAF, PSNR und SSIM in libvmaf, nicht XPSNR oder die Videodekodierung.\n\n„Automatisch“ nutzt alle Kerne, oder je Video die Hälfte, wenn zwei parallel berechnet werden.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Steuert die Extraktion von VMAF, PSNR und SSIM in libvmaf, nicht XPSNR oder die Videodekodierung.\n\n„Automatisch“ nutzt alle Kerne.",
   "libvmaf frame subsample:": "libvmaf-Bildauslassung:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = jedes Bild. Gilt für VMAF, PSNR und SSIM. XPSNR wird für jedes Bild berechnet; kombinierte Durchläufe behalten die Werte an den von libvmaf abgetasteten Bildern.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Die Anzeige, für die CVVDP sichtbare Unterschiede vorhersagt. Die Bewertung hängt ebenso von der Anzeige ab wie von den Videos – vergleichen Sie daher Videos, die für dieselbe bewertet wurden.\n\nNeue Videos beginnen mit der in den Einstellungen gewählten Vorlage. Eine eigene gespeicherte Vorlage wird zu diesem Standard.",
@@ -546,8 +546,6 @@
   "Calculate metrics": "Metriken berechnen",
   "Pause": "Pause",
   "Cancel": "Abbrechen",
-  "Calculate CPU metrics for 2 videos in parallel": "CPU-Metriken: 2 Videos parallel",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Berechnet CPU-Metriken für zwei Videos gleichzeitig auf diesem Rechner mit {cores} Kernen. libvmaf lastet eine CPU mit vielen Kernen allein nicht aus, daher füllt ein zweites Video großteils die freie Kapazität, statt um sie zu konkurrieren. Auf „Automatisch“ belassene libvmaf-Threads werden geteilt: Jedes Video erhält die Hälfte der Kerne.\n\nKann während eines Durchlaufs geändert werden: Anhaken startet sofort ein weiteres Video, Abhaken lässt die laufenden zuerst fertig werden.\n\nBeeinflusst nur, wie schnell Ergebnisse kommen, nie was sie sind.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Klicken Sie auf „ffmpeg.exe suchen“, um darauf zu zeigen.",
   "ffmpeg not usable": "ffmpeg nicht nutzbar",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nffmpeg wurde gesucht unter:\n  {path}",
@@ -1278,7 +1276,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Die Statistiken von {label} gelten für die ganzen Sekunden, in denen diese Bilder liegen.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} bewertet nur ganze Videos: Für einen Teil davon gibt es keinen Wert.",
   " — frames {first} to {last}": " — Bilder {first} bis {last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Läuft VMAF auf der GPU, werden PSNR, SSIM und XPSNR meist in deren Durchlauf berechnet, und die GPU bearbeitet ein Video nach dem anderen: Für sie gilt dieses Kästchen dann nicht.",
   "A frame is weak where:": "Ein Bild ist schwach, wo:",
   "Add condition": "Bedingung hinzufügen",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP bewertet jede Sekunde: Eine Zeile ist das erste Bild ihrer Sekunde, und ein Einbruch sind die Sekunden innerhalb 1 s um eine schlechtere.",
@@ -1498,7 +1495,11 @@
   "Loop: frames before": "Schleife: Bilder davor",
   "Loop: seconds after": "Schleife: Sekunden danach",
   "Loop: frames after": "Schleife: Bilder danach",
-  "{low} to {high} metrics": "{low} bis {high} Metriken"
+  "{low} to {high} metrics": "{low} bis {high} Metriken",
+  "Rebuild index": "Index neu aufbauen",
+  "Reading the saved results' folders...": "Ordner der gespeicherten Ergebnisse werden gelesen...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Nur nötig, wenn gespeicherte Vergleiche außerhalb dieser Version der App geändert wurden: liest jeden gespeicherten Ordner erneut in den Index. Nichts wird gelöscht oder neu bewertet.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "Der Index kann in diesem Ordner nicht angelegt werden; die gespeicherten Ergebnisse werden aus ihren Ordnern gelesen."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1659,6 +1660,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Klicken, um den Tab Videos zu öffnen: Die Zeile des fehlgeschlagenen Videos sagt mehr.", "Klicken, um den Tab Videos zu öffnen: Die Zeilen der fehlgeschlagenen Videos sagen mehr."],
   "{count} metric": ["{count} Metrik", "{count} Metriken"],
   "{count} metric each": ["je {count} Metrik", "je {count} Metriken"],
-  "{count} test video ticked": ["{count} Testvideo angehakt", "{count} Testvideos angehakt"]
+  "{count} test video ticked": ["{count} Testvideo angehakt", "{count} Testvideos angehakt"],
+  "Read {count} saved comparison into the index.": ["{count} gespeicherter Vergleich in den Index gelesen.", "{count} gespeicherte Vergleiche in den Index gelesen."]
  }
 }

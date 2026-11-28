@@ -523,7 +523,7 @@
   "Video preparation (calculation only)": "Підготовка відео (лише для обчислення)",
   "Auto": "Авто",
   "libvmaf threads:": "Потоки libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Керує обчисленням VMAF, PSNR і SSIM у libvmaf, а не XPSNR чи декодуванням відео.\n\n«Авто» використовує всі ядра, або половину на відео, коли два відео обчислюються паралельно.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Керує обчисленням VMAF, PSNR і SSIM у libvmaf, а не XPSNR чи декодуванням відео.\n\n«Авто» використовує всі ядра.",
   "libvmaf frame subsample:": "Вибірка кадрів libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = кожен кадр. Стосується VMAF, PSNR і SSIM. XPSNR обчислюється для кожного кадру; спільні запуски зберігають його значення в кадрах, вибраних libvmaf.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Дисплей, для якого CVVDP передбачає помітні відмінності. Оцінка залежить від дисплея не менше, ніж від відео, тож порівнюйте відео, оцінені для того самого дисплея.\n\nНові відео починають із пресета, вибраного в «Налаштуваннях». Збереження власного пресета робить його цим типовим.",
@@ -546,8 +546,6 @@
   "Calculate metrics": "Обчислити метрики",
   "Pause": "Пауза",
   "Cancel": "Скасувати",
-  "Calculate CPU metrics for 2 videos in parallel": "CPU-метрики 2 відео паралельно",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Обчислює метрики на CPU для двох відео одночасно на цьому комп'ютері з {cores} ядрами. Сама libvmaf не завантажує багатоядерний CPU повністю, тож друге відео здебільшого заповнює вільну потужність, а не змагається за неї. Потоки libvmaf у режимі «Авто» діляться: кожне відео отримує половину ядер.\n\nМожна змінювати під час запуску: позначення одразу запускає ще одне відео, зняття дає поточним спершу завершитися.\n\nВпливає лише на те, як швидко надходять результати, а не на самі результати.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Натисніть «Знайти ffmpeg.exe», щоб указати його.",
   "ffmpeg not usable": "ffmpeg не можна використати",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nffmpeg шукали в:\n  {path}",
@@ -1278,7 +1276,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Статистика {label} — за цілі секунди, у які потрапляють ці кадри.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} оцінює лише цілі відео: для частини відео оцінки немає.",
   " — frames {first} to {last}": " — кадри {first}–{last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Коли VMAF обчислюється на GPU, PSNR, SSIM і XPSNR зазвичай рахуються в тому ж проході, а GPU обробляє відео по одному: тоді цей прапорець до них не застосовується.",
   "A frame is weak where:": "Кадр слабкий, де:",
   "Add condition": "Додати умову",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP оцінює кожну секунду: рядок — перший кадр своєї секунди, а провал — секунди в межах 1 с від гіршої.",
@@ -1498,7 +1495,11 @@
   "Loop: frames before": "Повтор: кадрів до",
   "Loop: seconds after": "Повтор: секунд після",
   "Loop: frames after": "Повтор: кадрів після",
-  "{low} to {high} metrics": "від {low} до {high} метрик"
+  "{low} to {high} metrics": "від {low} до {high} метрик",
+  "Rebuild index": "Перебудувати індекс",
+  "Reading the saved results' folders...": "Читання тек збережених результатів...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Потрібно, лише якщо збережені порівняння змінювалися поза цією версією застосунку: знову читає кожну збережену папку в індекс. Нічого не видаляється й не оцінюється знову.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "У цій теці не можна створити індекс; збережені результати читаються з їхніх тек."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1695,6 +1696,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Натисніть, щоб відкрити вкладку «Відео»: у рядку відео з помилкою є подробиці.", "Натисніть, щоб відкрити вкладку «Відео»: у рядках відео з помилкою є подробиці.", "Натисніть, щоб відкрити вкладку «Відео»: у рядках відео з помилкою є подробиці."],
   "{count} metric": ["{count} метрика", "{count} метрики", "{count} метрик"],
   "{count} metric each": ["по {count} метриці", "по {count} метрики", "по {count} метрик"],
-  "{count} test video ticked": ["позначено {count} тестове відео", "позначено {count} тестові відео", "позначено {count} тестових відео"]
+  "{count} test video ticked": ["позначено {count} тестове відео", "позначено {count} тестові відео", "позначено {count} тестових відео"],
+  "Read {count} saved comparison into the index.": ["До індексу зчитано {count} збережене порівняння.", "До індексу зчитано {count} збережені порівняння.", "До індексу зчитано {count} збережених порівнянь."]
  }
 }

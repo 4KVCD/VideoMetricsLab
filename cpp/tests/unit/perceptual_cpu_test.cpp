@@ -234,15 +234,15 @@ TEST(PerceptualCpu, CapsWorkersByTheirEnginesRealMemory) {
         return 3840ULL * 2160 * 12 + Butteraugli::memory_bytes(3840, 2160, butteraugli_threads) +
                Ssimulacra2::memory_bytes(3840, 2160, ssimulacra2_threads);
     };
-    const InAppSchedule uncapped = in_app_schedule(3840, 2160, both, 1, 24, std::nullopt);
+    const InAppSchedule uncapped = in_app_schedule(3840, 2160, both, 24, std::nullopt);
     EXPECT_EQ(uncapped.workers, 4);
     EXPECT_EQ(uncapped.butteraugli_threads, 5u);
     EXPECT_EQ(uncapped.ssimulacra2_threads, 1u);
     // 60% of the free memory holds 4 workers; a little less, 3 pairs on 8
     // threads (7 + 1) each.
     const auto free_for = [](unsigned long long bytes) { return static_cast<unsigned long long>(bytes / 0.6) + 2; };
-    EXPECT_EQ(in_app_schedule(3840, 2160, both, 1, 24, free_for(4 * worker(5, 1))).workers, 4);
-    const InAppSchedule capped = in_app_schedule(3840, 2160, both, 1, 24, free_for(4 * worker(5, 1) - 600));
+    EXPECT_EQ(in_app_schedule(3840, 2160, both, 24, free_for(4 * worker(5, 1))).workers, 4);
+    const InAppSchedule capped = in_app_schedule(3840, 2160, both, 24, free_for(4 * worker(5, 1) - 600));
     EXPECT_EQ(capped.workers, 3);
     EXPECT_EQ(capped.butteraugli_threads, 7u);
 }

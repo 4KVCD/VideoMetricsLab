@@ -523,7 +523,7 @@
   "Video preparation (calculation only)": "Preparazione del video (solo per il calcolo)",
   "Auto": "Automatico",
   "libvmaf threads:": "Thread di libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Controlla l'estrazione di VMAF, PSNR e SSIM in libvmaf, non XPSNR né la decodifica video.\n\nAutomatico usa tutti i core, o metà per ciascun video quando due vengono calcolati in parallelo.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Controlla l'estrazione di VMAF, PSNR e SSIM in libvmaf, non XPSNR né la decodifica video.\n\nAutomatico usa tutti i core.",
   "libvmaf frame subsample:": "Sottocampionamento fotogrammi libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = ogni fotogramma. Vale per VMAF, PSNR e SSIM. XPSNR è calcolato su ogni fotogramma; le esecuzioni combinate mantengono i valori sui fotogrammi campionati da libvmaf.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Il display per cui CVVDP prevede le differenze visibili. Il punteggio dipende dal display quanto dai video, quindi confronta video valutati per lo stesso.\n\nI nuovi video iniziano con il preset scelto nelle Impostazioni. Salvare un tuo preset lo rende quel predefinito.",
@@ -546,8 +546,6 @@
   "Calculate metrics": "Calcola metriche",
   "Pause": "Pausa",
   "Cancel": "Annulla",
-  "Calculate CPU metrics for 2 videos in parallel": "Metriche CPU di 2 video in parallelo",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Calcola le metriche CPU di due video contemporaneamente su questo computer a {cores} core. libvmaf da sola non tiene occupata una CPU con molti core, quindi un secondo video sfrutta soprattutto la capacità libera invece di contenderla. I thread di libvmaf lasciati su Automatico vengono divisi: ogni video riceve metà dei core.\n\nSi può cambiare durante un'esecuzione: spuntarla avvia subito un altro video, toglierla lascia prima finire quelli in corso.\n\nInfluisce solo sulla rapidità dei risultati, mai sul loro valore.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Fai clic su \"Individua ffmpeg.exe\" per indicarlo.",
   "ffmpeg not usable": "ffmpeg non utilizzabile",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nffmpeg è stato cercato in:\n  {path}",
@@ -1278,7 +1276,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Le statistiche di {label} riguardano i secondi interi in cui cadono questi fotogrammi.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} valuta solo video interi: non ha un punteggio per una parte.",
   " — frames {first} to {last}": " — fotogrammi da {first} a {last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Con VMAF sulla GPU, PSNR, SSIM e XPSNR vengono di solito calcolati nello stesso passaggio e la GPU elabora un video alla volta: questa casella allora non si applica a loro.",
   "A frame is weak where:": "Un fotogramma è debole dove:",
   "Add condition": "Aggiungi condizione",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP valuta ogni secondo: una riga è il primo fotogramma del suo secondo, e un calo sono i secondi entro 1 s da uno peggiore.",
@@ -1498,7 +1495,11 @@
   "Loop: frames before": "Ciclo: fotogrammi prima",
   "Loop: seconds after": "Ciclo: secondi dopo",
   "Loop: frames after": "Ciclo: fotogrammi dopo",
-  "{low} to {high} metrics": "da {low} a {high} metriche"
+  "{low} to {high} metrics": "da {low} a {high} metriche",
+  "Rebuild index": "Ricostruisci l'indice",
+  "Reading the saved results' folders...": "Lettura delle cartelle dei risultati salvati...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Necessario solo se i confronti salvati sono stati modificati al di fuori di questa versione dell'app: rilegge ogni cartella salvata nell'indice. Nulla viene eliminato o ricalcolato.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "Impossibile creare l'indice in questa cartella; i risultati salvati vengono letti dalle loro cartelle."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1659,6 +1660,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Fai clic per aprire la scheda Video: la riga del video non riuscito dice di più.", "Fai clic per aprire la scheda Video: le righe dei video non riusciti dicono di più."],
   "{count} metric": ["{count} metrica", "{count} metriche"],
   "{count} metric each": ["{count} metrica ciascuno", "{count} metriche ciascuno"],
-  "{count} test video ticked": ["{count} video di prova spuntato", "{count} video di prova spuntati"]
+  "{count} test video ticked": ["{count} video di prova spuntato", "{count} video di prova spuntati"],
+  "Read {count} saved comparison into the index.": ["{count} confronto salvato letto nell'indice.", "{count} confronti salvati letti nell'indice."]
  }
 }
