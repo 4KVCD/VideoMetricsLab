@@ -1084,8 +1084,15 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         }
         return false;
     };
-    if ((type == QEvent::KeyPress && matches(key, "show_source")) ||
-        (type == QEvent::KeyRelease && same_key("show_source"))) {
+    // A box being typed in keeps its keys, "hold to see the source"'s too (a
+    // digit given to it stays a digit in the frame box); a release ends a
+    // showing wherever the focus went meanwhile.
+    QWidget* focus = QApplication::focusWidget();
+    const bool typing = qobject_cast<QLineEdit*>(focus) != nullptr ||
+                        qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
+                        qobject_cast<QComboBox*>(focus) != nullptr;
+    if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
+        (type == QEvent::KeyRelease && same_key("show_source") && (showing_source_ || !typing))) {
         if (!key.isAutoRepeat()) {
             showing_source_ = type == QEvent::KeyPress;
             update_labels();
@@ -1096,10 +1103,6 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     if (type != QEvent::KeyPress) {
         return std::nullopt;
     }
-    QWidget* focus = QApplication::focusWidget();
-    const bool typing = qobject_cast<QLineEdit*>(focus) != nullptr ||
-                        qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-                        qobject_cast<QComboBox*>(focus) != nullptr;
     // The window's tab bar, where the keys start, keeps the keys it moves
     // through the tabs with.
     const bool tab_bar_key = qobject_cast<QTabBar*>(focus) != nullptr &&
@@ -1224,7 +1227,15 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         }
         if (mouse->button() == Qt::LeftButton && click_from_ &&
             (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <= QApplication::startDragDistance()) {
-            click_timer_.start(QApplication::doubleClickInterval());
+            // With nothing on the double-click, at once; else once none can
+            // follow, so a double-click is not two clicks as well.
+            if (action_for_gesture("double_click").empty()) {
+                if (const std::string action = action_for_gesture("click"); !action.empty()) {
+                    run_compare_action(action);
+                }
+            } else {
+                click_timer_.start(QApplication::doubleClickInterval());
+            }
         }
         click_from_.reset();
         return false;
