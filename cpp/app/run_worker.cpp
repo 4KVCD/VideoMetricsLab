@@ -51,6 +51,16 @@ RunWorker::RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Setti
       gpu_decode_(std::any_of(jobs.begin(), jobs.end(), [](const VmafJob& job) { return job.options.gpu_decode; })),
       settings_(std::move(settings)),
       fake_(fake) {
+    if (fake != FakeRun::none) {
+        // Without the saved scores a video's result is made from, a failed
+        // or cancelled fake video has no result: it is never shown or saved
+        // again (a real run keeps and saves what was saved, with what it
+        // finished).
+        for (VmafJob& job : jobs) {
+            job.cached_result.reset();
+            job.cached_metrics = MetricResultSet();
+        }
+    }
     qRegisterMetaType<std::vector<vml::TaskSnapshot>>();
     qRegisterMetaType<vml::ComparisonResult>();
     qRegisterMetaType<vml::MetricFailures>();
