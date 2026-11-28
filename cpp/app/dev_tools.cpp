@@ -181,7 +181,6 @@ nlohmann::json describe_widget(const QWidget* widget, const QWidget* window) {
 
 nlohmann::json describe(QWidget* main_window) {
     nlohmann::json out;
-    out["interface"] = theme::current_interface() == theme::Interface::modern ? "modern" : "classic";
     out["look"] = text_of(theme::look());
     out["dark"] = theme::is_dark();
     out["language"] = text_of(language());
