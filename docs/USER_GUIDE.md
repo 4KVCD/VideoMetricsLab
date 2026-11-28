@@ -8,11 +8,8 @@
    them; click a column heading to sort by it, and again to reverse. The
    circled ✕ at the start of a row removes that video from the list (its
    saved scores stay, so adding it again brings them back); **Remove
-   selected** removes the rows selected. Both are locked during a run. The
-   arrow out of a box beside the ✕ shows a video's scores in Metric Graphs
-   again after its line was removed there; where its line is there already,
-   or it has no scores yet, the title bar says so, and nothing is added
-   twice.
+   selected** removes the rows selected. Both are locked during a run. A
+   video removed from the list leaves Metric Graphs too.
 2. Select the metric checkboxes in each row. Cell edits apply to selected rows;
    header checkboxes apply across rows. While there are test videos, one is
    always selected, so the Options panel always shows settings: the first one
@@ -57,8 +54,7 @@ decode of each video as VMAF on the GPU and PSNR, SSIM and XPSNR in the app
 (where they cannot share a decode, it decodes the videos once more). A video that is not PQ is refused, with
 the reason in its log; its other metrics are still scored. It is not
 calculated in resolution tests.
-4. Choose **Calculate metrics**. Optional two-job parallelism can help on large
-   CPUs, but increases resource use and is not always faster.
+4. Choose **Calculate metrics**.
 5. Inspect per-frame curves in **Metric Graphs**. Click a metric's mean column
    to show its detailed statistics. The save icon at the statistics card's
    top right saves the table as shown (the frame range's when one is
@@ -825,7 +821,6 @@ $run.videos[0].metrics.vmaf.score
 | `--gpu NAME` | The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP, on a PC with more than one: its name as Windows gives it, or a part of it (`radeon`, `"rtx 5090"`), with `#2` for the second of two GPUs of one name; its maker's decoder is tried first. `auto`: a discrete GPU first. A name no GPU has is refused, with the GPUs there are, and so is a part that more than one GPU's name has, with those GPUs. Left out: as Settings > Metrics > GPU metrics sets it. |
 | `--vvc-decoder gpu\|cpu` | Decode a VVC video on the GPU (vvdec-vulkan, experimental) or on the CPU (VVdeC). The scores are the same. Left out: as Settings > Metrics > GPU metrics sets it (the CPU unless changed). |
 | `--threads N` | libvmaf threads. Left out: automatic. |
-| `--parallel 1\|2` | Videos calculated at once on the CPU. |
 | `--frame-counts check\|skip` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. check: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; skip: don't. Default: Settings > Storage. |
 | `--recalculate` | Ignore saved scores. |
 | `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Recognize test videos remuxed after scoring** (off unless changed). |
@@ -965,6 +960,9 @@ be gone:
 
 # Delete one, by at least 12 hex digits of its ID (it asks nothing)
 .\VideoMetricsLab-cli.exe saved delete 3fa9c1d24b07
+
+# Read every saved comparison's folder into the index again (Settings > Saved Results > Rebuild index)
+.\VideoMetricsLab-cli.exe saved rebuild
 
 # Run files (.metrics.json: compare --run-dir, the window's Run file (.metrics.json)...), reported the same way
 .\VideoMetricsLab-cli.exe report runs\*.metrics.json --segments saved
@@ -1266,7 +1264,17 @@ from (deleted, moved, unreachable, or another file there now) shows its
 reference as "*name* (not found)", in italics: its saved scores are the only
 ones there are, and could not be calculated again without it. Both
 **Delete...** buttons, here and in Settings > Saved Results, say how many
-such they would delete before they do.
+such they would delete before they do. The list is shown first and the
+references are looked for after it, so the "(not found)" marks can follow a
+moment later (references on a network share take longest).
+
+The list comes from an index of the saved results, kept beside them in the
+folder (`saved_results.sqlite`), so it shows at once however many there are.
+The first time a version with the index lists them, it reads every saved
+comparison's folder in, once, which takes as long as a listing took before.
+A folder another program changed (an older version of the app saving into
+it) is read again only after **Settings > Saved Results > Rebuild index**;
+comparisons it saved or deleted are seen at the next listing anyway.
 
 **Saved scores**, in a column on the list's left, shows the selected
 comparison's scores: each metric's score for the whole video, as Metric
@@ -1335,9 +1343,12 @@ The table's right-click menu has the same entries under its own export
 (**Export this video's...** or **Export the selected videos'...**).
 
 Metric Graphs has its own tab: the Videos tab no longer has a button to open
-it. A video removed from the graph with the circled ✕ at the start of its
-row in the statistics table stays away when you come back to the tab; **Show removed videos** there brings back those of the Videos
-tab.
+it. Every scored video of the Videos tab has a line there: untick its box in
+the statistics table to hide it, and tick it to show it again. A line with
+no row in the Videos tab (a run file imported with Metric Graphs' own
+**Import run file...**, or a comparison opened from Saved Results) has a
+circled ✕ at the start of its row, which removes it; a Videos row's line
+goes when its row is removed.
 
 ### Exporting graphs
 
@@ -1379,7 +1390,7 @@ There are two ways to save, and one place that says how it went:
   Graphs' statistics or Saved Results, or all scored videos), what to
   include, the weak segment rules, and the folder (**Change...**). Its
   ticks are Settings' **Exports include**, below: a change in either is
-  the other's. **On this tab** is the open tab's one-click save.
+  the other's.
 - **How it went:** beside Export, "Saved 2 files · Open folder" once
   written (it fades), or "Not saved: ... · Details" where it failed. No
   window opens to say an export worked.

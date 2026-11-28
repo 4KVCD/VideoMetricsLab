@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "dev_tools.h"
+#include "ffmpeg_setup_dialog.h"
 #include "i18n.h"
 #include "main_window.h"
 #include "run_worker.h"
@@ -169,14 +170,18 @@ void MainWindow::next_fake_state() {
         (step == FakeStep::paused ? pause_button_ : cancel_button_)->click();
         return;
     case FakeStep::cannot_start: {
-        // As the start shows it when FFmpeg cannot be run, then the
-        // tools as they are again.
+        // The setup the start opens when FFmpeg cannot be run, with what it
+        // would say. A setup of its own, whose buttons do nothing but close
+        // it: the window's record of the tools is left as it is.
         ToolStatus missing{"ffmpeg", "C:\\vml-dev\\missing\\ffmpeg.exe", false, std::nullopt,
                            "not found (faked by VML_DEV)"};
         ToolStatus probe_missing{"ffprobe", "C:\\vml-dev\\missing\\ffprobe.exe", false, std::nullopt,
                                  "not found (faked by VML_DEV)"};
-        check_ffmpeg(true, ToolsStatus{std::move(missing), std::move(probe_missing)});
-        check_ffmpeg(false);
+        auto* setup = new FfmpegSetupDialog(this, ffmpeg_setup_text(ToolsStatus{std::move(missing), std::move(probe_missing)}));
+        setup->setAttribute(Qt::WA_DeleteOnClose);
+        connect(setup, &FfmpegSetupDialog::download_requested, setup, &QDialog::reject);
+        connect(setup, &FfmpegSetupDialog::locate_requested, setup, &QDialog::reject);
+        setup->open();
         return;
     }
     case FakeStep::count:
