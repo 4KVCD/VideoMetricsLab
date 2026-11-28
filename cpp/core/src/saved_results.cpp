@@ -9,6 +9,7 @@
 #include <tuple>
 #include <variant>
 
+#include "vml/joining_thread.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -164,8 +165,9 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list, con
         }
     };
     {
-        std::vector<std::jthread> workers;
+        std::vector<JoiningThread> workers;
         const std::size_t count = std::min<std::size_t>(8, distinct.size());
+        workers.reserve(count);
         for (std::size_t i = 1; i < count; ++i) {
             workers.emplace_back(check);
         }
