@@ -1486,7 +1486,7 @@
   "Pause / resume": "Пауза / продолжить",
   "Shortcut: {keys}": "Сочетание клавиш: {keys}",
   "Use the keyboard shortcuts": "Использовать сочетания клавиш",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Если выключено, сочетания из списка ({keys} и остальные) ничего не делают. Tab, {next_tab}, {next_section} и клавиши сравнения видео продолжают работать.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Если выключено, сочетания из списка ({keys} и остальные) ничего не делают. Tab, {next_tab}, {next_section}, клавиши графиков и клавиши сравнения видео продолжают работать.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Следующий или предыдущий раздел «Настройки» или метрика «Графики метрик»",
   "The whole graph": "Весь график",
   "The graph's menu, with Show frame in Video Compare": "Меню графика, с пунктом «Показать кадр в Сравнении видео»",

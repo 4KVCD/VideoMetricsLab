@@ -1486,7 +1486,7 @@
   "Pause / resume": "หยุดชั่วคราว / ทำต่อ",
   "Shortcut: {keys}": "แป้นพิมพ์ลัด: {keys}",
   "Use the keyboard shortcuts": "ใช้แป้นพิมพ์ลัด",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "เมื่อปิด แป้นพิมพ์ลัดในรายการ ({keys} และอื่น ๆ) จะไม่ทำอะไร Tab, {next_tab}, {next_section} และแป้นของการเปรียบเทียบวิดีโอยังใช้ได้",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "เมื่อปิด แป้นพิมพ์ลัดในรายการ ({keys} และอื่น ๆ) จะไม่ทำอะไร Tab, {next_tab}, {next_section} แป้นของกราฟ และแป้นของการเปรียบเทียบวิดีโอยังใช้ได้",
   "Next or previous section of Settings, or metric of Metric Graphs": "ส่วนถัดไปหรือก่อนหน้าของ การตั้งค่า หรือเมตริกของ กราฟเมตริก",
   "The whole graph": "กราฟทั้งหมด",
   "The graph's menu, with Show frame in Video Compare": "เมนูของกราฟ พร้อม “แสดงเฟรมในเปรียบเทียบวิดีโอ”",

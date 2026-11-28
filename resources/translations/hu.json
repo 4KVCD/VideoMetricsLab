@@ -1486,7 +1486,7 @@
   "Pause / resume": "Szünet / folytatás",
   "Shortcut: {keys}": "Billentyűparancs: {keys}",
   "Use the keyboard shortcuts": "Billentyűparancsok használata",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Kikapcsolva a lista billentyűparancsai ({keys} és a többi) nem tesznek semmit. A Tab, a {next_tab}, a {next_section} és a Videó-összehasonlítás billentyűi továbbra is működnek.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Kikapcsolva a lista billentyűparancsai ({keys} és a többi) nem tesznek semmit. A Tab, a {next_tab}, a {next_section}, a grafikonok és a Videó-összehasonlítás billentyűi továbbra is működnek.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok",
   "The whole graph": "Az egész grafikon",
   "The graph's menu, with Show frame in Video Compare": "A grafikon menüje, benne: „A képkocka megjelenítése a Videó-összehasonlításban”",

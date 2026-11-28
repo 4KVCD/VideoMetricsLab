@@ -1486,7 +1486,7 @@
   "Pause / resume": "Pausa / riprendi",
   "Shortcut: {keys}": "Scorciatoia: {keys}",
   "Use the keyboard shortcuts": "Usa le scorciatoie da tastiera",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Disattivate, le scorciatoie dell'elenco ({keys} e le altre) non fanno nulla. Tab, {next_tab}, {next_section} e i tasti di Confronto video funzionano comunque.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Disattivate, le scorciatoie dell'elenco ({keys} e le altre) non fanno nulla. Tab, {next_tab}, {next_section}, i tasti dei grafici e quelli di Confronto video funzionano comunque.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Sezione successiva o precedente di Impostazioni, o metrica di Grafici metriche",
   "The whole graph": "Tutto il grafico",
   "The graph's menu, with Show frame in Video Compare": "Il menu del grafico, con «Mostra il fotogramma in Confronto video»",

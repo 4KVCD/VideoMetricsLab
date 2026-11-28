@@ -1486,7 +1486,7 @@
   "Pause / resume": "暂停 / 继续",
   "Shortcut: {keys}": "快捷键：{keys}",
   "Use the keyboard shortcuts": "使用键盘快捷键",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "关闭后，列表中的快捷键（{keys} 等）不起作用。Tab、{next_tab}、{next_section} 和视频对比的按键仍然可用。",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "关闭后，列表中的快捷键（{keys} 等）不起作用。Tab、{next_tab}、{next_section}、图表的按键和视频对比的按键仍然可用。",
   "Next or previous section of Settings, or metric of Metric Graphs": "设置的下一个或上一个分区，或指标图表的指标",
   "The whole graph": "整个图表",
   "The graph's menu, with Show frame in Video Compare": "图表的菜单，含“在视频对比中显示此帧”",

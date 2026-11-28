@@ -1486,7 +1486,7 @@
   "Pause / resume": "إيقاف مؤقت / استئناف",
   "Shortcut: {keys}": "الاختصار: {keys}",
   "Use the keyboard shortcuts": "استخدام اختصارات لوحة المفاتيح",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "عند الإيقاف، لا تفعل الاختصارات الموجودة في القائمة ({keys} وغيرها) شيئًا. يظل Tab و{next_tab} و{next_section} ومفاتيح «مقارنة الفيديو» تعمل.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "عند الإيقاف، لا تفعل الاختصارات الموجودة في القائمة ({keys} وغيرها) شيئًا. يظل Tab و{next_tab} و{next_section} ومفاتيح الرسوم البيانية ومفاتيح «مقارنة الفيديو» تعمل.",
   "Next or previous section of Settings, or metric of Metric Graphs": "القسم التالي أو السابق في «الإعدادات»، أو المقياس في «رسوم المقاييس»",
   "The whole graph": "الرسم كله",
   "The graph's menu, with Show frame in Video Compare": "قائمة الرسم، مع «عرض الإطار في مقارنة الفيديو»",

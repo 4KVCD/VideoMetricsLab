@@ -1486,7 +1486,7 @@
   "Pause / resume": "Pausar / continuar",
   "Shortcut: {keys}": "Atalho: {keys}",
   "Use the keyboard shortcuts": "Usar os atalhos de teclado",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Desligados, os atalhos da lista ({keys} e os demais) não fazem nada. Tab, {next_tab}, {next_section} e as teclas da Comparação de vídeo continuam funcionando.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Desligados, os atalhos da lista ({keys} e os demais) não fazem nada. Tab, {next_tab}, {next_section}, as teclas dos gráficos e as da Comparação de vídeo continuam funcionando.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Seção seguinte ou anterior de Configurações, ou métrica de Gráficos de métricas",
   "The whole graph": "O gráfico inteiro",
   "The graph's menu, with Show frame in Video Compare": "O menu do gráfico, com “Mostrar o quadro em Comparar vídeos”",

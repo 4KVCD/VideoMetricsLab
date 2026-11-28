@@ -1486,7 +1486,7 @@
   "Pause / resume": "Pauzeren / hervatten",
   "Shortcut: {keys}": "Sneltoets: {keys}",
   "Use the keyboard shortcuts": "Sneltoetsen gebruiken",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Uit doen de sneltoetsen uit de lijst ({keys} en de rest) niets. Tab, {next_tab}, {next_section} en de toetsen van Videovergelijking blijven werken.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Uit doen de sneltoetsen uit de lijst ({keys} en de rest) niets. Tab, {next_tab}, {next_section}, de toetsen van de grafieken en die van Videovergelijking blijven werken.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken",
   "The whole graph": "De hele grafiek",
   "The graph's menu, with Show frame in Video Compare": "Het menu van de grafiek, met ‘Frame tonen in Video vergelijken’",
