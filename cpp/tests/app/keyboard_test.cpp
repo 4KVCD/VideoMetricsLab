@@ -365,6 +365,15 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     QKeyEvent held(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), true);
     QApplication::sendEvent(table, &held);
     EXPECT_EQ(keys_for("export_all").size(), 1U);
+    // A change in the second key's column keeps the cell there.
+    ASSERT_TRUE(page->bind("export_all", 1, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    table->setCurrentCell(row_of("export_all"), 2);
+    table->setFocus();
+    QKeyEvent second(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(table, &second);
+    EXPECT_EQ(keys_for("export_all").size(), 1U);
+    EXPECT_EQ(table->currentRow(), row_of("export_all"));
+    EXPECT_EQ(table->currentColumn(), 2);
     page->reset_all();
     tabs->setCurrentIndex(0);
 }
