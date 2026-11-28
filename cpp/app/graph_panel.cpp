@@ -959,6 +959,11 @@ std::size_t MetricPage::find_hover_index(const MetricCurve& curve, double x, dou
     if (lo >= hi) {
         return nearest_index_by_time(times, x);
     }
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the frame at
+        // their cursor itself, scored or not, never a dip near it.
+        return nearest_index_by_time(times, x);
+    }
     // Compared as 32-bit floats, as numpy compares the scores with the
     // pointer. NaN is never at or below it.
     const auto at_or_below = static_cast<float>(y * sign_);
@@ -993,6 +998,25 @@ std::optional<MetricPage::HoverPoint> MetricPage::find_shared_hover_point(const 
     // find_hover_index for several lines: one point for all of them, by the
     // same rule over their points together, whose moment and frame every
     // line's readout is of. Nothing when no line has a scored point near `x`.
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the point nearest
+        // their cursor in time, scored or not; the first line's of two as
+        // near, the one the cursor steps along (ChartWidget::key_times).
+        std::optional<HoverPoint> nearest;
+        double nearest_distance = 0;
+        for (const MetricCurve* curve : shown) {
+            if (curve->times.empty()) {
+                continue;
+            }
+            const std::size_t index = nearest_index_by_time(curve->times, x);
+            const double distance = std::abs(curve->times[index] - x);
+            if (!nearest || distance < nearest_distance) {
+                nearest = HoverPoint{curve, index};
+                nearest_distance = distance;
+            }
+        }
+        return nearest;
+    }
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;

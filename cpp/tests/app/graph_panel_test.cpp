@@ -587,6 +587,39 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
 }
 
+// The graph's keys read out the frame at their cursor
+// (ChartWidget::move_key_cursor's infinite height), with one line or several:
+// the frame itself, not a dip beside it, and not a scored neighbour of a
+// frame without a score.
+TEST_F(GraphPanelTest, TheKeysReadOutTheFrameAtTheirCursor) {
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    std::vector<float> dip(10, 95.0F);
+    dip[5] = 30.0F;
+    std::vector<float> unscored(10, 90.0F);
+    unscored[4] = std::numeric_limits<float>::quiet_NaN();
+    VideoColors colors;
+    GraphPanel panel(&colors);
+    panel.show();
+    panel.add_runs({{shared(vmaf_result("c.mkv", unscored)), "c", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().resize(800, 400);
+    vmaf.on_hover(4 / 30.0, infinity, entries(panel));  // no score at frame 4
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      4"))) << readout(vmaf).toStdString();
+    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      6"))) << readout(vmaf).toStdString();
+    // Two lines, neither with a score at frame 4 in one case, a dip beside
+    // the cursor in the other: each line's row at the cursor's frame.
+    unscored[5] = 90.0F;
+    std::vector<float> also_unscored = unscored;
+    panel.add_run({shared(vmaf_result("d.mkv", also_unscored)), "d", {}});
+    vmaf.on_hover(4 / 30.0, infinity, entries(panel));
+    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      4")), 2) << readout(vmaf).toStdString();
+    panel.add_run({shared(vmaf_result("a.mkv", dip)), "a", {}});
+    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      6")), 3) << readout(vmaf).toStdString();
+    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("nan"))) << readout(vmaf).toStdString();
+}
+
 // The graph's right-click offers the frame the readout reports there in
 // Video Compare: with several lines, each line's video at its frame; none
 // outside the plotting area.
