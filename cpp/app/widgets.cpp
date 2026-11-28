@@ -1197,20 +1197,6 @@ protected:
                 key->ignore();
                 return true;
             }
-            if ((key->key() == Qt::Key_PageDown || key->key() == Qt::Key_PageUp) &&
-                (key->modifiers() & ~Qt::KeypadModifier) == Qt::ControlModifier && tabs_->count() > 1) {
-                const int count = tabs_->count();
-                const int step = key->key() == Qt::Key_PageDown ? 1 : count - 1;
-                for (int index = (tabs_->currentIndex() + step) % count; index != tabs_->currentIndex();
-                     index = (index + step) % count) {
-                    if (tabs_->isTabEnabled(index) && tabs_->isTabVisible(index)) {
-                        tabs_->setCurrentIndex(index);
-                        break;
-                    }
-                }
-                key->accept();
-                return true;
-            }
         }
         return QObject::eventFilter(watched, event);
     }
@@ -1221,7 +1207,39 @@ private:
 
 }  // namespace
 
-void pass_ctrl_tab_up(QTabWidget* tabs) { tabs->installEventFilter(new CtrlTabUp(tabs)); }
+// Marks the tab widgets Ctrl+PgDn and Ctrl+PgUp step (ctrl_page_tabs_in).
+const char* const ctrl_page_tabs = "vmlCtrlPageTabs";
+
+void pass_ctrl_tab_up(QTabWidget* tabs) {
+    tabs->installEventFilter(new CtrlTabUp(tabs));
+    tabs->setProperty(ctrl_page_tabs, true);
+}
+
+QTabWidget* ctrl_page_tabs_in(QWidget* page) {
+    if (page == nullptr) {
+        return nullptr;
+    }
+    for (QTabWidget* tabs : page->findChildren<QTabWidget*>()) {
+        if (tabs->property(ctrl_page_tabs).toBool() && tabs->isVisible()) {
+            return tabs;
+        }
+    }
+    return nullptr;
+}
+
+void step_tab(QTabWidget* tabs, int step) {
+    const int count = tabs->count();
+    if (count < 2) {
+        return;
+    }
+    const int by = step > 0 ? 1 : count - 1;
+    for (int index = (tabs->currentIndex() + by) % count; index != tabs->currentIndex(); index = (index + by) % count) {
+        if (tabs->isTabEnabled(index) && tabs->isTabVisible(index)) {
+            tabs->setCurrentIndex(index);
+            return;
+        }
+    }
+}
 
 int WheelNotches::add(const QWheelEvent& event) {
     const int delta = event.angleDelta().y();
