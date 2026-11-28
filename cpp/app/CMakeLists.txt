@@ -19,6 +19,7 @@ add_library(vml_app STATIC
     frame_types.cpp
     cvvdp_display_dialog.cpp
     frame_drag.cpp
+    dev_tools.cpp
     dialogs.cpp
     export_image.cpp
     export_indicator.cpp
@@ -45,6 +46,7 @@ add_library(vml_app STATIC
     main_window_options.cpp
     main_window_rows.cpp
     resample_target_dialog.cpp
+    main_window_dev.cpp
     main_window_run.cpp
     notifier.cpp
     main_window_run_files.cpp
@@ -53,6 +55,8 @@ add_library(vml_app STATIC
     metric_list.cpp
     metric_order.cpp
     popup_panel.cpp
+    ffmpeg_setup_dialog.cpp
+    in_place_name.cpp
     graph_legend.cpp
     text_panel.cpp
     options_panel.cpp

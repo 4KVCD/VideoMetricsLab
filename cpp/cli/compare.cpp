@@ -873,7 +873,7 @@ void say_timed_out_videos(const std::vector<TestVideo*>& targets, const RunWatch
 // `read_whole_files` by reading those that do not. A port of the Python
 // app's command line's cli.run.
 void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targets, const std::vector<VmafJob>& jobs,
-         int parallel, bool gpu_metrics_together, bool read_whole_files,
+         bool gpu_metrics_together, bool read_whole_files,
          const std::optional<std::filesystem::path>& cache_folder, Progress& progress, const CancelToken& cancel,
          RunWatch& watch) {
     // The line being redrawn is drawn with new figures once a second while
@@ -1016,7 +1016,7 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
         }
     };
     run_jobs(
-        jobs, parallel, events,
+        jobs, events,
         // Each job on its own token with --video-timeout (RunWatch): the
         // runner is given the job of `jobs` itself, so its place is its index.
         [&environment, &jobs, &watch](const VmafJob& job, const VmafOptions& options,
@@ -1026,15 +1026,13 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
             return run_job_task(environment, job, options, on_progress, on_status, own);
         },
         [&environment, &jobs, &watch](const VmafJob& job, const std::vector<std::string>& keys, bool together,
-                                      int concurrent_cpu_tasks, const PerceptualHooks& hooks,
-                                      const CancelToken& token) {
-            const PerceptualRequest request{environment,        job.source_info,         job.distorted_info,
-                                            job.options,        job.perceptual_backends, job.cvvdp,
-                                            concurrent_cpu_tasks};
+                                      const PerceptualHooks& hooks, const CancelToken& token) {
+            const PerceptualRequest request{environment, job.source_info,         job.distorted_info,
+                                            job.options, job.perceptual_backends, job.cvvdp};
             return run_perceptual_task(request, keys, together, hooks,
                                        watch.token(static_cast<std::size_t>(&job - jobs.data()), token));
         },
-        gpu_metrics_together, environment.cores, cancel);
+        gpu_metrics_together, cancel);
 }
 
 // The window's warning before SSIMULACRA2 or Butteraugli on the CPU for a
@@ -2749,7 +2747,6 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.gpu_decode || arguments.no_gpu_decode, "--gpu-decode");
     left_out(arguments.vvc_decoder || arguments.no_gpu_decode, "--vvc-decoder");
     left_out(!gpu_from_settings, "--gpu");
-    left_out(arguments.parallel.has_value(), "--parallel");
     left_out(arguments.frame_counts.has_value(), "--frame-counts");
     left_out(arguments.test_remuxes.has_value(), "--test-remuxes");
     left_out(arguments.profile.cache_dir || arguments.profile.no_cache, "--cache-dir");
@@ -2961,6 +2958,9 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     for (const std::string& note : unused_argument_notes(comparisons)) {
         progress->message(note);
     }
+    if (arguments.parallel) {
+        progress->message("note: --parallel is no longer used: the CPU's metrics are calculated one video at a time");
+    }
     for (const std::string& condition : saved_left_out) {
         progress->message("note: --segments " + segments_source(arguments) + ": " + condition +
                           " is left out: its metric is not compared (-m)");
@@ -3004,7 +3004,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             const FingerprintsAhead fingerprints_ahead(scores.save ? references_saved(targets, jobs)
                                                                    : std::vector<std::filesystem::path>{});
             const BlackBarsAhead bars_ahead(jobs, tools.ffmpeg.path);
-            run(run_environment(tools, jobs), targets, jobs, arguments.parallel.value_or(settings.parallel_jobs),
+            run(run_environment(tools, jobs), targets, jobs,
                 arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together,
                 arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts,
                 scores.save ? std::optional(cache_folder) : std::nullopt, *progress, cancel, watch);

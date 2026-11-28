@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "dev_tools.h"
 #include "keyboard.h"
 #include "main_window.h"
 #include "options_panel.h"
@@ -349,6 +350,13 @@ TEST(Keyboard, TheShortcutsTakeNoKeyAlreadyTaken) {
     // A plain letter stops typing everywhere but Video Compare.
     EXPECT_FALSE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::window).isEmpty());
     EXPECT_TRUE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::video_compare).isEmpty());
+    // The developers' keys (VML_DEV=1) are taken before any shortcut, so none
+    // can be given to an action.
+    for (const dev::Key& key : dev::keys()) {
+        for (const KeyGroup group : {KeyGroup::window, KeyGroup::video_compare}) {
+            EXPECT_FALSE(refused_key(key.keys, group).isEmpty()) << key.keys.toString().toStdString();
+        }
+    }
 }
 
 // What the property means: Tab from a table with rows reaches the next

@@ -83,6 +83,7 @@ class ClickTwice;
 class ElidedLabel;
 class CvvdpDisplayDialog;
 class FfmpegDownload;
+class FfmpegSetupDialog;
 class FileWrites;
 class StreamRecords;
 class BdRatePanel;
@@ -97,6 +98,11 @@ class Notifier;
 class OptionsPanel;
 class QuietTabWidget;
 class RunWorker;
+enum class FakeRun : int;  // run_worker.h
+namespace dev {
+enum class Command;  // dev_tools.h
+class Overlay;
+}  // namespace dev
 class ScrollingPage;
 class SettingsPanel;
 class UpdateOffer;
@@ -152,10 +158,8 @@ enum Column : int {
     col_vmaf_yuv_y,
     col_vmaf_yuv_u,
     col_vmaf_yuv_v,
-    // A row's remove mark and its send-to-graph mark (RemoveMarkDelegate),
-    // shown first.
+    // A row's remove mark (RemoveMarkDelegate), shown first.
     col_remove,
-    col_graph,
     column_count,
 };
 
@@ -197,7 +201,7 @@ struct CompletedRun {
     // when the rest arrives.
     bool partial = false;
     // Its line on Metric Graphs, kept by a run that replaces it to update
-    // the same line (its colour, whether it is hidden or removed stay).
+    // the same line (its colour and whether it is hidden stay).
     std::string graph_identity = new_graph_identity();
     // Its name in saved runs and the graphs: the test video's, or the one a
     // saved run or saved scores were given.
@@ -366,6 +370,11 @@ private:
     void offer_restart(const QString& what);
     QString restart_note_;  // the kept note of a restart to make, taken away if the setting goes back
     bool restart_on_close_ = false;  // Restart now chosen: started again as the window closes
+    dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
+    int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
+    // The next run started is faked (dev_tools.h): taken by start_run_worker.
+    FakeRun fake_run_{};                // none
+    bool dev_fake_run_active_ = false;  // the run under way is a faked one
     void notify_failed(const QString& text);
     void save_settings();
 
@@ -523,11 +532,8 @@ private:
     // Removes `rows` (indexes into rows_) and their CVVDP display rows, and
     // their lines from Metric Graphs: Remove selected's, a row's remove mark's.
     void remove_distorted_rows(std::set<int, std::greater<>> rows);
-    // Whether row `row` has scores whose line the user removed from Metric
-    // Graphs: its send mark brings it back.
-    bool line_removed(int row) const;
-    // The rows' marks drawn again (a run started or ended, a line removed or
-    // back), in the frozen columns' own view too.
+    // The rows' remove marks drawn again (a run started or ended), in the
+    // frozen columns' own view too.
     void repaint_row_marks();
     void on_remove_all_distorted();
     // The footer's note: Remove all's or Start over's line while one is
@@ -687,6 +693,11 @@ private:
     void use_keyboard_shortcuts();
     // Runs a window-wide action of key_bindings.h by its id.
     void run_action(const std::string& id);
+    // The developers' tools (dev_tools.h, main_window_dev.cpp), with VML_DEV=1.
+    void add_dev_tools();
+    void run_dev_command(dev::Command command);
+    void restart_for_dev();
+    void next_fake_state();
     void run_command(Command command);
     void show_shortcuts();
     // Says how an export went on the indicator (export_indicator.h).
@@ -800,7 +811,6 @@ private:
     // answered by the window, as the tab open has them.
     void build_export_panel();
     ExportPanel::Videos export_panel_videos() const;
-    SaveButton* tab_save() const;
     void export_from_panel(bool selection);
     // The bitrate the Saved results tab's exports draw for the selected
     // comparisons' files that are not those their scores were saved for
@@ -874,8 +884,6 @@ private:
     void set_run_ui_active(bool active);
     // Called from the writes' thread: locks run `run`'s saved-scores folders.
     void add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all);
-    int parallel_jobs() const;
-    void on_parallel_jobs_changed(bool on);
     void on_cancel_clicked();
     void on_pause_clicked();
     void on_job_started(int index);
@@ -1075,6 +1083,13 @@ private:
     QPushButton* locate_ffmpeg_button_ = nullptr;
     QPushButton* download_ffmpeg_button_ = nullptr;  // Windows only
     FfmpegDownload* ffmpeg_download_ = nullptr;  // while one runs
+    // FFmpeg's setup while it is open: the one dialog for an ffmpeg the app
+    // can't use, where what goes wrong on the way is said (issue #239).
+    QPointer<FfmpegSetupDialog> ffmpeg_setup_;
+    // Opens it (or keeps it open), `problem` on its line; empty: none.
+    void open_ffmpeg_setup(const QString& problem = {});
+    // What it says is wrong, from tools_status_.
+    QString ffmpeg_setup_text(const ToolsStatus& status) const;
     QuietTabWidget* tabs_ = nullptr;
     QGroupBox* files_box_ = nullptr;
     QLineEdit* source_edit_ = nullptr;
@@ -1098,7 +1113,6 @@ private:
     QPushButton* run_button_ = nullptr;
     QPushButton* pause_button_ = nullptr;
     QPushButton* cancel_button_ = nullptr;
-    QCheckBox* parallel_jobs_check_ = nullptr;
     QPushButton* load_button_ = nullptr;
     QPushButton* add_files_button_ = nullptr;
     std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
