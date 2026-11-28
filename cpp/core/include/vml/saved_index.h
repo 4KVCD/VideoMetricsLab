@@ -71,9 +71,11 @@ std::filesystem::path file(const std::filesystem::path& base);
 std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem::path& base,
                                                           const std::function<bool()>& stopped = {});
 
-// About to change the comparison in `folder` (<base>/v2/<name>): should the
-// process end before changed() (a crash), every listing reads it again (for
-// a day). A listing that read it meanwhile does not write what it read.
+// About to change the comparison in `folder` (<base>/v2/<name>): until
+// changed(), every listing reads it again (should the process end first, a
+// crash, for a day). A listing that took the folder's stamp before this
+// does not write what it read (the stamp has moved); one that took it
+// after writes what it reads, and the folder stays marked until changed().
 // Every change of a folder is begun with changing() and ended with
 // changed().
 void changing(const std::filesystem::path& folder);
