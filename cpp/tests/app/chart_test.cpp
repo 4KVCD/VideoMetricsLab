@@ -661,6 +661,66 @@ TEST(ExportChartColours, ThePaletteAskedForWithTheColoursChosen) {
 // ten; Home and End go to the ends; + zooms around the cursor and 0 shows
 // all of it again; the menu key opens the right-click menu at the cursor;
 // Esc takes the cursor away (#260's keyboard path to Show frame).
+// The keys' menu opens in the plot, at a frame there is: after the mouse
+// panned the cursor out of view, after a shorter video came in, after its
+// line was hidden; and with no cursor after the graph was emptied.
+TEST_F(ChartTest, TheKeysMenuOpensInViewAtAFrameThereIs) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    std::vector<double> times;
+    for (int frame = 0; frame < 100; ++frame) {
+        times.push_back(frame / 25.0);
+    }
+    const std::vector<double> shorter(times.begin(), times.begin() + 50);
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    std::optional<QPoint> menu;
+    QObject::connect(&chart, &QWidget::customContextMenuRequested, [&](const QPoint& at) { menu = at; });
+    double read = -1;  // the frame's time the readout is given
+    QObject::connect(&chart, &ChartWidget::hovered, [&read](double t, double) { read = t; });
+    const auto press = [&chart](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(&chart, &event);
+    };
+    const auto open_menu = [&] {
+        menu.reset();
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, chart.rect().center(),
+                                chart.mapToGlobal(chart.rect().center()));
+        QCoreApplication::sendEvent(&chart, &event);
+        return menu.has_value() && chart.plot_rect().contains(*menu);
+    };
+    // The menu at a frame's pixel, inside the plot (the last frame's is one
+    // past its right edge).
+    const auto pixel_of = [&chart](double t) {
+        return std::clamp(chart.pixel_for_time(t), chart.plot_rect().left(), chart.plot_rect().right());
+    };
+    press(Qt::Key_End);
+    press(Qt::Key_Plus);
+    chart.bring_into_view(times[5]);  // as a pan with the mouse
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(times[99]));
+    EXPECT_EQ(read, times[99]);
+    // A shorter video: its last frame.
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(shorter.back()));
+    EXPECT_EQ(read, shorter.back());
+    // The longer line hidden, the shorter one left.
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    chart.set_series(1, line_of(shorter, std::vector<float>(shorter.size(), 80.0F)));
+    press(Qt::Key_End);
+    chart.set_series_visible(0, false);
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(shorter.back()));
+    EXPECT_EQ(read, shorter.back());
+    // Emptied, then new lines: no cursor kept, so the view's middle (between
+    // frames 49 and 50: the later).
+    chart.clear();
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(times[50]));
+    EXPECT_EQ(read, times[50]);
+}
+
 TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);

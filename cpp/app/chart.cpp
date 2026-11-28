@@ -35,6 +35,8 @@ namespace vml::app {
 
 namespace {
 
+std::size_t nearest_point(std::span<const double> times, double t);  // below
+
 // Room for the axis labels around the plotting area.
 constexpr int margin_left = 62;
 constexpr int margin_right = 12;
@@ -244,7 +246,22 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
 void ChartWidget::set_series(int key, ChartSeries series) {
     series_.insert_or_assign(key, std::move(series));
     forget_view_off_the_data();
+    keep_key_cursor_on_the_data();
     invalidate(true);
+}
+
+void ChartWidget::keep_key_cursor_on_the_data() {
+    // On a point of the lines shown now (a shorter video's last, say), or,
+    // with none, gone.
+    if (!key_time_) {
+        return;
+    }
+    const std::span<const double> times = key_times();
+    if (times.empty()) {
+        key_time_.reset();
+        return;
+    }
+    key_time_ = times[nearest_point(times, *key_time_)];
 }
 
 void ChartWidget::forget_view_off_the_data() {
@@ -283,6 +300,7 @@ void ChartWidget::remove_series(const std::vector<int>& keys) {
     }
     if (removed) {
         forget_view_off_the_data();
+        keep_key_cursor_on_the_data();
         invalidate(true);
     }
 }
@@ -292,6 +310,7 @@ void ChartWidget::set_series_visible(int key, bool visible) {
     if (found != series_.end() && found->second.visible != visible) {
         found->second.visible = visible;
         forget_view_off_the_data();
+        keep_key_cursor_on_the_data();
         invalidate(true);
     }
 }
@@ -337,6 +356,7 @@ void ChartWidget::set_band(std::optional<ChartBand> band) {
 void ChartWidget::clear() {
     series_.clear();
     band_.reset();
+    key_time_.reset();
     invalidate(true);
 }
 
@@ -1181,13 +1201,18 @@ bool ChartWidget::event(QEvent* event) {
         static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Keyboard) {
         const std::span<const double> times = key_times();
         if (!times.empty()) {
-            if (!key_time_) {  // none yet: the view's middle
-                const auto [lo, hi] = x_range();
-                move_key_cursor((lo + hi) / 2.0);
-            }
+            // On a point there is, in view: the mouse may have panned or
+            // zoomed away from it, or its hover left it between points. None
+            // yet: the view's middle.
+            const auto [lo, hi] = x_range();
+            move_key_cursor(times[nearest_point(times, key_time_.value_or((lo + hi) / 2.0))]);
             // At the cursor, at the top of the lines: a height every point
-            // is at or below, as the keys' readout (move_key_cursor).
-            emit customContextMenuRequested(QPoint(pixel_for_time(*key_time_), lines_rect().top() + 1));
+            // is at or below, as the keys' readout (move_key_cursor). Inside
+            // the plot, whose menus open there only: the last point's pixel
+            // is one past its right edge.
+            const QRect plot = plot_rect();
+            emit customContextMenuRequested(
+                QPoint(std::clamp(pixel_for_time(*key_time_), plot.left(), plot.right()), lines_rect().top() + 1));
             event->accept();
             return true;
         }

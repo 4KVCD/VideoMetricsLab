@@ -248,6 +248,8 @@ private:
     std::span<const double> key_times() const;
     // The keys' cursor to `t`, brought into view, read out (hovered).
     void move_key_cursor(double t);
+    // After the lines changed: the keys' cursor on a point of those shown.
+    void keep_key_cursor_on_the_data();
     // The time axis zoomed by `factor` around `anchor`, which stays where it
     // is: the wheel's and the keys' zoom.
     void zoom_by(double anchor, double factor);
