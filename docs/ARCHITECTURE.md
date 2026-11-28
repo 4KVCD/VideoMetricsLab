@@ -178,15 +178,18 @@ take (a read-only file, one held open, a disk all but full) leaves an empty
 every folder; a mark left by a crash has the folder read again at every
 listing (for a day). Each folder's changes are counted, and a listing,
 which reads folders outside the lock, writes a folder only where none
-was counted since it began, so a change made meanwhile is never overwritten
-by its older reading. Each listing reads the cache folder's names once, to
+was counted since it read it, so a change made meanwhile is never
+overwritten by its older reading (a listing loads only the folders with a
+change going on; a Delete forgets the rest of a folder's count). Each listing reads the cache folder's names once, to
 read in folders made by other programs and drop those deleted (a cache
 folder it cannot open or reach, as a junction whose target is away, leaves
 the index as it is; the window's listings and Settings' count can be
 stopped, and are when the window closes); a folder with a file
 that could not be read (held open by another program) is read again at the
-next listing; a change another program makes *inside* a folder is seen
-only after a rebuild. A rollback journal wherever the index is used from,
+next listing, even after a reading of every folder for the marker; a change another program makes *inside* a folder is seen
+only after a rebuild. Each use of the index waits 30 s in all for other
+processes' locks, SQLite's waits and the retries at opening together. A
+rollback journal wherever the index is used from,
 with every commit on the disk before it returns: SQLite's write-ahead log
 cannot be shared over a network, and a cache can be used both on the PC
 that holds it and from another over the network.
