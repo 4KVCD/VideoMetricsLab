@@ -2,8 +2,7 @@
 // "Exports"): the archive, "everything for these encodes", in one place.
 // Which videos (the open tab's selection, or every scored video), what it
 // includes (Settings' Exports include itself, not a copy: a change here is
-// saved there), the weak segment rules, and the folder it is written to;
-// and a link to the open tab's own one-click save, for the one-off.
+// saved there), the weak segment rules, and the folder it is written to.
 #pragma once
 
 #include <QString>
@@ -27,7 +26,6 @@ struct Settings;
 }
 
 namespace vml::app {
-
 
 class ExportPanel : public PopupPanel {
     Q_OBJECT

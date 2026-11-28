@@ -29,8 +29,6 @@ QLabel* heading(const QString& text) {
     return label;
 }
 
-// The most the On this tab link takes, in pixels.
-
 bool has(const std::vector<std::string>& keys, const std::string& key) {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
