@@ -175,6 +175,20 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     EXPECT_EQ(button.accessibleName().toStdString(), "Save graph");
     QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.arrow_rect().left() / 2, button.height() / 2));
     EXPECT_EQ(saved, 2);
+
+    // Right-to-left (Arabic): the arrow is at its left, as the style mirrors
+    // its glyph and words, and still opens Save as...; its words still save.
+    button.resize(button.sizeHint());
+    button.setLayoutDirection(Qt::RightToLeft);
+    EXPECT_EQ(button.arrow_rect().left(), 0);
+    QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.width() - 10, button.height() / 2));
+    EXPECT_EQ(saved, 3);
+    close_popup();
+    QTest::mousePress(&button, Qt::LeftButton, {}, button.arrow_rect().center());
+    QTest::mouseRelease(&button, Qt::LeftButton, {}, button.arrow_rect().center());
+    EXPECT_TRUE(shown);
+    EXPECT_EQ(menus, 4);
+    EXPECT_EQ(saved, 3);
 }
 
 }  // namespace

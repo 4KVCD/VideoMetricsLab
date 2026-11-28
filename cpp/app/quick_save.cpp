@@ -318,7 +318,13 @@ QString SaveButton::summary() const {
 
 int SaveButton::arrow_width() const { return fontMetrics().height() + 4; }
 
-QRect SaveButton::arrow_rect() const { return {width() - arrow_width(), 0, arrow_width(), height()}; }
+QRect SaveButton::arrow_rect() const {
+    return {isRightToLeft() ? 0 : width() - arrow_width(), 0, arrow_width(), height()};
+}
+
+QRect SaveButton::label_rect() const {
+    return {isRightToLeft() ? arrow_width() : 0, 0, width() - arrow_width(), height()};
+}
 
 QSize SaveButton::sizeHint() const {
     // The words and glyph as a push button sizes them, and the arrow.
@@ -355,7 +361,12 @@ void SaveButton::open_menu() {
     save_as(menu);
     if (!menu.isEmpty()) {
         setDown(true);
-        menu.exec(mapToGlobal(QPoint(0, height())));
+        // Under it, from its start edge: its right in a right-to-left language.
+        QPoint at = mapToGlobal(QPoint(0, height()));
+        if (isRightToLeft()) {
+            at.rx() += width() - menu.sizeHint().width();
+        }
+        menu.exec(at);
         setDown(false);
     }
 }
@@ -386,25 +397,26 @@ void SaveButton::keyPressEvent(QKeyEvent* event) {
 }
 
 void SaveButton::paintEvent(QPaintEvent* /*event*/) {
-    // The button, its glyph and words left of the arrow; then the divider
-    // and the arrow, in the text's color (greyed when disabled).
+    // The button, its glyph and words beside the arrow (the style mirrors
+    // them in a right-to-left language); then the divider and the arrow, in
+    // the text's color (greyed when disabled).
     QStylePainter painter(this);
     QStyleOptionButton option;
     initStyleOption(&option);
     painter.drawControl(QStyle::CE_PushButtonBevel, option);
     QStyleOptionButton words = option;
-    words.rect = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this);
-    words.rect.setRight(arrow_rect().left() - 1);
+    const QRect label = label_rect();
+    words.rect = style()->subElementRect(QStyle::SE_PushButtonContents, &option, this) & label;
     if (shows_words() && width() < sizeHint().width()) {
         // Short of its full width: the words take the padding's room.
-        words.rect = QRect(4, 0, arrow_rect().left() - 4, height());
+        words.rect = isRightToLeft() ? label.adjusted(0, 0, -4, 0) : label.adjusted(4, 0, 0, 0);
     }
     if (!shows_words()) {
-        // The glyph alone, centered left of the arrow; the words stay its
+        // The glyph alone, centered beside the arrow; the words stay its
         // tooltip's and accessible name.
         words.text.clear();
         words.iconSize = QSize(16, 16);
-        words.rect = QRect(0, 0, arrow_rect().left(), height());
+        words.rect = label;
     }
     painter.drawControl(QStyle::CE_PushButtonLabel, words);
     const QColor ink = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
@@ -413,12 +425,13 @@ void SaveButton::paintEvent(QPaintEvent* /*event*/) {
     QColor line = ink;
     line.setAlphaF(0.35F);
     painter.setPen(QPen(line, 1));
-    painter.drawLine(QPointF(arrow.left() + 0.5, arrow.top() + 6), QPointF(arrow.left() + 0.5, arrow.bottom() - 5));
+    const qreal divider = isRightToLeft() ? arrow.right() + 0.5 : arrow.left() + 0.5;
+    painter.drawLine(QPointF(divider, arrow.top() + 6), QPointF(divider, arrow.bottom() - 5));
     QPen chevron(ink, 1.4);
     chevron.setCapStyle(Qt::RoundCap);
     chevron.setJoinStyle(Qt::RoundJoin);
     painter.setPen(chevron);
-    const QPointF middle(arrow.center().x() + 1.0, arrow.center().y() + 1.0);
+    const QPointF middle(arrow.center().x() + (isRightToLeft() ? -1.0 : 1.0), arrow.center().y() + 1.0);
     QPainterPath path;
     path.moveTo(middle + QPointF(-3.5, -1.75));
     path.lineTo(middle + QPointF(0, 1.75));

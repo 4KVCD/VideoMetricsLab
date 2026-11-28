@@ -149,9 +149,10 @@ public:
     // What it saves, or why it can't: its tooltip's first line, as plain
     // text (the window may show tooltips as rich text).
     QString summary() const;
-    // Opens Save as... under the button.
+    // Opens Save as... under the button, from its start edge.
     void open_menu();
-    // The arrow's part of the button, at its right.
+    // The arrow's part of the button, at its end: the right, or the left in
+    // a right-to-left language, where the style mirrors its glyph and words.
     QRect arrow_rect() const;
     // Whether it is wide enough to show its words (else glyph and arrow).
     bool shows_words() const;
@@ -172,6 +173,8 @@ private:
     // How much of its side padding it gives up before showing no words.
     static constexpr int padding_given_up = 12;
     int arrow_width() const;
+    // The rest of the button, beside the arrow: its glyph and words.
+    QRect label_rect() const;
     SaveKind kind_;
 };
 
