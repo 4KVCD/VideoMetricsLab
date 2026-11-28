@@ -469,16 +469,21 @@ bool delete_saved_comparison(const std::filesystem::path& base, const SavedCompa
 
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons) {
-    // The index told once, after all of them: should the process end before
-    // that, the next listing drops what is gone from v2 (it reads v2's names).
-    std::vector<bool> gone;
+    // The index told once before and once after all of them (one
+    // transaction each): should the process end in between, the next
+    // listing reads what is left of them again.
     std::vector<std::filesystem::path> folders;
     for (const SavedComparison& comparison : comparisons) {
-        std::optional<std::filesystem::path> folder = delete_one(base, comparison);
-        gone.push_back(folder.has_value());
-        if (folder) {
-            folders.push_back(std::move(*folder));
+        std::error_code error;
+        const std::filesystem::path folder = base / "v2" / comparison.folder.filename();
+        if (!comparison.folder.filename().empty() && std::filesystem::is_directory(folder, error)) {
+            folders.push_back(folder);
         }
+    }
+    saved_index::changing(folders);
+    std::vector<bool> gone;
+    for (const SavedComparison& comparison : comparisons) {
+        gone.push_back(delete_one(base, comparison).has_value());
     }
     saved_index::changed(folders);
     return gone;

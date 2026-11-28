@@ -17,9 +17,10 @@
 // is not seen until the index is made again (rebuild: Settings > Saved
 // Results).
 //
-// Several processes may use it at once (the window and vml-cli): each waits
-// for the other's writes. On a network drive, where SQLite's write-ahead log
-// cannot be used, it keeps a rollback journal instead.
+// Several processes may use it at once (the window and vml-cli, on this PC
+// or over the network): each waits for the other's writes. It keeps a
+// rollback journal wherever it is used from: SQLite's write-ahead log
+// cannot be shared over a network.
 #pragma once
 
 #include <chrono>
@@ -70,12 +71,20 @@ std::filesystem::path file(const std::filesystem::path& base);
 std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem::path& base,
                                                           const std::function<bool()>& stopped = {});
 
-// About to change the comparison in `folder` (<base>/v2/<name>): should the
-// process end before changed() (a crash), the next listing reads it again.
+// About to change the comparison in `folder` (<base>/v2/<name>): until
+// changed(), every listing reads it again (should the process end first, a
+// crash, for a day). A listing that took the folder's stamp before this
+// does not write what it read (the stamp has moved); one that took it
+// after writes what it reads, and the folder stays marked until changed().
+// Every change of a folder is begun with changing() and ended with
+// changed().
 void changing(const std::filesystem::path& folder);
+// The same for several folders of one base, in one transaction.
+void changing(const std::vector<std::filesystem::path>& folders);
 
 // The comparison in `folder` changed (saved, scores added or deleted, its
-// files recorded) or is gone: read again into the index now.
+// files recorded) or is gone: read again into the index now, under its
+// write lock, so that of two changes the last told writes the newest.
 void changed(const std::filesystem::path& folder);
 // The same for several folders of one base, in one transaction (a Delete of
 // many: one each was 25 ms a comparison on a VM runner's disk, most of it

@@ -14,7 +14,11 @@
 #include <gtest/gtest.h>
 
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #include <share.h>
+#include <windows.h>
+#include <sddl.h>
 #endif
 
 #include <algorithm>
@@ -1204,6 +1208,486 @@ TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
     keys = listed();
     EXPECT_EQ(keys.size(), 4U);
     EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
+}
+
+// #286, after its merge (the maintainer's repro): a change saved while a
+// listing or a Rebuild reads the folders was lost from the index for good.
+// The listing wrote its older reading of the folder after the change had
+// written its own. The change is made from `stopped`, which the reading asks
+// between folders: after the first folder is read, before the second.
+void change_during_reading(bool first_listing) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const MetricRequestSpec psnr = *request.metric("psnr");
+    int calls = 0;
+    const auto stopped = [&] {
+        if (++calls == 2) {
+            for (const char* name : {"a.mp4", "b.mp4"}) {
+                clear_metrics(cache, folder / "s.mp4", folder / name, request.recipe, {psnr});
+            }
+        }
+        return false;
+    };
+    if (first_listing) {
+        for (const char* end : {"", "-wal", "-shm", "-journal"}) {
+            std::filesystem::remove(saved_index::file(cache).string() + end);
+        }
+        ASSERT_TRUE(saved_index::comparisons(cache, stopped).has_value());
+    } else {
+        ASSERT_TRUE(saved_index::rebuild(cache, stopped).has_value());
+    }
+    for (const SavedComparison& comparison : list_saved_comparisons(cache)) {
+        const std::vector<std::string> keys = comparison.keys();
+        EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0) << comparison.label << " still lists PSNR";
+    }
+}
+
+TEST(MetricCache, AChangeDuringARebuildIsKept) { change_during_reading(false); }
+TEST(MetricCache, AChangeDuringAFirstListingIsKept) { change_during_reading(true); }
+
+// #287's review: every comparison keeps a row of its changes, so a listing
+// loads only the folders with a change going on and takes each other
+// folder's stamp as it reads it; a Delete forgets the row. A comparison read
+// by a first listing and then deleted (the Delete told) came back from that
+// listing's older reading: no row before, none after, the stamps the same.
+// The listing does not write a folder gone by then.
+TEST(MetricCache, ADeleteDuringAFirstListingLeavesNoGhost) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    ASSERT_EQ(listed.size(), 2U);
+    // The first read (folders are read in name order).
+    std::sort(listed.begin(), listed.end(), [](const auto& a, const auto& b) { return a.folder < b.folder; });
+    for (const char* end : {"", "-wal", "-shm", "-journal"}) {
+        std::filesystem::remove(saved_index::file(cache).string() + end);
+    }
+    int calls = 0;
+    const auto stopped = [&] {
+        if (++calls == 2) {  // the first folder read, the second not yet
+            EXPECT_EQ(delete_saved_comparisons(cache, {listed.front()}), std::vector<bool>{true});
+        }
+        return false;
+    };
+    // That listing's own answer: the next one drops a ghost anyway.
+    const std::optional<std::vector<IndexedComparison>> after = saved_index::comparisons(cache, stopped);
+    ASSERT_TRUE(after.has_value());
+    ASSERT_EQ(after->size(), 1U);
+    EXPECT_EQ(after->front().name, platform::path_text(listed.back().folder.filename()));
+}
+
+// The same crash variant: a listing that read a folder while it was being
+// saved cleared its mark, so a save that went on and then ended before
+// telling the index (a crash) left the half-saved row for good. The mark
+// stays until the save tells the index.
+TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    const std::vector<SavedComparison> before = list_saved_comparisons(cache);
+    ASSERT_EQ(before.size(), 1U);
+    const std::size_t scores = before.front().scores.size();
+    const std::filesystem::path a_score = before.front().scores.front().file;
+
+    saved_index::changing(saved);  // a save begins
+    std::filesystem::copy_file(a_score, saved / "vmaf_0001.npz");
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 1);  // read half-saved
+    std::filesystem::copy_file(a_score, saved / "vmaf_0002.npz");  // goes on, then the process ends
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 2);
+}
+
+// #286's bug check: a cache reached both through its local path and over
+// the network lost changes, each open switching the index's journal
+// between a write-ahead log (local) and a rollback journal (network):
+// "database is locked" and I/O errors. It is a rollback journal wherever it
+// is used from, and one an earlier build made with a write-ahead log is
+// changed to one where it is opened locally (over the network, the folders
+// are read instead). The file's header says which (bytes 18 and 19: 1, a
+// rollback journal; 2, a write-ahead log).
+TEST(MetricCache, TheSavedResultsIndexKeepsOneJournal) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    const auto journal = [&cache] {
+        std::ifstream file(saved_index::file(cache), std::ios::binary);
+        char header[20] = {};
+        file.read(header, sizeof header);
+        return std::pair<int, int>(header[18], header[19]);
+    };
+    EXPECT_EQ(journal(), std::pair(1, 1));
+    EXPECT_FALSE(std::filesystem::exists(saved_index::file(cache).string() + "-wal"));
+
+    {  // As an earlier build left it.
+        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(18);
+        file.write("\x02\x02", 2);
+    }
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
+    EXPECT_EQ(journal(), std::pair(1, 1));
+}
+
+#ifdef _WIN32
+// #286's bug check: one listing that could not open v2 (access denied, a
+// share dropping out) took every comparison for deleted and dropped them all
+// from the index, which then read every folder again at the next listing. It
+// keeps the index as it is, as for a listing cut short.
+TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const std::filesystem::path v2 = cache / "v2";
+    const auto set_access = [&v2](const wchar_t* sddl) {
+        PSECURITY_DESCRIPTOR descriptor = nullptr;
+        const bool set = ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor,
+                                                                              nullptr) &&
+                         SetFileSecurityW(v2.c_str(), DACL_SECURITY_INFORMATION, descriptor);
+        LocalFree(descriptor);
+        return set;
+    };
+    // Its contents may not be listed (FILE_LIST_DIRECTORY denied to everyone).
+    ASSERT_TRUE(set_access(L"D:P(D;;0x1;;;WD)(A;OICI;FA;;;WD)"));
+    std::error_code unlisted;
+    std::filesystem::directory_iterator{v2, unlisted};
+    const std::optional<std::vector<IndexedComparison>> while_denied = saved_index::comparisons(cache);
+    ASSERT_TRUE(set_access(L"D:P(A;OICI;FA;;;WD)"));
+    EXPECT_TRUE(unlisted);
+    ASSERT_TRUE(while_denied.has_value());
+    EXPECT_EQ(while_denied->size(), 2U);
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+}
+#endif
+
+// #286's bug check: damage inside the index file (its header whole, a table
+// page overwritten) was found only by a later read or write, which logged it,
+// so every listing read the folders from then on, and Rebuild failed on it
+// too. Damage found by any statement now deletes the file, which is made
+// again from the folders.
+TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const auto damage = [&cache] {
+        // Its first page (the header and the schema) kept, the rest overwritten.
+        const std::uintmax_t size = std::filesystem::file_size(saved_index::file(cache));
+        ASSERT_GT(size, 4096U);
+        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(4096);
+        const std::string junk(static_cast<std::size_t>(size - 4096), 'x');
+        file.write(junk.data(), static_cast<std::streamsize>(junk.size()));
+    };
+    damage();
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_EQ(listed->size(), 2U);
+    damage();
+    EXPECT_EQ(saved_index::rebuild(cache), 2);
+    EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
+}
+
+#ifdef _WIN32
+// #286's bug check: a file that could not be read once (an antivirus scan, a
+// backup, OneDrive holding it) left its comparison out of the index for good
+// (context.json), or its reference unknown (identity.json), so that any file
+// at that path was "found". A folder with a file there but not read is read
+// again at the next listing instead.
+TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    std::vector<std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        saved.push_back(
+            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const auto held_during_rebuild = [&cache](const std::filesystem::path& file) {
+        // Opened sharing nothing, as a scan or a backup can.
+        int held = -1;
+        EXPECT_EQ(_wsopen_s(&held, file.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+        const std::optional<int> read = saved_index::rebuild(cache);
+        _close(held);
+        return read;
+    };
+    EXPECT_EQ(held_during_rebuild(saved[0] / "context.json"), 1);
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+
+    held_during_rebuild(saved[0] / "identity.json");
+    const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(cache);
+    ASSERT_TRUE(indexed.has_value());
+    ASSERT_EQ(indexed->size(), 2U);
+    for (const IndexedComparison& comparison : *indexed) {
+        EXPECT_FALSE(comparison.source_identity.empty()) << comparison.label;
+    }
+}
+
+// The same where a change tells the index (changed()): PSNR cleared while
+// context.json is held, the row stays as it was (not dropped as unreadable),
+// and is read again once the file is free.
+TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    const std::size_t listed_while_held = list_saved_comparisons(cache).size();
+    _close(held);
+    EXPECT_EQ(listed_while_held, 1U);
+    const std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    ASSERT_EQ(listed.size(), 1U);
+    const std::vector<std::string> keys = listed.front().keys();
+    EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0);
+}
+
+// A change the index could not take (its marker: every folder read at the
+// next listing), that listing made while a file of the folder was held
+// open: the folder was not written, the marker went, and its row stayed as
+// it was before the change for good. It is marked instead, and read again.
+TEST(MetricCache, AFolderHeldDuringAReadingOfEveryFolderIsReadAgain) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    identity["source"]["path"] = "Y:/elsewhere/s.mp4";
+    touch(saved / "identity.json", identity.dump());
+    touch(cache / "saved_results.stale", "");  // as a change the index could not take leaves it
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    const bool listed_while_held = saved_index::comparisons(cache).has_value();
+    _close(held);
+    EXPECT_TRUE(listed_while_held);
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    ASSERT_EQ(listed->size(), 1U);
+    EXPECT_EQ(listed->front().source_identity, "Y:/elsewhere/s.mp4");
+}
+#endif
+
+#ifdef _WIN32
+// An independent pass over the fixes above: a change made while the index
+// file could not be written (read-only, held open by a backup, the disk
+// full) was lost from it for good: changing() and changed() only logged.
+// Such a change now leaves a marker beside the index, and the next listing
+// that can use it reads every folder; a read-only index is not used (the
+// folders are read).
+TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    const std::filesystem::path index = saved_index::file(cache);
+    const auto lists_psnr = [&cache] {
+        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        const std::vector<std::string> keys = list.empty() ? std::vector<std::string>{} : list.front().keys();
+        return std::count(keys.begin(), keys.end(), "psnr") > 0;
+    };
+    ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_READONLY));
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    EXPECT_FALSE(lists_psnr()) << "while the index file is read-only";
+    ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_NORMAL));
+    EXPECT_FALSE(lists_psnr()) << "once it can be written again";
+    EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale"));
+}
+#endif
+
+#ifdef _WIN32
+// The independent pass: Settings' Delete all (clear_saved_results) removed
+// the folders without telling the index, so one cut short (a file held
+// open, the process ended) left a comparison listed that was no longer there
+// and could not be deleted. It marks and tells the index as Delete does.
+TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    std::vector<std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        saved.push_back(
+            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    std::filesystem::path last;  // the last of a's files by name: removed after its context.json
+    for (const auto& file : std::filesystem::directory_iterator(saved[0])) {
+        last = (std::max)(last, file.path());
+    }
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, last.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    clear_saved_results(cache, false);
+    _close(held);
+    // What is still there is listed (Delete all stops at a file it cannot
+    // remove); what is gone is not.
+    int there = 0;
+    for (const std::filesystem::path& comparison : saved) {
+        there += std::filesystem::exists(comparison / "context.json") ? 1 : 0;
+    }
+    const std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    for (const SavedComparison& comparison : listed) {
+        EXPECT_TRUE(std::filesystem::exists(comparison.folder / "context.json"))
+            << comparison.label << " listed after Delete all, its context.json gone";
+    }
+    EXPECT_EQ(static_cast<int>(listed.size()), there);
+    EXPECT_EQ(cache_summary(cache).comparisons, there);
+}
+#endif
+
+#ifdef _WIN32
+// The independent pass: v2 behind a junction whose target was away for one
+// listing (an unplugged drive) was taken for "nothing saved", and the index
+// was emptied, to read every folder again once it was back. Only a v2 that
+// is not there at all empties it.
+TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    const std::filesystem::path target = folder / "elsewhere";
+    std::filesystem::rename(cache / "v2", target);
+    const std::string link =
+        "cmd /c mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
+    ASSERT_EQ(std::system(link.c_str()), 0);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    std::filesystem::rename(target, folder / "away");
+    EXPECT_TRUE(list_saved_comparisons(cache).empty());  // nothing there to open meanwhile
+    std::filesystem::rename(folder / "away", target);
+    int read = 0;
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache, [&read] {
+        ++read;
+        return false;
+    });
+    std::filesystem::remove(cache / "v2");  // the link only
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_EQ(listed->size(), 2U);
+    EXPECT_EQ(read, 0) << "folders read again: the index was emptied";
+}
+#endif
+
+// The independent pass: Settings' count, the first reading of the index
+// for it (minutes, for a large cache on a share), could not be stopped, so
+// the app went on running hidden after its window closed until it ended.
+// Asked to stop, it reads no further and counts nothing (not falling back to
+// walking every folder); the next count goes on from what was read.
+TEST(MetricCache, SettingsCountStopsWhenAsked) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    int asked = 0;
+    const CacheSummary stopped = cache_summary(cache, [&asked] {
+        ++asked;
+        return true;
+    });
+    EXPECT_GE(asked, 1);
+    EXPECT_EQ(stopped.comparisons, 0);
+    EXPECT_TRUE(stopped.saved.empty());
+    EXPECT_EQ(cache_summary(cache).comparisons, 2);
 }
 
 // A Delete of many tells the index once for them all (one transaction, not

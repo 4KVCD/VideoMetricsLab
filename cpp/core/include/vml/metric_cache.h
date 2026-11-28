@@ -291,6 +291,8 @@ std::optional<SavedScore> read_saved_score(const std::filesystem::path& file);
 // without scores, and its label; nothing where there is no context.json, or
 // one this app cannot read.
 std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const std::filesystem::path& folder);
+// The same from a context.json's data, read already.
+std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const nlohmann::json& context);
 
 // The sampled hash (file_fingerprint.h) a saved folder's identity.json
 // records for its reference (`reference`) or test video: the key of their
@@ -319,7 +321,10 @@ struct CacheSummary {
     std::uintmax_t bytes = 0;
     std::vector<Comparison> saved;  // newest first
 };
-CacheSummary cache_summary(const std::filesystem::path& base);
+// `stopped`, asked between the folders a first reading of the index reads
+// (and between the files of a count without one), ends the count early
+// with nothing counted: a window closed meanwhile does not wait for it.
+CacheSummary cache_summary(const std::filesystem::path& base, const std::function<bool()>& stopped = {});
 
 // Whether the reference of the comparison saved in `folder` is still where
 // its scores were saved from: a file at its path, and the same file, as its

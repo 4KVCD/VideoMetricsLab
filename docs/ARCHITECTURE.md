@@ -169,13 +169,30 @@ comparison's folder name, label, videos, time, size and score files, and
 what its `identity.json` recorded of the reference. It is an index, not a
 store: the folders stay what the scores are, and the index can always be
 made again from them (a damaged file, an index of another form, Settings >
-Saved Results > Rebuild index). Every writer in core marks a folder before
-changing it and updates the index after (`changing`, `changed`); a mark left
-by a crash has the folder read again at the next listing. Each listing reads
-the cache folder's names once, to read in folders made by other programs and
-drop those deleted; a change another program makes *inside* a folder is
-seen only after a rebuild. A write-ahead log on a local drive; a rollback
-journal on a network drive, where the log's shared memory can't work.
+Saved Results > Rebuild index; damage found by any read or write deletes
+the file). Every writer in core marks a folder before changing it and
+updates the index after (`changing`, `changed`, which reads the folder under
+the write lock; Delete and Delete all mark too); a change the index cannot
+take (a read-only file, one held open, a disk all but full) leaves an empty
+`saved_results.stale` beside it, and the next listing that can use it reads
+every folder; a mark left by a crash has the folder read again at every
+listing (for a day). Each folder's changes are counted, and a listing,
+which reads folders outside the lock, writes a folder only where none
+was counted since it read it, so a change made meanwhile is never
+overwritten by its older reading (a listing loads only the folders with a
+change going on; a Delete forgets the rest of a folder's count). Each listing reads the cache folder's names once, to
+read in folders made by other programs and drop those deleted (a cache
+folder it cannot open or reach, as a junction whose target is away, leaves
+the index as it is; the window's listings and Settings' count can be
+stopped, and are when the window closes); a folder with a file
+that could not be read (held open by another program) is read again at the
+next listing, even after a reading of every folder for the marker; a change another program makes *inside* a folder is seen
+only after a rebuild. Each use of the index waits 30 s in all for other
+processes' locks, SQLite's waits and the retries at opening together. A
+rollback journal wherever the index is used from,
+with every commit on the disk before it returns: SQLite's write-ahead log
+cannot be shared over a network, and a cache can be used both on the PC
+that holds it and from another over the network.
 
 User data lives under `~/.videometricslab/` (settings, the saved scores by
 default, the log), whatever folder the app runs from.

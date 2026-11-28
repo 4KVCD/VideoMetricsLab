@@ -12,6 +12,7 @@
 #include <QString>
 #include <QWidget>
 
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -393,12 +394,17 @@ private:
     std::function<ToolsStatus()> tools_;
     const Dialogs& dialogs_;
     // The saved results being counted (refresh_status), and the folder; a
-    // newer count replaces an older one before it is shown.
+    // newer count replaces an older one before it is shown. The count's
+    // stop: set when a newer one replaces it or the panel goes, so that a
+    // first reading of the index (minutes, for a large cache on a share)
+    // does not keep the app running after its window has closed.
     QFutureWatcher<CacheSummary>* counting_ = nullptr;
+    std::shared_ptr<std::atomic<bool>> counting_stopped_;
     std::filesystem::path counted_folder_;
     // The index being made again (Rebuild index): how many it holds, or
-    // nothing where it could not be made.
+    // nothing where it could not be made; stopped as the panel goes.
     QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
+    std::shared_ptr<std::atomic<bool>> rebuilding_stopped_ = std::make_shared<std::atomic<bool>>(false);
     void rebuild_index();
     void show_index_rebuilt();
     // How many saved results deleting them removed, while it is under way.
