@@ -57,6 +57,7 @@ struct SavedComparison;
 namespace vml::app {
 
 class ClickTwice;
+class InPlaceName;
 
 class MetricList;
 
@@ -157,6 +158,10 @@ public:
     QLabel* ffmpeg_status = nullptr;
     QLineEdit* cache_edit = nullptr;
     QLabel* cache_summary = nullptr;
+    // Rebuild index: the saved results' index read again from their folders
+    // (saved_index.h), and what it found, beside it.
+    QPushButton* rebuild_index_button = nullptr;
+    QLabel* rebuild_index_note = nullptr;
     // Settings > Saved Results' Saved scores box: a card for the score used
     // or for each, and the details panel's columns by their keys.
     QComboBox* saved_pick = nullptr;    // Use: which score (Settings::saved_score_pick)
@@ -207,9 +212,10 @@ public:
     // Weak segments: the profile in use (its name the data, "" for Default),
     // its New, Rename and Delete, and the editor of its rules.
     QComboBox* weak_profile = nullptr;
+    InPlaceName* weak_profile_name = nullptr;  // holds weak_profile; New and Rename type the name in it
     QPushButton* weak_profile_rename = nullptr;
     QPushButton* weak_profile_delete = nullptr;
-    QLabel* weak_profile_delete_line = nullptr;  // Delete's line while it is armed, under the profile row
+    QLabel* weak_profile_delete_line = nullptr;  // Delete's line while it is armed: weak_profile_name's problem line
     SegmentRulesEditor* weak_segments = nullptr;
     QComboBox* decoded_videos = nullptr;
     QComboBox* language = nullptr;
@@ -392,6 +398,11 @@ private:
     // newer count replaces an older one before it is shown.
     QFutureWatcher<CacheSummary>* counting_ = nullptr;
     std::filesystem::path counted_folder_;
+    // The index being made again (Rebuild index): how many it holds, or
+    // nothing where it could not be made.
+    QFutureWatcher<std::optional<int>>* rebuilding_ = nullptr;
+    void rebuild_index();
+    void show_index_rebuilt();
     // How many saved results deleting them removed, while it is under way.
     std::shared_ptr<ClearedResults> cleared_;
     // The saved comparisons read for Delete...'s question, and the folder.
