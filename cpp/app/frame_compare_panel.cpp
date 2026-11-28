@@ -675,10 +675,8 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
 
 void FrameComparePanel::show_keys() {
     guide_label->setText(video_compare_hint());
-    previous_video_button->setToolTip(action_text("previous_video"));
-    next_video_button->setToolTip(action_text("next_video"));
-    previous_video_button->setProperty("vmlTipWithoutShortcut", QVariant());  // the tooltip above is the base
-    next_video_button->setProperty("vmlTipWithoutShortcut", QVariant());
+    set_tip_before_shortcut(previous_video_button, action_text("previous_video"));
+    set_tip_before_shortcut(next_video_button, action_text("next_video"));
     for (const auto& [button, id] : {std::pair{previous_video_button, "previous_video"}, std::pair{next_video_button, "next_video"}}) {
         const std::vector<QKeySequence> keys = keys_for(id);
         if (!keys.empty()) {

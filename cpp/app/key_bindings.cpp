@@ -1,12 +1,16 @@
 #include "key_bindings.h"
 
 #include <QKeyEvent>
+#include <QPointer>
+#include <QTabWidget>
 
 #include <algorithm>
+#include <string>
 #include <utility>
 
 #include <nlohmann/json.hpp>
 
+#include "dev_tools.h"
 #include "i18n.h"
 #include "vml/app_log.h"
 #include "zoom.h"
@@ -24,15 +28,14 @@ KeyBindings& keys_in_use() {
     return bindings;
 }
 
+QPointer<QTabWidget>& named_tabs() {
+    static QPointer<QTabWidget> tabs;
+    return tabs;
+}
+
 MouseBindings& mouse_in_use() {
     static MouseBindings bindings;
     return bindings;
-}
-
-// The keys an action has with `bindings` (the user's, else its defaults).
-std::vector<QKeySequence> keys_with(const KeyAction& action, const KeyBindings& bindings) {
-    const auto changed = bindings.find(action.id);
-    return changed != bindings.end() ? changed->second : action.defaults;
 }
 
 bool window_wide(KeyGroup group) { return group == KeyGroup::window || group == KeyGroup::tabs; }
@@ -141,14 +144,6 @@ QString action_text(std::string_view id) {
         {"export_all", N_("Export")},
         {"settings", N_("Settings")},
         {"shortcuts", N_("Keyboard shortcuts")},
-        {"tab_1", N_("Videos")},
-        {"tab_2", N_("Metric Graphs")},
-        {"tab_3", N_("Worst Frames")},
-        {"tab_4", N_("Video Compare")},
-        {"tab_5", N_("Bitrate Viewer")},
-        {"tab_6", N_("BD-rate")},
-        {"tab_7", N_("Saved Results")},
-        {"tab_8", N_("Settings")},
         {"remove_selected", N_("Remove selected")},
         {"play_pause", N_("Play / pause")},
         {"show_source", N_("Hold to see the source")},
@@ -164,12 +159,18 @@ QString action_text(std::string_view id) {
     if (id == "zoom_100") {
         return percent_text(1.0);
     }
+    if (id.starts_with("tab_") && named_tabs() != nullptr) {  // tab_1 the first
+        const int index = std::stoi(std::string(id.substr(4))) - 1;
+        return named_tabs()->tabText(index).remove(QLatin1Char('&'));
+    }
     if (id.empty()) {
         return app::tr("Nothing");
     }
     const auto found = texts.find(id);
     return found != texts.end() ? app::tr(found->second) : QString::fromUtf8(id.data(), static_cast<qsizetype>(id.size()));
 }
+
+void name_tabs_by(QTabWidget* tabs) { named_tabs() = tabs; }
 
 QString group_text(KeyGroup group) {
     switch (group) {
@@ -185,10 +186,15 @@ QString group_text(KeyGroup group) {
     return {};
 }
 
-std::vector<QKeySequence> keys_for(std::string_view id) {
+std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings) {
+    if (const auto changed = bindings.find(std::string(id)); changed != bindings.end()) {
+        return changed->second;
+    }
     const KeyAction* action = key_action(id);
-    return action != nullptr ? keys_with(*action, keys_in_use()) : std::vector<QKeySequence>{};
+    return action != nullptr ? action->defaults : std::vector<QKeySequence>{};
 }
+
+std::vector<QKeySequence> keys_for(std::string_view id) { return keys_with(id, keys_in_use()); }
 
 bool matches(const QKeyEvent& event, std::string_view id) {
     const QKeySequence pressed(QKeyCombination(event.modifiers() & ~Qt::KeypadModifier, Qt::Key(event.key())));
@@ -337,13 +343,13 @@ QString refused_key(const QKeySequence& keys, KeyGroup group) {
     const QString named = keys.toString(QKeySequence::NativeText);
     // The window's own: moving the focus and between tabs, closing,
     // pressing, the text boxes' editing keys, and the developers' keys
-    // (Ctrl+Alt+Shift+F1 to F7, a branch of their own).
+    // (dev_tools.h, a branch of their own).
     const bool own_key = code == Qt::Key_Tab || code == Qt::Key_Backtab || code == Qt::Key_Escape ||
                          code == Qt::Key_Return || code == Qt::Key_Enter ||
                          // Settings' sections, Metric Graphs' metrics (pass_ctrl_tab_up)
                          (modifiers == Qt::ControlModifier && (code == Qt::Key_PageDown || code == Qt::Key_PageUp)) ||
-                         (modifiers == (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier) &&
-                          code >= Qt::Key_F1 && code <= Qt::Key_F7);
+                         std::any_of(dev::keys().begin(), dev::keys().end(),
+                                     [&keys](const dev::Key& key) { return key.keys == keys; });
     bool editing_key = false;
     for (const QKeySequence::StandardKey standard :
          {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo, QKeySequence::Redo,
@@ -378,7 +384,7 @@ std::optional<std::string> clashing_action(std::string_view id, const QKeySequen
         if (!same_place(other.group, action->group)) {
             continue;
         }
-        const std::vector<QKeySequence> theirs = keys_with(other, bindings);
+        const std::vector<QKeySequence> theirs = keys_with(other.id, bindings);
         if (std::find(theirs.begin(), theirs.end(), keys) != theirs.end()) {
             return std::string(other.id);
         }

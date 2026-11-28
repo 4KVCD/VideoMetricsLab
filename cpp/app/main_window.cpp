@@ -1011,6 +1011,7 @@ void MainWindow::build_ui() {
     // title bar progress button, outside the tabs: Ctrl+Tab did nothing
     // until a Tab or a click moved it. Taken when the window is first shown.
     tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
+    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
     add_shortcuts();
     add_dev_tools();
 }
@@ -1045,15 +1046,33 @@ void MainWindow::add_shortcuts() {
 }
 
 void MainWindow::run_action(const std::string& id) {
-    static const std::map<std::string, Command> commands{
-        {"add_videos", Command::add_videos}, {"choose_reference", Command::choose_reference},
-        {"import_run", Command::import_run}, {"calculate", Command::calculate},
-        {"pause", Command::pause},           {"cancel", Command::cancel},
-        {"export_all", Command::export_all}, {"settings", Command::settings},
-        {"shortcuts", Command::shortcuts},
+    // Most press a button of the window's, so they do what a click would.
+    // Those of the Videos tab go there first; nothing, the tab left as it is,
+    // while the button is grayed (during a run).
+    const auto on_videos = [this](QPushButton* button) {
+        if (button->isEnabled()) {
+            tabs_->setCurrentIndex(tab_videos);
+            button->click();
+        }
     };
-    if (const auto command = commands.find(id); command != commands.end()) {
-        run_command(command->second);
+    if (id == "add_videos") {
+        on_videos(add_files_button_);
+    } else if (id == "choose_reference") {
+        on_videos(source_browse_button_);
+    } else if (id == "import_run") {
+        on_videos(load_button_);
+    } else if (id == "calculate") {
+        run_button_->click();
+    } else if (id == "pause") {
+        pause_button_->click();
+    } else if (id == "cancel") {
+        cancel_button_->click();
+    } else if (id == "export_all") {
+        tab_export_button_->click();  // its panel opens on the press (PopupPanel::open_on_press)
+    } else if (id == "settings") {
+        tabs_->setCurrentIndex(tab_settings);
+    } else if (id == "shortcuts") {
+        show_shortcuts();
     } else if (id.starts_with("tab_")) {
         tabs_->setCurrentIndex(std::stoi(id.substr(4)) - 1);
     } else if (id == "remove_selected") {
@@ -1083,43 +1102,6 @@ void MainWindow::use_keyboard_shortcuts() {
     tip(cancel_button_, "cancel");
     tip(tab_export_button_, "export_all");
     tip(remove_selected_button_, "remove_selected");
-}
-
-void MainWindow::run_command(Command command) {
-    switch (command) {
-    case Command::add_videos:
-    case Command::choose_reference:
-    case Command::import_run: {
-        // On the Videos tab, where the videos go; nothing, the tab left as
-        // it is, while the button is grayed (during a run).
-        QPushButton* button = command == Command::add_videos         ? add_files_button_
-                              : command == Command::choose_reference ? source_browse_button_
-                                                                     : load_button_;
-        if (button->isEnabled()) {
-            tabs_->setCurrentIndex(tab_videos);
-            button->click();
-        }
-        break;
-    }
-    case Command::calculate:
-        run_button_->click();
-        break;
-    case Command::pause:
-        pause_button_->click();
-        break;
-    case Command::cancel:
-        cancel_button_->click();
-        break;
-    case Command::export_all:
-        tab_export_button_->click();  // its panel opens on the press (PopupPanel::open_on_press)
-        break;
-    case Command::settings:
-        tabs_->setCurrentIndex(tab_settings);
-        break;
-    case Command::shortcuts:
-        show_shortcuts();
-        break;
-    }
 }
 
 void MainWindow::show_shortcuts() {

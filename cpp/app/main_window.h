@@ -698,7 +698,6 @@ private:
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
-    void run_command(Command command);
     void show_shortcuts();
     // Says how an export went on the indicator (export_indicator.h).
     void report_export(const ExportOutcome& outcome);
