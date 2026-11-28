@@ -4,6 +4,7 @@
 #include <QAbstractSpinBox>
 #include <QHelpEvent>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QTextDocument>
 #include <QApplication>
 #include <QComboBox>
@@ -1221,6 +1222,21 @@ private:
 }  // namespace
 
 void pass_ctrl_tab_up(QTabWidget* tabs) { tabs->installEventFilter(new CtrlTabUp(tabs)); }
+
+int WheelNotches::add(const QWheelEvent& event) {
+    const int delta = event.angleDelta().y();
+    if (event.phase() == Qt::ScrollMomentum || delta == 0) {
+        return 0;
+    }
+    if (event.modifiers() != modifiers_ || (rest_ != 0 && (delta > 0) != (rest_ > 0))) {
+        rest_ = 0;
+        modifiers_ = event.modifiers();
+    }
+    rest_ += delta;
+    const int notches = rest_ / 120;
+    rest_ -= notches * 120;
+    return notches;
+}
 
 void keep_focus_on_tab_click(QTabWidget* tabs) {
     // Before the tab changes (tabBarClicked comes first): a focus in the page

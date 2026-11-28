@@ -13,6 +13,7 @@
 #include <QTest>
 #include <QTimeEdit>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <gtest/gtest.h>
 
@@ -27,6 +28,7 @@
 #include "shortcuts.h"
 #include "shortcuts_page.h"
 #include "vml/options.h"
+#include "widgets.h"
 
 namespace vml::app {
 namespace {
@@ -236,6 +238,33 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
 
 // settings.json keeps only the actions changed, by id; an unknown action or
 // a key Qt can't read is left out, and an unbound action stays unbound.
+// Video Compare's wheel gestures (previous and next frame, by default) a
+// notch each: a precision touchpad's small deltas add up to one, its glide
+// after the fingers lift does nothing, and a turn back or with Ctrl starts
+// afresh. One gesture an event raced through dozens of frames in a flick.
+TEST(Keyboard, TheWheelCountsWholeNotches) {
+    const auto wheel = [](int delta, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                          Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        return QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta), Qt::NoButton, modifiers,
+                           phase, false);
+    };
+    WheelNotches notches;
+    EXPECT_EQ(notches.add(wheel(120)), 1);   // a mouse's notch
+    EXPECT_EQ(notches.add(wheel(-240)), -2);  // two at once
+    int sum = 0;
+    for (int part = 0; part < 12; ++part) {
+        sum += notches.add(wheel(30));  // a touchpad: 360, three notches
+    }
+    EXPECT_EQ(sum, 3);
+    EXPECT_EQ(notches.add(wheel(90)), 0);
+    EXPECT_EQ(notches.add(wheel(-60)), 0);  // the other way: the 90 let go
+    EXPECT_EQ(notches.add(wheel(-60)), -1);
+    EXPECT_EQ(notches.add(wheel(90)), 0);
+    EXPECT_EQ(notches.add(wheel(60, Qt::ControlModifier)), 0);  // with Ctrl: afresh
+    EXPECT_EQ(notches.add(wheel(60, Qt::ControlModifier)), 1);
+    EXPECT_EQ(notches.add(wheel(600, Qt::ControlModifier, Qt::ScrollMomentum)), 0);  // the glide
+}
+
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
     const std::string json = key_bindings_json(bindings);

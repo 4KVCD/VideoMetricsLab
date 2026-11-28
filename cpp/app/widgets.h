@@ -29,6 +29,7 @@
 #include <vector>
 
 class QMimeData;
+class QWheelEvent;
 class QToolButton;
 
 namespace vml::app {
@@ -398,6 +399,20 @@ void keep_focus_on_tab_click(QTabWidget* tabs);
 // Graphs' metrics): Ctrl+Tab and Ctrl+Shift+Tab pass it by, to the window's
 // tabs, wherever the focus is; Ctrl+PgDn and Ctrl+PgUp step through its own.
 void pass_ctrl_tab_up(QTabWidget* tabs);
+
+// A wheel's turns in whole notches, 120 of angleDelta each: a precision
+// touchpad's many small deltas add up to one, its glide once the fingers lift
+// counts for nothing, and a turn the other way or with other keys held starts
+// a notch afresh.
+class WheelNotches {
+public:
+    // The notches `event` completes: up positive, down negative.
+    int add(const QWheelEvent& event);
+
+private:
+    int rest_ = 0;
+    Qt::KeyboardModifiers modifiers_;
+};
 
 // A QTabWidget that lays itself out again, and repaints, only when that can
 // change something. Qt's QTabWidget lays itself out again at every

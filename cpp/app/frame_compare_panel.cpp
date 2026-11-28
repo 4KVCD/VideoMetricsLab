@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -1204,13 +1205,24 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         }
         return false;
     case QEvent::Wheel: {
+        // A gesture a notch: a touchpad's small deltas add up to one, and
+        // its glide after the fingers lift does nothing.
         const auto* wheel = static_cast<QWheelEvent*>(event);
-        const int steps = wheel->angleDelta().y();
-        if (steps == 0) {
+        const int delta = wheel->angleDelta().y();
+        if (delta == 0) {
             return false;
         }
         const bool ctrl = wheel->modifiers().testFlag(Qt::ControlModifier);
-        return run(steps > 0 ? (ctrl ? "ctrl_wheel_up" : "wheel_up") : (ctrl ? "ctrl_wheel_down" : "wheel_down"));
+        const char* const up = ctrl ? "ctrl_wheel_up" : "wheel_up";
+        const char* const down = ctrl ? "ctrl_wheel_down" : "wheel_down";
+        if (action_for_gesture(delta > 0 ? up : down).empty()) {
+            return false;
+        }
+        const int notches = wheel_notches_.add(*wheel);
+        for (int notch = 0; notch < std::abs(notches); ++notch) {
+            run(notches > 0 ? up : down);
+        }
+        return true;  // a part of a notch too: the wheel is the gesture's here
     }
     default:
         return false;
