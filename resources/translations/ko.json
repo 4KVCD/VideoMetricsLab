@@ -1489,7 +1489,7 @@
   "Pause / resume": "일시 중지 / 재개",
   "Shortcut: {keys}": "단축키: {keys}",
   "Use the keyboard shortcuts": "키보드 단축키 사용",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "끄면 목록의 단축키({keys} 등)가 아무 동작도 하지 않습니다. Tab, {next_tab}과 영상 비교의 키는 계속 작동합니다.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "끄면 목록의 단축키({keys} 등)가 아무 동작도 하지 않습니다. Tab, {next_tab}, {next_section}과 영상 비교의 키는 계속 작동합니다.",
   "Next or previous section of Settings, or metric of Metric Graphs": "설정의 다음 또는 이전 섹션, 또는 지표 그래프의 지표",
   "Rebuild index": "인덱스 다시 만들기",
   "Reading the saved results' folders...": "저장된 결과의 폴더를 읽는 중...",
