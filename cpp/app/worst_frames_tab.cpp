@@ -35,6 +35,7 @@
 #include "export_image.h"
 #include "i18n.h"
 #include "in_place_name.h"
+#include "keyboard.h"
 #include "metric_order.h"
 #include "theme.h"
 #include "widgets.h"
@@ -1060,7 +1061,13 @@ void WorstFramesTab::refresh_chart() {
     // The chart is the metric's: its scale (VMAF's top of 100) and, for
     // one where lower is better, upside down, as Metric Graphs draws it.
     const WeakFramesVideo* video = chosen_video();
+    // A chart made anew for another metric takes over the focus the old one
+    // had (Tab reaches it, for its keys), ringed if it was.
+    bool chart_focused = false;
+    bool ringed = false;
     if (chart_ != nullptr && (metric_ == nullptr || chart_->property("metric").toString() != qt_text(metric_->key))) {
+        chart_focused = chart_->hasFocus();
+        ringed = chart_focused && keyboard::focus_visible();
         delete chart_;
         chart_ = nullptr;
         hover_frame_.reset();
@@ -1084,6 +1091,13 @@ void WorstFramesTab::refresh_chart() {
         connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
         connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
         offer_menu(chart_, [this](QMenu* menu) { fill_graph_menu(menu); });
+        if (chart_focused) {
+            chart_->show();  // now: Qt would show it only later, and a hidden widget takes no focus
+            chart_->setFocus(Qt::OtherFocusReason);
+            if (ringed) {
+                keyboard::set_focus_visible(true);
+            }
+        }
     }
     const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
     if (!samples) {

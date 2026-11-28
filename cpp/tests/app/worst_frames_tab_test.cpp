@@ -29,6 +29,7 @@
 #include "chart.h"
 #include "graph_legend.h"
 #include "in_place_name.h"
+#include "keyboard.h"
 #include "worst_frames_tab.h"
 
 #include "quick_save.h"
@@ -793,6 +794,38 @@ TEST(WorstFramesTab, KeepsTheChosenVideoWhenItIsScoredAgain) {
     tab.set_videos({a, {"run:6", "b", vmaf_result("b.mkv", {95, 65, 95})}, sibling});
     ASSERT_NE(tab.chosen_video(), nullptr);
     EXPECT_EQ(tab.chosen_video()->identity, "run:6");
+}
+
+// The chart made anew for another metric (the one shown dropped by a run)
+// takes over the focus the old one had, ringed: Tab reaches the graph, for
+// its keys, and the focus stays there.
+TEST(WorstFramesTab, AChartMadeAnewKeepsTheFocus) {
+    keyboard::install();
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.resize(1200, 900);
+    tab.show();
+    tab.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&tab));
+    auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
+    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
+                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    tab.set_videos({{"run:1", "b", both}});
+    tab.metric_bar()->setCurrentIndex(1);  // SSIMULACRA2
+    QApplication::processEvents();
+    ChartWidget* before = tab.chart();
+    ASSERT_NE(before, nullptr);
+    before->setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::focusWidget(), before);
+    tab.set_videos({{"run:1", "b", vmaf_result("b.mkv", {95, 55, 95})}});
+    QApplication::processEvents();
+    ASSERT_NE(tab.chart(), nullptr);
+    EXPECT_EQ(std::string(tab.shown_metric()->key), "vmaf");
+    EXPECT_EQ(QApplication::focusWidget(), tab.chart());
+    EXPECT_TRUE(keyboard::focus_visible());
+    keyboard::set_focus_visible(false);
 }
 
 // The row opened in Video Compare is the one selected on the way back,

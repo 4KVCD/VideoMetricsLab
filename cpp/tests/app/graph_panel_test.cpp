@@ -6,6 +6,7 @@
 // stand-in, CVVDP's seconds at their middles, one line per run, a removed
 // line kept away, an image to export.
 #include "graph_panel.h"
+#include "keyboard.h"
 
 #include <QHeaderView>
 #include <QTest>
@@ -1560,6 +1561,38 @@ TEST_F(GraphPanelTest, TabReachesTheChart) {
         }
         EXPECT_NE(seen[1], seen[2]) << "Tab stayed where it was";
     }
+}
+
+// The chart keeps the focus while the metric tabs are laid out again (a run
+// that brings a metric the graphs didn't have): the page stays, and so does
+// the focus on its chart, ringed if it was, with its keys still working.
+TEST_F(GraphPanelTest, TheChartKeepsTheFocusWhenARunAddsAMetric) {
+    keyboard::install();
+    VideoColors colors;
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.resize(1200, 900);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    panel.add_runs({{shared(vmaf_result("a.mkv", {80.0F, 81.0F, 82.0F, 83.0F})), "a", {}}});
+    QApplication::processEvents();
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    ASSERT_TRUE(keyboard::focus_visible());
+    ComparisonResult with_psnr = vmaf_result("b.mkv", {70.0F, 71.0F, 72.0F, 73.0F});
+    add_frames(with_psnr, "psnr", {0, 1, 2, 3}, {40.0F, 41.0F, 42.0F, 43.0F});
+    panel.add_runs({{shared(with_psnr), "b", {}}});
+    QApplication::processEvents();
+    EXPECT_EQ(&page(panel, "vmaf"), &vmaf);
+    EXPECT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    EXPECT_TRUE(keyboard::focus_visible());
+    keyboard::set_focus_visible(false);
 }
 
 }  // namespace

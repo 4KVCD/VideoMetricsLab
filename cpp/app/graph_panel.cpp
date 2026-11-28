@@ -1,6 +1,7 @@
 #include "graph_panel.h"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QFileInfo>
@@ -12,6 +13,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
@@ -31,6 +33,7 @@
 #include "chart.h"
 #include "export_image.h"
 #include "file_writes.h"
+#include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
 #include "metric_order.h"
@@ -1631,6 +1634,14 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     // The tabs laid out again, `current`'s shown and built. A page built is
     // kept while its metric stays; one whose metric goes has no line left
     // and is deleted, with the stand-ins of pages never shown.
+    // Taken out and put back, a kept page loses the focus its chart (or any
+    // control of it) had: given back after, ringed if it was, so the keys
+    // go on working where the user was (a run bringing a new metric).
+    QPointer<QWidget> focus = QApplication::focusWidget();
+    if (focus != nullptr && !tabs_->isAncestorOf(focus)) {
+        focus = nullptr;
+    }
+    const bool ringed = focus != nullptr && keyboard::focus_visible();
     const bool blocked = tabs_->blockSignals(true);
     std::vector<QWidget*> old;
     while (tabs_->count() > 0) {
@@ -1657,6 +1668,12 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     tabs_->blockSignals(blocked);
     metric_pills_->rebuild();  // now, not after the next event loop pass
     build_current_page();
+    if (focus != nullptr && focus->isVisible()) {
+        focus->setFocus(Qt::OtherFocusReason);
+        if (ringed) {
+            keyboard::set_focus_visible(true);
+        }
+    }
 }
 
 QWidget* GraphPanel::build_action_bar() {
