@@ -396,8 +396,15 @@ void keep_focus_on_tab_click(QTabWidget* tabs);
 
 // A tab widget inside one of the window's tabs (Settings' sections, Metric
 // Graphs' metrics): Ctrl+Tab and Ctrl+Shift+Tab pass it by, to the window's
-// tabs, wherever the focus is; Ctrl+PgDn and Ctrl+PgUp step through its own.
+// tabs, wherever the focus is; Ctrl+PgDn and Ctrl+PgUp (the window's, which
+// asks ctrl_page_tabs_in) step through its own.
 void pass_ctrl_tab_up(QTabWidget* tabs);
+// The tab widget pass_ctrl_tab_up was given in `page` (one of the window's
+// tabs) and shown, or none.
+QTabWidget* ctrl_page_tabs_in(QWidget* page);
+// `tabs` on to its next (`step` 1) or previous (-1) tab that is enabled and
+// shown, round from the last to the first.
+void step_tab(QTabWidget* tabs, int step);
 
 // A QTabWidget that lays itself out again, and repaints, only when that can
 // change something. Qt's QTabWidget lays itself out again at every
