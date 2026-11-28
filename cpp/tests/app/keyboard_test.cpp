@@ -8,6 +8,8 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QKeySequenceEdit>
 #include <QTableWidget>
@@ -383,6 +385,24 @@ TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
         EXPECT_GT(labels, 20);
     }
     QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+}
+
+// The list of keys (F1) at a large text size (Windows' Text size at 200%):
+// no higher than the screen has room for, the rest a scroll away.
+TEST(Keyboard, TheListOfKeysFitsTheScreenAtALargeTextSize) {
+    const QFont normal = QApplication::font();
+    QFont large = normal;
+    large.setPointSizeF(normal.pointSizeF() * 3);
+    QApplication::setFont(large);
+    {
+        ShortcutsDialog list;
+        auto* scroll = list.findChild<QScrollArea*>();
+        ASSERT_NE(scroll, nullptr);
+        const int room = QGuiApplication::primaryScreen()->availableGeometry().height() * 3 / 4;
+        EXPECT_LE(scroll->minimumHeight(), room);
+        EXPECT_GT(scroll->widget()->sizeHint().height(), scroll->minimumHeight());  // it scrolls
+    }
+    QApplication::setFont(normal);
 }
 
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {

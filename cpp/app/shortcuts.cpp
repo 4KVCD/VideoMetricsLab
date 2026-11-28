@@ -2,12 +2,16 @@
 
 #include <QAbstractButton>
 #include <QGridLayout>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 
@@ -51,7 +55,17 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("K
     grid_->setColumnStretch(1, 1);
     grid_->setColumnStretch(4, 1);
     grid_->setColumnMinimumWidth(2, 16);  // between the sides
-    layout->addLayout(grid_);
+    // In a scroll area, sized to the list up to what the screen has room for
+    // (fit_to_screen): at a large text size (Windows' Text size at 200%) on a
+    // small screen, the list scrolls rather than going off it.
+    auto* content = new QWidget;
+    content->setLayout(grid_);
+    scroll_ = new QScrollArea;
+    scroll_->setWidget(content);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    layout->addWidget(scroll_, 1);
     auto* close = new QPushButton(app::tr("Close"));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     auto* buttons = new QHBoxLayout;
@@ -100,6 +114,20 @@ void ShortcutsDialog::refresh() {
             row(key_text(QKeySequence(Qt::Key_Escape)), app::tr("Hide the cursor"));
         }
     }
+    fit_to_screen();
+}
+
+void ShortcutsDialog::fit_to_screen() {
+    // The list whole where it fits; else as high as the screen leaves room
+    // for, beside the title and Close, with a scroll bar.
+    QWidget* content = scroll_->widget();
+    content->adjustSize();
+    const QSize wanted = content->sizeHint();
+    const QScreen* screen = parentWidget() != nullptr ? parentWidget()->screen() : QGuiApplication::primaryScreen();
+    const int room = screen != nullptr ? screen->availableGeometry().height() * 3 / 4 : wanted.height();
+    const bool scrolls = wanted.height() > room;
+    scroll_->setMinimumSize(wanted.width() + (scrolls ? scroll_->verticalScrollBar()->sizeHint().width() : 0),
+                            std::min(wanted.height(), room));
 }
 
 namespace {

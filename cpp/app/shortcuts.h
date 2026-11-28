@@ -13,6 +13,7 @@
 
 class QAbstractButton;
 class QGridLayout;
+class QScrollArea;
 
 namespace vml::app {
 
@@ -36,6 +37,7 @@ public:
     void refresh();
 
 private:
+    void fit_to_screen();
     void add_heading(const QString& text);
     void add_row(const QString& keys, const QString& action);
 
@@ -43,6 +45,7 @@ private:
     // tabs' and Videos' keys on the left, the graphs' and Video Compare's on
     // the right. Each side a key column and an action column (side_ * 3).
     QGridLayout* grid_ = nullptr;
+    QScrollArea* scroll_ = nullptr;  // holds the list
     int side_ = 0;
     int rows_[2] = {0, 0};
 };
