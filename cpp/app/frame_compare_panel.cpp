@@ -1002,6 +1002,10 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // go of if it stays off screen.
     seek_timer_->stop();
     display_timer_->stop();
+    // A click on the video waiting out the double-click time acts on a tab
+    // no longer seen otherwise.
+    click_timer_.stop();
+    click_from_.reset();
     display_retried_ = false;
     ++generation_;
     cancel_workers();
