@@ -75,6 +75,11 @@ void record_identity(const std::filesystem::path& directory, const std::filesyst
 
 // A JSON file's data, or nothing for a file that is missing or not JSON.
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path);
+// The same, and `unread` set where the file is there but could not be read
+// (held open by another program: a scan, a backup), or whether it is there
+// could not be told: worth reading again later, unlike one missing or not
+// JSON.
+std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread);
 
 // Removes the scores saved in `directory` if its context cut other black bars
 // than `context`, which replaces it: they would answer as this picture's.

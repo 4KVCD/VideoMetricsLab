@@ -191,6 +191,12 @@ struct ReadFolder {
     IndexedComparison comparison;
     std::string recipe;
     std::string identity;
+    // Every file of it read: where one there could not be (held open by
+    // another program: an antivirus scan, a backup, OneDrive), what was read
+    // is not written, and the folder is read again at the next listing.
+    // Written, it stood for good: a comparison left out, a reference that
+    // any file at its path passed for.
+    bool complete = true;
 };
 
 // The comparison in `folder`; nothing where it has no context.json (not a
@@ -198,24 +204,33 @@ struct ReadFolder {
 std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(folder / "context.json", error)) {
+        if (error && error != std::errc::no_such_file_or_directory) {
+            ReadFolder unread;
+            unread.complete = false;  // not known whether it is there
+            return unread;
+        }
         return std::nullopt;
     }
     ReadFolder read;
     IndexedComparison& comparison = read.comparison;
+    bool unread = false;
     comparison.name = platform::path_text(folder.filename());
     // As list_saved_comparisons and cache_summary read a folder: its files'
     // sizes and times from the directory's entries, its scores by name.
     std::filesystem::directory_iterator file(folder, error);
     for (; !error && file != std::filesystem::directory_iterator(); file.increment(error)) {
-        std::error_code unread;
-        if (!file->is_regular_file(unread)) {
+        std::error_code not_known;
+        if (!file->is_regular_file(not_known)) {
+            unread = unread || not_known;
             continue;
         }
-        const std::uintmax_t bytes = file->file_size(unread);
-        comparison.bytes += unread ? 0 : bytes;
-        unread.clear();
-        const std::filesystem::file_time_type written = file->last_write_time(unread);
-        const auto when = unread ? std::chrono::system_clock::time_point() : system_time(written);
+        const std::uintmax_t bytes = file->file_size(not_known);
+        comparison.bytes += not_known ? 0 : bytes;
+        unread = unread || not_known;
+        not_known.clear();
+        const std::filesystem::file_time_type written = file->last_write_time(not_known);
+        unread = unread || not_known;
+        const auto when = not_known ? std::chrono::system_clock::time_point() : system_time(written);
         comparison.saved = std::max(comparison.saved, when);
         const std::string name = platform::path_text(file->path().filename());
         const std::size_t hash = name.rfind('_');
@@ -223,23 +238,24 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
             comparison.scores.push_back({name, name.substr(0, hash), when, bytes});
         }
     }
-    const std::optional<std::pair<ComparisonResult, std::string>> context = saved_comparison(folder);
+    unread = unread || error;  // its files not listed to the end
+    const std::optional<nlohmann::json> json = cache_parts::read_json(folder / "context.json", unread);
+    const std::optional<std::pair<ComparisonResult, std::string>> context =
+        json ? saved_comparison(*json) : std::nullopt;
     comparison.readable = context.has_value();
     if (context) {
         comparison.label = context->second;
         comparison.source = platform::path_text(context->first.source);
         comparison.distorted = platform::path_text(context->first.distorted);
-        if (const std::optional<nlohmann::json> json = cache_parts::read_json(folder / "context.json");
-            json && json->is_object()) {
-            read.recipe = json->value("recipe", nlohmann::json()).dump();
-        }
+        read.recipe = json->value("recipe", nlohmann::json()).dump();
     }
-    if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json");
+    if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json", unread);
         identity && identity->is_object()) {
         comparison.source_identity = text_at(*identity, "source", "path");
         comparison.source_sampled = text_at(*identity, "source", "sampled");
         read.identity = identity->dump();
     }
+    read.complete = !unread;
     return read;
 }
 
@@ -503,8 +519,10 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
         }
         Transaction transaction(db);
         for (const auto& [name, folder] : read) {
-            if (!unchanged(name)) {
-                continue;  // changed since it was read: that change writes it
+            // Changed since it was read (that change writes it), or not all
+            // of it read (read again next time).
+            if (!unchanged(name) || (folder && !folder->complete)) {
+                continue;
             }
             write_folder(db, name, folder);
             if (const auto state = states.find(name); state != states.end() && state->second.stale) {
@@ -678,9 +696,22 @@ void changed(const std::vector<std::filesystem::path>& folders) {
         Statement told(index->db,
                        "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 0, 0) ON CONFLICT(name) "
                        "DO UPDATE SET stamp = stamp + 1, open = max(open - 1, 0)");
+        // Not all read (a file held open by another program): the row as it
+        // was, and the folder left marked, to be read by the next listing
+        // (`since` 0: settled as soon as it is read whole, unless another
+        // change of it is still going on, whose own changed() reads it).
+        Statement unread(index->db,
+                         "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
+                         "DO UPDATE SET stamp = stamp + 1, open = CASE WHEN open > 1 THEN open - 1 ELSE 1 END, "
+                         "since = CASE WHEN open > 1 THEN since ELSE 0 END");
         for (const std::filesystem::path& folder : folders) {
             const std::string name = platform::path_text(folder.filename());
-            write_folder(index->db, name, read_folder(folder));
+            const std::optional<ReadFolder> read = read_folder(folder);
+            if (read && !read->complete) {
+                unread.bind(1, name).run();
+                continue;
+            }
+            write_folder(index->db, name, read);
             told.bind(1, name).run();
         }
         transaction.commit();

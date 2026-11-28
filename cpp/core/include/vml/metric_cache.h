@@ -291,6 +291,8 @@ std::optional<SavedScore> read_saved_score(const std::filesystem::path& file);
 // without scores, and its label; nothing where there is no context.json, or
 // one this app cannot read.
 std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const std::filesystem::path& folder);
+// The same from a context.json's data, read already.
+std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const nlohmann::json& context);
 
 // The sampled hash (file_fingerprint.h) a saved folder's identity.json
 // records for its reference (`reference`) or test video: the key of their

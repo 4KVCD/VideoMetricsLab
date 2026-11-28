@@ -14,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
 #include <share.h>
 #include <windows.h>
 #include <sddl.h>
@@ -1397,6 +1399,49 @@ TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
     EXPECT_EQ(saved_index::rebuild(cache), 2);
     EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
 }
+
+#ifdef _WIN32
+// #286's bug check: a file that could not be read once (an antivirus scan, a
+// backup, OneDrive holding it) left its comparison out of the index for good
+// (context.json), or its reference unknown (identity.json), so that any file
+// at that path was "found". A folder with a file there but not read is read
+// again at the next listing instead.
+TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    std::vector<std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        saved.push_back(
+            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const auto held_during_rebuild = [&cache](const std::filesystem::path& file) {
+        // Opened sharing nothing, as a scan or a backup can.
+        int held = -1;
+        EXPECT_EQ(_wsopen_s(&held, file.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+        const std::optional<int> read = saved_index::rebuild(cache);
+        _close(held);
+        return read;
+    };
+    EXPECT_EQ(held_during_rebuild(saved[0] / "context.json"), 1);
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
+
+    held_during_rebuild(saved[0] / "identity.json");
+    const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(cache);
+    ASSERT_TRUE(indexed.has_value());
+    ASSERT_EQ(indexed->size(), 2U);
+    for (const IndexedComparison& comparison : *indexed) {
+        EXPECT_FALSE(comparison.source_identity.empty()) << comparison.label;
+    }
+}
+#endif
 
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after

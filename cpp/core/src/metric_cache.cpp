@@ -1061,8 +1061,17 @@ bool is_auto_perceptual(const MetricRequestSpec& spec) {
 }
 
 std::optional<nlohmann::json> read_json(const std::filesystem::path& path) {
+    bool unread = false;
+    return read_json(path, unread);
+}
+
+std::optional<nlohmann::json> read_json(const std::filesystem::path& path, bool& unread) {
     const std::optional<std::string> text = platform::read_file(path);
     if (!text) {
+        std::error_code error;
+        if (std::filesystem::exists(path, error) || error) {
+            unread = true;
+        }
         return std::nullopt;
     }
     nlohmann::json data = nlohmann::json::parse(python_json_readable(*text), nullptr, false);
