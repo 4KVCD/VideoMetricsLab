@@ -1136,8 +1136,12 @@ QWidget* MainWindow::build_files_panel() {
     auto* table_block = new QVBoxLayout;
     table_block->setSpacing(0);
     table_block->addLayout(build_table_heading());
+    // Its height is its layout's room, so it follows the text size live.
     auto* heading_gap = new QWidget;
-    heading_gap->setFixedHeight(theme::scaled(8));
+    heading_gap->setObjectName("tableHeadingGap");
+    heading_gap->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    new QVBoxLayout(heading_gap);
+    theme::modern_margins(heading_gap, QMargins(0, 8, 0, 0));
     table_block->addWidget(heading_gap);
     build_test_table();
     table_block->addWidget(distorted_table_, 1);
