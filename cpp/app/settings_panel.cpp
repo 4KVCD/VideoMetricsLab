@@ -55,6 +55,7 @@
 #include "file_writes.h"
 #include "formatting.h"
 #include "i18n.h"
+#include "key_bindings.h"
 #include "in_place_name.h"
 #include "metric_list.h"
 #include "metric_order.h"
@@ -63,6 +64,7 @@
 #include "saved_score_details.h"
 #include "segment_rules_editor.h"
 #include "shortcuts.h"
+#include "shortcuts_page.h"
 #include "theme.h"
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
@@ -87,6 +89,40 @@ namespace vml::app {
 namespace {
 
 const app_log::Logger logger("vml.settings_panel");
+
+// The tooltip of Use the keyboard shortcuts, with some of the keys in use
+// (key_bindings.h) as the system names them (Cmd on the Mac).
+QString keyboard_shortcuts_tip() {
+    const auto first = [](const char* id) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        return keys.empty() ? QString() : keys.front().toString(QKeySequence::NativeText);
+    };
+    QStringList some;
+    for (const char* id : {"calculate", "add_videos"}) {
+        if (const QString keys = first(id); !keys.isEmpty()) {
+            some.append(keys);
+        }
+    }
+    // The first and the last tab's keys (Ctrl+1 ... Ctrl+8), the last from
+    // the key table, not named here.
+    const char* last_tab = nullptr;
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::tabs) {
+            last_tab = action.id;
+        }
+    }
+    if (last_tab != nullptr && !first("tab_1").isEmpty() && !first(last_tab).isEmpty()) {
+        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first(last_tab));
+    }
+    const auto native = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
+    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
+                   "{next_section} and Video Compare's keys still work.",
+                   {{"keys", some.join(QStringLiteral(", "))},
+                    {"next_tab", native(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
+                    // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
+                    {"next_section", native(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
+                                         native(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}});
+}
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
@@ -142,6 +178,9 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, std::f
         sections->addTab(page, name);
     };
     add_section(app::tr("General"), {build_ffmpeg_box(), build_window_box(), build_compare_box()});
+    // The keys and the mouse (key_bindings.h), and whether the shortcuts work.
+    sections->addTab(new ShortcutsPage(settings_, {keyboard_shortcuts, shortcuts_list_button}, [this] { on_edited(); }),
+                     app::tr("Shortcuts"));
     sections->addTab(build_appearance_page(), app::tr("Appearance"));
     add_section(app::tr("Metrics"), {build_defaults_box(), build_gpu_box()});
     add_section(app::tr("Weak segments"), {build_weak_segments_box()});
@@ -1214,29 +1253,15 @@ QGroupBox* SettingsPanel::build_window_box() {
     // also F1.
     keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
-    // The keys as the system names them (Cmd on the Mac).
-    const auto key_text = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
-    const QString some_keys = key_text(QKeySequence(Qt::Key_F5)) + QStringLiteral(", ") +
-                              key_text(QKeySequence(Qt::CTRL | Qt::Key_O)) + QStringLiteral(", ") +
-                              key_text(tab_keys(0)) + QString::fromUtf8(" \xE2\x80\xA6 ") + key_text(tab_keys(7));
-    keyboard_shortcuts->setToolTip(
-        app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
-                "{next_section} and Video Compare's keys still work.",
-                {{"keys", some_keys},
-                 {"next_tab", key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
-                 // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
-                 {"next_section", key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
-                                      key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}}));
+    keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
+            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
     keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
     connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
-    window_layout->addWidget(keyboard_shortcuts);
-    auto* keys_button = new QPushButton(app::tr("Keyboard shortcuts"));
-    keys_button->setObjectName("keyboardShortcuts");
-    connect(keys_button, &QPushButton::clicked, this, &SettingsPanel::shortcuts_requested);
-    auto* keys_row = new QHBoxLayout;
-    keys_row->addWidget(keys_button);
-    keys_row->addStretch(1);
-    window_layout->addLayout(keys_row);
+    // Both shown at the top of the Shortcuts section (shortcuts_page.h).
+    shortcuts_list_button = new QPushButton(app::tr("Keyboard shortcuts"));
+    shortcuts_list_button->setObjectName("keyboardShortcuts");
+    connect(shortcuts_list_button, &QPushButton::clicked, this, &SettingsPanel::shortcuts_requested);
     return window_box;
 }
 

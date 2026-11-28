@@ -8,10 +8,12 @@
 #include <QKeyEvent>
 #include <QPushButton>
 #include <QTabWidget>
+#include <QKeySequenceEdit>
 #include <QTableWidget>
 #include <QTest>
 #include <QTimeEdit>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <gtest/gtest.h>
 
@@ -22,8 +24,11 @@
 #include "keyboard.h"
 #include "main_window.h"
 #include "options_panel.h"
+#include "key_bindings.h"
 #include "shortcuts.h"
+#include "shortcuts_page.h"
 #include "vml/options.h"
+#include "widgets.h"
 
 namespace vml::app {
 namespace {
@@ -75,6 +80,10 @@ TEST_F(KeyboardInWindow, TheTabKeysAreOnePerTab) {
     auto* tabs = window_->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     EXPECT_EQ(tabs->count(), 8) << "the tab keys' Ctrl+1 ... Ctrl+8 (shortcuts.cpp, settings_panel.cpp)";
+    // The key table's Go to a tab actions (tab_1 ...), one per tab.
+    const auto per_tab = std::count_if(key_actions().begin(), key_actions().end(),
+                                       [](const KeyAction& action) { return action.group == KeyGroup::tabs; });
+    EXPECT_EQ(per_tab, tabs->count());
 }
 
 TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
@@ -159,6 +168,262 @@ TEST_F(KeyboardInWindow, TheShortcutsCanBeTurnedOff) {
     EXPECT_EQ(tabs->currentIndex(), 2);
     EXPECT_TRUE(run->toolTip().endsWith("Shortcut: F5")) << run->toolTip().toStdString();
     tabs->setCurrentIndex(0);
+}
+
+// A key changed in Settings > Shortcuts works at once, and the old one no
+// longer does; Settings' page refuses a key another action has, or one the
+// window keeps, and saves only what changed.
+TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(tabs->count() - 1);  // Settings, and its Shortcuts page
+    QApplication::processEvents();
+    window_->activateWindow();  // as in TheShortcutsCanBeTurnedOff
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* page = window_->findChild<ShortcutsPage*>();
+    ASSERT_NE(page, nullptr);
+    EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_2)));  // Tab 2's
+    EXPECT_TRUE(page->note().contains("Metric Graphs")) << page->note().toStdString();
+    EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_Tab)));  // the window's own
+    EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::Key_K)));                // would stop typing
+    ASSERT_TRUE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_3)));
+    // Use the keyboard shortcuts' tooltip names the keys in use.
+    auto* use = window_->findChild<QCheckBox*>("useKeyboardShortcuts");
+    ASSERT_NE(use, nullptr);
+    EXPECT_TRUE(use->toolTip().contains("F5")) << use->toolTip().toStdString();
+    ASSERT_TRUE(page->bind("calculate", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    EXPECT_TRUE(use->toolTip().contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K).toString(QKeySequence::NativeText)))
+        << use->toolTip().toStdString();
+    EXPECT_FALSE(use->toolTip().contains("F5")) << use->toolTip().toStdString();
+    tabs->setCurrentIndex(0);
+    tabs->tabBar()->setFocus();
+    QTest::keyClick(tabs->tabBar(), Qt::Key_3, Qt::ControlModifier);
+    EXPECT_EQ(tabs->currentIndex(), 0);  // the old key: nothing
+    QTest::keyClick(tabs->tabBar(), Qt::Key_3, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(tabs->currentIndex(), 2);
+    page->reset_all();
+    tabs->setCurrentIndex(0);
+    QTest::keyClick(tabs->tabBar(), Qt::Key_3, Qt::ControlModifier);
+    EXPECT_EQ(tabs->currentIndex(), 2);
+    // In the page: a double-click on Calculate's key opens a key box that
+    // takes the next key, a window shortcut's too (Ctrl+1 is refused, as
+    // Videos' tab has it, rather than switching tabs).
+    tabs->setCurrentIndex(tabs->count() - 1);
+    QApplication::processEvents();
+    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
+    ASSERT_NE(sections, nullptr);
+    sections->setCurrentWidget(page);
+    QApplication::processEvents();
+    auto* table = page->findChild<QTableWidget*>("shortcutsTable");
+    ASSERT_NE(table, nullptr);
+    int calculate = -1;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        if (table->item(row, 0) != nullptr && table->item(row, 0)->data(Qt::UserRole).toString() == "calculate") {
+            calculate = row;
+        }
+    }
+    ASSERT_GE(calculate, 0);
+    table->scrollToItem(table->item(calculate, 1));
+    const QPoint cell = table->visualRect(table->model()->index(calculate, 1)).center();
+    // As Windows sends it: a click, then the double-click (Qt's item views
+    // answer a double-click only on the item the press was on).
+    QTest::mouseClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, cell);
+    QTest::mouseDClick(table->viewport(), Qt::LeftButton, Qt::NoModifier, cell);
+    auto* editor = table->findChild<QKeySequenceEdit*>();
+    ASSERT_NE(editor, nullptr);
+    editor->setFocus();
+    QTest::keyClick(editor, Qt::Key_1, Qt::ControlModifier);
+    QApplication::processEvents();
+    EXPECT_EQ(tabs->currentIndex(), tabs->count() - 1);  // still Settings
+    EXPECT_FALSE(page->note().isEmpty());
+    EXPECT_EQ(table->item(calculate, 1)->text(), "F5");
+    table->setCurrentCell(calculate, 1);
+    table->setFocus();
+    QTest::keyClick(table, Qt::Key_F2);
+    editor = nullptr;  // the one shown: the first is hidden until deleted
+    for (QKeySequenceEdit* box : table->findChildren<QKeySequenceEdit*>()) {
+        if (box->isVisible()) {
+            editor = box;
+        }
+    }
+    ASSERT_NE(editor, nullptr);
+    editor->setFocus();
+    QTest::keyClick(editor, Qt::Key_NumLock);  // a lock key alone is no binding: still waiting
+    QTest::keyClick(editor, Qt::Key_R, Qt::ControlModifier);
+    QApplication::processEvents();
+    EXPECT_EQ(table->item(calculate, 1)->text(), QKeySequence(Qt::CTRL | Qt::Key_R).toString(QKeySequence::NativeText));
+    page->reset_all();
+    tabs->setCurrentIndex(0);
+}
+
+// settings.json keeps only the actions changed, by id; an unknown action or
+// a key Qt can't read is left out, and an unbound action stays unbound.
+// Video Compare's wheel gestures (previous and next frame, by default) a
+// notch each: a precision touchpad's small deltas add up to one, its glide
+// after the fingers lift does nothing, and a turn back or with Ctrl starts
+// afresh. One gesture an event raced through dozens of frames in a flick.
+TEST(Keyboard, TheWheelCountsWholeNotches) {
+    const auto wheel = [](int delta, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                          Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        return QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta), Qt::NoButton, modifiers,
+                           phase, false);
+    };
+    WheelNotches notches;
+    EXPECT_EQ(notches.add(wheel(120)), 1);   // a mouse's notch
+    EXPECT_EQ(notches.add(wheel(-240)), -2);  // two at once
+    int sum = 0;
+    for (int part = 0; part < 12; ++part) {
+        sum += notches.add(wheel(30));  // a touchpad: 360, three notches
+    }
+    EXPECT_EQ(sum, 3);
+    EXPECT_EQ(notches.add(wheel(90)), 0);
+    EXPECT_EQ(notches.add(wheel(-60)), 0);  // the other way: the 90 let go
+    EXPECT_EQ(notches.add(wheel(-60)), -1);
+    EXPECT_EQ(notches.add(wheel(90)), 0);
+    EXPECT_EQ(notches.add(wheel(60, Qt::ControlModifier)), 0);  // with Ctrl: afresh
+    EXPECT_EQ(notches.add(wheel(60, Qt::ControlModifier)), 1);
+    EXPECT_EQ(notches.add(wheel(600, Qt::ControlModifier, Qt::ScrollMomentum)), 0);  // the glide
+}
+
+// A part-notch left over from one gesture steps nothing in the next: a new
+// gesture (Qt::ScrollBegin) or a pause lets it go. Kept, 100 of 120 left by a
+// touch and a light touch much later stepped a frame.
+TEST(Keyboard, APartNotchIsLetGoBetweenGestures) {
+    WheelNotches notches;
+    const auto add = [&notches](int delta, unsigned long at, Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        QWheelEvent event(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                          phase, false);
+        event.setTimestamp(at);
+        return notches.add(event);
+    };
+    EXPECT_EQ(add(50, 1000), 0);
+    EXPECT_EQ(add(50, 1008), 0);  // 100 of 120, in one gesture
+    EXPECT_EQ(add(30, 1016), 1);  // still that gesture: it adds up
+    EXPECT_EQ(add(100, 2000), 0);
+    EXPECT_EQ(add(30, 2000 + WheelNotches::pause_ms + 1), 0);  // after a pause: let go
+    EXPECT_EQ(add(100, 4000), 0);
+    EXPECT_EQ(add(0, 4010, Qt::ScrollBegin), 0);  // a new gesture at once: let go too
+    EXPECT_EQ(add(30, 4020, Qt::ScrollUpdate), 0);
+    EXPECT_EQ(add(90, 4030, Qt::ScrollUpdate), 1);  // and that gesture's own add up
+}
+
+// Saved keys that would clash (a default a later version gave a key the user
+// bound elsewhere, a file edited by hand) are left out as they are read: two
+// actions with one key would have Qt fire neither. The user's are kept first.
+TEST(Keyboard, SavedKeysThatClashAreLeftOutAsTheyAreRead) {
+    // F5 is Calculate metrics' by default: the user's Settings keeps it.
+    KeyBindings read = parse_key_bindings(R"({"settings": ["F5"]})");
+    EXPECT_EQ(read.at("settings"), std::vector<QKeySequence>{QKeySequence(Qt::Key_F5)});
+    EXPECT_TRUE(read.at("calculate").empty());
+    // Two of the user's: the first in the list keeps it.
+    read = parse_key_bindings(R"({"cancel": ["Ctrl+K"], "pause": ["Ctrl+K", "Ctrl+J"]})");
+    EXPECT_EQ(read.at("pause"),
+              (std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_K), QKeySequence(Qt::CTRL | Qt::Key_J)}));
+    EXPECT_TRUE(read.at("cancel").empty());
+    // Refused (the window's own), and a plain key outside Video Compare.
+    read = parse_key_bindings(R"({"export_all": ["Tab", "Ctrl+E"], "settings": ["K"]})");
+    EXPECT_EQ(read.at("export_all"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_E)});
+    EXPECT_TRUE(read.at("settings").empty());
+    // Where the two can't both work: Video Compare's S and Videos' Delete as
+    // they are; nothing changed.
+    read = parse_key_bindings(R"({"show_source": ["Del"]})");
+    EXPECT_EQ(read.size(), 1U);
+    EXPECT_EQ(read.at("show_source"), std::vector<QKeySequence>{QKeySequence(Qt::Key_Delete)});
+}
+
+// Settings > Shortcuts from the keyboard: a row's reset keeps the focus on
+// that row (the table filled anew deleted the focused button, and the focus
+// went to the window's tab bar), and a held Delete removes one key.
+TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) {
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(tabs->count() - 1);
+    QApplication::processEvents();
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* page = window_->findChild<ShortcutsPage*>();
+    ASSERT_NE(page, nullptr);
+    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
+    ASSERT_NE(sections, nullptr);
+    sections->setCurrentWidget(page);
+    QApplication::processEvents();
+    auto* table = page->findChild<QTableWidget*>("shortcutsTable");
+    ASSERT_NE(table, nullptr);
+    const auto row_of = [table](const QString& id) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->item(row, 0) != nullptr && table->item(row, 0)->data(Qt::UserRole).toString() == id) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    ASSERT_TRUE(page->bind("export_all", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    QWidget* reset = table->cellWidget(row_of("export_all"), 3);
+    ASSERT_NE(reset, nullptr);
+    reset->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(reset, Qt::Key_Space);
+    QApplication::processEvents();
+    EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_E)});
+    EXPECT_EQ(QApplication::focusWidget(), table);
+    EXPECT_EQ(table->currentRow(), row_of("export_all"));
+    // Two keys, Delete held on the first: one goes.
+    ASSERT_TRUE(page->bind("export_all", 1, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    table->setCurrentCell(row_of("export_all"), 1);
+    table->setFocus();
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(table, &press);
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), true);
+    QApplication::sendEvent(table, &held);
+    EXPECT_EQ(keys_for("export_all").size(), 1U);
+    // A change in the second key's column keeps the cell there.
+    ASSERT_TRUE(page->bind("export_all", 1, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    table->setCurrentCell(row_of("export_all"), 2);
+    table->setFocus();
+    QKeyEvent second(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(table, &second);
+    EXPECT_EQ(keys_for("export_all").size(), 1U);
+    EXPECT_EQ(table->currentRow(), row_of("export_all"));
+    EXPECT_EQ(table->currentColumn(), 2);
+    page->reset_all();
+    tabs->setCurrentIndex(0);
+}
+
+// The list of keys (F1) in a right-to-left language: every label on the
+// right of its column, Latin keys and names (Space, BD-rate) too, which
+// would otherwise follow their own text's direction.
+TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+    {
+        ShortcutsDialog list;
+        int labels = 0;
+        for (const QLabel* label : list.findChildren<QLabel*>()) {
+            if (label->text().isEmpty() || label->parent() == nullptr) {
+                continue;
+            }
+            if (label->alignment().testFlag(Qt::AlignAbsolute)) {
+                ++labels;
+                EXPECT_TRUE(label->alignment().testFlag(Qt::AlignRight)) << label->text().toStdString();
+            }
+        }
+        EXPECT_GT(labels, 20);
+    }
+    QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+}
+
+TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
+    const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
+    const std::string json = key_bindings_json(bindings);
+    EXPECT_EQ(parse_key_bindings(json), bindings);
+    const KeyBindings read = parse_key_bindings(R"({"calculate": ["Ctrl+R", "not a key at all+++"], "gone": ["F9"]})");
+    ASSERT_EQ(read.size(), 1U);
+    EXPECT_EQ(read.at("calculate"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_R)});
+    const MouseBindings mouse{{"click", ""}, {"wheel_up", "zoom_in"}};
+    EXPECT_EQ(parse_mouse_bindings(mouse_bindings_json(mouse)), mouse);
+    EXPECT_TRUE(parse_mouse_bindings(R"({"click": "launch_rockets", "nope": "play_pause"})").empty());
 }
 
 // With the focus inside Settings, Ctrl+Tab switches the window's tabs, not
@@ -250,38 +515,51 @@ TEST_F(KeyboardInWindow, TabFromTheTabsGoesIntoSettings) {
 // No two of the window's keys are the same, and none is a key the text
 // boxes, the tables or Video Compare already take for themselves.
 TEST(Keyboard, TheShortcutsTakeNoKeyAlreadyTaken) {
-    std::vector<QKeySequence> taken;
+    // Keys of the system's and the text boxes' a window-wide action must not
+    // take, beyond those refused_key refuses.
+    std::vector<QKeySequence> system;
     for (const QKeySequence::StandardKey standard :
-         {QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste, QKeySequence::Undo, QKeySequence::Redo,
-          QKeySequence::SelectAll, QKeySequence::Delete, QKeySequence::Find, QKeySequence::Save,
-          QKeySequence::Close, QKeySequence::Quit, QKeySequence::Print, QKeySequence::NextChild,
-          QKeySequence::PreviousChild}) {
+         {QKeySequence::Find, QKeySequence::Save, QKeySequence::Close, QKeySequence::Quit, QKeySequence::Print,
+          QKeySequence::NextChild, QKeySequence::PreviousChild}) {
         for (const QKeySequence& keys : QKeySequence::keyBindings(standard)) {
-            taken.push_back(keys);
+            system.push_back(keys);
         }
     }
-    for (const int key : {int(Qt::Key_S), int(Qt::Key_Space), int(Qt::Key_Left), int(Qt::Key_Right)}) {
-        taken.emplace_back(key);  // Video Compare's
+    system.emplace_back(Qt::CTRL | Qt::Key_PageDown);  // Settings' sections, Metric Graphs' metrics
+    system.emplace_back(Qt::CTRL | Qt::Key_PageUp);
+    for (const KeyAction& action : key_actions()) {
+        EXPECT_FALSE(action_text(action.id).isEmpty()) << action.id;
+        EXPECT_LE(action.defaults.size(), 2U) << action.id;
+        for (const QKeySequence& keys : action.defaults) {
+            EXPECT_TRUE(refused_key(keys, action.group).isEmpty())
+                << action.id << " " << keys.toString().toStdString();
+            EXPECT_FALSE(clashing_action(action.id, keys, {})) << action.id << " " << keys.toString().toStdString();
+            if (action.group == KeyGroup::window || action.group == KeyGroup::tabs) {
+                EXPECT_EQ(std::count(system.begin(), system.end(), keys), 0) << action.id;
+            }
+        }
     }
-    taken.emplace_back(Qt::CTRL | Qt::Key_Tab);
-    taken.emplace_back(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab);
-    taken.emplace_back(Qt::CTRL | Qt::Key_PageDown);  // Settings' sections, Metric Graphs' metrics
-    taken.emplace_back(Qt::CTRL | Qt::Key_PageUp);
-    for (int index = 0; index < 8; ++index) {
-        taken.push_back(tab_keys(index));
+    // The developers' keys (Ctrl+Alt+Shift+F1 to F7) and the window's own
+    // can't be given to any action.
+    for (const KeyGroup group : {KeyGroup::window, KeyGroup::video_compare}) {
+        for (int key = Qt::Key_F1; key <= Qt::Key_F7; ++key) {
+            EXPECT_FALSE(refused_key(QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | key), group).isEmpty());
+        }
+        for (const QKeySequence& keys : {QKeySequence(Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_Tab),
+                                         QKeySequence(Qt::CTRL | Qt::Key_PageDown),
+                                         QKeySequence(Qt::Key_Escape), QKeySequence(QKeySequence::Copy)}) {
+            EXPECT_FALSE(refused_key(keys, group).isEmpty()) << keys.toString().toStdString();
+        }
     }
-    for (const Shortcut& shortcut : shortcuts()) {
-        EXPECT_FALSE(shortcut.keys.isEmpty());
-        EXPECT_EQ(std::count(taken.begin(), taken.end(), shortcut.keys), 0)
-            << shortcut.keys.toString().toStdString();
-        taken.push_back(shortcut.keys);
-        EXPECT_FALSE(command_text(shortcut.command).isEmpty());
-    }
-    // The developers' keys (VML_DEV=1) too, as they are taken before any
-    // shortcut.
+    // A plain letter stops typing everywhere but Video Compare.
+    EXPECT_FALSE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::window).isEmpty());
+    EXPECT_TRUE(refused_key(QKeySequence(Qt::Key_K), KeyGroup::video_compare).isEmpty());
+    // The developers' keys (VML_DEV=1) are taken before any shortcut, so none
+    // can be given to an action.
     for (const dev::Key& key : dev::keys()) {
-        EXPECT_EQ(std::count(taken.begin(), taken.end(), key.keys), 0) << key.keys.toString().toStdString();
-        taken.push_back(key.keys);
+        for (const KeyGroup group : {KeyGroup::window, KeyGroup::video_compare}) {
+            EXPECT_FALSE(refused_key(key.keys, group).isEmpty()) << key.keys.toString().toStdString();
+        }
     }
 }
 

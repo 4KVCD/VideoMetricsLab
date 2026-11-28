@@ -4,6 +4,7 @@
 #include <QAbstractSpinBox>
 #include <QHelpEvent>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QTextDocument>
 #include <QApplication>
 #include <QComboBox>
@@ -1241,6 +1242,26 @@ void step_tab(QTabWidget* tabs, int step) {
             return;
         }
     }
+}
+
+int WheelNotches::add(const QWheelEvent& event) {
+    if (event.phase() == Qt::ScrollBegin) {
+        rest_ = 0;  // a new gesture (its first event has no delta on the Mac)
+    }
+    const int delta = event.angleDelta().y();
+    if (event.phase() == Qt::ScrollMomentum || delta == 0) {
+        return 0;
+    }
+    const bool paused = event.timestamp() > last_ + pause_ms;
+    last_ = event.timestamp();
+    if (paused || event.modifiers() != modifiers_ || (rest_ != 0 && (delta > 0) != (rest_ > 0))) {
+        rest_ = 0;
+        modifiers_ = event.modifiers();
+    }
+    rest_ += delta;
+    const int notches = rest_ / 120;
+    rest_ -= notches * 120;
+    return notches;
 }
 
 void keep_focus_on_tab_click(QTabWidget* tabs) {

@@ -49,6 +49,7 @@
 #include "theme.h"
 #include "row_state.h"
 #include "run_badge.h"
+#include "key_bindings.h"
 #include "shortcuts.h"
 #include "worst_frame_list.h"
 #include "vml/score_summary.h"
@@ -693,12 +694,13 @@ private:
     // The shortcuts on or off as Settings says (Settings.keyboard_shortcuts):
     // their actions, and the buttons' tooltip lines.
     void use_keyboard_shortcuts();
+    // Runs a window-wide action of key_bindings.h by its id.
+    void run_action(const std::string& id);
     // The developers' tools (dev_tools.h, main_window_dev.cpp), with VML_DEV=1.
     void add_dev_tools();
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
-    void run_command(Command command);
     void show_shortcuts();
     // Says how an export went on the indicator (export_indicator.h).
     void report_export(const ExportOutcome& outcome);
@@ -1123,7 +1125,7 @@ private:
     QPushButton* cancel_button_ = nullptr;
     QPushButton* load_button_ = nullptr;
     QPushButton* add_files_button_ = nullptr;
-    std::vector<QAction*> shortcut_actions_;  // add_shortcuts': on or off together
+    std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
     // The list of the window's keys (shortcuts.h), made when first shown.
     ShortcutsDialog* shortcuts_dialog_ = nullptr;
     // The videos' colours, shared by the graphs, and Metric Graphs.

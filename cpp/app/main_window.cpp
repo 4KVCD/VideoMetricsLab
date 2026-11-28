@@ -1025,6 +1025,7 @@ void MainWindow::build_ui() {
     // title bar progress button, outside the tabs: Ctrl+Tab did nothing
     // until a Tab or a click moved it. Taken when the window is first shown.
     tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
+    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
     add_shortcuts();
     add_dev_tools();
 }
@@ -1032,31 +1033,28 @@ void MainWindow::build_ui() {
 void MainWindow::add_shortcuts() {
     // Window-wide, while the window is the active one (not over a dialog),
     // whatever has the focus: a shortcut presses its button, so it does what
-    // a click would, and nothing while the button is grayed.
-    for (const Shortcut& shortcut : shortcuts()) {
-        auto* action = new QAction(this);
-        action->setShortcut(shortcut.keys);
-        action->setShortcutContext(Qt::WindowShortcut);
-        const Command command = shortcut.command;
-        connect(action, &QAction::triggered, this, [this, command] { run_command(command); });
-        addAction(action);
-        shortcut_actions_.push_back(action);
+    // a click would, and nothing while the button is grayed. The keys are
+    // the user's (Settings > Shortcuts), else the defaults (key_bindings.h).
+    use_bindings(parse_key_bindings(settings_.key_bindings_json), parse_mouse_bindings(settings_.mouse_bindings_json));
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::video_compare) {
+            continue;  // Video Compare's own (frame_compare_panel.cpp)
+        }
+        const std::string id = action.id;
+        QAction* added = nullptr;
+        if (action.group == KeyGroup::videos) {
+            // Delete in the test videos' table removes the selected rows.
+            added = new QAction(distorted_table_);
+            added->setShortcutContext(Qt::WidgetShortcut);
+            distorted_table_->addAction(added);
+        } else {
+            added = new QAction(this);
+            added->setShortcutContext(Qt::WindowShortcut);
+            addAction(added);
+        }
+        connect(added, &QAction::triggered, this, [this, id] { run_action(id); });
+        shortcut_actions_[id] = added;
     }
-    for (int index = 0; index < tabs_->count() && index < 8; ++index) {
-        auto* action = new QAction(this);
-        action->setShortcut(tab_keys(index));
-        action->setShortcutContext(Qt::WindowShortcut);
-        connect(action, &QAction::triggered, this, [this, index] { tabs_->setCurrentIndex(index); });
-        addAction(action);
-        shortcut_actions_.push_back(action);
-    }
-    // Delete in the test videos' table removes the selected rows.
-    auto* remove = new QAction(distorted_table_);
-    remove->setShortcut(remove_keys());
-    remove->setShortcutContext(Qt::WidgetShortcut);
-    connect(remove, &QAction::triggered, remove_selected_button_, &QPushButton::click);
-    distorted_table_->addAction(remove);
-    shortcut_actions_.push_back(remove);
     // Ctrl+PgDn and Ctrl+PgUp step the shown tab's own tabs (Settings'
     // sections, Metric Graphs' metrics) wherever the focus is in it: a tab
     // switched to by a key gives the focus to its page, above those tabs,
@@ -1073,76 +1071,74 @@ void MainWindow::add_shortcuts() {
         });
         addAction(action);
     }
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] { use_keyboard_shortcuts(); });
     use_keyboard_shortcuts();
 }
 
-void MainWindow::use_keyboard_shortcuts() {
-    // Off, a disabled action lets its key through to the focused control, as
-    // if there were no shortcut.
-    const bool on = settings_.keyboard_shortcuts;
-    for (QAction* action : shortcut_actions_) {
-        action->setEnabled(on);
-    }
-    // Each button's key in its tooltip, while the keys work.
-    const auto keys_of = [](Command command) {
-        for (const Shortcut& shortcut : shortcuts()) {
-            if (shortcut.command == command) {
-                return shortcut.keys;
-            }
-        }
-        return QKeySequence();
-    };
-    show_shortcut_in_tip(add_files_button_, keys_of(Command::add_videos), on);
-    show_shortcut_in_tip(source_browse_button_, keys_of(Command::choose_reference), on);
-    show_shortcut_in_tip(load_button_, keys_of(Command::import_run), on);
-    show_shortcut_in_tip(run_button_, keys_of(Command::calculate), on);
-    show_shortcut_in_tip(pause_button_, keys_of(Command::pause), on);
-    show_shortcut_in_tip(cancel_button_, keys_of(Command::cancel), on);
-    show_shortcut_in_tip(tab_export_button_, keys_of(Command::export_all), on);
-    show_shortcut_in_tip(remove_selected_button_, remove_keys(), on);
-}
-
-void MainWindow::run_command(Command command) {
-    switch (command) {
-    case Command::add_videos:
-    case Command::choose_reference:
-    case Command::import_run: {
-        // On the Videos tab, where the videos go; nothing, the tab left as
-        // it is, while the button is grayed (during a run).
-        QPushButton* button = command == Command::add_videos         ? add_files_button_
-                              : command == Command::choose_reference ? source_browse_button_
-                                                                     : load_button_;
+void MainWindow::run_action(const std::string& id) {
+    // Most press a button of the window's, so they do what a click would.
+    // Those of the Videos tab go there first; nothing, the tab left as it is,
+    // while the button is grayed (during a run).
+    const auto on_videos = [this](QPushButton* button) {
         if (button->isEnabled()) {
             tabs_->setCurrentIndex(tab_videos);
             button->click();
         }
-        break;
-    }
-    case Command::calculate:
+    };
+    if (id == "add_videos") {
+        on_videos(add_files_button_);
+    } else if (id == "choose_reference") {
+        on_videos(source_browse_button_);
+    } else if (id == "import_run") {
+        on_videos(load_button_);
+    } else if (id == "calculate") {
         run_button_->click();
-        break;
-    case Command::pause:
+    } else if (id == "pause") {
         pause_button_->click();
-        break;
-    case Command::cancel:
+    } else if (id == "cancel") {
         cancel_button_->click();
-        break;
-    case Command::export_all:
+    } else if (id == "export_all") {
         tab_export_button_->click();  // its panel opens on the press (PopupPanel::open_on_press)
-        break;
-    case Command::settings:
+    } else if (id == "settings") {
         tabs_->setCurrentIndex(tab_settings);
-        break;
-    case Command::shortcuts:
+    } else if (id == "shortcuts") {
         show_shortcuts();
-        break;
+    } else if (id.starts_with("tab_")) {
+        tabs_->setCurrentIndex(std::stoi(id.substr(4)) - 1);
+    } else if (id == "remove_selected") {
+        remove_selected_button_->click();
     }
+}
+
+void MainWindow::use_keyboard_shortcuts() {
+    // Each action with its keys now; off (Settings), a disabled action lets
+    // its key through to the focused control, as if there were no shortcut.
+    const bool on = settings_.keyboard_shortcuts;
+    for (const auto& [id, action] : shortcut_actions_) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        action->setShortcuts(QList<QKeySequence>(keys.begin(), keys.end()));
+        action->setEnabled(on);
+    }
+    // Each button's first key in its tooltip, while the keys work.
+    const auto tip = [on](QAbstractButton* button, const char* id) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), on && !keys.empty());
+    };
+    tip(add_files_button_, "add_videos");
+    tip(source_browse_button_, "choose_reference");
+    tip(load_button_, "import_run");
+    tip(run_button_, "calculate");
+    tip(pause_button_, "pause");
+    tip(cancel_button_, "cancel");
+    tip(tab_export_button_, "export_all");
+    tip(remove_selected_button_, "remove_selected");
 }
 
 void MainWindow::show_shortcuts() {
     if (shortcuts_dialog_ == nullptr) {
         shortcuts_dialog_ = new ShortcutsDialog(this);
     }
+    shortcuts_dialog_->refresh();  // the keys as they are now
     shortcuts_dialog_->show();
     shortcuts_dialog_->raise();
     shortcuts_dialog_->activateWindow();
