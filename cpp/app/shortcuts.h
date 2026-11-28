@@ -33,10 +33,14 @@ class ShortcutsDialog : public AppDialog {
 
 public:
     explicit ShortcutsDialog(QWidget* parent = nullptr);
-    // The rows again, from the keys in use now.
+    // The rows again, from the keys in use now, fitted to the screen.
     void refresh();
+    // Fitted to `room` rather than the screen's (fit_to_screen): two sides
+    // where they are no wider, else one.
+    void fit_to(QSize room);
 
 private:
+    void fill();
     void fit_to_screen();
     void add_heading(const QString& text);
     void add_row(const QString& keys, const QString& action);
@@ -44,10 +48,12 @@ private:
     // Two sides, so the list stays lower than a screen: the window's, the
     // tabs' and Videos' keys on the left, the graphs' and Video Compare's on
     // the right. Each side a key column and an action column (side_ * 3).
+    // One side alone where two would be wider than the screen (one_side_).
     QGridLayout* grid_ = nullptr;
     QScrollArea* scroll_ = nullptr;  // holds the list
     int side_ = 0;
     int rows_[2] = {0, 0};
+    bool one_side_ = false;
 };
 
 }  // namespace vml::app

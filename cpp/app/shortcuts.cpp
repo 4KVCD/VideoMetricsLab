@@ -64,7 +64,6 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("K
     scroll_->setWidget(content);
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
-    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     layout->addWidget(scroll_, 1);
     auto* close = new QPushButton(app::tr("Close"));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -76,17 +75,25 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("K
     refresh();
 }
 
-void ShortcutsDialog::refresh() {
+void ShortcutsDialog::refresh() { fit_to_screen(); }
+
+void ShortcutsDialog::fill() {
     while (QLayoutItem* item = grid_->takeAt(0)) {
         delete item->widget();
         delete item;
     }
     rows_[0] = rows_[1] = 0;
     // Each group's actions with keys (unbound ones have nothing to press),
-    // then the keys of its that can't be changed.
-    for (const KeyGroup group :
-         {KeyGroup::window, KeyGroup::tabs, KeyGroup::videos, KeyGroup::graphs, KeyGroup::video_compare}) {
-        side_ = group == KeyGroup::graphs || group == KeyGroup::video_compare ? 1 : 0;
+    // then the keys of its that can't be changed; the groups in the table's
+    // order, so a group added there is listed too.
+    std::vector<KeyGroup> groups;
+    for (const KeyAction& action : key_actions()) {
+        if (std::find(groups.begin(), groups.end(), action.group) == groups.end()) {
+            groups.push_back(action.group);
+        }
+    }
+    for (const KeyGroup group : groups) {
+        side_ = !one_side_ && (group == KeyGroup::graphs || group == KeyGroup::video_compare) ? 1 : 0;
         bool headed = false;
         const auto row = [&](const QString& keys, const QString& action) {
             if (!headed) {
@@ -114,20 +121,44 @@ void ShortcutsDialog::refresh() {
             row(key_text(QKeySequence(Qt::Key_Escape)), app::tr("Hide the cursor"));
         }
     }
-    fit_to_screen();
 }
 
 void ShortcutsDialog::fit_to_screen() {
-    // The list whole where it fits; else as high as the screen leaves room
-    // for, beside the title and Close, with a scroll bar.
-    QWidget* content = scroll_->widget();
-    content->adjustSize();
-    const QSize wanted = content->sizeHint();
     const QScreen* screen = parentWidget() != nullptr ? parentWidget()->screen() : QGuiApplication::primaryScreen();
-    const int room = screen != nullptr ? screen->availableGeometry().height() * 3 / 4 : wanted.height();
-    const bool scrolls = wanted.height() > room;
-    scroll_->setMinimumSize(wanted.width() + (scrolls ? scroll_->verticalScrollBar()->sizeHint().width() : 0),
-                            std::min(wanted.height(), room));
+    fit_to(screen != nullptr ? QSize(screen->availableGeometry().width() * 9 / 10,
+                                     screen->availableGeometry().height() * 3 / 4)
+                             : QSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX));
+}
+
+void ShortcutsDialog::fit_to(QSize room) {
+    // The list whole where it fits; else as high as `room` (what the screen
+    // leaves beside the title and Close), with a scroll bar. Wider than it (a
+    // long-text language at a large text size on a small screen), one side
+    // under the other; still wider, a scroll bar sideways too.
+    QWidget* content = scroll_->widget();
+    const auto filled = [&](bool one_side) {
+        one_side_ = one_side;
+        fill();
+        // Shown now: a label added to a list already open would be shown only
+        // later (Qt queues it), and left out of the size measured here.
+        for (int at = 0; at < grid_->count(); ++at) {
+            if (QWidget* widget = grid_->itemAt(at)->widget()) {
+                widget->show();
+            }
+        }
+        content->adjustSize();
+        return content->sizeHint();
+    };
+    QSize wanted = filled(false);
+    if (wanted.width() > room.width()) {
+        wanted = filled(true);
+    }
+    const bool scrolls = wanted.height() > room.height();
+    const int width = wanted.width() + (scrolls ? scroll_->verticalScrollBar()->sizeHint().width() : 0);
+    const bool sideways = width > room.width();
+    scroll_->setMinimumSize(std::min(width, room.width()),
+                            std::min(wanted.height() + (sideways ? scroll_->horizontalScrollBar()->sizeHint().height() : 0),
+                                     room.height()));
 }
 
 namespace {
