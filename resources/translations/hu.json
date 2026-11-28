@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Amíg be van kapcsolva, a Windows kontrasztos témája adja a színeket. Az itt választott kiemelőszín, téma és megjelenés a kikapcsolása után érvényes.",
   "Add": "Hozzáadás",
   "Title on the graph:": "Cím a grafikonon:",
   "Show frame {frame} in Video Compare": "A(z) {frame}. képkocka megjelenítése a Videó-összehasonlításban",
@@ -1489,6 +1490,12 @@
   "Ready": "Készen áll",
   "Ready: no test videos ticked.": "Készen áll: nincs bejelölt tesztvideó.",
   "Ready: {videos}, {metrics}.": "Készen áll: {videos}, {metrics}.",
+  "Frame shown": "Megjelenített képkocka",
+  "Timeline": "Idővonal",
+  "Loop: seconds before": "Ismétlés: másodperc előtte",
+  "Loop: frames before": "Ismétlés: képkocka előtte",
+  "Loop: seconds after": "Ismétlés: másodperc utána",
+  "Loop: frames after": "Ismétlés: képkocka utána",
   "{low} to {high} metrics": "{low}–{high} metrika",
   "Anywhere in the window": "Bárhol az ablakban",
   "Choose the reference": "Referencia kiválasztása",

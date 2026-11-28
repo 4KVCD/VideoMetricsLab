@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Windows 的对比度主题开启时，颜色由它决定。在此选择的强调色、主题和外观会在它关闭后生效。",
   "Add": "添加",
   "Title on the graph:": "图表标题：",
   "Show frame {frame} in Video Compare": "在视频对比中显示第 {frame} 帧",
@@ -1489,6 +1490,12 @@
   "Ready": "就绪",
   "Ready: no test videos ticked.": "就绪：未勾选测试视频。",
   "Ready: {videos}, {metrics}.": "就绪：{videos}，{metrics}。",
+  "Frame shown": "显示的帧",
+  "Timeline": "时间轴",
+  "Loop: seconds before": "循环：之前的秒数",
+  "Loop: frames before": "循环：之前的帧数",
+  "Loop: seconds after": "循环：之后的秒数",
+  "Loop: frames after": "循环：之后的帧数",
   "{low} to {high} metrics": "{low} 到 {high} 个指标",
   "Anywhere in the window": "窗口中任意位置",
   "Choose the reference": "选择参考视频",

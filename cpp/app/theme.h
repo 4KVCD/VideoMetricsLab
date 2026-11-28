@@ -51,8 +51,8 @@ bool is_dark();
 // The look the window is drawn in now: Settings' light_look or dark_look
 // ("light", "dim", "paper" or "desert"; "dark", "mocha", "joker", "nitrate" or
 // "phosphor"), whichever its
-// light or dark asks for, in VML Modern. Classic has no looks: "light" or
-// "dark".
+// light or dark asks for, in VML Modern; "contrast" in a contrast theme
+// (in_contrast_theme). Classic has no looks: "light" or "dark".
 QString look();
 
 // Whether the window is drawn in Mocha's colours now (look() "mocha").
@@ -212,6 +212,8 @@ QFrame* separator(int classic_gap = 12);
 // Only for widgets nothing else shows or hides.
 void modern_only(QWidget* widget);
 void classic_only(QWidget* widget);
+// A widget shown only while a contrast theme is on (in_contrast_theme).
+void contrast_only(QWidget* widget);
 // A group box Classic frames, titled `title`, and Modern leaves unboxed and
 // untitled (role "unboxed"): the cards inside it are Modern's boxes.
 void classic_box(QGroupBox* box, const QString& title);
@@ -232,11 +234,84 @@ QWidget* container(const char* role, bool horizontal, QBoxLayout** layout = null
 // button).
 QColor text_on(const QColor& colour);
 
+// Windows' Text size (Settings > Accessibility > Text size) as a factor: 1
+// at 100 %, up to 2.25; 1 on macOS. Windows does not enlarge the system font
+// Qt gives the application with it (only WinUI apps follow it), so the app
+// reads it itself.
+double system_text_scale();
+
+// The application font at system_text_scale(): the font Qt gave the app,
+// its point size multiplied. Before the window is built (main), and again
+// when Windows says its settings changed (apply_appearance watches), so
+// every widget's text, Qt's own too, follows Windows' Text size.
+void apply_text_size();
+
+// How much larger the window's text is than the system's own font, as Qt
+// gave it to the app at the start (apply_text_size), never less than 1.
+// VML Modern's own sizes, which Qt's widgets would not otherwise take from
+// the font, are multiplied by it: the style sheet's, a container's room,
+// the tick boxes, the title bar, a row's mark. The display's scale is
+// Qt's own (device pixels) and is not in it.
+double text_scale();
+
+// `pixels` at text_scale(), rounded; `margins` likewise.
+int scaled(int pixels);
+QMargins scaled(const QMargins& margins);
+
+// `sheet` with each size of 3 pixels or more multiplied by `scale`, rounded:
+// paddings, margins, radii, minimum sizes. 1 and 2 pixels (edges, a tab's
+// underline) are kept, as Windows keeps its own lines thin at any text size.
+QString scaled_sheet(const QString& sheet, double scale);
+
 // The Modern interface's colours by name, for dark or light: the palette's
-// and the style sheet's.
+// and the style sheet's. In a contrast theme, the system's (contrast_colour),
+// whatever `dark`.
 QColor modern_colour(const char* name, bool dark);
 
-// The Modern interface's style sheet for dark or light and `accent`.
+// The Modern interface's style sheet for dark or light and `accent`; in a
+// contrast theme, the system's colours alone (contrast_style_sheet).
 QString modern_style_sheet(bool dark, const QColor& accent);
+
+// A contrast theme's colours (Windows' Aquatic, Desert, Dusk, Night Sky or
+// one of the user's own), as Windows has them: the ones its contrast
+// themes' editor sets.
+struct SystemColours {
+    QColor window;          // COLOR_WINDOW: the background
+    QColor window_text;     // COLOR_WINDOWTEXT: text, and edges
+    QColor gray_text;       // COLOR_GRAYTEXT: what is disabled
+    QColor highlight;       // COLOR_HIGHLIGHT: what is selected or pointed at
+    QColor highlight_text;  // COLOR_HIGHLIGHTTEXT: text on it
+    QColor link;            // COLOR_HOTLIGHT: a link
+    QColor button;          // COLOR_BTNFACE: a button
+    QColor button_text;     // COLOR_BTNTEXT: its text
+    bool operator==(const SystemColours&) const = default;
+};
+
+// The contrast theme's colours while one is on (Windows' Settings >
+// Accessibility > Contrast themes); none while none is, and on macOS, whose
+// "Increase contrast" keeps an app's colours.
+std::optional<SystemColours> system_contrast();
+
+// While a contrast theme is on (as system_contrast found it when the window
+// was last styled), VML Modern draws in its colours alone: every name of
+// modern_colour, color and chart_colours is one of `system`'s, and
+// Settings' theme, looks and accent do not apply. Classic is the system's
+// anyway.
+bool in_contrast_theme();
+
+// The system colour Modern's colour `name` is drawn in, in a contrast
+// theme: `name` one of modern_colour's, color's or the sheet's own
+// ("accent", "accent_text"). Throws for an unknown name.
+QColor contrast_colour(const char* name, const SystemColours& system);
+
+// The names contrast_colour knows: every modern_colour and color name, and
+// the sheet's own.
+std::vector<QString> contrast_names();
+
+// The chart's colours in a contrast theme.
+ChartColours contrast_chart_colours(const SystemColours& system);
+
+// Modern's style sheet in `system`'s colours.
+QString contrast_style_sheet(const SystemColours& system);
 
 }  // namespace vml::app::theme

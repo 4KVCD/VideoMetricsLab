@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "تحدد سمة التباين في Windows الألوان ما دامت مفعّلة. يُطبَّق لون التمييز والسمة والمظاهر المختارة هنا بعد إيقافها.",
   "Add": "إضافة",
   "Title on the graph:": "العنوان على الرسم البياني:",
   "Show frame {frame} in Video Compare": "عرض الإطار {frame} في مقارنة الفيديو",
@@ -1489,6 +1490,12 @@
   "Ready": "جاهز",
   "Ready: no test videos ticked.": "جاهز: لا توجد فيديوهات اختبار محددة.",
   "Ready: {videos}, {metrics}.": "جاهز: {videos}، {metrics}.",
+  "Frame shown": "الإطار المعروض",
+  "Timeline": "المخطط الزمني",
+  "Loop: seconds before": "التكرار: ثوانٍ قبل",
+  "Loop: frames before": "التكرار: إطارات قبل",
+  "Loop: seconds after": "التكرار: ثوانٍ بعد",
+  "Loop: frames after": "التكرار: إطارات بعد",
   "{low} to {high} metrics": "من {low} إلى {high} مقاييس",
   "Anywhere in the window": "في أي مكان في النافذة",
   "Choose the reference": "اختيار المرجع",

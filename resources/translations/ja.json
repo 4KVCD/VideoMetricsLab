@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Windows のコントラスト テーマがオンの間は、そのテーマが色を決めます。ここで選んだアクセント、テーマ、ルックはオフにすると適用されます。",
   "Add": "追加",
   "Title on the graph:": "グラフのタイトル：",
   "Show frame {frame} in Video Compare": "フレーム {frame} を動画比較で表示",
@@ -1489,6 +1490,12 @@
   "Ready": "準備完了",
   "Ready: no test videos ticked.": "準備完了：チェックされたテスト動画はありません。",
   "Ready: {videos}, {metrics}.": "準備完了：{videos}、{metrics}。",
+  "Frame shown": "表示中のフレーム",
+  "Timeline": "タイムライン",
+  "Loop: seconds before": "ループ: 前の秒数",
+  "Loop: frames before": "ループ: 前のフレーム数",
+  "Loop: seconds after": "ループ: 後の秒数",
+  "Loop: frames after": "ループ: 後のフレーム数",
   "{low} to {high} metrics": "{low}〜{high} 個の指標",
   "Anywhere in the window": "ウィンドウ内のどこでも",
   "Choose the reference": "参照動画を選択",
