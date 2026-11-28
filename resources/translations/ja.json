@@ -522,7 +522,7 @@
   "Video preparation (calculation only)": "動画の準備（計算のみ）",
   "Auto": "自動",
   "libvmaf threads:": "libvmaf スレッド数：",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "libvmaf での VMAF、PSNR、SSIM の抽出を制御します。XPSNR や動画のデコードには影響しません。\n\n［自動］はすべてのコアを使います。2 本を並列に計算するときは各動画に半分ずつです。",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "libvmaf での VMAF、PSNR、SSIM の抽出を制御します。XPSNR や動画のデコードには影響しません。\n\n［自動］はすべてのコアを使います。",
   "libvmaf frame subsample:": "libvmaf フレーム間引き：",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = 全フレーム。VMAF、PSNR、SSIM に適用されます。XPSNR は全フレームで計算され、組み合わせた実行では libvmaf が抽出したフレームの値が残ります。",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "CVVDP が見える差を予測する対象のディスプレイ。スコアは動画と同じくらいディスプレイにも左右されるため、同じディスプレイで採点した動画同士を比較してください。\n\n新しい動画は［設定］で選んだプリセットから始まります。自分のプリセットを保存すると、それが既定になります。",
@@ -545,8 +545,6 @@
   "Calculate metrics": "指標を計算",
   "Pause": "一時停止",
   "Cancel": "キャンセル",
-  "Calculate CPU metrics for 2 videos in parallel": "2 本の動画の CPU 指標を並列に計算",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "この {cores} コアのマシンで 2 本の動画の CPU 指標を同時に計算します。libvmaf だけでは多コア CPU を使い切れないため、2 本目の動画は主に空いている処理能力を埋め、奪い合いにはなりません。［自動］のままの libvmaf スレッドは分け合い、各動画がコアの半分を使います。\n\n実行中でも変更できます：チェックを入れるとすぐに別の動画を開始し、外すと実行中の動画が先に終わります。\n\n変わるのは結果が出る速さだけで、結果そのものは変わりません。",
   "Import run file...": "実行結果ファイルをインポート...",
   "Import run file": "実行結果ファイルをインポート",
   "Export run file": "実行結果ファイルをエクスポート",
@@ -1274,7 +1272,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "{label} の統計は、これらのフレームを含む秒全体のものです。",
   "{label} scores whole videos only: it has no score for part of one.": "{label} は動画全体のみを評価します。動画の一部のスコアはありません。",
   " — frames {first} to {last}": " — フレーム {first}～{last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "VMAF を GPU で計算する場合、PSNR、SSIM、XPSNR は通常その同じ処理で計算され、GPU は動画を 1 本ずつ処理します。その場合、このチェックボックスはそれらには適用されません。",
   "A frame is weak where:": "フレームが弱いとする条件：",
   "Add condition": "条件を追加",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP は 1 秒ごとに採点します。各行はその秒の最初のフレームで、より悪い秒から 1 秒以内の秒は同じ落ち込みです。",
@@ -1486,7 +1483,11 @@
   "Ready": "準備完了",
   "Ready: no test videos ticked.": "準備完了：チェックされたテスト動画はありません。",
   "Ready: {videos}, {metrics}.": "準備完了：{videos}、{metrics}。",
-  "{low} to {high} metrics": "{low}〜{high} 個の指標"
+  "{low} to {high} metrics": "{low}〜{high} 個の指標",
+  "Rebuild index": "インデックスを再構築",
+  "Reading the saved results' folders...": "保存済みの結果のフォルダーを読み込んでいます...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "保存済みの比較がこのバージョンのアプリ以外で変更された場合にのみ必要です。保存済みの各フォルダーをインデックスに読み直します。削除や再スコアリングは行いません。",
+  "The index could not be made in this folder; the saved results are read from their folders.": "このフォルダーにはインデックスを作成できません。保存済みの結果はそれぞれのフォルダーから読み込まれます。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1615,6 +1616,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["クリックすると動画タブを開きます。失敗した動画の行に詳細があります。"],
   "{count} metric": ["指標 {count} 個"],
   "{count} metric each": ["それぞれ指標 {count} 個"],
-  "{count} test video ticked": ["テスト動画 {count} 本にチェック"]
+  "{count} test video ticked": ["テスト動画 {count} 本にチェック"],
+  "Read {count} saved comparison into the index.": ["保存済みの比較 {count} 件をインデックスに読み込みました。"]
  }
 }

@@ -23,10 +23,8 @@ namespace vml {
 
 // What a perceptual task is given: the two videos, the run's options (black
 // bars, scaling, the range, frame subsampling, decoding), where
-// SSIMULACRA2 and Butteraugli are each set to run, the display CVVDP models,
-// and how many tasks the CPU's queue runs at once, this one included, which
-// sets the share of the cores and memory SSIMULACRA2 and Butteraugli take
-// on the CPU (in_app_schedule in perceptual_cpu.h).
+// SSIMULACRA2 and Butteraugli are each set to run, and the display CVVDP
+// models.
 struct PerceptualRequest {
     RunEnvironment environment;
     VideoInfo source;
@@ -35,7 +33,6 @@ struct PerceptualRequest {
     // "gpu" or "cpu" for SSIMULACRA2 and Butteraugli; "gpu" where not given.
     std::map<std::string, std::string, std::less<>> backends;
     CvvdpSettings cvvdp;
-    int concurrent_cpu_tasks = 1;
 
     // Where `key` is set to run: CVVDP on the GPU only (its official CPU
     // implementation needs PyTorch, almost 1 GB, and takes seconds per 4K
