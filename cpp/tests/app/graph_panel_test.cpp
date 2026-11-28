@@ -1518,5 +1518,49 @@ TEST_F(GraphPanelTest, TheKeysMenuNamesTheFrameAtTheCursor) {
     }
 }
 
+// Tab goes on from the graph's Save button to the chart and the Go to frame
+// row: the metrics' tab widget, its bar hidden for the pills, was a Tab
+// stop that could not take the focus, and Tab stayed on the Save button.
+// From an independent pass (Fable).
+TEST_F(GraphPanelTest, TabReachesTheChart) {
+    VideoColors colors;
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.resize(1200, 900);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    panel.add_runs({{shared(vmaf_result("a.mkv", {80.0F, 81.0F, 82.0F, 83.0F})), "a", {}}});
+    QApplication::processEvents();
+    MetricPage& vmaf = page(panel, "vmaf");
+    for (const bool chart_takes_focus : {true, false}) {
+        if (!chart_takes_focus) {
+            vmaf.chart().setFocusPolicy(Qt::NoFocus);  // as before the graphs' keys
+        }
+        QWidget* start = nullptr;
+        for (QWidget* widget : panel.findChildren<QWidget*>()) {
+            if (widget->inherits("vml::app::TabPills")) {
+                start = widget;
+            }
+        }
+        ASSERT_NE(start, nullptr);
+        start->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        std::vector<QWidget*> seen;
+        for (int press = 0; press < 5; ++press) {
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+            QApplication::processEvents();
+            seen.push_back(QApplication::focusWidget());
+        }
+        if (chart_takes_focus) {
+            EXPECT_NE(std::find(seen.begin(), seen.end(), &vmaf.chart()), seen.end()) << "Tab never reached the chart";
+        }
+        EXPECT_NE(seen[1], seen[2]) << "Tab stayed where it was";
+    }
+}
+
 }  // namespace
 }  // namespace vml::app

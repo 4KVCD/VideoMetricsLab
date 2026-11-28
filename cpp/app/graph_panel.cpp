@@ -1475,6 +1475,12 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     // The metrics are pills in rows that wrap (TabPills), every name whole:
     // the tab bar, scrolling, cut one at an end. The bar stays, hidden.
     tabs_->tabBar()->hide();
+    // The pills choose the metric, so the tab widget and its hidden bar (its
+    // focus proxy) are no Tab stop: Tab would go to the hidden bar, which can't
+    // take the focus, and stay where it was (the graph's Save), never reaching
+    // the chart or the Go to frame row.
+    tabs_->tabBar()->setFocusPolicy(Qt::NoFocus);
+    tabs_->setFocusPolicy(Qt::NoFocus);
     const MetricDefinition& first = *find_metric(preferred_metric_);
     shown_metrics_ = {&first};
     tabs_->addTab(build_page(first), qt_text(first.label));
