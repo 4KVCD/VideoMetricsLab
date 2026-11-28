@@ -18,6 +18,7 @@
 #include <new>
 #include <numeric>
 #include <regex>
+#include <set>
 #include <system_error>
 #include <thread>
 #include <tuple>
@@ -1452,9 +1453,27 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     if (backend == nvidia_decoder && !chosen_cuda_device()) {
         return {false, "the GPU chosen is not one CUDA lists"};
     }
+    // A decoder's yes holds while the process runs, and asking costs: AMD's opens a decoder session and Windows' own
+    // an MFT each time, NVIDIA's builds its CUDA context the first time (70-90 ms on an RTX 5090). Each video's pass
+    // asks for both of its videos. A no is asked again, as a driver's passing failure may give one.
+    using Question = std::tuple<std::string, int, std::string, int, int, int>;
+    static std::mutex asked_mutex;
+    static std::set<Question> answered_yes;
+    const int library_device = decoder_device(backend, device);
+    const Question question{std::string(backend), library_device, plan.codec, plan.bit_depth, plan.width, plan.height};
+    {
+        const std::lock_guard lock(asked_mutex);
+        if (answered_yes.contains(question)) {
+            return {true, {}};
+        }
+    }
     std::array<char, 512> error{};
-    const int ok = library->supports(decoder_device(backend, device), find_codec(plan.codec)->number, plan.bit_depth,
-                                     plan.width, plan.height, error.data(), static_cast<int>(error.size()));
+    const int ok = library->supports(library_device, find_codec(plan.codec)->number, plan.bit_depth, plan.width,
+                                     plan.height, error.data(), static_cast<int>(error.size()));
+    if (ok != 0) {
+        const std::lock_guard lock(asked_mutex);
+        answered_yes.insert(question);
+    }
     return {ok != 0, buffer_text(error.data(), error.size())};
 }
 
