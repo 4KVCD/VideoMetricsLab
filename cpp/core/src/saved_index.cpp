@@ -3,11 +3,14 @@
 #include <sqlite3.h>
 
 #include <algorithm>
+#include <chrono>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -260,28 +263,43 @@ void remove_files(const std::filesystem::path& file) {
     }
 }
 
+// Whether the database `path` is in write-ahead-log mode (its header's
+// bytes 18 and 19 are 2): as an earlier build made it on a local drive.
+bool in_wal_mode(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    char header[20] = {};
+    return file.read(header, sizeof header) && (header[18] == 2 || header[19] == 2);
+}
+
 // Opens the index's database and makes its tables where it has none (or of
 // another form). Throws SqliteError.
+//
+// A rollback journal, wherever the index is used from. A write-ahead log
+// needs memory shared by every process that uses the database, which a
+// network drive cannot give: the PC that holds a shared cache would use one
+// and another PC reaching it over the network could not, and the journal's
+// mode, switched at each open, failed opens and writes at once ("database
+// is locked", "disk I/O error") and lost changes (the maintainer's check on
+// #286). One an earlier build made with a write-ahead log is changed to a
+// rollback journal on a local drive; over the network it is not used (the
+// folders are read) until then.
 sqlite3* open_database(const std::filesystem::path& base) {
     const std::filesystem::path path = saved_index::file(base);
+    const bool wal = in_wal_mode(path);
+    if (wal && platform::on_network_drive(path)) {
+        throw std::runtime_error("the index keeps a write-ahead log, which cannot be used over the network");
+    }
     sqlite3* db = nullptr;
     const int opened = sqlite3_open_v2(platform::path_text(path).c_str(), &db,
                                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
     std::unique_ptr<sqlite3, int (*)(sqlite3*)> owned(db, sqlite3_close_v2);
     check(db, opened);
     sqlite3_busy_timeout(db, busy_ms);
-    // Closed without a checkpoint: each use opens and closes it (an open
-    // handle would keep the folder from being deleted), and a checkpoint at
-    // each close waits for the disk twice. On a VM runner's disk that was
-    // 30 ms a close, two per save: a save took 77 ms, not 23, and deleting
-    // 100 comparisons 3.9 s, not 0.5. The log is left beside the file and
-    // written back as it grows (SQLite's automatic checkpoint, every 1,000
-    // pages); a commit in it waits for no disk (synchronous=NORMAL).
-    sqlite3_db_config(db, SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, 1, nullptr);
-    // The write-ahead log: readers never wait for a writer, and a crash
-    // loses no committed write. It needs memory shared on one computer:
-    // on a network drive, a rollback journal.
-    exec(db, platform::on_network_drive(path) ? "PRAGMA journal_mode=DELETE" : "PRAGMA journal_mode=WAL");
+    if (wal) {
+        // Takes the database to itself for a moment: where another process
+        // has it open, it stays as it is this time (still on this PC only).
+        exec(db, "PRAGMA journal_mode=DELETE");
+    }
     exec(db, "PRAGMA synchronous=NORMAL");
     exec(db, "PRAGMA foreign_keys=ON");
     const auto form = [db] {
@@ -313,10 +331,19 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) 
         return nullptr;
     }
     auto index = std::make_unique<Index>();
+    int busy = 0;
     for (int attempt = 0; attempt < 2 && !index->db; ++attempt) {
         try {
             index->db = open_database(base);
         } catch (const SqliteError& failed) {
+            // Another process taking the database to itself as it is opened
+            // (making its tables, changing its journal), which the busy wait
+            // does not cover: tried again a few times.
+            if (failed.code == SQLITE_BUSY && ++busy <= 5) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100 * busy));
+                --attempt;
+                continue;
+            }
             // A damaged file: it holds nothing the folders do not, so it is
             // made again (once).
             if (attempt == 0 && (failed.code == SQLITE_CORRUPT || failed.code == SQLITE_NOTADB)) {

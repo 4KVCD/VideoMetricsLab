@@ -1280,6 +1280,44 @@ TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
     EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 2);
 }
 
+// #286's bug check: a cache reached both through its local path and over
+// the network lost changes, each open switching the index's journal
+// between a write-ahead log (local) and a rollback journal (network):
+// "database is locked" and I/O errors. It is a rollback journal wherever it
+// is used from, and one an earlier build made with a write-ahead log is
+// changed to one where it is opened locally (over the network, the folders
+// are read instead). The file's header says which (bytes 18 and 19: 1, a
+// rollback journal; 2, a write-ahead log).
+TEST(MetricCache, TheSavedResultsIndexKeepsOneJournal) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    const auto journal = [&cache] {
+        std::ifstream file(saved_index::file(cache), std::ios::binary);
+        char header[20] = {};
+        file.read(header, sizeof header);
+        return std::pair<int, int>(header[18], header[19]);
+    };
+    EXPECT_EQ(journal(), std::pair(1, 1));
+    EXPECT_FALSE(std::filesystem::exists(saved_index::file(cache).string() + "-wal"));
+
+    {  // As an earlier build left it.
+        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(18);
+        file.write("\x02\x02", 2);
+    }
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
+    EXPECT_EQ(journal(), std::pair(1, 1));
+}
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.

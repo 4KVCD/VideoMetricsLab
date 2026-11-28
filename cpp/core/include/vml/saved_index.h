@@ -17,9 +17,10 @@
 // is not seen until the index is made again (rebuild: Settings > Saved
 // Results).
 //
-// Several processes may use it at once (the window and vml-cli): each waits
-// for the other's writes. On a network drive, where SQLite's write-ahead log
-// cannot be used, it keeps a rollback journal instead.
+// Several processes may use it at once (the window and vml-cli, on this PC
+// or over the network): each waits for the other's writes. It keeps a
+// rollback journal wherever it is used from: SQLite's write-ahead log
+// cannot be shared over a network.
 #pragma once
 
 #include <chrono>
