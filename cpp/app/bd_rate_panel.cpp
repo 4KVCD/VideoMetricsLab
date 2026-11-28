@@ -121,7 +121,7 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Unchecked);
     }
-    list->setMinimumWidth(560);
+    list->setMinimumWidth(theme::scaled(560));
     // As tall as its videos, up to a dozen: no empty rows below a few.
     const int rows = std::clamp(static_cast<int>(items.size()), 1, 12);
     list->setFixedHeight(list->sizeHintForRow(0) * rows + 2 * list->frameWidth() + 4);
@@ -363,7 +363,7 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
             menu.exec(chart->mapToGlobal(at));
         }
     });
-    chart->setMinimumHeight(300);
+    chart->setMinimumHeight(theme::scaled(300));
     layout->addWidget(chart);
     root->addWidget(card);
 }

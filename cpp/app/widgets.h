@@ -113,7 +113,7 @@ class RemoveMarkDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
-    static constexpr int mark = 14;  // the shape's size, in pixels
+    static constexpr int mark = 14;  // the shape's size, in pixels at 100 % text size (theme::scaled)
     std::function<QString(const QModelIndex&)> tooltip;
     std::function<bool(const QModelIndex&)> off;
     std::function<bool(const QModelIndex&)> absent;

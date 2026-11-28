@@ -50,6 +50,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "theme.h"
 
 namespace vml::app {
 
@@ -1590,7 +1591,10 @@ void RemoveMarkDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         colour.setAlphaF(0.35F);
     }
     QPen pen(colour);
-    pen.setWidthF(hovered ? 2.2 : 1.2);
+    // At the text's size (theme::text_scale), as the row's text is.
+    const double scale = theme::text_scale();
+    const int side = theme::scaled(mark);
+    pen.setWidthF((hovered ? 2.2 : 1.2) * scale);
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::RoundJoin);
     QColor tint = colour;
@@ -1599,10 +1603,10 @@ void RemoveMarkDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
     painter->setRenderHint(QPainter::Antialiasing);
     painter->setPen(pen);
     painter->setBrush(hovered ? QBrush(tint) : Qt::NoBrush);
-    const QRectF square(QPointF(0, 0), QSizeF(mark - 1, mark - 1));
+    const QRectF square(QPointF(0, 0), QSizeF(side - 1, side - 1));
     const QRectF placed = square.translated(QRectF(option.rect).center() - square.center());
     painter->drawEllipse(placed);
-    const double arm = (mark - 1) * 0.2;
+    const double arm = (side - 1) * 0.2;
     const QPointF centre = placed.center();
     painter->drawLine(centre + QPointF(-arm, -arm), centre + QPointF(arm, arm));
     painter->drawLine(centre + QPointF(-arm, arm), centre + QPointF(arm, -arm));
@@ -1619,7 +1623,8 @@ QSize RemoveMarkDelegate::sizeHint(const QStyleOptionViewItem& option, const QMo
     // "✕" (Segoe UI has no such letter) sent Qt through the PC's fonts for
     // one, a quarter of a second the first time and some 20 MB. A line of
     // the cell's font is as tall as the text was.
-    return {mark + 12, std::max(mark + 6, option.fontMetrics.height())};
+    const int side = theme::scaled(mark);
+    return {side + theme::scaled(12), std::max(side + theme::scaled(6), option.fontMetrics.height())};
 }
 
 bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
