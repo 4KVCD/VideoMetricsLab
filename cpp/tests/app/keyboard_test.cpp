@@ -273,6 +273,28 @@ TEST(Keyboard, TheWheelCountsWholeNotches) {
     EXPECT_EQ(notches.add(wheel(600, Qt::ControlModifier, Qt::ScrollMomentum)), 0);  // the glide
 }
 
+// A part-notch left over from one gesture steps nothing in the next: a new
+// gesture (Qt::ScrollBegin) or a pause lets it go. Kept, 100 of 120 left by a
+// touch and a light touch much later stepped a frame.
+TEST(Keyboard, APartNotchIsLetGoBetweenGestures) {
+    WheelNotches notches;
+    const auto add = [&notches](int delta, unsigned long at, Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        QWheelEvent event(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                          phase, false);
+        event.setTimestamp(at);
+        return notches.add(event);
+    };
+    EXPECT_EQ(add(50, 1000), 0);
+    EXPECT_EQ(add(50, 1008), 0);  // 100 of 120, in one gesture
+    EXPECT_EQ(add(30, 1016), 1);  // still that gesture: it adds up
+    EXPECT_EQ(add(100, 2000), 0);
+    EXPECT_EQ(add(30, 2000 + WheelNotches::pause_ms + 1), 0);  // after a pause: let go
+    EXPECT_EQ(add(100, 4000), 0);
+    EXPECT_EQ(add(0, 4010, Qt::ScrollBegin), 0);  // a new gesture at once: let go too
+    EXPECT_EQ(add(30, 4020, Qt::ScrollUpdate), 0);
+    EXPECT_EQ(add(90, 4030, Qt::ScrollUpdate), 1);  // and that gesture's own add up
+}
+
 // Saved keys that would clash (a default a later version gave a key the user
 // bound elsewhere, a file edited by hand) are left out as they are read: two
 // actions with one key would have Qt fire neither. The user's are kept first.
