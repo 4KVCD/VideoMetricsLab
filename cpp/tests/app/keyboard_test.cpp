@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QPushButton>
 #include <QTabWidget>
 #include <QKeySequenceEdit>
@@ -88,6 +89,21 @@ TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     auto* list = window_->findChild<ShortcutsDialog*>();
     ASSERT_NE(list, nullptr);
     EXPECT_TRUE(list->isVisible());
+    // In two sides, the graphs' keys and Video Compare's beside the rest: in
+    // one, it was taller than a 1080-line screen.
+    const QLabel* window_heading = nullptr;
+    const QLabel* graphs_heading = nullptr;
+    for (const QLabel* label : list->findChildren<QLabel*>()) {
+        if (label->text() == group_text(KeyGroup::window)) {
+            window_heading = label;
+        } else if (label->text() == group_text(KeyGroup::graphs)) {
+            graphs_heading = label;
+        }
+    }
+    ASSERT_NE(window_heading, nullptr);
+    ASSERT_NE(graphs_heading, nullptr);
+    EXPECT_GT(graphs_heading->x(), window_heading->x() + window_heading->width());
+    EXPECT_EQ(graphs_heading->y(), window_heading->y());
     list->close();
     tabs->setCurrentIndex(0);
     for (QPushButton* button : window_->findChildren<QPushButton*>()) {

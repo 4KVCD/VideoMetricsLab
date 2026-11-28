@@ -39,8 +39,12 @@ private:
     void add_heading(const QString& text);
     void add_row(const QString& keys, const QString& action);
 
+    // Two sides, so the list stays lower than a screen: the window's, the
+    // tabs' and Videos' keys on the left, the graphs' and Video Compare's on
+    // the right. Each side a key column and an action column (side_ * 3).
     QGridLayout* grid_ = nullptr;
-    int rows_ = 0;
+    int side_ = 0;
+    int rows_[2] = {0, 0};
 };
 
 }  // namespace vml::app

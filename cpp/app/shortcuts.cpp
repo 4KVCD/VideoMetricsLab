@@ -48,6 +48,8 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("K
     grid_ = new QGridLayout;
     grid_->setHorizontalSpacing(24);
     grid_->setColumnStretch(1, 1);
+    grid_->setColumnStretch(4, 1);
+    grid_->setColumnMinimumWidth(2, 16);  // between the sides
     layout->addLayout(grid_);
     auto* close = new QPushButton(app::tr("Close"));
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -64,11 +66,12 @@ void ShortcutsDialog::refresh() {
         delete item->widget();
         delete item;
     }
-    rows_ = 0;
+    rows_[0] = rows_[1] = 0;
     // Each group's actions with keys (unbound ones have nothing to press),
     // then the keys of its that can't be changed.
     for (const KeyGroup group :
          {KeyGroup::window, KeyGroup::tabs, KeyGroup::videos, KeyGroup::graphs, KeyGroup::video_compare}) {
+        side_ = group == KeyGroup::graphs || group == KeyGroup::video_compare ? 1 : 0;
         bool headed = false;
         const auto row = [&](const QString& keys, const QString& action) {
             if (!headed) {
@@ -104,18 +107,21 @@ void ShortcutsDialog::add_heading(const QString& text) {
     bold.setWeight(QFont::DemiBold);  // in both interfaces; Modern's title role is the same weight
     heading->setFont(bold);
     theme::set_role(heading, "title");
-    if (rows_ > 0) {
-        grid_->setRowMinimumHeight(rows_++, 8);  // a gap above each heading but the first
+    int& row = rows_[side_];
+    if (row > 0) {
+        ++row;  // a gap above each heading but the first
+        grid_->setRowMinimumHeight(row - 1, 8);
     }
-    grid_->addWidget(heading, rows_++, 0, 1, 2);
+    grid_->addWidget(heading, row++, side_ * 3, 1, 2, Qt::AlignTop);
 }
 
 void ShortcutsDialog::add_row(const QString& keys, const QString& action) {
     auto* key = new QLabel(keys);
     key->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    grid_->addWidget(key, rows_, 0);
-    grid_->addWidget(new QLabel(action), rows_, 1);
-    ++rows_;
+    int& row = rows_[side_];
+    grid_->addWidget(key, row, side_ * 3, Qt::AlignTop);
+    grid_->addWidget(new QLabel(action), row, side_ * 3 + 1, Qt::AlignTop);
+    ++row;
 }
 
 }  // namespace vml::app
