@@ -72,9 +72,6 @@ TEST_F(KeyboardInWindow, TabLeavesEveryTable) {
     EXPECT_GE(tables, 6);  // the window's tables were found at all
 }
 
-// The window's shortcuts work wherever the focus is in it: Ctrl+, opens
-// Settings, Ctrl+3 the third tab, F1 the list of keys. A button's key is in
-// its tooltip.
 // The list of keys (F1) and the shortcuts setting's tooltip name the tab
 // keys as Ctrl+1 ... Ctrl+8, and the window gives a key to its first eight
 // tabs: a tab added or taken away has them say a key there isn't, or leave
@@ -89,6 +86,9 @@ TEST_F(KeyboardInWindow, TheTabKeysAreOnePerTab) {
     EXPECT_EQ(per_tab, tabs->count());
 }
 
+// The window's shortcuts work wherever the focus is in it: Ctrl+, opens
+// Settings, Ctrl+3 the third tab, F1 the list of keys. A button's key is in
+// its tooltip.
 TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     window_->activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
@@ -448,8 +448,6 @@ TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
     QGuiApplication::setLayoutDirection(Qt::LeftToRight);
 }
 
-// The list of keys (F1) at a large text size (Windows' Text size at 200%):
-// no higher than the screen has room for, the rest a scroll away.
 // The list of keys heads every group the key table has, in its order: a
 // group added there is not left out of the list.
 TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
@@ -470,6 +468,8 @@ TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
     EXPECT_EQ(headings, groups);
 }
 
+// The list of keys (F1) at a large text size (Windows' Text size at 200%):
+// no higher than the screen has room for, the rest a scroll away.
 TEST(Keyboard, TheListOfKeysFitsTheScreenAtALargeTextSize) {
     const QFont normal = QApplication::font();
     QFont large = normal;
