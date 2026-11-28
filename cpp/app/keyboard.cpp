@@ -22,7 +22,9 @@ namespace {
 // Keys that move the focus, or move within the focused control as the
 // focus would: after one, the ring shows.
 bool moves_focus(const QKeyEvent& key) {
-    if (key.modifiers().testFlag(Qt::AltModifier)) {
+    // With Ctrl, Tab and Page Up and Down switch tabs (Ctrl+Tab, Ctrl+PgDn):
+    // where Qt then puts the focus is not where the keys moved it.
+    if (key.modifiers() & (Qt::AltModifier | Qt::ControlModifier | Qt::MetaModifier)) {
         return false;
     }
     switch (key.key()) {
@@ -69,7 +71,7 @@ public:
     // window's hidden.
     void update_rings() {
         QWidget* focus = QApplication::focusWidget();
-        const bool wanted = visible && focus != nullptr && focus->isVisible() && ringed(*focus) &&
+        const bool wanted = shown() && focus->isVisible() && ringed(*focus) &&
                             theme::current_interface() == theme::Interface::modern;
         std::erase_if(rings_, [](const QPointer<FocusRing>& ring) { return ring.isNull(); });
         FocusRing* shown = nullptr;
@@ -92,6 +94,20 @@ public:
         }
     }
 
+    // Whether the ring is wanted where the focus is: on, and the focus on the
+    // control the keys chose.
+    bool shown() const {
+        QWidget* focus = QApplication::focusWidget();
+        return visible && focus != nullptr && focus == chosen_;
+    }
+
+    // The ring on (or off) for the focus as it is now.
+    void show_for_focus(bool on) {
+        visible = on;
+        chosen_ = on ? QApplication::focusWidget() : nullptr;
+        update_rings();
+    }
+
     FocusRing* ring_in(const QWidget* window) const {
         for (const QPointer<FocusRing>& ring : rings_) {
             if (!ring.isNull() && ring->parentWidget() == window) {
@@ -109,9 +125,9 @@ protected:
             if (watched != QApplication::focusWidget()) {
                 break;  // the same key on its way up to the focus's parents
             }
-            if (moves_focus(*key) && !visible) {
+            if (moves_focus(*key)) {
                 if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) {
-                    visible = true;
+                    visible = true;  // the control it moves to is chosen as it gets the focus (FocusIn)
                     queue();
                 } else {
                     // An arrow or paging key shows the ring only if it moved
@@ -120,14 +136,15 @@ protected:
                     // the test video) leaves a clicked control unringed, and
                     // Space there still plays.
                     QTimer::singleShot(0, this, [this, before = QPointer<QWidget>(QApplication::focusWidget())] {
-                        if (!visible && QApplication::focusWidget() != before) {
+                        if (QApplication::focusWidget() != before) {
                             visible = true;
+                            chosen_ = QApplication::focusWidget();
                             queue();
                         }
                     });
                 }
             }
-            if (visible && press_with_enter(*key)) {
+            if (shown() && press_with_enter(*key)) {
                 return true;
             }
             break;
@@ -142,15 +159,21 @@ protected:
             break;
         case QEvent::FocusIn: {
             const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
+            // Moved to by Tab, Shift+Tab or a mnemonic: the control the keys
+            // chose. Any other move (Qt handing the focus to a page a tab
+            // switch shows, or on from a control hidden) is not.
             if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason) {
                 visible = true;
+                if (watched->isWidgetType()) {
+                    chosen_ = static_cast<QWidget*>(watched);
+                }
             }
             queue();
             break;
         }
+        case QEvent::Show:
         case QEvent::Move:
         case QEvent::Resize:
-        case QEvent::Show:
         case QEvent::Hide:
         case QEvent::LayoutRequest:
             // The focused control, or what holds it (a page scrolled), moved.
@@ -189,6 +212,12 @@ private:
 
     bool queued_ = false;
     std::vector<QPointer<FocusRing>> rings_;
+    // The control the keys last moved the focus to (Tab, an arrow, a
+    // mnemonic). The ring, and Enter and Video Compare's Space pressing a
+    // button, are for it alone: not for one Qt then moved the focus to
+    // itself, as to the first control of a page a tab switch shows (Video
+    // Compare's previous-video button, after Ctrl+4).
+    QPointer<QWidget> chosen_;
 };
 
 FocusFollower* follower = nullptr;
@@ -204,12 +233,11 @@ void install() {
     QObject::connect(qApp, &QApplication::focusChanged, follower, [] { follower->queue(); });
 }
 
-bool focus_visible() { return follower != nullptr && follower->visible; }
+bool focus_visible() { return follower != nullptr && follower->shown(); }
 
 void set_focus_visible(bool visible) {
     if (follower != nullptr) {
-        follower->visible = visible;
-        follower->update_rings();
+        follower->show_for_focus(visible);
     }
 }
 
