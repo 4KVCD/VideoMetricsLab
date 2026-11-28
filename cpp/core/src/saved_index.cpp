@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -77,9 +78,13 @@ CREATE TABLE folder_state(
 // one folder the last told writes the newest reading.
 constexpr auto stale_mark = std::chrono::hours(24);
 
-// How long a process waits for another's write before giving up: a first
-// reading of a large cache writes for a few seconds.
-constexpr int busy_ms = 30000;
+// How long one use of the index (a listing, a change) waits in all for
+// other processes' locks before giving up (the folders are then read, or
+// the change left to the marker): a first reading of a large cache writes
+// for a few seconds at a time. In all: SQLite's waits at each statement and
+// the retries at opening (index_of) draw on it together; each its own 30 s
+// made one listing under a held lock take 243 s.
+constexpr auto wait_budget = std::chrono::seconds(30);
 
 // How many comparisons a first reading writes in one transaction: what was
 // read is kept should it be stopped, and other processes get their turn.
@@ -264,8 +269,32 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
 // an SSD, the log written back on closing), so that no file of it stays
 // open while nothing uses it (a cache folder deleted or moved, a test's
 // folder).
+// What one use of the index has waited for other processes' locks so far.
+struct Waits {
+    std::chrono::steady_clock::duration waited{};
+    // Waits `pause` if the budget allows: whether it did.
+    bool wait(std::chrono::milliseconds pause) {
+        if (waited + pause > wait_budget) {
+            return false;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(pause);
+        waited += std::chrono::steady_clock::now() - start;  // a sleep can last longer than asked
+        return true;
+    }
+};
+
+// SQLite's busy handler: as its own busy timeout waits (short steps first),
+// within the use's budget.
+int wait_for_lock(void* waits, int count) {
+    static constexpr int steps_ms[] = {1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100};
+    const int step = count < static_cast<int>(std::size(steps_ms)) ? steps_ms[count] : 100;
+    return static_cast<Waits*>(waits)->wait(std::chrono::milliseconds(step)) ? 1 : 0;
+}
+
 struct Index {
     sqlite3* db = nullptr;
+    Waits waits;
     Index() = default;
     Index(const Index&) = delete;
     Index& operator=(const Index&) = delete;
@@ -324,7 +353,7 @@ bool in_wal_mode(const std::filesystem::path& path) {
 // #286). One an earlier build made with a write-ahead log is changed to a
 // rollback journal on a local drive; over the network it is not used (the
 // folders are read) until then.
-sqlite3* open_database(const std::filesystem::path& base) {
+sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
     const std::filesystem::path path = saved_index::file(base);
     const bool wal = in_wal_mode(path);
     if (wal && platform::on_network_drive(path)) {
@@ -335,7 +364,7 @@ sqlite3* open_database(const std::filesystem::path& base) {
                                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr);
     std::unique_ptr<sqlite3, int (*)(sqlite3*)> owned(db, sqlite3_close_v2);
     check(db, opened);
-    sqlite3_busy_timeout(db, busy_ms);
+    sqlite3_busy_handler(db, wait_for_lock, &waits);
     if (wal) {
         // Takes the database to itself for a moment: where another process
         // has it open, it stays as it is this time (still on this PC only).
@@ -395,13 +424,15 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) 
     int busy = 0;
     for (int attempt = 0; attempt < 2 && !index->db; ++attempt) {
         try {
-            index->db = open_database(base);
+            index->db = open_database(base, index->waits);
         } catch (const SqliteError& failed) {
             // Another process taking the database to itself as it is opened
-            // (making its tables, changing its journal), which the busy wait
-            // does not cover: tried again a few times.
-            if (failed.code == SQLITE_BUSY && ++busy <= 5) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100 * busy));
+            // (changing its journal: SQLite says so at once, without its busy
+            // wait), tried again a few times; within the same budget, so a
+            // lock held longer (where SQLite has waited already) is not
+            // waited for again.
+            if (failed.code == SQLITE_BUSY && ++busy <= 5 &&
+                index->waits.wait(std::chrono::milliseconds(100 * busy))) {
                 --attempt;
                 continue;
             }
