@@ -56,7 +56,6 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"weak_segment_merge_frames", [](const Settings& s) { return Json(s.weak_segment_merge_frames); }},
         {"weak_segment_profiles", [](const Settings& s) { return Json(s.weak_segment_profiles_json); }},
         {"weak_segment_profile", [](const Settings& s) { return Json(s.weak_segment_profile); }},
-        {"parallel_jobs", [](const Settings& s) { return Json(s.parallel_jobs); }},
         {"gpu_metrics_together", [](const Settings& s) { return Json(s.gpu_metrics_together); }},
         {"vvc_decode_on_gpu", [](const Settings& s) { return Json(s.vvc_decode_on_gpu); }},
         {"use_cache", [](const Settings& s) { return Json(s.use_cache); }},
@@ -119,11 +118,7 @@ TEST(Settings, LoadsSettingsJsonAsThePythonAppDoes) {
                 ADD_FAILURE() << "the C++ Settings has no " << key;
                 continue;
             }
-            const Json expected =
-                key == "parallel_jobs" && value.is_null()
-                    ? Json(default_parallel_jobs(platform::logical_cores()))  // the PC's default
-                    : value;
-            EXPECT_EQ(found->second(settings), expected) << key;
+            EXPECT_EQ(found->second(settings), value) << key;
         }
     }
     std::filesystem::remove(file);
@@ -383,7 +378,7 @@ TEST(Settings, AKeyOfTheWrongTypeLoggedWithoutIt) {
     const test::Folder folder;
     std::ofstream(folder / "settings.json", std::ios::binary)
         << R"({"pushover_user": 123456789, "slack_webhook": ["https://hooks.slack.com/services/T0/B0/made-up"],)"
-        << R"( "parallel_jobs": "four"})";
+        << R"( "weak_segment_min_frames": "four"})";
     std::vector<std::string> logged;
     app_log::forward_lines([&logged](int, std::string_view, std::string_view text) { logged.emplace_back(text); });
     Settings::load_from(folder / "settings.json");
@@ -397,7 +392,7 @@ TEST(Settings, AKeyOfTheWrongTypeLoggedWithoutIt) {
     EXPECT_EQ(all.find("made-up"), std::string::npos) << all;
     EXPECT_NE(all.find("pushover_user is a JSON number, not a <class 'str'>"), std::string::npos) << all;
     EXPECT_NE(all.find("slack_webhook is a JSON array, not a <class 'str'>"), std::string::npos) << all;
-    EXPECT_NE(all.find("parallel_jobs is 'four'"), std::string::npos) << all;
+    EXPECT_NE(all.find("weak_segment_min_frames is 'four'"), std::string::npos) << all;
 }
 
 }  // namespace

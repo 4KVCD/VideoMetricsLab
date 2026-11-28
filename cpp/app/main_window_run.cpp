@@ -416,7 +416,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
 // Runs `jobs` on a RunWorker of their own, its signals wired to the window.
 void MainWindow::start_run_worker(std::vector<VmafJob> jobs) {
     use_crop_store();  // black bars found are kept for the next run, beside the saved scores
-    auto* worker = new RunWorker(std::move(jobs), parallel_jobs(), settings_.gpu_metrics_together, settings_, this);
+    auto* worker = new RunWorker(std::move(jobs), settings_.gpu_metrics_together, settings_, this);
     worker_ = worker;
     connect(worker, &RunWorker::job_started, this, [this](int index) { on_job_started(index); });
     connect(worker, &RunWorker::task_progress, this,
@@ -660,23 +660,6 @@ void MainWindow::set_run_ui_active(bool active) {
     run_button_->setEnabled(!active);
     pause_button_->setEnabled(active);
     cancel_button_->setEnabled(active);
-    // Left enabled on purpose: it changes how fast the queue drains, never
-    // what any result means, and it is during a run that someone wants it.
-    parallel_jobs_check_->setEnabled(true);
-}
-
-int MainWindow::parallel_jobs() const { return parallel_jobs_check_->isChecked() ? max_parallel_jobs : 1; }
-
-void MainWindow::on_parallel_jobs_changed(bool /*on*/) {
-    // Applies the choice now, and remembers it for next time. A run under
-    // way takes it: ticking lets a waiting lane start the next video at once,
-    // and unticking stops another from starting without interrupting any.
-    const int count = parallel_jobs();
-    settings_.parallel_jobs = count;
-    save_settings();
-    if (worker_ != nullptr && worker_->isRunning()) {
-        worker_->set_parallel_jobs(count);
-    }
 }
 
 void MainWindow::on_cancel_clicked() {
@@ -1244,9 +1227,6 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         }
         return std::nullopt;
     }
-    const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
-    // The video's own result so far, before this piece: its line is updated.
-    const bool continuing = previous && previous->partial;
     const std::shared_ptr<CompletedRun> run = make_completed_run(row_data, result, label, final);
     take_current_rates(run->result);  // a rate sampled since the video started
     if (final) {
@@ -1273,8 +1253,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     set_row_metrics(*row);
     // Straight onto the graph: a finished video is a line, and waiting for a
     // button to see it serves nobody.
-    graph_panel_->add_run({std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
-                           run->graph_identity, !continuing});
+    graph_panel_->add_run({std::shared_ptr<const ComparisonResult>(run, &run->result), run->label, run->graph_identity});
     sync_frame_compare();
     if (tabs_->currentIndex() == tab_worst_frames) {
         sync_worst_frames();  // shown: its videos as they are scored (else as it opens)
