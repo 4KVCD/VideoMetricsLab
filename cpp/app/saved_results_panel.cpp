@@ -290,6 +290,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     delete_note_->setTextFormat(Qt::PlainText);
     delete_note_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     delete_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the tab
+    // Only ever a failure: the failure colour as a template, so a switch
+    // between light and dark recolours it while it shows.
+    theme::style(delete_note_, "color: {failed}; font-weight: 600;");
     buttons->addWidget(delete_note_, 1);
     buttons->addSpacing(8);
     delete_button_ = new QPushButton(app::tr("Delete..."));
@@ -1297,8 +1300,6 @@ void SavedResultsPanel::on_writes_idle() {
     if (failed > 0) {
         // In the tab, beside Delete..., not a window: kept until the next
         // Delete, as the rows not deleted stay in the list.
-        delete_note_->setStyleSheet(
-            QStringLiteral("QLabel { color: %1; font-weight: 600; }").arg(theme::color("failed").name()));
         delete_note_->setText(
             QString::fromUtf8("\xE2\x9C\x95 ") +
             ntr("{count} comparison's saved scores could not be deleted: a file of theirs may be open.",
