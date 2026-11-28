@@ -347,6 +347,28 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     tabs->setCurrentIndex(0);
 }
 
+// The list of keys (F1) in a right-to-left language: every label on the
+// right of its column, Latin keys and names (Space, BD-rate) too, which
+// would otherwise follow their own text's direction.
+TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
+    QGuiApplication::setLayoutDirection(Qt::RightToLeft);
+    {
+        ShortcutsDialog list;
+        int labels = 0;
+        for (const QLabel* label : list.findChildren<QLabel*>()) {
+            if (label->text().isEmpty() || label->parent() == nullptr) {
+                continue;
+            }
+            if (label->alignment().testFlag(Qt::AlignAbsolute)) {
+                ++labels;
+                EXPECT_TRUE(label->alignment().testFlag(Qt::AlignRight)) << label->text().toStdString();
+            }
+        }
+        EXPECT_GT(labels, 20);
+    }
+    QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+}
+
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
     const std::string json = key_bindings_json(bindings);
