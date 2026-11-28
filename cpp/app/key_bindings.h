@@ -18,6 +18,7 @@
 #include <vector>
 
 class QKeyEvent;
+class QTabWidget;
 
 namespace vml::app {
 
@@ -48,21 +49,28 @@ const KeyAction* key_action(std::string_view id);
 
 // What an action does, as the list says it (translated).
 QString action_text(std::string_view id);
+// The window's tabs, whose titles name the Go to a tab actions (tab_1 is
+// the first). Without, those are named by their ids.
+void name_tabs_by(QTabWidget* tabs);
 // A group's heading (translated).
 QString group_text(KeyGroup group);
 
-// The keys an action has now: the user's, else its defaults. Empty when the
-// user has unbound it.
+// The keys an action has with `bindings`: the user's there, else its
+// defaults. Empty when unbound there.
+using KeyBindings = std::map<std::string, std::vector<QKeySequence>>;
+std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings);
+// The keys an action has now (keys_with the bindings in use).
 std::vector<QKeySequence> keys_for(std::string_view id);
 // Whether a key press is one of an action's keys (modifiers as pressed; the
 // keypad's left out).
 bool matches(const QKeyEvent& event, std::string_view id);
 
-// The user's changes: changed actions only, each with its keys (empty:
-// unbound).
-using KeyBindings = std::map<std::string, std::vector<QKeySequence>>;
+// The user's changes (KeyBindings): changed actions only, each with its
+// keys (empty: unbound).
 // From and to settings.json's text. Unknown actions and keys Qt can't read
-// are left out.
+// are left out, and so are keys refused and keys two actions would share
+// where both work: the user's are kept first, and a default an action loses
+// so leaves it changed. Each is logged.
 KeyBindings parse_key_bindings(const std::string& json);
 std::string key_bindings_json(const KeyBindings& bindings);
 

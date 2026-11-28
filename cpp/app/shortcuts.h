@@ -16,24 +16,13 @@ class QGridLayout;
 
 namespace vml::app {
 
-// What a shortcut does: most press a button of the window's.
-enum class Command {
-    add_videos,        // Videos: Add files
-    choose_reference,  // Videos: the reference's Browse
-    import_run,        // Videos: Import run file...
-    calculate,         // Calculate metrics
-    pause,             // Pause / Resume
-    cancel,            // Cancel the run
-    export_all,        // the tab bar's Export
-    settings,          // the Settings tab
-    shortcuts,         // this list
-};
-
 // Adds `button`'s shortcut to its tooltip ("Shortcut: F5"), after the
 // tooltip it had when first called (none: the shortcut alone), or, `shown`
 // false, takes it away again (the shortcuts turned off in Settings). Called
 // after the tooltip is set.
 void show_shortcut_in_tip(QAbstractButton* button, const QKeySequence& keys, bool shown = true);
+// Sets `button`'s tooltip anew as the one show_shortcut_in_tip adds to.
+void set_tip_before_shortcut(QAbstractButton* button, const QString& tip);
 
 // The list: every action's keys as they are now (key_bindings.h), by where
 // they work, each beside what it does, in the app's own dialog. Esc or

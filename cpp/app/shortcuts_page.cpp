@@ -28,16 +28,6 @@ namespace {
 
 enum Column { action_column, keys_column, other_column, reset_column, column_count };
 
-// An action's keys with `bindings` (the user's, else its defaults).
-std::vector<QKeySequence> keys_with(const std::string& id, const KeyBindings& bindings) {
-    const auto changed = bindings.find(id);
-    if (changed != bindings.end()) {
-        return changed->second;
-    }
-    const KeyAction* action = key_action(id);
-    return action != nullptr ? action->defaults : std::vector<QKeySequence>{};
-}
-
 }  // namespace
 
 ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std::function<void()> changed,

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalSpy>
 #include <QTest>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -12,9 +13,68 @@
 #include <vector>
 
 #include "dev_tools.h"
+#include "run_worker.h"
 
 namespace vml::app {
 namespace {
+
+// A video to fake a run of: its PSNR to calculate, and its SSIM saved from
+// an earlier run, which a real run would keep in the video's result.
+VmafJob job_with_saved_scores() {
+    VmafJob job;
+    job.options.compute_vmaf = false;
+    job.options.set_metric_enabled("psnr", true);
+    job.metric_keys = {"psnr", "ssim"};
+    job.tasks = {{"ffmpeg", {"psnr"}}};
+    job.distorted_info.nb_frames = 240;
+    ComparisonResult saved;
+    FrameMetricResult ssim{"ssim", {0, 1}, {0.0, 1.0 / 24.0}, {0.9F, 0.95F}, {}};
+    saved.metric_results.add(std::move(ssim));
+    job.cached_metrics = saved.metric_results;
+    job.cached_result = std::move(saved);
+    return job;
+}
+
+// What a run's worker said of its video's result.
+struct ResultSpies {
+    explicit ResultSpies(RunWorker& worker)
+        : updated(&worker, &RunWorker::result_updated),
+          finished(&worker, &RunWorker::job_finished),
+          partly(&worker, &RunWorker::job_partially_failed),
+          failed(&worker, &RunWorker::job_failed),
+          cancelled(&worker, &RunWorker::cancelled) {}
+    QSignalSpy updated;
+    QSignalSpy finished;
+    QSignalSpy partly;
+    QSignalSpy failed;
+    QSignalSpy cancelled;
+};
+
+// A faked run that fails, or is cancelled, gives its video no result: the
+// window then neither saves scores (save_job_result, on a finished or partly
+// failed video only) nor changes the row's earlier ones. A real run gives a
+// video with saved scores a result made of them, partly failed.
+TEST(DevTools, AFakedRunThatFailsOrIsCancelledGivesNoResult) {
+    {
+        RunWorker worker({job_with_saved_scores()}, false, Settings{}, nullptr, FakeRun::failing);
+        ResultSpies spies(worker);
+        worker.start();
+        ASSERT_TRUE(worker.wait(30000));
+        EXPECT_EQ(spies.failed.count(), 1);
+        EXPECT_EQ(spies.updated.count() + spies.finished.count() + spies.partly.count(), 0);
+    }
+    {
+        RunWorker worker({job_with_saved_scores()}, false, Settings{}, nullptr, FakeRun::endless);
+        ResultSpies spies(worker);
+        QSignalSpy started(&worker, &RunWorker::job_started);
+        worker.start();
+        ASSERT_TRUE(started.wait(30000) || started.count() > 0);
+        worker.cancel();
+        ASSERT_TRUE(worker.wait(30000));
+        EXPECT_EQ(spies.cancelled.count(), 1);
+        EXPECT_EQ(spies.updated.count() + spies.finished.count() + spies.partly.count() + spies.failed.count(), 0);
+    }
+}
 
 TEST(DevTools, TheTabOrderDrawnIsTheOneTabFollows) {
     QWidget window;

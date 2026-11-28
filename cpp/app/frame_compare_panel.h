@@ -37,6 +37,7 @@
 #include "vml/frame_extract.h"
 #include "vml/platform/system.h"
 #include "vml/results.h"
+#include "widgets.h"
 #include "zoom.h"
 
 class QCheckBox;
@@ -382,6 +383,7 @@ protected:
     // The tab's keys as they are now in its hint line and its buttons' tooltips.
     void show_keys();
     std::optional<QPoint> click_from_;  // where a left press began, until released
+    WheelNotches wheel_notches_;        // the wheel's gestures, a notch each
     QTimer click_timer_;                // a click, once no double-click can follow
 
 private:

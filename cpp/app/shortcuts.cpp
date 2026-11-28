@@ -18,14 +18,15 @@ namespace vml::app {
 
 namespace {
 
+// The tooltip as it was before any shortcut line, kept on the button.
+const char* const kept = "vmlTipWithoutShortcut";
+
 // A key as the system names it ("Ctrl+O", in the window's language).
 QString key_text(const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); }
 
 }  // namespace
 
 void show_shortcut_in_tip(QAbstractButton* button, const QKeySequence& keys, bool shown) {
-    // The tooltip as it was before any shortcut line, kept on the button.
-    const char* const kept = "vmlTipWithoutShortcut";
     if (!button->property(kept).isValid()) {
         button->setProperty(kept, button->toolTip());
     }
@@ -34,6 +35,11 @@ void show_shortcut_in_tip(QAbstractButton* button, const QKeySequence& keys, boo
     button->setToolTip(!shown              ? before
                        : before.isEmpty() ? line
                                           : before + QStringLiteral("\n\n") + line);
+}
+
+void set_tip_before_shortcut(QAbstractButton* button, const QString& tip) {
+    button->setToolTip(tip);
+    button->setProperty(kept, tip);
 }
 
 ShortcutsDialog::ShortcutsDialog(QWidget* parent) : AppDialog(parent, app::tr("Keyboard shortcuts")) {

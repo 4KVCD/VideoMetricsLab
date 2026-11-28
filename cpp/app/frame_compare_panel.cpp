@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -674,10 +675,8 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
 
 void FrameComparePanel::show_keys() {
     guide_label->setText(video_compare_hint());
-    previous_video_button->setToolTip(action_text("previous_video"));
-    next_video_button->setToolTip(action_text("next_video"));
-    previous_video_button->setProperty("vmlTipWithoutShortcut", QVariant());  // the tooltip above is the base
-    next_video_button->setProperty("vmlTipWithoutShortcut", QVariant());
+    set_tip_before_shortcut(previous_video_button, action_text("previous_video"));
+    set_tip_before_shortcut(next_video_button, action_text("next_video"));
     for (const auto& [button, id] : {std::pair{previous_video_button, "previous_video"}, std::pair{next_video_button, "next_video"}}) {
         const std::vector<QKeySequence> keys = keys_for(id);
         if (!keys.empty()) {
@@ -1001,6 +1000,10 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // go of if it stays off screen.
     seek_timer_->stop();
     display_timer_->stop();
+    // A click on the video waiting out the double-click time acts on a tab
+    // no longer seen otherwise.
+    click_timer_.stop();
+    click_from_.reset();
     display_retried_ = false;
     ++generation_;
     cancel_workers();
@@ -1149,6 +1152,13 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
     // the drag that pans a zoomed frame, as before. It acts once a
     // double-click can no longer follow, so a double-click is not two
     // clicks as well. Returns whether the event is taken.
+    // The type first: this sees every event of every widget while the tab
+    // is shown (playback's paints too), and inherits() walks names.
+    const QEvent::Type type = event->type();
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+        type != QEvent::MouseButtonDblClick && type != QEvent::Wheel) {
+        return false;
+    }
     if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface")) {
         return false;
     }
@@ -1164,7 +1174,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         update_labels();
         show_or_request();
     };
-    switch (event->type()) {
+    switch (type) {
     case QEvent::MouseButtonPress: {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
@@ -1204,13 +1214,24 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         }
         return false;
     case QEvent::Wheel: {
+        // A gesture a notch: a touchpad's small deltas add up to one, and
+        // its glide after the fingers lift does nothing.
         const auto* wheel = static_cast<QWheelEvent*>(event);
-        const int steps = wheel->angleDelta().y();
-        if (steps == 0) {
+        const int delta = wheel->angleDelta().y();
+        if (delta == 0) {
             return false;
         }
         const bool ctrl = wheel->modifiers().testFlag(Qt::ControlModifier);
-        return run(steps > 0 ? (ctrl ? "ctrl_wheel_up" : "wheel_up") : (ctrl ? "ctrl_wheel_down" : "wheel_down"));
+        const char* const up = ctrl ? "ctrl_wheel_up" : "wheel_up";
+        const char* const down = ctrl ? "ctrl_wheel_down" : "wheel_down";
+        if (action_for_gesture(delta > 0 ? up : down).empty()) {
+            return false;
+        }
+        const int notches = wheel_notches_.add(*wheel);
+        for (int notch = 0; notch < std::abs(notches); ++notch) {
+            run(notches > 0 ? up : down);
+        }
+        return true;  // a part of a notch too: the wheel is the gesture's here
     }
     default:
         return false;

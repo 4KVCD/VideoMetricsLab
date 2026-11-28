@@ -55,6 +55,7 @@
 #include "file_writes.h"
 #include "formatting.h"
 #include "i18n.h"
+#include "key_bindings.h"
 #include "in_place_name.h"
 #include "metric_list.h"
 #include "metric_order.h"
@@ -62,6 +63,7 @@
 #include "saved_deletion.h"
 #include "saved_score_details.h"
 #include "segment_rules_editor.h"
+#include "shortcuts.h"
 #include "shortcuts_page.h"
 #include "theme.h"
 #include "vml/app_log.h"
@@ -87,6 +89,28 @@ namespace vml::app {
 namespace {
 
 const app_log::Logger logger("vml.settings_panel");
+
+// The tooltip of Use the keyboard shortcuts, with some of the keys in use
+// (key_bindings.h) as the system names them (Cmd on the Mac).
+QString keyboard_shortcuts_tip() {
+    const auto first = [](const char* id) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        return keys.empty() ? QString() : keys.front().toString(QKeySequence::NativeText);
+    };
+    QStringList some;
+    for (const char* id : {"calculate", "add_videos"}) {
+        if (const QString keys = first(id); !keys.isEmpty()) {
+            some.append(keys);
+        }
+    }
+    if (!first("tab_1").isEmpty() && !first("tab_8").isEmpty()) {
+        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first("tab_8"));  // Ctrl+1 ... Ctrl+8
+    }
+    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video "
+                   "Compare's keys still work.",
+                   {{"keys", some.join(QStringLiteral(", "))},
+                    {"next_tab", QKeySequence(Qt::CTRL | Qt::Key_Tab).toString(QKeySequence::NativeText)}});
+}
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
@@ -1218,8 +1242,9 @@ QGroupBox* SettingsPanel::build_window_box() {
     // also F1.
     keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
-    keyboard_shortcuts->setToolTip(app::tr("Off, the shortcuts in the list (F5, Ctrl+O, Ctrl+1 to Ctrl+8 and the "
-                                           "rest) do nothing. Tab, Ctrl+Tab and Video Compare's keys still work."));
+    keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
+            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
     keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
     connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
     // Both shown at the top of the Shortcuts section (shortcuts_page.h).
