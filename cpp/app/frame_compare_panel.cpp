@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QLineEdit>
+#include <QTabBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -1047,8 +1048,12 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     }
     if (key != nullptr && type == QEvent::KeyPress && (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right)) {
         QWidget* focus = QApplication::focusWidget();
+        // The controls that move with the arrows keep them: text, numbers, the
+        // timeline, a drop-down, and the window's tab bar (the keys' home,
+        // whose arrows go on to the next tab).
         if (qobject_cast<QLineEdit*>(focus) != nullptr || qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-            qobject_cast<QSlider*>(focus) != nullptr || qobject_cast<QComboBox*>(focus) != nullptr) {
+            qobject_cast<QSlider*>(focus) != nullptr || qobject_cast<QComboBox*>(focus) != nullptr ||
+            qobject_cast<QTabBar*>(focus) != nullptr) {
             return QWidget::eventFilter(watched, event);
         }
         if (!key->isAutoRepeat() && unmodified) {
