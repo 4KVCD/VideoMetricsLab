@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Windows'un karşıtlık teması açıkken renkleri o belirler. Burada seçilen vurgu, tema ve görünümler, tema kapatıldığında uygulanır.",
   "Add": "Ekle",
   "Title on the graph:": "Grafikteki başlık:",
   "Show frame {frame} in Video Compare": "Kare {frame} Video karşılaştırmada göster",
@@ -1486,6 +1487,12 @@
   "Ready": "Hazır",
   "Ready: no test videos ticked.": "Hazır: işaretli test videosu yok.",
   "Ready: {videos}, {metrics}.": "Hazır: {videos}, {metrics}.",
+  "Frame shown": "Gösterilen kare",
+  "Timeline": "Zaman çizelgesi",
+  "Loop: seconds before": "Döngü: önceki saniye",
+  "Loop: frames before": "Döngü: önceki kare",
+  "Loop: seconds after": "Döngü: sonraki saniye",
+  "Loop: frames after": "Döngü: sonraki kare",
   "{low} to {high} metrics": "{low} ile {high} arası metrik",
   "Anywhere in the window": "Pencerenin herhangi bir yerinde",
   "Choose the reference": "Referansı seç",

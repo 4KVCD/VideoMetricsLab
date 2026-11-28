@@ -13,10 +13,21 @@
 #include <vector>
 
 #include "dev_tools.h"
+#include "i18n.h"
 #include "run_worker.h"
 
 namespace vml::app {
 namespace {
+
+// The developers' long-text language only with the tools on: a settings file
+// naming it (edited by hand) gives the system's language without them.
+TEST(DevTools, TheLongTextLanguageOnlyWithTheTools) {
+    EXPECT_EQ(dev::startup_language(QStringLiteral("de"), long_text_language, true), long_text_language);
+    EXPECT_EQ(dev::startup_language(QStringLiteral("de"), long_text_language, false), QStringLiteral("de"));
+    EXPECT_EQ(dev::startup_language(long_text_language, QString(), false), QString());
+    EXPECT_EQ(dev::startup_language(long_text_language, QString(), true), QString());  // asked for only by VML_DEV_LANGUAGE
+    EXPECT_EQ(dev::startup_language(QStringLiteral("fr"), QString(), false), QStringLiteral("fr"));
+}
 
 // A video to fake a run of: its PSNR to calculate, and its SSIM saved from
 // an earlier run, which a real run would keep in the video's result.
@@ -49,6 +60,35 @@ struct ResultSpies {
     QSignalSpy failed;
     QSignalSpy cancelled;
 };
+
+// A faked run over a video scored already (nothing left to plan) runs, and
+// can be cancelled, as over one not scored: it did not fail at once as
+// having no task.
+TEST(DevTools, AFakedRunOverAScoredVideoRuns) {
+    VmafJob scored = job_with_saved_scores();
+    scored.tasks.clear();
+    {
+        RunWorker worker({scored}, false, Settings{}, nullptr, FakeRun::endless);
+        ResultSpies spies(worker);
+        QSignalSpy started(&worker, &RunWorker::job_started);
+        QSignalSpy progress(&worker, &RunWorker::task_progress);
+        worker.start();
+        ASSERT_TRUE(progress.wait(30000) || progress.count() > 0);
+        EXPECT_EQ(started.count(), 1);
+        worker.cancel();
+        ASSERT_TRUE(worker.wait(30000));
+        EXPECT_EQ(spies.cancelled.count(), 1);
+        EXPECT_EQ(spies.failed.count() + spies.finished.count() + spies.partly.count(), 0);
+    }
+    {
+        RunWorker worker({scored}, false, Settings{}, nullptr, FakeRun::failing);
+        QSignalSpy failed(&worker, &RunWorker::job_failed);
+        worker.start();
+        ASSERT_TRUE(worker.wait(30000));
+        ASSERT_EQ(failed.count(), 1);
+        EXPECT_TRUE(failed.at(0).at(1).toString().contains("fake")) << failed.at(0).at(1).toString().toStdString();
+    }
+}
 
 // A faked run that fails, or is cancelled, gives its video no result: the
 // window then neither saves scores (save_job_result, on a finished or partly

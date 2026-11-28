@@ -119,6 +119,13 @@ bool enabled() {
     return on;
 }
 
+QString startup_language(const QString& saved, const QString& asked, bool enabled) {
+    if (enabled && asked == long_text_language) {
+        return asked;
+    }
+    return saved == long_text_language ? QString() : saved;
+}
+
 const std::vector<Key>& keys() {
     static const std::vector<Key> all = [] {
         const auto with = [](int key) { return QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | key); };

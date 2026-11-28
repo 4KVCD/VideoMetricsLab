@@ -30,15 +30,17 @@ namespace {
     }
     total = std::max(total, 1000LL);
     long long current = 0;
-    while (true) {
+    // A step of 12 frames every tenth tick of 10 ms: a cancel is seen within
+    // 10 ms.
+    for (int tick = 0;; ++tick) {
         cancel.throw_if_cancelled();
-        if (!cancel.paused()) {
+        if (!cancel.paused() && tick % 10 == 0) {
             current = std::min(current + 12, total * 3 / 5);
             if (on_progress) {
                 on_progress(current, total, 120.0);
             }
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
@@ -59,6 +61,12 @@ RunWorker::RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Setti
         for (VmafJob& job : jobs) {
             job.cached_result.reset();
             job.cached_metrics = MetricResultSet();
+            // A video scored already has nothing planned: given a task, it is
+            // faked too, rather than failing at once as having none.
+            if (job.tasks.empty()) {
+                job.tasks.push_back(MetricTask{"ffmpeg", job.metric_keys.empty() ? std::vector<std::string>{"psnr"}
+                                                                                  : job.metric_keys});
+            }
         }
     }
     qRegisterMetaType<std::vector<vml::TaskSnapshot>>();

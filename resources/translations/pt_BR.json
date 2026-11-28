@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Enquanto está ativado, o tema de contraste do Windows define as cores. O destaque, o tema e os visuais escolhidos aqui valem quando ele for desativado.",
   "Add": "Adicionar",
   "Title on the graph:": "Título no gráfico:",
   "Show frame {frame} in Video Compare": "Mostrar o quadro {frame} em Comparar vídeos",
@@ -1486,6 +1487,12 @@
   "Ready": "Pronto",
   "Ready: no test videos ticked.": "Pronto: nenhum vídeo de teste marcado.",
   "Ready: {videos}, {metrics}.": "Pronto: {videos}, {metrics}.",
+  "Frame shown": "Quadro exibido",
+  "Timeline": "Linha do tempo",
+  "Loop: seconds before": "Loop: segundos antes",
+  "Loop: frames before": "Loop: quadros antes",
+  "Loop: seconds after": "Loop: segundos depois",
+  "Loop: frames after": "Loop: quadros depois",
   "{low} to {high} metrics": "de {low} a {high} métricas",
   "Anywhere in the window": "Em qualquer lugar da janela",
   "Choose the reference": "Escolher a referência",

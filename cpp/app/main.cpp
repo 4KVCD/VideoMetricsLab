@@ -248,10 +248,9 @@ int main(int argc, char** argv) {
     const Settings settings = Settings::load();
     // The developers' long-text language (dev_tools.h) is asked for by the
     // environment, never saved in the settings.
-    const QString dev_language = qEnvironmentVariable("VML_DEV_LANGUAGE");
-    apply_language(vml::app::dev::enabled() && dev_language == vml::app::long_text_language
-                       ? dev_language
-                       : QString::fromStdString(settings.language));
+    apply_language(vml::app::dev::startup_language(QString::fromStdString(settings.language),
+                                                   qEnvironmentVariable("VML_DEV_LANGUAGE"),
+                                                   vml::app::dev::enabled()));
     // VML Modern's style sheet, set once the window is built (SheetHeld).
     std::optional<app::theme::SheetHeld> sheet_held(std::in_place);
     // Before the window is built, which reads it to colour itself.
@@ -259,6 +258,10 @@ int main(int argc, char** argv) {
                             QString::fromStdString(settings.dark_look));
     app::theme::apply_appearance(app::theme::interface_of(settings.interface_style),
                                  app::theme::accent_of(settings.accent_colour));
+    // Windows' Text size, which Qt's fonts do not follow: after the style,
+    // whose setting reads the system's fonts again, and before the window is
+    // built, which takes its sizes from the fonts.
+    app::theme::apply_text_size();
     app_log::write(app_log::Level::info, "vml.main",
                    "Theme: " + (settings.theme.empty() ? "as " + system_name : settings.theme) + " (looks " +
                        settings.light_look + ", " + settings.dark_look + ")");
