@@ -1020,7 +1020,7 @@ TEST(CommandLine, SettingsAndSavedScoresCanBeChosen) {
     EXPECT_EQ(app_data_folder(), home);
 
     Settings mine = Settings::defaults();
-    mine.parallel_jobs = 2;
+    mine.weak_segment_min_frames = 7;
     mine.default_compute_cvvdp = false;
     mine.cache_dir = platform::path_text(temporary / "theirs");
     ASSERT_FALSE(mine.save_to(temporary / "mine.json"));
@@ -1028,7 +1028,7 @@ TEST(CommandLine, SettingsAndSavedScoresCanBeChosen) {
         {"compare", "r.mkv", "a.mkv", "--settings", platform::path_text(temporary / "mine.json"), "--no-save"});
     const ChosenSettings chosen = choose_settings(parsed.compare.profile);
     EXPECT_EQ(chosen.from, "file");
-    EXPECT_EQ(chosen.settings.parallel_jobs, 2);
+    EXPECT_EQ(chosen.settings.weak_segment_min_frames, 7);
     EXPECT_FALSE(chosen.settings.default_compute_cvvdp);
     const SavedScoresUse saved = saved_scores_use(parsed.compare.profile, chosen.settings);
     EXPECT_EQ(saved.folder, temporary / "theirs");
@@ -1057,7 +1057,7 @@ TEST(CommandLine, SettingsAndSavedScoresCanBeChosen) {
     ProfileArguments missing;
     missing.settings_file = platform::path_text(temporary / "missing.json");
     EXPECT_THROW(choose_settings(missing), SettingsUnreadable);
-    write_bytes_file(temporary / "broken.json", "{\"parallel_jobs\": ");
+    write_bytes_file(temporary / "broken.json", "{\"weak_segment_min_frames\": ");
     missing.settings_file = platform::path_text(temporary / "broken.json");
     EXPECT_THROW(choose_settings(missing), SettingsUnreadable);
     EXPECT_FALSE(std::filesystem::exists(temporary / "broken.json.unreadable"));  // the file named is not touched

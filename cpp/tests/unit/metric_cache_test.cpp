@@ -42,6 +42,7 @@
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/result_json.h"
+#include "vml/saved_index.h"
 #include "vml/saved_results.h"
 #include "vml/bitrate_store.h"
 #include "vml/file_fingerprint.h"
@@ -939,6 +940,7 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     const std::filesystem::path broken = first / "vmaf_ffff.npz";
     touch(broken, "not a score");
     std::filesystem::last_write_time(broken, std::filesystem::last_write_time(broken) + std::chrono::minutes(5));
+    saved_index::changed(first);  // put there by hand: the index is told, as this app tells it of its own
     list = list_saved_comparisons(cache);
     const auto vmaf_files = std::count_if(list[0].scores.begin(), list[0].scores.end(),
                                           [](const SavedScoreFile& file) { return file.key == "vmaf"; });
@@ -1012,8 +1014,10 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
 // #205: the Saved Results tab lists the saved comparisons each time it is
 // shown; a listing nobody waited for any more (a newer one, or the window
 // closing, which waited for it) still read every folder, minutes on a slow
-// share. Asked to stop, it ends at the next folder.
-TEST(MetricCache, AListingOfSavedComparisonsStopsWhenAsked) {
+// share. With the index (saved_index.h) only its first reading reads every
+// folder: asked to stop, it ends at the next folder, and the next listing
+// goes on from there.
+TEST(MetricCache, AFirstReadingOfTheSavedComparisonsStopsWhenAsked) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
     const AnalysisRequest request = request_from(stored);
@@ -1026,11 +1030,247 @@ TEST(MetricCache, AListingOfSavedComparisonsStopsWhenAsked) {
         result.distorted = folder / name;
         store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
     }
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);
+    ASSERT_FALSE(std::filesystem::exists(saved_index::file(cache)));  // none made by saving
     int asked = 0;
-    const std::vector<SavedComparison> stopped = list_saved_comparisons(cache, [&asked] { return ++asked > 1; });
-    EXPECT_EQ(stopped.size(), 1U);
-    EXPECT_EQ(asked, 2);
+    EXPECT_TRUE(list_saved_comparisons(cache, [&asked] { return ++asked > 1; }).empty());
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);
+    asked = 0;
+    EXPECT_EQ(list_saved_comparisons(cache, [&asked] { return ++asked > 1; }, ReferenceCheck::later).size(), 3U);
+    EXPECT_EQ(asked, 0);  // nothing to read: nothing asked
+}
+
+// The Saved Results tab's listing: shown before its references are looked
+// for (on a share, a cold start took seconds), then each reference looked
+// for once, the comparisons of one gone marked; asked to stop, nothing.
+TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "r.mp4", "r");
+    for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / (name[0] == 'c' ? "r.mp4" : "s.mp4");
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    std::filesystem::remove(folder / "s.mp4");
+    const std::vector<SavedComparison> later = list_saved_comparisons(cache, {}, ReferenceCheck::later);
+    ASSERT_EQ(later.size(), 3U);
+    std::vector<bool> expected;
+    for (const SavedComparison& saved : later) {
+        EXPECT_FALSE(saved.reference_checked);
+        EXPECT_TRUE(saved.reference_found);  // not known yet: not marked
+        expected.push_back(saved.source.filename() == "r.mp4");
+    }
+    EXPECT_EQ(references_found(later), expected);
+    int asked = 0;
+    EXPECT_TRUE(references_found(later, [&asked] { return ++asked > 0; }).empty());
+    const std::vector<SavedComparison> now = list_saved_comparisons(cache);
+    ASSERT_EQ(now.size(), 3U);
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        EXPECT_TRUE(now[i].reference_checked);
+        EXPECT_EQ(now[i].reference_found, now[i].source.filename() == "r.mp4");
+    }
+    EXPECT_EQ(references_found(now), std::vector<bool>({now[0].reference_found, now[1].reference_found,
+                                                        now[2].reference_found}));  // kept, not looked for again
+}
+
+// The index (saved_index.h) holds what the folders hold: a comparison
+// another program saves or deletes (an older version, a folder copied or
+// deleted by hand) is found or dropped at the next listing, and a change of
+// this app's cut short (a crash between its files and the index) is read
+// again.
+TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    std::vector<std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        saved.push_back(
+            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
+    }
+    const auto labels = [&cache] {
+        std::set<std::string> found;
+        for (const SavedComparison& comparison : list_saved_comparisons(cache)) {
+            found.insert(comparison.label + ":" + std::to_string(comparison.scores.size()));
+        }
+        return found;
+    };
+    const std::string scores = std::to_string(list_saved_comparisons(cache).front().scores.size());
+    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:" + scores, "b.mp4:" + scores}));
+    ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
+
+    // Saved by this app after the index was made: in it at once.
+    touch(folder / "c.mp4", "c");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "c.mp4";
+    const std::filesystem::path third =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "c.mp4", request.metrics);
+    EXPECT_EQ(labels().size(), 3U);
+
+    // Copied in and deleted by hand.
+    const std::filesystem::path copy = cache / "v2" / "copied";
+    std::filesystem::copy(saved[0], copy);
+    std::filesystem::remove_all(saved[1]);
+    EXPECT_EQ(labels(), (std::set<std::string>{"a.mp4:" + scores, "c.mp4:" + scores}));
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // a.mp4 twice: its copy
+
+    // A save cut short: marked, a score file written, the index never told.
+    const std::filesystem::path extra = third / "vmaf_0000.npz";
+    const std::filesystem::path a_score = list_saved_comparisons(cache).front().scores.front().file;
+    saved_index::changing(third);
+    std::filesystem::copy_file(a_score, extra);
+    const auto scores_of = [&cache](const std::filesystem::path& comparison) {
+        for (const SavedComparison& listed : list_saved_comparisons(cache)) {
+            if (listed.folder == comparison) {
+                return listed.scores.size();
+            }
+        }
+        return std::size_t{0};
+    };
+    EXPECT_EQ(scores_of(third), std::stoul(scores) + 1);
+}
+
+// The index lists a YUV metric's planes as the folders do: its Y from its
+// plain metric's file (PSNR YUV's Y is PSNR's, with the scores as
+// calculated that let PSNR YUV skip the luma), counted once; a Y file of its
+// own, saved before, while it is there; and, once a save files the Y as
+// PSNR and removes that old file, the index follows without a Rebuild.
+TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    const FrameMetricResult psnr = *result.metric_results.frame("psnr");
+    const MetricRequestSpec psnr_spec = *request.metric("psnr");
+    result.metric_results = MetricResultSet();
+    std::vector<MetricRequestSpec> specs;
+    for (const char* key : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v"}) {
+        FrameMetricResult plane = psnr;
+        plane.key = key;
+        if (plane.key == "psnr_yuv_y") {
+            plane.exact.assign(plane.values.begin(), plane.values.end());
+        }
+        result.metric_results.add(plane);
+        MetricRequestSpec spec = psnr_spec;
+        spec.key = key;
+        specs.push_back(spec);
+    }
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path directory =
+        store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", specs);
+    const std::filesystem::path psnr_file = metric_path(directory, psnr_spec);
+    const std::filesystem::path own_y_file =
+        directory / ("psnr_yuv_y_" + metric_identity_hash(specs.front()) + ".npz");
+    // key -> the file it is read from, and its bytes as counted
+    const auto listed = [&cache] {
+        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        std::map<std::string, std::pair<std::filesystem::path, std::uintmax_t>> keys;
+        for (const SavedScoreFile& score : list.at(0).scores) {
+            EXPECT_TRUE(keys.emplace(score.key, std::pair(score.file, score.bytes)).second) << score.key;
+        }
+        return keys;
+    };
+
+    auto keys = listed();
+    ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
+    EXPECT_EQ(keys.size(), 4U);  // psnr, and the three planes
+    EXPECT_EQ(keys.at("psnr").first, psnr_file);
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
+    EXPECT_EQ(keys.at("psnr_yuv_y").second, 0U);  // its bytes are PSNR's
+    EXPECT_TRUE(keys.contains("psnr_yuv_u") && keys.contains("psnr_yuv_v"));
+
+    // A Y saved in a file of its own, by a version before: read in by a Rebuild, listed from that file.
+    std::filesystem::copy_file(psnr_file, own_y_file);
+    ASSERT_TRUE(saved_index::rebuild(cache).has_value());
+    keys = listed();
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, own_y_file);
+
+    // Saved again: the Y filed as PSNR, its old file removed, and the index told.
+    store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", {specs.front()});
+    EXPECT_FALSE(std::filesystem::exists(own_y_file));
+    keys = listed();
+    EXPECT_EQ(keys.size(), 4U);
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
+}
+
+// A Delete of many tells the index once for them all (one transaction, not
+// one each: 25 ms a comparison on a VM runner's disk); what it lists after
+// is what is left, read from the index.
+TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    std::vector<SavedComparison> list = list_saved_comparisons(cache);
+    ASSERT_EQ(list.size(), 3U);
+    ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
+    SavedComparison outside;
+    outside.folder = folder / "elsewhere";  // not one of v2's: refused, the rest deleted
+    const std::vector<bool> gone = delete_saved_comparisons(cache, {list[0], outside, list[2]});
+    EXPECT_EQ(gone, std::vector<bool>({true, false, true}));
+    const std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(cache);
+    ASSERT_TRUE(indexed.has_value());
+    ASSERT_EQ(indexed->size(), 1U);
+    EXPECT_EQ(indexed->front().name, platform::path_text(list[1].folder.filename()));
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 1U);
+}
+
+// The index made again: by Rebuild, which reads every folder again with
+// what another program changed inside one, and on its own where its file is
+// damaged (it holds nothing the folders do not).
+TEST(MetricCache, TheSavedResultsIndexIsMadeAgain) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    const std::size_t scores = list_saved_comparisons(cache).front().scores.size();
+
+    // Changed inside by hand: seen once the index is made again.
+    std::filesystem::remove(list_saved_comparisons(cache).front().scores.front().file);
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores);
+    EXPECT_EQ(saved_index::rebuild(cache), 1);
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores - 1);
+
+    // Damaged: made again from the folders.
+    {
+        std::ofstream damaged(saved_index::file(cache), std::ios::binary | std::ios::trunc);
+        damaged << std::string(8192, 'x');
+    }
+    EXPECT_EQ(cache_summary(cache).comparisons, 1);
+
+    // All of it deleted: listed as none.
+    EXPECT_EQ(clear_saved_results(cache, false).removed, 1);
+    EXPECT_TRUE(list_saved_comparisons(cache).empty());
+    EXPECT_EQ(cache_summary(cache).comparisons, 0);
+    EXPECT_FALSE(std::filesystem::exists(saved));
 }
 
 // A file is known by its content where its path changed: the sampled hash

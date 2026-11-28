@@ -523,7 +523,7 @@
   "Video preparation (calculation only)": "تحضير الفيديو (للحساب فقط)",
   "Auto": "تلقائي",
   "libvmaf threads:": "خيوط libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "يتحكم في استخراج VMAF وPSNR وSSIM في libvmaf، لا في XPSNR ولا في فك ترميز الفيديو.\n\nيستخدم «تلقائي» كل الأنوية، أو نصفها لكل فيديو عند حساب اثنين بالتوازي.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "يتحكم في استخراج VMAF وPSNR وSSIM في libvmaf، لا في XPSNR ولا في فك ترميز الفيديو.\n\nيستخدم «تلقائي» كل الأنوية.",
   "libvmaf frame subsample:": "أخذ عينات الإطارات في libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = كل إطار. ينطبق على VMAF وPSNR وSSIM. يُحسب XPSNR لكل إطار؛ والتشغيلات المجمّعة تحتفظ بالقيم عند الإطارات التي أخذ libvmaf عيناتها.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "الشاشة التي يتنبأ CVVDP بالفروق المرئية عليها. تعتمد الدرجة على الشاشة بقدر اعتمادها على الفيديو، لذا قارن مقاطع مقيّمة للشاشة نفسها.\n\nتبدأ مقاطع الفيديو الجديدة بالإعداد المسبق المختار في «الإعدادات». حفظ إعداد مسبق خاص بك يجعله ذلك الافتراضي.",
@@ -546,8 +546,6 @@
   "Calculate metrics": "حساب المقاييس",
   "Pause": "إيقاف مؤقت",
   "Cancel": "إلغاء",
-  "Calculate CPU metrics for 2 videos in parallel": "مقاييس CPU لفيديوين معًا",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "يحسب مقاييس المعالج لفيديوين في آن واحد على هذا الجهاز ذي {cores} نواة. لا يُشغل libvmaf وحده معالجًا متعدد الأنوية بالكامل، لذا يملأ الفيديو الثاني في الغالب القدرة الخاملة بدل أن ينافس عليها. تُقسَّم خيوط libvmaf المتروكة على «تلقائي»: ينال كل فيديو نصف الأنوية.\n\nيمكن تغييره أثناء التشغيل: التحديد يبدأ فيديو آخر فورًا، وإلغاء التحديد يترك الجارية تنتهي أولًا.\n\nيؤثر فقط في سرعة وصول النتائج، لا في قيمتها أبدًا.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  انقر «تحديد موقع ffmpeg.exe» للإشارة إليه.",
   "ffmpeg not usable": "لا يمكن استخدام ffmpeg",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nجرى البحث عن ffmpeg في:\n  {path}",
@@ -1278,7 +1276,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "إحصاءات {label} مأخوذة من الثواني الكاملة التي تقع فيها هذه الإطارات.",
   "{label} scores whole videos only: it has no score for part of one.": "يقيّم {label} الفيديو كاملًا فقط: لا توجد له درجة لجزء من الفيديو.",
   " — frames {first} to {last}": " — الإطارات من {first} إلى {last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "عند حساب VMAF على GPU، تُحسب PSNR وSSIM وXPSNR عادةً في مروره نفسه، ويعالج GPU فيديو واحدًا في كل مرة: عندها لا ينطبق هذا الخيار عليها.",
   "A frame is weak where:": "يكون الإطار ضعيفًا حيث:",
   "Add condition": "إضافة شرط",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "يقيّم CVVDP كل ثانية: الصف هو أول إطار في ثانيته، والانخفاض هو الثواني الواقعة ضمن 1 ث من ثانية أسوأ.",
@@ -1492,7 +1489,11 @@
   "Ready": "جاهز",
   "Ready: no test videos ticked.": "جاهز: لا توجد فيديوهات اختبار محددة.",
   "Ready: {videos}, {metrics}.": "جاهز: {videos}، {metrics}.",
-  "{low} to {high} metrics": "من {low} إلى {high} مقاييس"
+  "{low} to {high} metrics": "من {low} إلى {high} مقاييس",
+  "Rebuild index": "إعادة بناء الفهرس",
+  "Reading the saved results' folders...": "جارٍ قراءة مجلدات النتائج المحفوظة...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "لا حاجة إليه إلا إذا تغيّرت المقارنات المحفوظة خارج هذا الإصدار من التطبيق: يعيد قراءة كل مجلد محفوظ إلى الفهرس. لا يُحذف شيء ولا يُعاد تقييم شيء.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "تعذّر إنشاء الفهرس في هذا المجلد؛ تُقرأ النتائج المحفوظة من مجلداتها."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1797,6 +1798,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["انقر لفتح علامة التبويب الفيديو: صفوف الفيديوهات الفاشلة توضح المزيد.", "انقر لفتح علامة التبويب الفيديو: صف الفيديو الفاشل يوضح المزيد.", "انقر لفتح علامة التبويب الفيديو: صفوف الفيديوهات الفاشلة توضح المزيد.", "انقر لفتح علامة التبويب الفيديو: صفوف الفيديوهات الفاشلة توضح المزيد.", "انقر لفتح علامة التبويب الفيديو: صفوف الفيديوهات الفاشلة توضح المزيد.", "انقر لفتح علامة التبويب الفيديو: صفوف الفيديوهات الفاشلة توضح المزيد."],
   "{count} metric": ["{count} مقياس", "{count} مقياس", "{count} مقياسان", "{count} مقاييس", "{count} مقياسًا", "{count} مقياس"],
   "{count} metric each": ["{count} مقياس لكل فيديو", "{count} مقياس لكل فيديو", "{count} مقياسان لكل فيديو", "{count} مقاييس لكل فيديو", "{count} مقياسًا لكل فيديو", "{count} مقياس لكل فيديو"],
-  "{count} test video ticked": ["{count} فيديو اختبار محدد", "{count} فيديو اختبار محدد", "{count} فيديوا اختبار محددان", "{count} فيديوهات اختبار محددة", "{count} فيديو اختبار محددًا", "{count} فيديو اختبار محدد"]
+  "{count} test video ticked": ["{count} فيديو اختبار محدد", "{count} فيديو اختبار محدد", "{count} فيديوا اختبار محددان", "{count} فيديوهات اختبار محددة", "{count} فيديو اختبار محددًا", "{count} فيديو اختبار محدد"],
+  "Read {count} saved comparison into the index.": ["قُرئت {count} مقارنة محفوظة إلى الفهرس.", "قُرئت {count} مقارنة محفوظة إلى الفهرس.", "قُرئت {count} مقارنة محفوظة إلى الفهرس.", "قُرئت {count} مقارنات محفوظة إلى الفهرس.", "قُرئت {count} مقارنة محفوظة إلى الفهرس.", "قُرئت {count} مقارنة محفوظة إلى الفهرس."]
  }
 }

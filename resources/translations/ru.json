@@ -523,7 +523,7 @@
   "Video preparation (calculation only)": "Подготовка видео (только для расчёта)",
   "Auto": "Авто",
   "libvmaf threads:": "Потоки libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Управляет извлечением VMAF, PSNR и SSIM в libvmaf, но не XPSNR и не декодированием видео.\n\n«Авто» использует все ядра или половину на каждое видео, когда два вычисляются параллельно.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Управляет извлечением VMAF, PSNR и SSIM в libvmaf, но не XPSNR и не декодированием видео.\n\n«Авто» использует все ядра.",
   "libvmaf frame subsample:": "Прореживание кадров libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = каждый кадр. Действует на VMAF, PSNR и SSIM. XPSNR вычисляется для каждого кадра; совместные запуски сохраняют значения на кадрах, выбранных libvmaf.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Дисплей, для которого CVVDP предсказывает заметные различия. Оценка зависит от дисплея не меньше, чем от видео, поэтому сравнивайте видео, оценённые для одного и того же.\n\nНовые видео начинают с пресета, выбранного в настройках. Сохранение собственного пресета делает его значением по умолчанию.",
@@ -546,8 +546,6 @@
   "Calculate metrics": "Вычислить метрики",
   "Pause": "Пауза",
   "Cancel": "Отмена",
-  "Calculate CPU metrics for 2 videos in parallel": "CPU-метрики 2 видео параллельно",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Вычисляет метрики на CPU для двух видео одновременно на этом компьютере с {cores} ядрами. libvmaf сама по себе не загружает многоядерный CPU полностью, поэтому второе видео в основном использует простаивающую мощность, а не конкурирует за неё. Потоки libvmaf в режиме «Авто» делятся: каждое видео получает половину ядер.\n\nМожно менять во время расчёта: включение сразу запускает ещё одно видео, выключение даёт текущим сначала завершиться.\n\nВлияет только на скорость получения результатов, но не на сами результаты.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Нажмите «Указать ffmpeg.exe», чтобы указать его.",
   "ffmpeg not usable": "ffmpeg нельзя использовать",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nffmpeg искали здесь:\n  {path}",
@@ -1278,7 +1276,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Статистика {label} — по целым секундам, в которые попадают эти кадры.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} оценивает только видео целиком: для части видео оценки нет.",
   " — frames {first} to {last}": " — кадры {first}–{last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Когда VMAF считается на GPU, PSNR, SSIM и XPSNR обычно вычисляются в том же проходе, а GPU обрабатывает видео по одному: тогда этот флажок к ним не относится.",
   "A frame is weak where:": "Кадр слабый, где:",
   "Add condition": "Добавить условие",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP оценивает каждую секунду: строка — первый кадр своей секунды, а провал — секунды в пределах 1 с от худшей.",
@@ -1492,7 +1489,11 @@
   "Ready": "Готово к запуску",
   "Ready: no test videos ticked.": "Готово к запуску: не отмечено ни одного тестового видео.",
   "Ready: {videos}, {metrics}.": "Готово к запуску: {videos}, {metrics}.",
-  "{low} to {high} metrics": "от {low} до {high} метрик"
+  "{low} to {high} metrics": "от {low} до {high} метрик",
+  "Rebuild index": "Перестроить индекс",
+  "Reading the saved results' folders...": "Чтение папок сохранённых результатов...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Нужно, только если сохранённые сравнения изменялись вне этой версии приложения: заново читает каждую сохранённую папку в индекс. Ничего не удаляется и не оценивается заново.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "В этой папке нельзя создать индекс; сохранённые результаты читаются из их папок."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1689,6 +1690,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Нажмите, чтобы открыть вкладку «Видео»: в строке видео с ошибкой есть подробности.", "Нажмите, чтобы открыть вкладку «Видео»: в строках видео с ошибкой есть подробности.", "Нажмите, чтобы открыть вкладку «Видео»: в строках видео с ошибкой есть подробности."],
   "{count} metric": ["{count} метрика", "{count} метрики", "{count} метрик"],
   "{count} metric each": ["по {count} метрике", "по {count} метрики", "по {count} метрик"],
-  "{count} test video ticked": ["отмечено {count} тестовое видео", "отмечено {count} тестовых видео", "отмечено {count} тестовых видео"]
+  "{count} test video ticked": ["отмечено {count} тестовое видео", "отмечено {count} тестовых видео", "отмечено {count} тестовых видео"],
+  "Read {count} saved comparison into the index.": ["В индекс считано {count} сохранённое сравнение.", "В индекс считано {count} сохранённых сравнения.", "В индекс считано {count} сохранённых сравнений."]
  }
 }

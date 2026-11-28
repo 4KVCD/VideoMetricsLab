@@ -1120,12 +1120,6 @@
    }
   },
   {
-   "text": "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.",
-   "values": {
-    "cores": "<cores>"
-   }
-  },
-  {
    "text": "Same as Windows ({language})",
    "values": {
     "language": "<language>"
@@ -2421,7 +2415,6 @@
     "ffmpeg läuft, <metrics> in der App (GPU-Dekodierung: <plan>)…",
     "Berechnung von <metrics> in der App (GPU-Dekodierung: <plan>)…",
     "Berechnung von <metrics> in der App…",
-    "Berechnet CPU-Metriken für zwei Videos gleichzeitig auf diesem Rechner mit <cores> Kernen. libvmaf lastet eine CPU mit vielen Kernen allein nicht aus, daher füllt ein zweites Video großteils die freie Kapazität, statt um sie zu konkurrieren. Auf „Automatisch“ belassene libvmaf-Threads werden geteilt: Jedes Video erhält die Hälfte der Kerne.\n\nKann während eines Durchlaufs geändert werden: Anhaken startet sofort ein weiteres Video, Abhaken lässt die laufenden zuerst fertig werden.\n\nBeeinflusst nur, wie schnell Ergebnisse kommen, nie was sie sind.",
     "Wie Windows (<language>)",
     "Diese Werte (und den Namen oben) als Ihre Vorlage „<own_preset>“ speichern.",
     "Die CVVDP-Vorlage „<name>“ wurde gespeichert. Ab jetzt hinzugefügte Videos verwenden sie (änderbar in den Einstellungen).",
@@ -3128,7 +3121,6 @@
     "Запуск ffmpeg, <metrics> в приложении (декодирование на GPU: <plan>)…",
     "Вычисление <metrics> в приложении (декодирование на GPU: <plan>)…",
     "Вычисление <metrics> в приложении…",
-    "Вычисляет метрики на CPU для двух видео одновременно на этом компьютере с <cores> ядрами. libvmaf сама по себе не загружает многоядерный CPU полностью, поэтому второе видео в основном использует простаивающую мощность, а не конкурирует за неё. Потоки libvmaf в режиме «Авто» делятся: каждое видео получает половину ядер.\n\nМожно менять во время расчёта: включение сразу запускает ещё одно видео, выключение даёт текущим сначала завершиться.\n\nВлияет только на скорость получения результатов, но не на сами результаты.",
     "Как в Windows (<language>)",
     "Сохранить эти значения (и название выше) как ваш пресет «<own_preset>».",
     "Пресет CVVDP «<name>» сохранён. Видео, добавленные с этого момента, используют его (можно изменить в настройках).",
@@ -3835,7 +3827,6 @@
     "جارٍ تشغيل ffmpeg، و<metrics> داخل التطبيق (فك الترميز عبر GPU: <plan>)…",
     "جارٍ حساب <metrics> داخل التطبيق (فك الترميز عبر GPU: <plan>)…",
     "جارٍ حساب <metrics> داخل التطبيق…",
-    "يحسب مقاييس المعالج لفيديوين في آن واحد على هذا الجهاز ذي <cores> نواة. لا يُشغل libvmaf وحده معالجًا متعدد الأنوية بالكامل، لذا يملأ الفيديو الثاني في الغالب القدرة الخاملة بدل أن ينافس عليها. تُقسَّم خيوط libvmaf المتروكة على «تلقائي»: ينال كل فيديو نصف الأنوية.\n\nيمكن تغييره أثناء التشغيل: التحديد يبدأ فيديو آخر فورًا، وإلغاء التحديد يترك الجارية تنتهي أولًا.\n\nيؤثر فقط في سرعة وصول النتائج، لا في قيمتها أبدًا.",
     "مثل Windows (<language>)",
     "حفظ هذه القيم (والاسم أعلاه) كإعدادك المسبق «<own_preset>».",
     "حُفظ إعداد CVVDP المسبق «<name>». تستخدمه مقاطع الفيديو المضافة من الآن (غيّر ذلك في «الإعدادات»).",
@@ -4542,7 +4533,6 @@
     "ffmpeg を実行中、<metrics> はアプリ内（GPU デコード：<plan>）…",
     "アプリ内で <metrics> を計算中（GPU デコード：<plan>）…",
     "アプリ内で <metrics> を計算中…",
-    "この <cores> コアのマシンで 2 本の動画の CPU 指標を同時に計算します。libvmaf だけでは多コア CPU を使い切れないため、2 本目の動画は主に空いている処理能力を埋め、奪い合いにはなりません。［自動］のままの libvmaf スレッドは分け合い、各動画がコアの半分を使います。\n\n実行中でも変更できます：チェックを入れるとすぐに別の動画を開始し、外すと実行中の動画が先に終わります。\n\n変わるのは結果が出る速さだけで、結果そのものは変わりません。",
     "Windows と同じ（<language>）",
     "これらの値（と上の名前）をあなたのプリセット「<own_preset>」として保存します。",
     "CVVDP プリセット「<name>」を保存しました。今後追加する動画はこれを使います（［設定］で変更できます）。",
@@ -5249,7 +5239,6 @@
     "正在运行 ffmpeg，<metrics> 在应用内（GPU 解码：<plan>）…",
     "正在应用内计算 <metrics>（GPU 解码：<plan>）…",
     "正在应用内计算 <metrics>…",
-    "在这台 <cores> 核的电脑上同时为两个视频计算 CPU 指标。libvmaf 单独运行无法让多核 CPU 满载，因此第二个视频主要是利用空闲算力，而不是争抢资源。设为“自动”的 libvmaf 线程会被分配：每个视频使用一半核心。\n\n运行过程中也可更改：勾选会立即开始另一个视频，取消勾选则让正在运行的视频先完成。\n\n只影响结果产生的速度，从不影响结果本身。",
     "跟随 Windows（<language>）",
     "将这些数值（以及上面的名称）保存为你的预设“<own_preset>”。",
     "已保存 CVVDP 预设“<name>”。之后添加的视频将使用它（可在“设置”中更改）。",
@@ -5956,7 +5945,6 @@
     "กำลังรัน ffmpeg, <metrics> ในแอป (ถอดรหัสด้วย GPU: <plan>)…",
     "กำลังคำนวณ <metrics> ในแอป (ถอดรหัสด้วย GPU: <plan>)…",
     "กำลังคำนวณ <metrics> ในแอป…",
-    "คำนวณเมตริก CPU สำหรับสองวิดีโอพร้อมกัน บนเครื่อง <cores> คอร์นี้ libvmaf เพียงตัวเดียวใช้ CPU หลายคอร์ได้ไม่เต็มที่ วิดีโอที่สองจึงมักใช้กำลังที่ว่างอยู่ แทนที่จะแย่งกัน เธรด libvmaf ที่ตั้งเป็นอัตโนมัติจะถูกแบ่ง: แต่ละวิดีโอได้ครึ่งหนึ่งของคอร์\n\nเปลี่ยนได้ระหว่างการรัน: ทำเครื่องหมายจะเริ่มอีกวิดีโอทันที ยกเลิกเครื่องหมายจะให้วิดีโอที่กำลังทำงานเสร็จก่อน\n\nมีผลเฉพาะความเร็วที่ได้ผลลัพธ์ ไม่เคยมีผลต่อผลลัพธ์",
     "เหมือน Windows (<language>)",
     "บันทึกค่าเหล่านี้ (และชื่อด้านบน) เป็นพรีเซ็ต \"<own_preset>\" ของคุณ",
     "บันทึกพรีเซ็ต CVVDP \"<name>\" แล้ว วิดีโอที่เพิ่มหลังจากนี้จะใช้พรีเซ็ตนี้ (เปลี่ยนได้ในการตั้งค่า)",
