@@ -9,6 +9,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 
 #include "vml/app_log.h"
@@ -75,7 +76,6 @@ const std::unordered_map<std::string, Field>& fields() {
         {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
         {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames},
         {"weak_segment_profile", &Settings::weak_segment_profile},
-        {"parallel_jobs", &Settings::parallel_jobs},
         {"gpu_metrics_together", &Settings::gpu_metrics_together},
         {"gpu", &Settings::gpu},
         {"vvc_decode_on_gpu", &Settings::vvc_decode_on_gpu},
@@ -367,8 +367,6 @@ std::string where_unreadable(const std::string& text, const Json::exception& err
 
 }  // namespace
 
-int default_parallel_jobs(unsigned cores) { return cores > parallel_by_default_above_cores ? 2 : 1; }
-
 std::filesystem::path app_data_folder() {
     const std::optional<std::string> chosen = platform::environment_variable(app_data_variable);
     if (chosen && !chosen->empty()) {
@@ -382,11 +380,7 @@ std::filesystem::path app_data_folder() {
 
 std::filesystem::path Settings::file() { return app_data_folder() / "settings.json"; }
 
-Settings Settings::defaults() {
-    Settings settings;
-    settings.parallel_jobs = default_parallel_jobs(platform::logical_cores());
-    return settings;
-}
+Settings Settings::defaults() { return Settings{}; }
 
 Settings Settings::load_checked(const std::filesystem::path& path) {
     std::ifstream stream(path, std::ios::binary);
@@ -450,6 +444,16 @@ Settings Settings::load_from(const std::filesystem::path& path) {
                 settings.weak_segment_profiles_json = item.value().dump();
             } else {
                 log_unfit(item.key(), item.value(), "list[dict]");
+            }
+            continue;
+        }
+        if (item.key() == "key_bindings" || item.key() == "mouse_bindings") {
+            // Objects; kept as JSON for the window to read (key_bindings.h).
+            if (item.value().is_object()) {
+                (item.key() == "key_bindings" ? settings.key_bindings_json : settings.mouse_bindings_json) =
+                    item.value().dump();
+            } else {
+                log_unfit(item.key(), item.value(), "dict");
             }
             continue;
         }
@@ -581,7 +585,6 @@ std::string Settings::text() const {
     Json profiles = Json::parse(weak_segment_profiles_json, nullptr, false);
     data["weak_segment_profiles"] = profiles.is_array() ? profiles : Json::array();
     data["weak_segment_profile"] = weak_segment_profile;
-    data["parallel_jobs"] = parallel_jobs;
     data["gpu_metrics_together"] = gpu_metrics_together;
     data["gpu"] = gpu;
     data["vvc_decode_on_gpu"] = vvc_decode_on_gpu;
@@ -591,6 +594,14 @@ std::string Settings::text() const {
     data["check_for_updates"] = check_for_updates;
     data["confirm_close_during_run"] = confirm_close_during_run;
     data["keyboard_shortcuts"] = keyboard_shortcuts;
+    // Only when the user changed a key or gesture: files stay as they were.
+    for (const auto& [name, text] : {std::pair{"key_bindings", &key_bindings_json},
+                                     std::pair{"mouse_bindings", &mouse_bindings_json}}) {
+        const Json changed = Json::parse(*text, nullptr, false);
+        if (changed.is_object() && !changed.empty()) {
+            data[name] = changed;
+        }
+    }
     data["skipped_update_version"] = skipped_update_version;
     data["language"] = language;
     data["theme"] = theme;

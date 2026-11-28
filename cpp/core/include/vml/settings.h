@@ -30,12 +30,6 @@ struct VmafOptions;
 // graphs while no format is ticked.
 std::vector<std::string> exported_items(const Settings& settings);
 
-// Above this many logical cores, a new install scores two videos at once.
-constexpr unsigned parallel_by_default_above_cores = 12;
-
-// The parallel-jobs setting a PC with `cores` logical cores starts with.
-int default_parallel_jobs(unsigned cores);
-
 // The environment variable that names the folder of the app's own files in
 // place of the user's home/.videometricslab: a profile of its own, for the
 // window and the command line alike.
@@ -137,8 +131,6 @@ struct Settings {
     std::string weak_segment_profiles_json = "[]";
     std::string weak_segment_profile;
 
-    // How many videos to score at once (1 or 2).
-    int parallel_jobs = 1;
     // Calculate a video's GPU metrics in one Vship pass; otherwise one at a
     // time.
     bool gpu_metrics_together = false;
@@ -170,6 +162,11 @@ struct Settings {
     // The window's shortcut keys (F5, Ctrl+O, Ctrl+1 to Ctrl+8...): off, they
     // do nothing; Tab, Ctrl+Tab and Video Compare's keys work either way.
     bool keyboard_shortcuts = true;
+    // Settings > Shortcuts: the keys and Video Compare's mouse gestures the
+    // user changed, as JSON objects (app/key_bindings.h reads them): action
+    // id to its keys, gesture id to its action. Written only when not empty.
+    std::string key_bindings_json = "{}";
+    std::string mouse_bindings_json = "{}";
     std::string skipped_update_version;
     std::string language;
     std::string theme;

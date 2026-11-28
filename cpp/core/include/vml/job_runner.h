@@ -6,15 +6,13 @@
 //   among them), VMAF on the GPU, Vship's metrics (SSIMULACRA2,
 //   Butteraugli, CVVDP) on the GPU in one or more passes, or SSIMULACRA2
 //   and Butteraugli set to the CPU, by the app's own engines;
-// - a lane is a thread that runs one task at a time. The CPU's queue has two
-//   lanes (one if it holds a single task), and the "parallel jobs" setting
-//   says how many of them may work at once. The GPU's queue has one lane.
+// - a lane is a thread that runs one task at a time. The CPU's queue has one
+//   lane (a task there already uses every core), and so has the GPU's.
 //
 // run_jobs takes the list of videos and runs each video's tasks in the CPU's
 // and the GPU's queues, in list order, and reports what happens through
-// RunEvents. A JobScheduler does the same, and takes a change of the
-// parallel jobs while it runs. A run is cancelled, paused and resumed
-// through its CancelToken.
+// RunEvents. A JobScheduler does the same. A run is cancelled, paused and
+// resumed through its CancelToken.
 #pragma once
 
 #include <array>
@@ -40,9 +38,12 @@
 
 namespace vml {
 
-// At most two videos' CPU metrics at once, because a third gains nothing
-// (the Python app's MAX_PARALLEL_JOBS, measured there).
-inline constexpr int max_parallel_jobs = 2;
+// Videos in progress at once. A video's CPU and GPU tasks run in separate
+// queues, one task at a time each, so one queue can run ahead of the
+// other, but not without limit: each video in progress has a line of its
+// own (the window's progress rows), and the list is still worked through
+// in order.
+inline constexpr std::size_t max_videos_in_flight = 3;
 
 // The task of VMAF, NEG and VMAF v1 calculated on the GPU (plan_tasks); the
 // other one is FFmpeg's, "ffmpeg".
@@ -274,39 +275,34 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                               const CancelToken& cancel);
 
 // Calculates one perceptual task's metrics (`keys`) for a video, reporting
-// through `hooks`, the GPU's metrics in one pass when `together`, with
-// `concurrent_cpu_tasks` the number of tasks the CPU's queue may run at once
-// (which the CPU's perceptual tools share the cores and memory with):
+// through `hooks`, the GPU's metrics in one pass when `together`:
 // run_perceptual_task in the app; a stand-in in the tests.
 using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, const std::vector<std::string>& keys,
-                                                            bool together, int concurrent_cpu_tasks,
-                                                            const PerceptualHooks& hooks, const CancelToken& cancel)>;
+                                                            bool together, const PerceptualHooks& hooks,
+                                                            const CancelToken& cancel)>;
 
 // Runs every job's tasks and returns once all are done or the run is
-// cancelled: the CPU's tasks on up to `parallel_jobs` lanes at once
-// (max_parallel_jobs at most), the GPU's on a lane of its own, each queue in
-// list order, with at most max_parallel_jobs + 1 videos in progress at once.
-// "Auto" libvmaf threads become an equal share of `cores` for each CPU lane.
-// A failed task leaves the video's other tasks to finish. `runner`
+// cancelled: the CPU's tasks on one lane, one at a time (each already uses
+// every core), the GPU's on a lane of its own, each queue in list order,
+// with at most max_videos_in_flight videos in progress at once. A failed
+// task leaves the video's other tasks to finish. `runner`
 // calculates FFmpeg's and VMAF's tasks, `perceptual` the perceptual ones,
 // the GPU's in one pass when `gpu_metrics_together` (Settings > GPU
 // metrics), and otherwise one at a time.
-void run_jobs(const std::vector<VmafJob>& jobs, int parallel_jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, unsigned cores,
-              const CancelToken& cancel);
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel);
 
 // run_jobs for jobs without perceptual tasks.
-void run_jobs(const std::vector<VmafJob>& jobs, int parallel_jobs, const RunEvents& events, const TaskRunner& runner,
-              unsigned cores, const CancelToken& cancel);
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
+              const CancelToken& cancel);
 
-// A run of run_jobs (the Python app's JobScheduler) whose parallel jobs can
-// change while it runs: a list of feature-length videos is just when someone
-// notices that half of their CPU is idle, and starting the list again to use
-// it would waste the work done.
+// A run of run_jobs (the Python app's JobScheduler) that owns its jobs, so
+// that their saved scores can be checked against the run's black bars
+// before it starts.
 class JobScheduler {
 public:
-    JobScheduler(std::vector<VmafJob> jobs, int parallel_jobs, RunEvents events, TaskRunner runner,
-                 PerceptualRunner perceptual, bool gpu_metrics_together, unsigned cores, CancelToken cancel);
+    JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
+                 bool gpu_metrics_together, CancelToken cancel);
     ~JobScheduler();
     JobScheduler(const JobScheduler&) = delete;
     JobScheduler& operator=(const JobScheduler&) = delete;
@@ -316,14 +312,6 @@ public:
 
     // calculate_saved_scores_of_other_bars for its jobs, under its cancel: before run.
     void calculate_saved_scores_of_other_bars(const std::string& ffmpeg);
-
-    // How many videos' CPU metrics may run at once (max_parallel_jobs at
-    // most), from any thread. Raising it lets a waiting lane start the next
-    // video at once; lowering it stops nothing already started, and keeps
-    // more from starting until enough have finished. A video started before
-    // keeps the libvmaf threads it started with.
-    void set_parallel_jobs(int count);
-    int parallel_jobs() const;
 
 private:
     struct Parts;

@@ -616,7 +616,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     form->addRow(app::tr("libvmaf threads:"), threads_spin);
     threads_spin->setToolTip(
         app::tr("Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every "
-                "core, or half of them for each video when two are calculated in parallel."));
+                "core."));
 }
 
 void OptionsPanel::build_manual_crop(QFormLayout* form) {

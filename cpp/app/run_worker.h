@@ -23,23 +23,30 @@
 
 namespace vml::app {
 
+// A run faked for the developers' tools (dev_tools.h): each task counts
+// frames until cancelled (endless) or fails at once (failing), so that the
+// window shows a run's states without one. Its type named, as the window
+// declares it without this header.
+enum class FakeRun : int { none, endless, failing };
+
 class RunWorker : public QThread {
     Q_OBJECT
 
 public:
-    // Runs `jobs`: the CPU's metrics of up to `parallel_jobs` videos at once,
-    // each video's GPU metrics in one pass when `gpu_metrics_together`
-    // (otherwise one at a time), with the FFmpeg `settings` find, which is
-    // checked as the run starts.
-    RunWorker(std::vector<VmafJob> jobs, int parallel_jobs, bool gpu_metrics_together, Settings settings,
-              QObject* parent = nullptr);
+    // Runs `jobs` (run_jobs in job_runner.h): each video's GPU metrics in one
+    // pass when `gpu_metrics_together` (otherwise one at a time), with the
+    // FFmpeg `settings` find, which is checked as the run starts.
+    //
+    // A fake run (`fake`, the developers' tools only: dev_tools.h) scores
+    // nothing and reads no video (FakeRun).
+    RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Settings settings, QObject* parent = nullptr,
+              FakeRun fake = FakeRun::none);
     ~RunWorker() override;
 
     // From the window's thread, at any time.
     void cancel();
     void pause();
     void resume();
-    void set_parallel_jobs(int count);
 
     // The FFmpeg the run used and its version ("" before the run has
     // found it, or where it could not be used): from the window's thread
@@ -74,6 +81,7 @@ private:
     const std::size_t job_count_;
     const bool gpu_decode_;  // whether a job may decode a video on the GPU
     const Settings settings_;
+    const FakeRun fake_;
     CancelToken cancel_;
     // What the run needs to know about this PC: found as it starts, before
     // any task reads it.
