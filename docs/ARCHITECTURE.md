@@ -172,13 +172,18 @@ made again from them (a damaged file, an index of another form, Settings >
 Saved Results > Rebuild index; damage found by any read or write deletes
 the file). Every writer in core marks a folder before changing it and
 updates the index after (`changing`, `changed`, which reads the folder under
-the write lock); a mark left by a crash has the folder read again at every
+the write lock; Delete and Delete all mark too); a change the index cannot
+take (a read-only file, one held open, a disk all but full) leaves an empty
+`saved_results.stale` beside it, and the next listing that can use it reads
+every folder; a mark left by a crash has the folder read again at every
 listing (for a day). Each folder's changes are counted, and a listing,
 which reads folders outside the lock, writes a folder only where none
 was counted since it began, so a change made meanwhile is never overwritten
 by its older reading. Each listing reads the cache folder's names once, to
 read in folders made by other programs and drop those deleted (a cache
-folder it cannot open leaves the index as it is); a folder with a file
+folder it cannot open or reach, as a junction whose target is away, leaves
+the index as it is; the window's listings and Settings' count can be
+stopped, and are when the window closes); a folder with a file
 that could not be read (held open by another program) is read again at the
 next listing; a change another program makes *inside* a folder is seen
 only after a rebuild. A rollback journal wherever the index is used from,
