@@ -1256,6 +1256,46 @@ void change_during_reading(bool first_listing) {
 TEST(MetricCache, AChangeDuringARebuildIsKept) { change_during_reading(false); }
 TEST(MetricCache, AChangeDuringAFirstListingIsKept) { change_during_reading(true); }
 
+// #287's review: every comparison keeps a row of its changes, so a listing
+// loads only the folders with a change going on and takes each other
+// folder's stamp as it reads it; a Delete forgets the row. A comparison read
+// by a first listing and then deleted (the Delete told) came back from that
+// listing's older reading: no row before, none after, the stamps the same.
+// The listing does not write a folder gone by then.
+TEST(MetricCache, ADeleteDuringAFirstListingLeavesNoGhost) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    ASSERT_EQ(listed.size(), 2U);
+    // The first read (folders are read in name order).
+    std::sort(listed.begin(), listed.end(), [](const auto& a, const auto& b) { return a.folder < b.folder; });
+    for (const char* end : {"", "-wal", "-shm", "-journal"}) {
+        std::filesystem::remove(saved_index::file(cache).string() + end);
+    }
+    int calls = 0;
+    const auto stopped = [&] {
+        if (++calls == 2) {  // the first folder read, the second not yet
+            EXPECT_EQ(delete_saved_comparisons(cache, {listed.front()}), std::vector<bool>{true});
+        }
+        return false;
+    };
+    // That listing's own answer: the next one drops a ghost anyway.
+    const std::optional<std::vector<IndexedComparison>> after = saved_index::comparisons(cache, stopped);
+    ASSERT_TRUE(after.has_value());
+    ASSERT_EQ(after->size(), 1U);
+    EXPECT_EQ(after->front().name, platform::path_text(listed.back().folder.filename()));
+}
+
 // The same crash variant: a listing that read a folder while it was being
 // saved cleared its mark, so a save that went on and then ended before
 // telling the index (a crash) left the half-saved row for good. The mark
