@@ -37,6 +37,7 @@
 #include "vml/grain_feed.h"
 #include "vml/hardware_decoding.h"
 #include "vml/hevc.h"
+#include "vml/joining_thread.h"
 #include "vml/number_format.h"
 #include "vml/picture_placement.h"
 #include "vml/platform/process.h"
@@ -49,20 +50,6 @@
 namespace vml {
 
 namespace {
-// A thread joined as it goes out of scope: std::jthread, which the macOS CI's
-// standard library does not have.
-class JoiningThread {
-public:
-    template <typename Function>
-    explicit JoiningThread(Function function) : thread_(std::move(function)) {}
-    JoiningThread(const JoiningThread&) = delete;
-    JoiningThread& operator=(const JoiningThread&) = delete;
-    ~JoiningThread() { thread_.join(); }
-
-private:
-    std::thread thread_;
-};
-
 
 using namespace std::chrono_literals;
 
