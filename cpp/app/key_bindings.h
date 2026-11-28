@@ -34,6 +34,7 @@ enum class KeyGroup {
     window,         // anywhere in the window (its shortcuts)
     tabs,           // anywhere: go to a tab
     videos,         // the Videos table
+    graphs,         // Metric Graphs' and the Bitrate Viewer's graphs, once one has the focus
     video_compare,  // the Video Compare tab, unless a text box has the focus
 };
 
@@ -62,7 +63,8 @@ std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bind
 // The keys an action has now (keys_with the bindings in use).
 std::vector<QKeySequence> keys_for(std::string_view id);
 // Whether a key press is one of an action's keys (modifiers as pressed; the
-// keypad's left out).
+// keypad's left out; a symbol typed with Shift, as + is on many layouts, also
+// as the symbol alone).
 bool matches(const QKeyEvent& event, std::string_view id);
 
 // The user's changes (KeyBindings): changed actions only, each with its

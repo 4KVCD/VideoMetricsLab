@@ -65,46 +65,37 @@ void ShortcutsDialog::refresh() {
         delete item;
     }
     rows_ = 0;
-    std::optional<KeyGroup> group;
-    for (const KeyAction& action : key_actions()) {
-        const std::vector<QKeySequence> keys = keys_for(action.id);
-        if (keys.empty()) {
-            continue;  // unbound: nothing to press
-        }
-        if (group != action.group) {
-            if (action.group == KeyGroup::video_compare) {
-                add_graph_rows();
+    // Each group's actions with keys (unbound ones have nothing to press),
+    // then the keys of its that can't be changed.
+    for (const KeyGroup group :
+         {KeyGroup::window, KeyGroup::tabs, KeyGroup::videos, KeyGroup::graphs, KeyGroup::video_compare}) {
+        bool headed = false;
+        const auto row = [&](const QString& keys, const QString& action) {
+            if (!headed) {
+                add_heading(group_text(group));
+                headed = true;
             }
-            group = action.group;
-            add_heading(group_text(action.group));
+            add_row(keys, action);
+        };
+        for (const KeyAction& action : key_actions()) {
+            if (const std::vector<QKeySequence> keys = keys_for(action.id); action.group == group && !keys.empty()) {
+                row(keys_text(keys), action_text(action.id));
+            }
         }
-        add_row(keys_text(keys), action_text(action.id));
-        if (action.id == std::string_view("shortcuts")) {
-            // Fixed: Qt's own tab keys.
-            add_row(key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab)) + QStringLiteral(", ") +
-                        key_text(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab)),
-                    app::tr("Next or previous tab"));
-            add_row(key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
-                        key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp)),
-                    app::tr("Next or previous section of Settings, or metric of Metric Graphs"));
+        if (group == KeyGroup::window) {  // Qt's own tab keys
+            row(key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab)) + QStringLiteral(", ") +
+                    key_text(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab)),
+                app::tr("Next or previous tab"));
+            row(key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
+                    key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp)),
+                app::tr("Next or previous section of Settings, or metric of Metric Graphs"));
+        } else if (group == KeyGroup::graphs) {  // the system's menu keys, and Esc (ChartWidget)
+            row(key_text(QKeySequence(Qt::Key_Menu)) + QStringLiteral(", ") +
+                    key_text(QKeySequence(Qt::SHIFT | Qt::Key_F10)),
+                app::tr("The graph's menu, with Show frame in Video Compare"));
+            row(key_text(QKeySequence(Qt::Key_Escape)), app::tr("Hide the cursor"));
         }
     }
-}
-
-// Metric Graphs' and the Bitrate Viewer's graphs, once Tab or a click has
-// given one the focus (ChartWidget::keyPressEvent).
-void ShortcutsDialog::add_graph_rows() {
-    add_heading(app::tr("Graphs"));
-    const auto named = [](int key) { return key_text(QKeySequence(key)); };
-    add_row(QString::fromUtf8("\xE2\x86\x90 \xE2\x86\x92"), app::tr("A frame back or forward (with Shift: ten)"));  // ← →
-    add_row(named(Qt::Key_Home) + QStringLiteral(", ") + named(Qt::Key_End), app::tr("The first or last frame"));
-    add_row(named(Qt::Key_PageUp) + QStringLiteral(", ") + named(Qt::Key_PageDown),
-            app::tr("Back or forward the graph's width"));
-    add_row(QString::fromUtf8("+ \xE2\x88\x92"), app::tr("Zoom in or out"));  // + −
-    add_row(QStringLiteral("0"), app::tr("The whole graph"));
-    add_row(named(Qt::Key_Menu) + QStringLiteral(", ") + key_text(QKeySequence(Qt::SHIFT | Qt::Key_F10)),
-            app::tr("The graph's menu, with Show frame in Video Compare"));
-    add_row(named(Qt::Key_Escape), app::tr("Hide the cursor"));
 }
 
 void ShortcutsDialog::add_heading(const QString& text) {

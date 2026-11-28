@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "使用键盘快捷键",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "关闭后，列表中的快捷键（{keys} 等）不起作用。Tab、{next_tab} 和视频对比的按键仍然可用。",
   "Next or previous section of Settings, or metric of Metric Graphs": "设置的下一个或上一个分区，或指标图表的指标",
-  "A frame back or forward (with Shift: ten)": "后退或前进一帧（按住 Shift：十帧）",
-  "The first or last frame": "第一帧或最后一帧",
-  "Back or forward the graph's width": "后退或前进一个图表宽度",
-  "Zoom in or out": "放大或缩小",
   "The whole graph": "整个图表",
   "The graph's menu, with Show frame in Video Compare": "图表的菜单，含“在视频对比中显示此帧”",
   "Hide the cursor": "隐藏光标",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "重建索引",
   "Reading the saved results' folders...": "正在读取已保存的结果的文件夹...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "仅当已保存的比较在此版本的应用之外被更改时才需要：将每个已保存的文件夹重新读入索引。不会删除或重新评分任何内容。",
-  "The index could not be made in this folder; the saved results are read from their folders.": "无法在此文件夹中创建索引；已保存的结果将从各自的文件夹读取。"
+  "The index could not be made in this folder; the saved results are read from their folders.": "无法在此文件夹中创建索引；已保存的结果将从各自的文件夹读取。",
+  "A frame back": "后退一帧",
+  "A frame forward": "前进一帧",
+  "Ten frames back": "后退十帧",
+  "Ten frames forward": "前进十帧",
+  "The first frame": "第一帧",
+  "The last frame": "最后一帧",
+  "Back the graph's width": "后退一个图表宽度",
+  "Forward the graph's width": "前进一个图表宽度"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

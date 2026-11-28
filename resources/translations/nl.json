@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Sneltoetsen gebruiken",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Uit doen de sneltoetsen uit de lijst ({keys} en de rest) niets. Tab, {next_tab} en de toetsen van Videovergelijking blijven werken.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken",
-  "A frame back or forward (with Shift: ten)": "Een beeld terug of vooruit (met Shift: tien)",
-  "The first or last frame": "Het eerste of laatste beeld",
-  "Back or forward the graph's width": "De breedte van de grafiek terug of vooruit",
-  "Zoom in or out": "In- of uitzoomen",
   "The whole graph": "De hele grafiek",
   "The graph's menu, with Show frame in Video Compare": "Het menu van de grafiek, met ‘Frame tonen in Video vergelijken’",
   "Hide the cursor": "De cursor verbergen",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Index opnieuw opbouwen",
   "Reading the saved results' folders...": "Mappen van opgeslagen resultaten worden gelezen...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Alleen nodig als opgeslagen vergelijkingen buiten deze versie van de app zijn gewijzigd: leest elke opgeslagen map opnieuw in de index. Niets wordt verwijderd of opnieuw gescoord.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "De index kan in deze map niet worden gemaakt; de opgeslagen resultaten worden uit hun mappen gelezen."
+  "The index could not be made in this folder; the saved results are read from their folders.": "De index kan in deze map niet worden gemaakt; de opgeslagen resultaten worden uit hun mappen gelezen.",
+  "A frame back": "Een beeld terug",
+  "A frame forward": "Een beeld vooruit",
+  "Ten frames back": "Tien beelden terug",
+  "Ten frames forward": "Tien beelden vooruit",
+  "The first frame": "Het eerste beeld",
+  "The last frame": "Het laatste beeld",
+  "Back the graph's width": "De breedte van de grafiek terug",
+  "Forward the graph's width": "De breedte van de grafiek vooruit"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

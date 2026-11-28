@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Klavye kısayollarını kullan",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Kapalıyken listedeki kısayollar ({keys} ve diğerleri) hiçbir şey yapmaz. Tab, {next_tab} ve Video Karşılaştırma tuşları çalışmaya devam eder.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri içinde metrik",
-  "A frame back or forward (with Shift: ten)": "Bir kare geri veya ileri (Shift ile: on)",
-  "The first or last frame": "İlk veya son kare",
-  "Back or forward the graph's width": "Grafiğin genişliği kadar geri veya ileri",
-  "Zoom in or out": "Yakınlaştır veya uzaklaştır",
   "The whole graph": "Grafiğin tamamı",
   "The graph's menu, with Show frame in Video Compare": "Grafiğin menüsü, “Kareyi Video karşılaştırmada göster” ile",
   "Hide the cursor": "İmleci gizle",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Dizini yeniden oluştur",
   "Reading the saved results' folders...": "Kaydedilen sonuçların klasörleri okunuyor...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Yalnızca kaydedilmiş karşılaştırmalar uygulamanın bu sürümü dışında değiştirildiyse gerekir: her kaydedilmiş klasörü dizine yeniden okur. Hiçbir şey silinmez veya yeniden puanlanmaz.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "Bu klasörde dizin oluşturulamıyor; kaydedilen sonuçlar kendi klasörlerinden okunuyor."
+  "The index could not be made in this folder; the saved results are read from their folders.": "Bu klasörde dizin oluşturulamıyor; kaydedilen sonuçlar kendi klasörlerinden okunuyor.",
+  "A frame back": "Bir kare geri",
+  "A frame forward": "Bir kare ileri",
+  "Ten frames back": "On kare geri",
+  "Ten frames forward": "On kare ileri",
+  "The first frame": "İlk kare",
+  "The last frame": "Son kare",
+  "Back the graph's width": "Grafiğin genişliği kadar geri",
+  "Forward the graph's width": "Grafiğin genişliği kadar ileri"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

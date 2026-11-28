@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "키보드 단축키 사용",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "끄면 목록의 단축키({keys} 등)가 아무 동작도 하지 않습니다. Tab, {next_tab}과 영상 비교의 키는 계속 작동합니다.",
   "Next or previous section of Settings, or metric of Metric Graphs": "설정의 다음 또는 이전 섹션, 또는 지표 그래프의 지표",
-  "A frame back or forward (with Shift: ten)": "한 프레임 뒤로 또는 앞으로 (Shift: 열 프레임)",
-  "The first or last frame": "첫 프레임 또는 마지막 프레임",
-  "Back or forward the graph's width": "그래프 너비만큼 뒤로 또는 앞으로",
-  "Zoom in or out": "확대 또는 축소",
   "The whole graph": "그래프 전체",
   "The graph's menu, with Show frame in Video Compare": "그래프 메뉴('이 프레임을 영상 비교에서 보기' 포함)",
   "Hide the cursor": "커서 숨기기",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "인덱스 다시 만들기",
   "Reading the saved results' folders...": "저장된 결과의 폴더를 읽는 중...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "저장된 비교가 이 버전의 앱 밖에서 변경된 경우에만 필요합니다. 저장된 모든 폴더를 인덱스로 다시 읽습니다. 아무것도 삭제하거나 다시 점수를 매기지 않습니다.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "이 폴더에는 인덱스를 만들 수 없습니다. 저장된 결과는 각 폴더에서 읽습니다."
+  "The index could not be made in this folder; the saved results are read from their folders.": "이 폴더에는 인덱스를 만들 수 없습니다. 저장된 결과는 각 폴더에서 읽습니다.",
+  "A frame back": "한 프레임 뒤로",
+  "A frame forward": "한 프레임 앞으로",
+  "Ten frames back": "열 프레임 뒤로",
+  "Ten frames forward": "열 프레임 앞으로",
+  "The first frame": "첫 프레임",
+  "The last frame": "마지막 프레임",
+  "Back the graph's width": "그래프 너비만큼 뒤로",
+  "Forward the graph's width": "그래프 너비만큼 앞으로"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

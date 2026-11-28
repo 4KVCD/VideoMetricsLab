@@ -36,8 +36,6 @@ public:
     void refresh();
 
 private:
-    // Fixed: the graphs' keys (ChartWidget::keyPressEvent).
-    void add_graph_rows();
     void add_heading(const QString& text);
     void add_row(const QString& keys, const QString& action);
 

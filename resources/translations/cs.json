@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Používat klávesové zkratky",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Vypnuto: zkratky ze seznamu ({keys} a ostatní) nic nedělají. Tab, {next_tab} a klávesy Porovnání videa fungují dál.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Další nebo předchozí oddíl v Nastavení, nebo metrika v Grafy metrik",
-  "A frame back or forward (with Shift: ten)": "O snímek zpět nebo vpřed (se Shiftem: deset)",
-  "The first or last frame": "První nebo poslední snímek",
-  "Back or forward the graph's width": "Zpět nebo vpřed o šířku grafu",
-  "Zoom in or out": "Přiblížit nebo oddálit",
   "The whole graph": "Celý graf",
   "The graph's menu, with Show frame in Video Compare": "Nabídka grafu, s „Zobrazit snímek v Porovnání videa“",
   "Hide the cursor": "Skrýt kurzor",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Znovu sestavit index",
   "Reading the saved results' folders...": "Čtení složek uložených výsledků...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Potřeba jen tehdy, pokud byla uložená porovnání změněna mimo tuto verzi aplikace: znovu načte každou uloženou složku do indexu. Nic se nesmaže ani znovu nehodnotí.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "Index v této složce nelze vytvořit; uložené výsledky se čtou z jejich složek."
+  "The index could not be made in this folder; the saved results are read from their folders.": "Index v této složce nelze vytvořit; uložené výsledky se čtou z jejich složek.",
+  "A frame back": "O snímek zpět",
+  "A frame forward": "O snímek vpřed",
+  "Ten frames back": "O deset snímků zpět",
+  "Ten frames forward": "O deset snímků vpřed",
+  "The first frame": "První snímek",
+  "The last frame": "Poslední snímek",
+  "Back the graph's width": "Zpět o šířku grafu",
+  "Forward the graph's width": "Vpřed o šířku grafu"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

@@ -24,6 +24,7 @@
 #include <span>
 #include <vector>
 
+#include "key_bindings.h"
 #include "screen_frame_clock.h"
 #include "theme.h"
 #include "window_helpers.h"
@@ -1160,6 +1161,21 @@ void ChartWidget::zoom_by(double anchor, double factor) {
     emit view_changed();
 }
 
+namespace {
+
+// The index of the point of `times` (in order) nearest `t`, the later of two
+// as near.
+std::size_t nearest_point(std::span<const double> times, double t) {
+    const auto found = std::lower_bound(times.begin(), times.end(), t);
+    if (found == times.end()) {
+        return times.size() - 1;
+    }
+    const auto index = static_cast<std::size_t>(found - times.begin());
+    return index > 0 && t - times[index - 1] < *found - t ? index - 1 : index;
+}
+
+}  // namespace
+
 bool ChartWidget::event(QEvent* event) {
     if (event->type() == QEvent::ContextMenu &&
         static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Keyboard) {
@@ -1199,29 +1215,19 @@ void ChartWidget::move_key_cursor(double t) {
 }
 
 void ChartWidget::keyPressEvent(QKeyEvent* event) {
-    // Left and Right a point (Shift: ten), Home and End the first and last,
-    // Page Up and Down a view's width, + and - zoom around the cursor, 0 the
-    // whole of the data, Esc the cursor away. (The menu key: event.)
+    // The graphs' keys (key_bindings.h; by default Left and Right a point,
+    // Shift ten, Home and End the first and last, Page Up and Down a view's
+    // width, + and - zoom around the cursor, 0 the whole of the data). Esc
+    // takes the cursor away; the menu key is event's.
     const std::span<const double> times = key_times();
-    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
-    const bool plain = modifiers == Qt::NoModifier;
-    const bool shift = modifiers == Qt::ShiftModifier;
-    if (times.empty() || !(plain || shift)) {
+    if (times.empty()) {
         QWidget::keyPressEvent(event);
         return;
     }
     const auto [view_lo, view_hi] = x_range();
     // The point at the cursor, or, with none yet, the one in the view's middle.
     const double at = key_time_.value_or((view_lo + view_hi) / 2.0);
-    const auto nearest = [&times](double t) {
-        const auto found = std::lower_bound(times.begin(), times.end(), t);
-        if (found == times.end()) {
-            return times.size() - 1;
-        }
-        const auto index = static_cast<std::size_t>(found - times.begin());
-        return index > 0 && t - times[index - 1] < *found - t ? index - 1 : index;
-    };
-    const std::size_t index = nearest(at);
+    const std::size_t index = nearest_point(times, at);
     const auto step_to = [&](long long offset) {
         const long long last = static_cast<long long>(times.size()) - 1;
         // Without a cursor yet, the first press puts it in the view's middle.
@@ -1229,44 +1235,23 @@ void ChartWidget::keyPressEvent(QKeyEvent* event) {
                                        : static_cast<long long>(index);
         move_key_cursor(times[static_cast<std::size_t>(to)]);
     };
-    switch (event->key()) {
-    case Qt::Key_Left:
-    case Qt::Key_Right:
-        step_to((event->key() == Qt::Key_Left ? -1 : 1) * (shift ? 10 : 1));
-        break;
-    case Qt::Key_Home:
-    case Qt::Key_End:
-        if (!plain) {
-            QWidget::keyPressEvent(event);
-            return;
-        }
-        move_key_cursor(event->key() == Qt::Key_Home ? times.front() : times.back());
-        break;
-    case Qt::Key_PageUp:
-    case Qt::Key_PageDown:
-        if (!plain) {
-            QWidget::keyPressEvent(event);
-            return;
-        }
-        move_key_cursor(times[nearest(at + (event->key() == Qt::Key_PageUp ? -1 : 1) * (view_hi - view_lo))]);
-        break;
-    case Qt::Key_Plus:
-    case Qt::Key_Equal:
-    case Qt::Key_Minus:
-        zoom_by(at, event->key() == Qt::Key_Minus ? 2.0 : 0.5);
-        break;
-    case Qt::Key_0:
+    if (matches(*event, "graph_previous_frame") || matches(*event, "graph_next_frame")) {
+        step_to(matches(*event, "graph_previous_frame") ? -1 : 1);
+    } else if (matches(*event, "graph_back_ten") || matches(*event, "graph_forward_ten")) {
+        step_to(matches(*event, "graph_back_ten") ? -10 : 10);
+    } else if (matches(*event, "graph_first_frame") || matches(*event, "graph_last_frame")) {
+        move_key_cursor(matches(*event, "graph_first_frame") ? times.front() : times.back());
+    } else if (matches(*event, "graph_page_back") || matches(*event, "graph_page_forward")) {
+        const double width = (matches(*event, "graph_page_back") ? -1 : 1) * (view_hi - view_lo);
+        move_key_cursor(times[nearest_point(times, at + width)]);
+    } else if (matches(*event, "graph_zoom_in") || matches(*event, "graph_zoom_out")) {
+        zoom_by(at, matches(*event, "graph_zoom_out") ? 2.0 : 0.5);
+    } else if (matches(*event, "graph_whole")) {
         reset_view();
-        break;
-    case Qt::Key_Escape:
-        if (!key_time_) {
-            QWidget::keyPressEvent(event);
-            return;
-        }
+    } else if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && key_time_) {
         key_time_.reset();
         emit left();
-        break;
-    default:
+    } else {
         QWidget::keyPressEvent(event);
         return;
     }

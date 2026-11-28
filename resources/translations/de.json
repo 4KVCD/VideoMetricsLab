@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Tastenkürzel verwenden",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Aus: Die Tastenkürzel der Liste ({keys} und die übrigen) tun nichts. Tab, {next_tab} und die Tasten von Videovergleich funktionieren weiter.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Nächster oder vorheriger Abschnitt von Einstellungen bzw. Metrik von Metrik-Diagramme",
-  "A frame back or forward (with Shift: ten)": "Ein Bild zurück oder vor (mit Umschalt: zehn)",
-  "The first or last frame": "Das erste oder letzte Bild",
-  "Back or forward the graph's width": "Um die Breite der Grafik zurück oder vor",
-  "Zoom in or out": "Vergrößern oder verkleinern",
   "The whole graph": "Die ganze Grafik",
   "The graph's menu, with Show frame in Video Compare": "Das Menü der Grafik, mit „Bild im Videovergleich zeigen“",
   "Hide the cursor": "Den Cursor ausblenden",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Index neu aufbauen",
   "Reading the saved results' folders...": "Ordner der gespeicherten Ergebnisse werden gelesen...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Nur nötig, wenn gespeicherte Vergleiche außerhalb dieser Version der App geändert wurden: liest jeden gespeicherten Ordner erneut in den Index. Nichts wird gelöscht oder neu bewertet.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "Der Index kann in diesem Ordner nicht angelegt werden; die gespeicherten Ergebnisse werden aus ihren Ordnern gelesen."
+  "The index could not be made in this folder; the saved results are read from their folders.": "Der Index kann in diesem Ordner nicht angelegt werden; die gespeicherten Ergebnisse werden aus ihren Ordnern gelesen.",
+  "A frame back": "Ein Bild zurück",
+  "A frame forward": "Ein Bild vor",
+  "Ten frames back": "Zehn Bilder zurück",
+  "Ten frames forward": "Zehn Bilder vor",
+  "The first frame": "Das erste Bild",
+  "The last frame": "Das letzte Bild",
+  "Back the graph's width": "Um die Breite der Grafik zurück",
+  "Forward the graph's width": "Um die Breite der Grafik vor"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

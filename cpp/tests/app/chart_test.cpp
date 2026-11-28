@@ -3,6 +3,7 @@
 // labels were added since), and to what drawing must keep: a narrow dip in a
 // long line, and one drawing per size the window settles on.
 #include "chart.h"
+#include "key_bindings.h"
 
 #include <QColor>
 #include <QCoreApplication>
@@ -708,6 +709,17 @@ TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
     EXPECT_TRUE(chart.plot_rect().contains(*menu));
     press(Qt::Key_Escape);
     EXPECT_TRUE(left);
+    // A key changed in Settings > Shortcuts (key_bindings.h): the new one
+    // steps, the old one no longer; + typed with Shift zooms too.
+    use_bindings({{"graph_next_frame", {QKeySequence(Qt::Key_L)}}}, {});
+    read.clear();
+    press(Qt::Key_Home);
+    press(Qt::Key_Right);
+    press(Qt::Key_L);
+    EXPECT_EQ(read, (std::vector<double>{times[0], times[1]}));
+    use_bindings({}, {});
+    press(Qt::Key_Plus, Qt::ShiftModifier);
+    EXPECT_LT(chart.x_range().second - chart.x_range().first, times.back() - times.front());
 }
 
 }  // namespace

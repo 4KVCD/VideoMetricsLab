@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Gunakan pintasan keyboard",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Jika mati, pintasan dalam daftar ({keys}, dan lainnya) tidak melakukan apa pun. Tab, {next_tab}, dan tombol Perbandingan Video tetap berfungsi.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Bagian berikutnya atau sebelumnya di Pengaturan, atau metrik di Grafik metrik",
-  "A frame back or forward (with Shift: ten)": "Satu bingkai mundur atau maju (dengan Shift: sepuluh)",
-  "The first or last frame": "Bingkai pertama atau terakhir",
-  "Back or forward the graph's width": "Mundur atau maju selebar grafik",
-  "Zoom in or out": "Perbesar atau perkecil",
   "The whole graph": "Seluruh grafik",
   "The graph's menu, with Show frame in Video Compare": "Menu grafik, dengan “Tampilkan bingkai di Bandingkan video”",
   "Hide the cursor": "Sembunyikan kursor",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Bangun ulang indeks",
   "Reading the saved results' folders...": "Membaca folder hasil tersimpan...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Hanya diperlukan jika perbandingan tersimpan diubah di luar versi aplikasi ini: membaca ulang setiap folder tersimpan ke dalam indeks. Tidak ada yang dihapus atau dinilai ulang.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "Indeks tidak dapat dibuat di folder ini; hasil tersimpan dibaca dari foldernya."
+  "The index could not be made in this folder; the saved results are read from their folders.": "Indeks tidak dapat dibuat di folder ini; hasil tersimpan dibaca dari foldernya.",
+  "A frame back": "Mundur satu bingkai",
+  "A frame forward": "Maju satu bingkai",
+  "Ten frames back": "Mundur sepuluh bingkai",
+  "Ten frames forward": "Maju sepuluh bingkai",
+  "The first frame": "Bingkai pertama",
+  "The last frame": "Bingkai terakhir",
+  "Back the graph's width": "Mundur selebar grafik",
+  "Forward the graph's width": "Maju selebar grafik"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [

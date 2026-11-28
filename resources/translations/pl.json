@@ -1497,10 +1497,6 @@
   "Use the keyboard shortcuts": "Używaj skrótów klawiszowych",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Po wyłączeniu skróty z listy ({keys} i pozostałe) nic nie robią. Tab, {next_tab} i klawisze Porównania wideo nadal działają.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk",
-  "A frame back or forward (with Shift: ten)": "Klatka wstecz lub naprzód (z Shift: dziesięć)",
-  "The first or last frame": "Pierwsza lub ostatnia klatka",
-  "Back or forward the graph's width": "Wstecz lub naprzód o szerokość wykresu",
-  "Zoom in or out": "Powiększ lub pomniejsz",
   "The whole graph": "Cały wykres",
   "The graph's menu, with Show frame in Video Compare": "Menu wykresu, z „Pokaż klatkę w Porównaniu wideo”",
   "Hide the cursor": "Ukryj kursor",
@@ -1538,7 +1534,15 @@
   "Rebuild index": "Odbuduj indeks",
   "Reading the saved results' folders...": "Odczytywanie folderów zapisanych wyników...",
   "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Potrzebne tylko wtedy, gdy zapisane porównania zostały zmienione poza tą wersją aplikacji: ponownie wczytuje każdy zapisany folder do indeksu. Nic nie jest usuwane ani oceniane ponownie.",
-  "The index could not be made in this folder; the saved results are read from their folders.": "Nie można utworzyć indeksu w tym folderze; zapisane wyniki są odczytywane z ich folderów."
+  "The index could not be made in this folder; the saved results are read from their folders.": "Nie można utworzyć indeksu w tym folderze; zapisane wyniki są odczytywane z ich folderów.",
+  "A frame back": "Klatka wstecz",
+  "A frame forward": "Klatka naprzód",
+  "Ten frames back": "Dziesięć klatek wstecz",
+  "Ten frames forward": "Dziesięć klatek naprzód",
+  "The first frame": "Pierwsza klatka",
+  "The last frame": "Ostatnia klatka",
+  "Back the graph's width": "Wstecz o szerokość wykresu",
+  "Forward the graph's width": "Naprzód o szerokość wykresu"
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
