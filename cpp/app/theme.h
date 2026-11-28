@@ -244,8 +244,8 @@ double system_text_scale();
 // every widget's text, Qt's own too, follows Windows' Text size.
 void apply_text_size();
 
-// How much larger the window's text is than the system's own at 100 %
-// (apply_text_size; 9 points, as Segoe UI's is), never less than 1.
+// How much larger the window's text is than the system's own font, as Qt
+// gave it to the app at the start (apply_text_size), never less than 1.
 // VML Modern's own sizes, which Qt's widgets would not otherwise take from
 // the font, are multiplied by it: the style sheet's, a container's room,
 // the tick boxes, the title bar, a row's mark. The display's scale is

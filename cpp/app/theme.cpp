@@ -1146,6 +1146,18 @@ double system_text_scale() {
     return 1.0;  // never set: 100 %
 }
 
+namespace {
+
+// The font Qt gave the app (the system's), kept from the first call, which
+// is before apply_text_size sets one: the font it sets is not the system's
+// any more. The system's size at 100 % Text size, whatever it is.
+const QFont& system_font() {
+    static const QFont font = QApplication::font();
+    return font;
+}
+
+}  // namespace
+
 void apply_text_size() {
     if (QApplication::instance() == nullptr) {
         return;
@@ -1159,7 +1171,6 @@ void apply_text_size() {
                                           "QTipLabel", "QToolButton", "QComboMenuItem", "QMessageBoxLabel",
                                           "QStatusBar", "QDockWidgetTitle", "QMdiSubWindowTitleBar", "QMenuItem",
                                           "QComboLineEdit"};
-    static const QFont system_font = QApplication::font();
     static const std::vector<QFont> system_class_fonts = [] {
         std::vector<QFont> fonts;
         for (const char* name : classes) {
@@ -1178,7 +1189,7 @@ void apply_text_size() {
     };
     // Each set only where it differs: setting the application's style reads
     // the system's class fonts again.
-    if (const QFont font = at_scale(system_font); font != QApplication::font()) {
+    if (const QFont font = at_scale(system_font()); font != QApplication::font()) {
         QApplication::setFont(font);  // every widget's FontChange; Modern's sizes follow (FontWatch)
     }
     for (std::size_t i = 0; i < std::size(classes); ++i) {
@@ -1192,13 +1203,11 @@ double text_scale() {
     if (QGuiApplication::instance() == nullptr) {
         return 1.0;
     }
-#ifdef __APPLE__
-    constexpr double system_points = 13.0;  // macOS' system font
-#else
-    constexpr double system_points = 9.0;   // Segoe UI's, at 100 % text size
-#endif
+    // Against the system's own font (system_font), not a size of its own:
+    // 100 % is whatever the system uses.
+    const double system_points = system_font().pointSizeF();
     const double points = QGuiApplication::font().pointSizeF();
-    return points > system_points ? points / system_points : 1.0;
+    return system_points > 0 && points > system_points ? points / system_points : 1.0;
 }
 
 int scaled(int pixels) { return static_cast<int>(std::lround(pixels * text_scale())); }

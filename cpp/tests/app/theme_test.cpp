@@ -99,17 +99,14 @@ TEST(Theme, TheSheetsSizesGrowWithTheText) {
     EXPECT_EQ(theme::scaled_sheet("QLabel { padding: 7px; }", 1.0), "QLabel { padding: 7px; }");
 }
 
-// The text size is the application font's against the system's own at 100 %,
-// never less than 1; at twice the text, Modern's sheet (as apply_sheet sets
-// it) and containers are twice the size.
+// The text size is the application font's against the system's own (the
+// font Qt gave the app), never less than 1; at twice the text, Modern's
+// sheet (as apply_sheet sets it) and containers are twice the size.
 TEST(Theme, TwiceTheTextIsTwiceModernsSizes) {
     const QFont before = QApplication::font();
+    EXPECT_DOUBLE_EQ(theme::text_scale(), 1.0);  // the system's font: 100 %, whatever its size
     QFont large = before;
-#ifdef __APPLE__
-    large.setPointSizeF(26.0);
-#else
-    large.setPointSizeF(18.0);
-#endif
+    large.setPointSizeF(before.pointSizeF() * 2);
     QApplication::setFont(large);
     EXPECT_DOUBLE_EQ(theme::text_scale(), 2.0);
     EXPECT_EQ(theme::scaled(14), 28);
@@ -117,7 +114,7 @@ TEST(Theme, TwiceTheTextIsTwiceModernsSizes) {
     EXPECT_TRUE(sheet.contains("border-radius: 20px; margin-top: 0; padding: 72px 24px 24px 24px;"))
         << sheet.left(200).toStdString();
     QFont small = before;
-    small.setPointSizeF(6.0);
+    small.setPointSizeF(before.pointSizeF() / 2);
     QApplication::setFont(small);
     EXPECT_DOUBLE_EQ(theme::text_scale(), 1.0);
     QApplication::setFont(before);
