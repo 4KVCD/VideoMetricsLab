@@ -1633,9 +1633,13 @@ bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, c
 
 namespace {
 // RemoveMarkDelegate::new_item's: its accessible text the delegate's tooltip.
+// Selectable, as the empty cell it replaces was: a selected row's tint
+// reaches the mark's cell too.
 class MarkItem : public QTableWidgetItem {
 public:
-    explicit MarkItem(const RemoveMarkDelegate* marks) : marks_(marks) { setFlags(Qt::ItemIsEnabled); }
+    explicit MarkItem(const RemoveMarkDelegate* marks) : marks_(marks) {
+        setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    }
 
     QVariant data(int role) const override {
         if (role == Qt::AccessibleTextRole && !marks_.isNull() && marks_->tooltip && tableWidget() != nullptr) {
