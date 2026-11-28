@@ -1,6 +1,7 @@
 #include "graph_panel.h"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QFileInfo>
@@ -12,6 +13,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
@@ -31,6 +33,7 @@
 #include "chart.h"
 #include "export_image.h"
 #include "file_writes.h"
+#include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
 #include "metric_order.h"
@@ -960,6 +963,11 @@ std::size_t MetricPage::find_hover_index(const MetricCurve& curve, double x, dou
     if (lo >= hi) {
         return nearest_index_by_time(times, x);
     }
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the frame at
+        // their cursor itself, scored or not, never a dip near it.
+        return nearest_index_by_time(times, x);
+    }
     // Compared as 32-bit floats, as numpy compares the scores with the
     // pointer. NaN is never at or below it.
     const auto at_or_below = static_cast<float>(y * sign_);
@@ -994,6 +1002,25 @@ std::optional<MetricPage::HoverPoint> MetricPage::find_shared_hover_point(const 
     // find_hover_index for several lines: one point for all of them, by the
     // same rule over their points together, whose moment and frame every
     // line's readout is of. Nothing when no line has a scored point near `x`.
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the point nearest
+        // their cursor in time, scored or not; the first line's of two as
+        // near, the one the cursor steps along (ChartWidget::key_times).
+        std::optional<HoverPoint> nearest;
+        double nearest_distance = 0;
+        for (const MetricCurve* curve : shown) {
+            if (curve->times.empty()) {
+                continue;
+            }
+            const std::size_t index = nearest_index_by_time(curve->times, x);
+            const double distance = std::abs(curve->times[index] - x);
+            if (!nearest || distance < nearest_distance) {
+                nearest = HoverPoint{curve, index};
+                nearest_distance = distance;
+            }
+        }
+        return nearest;
+    }
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;
@@ -1452,6 +1479,12 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     // The metrics are pills in rows that wrap (TabPills), every name whole:
     // the tab bar, scrolling, cut one at an end. The bar stays, hidden.
     tabs_->tabBar()->hide();
+    // The pills choose the metric, so the tab widget and its hidden bar (its
+    // focus proxy) are no Tab stop: Tab would go to the hidden bar, which can't
+    // take the focus, and stay where it was (the graph's Save), never reaching
+    // the chart or the Go to frame row.
+    tabs_->tabBar()->setFocusPolicy(Qt::NoFocus);
+    tabs_->setFocusPolicy(Qt::NoFocus);
     const MetricDefinition& first = *find_metric(preferred_metric_);
     shown_metrics_ = {&first};
     tabs_->addTab(build_page(first), qt_text(first.label));
@@ -1598,6 +1631,14 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     // The tabs laid out again, `current`'s shown and built. A page built is
     // kept while its metric stays; one whose metric goes has no line left
     // and is deleted, with the stand-ins of pages never shown.
+    // Taken out and put back, a kept page loses the focus its chart (or any
+    // control of it) had: given back after, ringed if it was, so the keys
+    // go on working where the user was (a run bringing a new metric).
+    QPointer<QWidget> focus = QApplication::focusWidget();
+    if (focus != nullptr && !tabs_->isAncestorOf(focus)) {
+        focus = nullptr;
+    }
+    const bool ringed = focus != nullptr && keyboard::focus_visible();
     const bool blocked = tabs_->blockSignals(true);
     std::vector<QWidget*> old;
     while (tabs_->count() > 0) {
@@ -1624,6 +1665,12 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     tabs_->blockSignals(blocked);
     metric_pills_->rebuild();  // now, not after the next event loop pass
     build_current_page();
+    if (focus != nullptr && focus->isVisible()) {
+        focus->setFocus(Qt::OtherFocusReason);
+        if (ringed) {
+            keyboard::set_focus_visible(true);
+        }
+    }
 }
 
 QWidget* GraphPanel::build_action_bar() {
@@ -2708,7 +2755,13 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     // show_in_video_compare says why it cannot be shown.
     const ChartWidget& chart = page.chart();
     std::vector<std::pair<const SeriesEntry*, int>> frames;
-    if (chart.plot_rect().contains(position)) {
+    if (const std::optional<double> keys_at = chart.keys_menu_time()) {
+        // The keys' menu: the frame at their cursor, as their readout reports
+        // it (the keys' infinite height, find_hover_index). A time read back
+        // from the menu's pixel could be a frame or more off when frames are
+        // narrower than a pixel (frame 1499 for 1500 on a long video).
+        frames = page.frames_at(*keys_at, std::numeric_limits<double>::infinity(), entries_);
+    } else if (chart.plot_rect().contains(position)) {
         frames = page.frames_at(chart.time_at(position.x()), chart.value_at(position.y()), entries_);
     }
     const auto add_open = [this](QMenu& into, const QString& text, std::string identity, int frame) {

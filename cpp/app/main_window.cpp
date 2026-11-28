@@ -1037,8 +1037,8 @@ void MainWindow::add_shortcuts() {
     // the user's (Settings > Shortcuts), else the defaults (key_bindings.h).
     use_bindings(parse_key_bindings(settings_.key_bindings_json), parse_mouse_bindings(settings_.mouse_bindings_json));
     for (const KeyAction& action : key_actions()) {
-        if (action.group == KeyGroup::video_compare) {
-            continue;  // Video Compare's own (frame_compare_panel.cpp)
+        if (action.group == KeyGroup::video_compare || action.group == KeyGroup::graphs) {
+            continue;  // Video Compare's own (frame_compare_panel.cpp), the graphs' (ChartWidget)
         }
         const std::string id = action.id;
         QAction* added = nullptr;

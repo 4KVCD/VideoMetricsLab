@@ -112,6 +112,17 @@ const std::vector<KeyAction>& key_actions() {
         {"tab_7", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_7)}},
         {"tab_8", KeyGroup::tabs, {key(Qt::CTRL | Qt::Key_8)}},
         {"remove_selected", KeyGroup::videos, {QKeySequence(QKeySequence::Delete)}},
+        {"graph_previous_frame", KeyGroup::graphs, {key(Qt::Key_Left)}},
+        {"graph_next_frame", KeyGroup::graphs, {key(Qt::Key_Right)}},
+        {"graph_back_ten", KeyGroup::graphs, {key(Qt::SHIFT | Qt::Key_Left)}},
+        {"graph_forward_ten", KeyGroup::graphs, {key(Qt::SHIFT | Qt::Key_Right)}},
+        {"graph_first_frame", KeyGroup::graphs, {key(Qt::Key_Home)}},
+        {"graph_last_frame", KeyGroup::graphs, {key(Qt::Key_End)}},
+        {"graph_page_back", KeyGroup::graphs, {key(Qt::Key_PageUp)}},
+        {"graph_page_forward", KeyGroup::graphs, {key(Qt::Key_PageDown)}},
+        {"graph_zoom_in", KeyGroup::graphs, {key(Qt::Key_Plus), key(Qt::Key_Equal)}},
+        {"graph_zoom_out", KeyGroup::graphs, {key(Qt::Key_Minus)}},
+        {"graph_whole", KeyGroup::graphs, {key(Qt::Key_0)}},
         {"play_pause", KeyGroup::video_compare, {key(Qt::Key_Space)}},
         {"show_source", KeyGroup::video_compare, {key(Qt::Key_S)}},
         {"previous_video", KeyGroup::video_compare, {key(Qt::Key_Left)}},
@@ -145,6 +156,17 @@ QString action_text(std::string_view id) {
         {"settings", N_("Settings")},
         {"shortcuts", N_("Keyboard shortcuts")},
         {"remove_selected", N_("Remove selected")},
+        {"graph_previous_frame", N_("A frame back")},
+        {"graph_next_frame", N_("A frame forward")},
+        {"graph_back_ten", N_("Ten frames back")},
+        {"graph_forward_ten", N_("Ten frames forward")},
+        {"graph_first_frame", N_("The first frame")},
+        {"graph_last_frame", N_("The last frame")},
+        {"graph_page_back", N_("Back the graph's width")},
+        {"graph_page_forward", N_("Forward the graph's width")},
+        {"graph_zoom_in", N_("Zoom in")},
+        {"graph_zoom_out", N_("Zoom out")},
+        {"graph_whole", N_("The whole graph")},
         {"play_pause", N_("Play / pause")},
         {"show_source", N_("Hold to see the source")},
         {"previous_video", N_("Previous test video")},
@@ -180,6 +202,8 @@ QString group_text(KeyGroup group) {
         return app::tr("Go to a tab");
     case KeyGroup::videos:
         return app::tr("Videos");
+    case KeyGroup::graphs:
+        return app::tr("Graphs");
     case KeyGroup::video_compare:
         return app::tr("Video Compare");
     }
@@ -197,9 +221,17 @@ std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bind
 std::vector<QKeySequence> keys_for(std::string_view id) { return keys_with(id, keys_in_use()); }
 
 bool matches(const QKeyEvent& event, std::string_view id) {
-    const QKeySequence pressed(QKeyCombination(event.modifiers() & ~Qt::KeypadModifier, Qt::Key(event.key())));
+    const Qt::KeyboardModifiers modifiers = event.modifiers() & ~Qt::KeypadModifier;
+    const auto code = Qt::Key(event.key());
     const std::vector<QKeySequence> keys = keys_for(id);
-    return std::find(keys.begin(), keys.end(), pressed) != keys.end();
+    const auto has = [&keys](Qt::KeyboardModifiers held, Qt::Key key) {
+        return std::find(keys.begin(), keys.end(), QKeySequence(QKeyCombination(held, key))) != keys.end();
+    };
+    // A symbol Shift types (+ on many layouts) as the symbol alone too.
+    const bool symbol = code > Qt::Key_Space && code <= Qt::Key_AsciiTilde && !(code >= Qt::Key_A && code <= Qt::Key_Z) &&
+                        !(code >= Qt::Key_0 && code <= Qt::Key_9);
+    return has(modifiers, code) || (symbol && modifiers.testFlag(Qt::ShiftModifier) &&
+                                    has(modifiers & ~Qt::ShiftModifier, code));
 }
 
 KeyBindings parse_key_bindings(const std::string& json) {
@@ -361,11 +393,12 @@ QString refused_key(const QKeySequence& keys, KeyGroup group) {
         return app::tr("{keys} is kept for the window itself.", {{"keys", named}});
     }
     // A plain key everywhere in the window would be taken from the text
-    // boxes; Video Compare's keys give way to a text box with the focus.
+    // boxes; Video Compare's keys give way to a text box with the focus, and
+    // the graphs' work only while a graph has it.
     const bool plain = (modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
     const bool function_key = (code >= Qt::Key_F1 && code <= Qt::Key_F35) || code == Qt::Key_Delete ||
                               code == Qt::Key_Insert || code == Qt::Key_Pause;
-    if (group != KeyGroup::video_compare && plain && !function_key) {
+    if (group != KeyGroup::video_compare && group != KeyGroup::graphs && plain && !function_key) {
         return app::tr("{keys} would stop typing in text boxes: add Ctrl or Alt.", {{"keys", named}});
     }
     return {};

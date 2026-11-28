@@ -6,7 +6,10 @@
 #include <QCheckBox>
 #include <QHeaderView>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QTabWidget>
 #include <QKeySequenceEdit>
 #include <QTableWidget>
@@ -102,6 +105,37 @@ TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     auto* list = window_->findChild<ShortcutsDialog*>();
     ASSERT_NE(list, nullptr);
     EXPECT_TRUE(list->isVisible());
+    // In two sides, the graphs' keys and Video Compare's beside the rest: in
+    // one, it was taller than a 1080-line screen. On a screen with room for
+    // them (the test's is narrower than the two).
+    list->fit_to(QSize(4000, 4000));
+    QApplication::processEvents();  // laid out
+    const QLabel* window_heading = nullptr;
+    const QLabel* graphs_heading = nullptr;
+    for (const QLabel* label : list->findChildren<QLabel*>()) {
+        if (label->text() == group_text(KeyGroup::window)) {
+            window_heading = label;
+        } else if (label->text() == group_text(KeyGroup::graphs)) {
+            graphs_heading = label;
+        }
+    }
+    ASSERT_NE(window_heading, nullptr);
+    ASSERT_NE(graphs_heading, nullptr);
+    EXPECT_GT(graphs_heading->x(), window_heading->x() + window_heading->width());
+    EXPECT_EQ(graphs_heading->y(), window_heading->y());
+    // Too narrow for two: one side under the other.
+    list->fit_to(QSize(300, 4000));
+    QApplication::processEvents();
+    for (const QLabel* label : list->findChildren<QLabel*>()) {
+        if (label->text() == group_text(KeyGroup::window)) {
+            window_heading = label;
+        } else if (label->text() == group_text(KeyGroup::graphs)) {
+            graphs_heading = label;
+        }
+    }
+    EXPECT_EQ(graphs_heading->x(), window_heading->x());
+    EXPECT_GT(graphs_heading->y(), window_heading->y());
+    EXPECT_LE(list->findChild<QScrollArea*>()->minimumWidth(), 300);  // and scrolls sideways
     list->close();
     tabs->setCurrentIndex(0);
     for (QPushButton* button : window_->findChildren<QPushButton*>()) {
@@ -412,6 +446,46 @@ TEST(Keyboard, TheListOfKeysKeepsToOneSideInRightToLeft) {
         EXPECT_GT(labels, 20);
     }
     QGuiApplication::setLayoutDirection(Qt::LeftToRight);
+}
+
+// The list of keys (F1) at a large text size (Windows' Text size at 200%):
+// no higher than the screen has room for, the rest a scroll away.
+// The list of keys heads every group the key table has, in its order: a
+// group added there is not left out of the list.
+TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
+    std::vector<QString> groups;
+    for (const KeyAction& action : key_actions()) {
+        if (std::find(groups.begin(), groups.end(), group_text(action.group)) == groups.end()) {
+            groups.push_back(group_text(action.group));
+        }
+    }
+    ShortcutsDialog list;
+    std::vector<QString> headings;
+    for (const QLabel* label : list.findChildren<QLabel*>()) {
+        if (label->property("vmlRole").toString() == QStringLiteral("title") &&
+            std::find(groups.begin(), groups.end(), label->text()) != groups.end()) {
+            headings.push_back(label->text());
+        }
+    }
+    EXPECT_EQ(headings, groups);
+}
+
+TEST(Keyboard, TheListOfKeysFitsTheScreenAtALargeTextSize) {
+    const QFont normal = QApplication::font();
+    QFont large = normal;
+    large.setPointSizeF(normal.pointSizeF() * 3);
+    QApplication::setFont(large);
+    {
+        ShortcutsDialog list;
+        auto* scroll = list.findChild<QScrollArea*>();
+        ASSERT_NE(scroll, nullptr);
+        const int room = QGuiApplication::primaryScreen()->availableGeometry().height() * 3 / 4;
+        EXPECT_LE(scroll->minimumHeight(), room);
+        EXPECT_GT(scroll->widget()->sizeHint().height(), scroll->minimumHeight());  // it scrolls
+        // No wider than the screen either: one side under the other.
+        EXPECT_LE(scroll->minimumWidth(), QGuiApplication::primaryScreen()->availableGeometry().width() * 9 / 10);
+    }
+    QApplication::setFont(normal);
 }
 
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
