@@ -7,8 +7,7 @@
 // accent around the control the keys have moved to instead, as Windows 11
 // and browsers do (:focus-visible): from the first Tab, Shift+Tab, or
 // arrow or shortcut that moves the focus, until a click. A click focuses with no ring, as
-// Windows' own controls show none for one. VML Classic is drawn by the
-// system's style, whose own focus rectangles follow the same rule.
+// Windows' own controls show none for one.
 //
 // While the ring shows, Enter presses the focused button as Space does (the
 // default button of a dialog keeps Enter there).
@@ -24,7 +23,7 @@ namespace vml::app::keyboard {
 void install();
 
 // Whether the focus was moved with the keyboard since the last click: the
-// focus ring shows (in Modern), and keys a control takes for itself go to it
+// focus ring shows, and keys a control takes for itself go to it
 // (Video Compare's Space presses a focused button rather than playing).
 bool focus_visible();
 

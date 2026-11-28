@@ -182,6 +182,36 @@ std::string cuda_error(CUresult result) {
     return name ? std::string(name) : "CUDA error " + std::to_string(static_cast<int>(result));
 }
 
+// ------------------------------------------------------- the kept context
+//
+// A GPU's primary CUDA context lives while something holds it, and building
+// it takes 55-90 ms (RTX 5090). Each video's pass asked nvf_supports for both
+// videos, then opened the decoders, and each step built the context afresh:
+// three times per video. Once the GPU's decoder has said yes, this process
+// holds one reference of its own (only a count: the decoders retain their own
+// handle), so the checks and decoders after it find the context running. The
+// process's exit frees it. A decoder that fails, or fails to open, lets it go:
+// a CUDA error can poison the context, and a retry in this process must get a
+// new one.
+
+std::mutex g_kept_lock;
+std::vector<CUdevice> g_kept;  // the devices whose context this process holds
+
+void keep_context(CUdevice device) {
+    std::lock_guard<std::mutex> lock(g_kept_lock);
+    if (std::find(g_kept.begin(), g_kept.end(), device) != g_kept.end()) return;
+    CUcontext ignored;
+    if (g_driver.cuDevicePrimaryCtxRetain(&ignored, device) == CUDA_SUCCESS) g_kept.push_back(device);
+}
+
+void let_context_go(CUdevice device) {
+    std::lock_guard<std::mutex> lock(g_kept_lock);
+    const auto found = std::find(g_kept.begin(), g_kept.end(), device);
+    if (found == g_kept.end()) return;
+    g_kept.erase(found);
+    g_driver.cuDevicePrimaryCtxRelease(device);
+}
+
 // ----------------------------------------------------------------- kernels
 
 // One thread per output sample: dst[y][x] = src[y * src_pitch + x * src_step]
@@ -1006,7 +1036,16 @@ void destroy(Decoder *d) {
         if (d->output_stream) cu.cuStreamDestroy(d->output_stream);
         if (d->download_stream) cu.cuStreamDestroy(d->download_stream);
     }
-    if (d->retained) cu.cuDevicePrimaryCtxRelease(d->device);
+    if (d->retained) {
+        // Before the decoder's own release, so that this is the last one and the context goes with it.
+        bool failed;
+        {
+            std::lock_guard<std::mutex> guard(d->mutex);
+            failed = d->failed;
+        }
+        if (failed) let_context_go(d->device);
+        cu.cuDevicePrimaryCtxRelease(d->device);
+    }
     delete d;
 }
 
@@ -1042,6 +1081,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
 
     auto give_up = [&](const std::string &text) {
         copy_text(error, error_size, text);
+        d->failed = true;  // lets the kept context go (destroy): a CUDA step may have failed
         destroy(d);
         return nullptr;
     };
@@ -1473,5 +1513,6 @@ NVF_API int nvf_supports(int device, int codec, int bit_depth, int width, int he
         copy_text(error, error_size, "this GPU's decoder does not decode pictures of this size");
         return 0;
     }
+    keep_context(dev);  // a decoder opens on it next
     return 1;
 }

@@ -26,7 +26,7 @@ bool enabled();
 enum class Command {
     dump_state,      // the window's state as JSON (describe), to ui-state.json
     save_picture,    // the window alone as window.png
-    next_look,       // the next of the nine looks, light and dark (VML Modern)
+    next_look,       // the next of the nine looks, light and dark
     tab_order,       // numbers on every control Tab stops at, on and off
     names,           // each control outlined with its object name, on and off
     next_language,   // the next language, then the long-text one: restarts
@@ -57,8 +57,8 @@ std::filesystem::path output_folder();
 // (the main one first, then dialogs and popups), each with its visible
 // controls as a tree: class, object name, geometry in the window, enabled,
 // focus, text, the current tab of each tab bar, a table's headings and
-// first rows. Plus the interface, the look, the language and the device
-// pixel ratio (geometry is in logical pixels).
+// first rows. Plus the look, the language and the device pixel ratio
+// (geometry is in logical pixels).
 nlohmann::json describe(QWidget* main_window);
 
 // One control and the visible ones inside it, as describe() lists them.

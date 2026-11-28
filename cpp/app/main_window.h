@@ -376,7 +376,10 @@ private:
     // The next run started is faked (dev_tools.h): taken by start_run_worker.
     FakeRun fake_run_{};                // none
     bool dev_fake_run_active_ = false;  // the run under way is a faked one
-    void notify_failed(const QString& text);
+    // A failure, kept until clicked; `details`, where set, the whole reason
+    // in its tooltip (a file that would not import, a video that would not
+    // read).
+    void notify_failed(const QString& text, const QString& details = {});
     void save_settings();
 
     // ---------------------------------------------------------- the settings
@@ -413,8 +416,7 @@ private:
 
     // The title buttons (title_bar.h), made with the window: in VML Modern
     // in the app's title bar where the window has one, else at the tab bar's
-    // right end; in VML Classic the progress button alone, at the tab bar's
-    // right end. Modern chosen in Settings shows the others.
+    // right end.
     void make_title_buttons();
     // The title bar's theme menu ticked as Settings has the theme and looks.
     void show_theme_in_title();
@@ -1105,10 +1107,15 @@ private:
     QPushButton* remove_all_button_ = nullptr;
     QPushButton* remove_selected_button_ = nullptr;  // locked during a run, the rows' remove marks with it
     QPushButton* start_over_button_ = nullptr;
-    // Beside them: an armed button's line, else the length note.
+    // Beside them: an armed button's line, else the resolution tests a new
+    // reference removed and the length note.
     QLabel* footer_note_ = nullptr;
     QString length_note_;
     QString length_note_tip_;
+    // The resolution tests the last reference chosen removed, the old
+    // reference's: said until the table next changes.
+    QString removed_note_;
+    QString removed_note_tip_;
     // Remove all and Start over are clicked twice (click_twice.h).
     ClickTwice* click_twice_ = nullptr;
     QCheckBox* highlight_check_ = nullptr;
@@ -1130,8 +1137,8 @@ private:
     BdRatePanel* bd_rate_panel_ = nullptr;
     // The update check, and the newer release it offers (update_offer.h).
     UpdateOffer* update_offer_ = nullptr;
-    TitleBar* title_bar_ = nullptr;          // Windows, VML Modern: the window's own title bar
-    TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons (Classic: progress)
+    TitleBar* title_bar_ = nullptr;          // Windows: the window's own title bar
+    TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons
     RunBadge run_badge_;                     // what the progress button shows
     bool ticks_check_due_ = false;           // check_ticks_soon's, until it runs
     // The GPU checks a run is waiting for (wait_for_gpu_checks), while it is,
