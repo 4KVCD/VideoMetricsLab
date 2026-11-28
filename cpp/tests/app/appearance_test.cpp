@@ -619,6 +619,23 @@ TEST_F(Appearance, MetricHeadingsFitTheirColumns) {
     EXPECT_EQ(long_heading.count(QLatin1Char('\n')), 1) << long_heading.toStdString();
 }
 
+// The gap between the Videos table's heading row and the table follows a
+// live text size change, as the containers' room does (#288's review): set
+// once from theme::scaled when the window was built, it stayed 8 pixels.
+// Its height is its layout's room (theme::modern_margins, which sets it
+// again at each new text size), not a fixed height. A test cannot change
+// the text size live: apply_text_size sets the application font back to
+// Windows' Text size.
+TEST_F(Appearance, TheTablesHeadingGapFollowsTheTextSize) {
+    auto* gap = window_->findChild<QWidget*>("tableHeadingGap");
+    ASSERT_NE(gap, nullptr);
+    ASSERT_NE(gap->layout(), nullptr);
+    EXPECT_EQ(gap->layout()->contentsMargins(), QMargins(0, theme::scaled(8), 0, 0));
+    EXPECT_EQ(gap->maximumHeight(), QWIDGETSIZE_MAX);  // not fixed
+    gap->layout()->activate();
+    EXPECT_EQ(gap->sizeHint().height(), theme::scaled(8));
+}
+
 // Light's looks: Dim's and Desert's colours in place of Light's, Desert's
 // burnt orange while no accent is chosen; Light's own again, at once, when
 // its look is Light.

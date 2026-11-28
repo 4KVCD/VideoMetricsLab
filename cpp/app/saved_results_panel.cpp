@@ -702,7 +702,6 @@ void SavedResultsPanel::wait_for_details() {
 
 void SavedResultsPanel::fill_details(const SavedComparison& saved) { show_scores(saved); }
 
-
 const SavedScore* SavedResultsPanel::read_score(const std::filesystem::path& file) const {
     const auto read = details_read_.scores.find(file);
     return read != details_read_.scores.end() && read->second ? &*read->second : nullptr;

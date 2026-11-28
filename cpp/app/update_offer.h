@@ -51,8 +51,8 @@ private:
     void on_answer(const std::string& body, const QString& error);
     // Offers a newer release, unless the user chose to skip it.
     void offer(const Release& release);
-    // The update offered: the panel under the badge, or without one (VML
-    // Classic) the dialog at once.
+    // The update offered: the panel under the badge, or the dialog at once
+    // when the badge is not shown.
     void show(const Release& release);
     void show_panel(const Release& release, QWidget* badge);
     // What the offer's buttons do: Download opens the package, Skip
