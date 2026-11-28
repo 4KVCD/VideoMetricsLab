@@ -103,8 +103,16 @@ QString keyboard_shortcuts_tip() {
             some.append(keys);
         }
     }
-    if (!first("tab_1").isEmpty() && !first("tab_8").isEmpty()) {
-        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first("tab_8"));  // Ctrl+1 ... Ctrl+8
+    // The first and the last tab's keys (Ctrl+1 ... Ctrl+8), the last from
+    // the key table, not named here.
+    const char* last_tab = nullptr;
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::tabs) {
+            last_tab = action.id;
+        }
+    }
+    if (last_tab != nullptr && !first("tab_1").isEmpty() && !first(last_tab).isEmpty()) {
+        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first(last_tab));
     }
     const auto native = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
     return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "

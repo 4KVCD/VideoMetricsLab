@@ -80,6 +80,10 @@ TEST_F(KeyboardInWindow, TheTabKeysAreOnePerTab) {
     auto* tabs = window_->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     EXPECT_EQ(tabs->count(), 8) << "the tab keys' Ctrl+1 ... Ctrl+8 (shortcuts.cpp, settings_panel.cpp)";
+    // The key table's Go to a tab actions (tab_1 ...), one per tab.
+    const auto per_tab = std::count_if(key_actions().begin(), key_actions().end(),
+                                       [](const KeyAction& action) { return action.group == KeyGroup::tabs; });
+    EXPECT_EQ(per_tab, tabs->count());
 }
 
 TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
