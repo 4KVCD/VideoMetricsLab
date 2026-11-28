@@ -1498,7 +1498,7 @@
   "Pause / resume": "Wstrzymaj / wznów",
   "Shortcut: {keys}": "Skrót: {keys}",
   "Use the keyboard shortcuts": "Używaj skrótów klawiszowych",
-  "Off, the shortcuts in the list (F5, Ctrl+O, Ctrl+1 to Ctrl+8 and the rest) do nothing. Tab, Ctrl+Tab and Video Compare's keys still work.": "Po wyłączeniu skróty z listy (F5, Ctrl+O, Ctrl+1 do Ctrl+8 i pozostałe) nic nie robią. Tab, Ctrl+Tab i klawisze Porównania wideo nadal działają.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Po wyłączeniu skróty z listy ({keys} i pozostałe) nic nie robią. Tab, {next_tab} i klawisze Porównania wideo nadal działają.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk",
   "Rebuild index": "Odbuduj indeks",
   "Reading the saved results' folders...": "Odczytywanie folderów zapisanych wyników...",

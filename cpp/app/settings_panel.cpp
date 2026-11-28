@@ -62,6 +62,7 @@
 #include "saved_deletion.h"
 #include "saved_score_details.h"
 #include "segment_rules_editor.h"
+#include "shortcuts.h"
 #include "theme.h"
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
@@ -1214,8 +1215,15 @@ QGroupBox* SettingsPanel::build_window_box() {
     // also F1.
     keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
-    keyboard_shortcuts->setToolTip(app::tr("Off, the shortcuts in the list (F5, Ctrl+O, Ctrl+1 to Ctrl+8 and the "
-                                           "rest) do nothing. Tab, Ctrl+Tab and Video Compare's keys still work."));
+    // The keys as the system names them (Cmd on the Mac).
+    const auto key_text = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
+    const QString some_keys = key_text(QKeySequence(Qt::Key_F5)) + QStringLiteral(", ") +
+                              key_text(QKeySequence(Qt::CTRL | Qt::Key_O)) + QStringLiteral(", ") +
+                              key_text(tab_keys(0)) + QString::fromUtf8(" \xE2\x80\xA6 ") + key_text(tab_keys(7));
+    keyboard_shortcuts->setToolTip(
+        app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video "
+                "Compare's keys still work.",
+                {{"keys", some_keys}, {"next_tab", key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab))}}));
     keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
     connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(keyboard_shortcuts);
