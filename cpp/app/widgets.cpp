@@ -23,6 +23,8 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
+#include <QAccessibleWidget>
 #include <QPainterPath>
 #include <QPaintEvent>
 #include <QPixmap>
@@ -48,6 +50,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "theme.h"
 
 namespace vml::app {
 
@@ -1251,6 +1254,7 @@ public:
 
 TabPills::TabPills(QTabBar* bar, QWidget* parent) : QWidget(parent), bar_(bar) {
     setFocusPolicy(Qt::TabFocus);
+    set_accessible_role(this, QAccessible::PageTabList);  // its pills are its tabs
     QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     policy.setHeightForWidth(true);
     setSizePolicy(policy);
@@ -1587,7 +1591,10 @@ void RemoveMarkDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         colour.setAlphaF(0.35F);
     }
     QPen pen(colour);
-    pen.setWidthF(hovered ? 2.2 : 1.2);
+    // At the text's size (theme::text_scale), as the row's text is.
+    const double scale = theme::text_scale();
+    const int side = theme::scaled(mark);
+    pen.setWidthF((hovered ? 2.2 : 1.2) * scale);
     pen.setCapStyle(Qt::RoundCap);
     pen.setJoinStyle(Qt::RoundJoin);
     QColor tint = colour;
@@ -1596,10 +1603,10 @@ void RemoveMarkDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
     painter->setRenderHint(QPainter::Antialiasing);
     painter->setPen(pen);
     painter->setBrush(hovered ? QBrush(tint) : Qt::NoBrush);
-    const QRectF square(QPointF(0, 0), QSizeF(mark - 1, mark - 1));
+    const QRectF square(QPointF(0, 0), QSizeF(side - 1, side - 1));
     const QRectF placed = square.translated(QRectF(option.rect).center() - square.center());
     painter->drawEllipse(placed);
-    const double arm = (mark - 1) * 0.2;
+    const double arm = (side - 1) * 0.2;
     const QPointF centre = placed.center();
     painter->drawLine(centre + QPointF(-arm, -arm), centre + QPointF(arm, arm));
     painter->drawLine(centre + QPointF(-arm, arm), centre + QPointF(arm, -arm));
@@ -1616,7 +1623,8 @@ QSize RemoveMarkDelegate::sizeHint(const QStyleOptionViewItem& option, const QMo
     // "✕" (Segoe UI has no such letter) sent Qt through the PC's fonts for
     // one, a quarter of a second the first time and some 20 MB. A line of
     // the cell's font is as tall as the text was.
-    return {mark + 12, std::max(mark + 6, option.fontMetrics.height())};
+    const int side = theme::scaled(mark);
+    return {side + theme::scaled(12), std::max(side + theme::scaled(6), option.fontMetrics.height())};
 }
 
 bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, const QStyleOptionViewItem& option,
@@ -1626,6 +1634,50 @@ bool RemoveMarkDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view, c
     }
     QToolTip::showText(event->globalPos(), tooltip(index), view->viewport(), option.rect);
     return true;
+}
+
+namespace {
+// RemoveMarkDelegate::new_item's: its accessible text the delegate's tooltip.
+// Selectable, as the empty cell it replaces was: a selected row's tint
+// reaches the mark's cell too.
+class MarkItem : public QTableWidgetItem {
+public:
+    explicit MarkItem(const RemoveMarkDelegate* marks) : marks_(marks) {
+        setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    }
+
+    QVariant data(int role) const override {
+        if (role == Qt::AccessibleTextRole && !marks_.isNull() && marks_->tooltip && tableWidget() != nullptr) {
+            return marks_->tooltip(tableWidget()->indexFromItem(this));
+        }
+        return QTableWidgetItem::data(role);
+    }
+
+private:
+    QPointer<const RemoveMarkDelegate> marks_;
+};
+}  // namespace
+
+QTableWidgetItem* RemoveMarkDelegate::new_item() const { return new MarkItem(this); }
+
+namespace {
+// set_accessible_role's widgets read as their role; Qt's own reading for
+// every other.
+QAccessibleInterface* role_factory(const QString& /*class_name*/, QObject* object) {
+    auto* widget = qobject_cast<QWidget*>(object);
+    const QVariant role = widget != nullptr ? widget->property("vmlAccessibleRole") : QVariant();
+    return role.isValid() ? new QAccessibleWidget(widget, static_cast<QAccessible::Role>(role.toInt())) : nullptr;
+}
+}  // namespace
+
+void set_accessible_role(QWidget* widget, QAccessible::Role role) {
+    // Installed once, after the application's own factories: read first.
+    static const bool installed = [] {
+        QAccessible::installFactory(role_factory);
+        return true;
+    }();
+    (void)installed;
+    widget->setProperty("vmlAccessibleRole", static_cast<int>(role));
 }
 
 QFont symbol_font(const QFont& font) {

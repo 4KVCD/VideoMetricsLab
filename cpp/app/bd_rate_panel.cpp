@@ -124,7 +124,7 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Unchecked);
     }
-    list->setMinimumWidth(560);
+    list->setMinimumWidth(theme::scaled(560));
     // As tall as its videos, up to a dozen: no empty rows below a few.
     const int rows = std::clamp(static_cast<int>(items.size()), 1, 12);
     list->setFixedHeight(list->sizeHintForRow(0) * rows + 2 * list->frameWidth() + 4);
@@ -266,8 +266,10 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     QBoxLayout* row = nullptr;
     QWidget* bar = theme::container("toolbar", true, &row);
     bar->setObjectName("options_bar");
-    row->addWidget(new QLabel(app::tr("Group by:")));
+    auto* group_label = new QLabel(app::tr("Group by:"));
+    row->addWidget(group_label);
     group_combo = new QComboBox;
+    group_label->setBuddy(group_combo);  // its name, to a screen reader
     group_combo->setToolTip(app::tr("A mean and median for each value of this column of the anchor's CSV files."));
     connect(group_combo, &QComboBox::currentIndexChanged, this, [this] { recalculate(); });
     row->addWidget(group_combo);
@@ -315,6 +317,7 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     head->addWidget(table_save, 0, Qt::AlignTop);
     layout->addLayout(head);
     results = new QTableWidget(0, 1 + static_cast<int>(metrics().size()));
+    results->setAccessibleName(app::tr("Results"));
     // A right-click: the save icon's Save as... items.
     results->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(results, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
@@ -352,6 +355,7 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
     sequence_label->setFont(bold);
     row->addWidget(sequence_label);
     metric_combo = new QComboBox;
+    metric_combo->setAccessibleName(app::tr("Metric"));
     fill_metric_combo();
     connect(metric_combo, &QComboBox::currentIndexChanged, this, [this] { refresh_chart(); });
     row->addWidget(metric_combo);
@@ -373,7 +377,7 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
             menu.exec(chart->mapToGlobal(at));
         }
     });
-    chart->setMinimumHeight(300);
+    chart->setMinimumHeight(theme::scaled(300));
     layout->addWidget(chart);
     root->addWidget(card);
 }
