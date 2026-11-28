@@ -13,10 +13,21 @@
 #include <vector>
 
 #include "dev_tools.h"
+#include "i18n.h"
 #include "run_worker.h"
 
 namespace vml::app {
 namespace {
+
+// The developers' long-text language only with the tools on: a settings file
+// naming it (edited by hand) gives the system's language without them.
+TEST(DevTools, TheLongTextLanguageOnlyWithTheTools) {
+    EXPECT_EQ(dev::startup_language(QStringLiteral("de"), long_text_language, true), long_text_language);
+    EXPECT_EQ(dev::startup_language(QStringLiteral("de"), long_text_language, false), QStringLiteral("de"));
+    EXPECT_EQ(dev::startup_language(long_text_language, QString(), false), QString());
+    EXPECT_EQ(dev::startup_language(long_text_language, QString(), true), QString());  // asked for only by VML_DEV_LANGUAGE
+    EXPECT_EQ(dev::startup_language(QStringLiteral("fr"), QString(), false), QStringLiteral("fr"));
+}
 
 // A video to fake a run of: its PSNR to calculate, and its SSIM saved from
 // an earlier run, which a real run would keep in the video's result.

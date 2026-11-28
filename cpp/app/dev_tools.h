@@ -43,6 +43,13 @@ struct Key {
 // no text box takes a function key.
 const std::vector<Key>& keys();
 
+// The language the app starts in: the developers' long-text one
+// (long_text_language) only with the tools on (`enabled`), asked for by
+// VML_DEV_LANGUAGE (`asked`); `saved` (the settings' language) otherwise,
+// but never the long-text one, which a settings file edited by hand could
+// name: the system's language then ("").
+QString startup_language(const QString& saved, const QString& asked, bool enabled);
+
 // The folder the files go in: the profile's log folder.
 std::filesystem::path output_folder();
 
