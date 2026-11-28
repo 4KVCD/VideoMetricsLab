@@ -675,6 +675,16 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
                                                           const std::function<bool()>& stopped) {
     std::error_code error;
     if (!std::filesystem::is_directory(base / cache_parts::format_folder, error)) {
+        // There but not reached (a junction or link whose target is away: an
+        // unplugged drive), or not known: nothing listed now, the index kept,
+        // as for a listing cut short. Emptied, it read every folder again
+        // once they were back.
+        std::error_code unknown;
+        const std::filesystem::file_status link =
+            std::filesystem::symlink_status(base / cache_parts::format_folder, unknown);
+        if (error || unknown || std::filesystem::exists(link)) {
+            return std::vector<IndexedComparison>{};
+        }
         // Nothing saved (or all of it deleted): an index there is emptied,
         // none is made.
         if (std::unique_ptr<Index> index = index_of(base, false)) {

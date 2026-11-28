@@ -1550,6 +1550,45 @@ TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
 }
 #endif
 
+#ifdef _WIN32
+// The independent pass: v2 behind a junction whose target was away for one
+// listing (an unplugged drive) was taken for "nothing saved", and the index
+// was emptied, to read every folder again once it was back. Only a v2 that
+// is not there at all empties it.
+TEST(MetricCache, AJunctionAwayForOneListingKeepsTheIndex) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    const std::filesystem::path target = folder / "elsewhere";
+    std::filesystem::rename(cache / "v2", target);
+    const std::string link =
+        "cmd /c mklink /J \"" + (cache / "v2").string() + "\" \"" + target.string() + "\" >nul";
+    ASSERT_EQ(std::system(link.c_str()), 0);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    std::filesystem::rename(target, folder / "away");
+    EXPECT_TRUE(list_saved_comparisons(cache).empty());  // nothing there to open meanwhile
+    std::filesystem::rename(folder / "away", target);
+    int read = 0;
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache, [&read] {
+        ++read;
+        return false;
+    });
+    std::filesystem::remove(cache / "v2");  // the link only
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_EQ(listed->size(), 2U);
+    EXPECT_EQ(read, 0) << "folders read again: the index was emptied";
+}
+#endif
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.
