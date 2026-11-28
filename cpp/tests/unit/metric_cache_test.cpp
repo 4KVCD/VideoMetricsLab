@@ -1361,6 +1361,43 @@ TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
 }
 #endif
 
+// #286's bug check: damage inside the index file (its header whole, a table
+// page overwritten) was found only by a later read or write, which logged it,
+// so every listing read the folders from then on, and Rebuild failed on it
+// too. Damage found by any statement now deletes the file, which is made
+// again from the folders.
+TEST(MetricCache, DamageInsideTheSavedResultsIndexIsRepaired) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const auto damage = [&cache] {
+        // Its first page (the header and the schema) kept, the rest overwritten.
+        const std::uintmax_t size = std::filesystem::file_size(saved_index::file(cache));
+        ASSERT_GT(size, 4096U);
+        std::fstream file(saved_index::file(cache), std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(4096);
+        const std::string junk(static_cast<std::size_t>(size - 4096), 'x');
+        file.write(junk.data(), static_cast<std::streamsize>(junk.size()));
+    };
+    damage();
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_EQ(listed->size(), 2U);
+    damage();
+    EXPECT_EQ(saved_index::rebuild(cache), 2);
+    EXPECT_EQ(saved_index::comparisons(cache)->size(), 2U);
+}
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.

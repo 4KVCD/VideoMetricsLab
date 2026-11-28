@@ -569,6 +569,27 @@ void warn(const std::exception& failed) {
                    std::string("The saved results' index could not be read or written: ") + failed.what());
 }
 
+// What to do with `failed`, thrown while `index` of `base` was used: where
+// SQLite found the file damaged (SQLITE_CORRUPT, SQLITE_NOTADB), from any
+// statement, the file is deleted, to be made again from the folders (it
+// holds nothing they do not), and this says so: opening reads little more
+// than the header, so a damaged table was found only here, and every
+// listing read the folders from then on. Otherwise it is logged.
+bool deleted_as_damaged(const std::exception& failed, const std::filesystem::path& base,
+                        std::unique_ptr<Index>& index) {
+    const auto* sqlite = dynamic_cast<const SqliteError*>(&failed);
+    const int code = sqlite ? sqlite->code & 0xff : 0;
+    if (code != SQLITE_CORRUPT && code != SQLITE_NOTADB) {
+        warn(failed);
+        return false;
+    }
+    app_log::write(app_log::Level::warning, "vml.saved_index",
+                   std::string("The saved results' index was damaged and is made again: ") + failed.what());
+    index.reset();  // closed first: an open file is not deleted
+    remove_files(saved_index::file(base));
+    return true;
+}
+
 }  // namespace
 
 namespace saved_index {
@@ -581,30 +602,35 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
     if (!std::filesystem::is_directory(base / cache_parts::format_folder, error)) {
         // Nothing saved (or all of it deleted): an index there is emptied,
         // none is made.
-        if (const std::unique_ptr<Index> index = index_of(base, false)) {
+        if (std::unique_ptr<Index> index = index_of(base, false)) {
             try {
                 Transaction transaction(index->db);
                 exec(index->db, "DELETE FROM comparison; DELETE FROM folder_state WHERE open = 0;");
                 transaction.commit();
             } catch (const std::exception& failed) {
-                warn(failed);
+                deleted_as_damaged(failed, base, index);
             }
         }
         return std::vector<IndexedComparison>{};
     }
-    const std::unique_ptr<Index> index = index_of(base, true);
-    if (!index) {
-        return std::nullopt;
-    }
-    try {
-        if (!bring_up_to_date(*index, base, stopped)) {
+    // A damaged one found as it is read is made again, once.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::unique_ptr<Index> index = index_of(base, true);
+        if (!index) {
             return std::nullopt;
         }
-        return all_rows(index->db);
-    } catch (const std::exception& failed) {
-        warn(failed);
-        return std::nullopt;
+        try {
+            if (!bring_up_to_date(*index, base, stopped)) {
+                return std::nullopt;
+            }
+            return all_rows(index->db);
+        } catch (const std::exception& failed) {
+            if (!deleted_as_damaged(failed, base, index)) {
+                return std::nullopt;
+            }
+        }
     }
+    return std::nullopt;
 }
 
 void changing(const std::filesystem::path& folder) { changing(std::vector<std::filesystem::path>{folder}); }
@@ -613,7 +639,8 @@ void changing(const std::vector<std::filesystem::path>& folders) {
     if (folders.empty()) {
         return;
     }
-    const std::unique_ptr<Index> index = index_of(folders.front().parent_path().parent_path(), false);
+    const std::filesystem::path base = folders.front().parent_path().parent_path();
+    std::unique_ptr<Index> index = index_of(base, false);
     if (!index) {
         return;  // none yet: the first listing reads every folder
     }
@@ -628,7 +655,7 @@ void changing(const std::vector<std::filesystem::path>& folders) {
         }
         transaction.commit();
     } catch (const std::exception& failed) {
-        warn(failed);
+        deleted_as_damaged(failed, base, index);  // deleted: the next listing reads every folder
     }
 }
 
@@ -638,7 +665,8 @@ void changed(const std::vector<std::filesystem::path>& folders) {
     if (folders.empty()) {
         return;
     }
-    const std::unique_ptr<Index> index = index_of(folders.front().parent_path().parent_path(), false);
+    const std::filesystem::path base = folders.front().parent_path().parent_path();
+    std::unique_ptr<Index> index = index_of(base, false);
     if (!index) {
         return;
     }
@@ -657,19 +685,22 @@ void changed(const std::vector<std::filesystem::path>& folders) {
         }
         transaction.commit();
     } catch (const std::exception& failed) {
-        warn(failed);
+        deleted_as_damaged(failed, base, index);  // deleted: the next listing reads every folder
     }
 }
 
 std::optional<int> rebuild(const std::filesystem::path& base, const std::function<bool()>& stopped) {
-    if (const std::unique_ptr<Index> index = index_of(base, false)) {
+    // The rows emptied, the marks of changes not yet told kept; a damaged
+    // file deleted, and made again by the listing.
+    if (std::unique_ptr<Index> index = index_of(base, false)) {
         try {
             Transaction transaction(index->db);
             exec(index->db, "DELETE FROM comparison;");
             transaction.commit();
         } catch (const std::exception& failed) {
-            warn(failed);
-            return std::nullopt;
+            if (!deleted_as_damaged(failed, base, index)) {
+                return std::nullopt;
+            }
         }
     }
     const std::optional<std::vector<IndexedComparison>> all = comparisons(base, stopped);
