@@ -1505,6 +1505,51 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
 }
 #endif
 
+#ifdef _WIN32
+// The independent pass: Settings' Delete all (clear_saved_results) removed
+// the folders without telling the index, so one cut short (a file held
+// open, the process ended) left a comparison listed that was no longer there
+// and could not be deleted. It marks and tells the index as Delete does.
+TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    std::vector<std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        saved.push_back(
+            store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    std::filesystem::path last;  // the last of a's files by name: removed after its context.json
+    for (const auto& file : std::filesystem::directory_iterator(saved[0])) {
+        last = (std::max)(last, file.path());
+    }
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, last.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    clear_saved_results(cache, false);
+    _close(held);
+    // What is still there is listed (Delete all stops at a file it cannot
+    // remove); what is gone is not.
+    int there = 0;
+    for (const std::filesystem::path& comparison : saved) {
+        there += std::filesystem::exists(comparison / "context.json") ? 1 : 0;
+    }
+    const std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    for (const SavedComparison& comparison : listed) {
+        EXPECT_TRUE(std::filesystem::exists(comparison.folder / "context.json"))
+            << comparison.label << " listed after Delete all, its context.json gone";
+    }
+    EXPECT_EQ(static_cast<int>(listed.size()), there);
+    EXPECT_EQ(cache_summary(cache).comparisons, there);
+}
+#endif
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.

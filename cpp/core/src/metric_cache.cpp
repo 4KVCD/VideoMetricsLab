@@ -2449,9 +2449,20 @@ ClearedResults clear_saved_results(const std::filesystem::path& base, bool keep_
         }
     }
     clear_saved_bitrate(base, kept);
+    // The index marked before and told after, as Delete does: one cut short
+    // (a file held open, the process ended) left the rows of folders it had
+    // half-removed, listed and undeletable.
+    std::vector<std::filesystem::path> removing = deleted;
+    for (const std::filesystem::path& stray : strays) {
+        if (!platform::path_text(stray.filename()).starts_with('.')) {  // .deleted: never a row
+            removing.push_back(stray);
+        }
+    }
+    saved_index::changing(removing);
     if (cleared.kept == 0) {
         std::filesystem::remove_all(root, error);  // everything, as before
         recorded_forgotten(base);
+        saved_index::changed(removing);
         cleared.removed = error ? 0 : static_cast<int>(deleted.size());
         return cleared;
     }
@@ -2466,6 +2477,7 @@ ClearedResults clear_saved_results(const std::filesystem::path& base, bool keep_
         std::filesystem::remove_all(stray, not_removed);  // counted as no comparison either way
     }
     recorded_forgotten(base);
+    saved_index::changed(removing);
     cleared.removed = all ? static_cast<int>(deleted.size()) : 0;
     return cleared;
 }
