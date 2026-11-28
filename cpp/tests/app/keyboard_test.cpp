@@ -188,6 +188,25 @@ TEST_F(KeyboardInWindow, CtrlTabIsTheWindowsTabsEvenInsideSettings) {
     tabs->setCurrentIndex(0);
 }
 
+// The arrows on the window's tab bar go on through Video Compare's tab: its
+// Left and Right (the test videos) leave the tab bar's to it.
+TEST_F(KeyboardInWindow, TheArrowsOnTheTabBarGoOnPastVideoCompare) {
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(2);  // Worst Frames
+    tabs->tabBar()->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(tabs->tabBar(), Qt::Key_Right);
+    EXPECT_EQ(tabs->currentIndex(), 3);  // Video Compare
+    QTest::keyClick(tabs->tabBar(), Qt::Key_Right);
+    EXPECT_EQ(tabs->currentIndex(), 4);
+    QTest::keyClick(tabs->tabBar(), Qt::Key_Left);
+    QTest::keyClick(tabs->tabBar(), Qt::Key_Left);
+    EXPECT_EQ(tabs->currentIndex(), 2);
+    tabs->setCurrentIndex(0);
+}
+
 // Settings' panel is built when first wanted, after the rest of the window
 // (title bar buttons included): Tab from the tab bar still goes into it,
 // not to the title bar, and on through it before leaving.

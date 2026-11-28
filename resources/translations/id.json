@@ -1,5 +1,6 @@
 {
  "strings": {
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Selama aktif, tema kontras Windows menentukan warnanya. Aksen, tema, dan tampilan yang dipilih di sini berlaku setelah tema itu dimatikan.",
   "Add": "Tambah",
   "Title on the graph:": "Judul pada grafik:",
   "Show frame {frame} in Video Compare": "Tampilkan bingkai {frame} di Bandingkan video",
@@ -1489,6 +1490,12 @@
   "Ready": "Siap",
   "Ready: no test videos ticked.": "Siap: tidak ada video uji yang dicentang.",
   "Ready: {videos}, {metrics}.": "Siap: {videos}, {metrics}.",
+  "Frame shown": "Bingkai yang ditampilkan",
+  "Timeline": "Lini masa",
+  "Loop: seconds before": "Putar ulang: detik sebelum",
+  "Loop: frames before": "Putar ulang: bingkai sebelum",
+  "Loop: seconds after": "Putar ulang: detik sesudah",
+  "Loop: frames after": "Putar ulang: bingkai sesudah",
   "{low} to {high} metrics": "{low} hingga {high} metrik",
   "Anywhere in the window": "Di mana saja di jendela",
   "Choose the reference": "Pilih referensi",

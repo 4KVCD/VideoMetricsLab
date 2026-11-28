@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QLineEdit>
+#include <QTabBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -194,6 +195,7 @@ FrameView::FrameView(Zoom& zoom, QWidget* parent)
               }
           }) {
     setFocusPolicy(Qt::StrongFocus);
+    set_accessible_role(this, QAccessible::Graphic);  // the frame shown (its name: FrameComparePanel's)
     // The black screen's text: the message, and the tab's keys under it.
     screen_text_ = new QWidget(this);
     screen_text_->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -482,12 +484,17 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
                                    "is one pixel of the screen. Drag a zoomed frame to move it."));
     connect(zoom_combo, &QComboBox::activated, this, [this](int index) { on_zoom_chosen(index); });
     connect(zoom_combo->lineEdit(), &QLineEdit::editingFinished, this, [this] { on_zoom_typed(); });
-    top->addWidget(new QLabel(app::tr("Test video:")));
+    // Each box named by its label, to a screen reader (setBuddy).
+    auto* video_label = new QLabel(app::tr("Test video:"));
+    video_label->setBuddy(video_combo);
+    top->addWidget(video_label);
     top->addWidget(previous_video_button);
     top->addWidget(video_combo, 1);
     top->addWidget(next_video_button);
     top->addWidget(theme::separator(12));
-    top->addWidget(new QLabel(app::tr("Zoom:")));
+    auto* zoom_label = new QLabel(app::tr("Zoom:"));
+    zoom_label->setBuddy(zoom_combo);
+    top->addWidget(zoom_label);
     top->addWidget(zoom_combo);
     root->addLayout(top);
 }
@@ -513,7 +520,9 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     connect(color_mode_combo, &QComboBox::currentIndexChanged, this, [this](int index) { on_color_mode_changed(index); });
     color_status_label = new QLabel;
     theme::style(color_status_label, "color: {muted};");
-    color_row->addWidget(new QLabel(app::tr("HDR preview:")));
+    auto* color_mode_label = new QLabel(app::tr("HDR preview:"));
+    color_mode_label->setBuddy(color_mode_combo);
+    color_row->addWidget(color_mode_label);
     color_row->addWidget(color_mode_combo);
     source_resolution_combo = new QComboBox;
     source_resolution_combo->addItem(app::tr("Native resolution"), true);
@@ -528,7 +537,9 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
             load_current_video();
         }
     });
-    color_row->addWidget(new QLabel(app::tr("Reference playback:")));
+    auto* resolution_label = new QLabel(app::tr("Reference playback:"));
+    resolution_label->setBuddy(source_resolution_combo);
+    color_row->addWidget(resolution_label);
     color_row->addWidget(source_resolution_combo);
     // This row would set the window's minimum width: a drop-down is never
     // narrower than its longest choice by default, and in Spanish, with a
@@ -590,6 +601,7 @@ void FrameComparePanel::add_view(QVBoxLayout* root) {
     root->addWidget(showing_label);
 
     viewer = new FrameView(zoom_);
+    viewer->setAccessibleName(app::tr("Frame shown"));
     content_stack_ = new QStackedWidget;
     content_stack_->addWidget(viewer);
     root->addWidget(content_stack_, 1);
@@ -631,14 +643,19 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     seek->addWidget(audio_checkbox);
     seek->addWidget(theme::separator(12));
     seek->addWidget(previous_frame_button);
-    seek->addWidget(new QLabel(app::tr("Frame:")));
+    auto* frame_label = new QLabel(app::tr("Frame:"));
+    frame_label->setBuddy(frame_spin);
+    seek->addWidget(frame_label);
     seek->addWidget(frame_spin);
-    seek->addWidget(new QLabel(app::tr("Timestamp:")));
+    auto* timestamp_label = new QLabel(app::tr("Timestamp:"));
+    timestamp_label->setBuddy(timestamp_edit);
+    seek->addWidget(timestamp_label);
     seek->addWidget(timestamp_edit);
     seek->addWidget(next_frame_button);
     root->addLayout(seek);
 
     timeline = new BandSlider(Qt::Horizontal);
+    timeline->setAccessibleName(app::tr("Timeline"));
     timeline->setRange(0, 0);
     connect(timeline, &QSlider::valueChanged, this, [this](int value) { set_frame(value); });
     root->addWidget(timeline);
@@ -1031,8 +1048,12 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     }
     if (key != nullptr && type == QEvent::KeyPress && (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right)) {
         QWidget* focus = QApplication::focusWidget();
+        // The controls that move with the arrows keep them: text, numbers, the
+        // timeline, a drop-down, and the window's tab bar (the keys' home,
+        // whose arrows go on to the next tab).
         if (qobject_cast<QLineEdit*>(focus) != nullptr || qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-            qobject_cast<QSlider*>(focus) != nullptr || qobject_cast<QComboBox*>(focus) != nullptr) {
+            qobject_cast<QSlider*>(focus) != nullptr || qobject_cast<QComboBox*>(focus) != nullptr ||
+            qobject_cast<QTabBar*>(focus) != nullptr) {
             return QWidget::eventFilter(watched, event);
         }
         if (!key->isAutoRepeat() && unmodified) {
