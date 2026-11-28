@@ -246,7 +246,13 @@ void FocusRing::follow(QWidget* target) {
         hide();
         return;
     }
-    drawn_ = QRect(target->mapTo(parentWidget(), area.topLeft()), area.size());
+    const QRect drawn(target->mapTo(parentWidget(), area.topLeft()), area.size());
+    if (isVisible() && drawn == drawn_) {
+        // Where it is already: not raised and painted again each time a
+        // parent moves or lays out (each frame of Video Compare playing).
+        return;
+    }
+    drawn_ = drawn;
     const int out = gap + width;
     setGeometry(drawn_.adjusted(-out, -out, out, out));
     raise();

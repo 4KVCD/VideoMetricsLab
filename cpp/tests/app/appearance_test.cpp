@@ -407,6 +407,19 @@ TEST_F(Appearance, NoLineAboveTheWindowsTabsInModern) {
 // Modern, whose style sheet draws the buttons' own focus too faintly to see
 // (keyboard.h); a click takes the ring away, as on Windows. Classic draws
 // none: the system's style shows the focus.
+namespace {
+
+// Counts a widget's paints and restacks.
+struct PaintCount : QObject {
+    int count = 0;
+    bool eventFilter(QObject* /*watched*/, QEvent* event) override {
+        count += event->type() == QEvent::Paint || event->type() == QEvent::ZOrderChange ? 1 : 0;
+        return false;
+    }
+};
+
+}  // namespace
+
 TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     ASSERT_EQ(theme::current_interface(), theme::Interface::modern);  // run after ModernLight
     window_->activateWindow();
@@ -428,6 +441,15 @@ TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     const QImage drawn = window_->grab().toImage();
     EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out), accent);
     EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out + 1), accent);
+    // Asked again with nothing moved (a parent's layout, a label changed by
+    // Video Compare's playback), it is neither painted nor raised again.
+    settle();
+    PaintCount paints;
+    ring->installEventFilter(&paints);
+    ring->follow(add);
+    settle();
+    EXPECT_EQ(paints.count, 0);
+    ring->removeEventFilter(&paints);
 
     const QPointF at(4, 4);
     QMouseEvent press(QEvent::MouseButtonPress, at, add->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
