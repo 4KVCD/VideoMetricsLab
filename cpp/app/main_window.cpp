@@ -1043,6 +1043,22 @@ void MainWindow::add_shortcuts() {
     connect(remove, &QAction::triggered, remove_selected_button_, &QPushButton::click);
     distorted_table_->addAction(remove);
     shortcut_actions_.push_back(remove);
+    // Ctrl+PgDn and Ctrl+PgUp step the shown tab's own tabs (Settings'
+    // sections, Metric Graphs' metrics) wherever the focus is in it: a tab
+    // switched to by a key gives the focus to its page, above those tabs,
+    // where a key of theirs alone never reached them. Fixed, so on with the
+    // shortcuts off too.
+    for (const int step : {1, -1}) {
+        auto* action = new QAction(this);
+        action->setShortcut(QKeySequence(Qt::CTRL | (step > 0 ? Qt::Key_PageDown : Qt::Key_PageUp)));
+        action->setShortcutContext(Qt::WindowShortcut);
+        connect(action, &QAction::triggered, this, [this, step] {
+            if (QTabWidget* inner = ctrl_page_tabs_in(tabs_->currentWidget())) {
+                step_tab(inner, step);
+            }
+        });
+        addAction(action);
+    }
     use_keyboard_shortcuts();
 }
 
