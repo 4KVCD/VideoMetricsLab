@@ -538,6 +538,13 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             gone.push_back(name);
         }
     }
+    // And what is kept of folders gone and no longer indexed (a Delete's,
+    // told already): none is needed, and every listing reads the table.
+    for (const auto& [name, state] : states) {
+        if (!state.open && !folders.contains(name) && !indexed.contains(name)) {
+            gone.push_back(name);
+        }
+    }
     // A change the index could not take (stale): every folder read. The
     // marker is taken for this reading, and removed once it is done.
     std::error_code marked;
@@ -556,10 +563,10 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     }
     if (!gone.empty()) {
         Transaction transaction(db);
+        Statement forget(db, "DELETE FROM folder_state WHERE name = ?1 AND open = 0");
         for (const std::string& name : gone) {
             if (unchanged(name)) {  // else saved again meanwhile: its changed() writes it
                 write_folder(db, name, std::nullopt);
-                Statement forget(db, "DELETE FROM folder_state WHERE name = ?1 AND open = 0");
                 forget.bind(1, name).run();
             }
         }
