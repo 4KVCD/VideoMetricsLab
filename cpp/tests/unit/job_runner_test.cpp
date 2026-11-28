@@ -1,7 +1,7 @@
 // Running a list of videos' metrics (job_runner.h), with a stand-in for
 // run_vmaf: a video's tasks run at once and make one result, a task that
 // fails leaves the video's other metrics, a cancelled run keeps what had
-// finished, videos share the CPU's two lanes and the GPU's one, and saved
+// finished, videos take the CPU's lane and the GPU's one task at a time, and saved
 // scores are kept instead of calculated again.
 #include "vml/job_runner.h"
 
@@ -145,7 +145,7 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
     bool vmaf_on_gpu_as_planned = true;
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             const std::vector<std::string> keys = options.requested_metrics();
@@ -160,9 +160,9 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
             // XPSNR as a run of its own scores it: every frame.
             return result_with({{"psnr", {0, 2, 4}}, {"xpsnr", {0, 1, 2, 3, 4, 5}}});
         },
-        24, CancelToken());
+        CancelToken());
 
-    EXPECT_TRUE(met);  // the CPU's lane and the GPU's at once: one parallel job limits only the CPU's
+    EXPECT_TRUE(met);  // the CPU's lane and the GPU's at once
     EXPECT_TRUE(vmaf_on_gpu_as_planned);
     std::sort(asked.begin(), asked.end());
     EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"psnr", "xpsnr"}, {"vmaf"}}));
@@ -193,7 +193,7 @@ TEST(JobRunner, AVvcVideoOnVvdecVulkanShowsAsDecodedOnTheGpu) {
     };
     std::size_t before_statuses = 0;
     run_jobs(
-        jobs, 1, events,
+        jobs, events,
         [&](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback& on_status,
             const CancelToken&) {
             before_statuses = shown.size();
@@ -204,7 +204,7 @@ TEST(JobRunner, AVvcVideoOnVvdecVulkanShowsAsDecodedOnTheGpu) {
             on_status({"it refused", StatusKind::vvdec_off});
             return result_with({{"psnr", {0, 1}}});
         },
-        24, CancelToken());
+        CancelToken());
 
     ASSERT_GE(shown.size(), before_statuses + 3);
     EXPECT_EQ(shown.at(before_statuses), HardwareDecoding{});
@@ -226,14 +226,14 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
         }
     };
     run_jobs(
-        jobs, 1, events,
+        jobs, events,
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress, const StatusCallback&,
             const CancelToken&) {
             asked.push_back(options.requested_metrics());
             on_progress(5, 10, 30.0);
             return result_with({{"psnr", {0, 1}}, {"xpsnr", {0, 1}}, {"vmaf", {0, 1}}}, "version=vmaf_v0.6.1");
         },
-        24, CancelToken());
+        CancelToken());
 
     EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"vmaf", "psnr", "xpsnr"}}));
     ASSERT_EQ(running.size(), 2u);
@@ -259,7 +259,7 @@ TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
     const std::vector<VmafJob> jobs{cpu_and_gpu(), cpu_and_gpu()};
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [&](const VmafJob& job, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             if (options.compute_vmaf) {
@@ -270,7 +270,7 @@ TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
             }
             return result_with({{"psnr", {0, 1}}, {"xpsnr", {0, 1}}});
         },
-        24, CancelToken());
+        CancelToken());
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const Reported::Partial& first = reported.partial.at(0);
@@ -297,7 +297,7 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
     std::vector<RunFacts> facts;  // sent from the last lane, after the other's ended
     events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
     run_jobs(
-        jobs, 1, events,
+        jobs, events,
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken& token) {
             if (options.compute_vmaf) {
@@ -308,7 +308,7 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
             }
             throw Cancelled();
         },
-        24, cancel);
+        cancel);
 
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_TRUE(reported.finished.at(0).has_metric("vmaf"));
@@ -338,7 +338,7 @@ TEST(JobRunner, ACancelledRunKeepsTheSavedFramePairingVerdict) {
     RunEvents events = reported.events();
     events.result_updated = [&cancel](std::size_t, const ComparisonResult&) { cancel.cancel(); };
     run_jobs(
-        {job}, 1, events,
+        {job}, events,
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken& token) {
             if (options.compute_vmaf) {
@@ -349,7 +349,7 @@ TEST(JobRunner, ACancelledRunKeepsTheSavedFramePairingVerdict) {
             }
             throw Cancelled();
         },
-        24, cancel);
+        cancel);
 
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_TRUE(reported.finished.at(0).has_metric("vmaf"));
@@ -393,7 +393,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
     const HardwareDecoding decode{"cuda", std::nullopt};
     run_jobs(
-        {job}, 1, events,
+        {job}, events,
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& progress, const StatusCallback& status,
             const CancelToken&) {
             if (options.compute_vmaf) {
@@ -414,7 +414,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
             result.compared_frame_count = 48;
             return result;
         },
-        24, cancel);
+        cancel);
 
     ASSERT_EQ(facts.size(), 1u);
     const RunFacts& video = facts[0];
@@ -462,7 +462,7 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
         events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
         CancelToken cancel;
         run_jobs(
-            {job_of({{"ffmpeg", keys}})}, 1, events,
+            {job_of({{"ffmpeg", keys}})}, events,
             [&keys](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback& status,
                     const CancelToken&) {
                 status({metrics_on_gpu_text(keys, {"ms_ssim"}), StatusKind::metrics_on_gpu});
@@ -472,14 +472,14 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
                 }
                 return result_with(scores);
             },
-            24, cancel);
+            cancel);
         ASSERT_EQ(facts.size(), 1u);
         ASSERT_EQ(facts[0].passes.size(), 1u);
         EXPECT_EQ(facts[0].passes[0].on, on) << keys.size();
     }
 }
 
-TEST(JobRunner, VideosShareTheCpusTwoLanesAndTheGpusOne) {
+TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
     // Three videos with metrics on the CPU only, then two with VMAF on the
     // GPU only.
     std::vector<VmafJob> jobs;
@@ -494,83 +494,41 @@ TEST(JobRunner, VideosShareTheCpusTwoLanesAndTheGpusOne) {
     std::mutex mutex;
     std::map<bool, int> running;  // tasks running at once, on the GPU or not
     std::map<bool, int> most;
+    std::map<bool, int> started;  // tasks started, on the GPU or not
     std::vector<std::size_t> cpu_order;
     std::vector<int> threads(jobs.size());
     bool met = true;
     Reported reported;
     run_jobs(
-        jobs, 2, reported.events(),
+        jobs, reported.events(),
         [&](const VmafJob& job, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             const bool on_gpu = options.compute_vmaf;
-            std::size_t started = 0;
+            bool first = false;
             {
                 const std::lock_guard lock(mutex);
                 most[on_gpu] = std::max(most[on_gpu], ++running[on_gpu]);
+                first = started[on_gpu]++ == 0;
                 threads[static_cast<std::size_t>(&job - jobs.data())] = options.n_threads;
                 if (!on_gpu) {
-                    started = cpu_order.size();
                     cpu_order.push_back(static_cast<std::size_t>(&job - jobs.data()));
                 }
             }
-            // The first two CPU tasks run at once; the third waits for one.
-            const bool together = on_gpu || started >= 2 || first_two.arrive_and_wait();
+            // The first CPU task and the first GPU task run at once.
+            const bool together = !first || first_two.arrive_and_wait();
             const std::lock_guard lock(mutex);
             met = met && together;
             --running[on_gpu];
             return result_with({{on_gpu ? "vmaf" : "psnr", {0}}});
         },
-        24, CancelToken());
+        CancelToken());
 
     EXPECT_TRUE(met);
-    EXPECT_EQ(most[false], 2);
+    EXPECT_EQ(most[false], 1);
     EXPECT_EQ(most[true], 1);
-    ASSERT_EQ(cpu_order.size(), 3u);
-    EXPECT_EQ(cpu_order.back(), 2u);  // in list order
-    // "Auto" threads: an equal share of the 24 cores for each of the CPU's
-    // two lanes, for the GPU's videos too (in case the CPU takes over).
-    EXPECT_EQ(threads, (std::vector<int>{12, 12, 5, 12, 12}));
-    EXPECT_EQ(reported.finished.size(), jobs.size());
-}
-
-// The parallel jobs can be raised while a run goes on, as the window's check
-// box does: a video waiting for the CPU then starts beside the one running.
-// The one running keeps every core; the one started after gets its share.
-TEST(JobRunner, RaisingTheParallelJobsDuringARunStartsAWaitingVideo) {
-    const std::vector<VmafJob> jobs{job_of({{"ffmpeg", {"psnr"}}}), job_of({{"ffmpeg", {"psnr"}}})};
-    Meeting both(2);
-    std::mutex mutex;
-    int started = 0;
-    std::vector<int> threads;
-    bool met = true;
-    Reported reported;
-    JobScheduler* running = nullptr;
-    JobScheduler scheduler(
-        jobs, 1, reported.events(),
-        [&](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
-            const CancelToken&) {
-            bool first = false;
-            {
-                const std::lock_guard lock(mutex);
-                first = started++ == 0;
-                threads.push_back(options.n_threads);
-            }
-            if (first) {
-                running->set_parallel_jobs(2);
-            }
-            // Met only if the second video starts while the first still runs.
-            const bool together = both.arrive_and_wait();
-            const std::lock_guard lock(mutex);
-            met = met && together;
-            return result_with({{"psnr", {0}}});
-        },
-        PerceptualRunner(), false, 24, CancelToken());
-    running = &scheduler;
-    scheduler.run();
-
-    EXPECT_TRUE(met);
-    EXPECT_EQ(scheduler.parallel_jobs(), 2);
-    EXPECT_EQ(threads, (std::vector<int>{0, 12}));  // "Auto": every core alone, then half each
+    EXPECT_EQ(cpu_order, (std::vector<std::size_t>{0, 1, 2}));  // in list order
+    // "Auto" threads stay Auto (every core): the CPU runs one task at a time.
+    EXPECT_EQ(threads, (std::vector<int>{0, 0, 5, 0, 0}));
     EXPECT_EQ(reported.finished.size(), jobs.size());
 }
 
@@ -604,15 +562,14 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     };
     int updates_seen_by_second_pass = -1;
     run_jobs(
-        jobs, 1, events,
+        jobs, events,
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return result_with({{"vmaf", {0, 1}}});
         },
-        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, int concurrent_cpu_tasks,
-            const PerceptualHooks& hooks, const CancelToken&) {
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
+            const CancelToken&) {
             EXPECT_EQ(keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
             EXPECT_FALSE(together);
-            EXPECT_EQ(concurrent_cpu_tasks, 1);  // one parallel job
             hooks.on_pass(1, 2, {"ssimulacra2"});
             hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
             {
@@ -624,7 +581,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
         },
-        false, 24, CancelToken());
+        false, CancelToken());
 
     EXPECT_GE(updates_seen_by_second_pass, 1);  // the first pass's scores, kept before the second started
     // The planned passes from the start, while the task waits for VMAF.
@@ -690,7 +647,7 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
         RunEvents events = reported.events();
         events.count_frames = count;
         run_jobs(
-            {run.first}, 1, events,
+            {run.first}, events,
             [&run](const VmafJob& job, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
                    const CancelToken&) {
                 ComparisonResult result = result_with({{"psnr", run.second}});
@@ -698,7 +655,7 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
                 result.distorted_info = job.distorted_info;
                 return result;
             },
-            24, CancelToken());
+            CancelToken());
         return reported.finished.at(0).frames_short;
     };
     int counted = 0;
@@ -735,13 +692,13 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, int, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
-        false, 24, CancelToken());
+        false, CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const ComparisonResult& result = reported.finished.at(0);
@@ -771,13 +728,13 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, int, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
-        false, 24, CancelToken());
+        false, CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const ComparisonResult& result = reported.finished.at(0);
@@ -799,13 +756,13 @@ TEST(JobRunner, SavedScoresOfOtherBlackBarsAreNotKeptBesideNewOnes) {
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
-        [](const VmafJob&, const std::vector<std::string>&, bool, int, const PerceptualHooks&, const CancelToken&) {
+        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);  // its box: 3840x1608
         },
-        false, 24, CancelToken());
+        false, CancelToken());
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const ComparisonResult& result = reported.partial.at(0).result;
@@ -911,7 +868,7 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
     std::set<std::vector<std::string>> asked;
     Reported reported;
     run_jobs(
-        {job, second}, 1, reported.events(),
+        {job, second}, reported.events(),
         [&](const VmafJob& video, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             const std::vector<std::string> keys = options.requested_metrics();
@@ -929,7 +886,7 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
             }
             return result;
         },
-        24, CancelToken());
+        CancelToken());
 
     EXPECT_EQ(asked, (std::set<std::vector<std::string>>{{"vmaf", "psnr"}, {"vmaf_yuv_u", "vmaf_yuv_v"}}));
     ASSERT_EQ(reported.finished.size(), 1u);
@@ -982,7 +939,7 @@ TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
         {"ssim_yuv_y", {0.9, 0.95}},        {"ssim_yuv_u", {0.9, 0.95}},        {"ssim_yuv_v", {0.9, 0.95}}};
     Reported reported;
     run_jobs(
-        {job}, 1, reported.events(),
+        {job}, reported.events(),
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             ComparisonResult result;
@@ -998,7 +955,7 @@ TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
             }
             return result;
         },
-        24, CancelToken());
+        CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const MetricResultSet& made = reported.finished.at(0).metric_results;
@@ -1129,11 +1086,14 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
 }
 
 // A video's tasks with a metric that has a GPU route on the CPU (heavy_cpu)
-// run one at a time, whatever the parallel jobs; a light one runs beside
-// them. With two CPU lanes, the second takes the light task rather than the
-// second heavy one, so the first heavy task meets the light one.
+// run one at a time, in either queue; a light one runs beside them. The
+// GPU's task with such a metric beside VMAF keeps the CPU's heavy task
+// waiting, and the CPU's lane takes the light task meanwhile, so the GPU's
+// task meets the light one (or, if the CPU's heavy task starts first, the
+// GPU's waits for it and then meets the light one).
 TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
-    std::vector<MetricTask> tasks{{"ffmpeg", {"vmaf"}}, {"ffmpeg", {"cambi"}}, {"ffmpeg", {"psnr"}}};
+    std::vector<MetricTask> tasks{
+        {std::string(gpu_vmaf_task), {"vmaf"}}, {"ffmpeg", {"cambi"}}, {"ffmpeg", {"psnr"}}};
     tasks[0].heavy_cpu = true;
     tasks[1].heavy_cpu = true;
     const VmafJob job = job_of(tasks);
@@ -1145,7 +1105,7 @@ TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
     std::vector<int> threads;
     Reported reported;
     run_jobs(
-        {job}, 2, reported.events(),
+        {job}, reported.events(),
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
             const std::vector<std::string> keys = options.requested_metrics();
@@ -1163,11 +1123,11 @@ TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
             heavy_running -= heavy ? 1 : 0;
             return result_with({{keys.front(), {0}}});
         },
-        24, CancelToken());
+        CancelToken());
 
     EXPECT_TRUE(met);
     EXPECT_EQ(most_heavy, 1);
-    EXPECT_EQ(threads, (std::vector<int>{12, 12, 12}));  // two lanes: the light task and one heavy at a time
+    EXPECT_EQ(threads, (std::vector<int>{0, 0, 0}));  // "Auto": every core, one CPU task at a time
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_EQ(reported.finished.at(0).metric_results.keys(), (std::vector<std::string>{"vmaf", "cambi", "psnr"}));
 }
@@ -1201,12 +1161,12 @@ TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
     xpsnr.cached_metrics = xpsnr.cached_result->metric_results;
     Reported reported;
     run_jobs(
-        {neg, xpsnr}, 1, reported.events(),
+        {neg, xpsnr}, reported.events(),
         [](const VmafJob& job, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
             return job.metric_keys.front() == "vmaf" ? result_with({{"vmaf_neg", {0, 1}}})
                                                      : result_with({{"xpsnr", {0, 1, 2, 3, 4}}});
         },
-        24, CancelToken());
+        CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 2u);
     const ComparisonResult& with_neg = reported.finished.at(0);
@@ -1237,7 +1197,7 @@ TEST(JobRunner, SavedScoresFillInWhatTheRunDoesNotCalculate) {
     }
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) {
             if (!options.compute_vmaf) {
@@ -1247,7 +1207,7 @@ TEST(JobRunner, SavedScoresFillInWhatTheRunDoesNotCalculate) {
             result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 1 / 24.0}, {80.0F, 90.0F}, {}});
             return result;
         },
-        24, CancelToken());
+        CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 2u);
     for (const auto& [index, result] : reported.finished) {
@@ -1274,13 +1234,13 @@ TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
     CancelToken cancel;
     Reported reported;
     run_jobs(
-        jobs, 1, reported.events(),
+        jobs, reported.events(),
         [&cancel](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
                   const CancelToken&) -> ComparisonResult {
             cancel.cancel();
             throw Cancelled();
         },
-        24, cancel);
+        cancel);
 
     EXPECT_TRUE(reported.finished.empty());
     EXPECT_TRUE(reported.partial.empty());

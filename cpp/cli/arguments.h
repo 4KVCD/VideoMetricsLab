@@ -97,7 +97,7 @@ struct CompareArguments {
     std::optional<std::string> test_remuxes;  // "on" or "off" (Settings::recognise_test_remuxes)
     // --gpu: the GPU to score on, by name (gpu_choice.h); "auto" for a discrete one first (Settings::gpu)
     std::optional<std::string> gpu;
-    std::optional<int> parallel;
+    std::optional<int> parallel;  // --parallel, no longer used: compare says it is ignored
     std::optional<std::string> frame_counts;  // "check" or "skip" (Settings::check_frame_counts)
     bool recalculate = false;
     bool difference = false;  // the first test video minus the second, too

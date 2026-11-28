@@ -350,10 +350,9 @@ InAppSchedule schedule_for_workers(long long workers, long long task_cores, bool
 
 // ----------------------------------------------------------------- public
 
-InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, int concurrent_tasks,
-                              unsigned cores, std::optional<unsigned long long> free_memory) {
-    const long long task_cores =
-        std::max(1LL, static_cast<long long>(std::max(1u, cores)) / std::max(1, concurrent_tasks));
+InAppSchedule in_app_schedule(int width, int height, const std::vector<std::string>& metrics, unsigned cores,
+                              std::optional<unsigned long long> free_memory) {
+    const auto task_cores = static_cast<long long>(std::max(1u, cores));
     const bool butteraugli = std::find(metrics.begin(), metrics.end(), "butteraugli") != metrics.end();
     const bool ssimulacra2 = std::find(metrics.begin(), metrics.end(), "ssimulacra2") != metrics.end();
     const bool both = butteraugli && ssimulacra2;
@@ -361,8 +360,7 @@ InAppSchedule in_app_schedule(int width, int height, const std::vector<std::stri
     if (free_memory) {
         const auto columns = static_cast<std::size_t>(std::max(1, width));
         const auto rows = static_cast<std::size_t>(std::max(1, height));
-        const auto budget = static_cast<long long>(static_cast<double>(*free_memory) * memory_share /
-                                                   std::max(1, concurrent_tasks));
+        const auto budget = static_cast<long long>(static_cast<double>(*free_memory) * memory_share);
         // A worker's engines take memory by their thread counts (their bands
         // of rows and scratch rows), which change as workers are taken away.
         const auto worker_bytes = [&](const InAppSchedule& s) {
@@ -880,7 +878,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         *free_memory = *free_memory > pipes ? *free_memory - pipes : 0;
     }
     const InAppSchedule schedule =
-        in_app_schedule(width, height, keys, request.concurrent_cpu_tasks, platform::logical_cores(), free_memory);
+        in_app_schedule(width, height, keys, platform::logical_cores(), free_memory);
     const bool with_butteraugli = std::find(keys.begin(), keys.end(), "butteraugli") != keys.end();
     const bool with_ssimulacra2 = std::find(keys.begin(), keys.end(), "ssimulacra2") != keys.end();
     logger.info(join(keys, " and ") + ": " + std::to_string(schedule.workers) + " frame pair" +
@@ -962,7 +960,6 @@ nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vec
             {"distorted", video_json(request.distorted)},
             {"options", options_json(child_options(request.options))},
             {"backends", request.backends},
-            {"concurrent_cpu_tasks", request.concurrent_cpu_tasks},
             {"keys", keys},
             {"source_crop", crop_json(crops.first)},
             {"distorted_crop", crop_json(crops.second)}};
@@ -1080,7 +1077,6 @@ nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::fil
     perceptual.distorted = video_from(request.at("distorted"));
     perceptual.options = options_from(request.at("options"));
     request.at("backends").get_to(perceptual.backends);
-    request.at("concurrent_cpu_tasks").get_to(perceptual.concurrent_cpu_tasks);
     const auto keys = request.at("keys").get<std::vector<std::string>>();
     const CropPair crops{crop_from(request.at("source_crop")), crop_from(request.at("distorted_crop"))};
     try {
