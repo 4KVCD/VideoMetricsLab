@@ -1486,7 +1486,7 @@
   "Pause / resume": "一時停止 / 再開",
   "Shortcut: {keys}": "ショートカット: {keys}",
   "Use the keyboard shortcuts": "キーボードショートカットを使う",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "オフにすると、一覧のショートカット ({keys} など) は何もしません。Tab、{next_tab} と動画比較のキーは引き続き使えます。",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "オフにすると、一覧のショートカット ({keys} など) は何もしません。Tab、{next_tab}、{next_section} と動画比較のキーは引き続き使えます。",
   "Next or previous section of Settings, or metric of Metric Graphs": "設定 の次または前のセクション、または 指標グラフ の指標",
   "The whole graph": "グラフ全体",
   "The graph's menu, with Show frame in Video Compare": "グラフのメニュー (「このフレームを動画比較で表示」を含む)",

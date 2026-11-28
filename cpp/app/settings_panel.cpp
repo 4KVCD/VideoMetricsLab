@@ -103,13 +103,25 @@ QString keyboard_shortcuts_tip() {
             some.append(keys);
         }
     }
-    if (!first("tab_1").isEmpty() && !first("tab_8").isEmpty()) {
-        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first("tab_8"));  // Ctrl+1 ... Ctrl+8
+    // The first and the last tab's keys (Ctrl+1 ... Ctrl+8), the last from
+    // the key table, not named here.
+    const char* last_tab = nullptr;
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::tabs) {
+            last_tab = action.id;
+        }
     }
-    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video "
-                   "Compare's keys still work.",
+    if (last_tab != nullptr && !first("tab_1").isEmpty() && !first(last_tab).isEmpty()) {
+        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first(last_tab));
+    }
+    const auto native = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
+    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
+                   "{next_section} and Video Compare's keys still work.",
                    {{"keys", some.join(QStringLiteral(", "))},
-                    {"next_tab", QKeySequence(Qt::CTRL | Qt::Key_Tab).toString(QKeySequence::NativeText)}});
+                    {"next_tab", native(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
+                    // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
+                    {"next_section", native(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
+                                         native(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}});
 }
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }

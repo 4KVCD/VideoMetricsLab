@@ -1486,7 +1486,7 @@
   "Pause / resume": "Jeda / lanjutkan",
   "Shortcut: {keys}": "Pintasan: {keys}",
   "Use the keyboard shortcuts": "Gunakan pintasan keyboard",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Jika mati, pintasan dalam daftar ({keys}, dan lainnya) tidak melakukan apa pun. Tab, {next_tab}, dan tombol Perbandingan Video tetap berfungsi.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Jika mati, pintasan dalam daftar ({keys}, dan lainnya) tidak melakukan apa pun. Tab, {next_tab}, {next_section}, dan tombol Perbandingan Video tetap berfungsi.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Bagian berikutnya atau sebelumnya di Pengaturan, atau metrik di Grafik metrik",
   "The whole graph": "Seluruh grafik",
   "The graph's menu, with Show frame in Video Compare": "Menu grafik, dengan “Tampilkan bingkai di Bandingkan video”",

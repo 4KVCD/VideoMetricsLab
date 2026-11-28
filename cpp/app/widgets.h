@@ -414,17 +414,26 @@ QTabWidget* ctrl_page_tabs_in(QWidget* page);
 void step_tab(QTabWidget* tabs, int step);
 
 // A wheel's turns in whole notches, 120 of angleDelta each: a precision
-// touchpad's many small deltas add up to one, its glide once the fingers lift
-// counts for nothing, and a turn the other way or with other keys held starts
-// a notch afresh.
+// touchpad's many small deltas add up to one, and a turn the other way, with
+// other keys held, a new gesture (Qt::ScrollBegin) or after a pause starts a
+// notch afresh, so a part-notch left over steps nothing later. A Mac
+// touchpad's glide once the fingers lift (Qt::ScrollMomentum) counts for
+// nothing; a Windows one's comes as plain wheel events, with no phase to tell
+// it from the fingers', and counts as they do.
 class WheelNotches {
 public:
     // The notches `event` completes: up positive, down negative.
     int add(const QWheelEvent& event);
 
+    // A pause after which a part-notch is let go: longer than the gaps
+    // within one gesture (a touchpad's events come every few ms), shorter
+    // than a deliberate second touch.
+    static constexpr unsigned long pause_ms = 500;
+
 private:
     int rest_ = 0;
     Qt::KeyboardModifiers modifiers_;
+    unsigned long last_ = 0;  // the timestamp of the last event counted
 };
 
 // A QTabWidget that lays itself out again, and repaints, only when that can

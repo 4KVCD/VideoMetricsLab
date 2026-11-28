@@ -1486,7 +1486,7 @@
   "Pause / resume": "Pause / reprise",
   "Shortcut: {keys}": "Raccourci : {keys}",
   "Use the keyboard shortcuts": "Utiliser les raccourcis clavier",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Désactivés, les raccourcis de la liste ({keys} et les autres) ne font rien. Tab, {next_tab} et les touches de Comparaison vidéo fonctionnent toujours.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Désactivés, les raccourcis de la liste ({keys} et les autres) ne font rien. Tab, {next_tab}, {next_section} et les touches de Comparaison vidéo fonctionnent toujours.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Section suivante ou précédente de Paramètres, ou métrique de Graphiques des métriques",
   "The whole graph": "Tout le graphique",
   "The graph's menu, with Show frame in Video Compare": "Le menu du graphique, avec « Afficher l'image dans Comparaison vidéo »",

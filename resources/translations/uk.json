@@ -1486,7 +1486,7 @@
   "Pause / resume": "Пауза / продовжити",
   "Shortcut: {keys}": "Комбінація клавіш: {keys}",
   "Use the keyboard shortcuts": "Використовувати комбінації клавіш",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Якщо вимкнено, комбінації зі списку ({keys} та інші) нічого не роблять. Tab, {next_tab} і клавіші порівняння відео працюють і далі.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Якщо вимкнено, комбінації зі списку ({keys} та інші) нічого не роблять. Tab, {next_tab}, {next_section} і клавіші порівняння відео працюють і далі.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Наступний або попередній розділ «Налаштування» чи метрика «Графіки метрик»",
   "The whole graph": "Увесь графік",
   "The graph's menu, with Show frame in Video Compare": "Меню графіка, з пунктом «Показати кадр у Порівнянні відео»",

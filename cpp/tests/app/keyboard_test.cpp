@@ -75,6 +75,20 @@ TEST_F(KeyboardInWindow, TabLeavesEveryTable) {
 // The window's shortcuts work wherever the focus is in it: Ctrl+, opens
 // Settings, Ctrl+3 the third tab, F1 the list of keys. A button's key is in
 // its tooltip.
+// The list of keys (F1) and the shortcuts setting's tooltip name the tab
+// keys as Ctrl+1 ... Ctrl+8, and the window gives a key to its first eight
+// tabs: a tab added or taken away has them say a key there isn't, or leave
+// a tab without one.
+TEST_F(KeyboardInWindow, TheTabKeysAreOnePerTab) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_EQ(tabs->count(), 8) << "the tab keys' Ctrl+1 ... Ctrl+8 (shortcuts.cpp, settings_panel.cpp)";
+    // The key table's Go to a tab actions (tab_1 ...), one per tab.
+    const auto per_tab = std::count_if(key_actions().begin(), key_actions().end(),
+                                       [](const KeyAction& action) { return action.group == KeyGroup::tabs; });
+    EXPECT_EQ(per_tab, tabs->count());
+}
+
 TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     window_->activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
@@ -291,6 +305,28 @@ TEST(Keyboard, TheWheelCountsWholeNotches) {
     EXPECT_EQ(notches.add(wheel(600, Qt::ControlModifier, Qt::ScrollMomentum)), 0);  // the glide
 }
 
+// A part-notch left over from one gesture steps nothing in the next: a new
+// gesture (Qt::ScrollBegin) or a pause lets it go. Kept, 100 of 120 left by a
+// touch and a light touch much later stepped a frame.
+TEST(Keyboard, APartNotchIsLetGoBetweenGestures) {
+    WheelNotches notches;
+    const auto add = [&notches](int delta, unsigned long at, Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+        QWheelEvent event(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, delta), Qt::NoButton, Qt::NoModifier,
+                          phase, false);
+        event.setTimestamp(at);
+        return notches.add(event);
+    };
+    EXPECT_EQ(add(50, 1000), 0);
+    EXPECT_EQ(add(50, 1008), 0);  // 100 of 120, in one gesture
+    EXPECT_EQ(add(30, 1016), 1);  // still that gesture: it adds up
+    EXPECT_EQ(add(100, 2000), 0);
+    EXPECT_EQ(add(30, 2000 + WheelNotches::pause_ms + 1), 0);  // after a pause: let go
+    EXPECT_EQ(add(100, 4000), 0);
+    EXPECT_EQ(add(0, 4010, Qt::ScrollBegin), 0);  // a new gesture at once: let go too
+    EXPECT_EQ(add(30, 4020, Qt::ScrollUpdate), 0);
+    EXPECT_EQ(add(90, 4030, Qt::ScrollUpdate), 1);  // and that gesture's own add up
+}
+
 // Saved keys that would clash (a default a later version gave a key the user
 // bound elsewhere, a file edited by hand) are left out as they are read: two
 // actions with one key would have Qt fire neither. The user's are kept first.
@@ -361,6 +397,15 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     QKeyEvent held(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), true);
     QApplication::sendEvent(table, &held);
     EXPECT_EQ(keys_for("export_all").size(), 1U);
+    // A change in the second key's column keeps the cell there.
+    ASSERT_TRUE(page->bind("export_all", 1, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    table->setCurrentCell(row_of("export_all"), 2);
+    table->setFocus();
+    QKeyEvent second(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(table, &second);
+    EXPECT_EQ(keys_for("export_all").size(), 1U);
+    EXPECT_EQ(table->currentRow(), row_of("export_all"));
+    EXPECT_EQ(table->currentColumn(), 2);
     page->reset_all();
     tabs->setCurrentIndex(0);
 }

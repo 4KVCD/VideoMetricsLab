@@ -37,8 +37,11 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     : QWidget(parent),
       settings_(settings),
       changed_(std::move(changed)),
-      keys_(parse_key_bindings(settings.key_bindings_json)),
-      mouse_(parse_mouse_bindings(settings.mouse_bindings_json)) {
+      // The bindings in use, which the window read from the same settings
+      // (MainWindow::add_shortcuts): read again here, what they left out
+      // was logged twice.
+      keys_(key_bindings()),
+      mouse_(mouse_bindings()) {
     setObjectName(QStringLiteral("shortcutsPage"));
     auto* layout = new QVBoxLayout(this);
     auto* top_row = new QHBoxLayout;
