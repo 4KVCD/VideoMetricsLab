@@ -1141,6 +1141,71 @@ TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
     EXPECT_EQ(scores_of(third), std::stoul(scores) + 1);
 }
 
+// The index lists a YUV metric's planes as the folders do: its Y from its
+// plain metric's file (PSNR YUV's Y is PSNR's, with the scores as
+// calculated that let PSNR YUV skip the luma), counted once; a Y file of its
+// own, saved before, while it is there; and, once a save files the Y as
+// PSNR and removes that old file, the index follows without a Rebuild.
+TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    const FrameMetricResult psnr = *result.metric_results.frame("psnr");
+    const MetricRequestSpec psnr_spec = *request.metric("psnr");
+    result.metric_results = MetricResultSet();
+    std::vector<MetricRequestSpec> specs;
+    for (const char* key : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v"}) {
+        FrameMetricResult plane = psnr;
+        plane.key = key;
+        if (plane.key == "psnr_yuv_y") {
+            plane.exact.assign(plane.values.begin(), plane.values.end());
+        }
+        result.metric_results.add(plane);
+        MetricRequestSpec spec = psnr_spec;
+        spec.key = key;
+        specs.push_back(spec);
+    }
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path directory =
+        store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", specs);
+    const std::filesystem::path psnr_file = metric_path(directory, psnr_spec);
+    const std::filesystem::path own_y_file =
+        directory / ("psnr_yuv_y_" + metric_identity_hash(specs.front()) + ".npz");
+    // key -> the file it is read from, and its bytes as counted
+    const auto listed = [&cache] {
+        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        std::map<std::string, std::pair<std::filesystem::path, std::uintmax_t>> keys;
+        for (const SavedScoreFile& score : list.at(0).scores) {
+            EXPECT_TRUE(keys.emplace(score.key, std::pair(score.file, score.bytes)).second) << score.key;
+        }
+        return keys;
+    };
+
+    auto keys = listed();
+    ASSERT_TRUE(std::filesystem::exists(saved_index::file(cache)));
+    EXPECT_EQ(keys.size(), 4U);  // psnr, and the three planes
+    EXPECT_EQ(keys.at("psnr").first, psnr_file);
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
+    EXPECT_EQ(keys.at("psnr_yuv_y").second, 0U);  // its bytes are PSNR's
+    EXPECT_TRUE(keys.contains("psnr_yuv_u") && keys.contains("psnr_yuv_v"));
+
+    // A Y saved in a file of its own, by a version before: read in by a Rebuild, listed from that file.
+    std::filesystem::copy_file(psnr_file, own_y_file);
+    ASSERT_TRUE(saved_index::rebuild(cache).has_value());
+    keys = listed();
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, own_y_file);
+
+    // Saved again: the Y filed as PSNR, its old file removed, and the index told.
+    store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", {specs.front()});
+    EXPECT_FALSE(std::filesystem::exists(own_y_file));
+    keys = listed();
+    EXPECT_EQ(keys.size(), 4U);
+    EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
+}
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.
