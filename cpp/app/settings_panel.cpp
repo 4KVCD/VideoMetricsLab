@@ -1243,6 +1243,8 @@ QGroupBox* SettingsPanel::build_window_box() {
     keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
     keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
+            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
     keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
     connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
     // Both shown at the top of the Shortcuts section (shortcuts_page.h).

@@ -175,6 +175,14 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_Tab)));  // the window's own
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::Key_K)));                // would stop typing
     ASSERT_TRUE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_3)));
+    // Use the keyboard shortcuts' tooltip names the keys in use.
+    auto* use = window_->findChild<QCheckBox*>("useKeyboardShortcuts");
+    ASSERT_NE(use, nullptr);
+    EXPECT_TRUE(use->toolTip().contains("F5")) << use->toolTip().toStdString();
+    ASSERT_TRUE(page->bind("calculate", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    EXPECT_TRUE(use->toolTip().contains(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K).toString(QKeySequence::NativeText)))
+        << use->toolTip().toStdString();
+    EXPECT_FALSE(use->toolTip().contains("F5")) << use->toolTip().toStdString();
     tabs->setCurrentIndex(0);
     tabs->tabBar()->setFocus();
     QTest::keyClick(tabs->tabBar(), Qt::Key_3, Qt::ControlModifier);
