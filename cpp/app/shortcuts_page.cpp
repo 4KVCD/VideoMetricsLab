@@ -4,6 +4,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QApplication>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
@@ -19,6 +20,7 @@
 #include <utility>
 
 #include "i18n.h"
+#include "keyboard.h"
 #include "theme.h"
 #include "vml/settings.h"
 
@@ -123,6 +125,16 @@ std::string ShortcutsPage::id_of(int row) const {
 }
 
 void ShortcutsPage::fill_table() {
+    // Filled anew, the table deletes its cells' buttons, the focused one too
+    // (a row's reset): the focus goes back to that row's keys, ringed if it
+    // was, not off to wherever Qt puts it (the window's tab bar).
+    QWidget* focus = QApplication::focusWidget();
+    std::string focused_id;
+    if (focus != nullptr && (focus == table_ || table_->isAncestorOf(focus))) {
+        const QModelIndex at = focus == table_ ? table_->currentIndex() : table_->indexAt(focus->mapTo(table_->viewport(), QPoint(1, 1)));
+        focused_id = id_of(at.isValid() ? at.row() : table_->currentRow());
+    }
+    const bool ringed = !focused_id.empty() && keyboard::focus_visible();
     table_->setRowCount(0);
     std::optional<KeyGroup> group;
     for (const KeyAction& action : key_actions()) {
@@ -157,6 +169,18 @@ void ShortcutsPage::fill_table() {
         choice->setToolTip(app::tr("Default: {keys}", {{"keys", action_text(gesture.default_action)}}));
     }
     filter(search_->text());
+    if (!focused_id.empty()) {
+        for (int row = 0; row < table_->rowCount(); ++row) {
+            if (id_of(row) == focused_id) {
+                table_->setCurrentCell(row, keys_column);
+                table_->setFocus(Qt::OtherFocusReason);
+                if (ringed) {
+                    keyboard::set_focus_visible(true);
+                }
+                break;
+            }
+        }
+    }
 }
 
 void ShortcutsPage::show_row(int row) {
@@ -363,7 +387,9 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
             const int row = editing_row_;
             const int column = editing_column_;
             finish_editing(false);
-            bind(id_of(row), column == keys_column ? 0 : 1, QKeySequence());
+            if (!key->isAutoRepeat()) {
+                bind(id_of(row), column == keys_column ? 0 : 1, QKeySequence());
+            }
             return true;
         }
         return false;
@@ -379,7 +405,11 @@ bool ShortcutsPage::eventFilter(QObject* watched, QEvent* event) {
         }
         if ((key->key() == Qt::Key_Delete || key->key() == Qt::Key_Backspace) &&
             (column == keys_column || column == other_column) && !id_of(row).empty()) {
-            bind(id_of(row), column == keys_column ? 0 : 1, QKeySequence());
+            // One key a press: held, the other key moved into its place would
+            // go too.
+            if (!key->isAutoRepeat()) {
+                bind(id_of(row), column == keys_column ? 0 : 1, QKeySequence());
+            }
             return true;
         }
     }

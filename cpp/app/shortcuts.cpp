@@ -2,6 +2,7 @@
 
 #include <QAbstractButton>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -101,8 +102,22 @@ void ShortcutsDialog::refresh() {
     }
 }
 
+namespace {
+
+// A label of the list, on the side the window reads from, whatever its text's
+// own direction: in a right-to-left language a key or name in Latin letters
+// (Space, BD-rate) would otherwise sit on the left of its column.
+QLabel* list_label(const QString& text) {
+    auto* label = new QLabel(text);
+    label->setAlignment(Qt::AlignAbsolute | Qt::AlignVCenter |
+                        (QGuiApplication::layoutDirection() == Qt::RightToLeft ? Qt::AlignRight : Qt::AlignLeft));
+    return label;
+}
+
+}  // namespace
+
 void ShortcutsDialog::add_heading(const QString& text) {
-    auto* heading = new QLabel(text);
+    auto* heading = list_label(text);
     QFont bold = heading->font();
     bold.setWeight(QFont::DemiBold);  // in both interfaces; Modern's title role is the same weight
     heading->setFont(bold);
@@ -116,11 +131,11 @@ void ShortcutsDialog::add_heading(const QString& text) {
 }
 
 void ShortcutsDialog::add_row(const QString& keys, const QString& action) {
-    auto* key = new QLabel(keys);
+    auto* key = list_label(keys);
     key->setTextInteractionFlags(Qt::TextSelectableByMouse);
     int& row = rows_[side_];
     grid_->addWidget(key, row, side_ * 3, Qt::AlignTop);
-    grid_->addWidget(new QLabel(action), row, side_ * 3 + 1, Qt::AlignTop);
+    grid_->addWidget(list_label(action), row, side_ * 3 + 1, Qt::AlignTop);
     ++row;
 }
 

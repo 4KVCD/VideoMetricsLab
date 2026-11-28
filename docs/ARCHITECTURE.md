@@ -229,6 +229,19 @@ differs is drawn by the style sheet, from a role a widget is given with
 
 Classic draws every role alike, as the system draws the widget.
 
+In a Windows contrast theme (Settings > Accessibility > Contrast themes),
+VML Modern draws in the theme's colours alone (`theme::system_contrast`,
+`theme::in_contrast_theme`): every colour name of `modern_colour`,
+`theme::color`, the charts and the style sheet maps to one of the eight
+the theme sets (`contrast_table` in `app/theme.cpp`: surfaces the
+background, edges and text the text, disabled things gray text, what is
+pointed at or selected the highlight and its text, links the link,
+buttons the button colours). Settings' theme, looks and accent are kept
+for when it is off. A colour name added later needs a row there:
+`Theme.EveryColourHasAContrastThemesColour` fails without one. Turning a
+contrast theme on or off while the app runs restyles the window
+(`MainWindow::apply_theme_colours`, on the `ThemeChange` Windows sends).
+
 VML Modern on Windows draws the window's title bar itself (`app/title_bar.h`,
 `TitleBar`, the window's menu widget). Qt's `Qt::ExpandedClientAreaHint`,
 asked for with no title or buttons of Qt's own, gives the app the window's
@@ -256,6 +269,22 @@ last in both interfaces. VML Classic has the progress button alone, there
 too. It is
 always there; what it shows (Ready, the run's progress, Done or Cancelled
 until the ticks change) is `RunBadge`'s (`app/run_badge.h`).
+
+The window follows Windows' Text size (Settings > Accessibility > Text
+size). Windows does not enlarge the system font Qt gives the app with it,
+so `theme::apply_text_size()` reads it (`system_text_scale`) and sets the
+application font, and Qt's per-class fonts for tables, headings, menus and
+tooltips, at that scale: once the style is set, after each style sheet is
+set (setting one reads Windows' class fonts again), and on a ThemeChange.
+VML Modern's own sizes follow: `theme::text_scale()` is the application
+font against the system's own (the font Qt gave the app at the start, so
+100 % is whatever the system uses), and `theme::scaled()` multiplies a
+size by it. The style sheet is
+made at that scale (`scaled_sheet`: sizes of 3 pixels or more; thin lines
+stay thin), as are containers' margins, tick boxes, the title bar and the
+row marks. A size the app sets in pixels for something that holds text is
+written `theme::scaled(n)`. A new text size while the app runs is a font
+change, which restyles the window as a theme change does.
 
 When you add to the window:
 
@@ -310,6 +339,18 @@ A new button that opens a panel takes all three: a `PopupPanel` given its
 button with `set_anchor`, opened with `open_on_press`. Not a `QDialog`, not a
 popup of its own, not `clicked`. `MetricsPanelInWindow.APressOpensThePanelAtOnce`
 checks each such button; add a new one to it.
+
+Every control a click or Tab reaches says what it is to a screen reader: a
+name (its text, the label beside it as its buddy, or `setAccessibleName`
+where there is neither) and a role. A widget the app draws itself, which
+Qt would read as a plain pane, is given its role with
+`set_accessible_role` (`app/widgets.h`): the export indicator a status
+line that is announced as it changes, Video Compare's frame a picture,
+Metric Graphs' metric pills a row of tabs. A row's drawn mark (the ✕, the
+send-to-graph arrow) has an item whose accessible text is the delegate's
+tooltip (`RemoveMarkDelegate::new_item`), and a saved score's tile is
+read as its metric and score. `Appearance.EveryControlInModernHasANameAndARole`
+lists any control on any tab without one.
 
 ## Asking and telling the user
 
