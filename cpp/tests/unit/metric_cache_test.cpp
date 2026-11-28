@@ -1441,6 +1441,34 @@ TEST(MetricCache, AFileHeldOpenIsReadAgainLater) {
         EXPECT_FALSE(comparison.source_identity.empty()) << comparison.label;
     }
 }
+
+// The same where a change tells the index (changed()): PSNR cleared while
+// context.json is held, the row stays as it was (not dropped as unreadable),
+// and is read again once the file is free.
+TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    const std::size_t listed_while_held = list_saved_comparisons(cache).size();
+    _close(held);
+    EXPECT_EQ(listed_while_held, 1U);
+    const std::vector<SavedComparison> listed = list_saved_comparisons(cache);
+    ASSERT_EQ(listed.size(), 1U);
+    const std::vector<std::string> keys = listed.front().keys();
+    EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0);
+}
 #endif
 
 // A Delete of many tells the index once for them all (one transaction, not
