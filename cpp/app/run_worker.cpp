@@ -22,8 +22,8 @@ namespace {
 // A fake run's task (FakeRun): frames counted at about 120 a
 // second to three fifths of the video, then held there, until the run is
 // cancelled; paused while the run is. A failing one fails at once. Nothing
-// is read or scored.
-void fake_task(FakeRun fake, long long total, const ProgressCallback& on_progress,
+// is read or scored. It never returns: its job's real task is never run.
+[[noreturn]] void fake_task(FakeRun fake, long long total, const ProgressCallback& on_progress,
                const CancelToken& cancel) {
     if (fake == FakeRun::failing) {
         throw std::runtime_error("A fake failure (VML_DEV): nothing was scored.");
@@ -94,14 +94,14 @@ RunWorker::RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Setti
         [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& on_progress,
                const StatusCallback& on_status, const CancelToken& token) {
             if (fake_ != FakeRun::none) {
-                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);
+                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);  // never returns
             }
             return run_job_task(environment_, job, options, on_progress, on_status, token);
         },
         [this](const VmafJob& job, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
                const CancelToken& token) {
             if (fake_ != FakeRun::none) {
-                fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);
+                fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);  // never returns
             }
             const PerceptualRequest request{environment_, job.source_info,         job.distorted_info,
                                             job.options,  job.perceptual_backends, job.cvvdp};
