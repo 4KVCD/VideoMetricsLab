@@ -27,6 +27,7 @@
 #include "key_bindings.h"
 #include "screen_frame_clock.h"
 #include "theme.h"
+#include "widgets.h"
 #include "window_helpers.h"
 #include "vml/number_format.h"
 #include "vml/time_format.h"
@@ -213,6 +214,9 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
     : QWidget(parent), y_axis_label_(std::move(y_axis_label)), fixed_y_max_(fixed_y_max), invert_y_(invert_y) {
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);  // Tab and a click reach it, for its keys
+    // As a screen reader says it, reached by Tab: a chart of what it plots.
+    setAccessibleName(y_axis_label_);
+    set_accessible_role(this, QAccessible::Chart);
     setMinimumSize(240, 140);
     setAutoFillBackground(false);
     setAttribute(Qt::WA_OpaquePaintEvent);  // every pixel is painted: no clearing first
@@ -318,6 +322,7 @@ void ChartWidget::set_series_visible(int key, bool visible) {
 void ChartWidget::set_y_axis_label(const QString& label) {
     if (label != y_axis_label_) {
         y_axis_label_ = label;
+        setAccessibleName(label);
         invalidate();
     }
 }
