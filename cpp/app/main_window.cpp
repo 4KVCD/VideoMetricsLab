@@ -1026,6 +1026,7 @@ void MainWindow::build_ui() {
     // until a Tab or a click moved it. Taken when the window is first shown.
     tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
     add_shortcuts();
+    add_dev_tools();
 }
 
 void MainWindow::add_shortcuts() {
@@ -1857,7 +1858,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     ffmpeg_banner_->setVisible(true);
     locate_ffmpeg_button_->setVisible(true);
     if (ffmpeg_setup_ != nullptr) {
-        ffmpeg_setup_->set_text(ffmpeg_setup_text());  // looked at again: what it says is wrong now
+        ffmpeg_setup_->set_text(ffmpeg_setup_text(tools_status_));  // looked at again: what it says is wrong now
     }
     // A run with no screen (the tests) has nobody to answer a dialog.
     if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
@@ -1867,8 +1868,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     return false;
 }
 
-QString MainWindow::ffmpeg_setup_text() const {
-    const ToolsStatus& status = tools_status_;
+QString MainWindow::ffmpeg_setup_text(const ToolsStatus& status) const {
     const QStringList problems = tool_problems(status);
     const QString found_where = app::tr("\n\nffmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
                                 app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
@@ -1887,7 +1887,7 @@ void MainWindow::open_ffmpeg_setup(const QString& problem) {
     // Not waited for: a download's progress and the file pickers come over
     // it, and what they find is said on its line.
     if (ffmpeg_setup_ == nullptr) {
-        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text());
+        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text(tools_status_));
         ffmpeg_setup_->setAttribute(Qt::WA_DeleteOnClose);
         connect(ffmpeg_setup_, &FfmpegSetupDialog::download_requested, this, [this] { on_download_ffmpeg(); });
         connect(ffmpeg_setup_, &FfmpegSetupDialog::locate_requested, this, [this] { on_locate_ffmpeg(); });
