@@ -67,6 +67,16 @@ TEST_F(KeyboardInWindow, TabLeavesEveryTable) {
 // The window's shortcuts work wherever the focus is in it: Ctrl+, opens
 // Settings, Ctrl+3 the third tab, F1 the list of keys. A button's key is in
 // its tooltip.
+// The list of keys (F1) and the shortcuts setting's tooltip name the tab
+// keys as Ctrl+1 ... Ctrl+8, and the window gives a key to its first eight
+// tabs: a tab added or taken away has them say a key there isn't, or leave
+// a tab without one.
+TEST_F(KeyboardInWindow, TheTabKeysAreOnePerTab) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    EXPECT_EQ(tabs->count(), 8) << "the tab keys' Ctrl+1 ... Ctrl+8 (shortcuts.cpp, settings_panel.cpp)";
+}
+
 TEST_F(KeyboardInWindow, ShortcutsWorkAnywhereInTheWindow) {
     window_->activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_));

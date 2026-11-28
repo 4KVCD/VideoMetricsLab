@@ -1489,7 +1489,7 @@
   "Pause / resume": "Tạm dừng / tiếp tục",
   "Shortcut: {keys}": "Phím tắt: {keys}",
   "Use the keyboard shortcuts": "Dùng phím tắt",
-  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video Compare's keys still work.": "Khi tắt, các phím tắt trong danh sách ({keys} và các phím khác) không làm gì. Tab, {next_tab} và các phím của So sánh video vẫn hoạt động.",
+  "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section} and Video Compare's keys still work.": "Khi tắt, các phím tắt trong danh sách ({keys} và các phím khác) không làm gì. Tab, {next_tab}, {next_section} và các phím của So sánh video vẫn hoạt động.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Mục tiếp theo hoặc trước đó của Cài đặt, hoặc chỉ số của Biểu đồ chỉ số",
   "Rebuild index": "Dựng lại chỉ mục",
   "Reading the saved results' folders...": "Đang đọc các thư mục kết quả đã lưu...",

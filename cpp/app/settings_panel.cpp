@@ -1220,9 +1220,13 @@ QGroupBox* SettingsPanel::build_window_box() {
                               key_text(QKeySequence(Qt::CTRL | Qt::Key_O)) + QStringLiteral(", ") +
                               key_text(tab_keys(0)) + QString::fromUtf8(" \xE2\x80\xA6 ") + key_text(tab_keys(7));
     keyboard_shortcuts->setToolTip(
-        app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab} and Video "
-                "Compare's keys still work.",
-                {{"keys", some_keys}, {"next_tab", key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab))}}));
+        app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
+                "{next_section} and Video Compare's keys still work.",
+                {{"keys", some_keys},
+                 {"next_tab", key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
+                 // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
+                 {"next_section", key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
+                                      key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}}));
     keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
     connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(keyboard_shortcuts);
