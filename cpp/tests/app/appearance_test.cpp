@@ -463,6 +463,35 @@ TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     EXPECT_FALSE(ring->isVisible());
 }
 
+// A tab switched to by a key hands the focus to its page's first control (as
+// Qt has it), which is not one the keys moved to: no ring, so Video Compare's
+// Space plays rather than pressing its first button (seen on the test VM:
+// Ctrl+4, then Space, went to the previous test video).
+TEST_F(Appearance, ATabSwitchedToLeavesTheControlItHandsTheFocusToUnringed) {
+    ASSERT_EQ(theme::current_interface(), theme::Interface::modern);  // run after ModernLight
+    window_->activateWindow();
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::activeWindow(), window_);
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(0);
+    QPushButton* add = window_button(*window_, "Add files");
+    ASSERT_NE(add, nullptr);
+    add->clearFocus();
+    add->setFocus(Qt::TabFocusReason);
+    settle();
+    ASSERT_TRUE(keyboard::focus_visible());
+    tabs->setCurrentIndex(3);  // Video Compare, as Ctrl+4 opens it
+    settle();
+    ASSERT_NE(QApplication::focusWidget(), add);
+    EXPECT_TRUE(tabs->currentWidget()->isAncestorOf(QApplication::focusWidget()));  // handed over, as Qt has it
+    EXPECT_FALSE(keyboard::focus_visible());
+    tabs->tabBar()->setFocus(Qt::BacktabFocusReason);  // Shift+Tab shows it again
+    settle();
+    EXPECT_TRUE(keyboard::focus_visible());
+    tabs->setCurrentIndex(0);
+}
+
 // Issue #203: a left click on a slider jumps to the click in Modern, as in
 // Classic. Fusion, which Modern's style is drawn over, paged toward it by
 // the page step instead (10 frames a click on Video Compare's timeline).
