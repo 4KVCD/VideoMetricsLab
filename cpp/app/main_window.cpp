@@ -36,6 +36,7 @@
 #include "export_queue.h"
 #include "cvvdp_display_dialog.h"
 #include "ffmpeg_download_dialog.h"
+#include "ffmpeg_setup_dialog.h"
 #include "file_writes.h"
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
@@ -894,18 +895,6 @@ void MainWindow::build_ui() {
         }
         return identities;
     };
-    // Every row's line back, those removed with the cross too, as Open
-    // metric graphs brought them back before the Videos tab lost it.
-    connect(graph_panel_, &GraphPanel::lines_changed, this, [this] { repaint_row_marks(); });
-    connect(graph_panel_, &GraphPanel::restore_removed_requested, this, [this] {
-        std::vector<std::shared_ptr<CompletedRun>> runs;
-        for (const std::shared_ptr<RowData>& row_data : rows_) {
-            if (row_data->completed_run) {
-                runs.push_back(row_data->completed_run);
-            }
-        }
-        open_or_update_graph(runs, false);
-    });
     bitrate_panel_->export_colours = export_colours;
     tabs_->addTab(new ScrollingPage(bitrate_panel_), app::tr("Bitrate Viewer"));
     // Its encodes from the runs Metric Graphs lists, brought up to date first.
@@ -1102,7 +1091,7 @@ void MainWindow::make_title_buttons() {
         show_theme_in_title();
     });
     connect(title_buttons_, &TitleButtons::theme_menu_opening, this, [this] { show_theme_in_title(); });
-    connect(title_buttons_, &TitleButtons::update_clicked, this, [this] { update_offer_->show_pending(); });
+    // The update badge's panel opens on its press (UpdateOffer::offer).
 }
 
 bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
@@ -1252,7 +1241,7 @@ QHBoxLayout* MainWindow::build_table_heading() {
 // The test videos' table (distorted_table_), its metric columns' header
 // with their tick boxes, and how it behaves.
 void MainWindow::build_test_table() {
-    std::vector<int> other_columns{col_remove, col_graph, col_check, col_info, col_black_bars, col_scaling, col_bitrate};
+    std::vector<int> other_columns{col_remove, col_check, col_info, col_black_bars, col_scaling, col_bitrate};
     for (const MetricColumn& item : metric_columns()) {
         other_columns.push_back(item.column);
     }
@@ -1298,7 +1287,7 @@ void MainWindow::build_test_table() {
         header_of("psnr_yuv_u"), header_of("psnr_yuv_v"),
         header_of("ssim_yuv_y"), header_of("ssim_yuv_u"), header_of("ssim_yuv_v"), header_of("ms_ssim_yuv_y"),
         header_of("ms_ssim_yuv_u"), header_of("ms_ssim_yuv_v"), header_of("psnr_hvs_y"), header_of("psnr_hvs_u"),
-        header_of("psnr_hvs_v"), header_of("vmaf_yuv_y"), header_of("vmaf_yuv_u"), header_of("vmaf_yuv_v"), "", "",
+        header_of("psnr_hvs_v"), header_of("vmaf_yuv_y"), header_of("vmaf_yuv_u"), header_of("vmaf_yuv_v"), "",
     });
     // A row's remove mark first, at the start of its row, as Metric Graphs'
     // lines have it; frozen with the tick box and File name.
@@ -1313,24 +1302,7 @@ void MainWindow::build_test_table() {
         return remove_selected_button_ != nullptr && !remove_selected_button_->isEnabled();
     };
     distorted_table_->setItemDelegateForColumn(col_remove, remove_marks);
-    // Beside it, the row's line sent back to Metric Graphs, where the user
-    // removed it there: before, only Show removed videos (every row's) or a
-    // run brought it back.
-    auto* send_marks = new RemoveMarkDelegate(distorted_table_, RemoveMarkDelegate::Shape::send);
-    send_marks->tooltip = [this](const QModelIndex& index) {
-        const QTableWidgetItem* item = distorted_table_->item(index.row(), col_path);
-        const QString name = item != nullptr ? item->text() : QString();
-        const std::shared_ptr<CompletedRun> run =
-            index.row() < static_cast<int>(rows_.size()) ? rows_[static_cast<std::size_t>(index.row())]->completed_run
-                                                         : nullptr;
-        return run == nullptr ? app::tr("{name} has no scores yet to show in Metric Graphs.", {{"name", name}})
-               : graph_panel_->removed(run->graph_identity)
-                   ? app::tr("Show {name} in Metric Graphs again", {{"name", name}})
-                   : app::tr("{name} is already in Metric Graphs.", {{"name", name}});
-    };
-    send_marks->off = [this](const QModelIndex& index) { return !line_removed(index.row()); };
-    distorted_table_->setItemDelegateForColumn(col_graph, send_marks);
-    distorted_table_->unselecting_columns = {col_remove, col_graph};  // a press on a mark leaves the selection
+    distorted_table_->unselecting_columns = {col_remove};  // a press on the mark leaves the selection
     RemoveMarkDelegate::track_hover(distorted_table_);
     connect(distorted_table_, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
         if (index.row() >= static_cast<int>(rows_.size())) {
@@ -1338,23 +1310,6 @@ void MainWindow::build_test_table() {
         }
         if (index.column() == col_remove && remove_selected_button_->isEnabled()) {
             remove_distorted_rows({index.row()});
-        } else if (index.column() == col_graph) {
-            // Never a second line of one video: one already shown, or none
-            // to show, says so in the title bar's indicator.
-            const QTableWidgetItem* item = distorted_table_->item(index.row(), col_path);
-            const QString name = item != nullptr ? item->text() : QString();
-            const std::shared_ptr<CompletedRun>& run = rows_[static_cast<std::size_t>(index.row())]->completed_run;
-            if (run == nullptr) {
-                export_indicator_->show_note(
-                    app::tr("{name} has no scores yet to show in Metric Graphs.", {{"name", name}}),
-                    ExportIndicator::Note::info);
-            } else if (!line_removed(index.row())) {
-                export_indicator_->show_note(app::tr("{name} is already in Metric Graphs.", {{"name", name}}),
-                                             ExportIndicator::Note::info);
-            } else {
-                open_or_update_graph({run}, false);
-                export_indicator_->show_note(app::tr("{name} is back in Metric Graphs.", {{"name", name}}));
-            }
         }
     });
     // What each metric measures, as Add/remove metrics says (metric_tip): a
@@ -1414,9 +1369,9 @@ void MainWindow::build_test_table() {
     header->setStretchLastSection(false);
     distorted_table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     fit_table_columns();
-    // The two marks, the tick box and File name stay in place while the
+    // The remove mark, the tick box and File name stay in place while the
     // metrics scroll sideways, so a row's scores are always beside its name.
-    distorted_table_->freeze_leading_columns(4);
+    distorted_table_->freeze_leading_columns(3);
 }
 
 void MainWindow::lay_out_metric_columns() {
@@ -1428,7 +1383,7 @@ void MainWindow::lay_out_metric_columns() {
         }
         ++visual;
     };
-    for (const int column : {col_remove, col_graph, col_check, col_path, col_info, col_black_bars, col_scaling,
+    for (const int column : {col_remove, col_check, col_path, col_info, col_black_bars, col_scaling,
                              col_bitrate}) {
         place(column);
     }
@@ -1483,7 +1438,7 @@ void MainWindow::fit_table_columns() {
     // metrics hidden at first, shown later, kept a guessed width and their
     // headings were cut at both ends.
     std::map<int, int> starting_widths{
-        {col_remove, 26}, {col_graph, 26}, {col_check, 28}, {col_info, 150}, {col_black_bars, 78}, {col_scaling, 90}, {col_bitrate, 65},
+        {col_remove, 26}, {col_check, 28}, {col_info, 150}, {col_black_bars, 78}, {col_scaling, 90}, {col_bitrate, 65},
     };
     for (const MetricColumn& item : metric_columns()) {
         starting_widths[item.column] = 78;
@@ -1733,6 +1688,9 @@ bool MainWindow::check_ffmpeg(bool prompt) {
         if (download_ffmpeg_button_ != nullptr) {
             download_ffmpeg_button_->setVisible(false);
         }
+        if (ffmpeg_setup_ != nullptr) {
+            ffmpeg_setup_->accept();  // Settings' folder made it usable
+        }
         return true;
     }
     const QStringList problems = tool_problems(status);
@@ -1751,37 +1709,48 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     ffmpeg_banner_->setText(problems.join("  ") + install + click);
     ffmpeg_banner_->setVisible(true);
     locate_ffmpeg_button_->setVisible(true);
+    if (ffmpeg_setup_ != nullptr) {
+        ffmpeg_setup_->set_text(ffmpeg_setup_text());  // looked at again: what it says is wrong now
+    }
     // A run with no screen (the tests) has nobody to answer a dialog.
     if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
         return false;
     }
+    open_ffmpeg_setup();
+    return false;
+}
+
+QString MainWindow::ffmpeg_setup_text() const {
+    const ToolsStatus& status = tools_status_;
+    const QStringList problems = tool_problems(status);
     const QString found_where = app::tr("\n\nffmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
                                 app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
-    Message message;
-    message.kind = MessageKind::warning;
-    message.title = app::tr("ffmpeg not usable");
 #ifdef _WIN32
-    message.text = problems.join("\n") + found_where +
-                   app::tr("\n\nThe app can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds "
-                           "project on GitHub), or you can point it at an ffmpeg.exe you already have.");
-    message.buttons = {{app::tr("Download FFmpeg"), MessageButton::Role::primary},
-                       {app::tr("Locate ffmpeg.exe"), MessageButton::Role::plain},
-                       {app::tr("Not now"), MessageButton::Role::plain}};
-    const int answer = dialogs_.message(message).button;
-    if (answer == 0) {
-        on_download_ffmpeg();
-    } else if (answer == 1) {
-        return on_locate_ffmpeg();
-    }
+    return problems.join("\n") + found_where +
+           app::tr("\n\nThe app can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds "
+                   "project on GitHub), or you can point it at an ffmpeg.exe you already have.");
+#elif defined(__APPLE__)
+    return problems.join("\n") + app::tr("  Install it with Homebrew: brew install ffmpeg-full.") + found_where;
 #else
-    message.text = problems.join("\n") + install + found_where +
-                   app::with_program_names(app::tr("\n\nWould you like to point the app at ffmpeg.exe now?"));
-    message.buttons = {{app::tr("Yes"), MessageButton::Role::primary}, {app::tr("No"), MessageButton::Role::plain}};
-    if (dialogs_.message(message).button == 0) {
-        return on_locate_ffmpeg();
-    }
+    return problems.join("\n") + found_where;
 #endif
-    return false;
+}
+
+void MainWindow::open_ffmpeg_setup(const QString& problem) {
+    // Not waited for: a download's progress and the file pickers come over
+    // it, and what they find is said on its line.
+    if (ffmpeg_setup_ == nullptr) {
+        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text());
+        ffmpeg_setup_->setAttribute(Qt::WA_DeleteOnClose);
+        connect(ffmpeg_setup_, &FfmpegSetupDialog::download_requested, this, [this] { on_download_ffmpeg(); });
+        connect(ffmpeg_setup_, &FfmpegSetupDialog::locate_requested, this, [this] { on_locate_ffmpeg(); });
+    }
+    ffmpeg_setup_->set_busy(ffmpeg_download_ != nullptr);
+    ffmpeg_setup_->show_problem(problem);
+    if (!ffmpeg_setup_->isVisible()) {
+        ffmpeg_setup_->open();
+    }
+    ffmpeg_setup_->raise();
 }
 
 void MainWindow::on_download_ffmpeg() {
@@ -1793,14 +1762,21 @@ void MainWindow::on_download_ffmpeg() {
     const auto finished = [this] {
         ffmpeg_download_->deleteLater();
         ffmpeg_download_ = nullptr;
+        if (ffmpeg_setup_ != nullptr) {
+            ffmpeg_setup_->set_busy(false);
+        }
     };
+    if (ffmpeg_setup_ != nullptr) {
+        ffmpeg_setup_->show_problem({});  // a new try
+        ffmpeg_setup_->set_busy(true);
+    }
     connect(ffmpeg_download_, &FfmpegDownload::downloaded, this, [this, finished](const QString& folder) {
         finished();
         on_ffmpeg_downloaded(path_of(folder));
     });
     connect(ffmpeg_download_, &FfmpegDownload::failed, this, [this, finished](const QString& message) {
         finished();
-        dialogs_.alert(app::tr("FFmpeg download failed"), message);
+        open_ffmpeg_setup(app::tr("FFmpeg download failed") + ": " + message);
     });
     connect(ffmpeg_download_, &FfmpegDownload::cancelled, this, [this, finished] {
         finished();
@@ -1817,8 +1793,8 @@ void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
     trial.ffmpeg_dir = platform::path_text(folder);
     const ToolsStatus status = check_tools(trial);
     if (!status.ok()) {
-        const QStringList problems = tool_problems(status);
-        dialogs_.warn(app::tr("Still not usable"), problems.join("\n"));
+        // Said in the setup, which stays open to try another way.
+        open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
         // Of no use, and the app's own: not left for the next start.
         std::error_code error;
         std::filesystem::remove(folder / "ffmpeg.exe", error);
@@ -1842,6 +1818,9 @@ void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
 }
 
 void MainWindow::ffmpeg_found(const ToolsStatus& status, const std::filesystem::path& directory) {
+    if (ffmpeg_setup_ != nullptr) {
+        ffmpeg_setup_->accept();  // done with: FFmpeg is usable
+    }
     ffmpeg_banner_->setVisible(false);
     locate_ffmpeg_button_->setVisible(false);
     if (download_ffmpeg_button_ != nullptr) {
@@ -1870,10 +1849,10 @@ bool MainWindow::on_locate_ffmpeg() {
     const std::filesystem::path directory = path_of(chosen).parent_path();
     std::error_code error;
     if (!std::filesystem::is_regular_file(directory / platform::path_from_text(ffprobe_exe.toStdString()), error)) {
-        dialogs_.inform(app::tr("ffprobe needed too"),
-                        app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nThe app needs both. Please select "
-                                "{ffprobe_exe} as well (it normally ships in the same folder).",
-                                {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
+        // Said in the setup, the picker for ffprobe opening over it.
+        open_ffmpeg_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nThe app needs both. Please select "
+                                  "{ffprobe_exe} as well (it normally ships in the same folder).",
+                                  {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
         const QString probe_chosen = dialogs_.open_file_at(
             app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),
             app::tr("{ffprobe_exe} ({ffprobe_exe});;All files (*)", {{"ffprobe_exe", ffprobe_exe}}));
@@ -1881,10 +1860,9 @@ bool MainWindow::on_locate_ffmpeg() {
             return false;
         }
         if (!same_path(path_of(probe_chosen).parent_path(), directory)) {
-            dialogs_.warn(app::tr("Different folders"),
-                          app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for the app to "
-                                  "find both.",
-                                  {{"ffmpeg_exe", ffmpeg_exe}, {"ffprobe_exe", ffprobe_exe}}));
+            open_ffmpeg_setup(app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for the app to "
+                                      "find both.",
+                                      {{"ffmpeg_exe", ffmpeg_exe}, {"ffprobe_exe", ffprobe_exe}}));
             return false;
         }
     }
@@ -1904,9 +1882,8 @@ bool MainWindow::on_locate_ffmpeg() {
     set_video_fingerprinter(fingerprinter_using(status.ffmpeg.path, status.ffprobe.path));
     use_stream_fingerprinter(status.ffmpeg.path, status.ffprobe.path);
     if (!status.ok()) {
-        const QStringList problems = tool_problems(status);
-        dialogs_.warn(app::tr("Still not usable"), problems.join("\n"));
-        check_ffmpeg(false);
+        check_ffmpeg(false);  // the banner, and the setup's text, as they are now
+        open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
         return false;
     }
     ffmpeg_found(status, directory);
