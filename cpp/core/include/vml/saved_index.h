@@ -71,11 +71,17 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
                                                           const std::function<bool()>& stopped = {});
 
 // About to change the comparison in `folder` (<base>/v2/<name>): should the
-// process end before changed() (a crash), the next listing reads it again.
+// process end before changed() (a crash), every listing reads it again (for
+// a day). A listing that read it meanwhile does not write what it read.
+// Every change of a folder is begun with changing() and ended with
+// changed().
 void changing(const std::filesystem::path& folder);
+// The same for several folders of one base, in one transaction.
+void changing(const std::vector<std::filesystem::path>& folders);
 
 // The comparison in `folder` changed (saved, scores added or deleted, its
-// files recorded) or is gone: read again into the index now.
+// files recorded) or is gone: read again into the index now, under its
+// write lock, so that of two changes the last told writes the newest.
 void changed(const std::filesystem::path& folder);
 // The same for several folders of one base, in one transaction (a Delete of
 // many: one each was 25 ms a comparison on a VM runner's disk, most of it

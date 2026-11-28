@@ -1206,6 +1206,80 @@ TEST(MetricCache, TheSavedResultsIndexListsAYuvMetricsPlanes) {
     EXPECT_EQ(keys.at("psnr_yuv_y").first, psnr_file);
 }
 
+// #286, after its merge (the maintainer's repro): a change saved while a
+// listing or a Rebuild reads the folders was lost from the index for good.
+// The listing wrote its older reading of the folder after the change had
+// written its own. The change is made from `stopped`, which the reading asks
+// between folders: after the first folder is read, before the second.
+void change_during_reading(bool first_listing) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "s.mp4";
+        result.distorted = folder / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
+    const MetricRequestSpec psnr = *request.metric("psnr");
+    int calls = 0;
+    const auto stopped = [&] {
+        if (++calls == 2) {
+            for (const char* name : {"a.mp4", "b.mp4"}) {
+                clear_metrics(cache, folder / "s.mp4", folder / name, request.recipe, {psnr});
+            }
+        }
+        return false;
+    };
+    if (first_listing) {
+        for (const char* end : {"", "-wal", "-shm", "-journal"}) {
+            std::filesystem::remove(saved_index::file(cache).string() + end);
+        }
+        ASSERT_TRUE(saved_index::comparisons(cache, stopped).has_value());
+    } else {
+        ASSERT_TRUE(saved_index::rebuild(cache, stopped).has_value());
+    }
+    for (const SavedComparison& comparison : list_saved_comparisons(cache)) {
+        const std::vector<std::string> keys = comparison.keys();
+        EXPECT_EQ(std::count(keys.begin(), keys.end(), "psnr"), 0) << comparison.label << " still lists PSNR";
+    }
+}
+
+TEST(MetricCache, AChangeDuringARebuildIsKept) { change_during_reading(false); }
+TEST(MetricCache, AChangeDuringAFirstListingIsKept) { change_during_reading(true); }
+
+// The same crash variant: a listing that read a folder while it was being
+// saved cleared its mark, so a save that went on and then ended before
+// telling the index (a crash) left the half-saved row for good. The mark
+// stays until the save tells the index.
+TEST(MetricCache, AListingDuringASaveKeepsItsMark) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a", request.metrics);
+    const std::vector<SavedComparison> before = list_saved_comparisons(cache);
+    ASSERT_EQ(before.size(), 1U);
+    const std::size_t scores = before.front().scores.size();
+    const std::filesystem::path a_score = before.front().scores.front().file;
+
+    saved_index::changing(saved);  // a save begins
+    std::filesystem::copy_file(a_score, saved / "vmaf_0001.npz");
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 1);  // read half-saved
+    std::filesystem::copy_file(a_score, saved / "vmaf_0002.npz");  // goes on, then the process ends
+    EXPECT_EQ(list_saved_comparisons(cache).front().scores.size(), scores + 2);
+}
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.
