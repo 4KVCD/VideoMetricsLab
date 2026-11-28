@@ -1471,6 +1471,40 @@ TEST(MetricCache, AFileHeldOpenDuringAChangeIsReadAgainLater) {
 }
 #endif
 
+#ifdef _WIN32
+// An independent pass over the fixes above: a change made while the index
+// file could not be written (read-only, held open by a backup, the disk
+// full) was lost from it for good: changing() and changed() only logged.
+// Such a change now leaves a marker beside the index, and the next listing
+// that can use it reads every folder; a read-only index is not used (the
+// folders are read).
+TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    const std::filesystem::path index = saved_index::file(cache);
+    const auto lists_psnr = [&cache] {
+        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        const std::vector<std::string> keys = list.empty() ? std::vector<std::string>{} : list.front().keys();
+        return std::count(keys.begin(), keys.end(), "psnr") > 0;
+    };
+    ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_READONLY));
+    clear_metrics(cache, folder / "s.mp4", folder / "a.mp4", request.recipe, {*request.metric("psnr")});
+    EXPECT_FALSE(lists_psnr()) << "while the index file is read-only";
+    ASSERT_TRUE(SetFileAttributesW(index.c_str(), FILE_ATTRIBUTE_NORMAL));
+    EXPECT_FALSE(lists_psnr()) << "once it can be written again";
+    EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale"));
+}
+#endif
+
 // A Delete of many tells the index once for them all (one transaction, not
 // one each: 25 ms a comparison on a VM runner's disk); what it lists after
 // is what is left, read from the index.

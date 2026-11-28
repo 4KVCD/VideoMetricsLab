@@ -279,6 +279,31 @@ void remove_files(const std::filesystem::path& file) {
     }
 }
 
+// The marker beside the index that a change could not be written to it:
+// the next listing that can use the index reads every folder (then removes
+// it). An empty file, which can be made where the index's journal cannot
+// (a disk all but full). While a listing reads them, it is renamed
+// (`.reading`): a change that fails meanwhile makes a new one.
+std::filesystem::path stale_marker(const std::filesystem::path& base) { return base / "saved_results.stale"; }
+std::filesystem::path stale_reading(const std::filesystem::path& base) {
+    return base / "saved_results.stale.reading";
+}
+
+// A change of the folders under `base` that the index could not take (it
+// could not be opened or written: read-only, held open by another program,
+// the disk full): left for the next listing, which reads every folder.
+// Where there is no index, there is nothing to tell: its first listing reads
+// every folder anyway.
+void stale(const std::filesystem::path& base) {
+    std::error_code error;
+    if (!std::filesystem::exists(saved_index::file(base), error)) {
+        return;
+    }
+    std::ofstream(stale_marker(base), std::ios::binary | std::ios::app);
+    app_log::write(app_log::Level::warning, "vml.saved_index",
+                   "A change could not be written to the saved results' index; the next listing reads every folder");
+}
+
 // Whether the database `path` is in write-ahead-log mode (its header's
 // bytes 18 and 19 are 2): as an earlier build made it on a local drive.
 bool in_wal_mode(const std::filesystem::path& path) {
@@ -326,7 +351,14 @@ sqlite3* open_database(const std::filesystem::path& base) {
         Statement version(db, "PRAGMA user_version");
         return version.step() ? version.number(0) : 0;
     };
-    if (form() != index_form) {
+    const std::int64_t found = form();
+    // A file this user may read but not write (another user's on a shared
+    // folder): SQLite opens it read-only, and every change would be lost from
+    // it while listings went on answering from it.
+    if (sqlite3_db_readonly(db, "main") == 1) {
+        throw std::runtime_error("the index file cannot be written");
+    }
+    if (found != index_form) {
         Transaction transaction(db);
         const std::int64_t now = form();  // another process may have made it meanwhile
         if (now != index_form) {
@@ -347,7 +379,16 @@ sqlite3* open_database(const std::filesystem::path& base) {
 // Nothing where it cannot be used (said in the log).
 std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) {
     std::error_code error;
-    if (!create && !std::filesystem::exists(saved_index::file(base), error)) {
+    const std::filesystem::file_status status = std::filesystem::status(saved_index::file(base), error);
+    if (!create && !std::filesystem::exists(status)) {
+        return nullptr;
+    }
+    // Marked read-only (its attribute): not opened, which would wait for
+    // SQLite's retries at each listing and each save.
+    if (std::filesystem::exists(status) &&
+        (status.permissions() & std::filesystem::perms::owner_write) == std::filesystem::perms::none) {
+        app_log::write(app_log::Level::warning, "vml.saved_index",
+                       "The saved results' index cannot be used; the folders are read: the index file is read-only");
         return nullptr;
     }
     auto index = std::make_unique<Index>();
@@ -497,10 +538,19 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             gone.push_back(name);
         }
     }
+    // A change the index could not take (stale): every folder read. The
+    // marker is taken for this reading, and removed once it is done.
+    std::error_code marked;
+    const bool everything = std::filesystem::exists(stale_marker(base), marked) ||
+                            std::filesystem::exists(stale_reading(base), marked);
+    if (std::filesystem::exists(stale_marker(base), marked)) {
+        std::filesystem::remove(stale_reading(base), marked);
+        std::filesystem::rename(stale_marker(base), stale_reading(base), marked);
+    }
     std::vector<std::string> to_read;
     for (const std::string& name : folders) {
         const auto state = states.find(name);
-        if (!indexed.contains(name) || (state != states.end() && state->second.open)) {
+        if (everything || !indexed.contains(name) || (state != states.end() && state->second.open)) {
             to_read.push_back(name);
         }
     }
@@ -547,6 +597,9 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
         }
     }
     write_read();
+    if (everything) {
+        std::filesystem::remove(stale_reading(base), marked);
+    }
     if (to_read.size() > batch) {
         app_log::write(app_log::Level::info, "vml.saved_index",
                        "Read " + std::to_string(to_read.size()) + " saved comparisons into the index");
@@ -664,7 +717,8 @@ void changing(const std::vector<std::filesystem::path>& folders) {
     const std::filesystem::path base = folders.front().parent_path().parent_path();
     std::unique_ptr<Index> index = index_of(base, false);
     if (!index) {
-        return;  // none yet: the first listing reads every folder
+        stale(base);  // none yet (nothing to do: the first listing reads every folder), or not usable
+        return;
     }
     try {
         Transaction transaction(index->db);
@@ -677,7 +731,9 @@ void changing(const std::vector<std::filesystem::path>& folders) {
         }
         transaction.commit();
     } catch (const std::exception& failed) {
-        deleted_as_damaged(failed, base, index);  // deleted: the next listing reads every folder
+        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
+            stale(base);
+        }
     }
 }
 
@@ -690,6 +746,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
     const std::filesystem::path base = folders.front().parent_path().parent_path();
     std::unique_ptr<Index> index = index_of(base, false);
     if (!index) {
+        stale(base);
         return;
     }
     try {
@@ -720,7 +777,9 @@ void changed(const std::vector<std::filesystem::path>& folders) {
         }
         transaction.commit();
     } catch (const std::exception& failed) {
-        deleted_as_damaged(failed, base, index);  // deleted: the next listing reads every folder
+        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
+            stale(base);
+        }
     }
 }
 
