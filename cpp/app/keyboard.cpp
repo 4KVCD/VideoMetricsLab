@@ -13,7 +13,6 @@
 
 #include <vector>
 
-#include "theme.h"
 
 namespace vml::app::keyboard {
 
@@ -67,12 +66,11 @@ public:
         }
     }
 
-    // The ring where the focus is, in Modern while it is visible; every other
-    // window's hidden.
+    // The ring where the focus is, while it is visible; every other window's
+    // hidden.
     void update_rings() {
         QWidget* focus = QApplication::focusWidget();
-        const bool wanted = shown() && focus->isVisible() && ringed(*focus) &&
-                            theme::current_interface() == theme::Interface::modern;
+        const bool wanted = shown() && focus->isVisible() && ringed(*focus);
         std::erase_if(rings_, [](const QPointer<FocusRing>& ring) { return ring.isNull(); });
         FocusRing* shown = nullptr;
         if (wanted) {

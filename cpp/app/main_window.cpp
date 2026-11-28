@@ -529,8 +529,8 @@ void MainWindow::offer_restart(const QString& what) {
         restart_note_.clear();
         return;
     }
-    // A setting that shows only once the app starts again (the language, VML
-    // Classic): offered at once in a question of the app's own, rather than
+    // A setting that shows only once the app starts again (the language):
+    // offered at once in a question of the app's own, rather than
     // a line at Settings' foot that went unnoticed. During a run, restarting
     // would stop it: the title bar says so instead, until clicked.
     if (run_active_) {
@@ -669,14 +669,17 @@ void MainWindow::reopen_videos(const QString& reference, const QStringList& test
     add_test_videos(paths);
 }
 
-void MainWindow::show_status(const QString& text) { status_label_->setText(text); }
+void MainWindow::show_status(const QString& text) {
+    status_label_->setText(text);
+    status_label_->setToolTip(QString());  // a tooltip of the line before (Cannot be compared's) goes with it
+}
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
 
 void MainWindow::notify_info(const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::info); }
 
-void MainWindow::notify_failed(const QString& text) {
-    export_indicator_->show_note(text, ExportIndicator::Note::failed);
+void MainWindow::notify_failed(const QString& text, const QString& details) {
+    export_indicator_->show_note(text, ExportIndicator::Note::failed, details);
 }
 
 void MainWindow::save_settings() {
@@ -869,6 +872,9 @@ void MainWindow::build_ui() {
     const auto report = [this](const ExportOutcome& outcome) { report_export(outcome); };
     const QuickSaves quick_saves = window_quick_saves();
     graph_panel_->export_report = report;
+    graph_panel_->notify_failed = [this](const QString& line, const QString& details) {
+        notify_failed(line, details);
+    };
     graph_panel_->quick_saves = quick_saves;
     worst_tab_->export_report = report;
     worst_tab_->quick_saves = quick_saves;
@@ -904,6 +910,9 @@ void MainWindow::build_ui() {
     });
     bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir);
     bd_rate_panel_->export_report = report;
+    bd_rate_panel_->notify_failed = [this](const QString& line, const QString& details) {
+        notify_failed(line, details);
+    };
     bd_rate_panel_->quick_saves = quick_saves;
     tabs_->addTab(new ScrollingPage(bd_rate_panel_), app::tr("BD-rate"));
     saved_results_panel_ = new SavedResultsPanel(settings_, dialogs_, *file_writes_);
@@ -1207,9 +1216,7 @@ void MainWindow::make_title_buttons() {
     if (tabs_ == nullptr) {
         return;  // the window being built: made with its tabs
     }
-    const bool modern = theme::current_interface() == theme::Interface::modern;
     if (title_buttons_ != nullptr) {
-        title_buttons_->set_modern(modern);  // Modern chosen in Settings: its buttons too
         return;
     }
 #ifdef _WIN32
@@ -1218,16 +1225,15 @@ void MainWindow::make_title_buttons() {
     }
 #endif
     if (title_buttons_ == nullptr) {
-        // No bar of the app's own (VML Classic, another system, high
-        // contrast, or Modern chosen since the start): at the tab bar's
-        // right end, before the export indicator and Export, so that Export
-        // is last as it is under Modern's bar (build_tab_corner).
+        // No bar of the app's own (another system, or a contrast theme): at
+        // the tab bar's right end, before the export indicator and Export,
+        // so that Export is last as it is under the app's bar
+        // (build_tab_corner).
         title_buttons_ = new TitleButtons;
         static_cast<QBoxLayout*>(tab_corner_->layout())->insertWidget(0, title_buttons_);
         tab_corner_->layout()->setAlignment(title_buttons_, Qt::AlignBottom);  // as the corner alone: on the tab pane
         title_buttons_->show();
     }
-    title_buttons_->set_modern(modern);
     show_theme_in_title();
     show_progress_badge();
     connect(title_buttons_, &TitleButtons::progress_clicked, this, [this] { tabs_->setCurrentIndex(0); });
@@ -1263,12 +1269,10 @@ void MainWindow::showEvent(QShowEvent* event) {
 }
 
 QWidget* MainWindow::build_files_panel() {
-    // Classic: one box, framed and titled. VML Modern: no box, a card for
-    // the reference and one for the test videos, the table's buttons a
-    // footer along its bottom (theme::classic_box, theme::container: Classic
-    // lays out as it did).
+    // No box of its own: a card for the reference and one for the test
+    // videos, the table's buttons a footer along its bottom.
     files_box_ = new QGroupBox;
-    theme::classic_box(files_box_, app::tr("Videos"));
+    theme::set_role(files_box_, "unboxed");
     auto* files_layout = new QVBoxLayout(files_box_);
 
     QBoxLayout* reference_layout = nullptr;
@@ -1281,15 +1285,13 @@ QWidget* MainWindow::build_files_panel() {
     tests_layout->setContentsMargins(0, 0, 0, 0);
     QBoxLayout* table_area = nullptr;
     tests_layout->addWidget(theme::container("padding", false, &table_area), 1);
-    // One block, heading row and table, with no spacing between them in
-    // Classic, where the metric picker sits on the table's corner. VML
-    // Modern's taller button would touch the table's header there: a gap.
+    // One block, heading row and table, with a gap between them: the
+    // metric picker's button would touch the table's header.
     auto* table_block = new QVBoxLayout;
     table_block->setSpacing(0);
     table_block->addLayout(build_table_heading());
     auto* heading_gap = new QWidget;
-    heading_gap->setFixedHeight(8);
-    theme::modern_only(heading_gap);
+    heading_gap->setFixedHeight(theme::scaled(8));
     table_block->addWidget(heading_gap);
     build_test_table();
     table_block->addWidget(distorted_table_, 1);
@@ -1312,14 +1314,10 @@ QWidget* MainWindow::build_files_panel() {
 
 // The reference's row: its path, Browse..., and what it is.
 void MainWindow::add_reference_row(QBoxLayout* layout) {
-    auto* classic_label = new QLabel(app::tr("Reference video:"));
-    theme::classic_only(classic_label);
-    layout->addWidget(classic_label);
     auto* source_row = new QHBoxLayout;
     auto* title = new QLabel(app::tr("Reference"));
     theme::set_role(title, "title");
     title->setContentsMargins(0, 0, 10, 0);
-    theme::modern_only(title);
     source_row->addWidget(title);
     // A path can be pasted or typed in (Enter, or leaving the box, reads it),
     // and a file dropped on it from a file manager.
@@ -1353,10 +1351,9 @@ QHBoxLayout* MainWindow::build_table_heading() {
                            metrics_button_->mapToGlobal(metrics_button_->rect().bottomRight()), metrics_button_);
     });
     auto* table_heading = new QHBoxLayout;
-    auto* title = new QLabel(app::tr("Test videos"));  // VML Modern's: the card's title
+    auto* title = new QLabel(app::tr("Test videos"));  // the card's title
     theme::set_role(title, "title");
-    title->setContentsMargins(0, 0, 10, 0);  // its gap to the hint, gone with it in Classic
-    theme::modern_only(title);
+    title->setContentsMargins(0, 0, 10, 0);  // its gap to the hint
     table_heading->addWidget(title, 0, Qt::AlignBottom);
     auto* table_hint = new QLabel(
         app::tr("Test videos to compare against the reference. Check rows to calculate; select rows to edit their "
@@ -1648,7 +1645,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     buttons->addWidget(add_button);
     buttons->addWidget(add_resample_button);
     buttons->addWidget(load_button_);
-    buttons->addWidget(theme::separator(0));  // adding | removing (Modern's line)
+    buttons->addWidget(theme::separator());  // adding | removing (Modern's line)
     buttons->addWidget(remove_button);
     buttons->addWidget(remove_all_button_);
     buttons->addWidget(start_over_button_);
@@ -1674,6 +1671,17 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     connect(model, &QAbstractItemModel::rowsInserted, this, [this] { check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsMoved, this, [this] { check_ticks_soon(); });
+    // The footer's note of resolution tests a new reference removed is of
+    // the table as it was: it goes once a video is added or removed.
+    const auto table_changed = [this] {
+        if (!removed_note_.isEmpty()) {
+            removed_note_.clear();
+            removed_note_tip_.clear();
+            show_footer_note();
+        }
+    };
+    connect(model, &QAbstractItemModel::rowsInserted, this, table_changed);
+    connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
     connect(model, &QAbstractItemModel::dataChanged, this, [this] { check_ticks_soon(); });
     connect(model, &QAbstractItemModel::modelReset, this, [this] { check_ticks_soon(); });
     // The card's save icon saves the selected rows' results: grayed or not
