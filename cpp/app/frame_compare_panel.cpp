@@ -1154,6 +1154,13 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
     // the drag that pans a zoomed frame, as before. It acts once a
     // double-click can no longer follow, so a double-click is not two
     // clicks as well. Returns whether the event is taken.
+    // The type first: this sees every event of every widget while the tab
+    // is shown (playback's paints too), and inherits() walks names.
+    const QEvent::Type type = event->type();
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+        type != QEvent::MouseButtonDblClick && type != QEvent::Wheel) {
+        return false;
+    }
     if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface")) {
         return false;
     }
@@ -1169,7 +1176,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         update_labels();
         show_or_request();
     };
-    switch (event->type()) {
+    switch (type) {
     case QEvent::MouseButtonPress: {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
