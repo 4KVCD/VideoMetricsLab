@@ -2748,7 +2748,13 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     // show_in_video_compare says why it cannot be shown.
     const ChartWidget& chart = page.chart();
     std::vector<std::pair<const SeriesEntry*, int>> frames;
-    if (chart.plot_rect().contains(position)) {
+    if (const std::optional<double> keys_at = chart.keys_menu_time()) {
+        // The keys' menu: the frame at their cursor, as their readout reports
+        // it (the keys' infinite height, find_hover_index). A time read back
+        // from the menu's pixel could be a frame or more off when frames are
+        // narrower than a pixel (frame 1499 for 1500 on a long video).
+        frames = page.frames_at(*keys_at, std::numeric_limits<double>::infinity(), entries_);
+    } else if (chart.plot_rect().contains(position)) {
         frames = page.frames_at(chart.time_at(position.x()), chart.value_at(position.y()), entries_);
     }
     const auto add_open = [this](QMenu& into, const QString& text, std::string identity, int frame) {

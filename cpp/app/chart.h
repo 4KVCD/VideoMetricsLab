@@ -110,6 +110,10 @@ public:
     // Moves a zoomed view to `t` where it is out of view: centred on it, as
     // far as the data goes, at the same zoom. Nothing otherwise.
     void bring_into_view(double t);
+    // While the menu key or Shift+F10 asks for the menu
+    // (customContextMenuRequested): the time of the keys' cursor, exactly,
+    // which the menu's pixel would give only to a pixel's width.
+    std::optional<double> keys_menu_time() const { return keys_menu_time_; }
 
     // The plotting area, inside the axes, which the time axis, the pointer
     // and the crosshair span; with a band, its upper part, where the lines
@@ -248,6 +252,7 @@ private:
     std::span<const double> key_times() const;
     // The keys' cursor to `t`, brought into view, read out (hovered).
     void move_key_cursor(double t);
+    std::optional<double> keys_menu_time_;  // keys_menu_time(), while the keys' menu is asked for
     // After the lines changed: the keys' cursor on a point of those shown.
     void keep_key_cursor_on_the_data();
     // The time axis zoomed by `factor` around `anchor`, which stays where it

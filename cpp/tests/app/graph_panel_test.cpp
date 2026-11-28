@@ -17,7 +17,12 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QContextMenuEvent>
+#include <QKeyEvent>
 #include <QMenu>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QDoubleSpinBox>
 #include <QPushButton>
@@ -1469,5 +1474,49 @@ TEST_F(GraphPanelTest, AHiddenPanelShowsWhatAShownOneDoesOnceShown) {
     std::ranges::sort(vmaf_lines);  // a's new result: drawn in place of its first
     EXPECT_EQ(vmaf_lines, (std::vector<std::vector<float>>{{60.0F, 61.0F, 62.0F}, {80.0F, 81.0F, 82.0F}}));
 }
+// The keys' menu names the frame their readout shows, on a video longer than
+// the chart is wide (3,000 frames on 800 px): read back from the menu's
+// pixel, frame 1500 was offered as 1499 and 1501 as 1502. From an
+// independent pass (Fable).
+TEST_F(GraphPanelTest, TheKeysMenuNamesTheFrameAtTheCursor) {
+    std::vector<float> values(3000, 95.0F);
+    values[1503] = 30.0F;  // a dip three frames from where the cursor will be
+    VideoColors colors;
+    GraphPanel panel(&colors);
+    panel.show();
+    panel.add_runs({{shared(vmaf_result("long.mkv", values)), "long", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().resize(800, 400);
+    const auto press = [&vmaf](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers);
+        QCoreApplication::sendEvent(&vmaf.chart(), &event);
+    };
+    for (const int target : {1500, 1501, 777}) {
+        press(Qt::Key_Home);
+        for (int step = 0; step < target / 10; ++step) {
+            press(Qt::Key_Right, Qt::ShiftModifier);
+        }
+        for (int step = 0; step < target % 10; ++step) {
+            press(Qt::Key_Right);
+        }
+        const QString read = readout(vmaf);
+        QStringList items;
+        QTimer::singleShot(0, [&items] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                for (const QAction* action : menu->actions()) {
+                    items << action->text();
+                }
+                menu->close();
+            }
+        });
+        QContextMenuEvent keyboard_menu(QContextMenuEvent::Keyboard, vmaf.chart().rect().center(),
+                                        vmaf.chart().mapToGlobal(vmaf.chart().rect().center()));
+        QCoreApplication::sendEvent(&vmaf.chart(), &keyboard_menu);
+        ASSERT_FALSE(items.isEmpty());
+        EXPECT_TRUE(read.contains(QRegularExpression(QStringLiteral("frame +%1 ").arg(target)))) << read.toStdString();
+        EXPECT_EQ(items.front(), QStringLiteral("Show frame %1 in Video Compare").arg(target));
+    }
+}
+
 }  // namespace
 }  // namespace vml::app

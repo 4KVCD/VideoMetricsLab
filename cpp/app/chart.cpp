@@ -1211,8 +1211,10 @@ bool ChartWidget::event(QEvent* event) {
             // the plot, whose menus open there only: the last point's pixel
             // is one past its right edge.
             const QRect plot = plot_rect();
+            keys_menu_time_ = key_time_;
             emit customContextMenuRequested(
                 QPoint(std::clamp(pixel_for_time(*key_time_), plot.left(), plot.right()), lines_rect().top() + 1));
+            keys_menu_time_.reset();
             event->accept();
             return true;
         }
