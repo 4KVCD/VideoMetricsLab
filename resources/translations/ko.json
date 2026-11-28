@@ -519,7 +519,7 @@
   "Video preparation (calculation only)": "영상 준비(계산에만 적용)",
   "Auto": "자동",
   "libvmaf threads:": "libvmaf 스레드:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "libvmaf의 VMAF, PSNR, SSIM 추출을 제어합니다. XPSNR이나 영상 디코딩에는 영향이 없습니다.\n\n[자동]은 모든 코어를 쓰며, 두 영상을 병렬로 계산할 때는 각각 절반씩 씁니다.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "libvmaf의 VMAF, PSNR, SSIM 추출을 제어합니다. XPSNR이나 영상 디코딩에는 영향이 없습니다.\n\n[자동]은 모든 코어를 씁니다.",
   "libvmaf frame subsample:": "libvmaf 프레임 샘플링 간격:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = 모든 프레임. VMAF, PSNR, SSIM에 적용됩니다. XPSNR은 모든 프레임에서 계산되며, 결합 실행에서는 libvmaf가 샘플링한 프레임의 값이 남습니다.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "CVVDP가 보이는 차이를 예측하는 디스플레이입니다. 점수는 영상만큼이나 디스플레이에 좌우되므로 같은 디스플레이로 채점한 영상끼리 비교하세요.\n\n새 영상은 [설정]에서 고른 사전 설정으로 시작합니다. 내 사전 설정을 저장하면 그것이 기본값이 됩니다.",
@@ -542,8 +542,6 @@
   "Calculate metrics": "지표 계산",
   "Pause": "일시 중지",
   "Cancel": "취소",
-  "Calculate CPU metrics for 2 videos in parallel": "영상 2개의 CPU 지표를 병렬로 계산",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "이 {cores}코어 컴퓨터에서 두 영상의 CPU 지표를 동시에 계산합니다. libvmaf 혼자서는 다코어 CPU를 다 쓰지 못하므로 두 번째 영상은 주로 남는 처리 능력을 채우고 경쟁하지 않습니다. [자동]인 libvmaf 스레드는 나눠 써서 각 영상이 코어의 절반을 씁니다.\n\n실행 중에도 바꿀 수 있습니다. 체크하면 바로 다른 영상을 시작하고, 해제하면 실행 중인 영상이 먼저 끝납니다.\n\n결과가 나오는 속도만 바뀌며 결과 자체는 바뀌지 않습니다.",
   "Import run file...": "실행 결과 파일 가져오기...",
   "Import run file": "실행 결과 파일 가져오기",
   "Export run file": "실행 결과 파일 내보내기",
@@ -1279,7 +1277,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "{label} 통계는 이 프레임들이 속한 초 전체의 통계입니다.",
   "{label} scores whole videos only: it has no score for part of one.": "{label}은(는) 영상 전체만 평가합니다. 영상 일부에 대한 점수는 없습니다.",
   " — frames {first} to {last}": " — 프레임 {first}~{last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "VMAF를 GPU에서 계산하면 PSNR, SSIM, XPSNR은 보통 같은 패스에서 계산되고 GPU는 한 번에 동영상 하나씩 처리합니다. 이때 이 확인란은 이들에게 적용되지 않습니다.",
   "A frame is weak where:": "프레임이 약한 조건:",
   "Add condition": "조건 추가",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP는 1초마다 점수를 매깁니다. 각 행은 그 초의 첫 프레임이며, 더 나쁜 초에서 1초 이내의 초들이 하나의 급락입니다.",
@@ -1493,7 +1490,11 @@
   "Ready": "준비됨",
   "Ready: no test videos ticked.": "준비됨: 체크된 테스트 영상이 없습니다.",
   "Ready: {videos}, {metrics}.": "준비됨: {videos}, {metrics}.",
-  "{low} to {high} metrics": "지표 {low}~{high}개"
+  "{low} to {high} metrics": "지표 {low}~{high}개",
+  "Rebuild index": "인덱스 다시 만들기",
+  "Reading the saved results' folders...": "저장된 결과의 폴더를 읽는 중...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "저장된 비교가 이 버전의 앱 밖에서 변경된 경우에만 필요합니다. 저장된 모든 폴더를 인덱스로 다시 읽습니다. 아무것도 삭제하거나 다시 점수를 매기지 않습니다.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "이 폴더에는 인덱스를 만들 수 없습니다. 저장된 결과는 각 폴더에서 읽습니다."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1618,6 +1619,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["클릭하면 영상 탭을 엽니다. 실패한 영상의 행에 자세한 내용이 있습니다."],
   "{count} metric": ["지표 {count}개"],
   "{count} metric each": ["각각 지표 {count}개"],
-  "{count} test video ticked": ["테스트 영상 {count}개 체크됨"]
+  "{count} test video ticked": ["테스트 영상 {count}개 체크됨"],
+  "Read {count} saved comparison into the index.": ["저장된 비교 {count}개를 인덱스로 읽었습니다."]
  }
 }

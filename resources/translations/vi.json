@@ -524,7 +524,7 @@
   "Video preparation (calculation only)": "Chuẩn bị video (chỉ để tính toán)",
   "Auto": "Tự động",
   "libvmaf threads:": "Luồng libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Điều khiển việc trích xuất VMAF, PSNR và SSIM trong libvmaf, không phải XPSNR hay việc giải mã video.\n\nTự động dùng mọi nhân, hoặc một nửa cho mỗi video khi tính hai video song song.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Điều khiển việc trích xuất VMAF, PSNR và SSIM trong libvmaf, không phải XPSNR hay việc giải mã video.\n\nTự động dùng mọi nhân.",
   "libvmaf frame subsample:": "Lấy mẫu khung hình libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = mọi khung hình. Áp dụng cho VMAF, PSNR và SSIM. XPSNR được tính trên từng khung hình; lần chạy gộp giữ giá trị tại các khung hình libvmaf đã lấy mẫu.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Màn hình mà CVVDP dự đoán khác biệt nhìn thấy được. Điểm phụ thuộc vào màn hình không kém gì vào video, nên hãy so sánh các video được chấm cho cùng một màn hình.\n\nVideo mới bắt đầu với cài đặt sẵn chọn trong Cài đặt. Lưu cài đặt sẵn riêng sẽ biến nó thành mặc định đó.",
@@ -547,8 +547,6 @@
   "Calculate metrics": "Tính chỉ số",
   "Pause": "Tạm dừng",
   "Cancel": "Hủy",
-  "Calculate CPU metrics for 2 videos in parallel": "Chỉ số CPU cho 2 video cùng lúc",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Tính chỉ số CPU cho hai video cùng lúc trên máy {cores} nhân này. Riêng libvmaf không tận dụng hết CPU nhiều nhân, nên video thứ hai chủ yếu lấp phần năng lực nhàn rỗi thay vì tranh giành nó. Luồng libvmaf để Tự động sẽ được chia: mỗi video được một nửa số nhân.\n\nCó thể đổi khi đang chạy: đánh dấu sẽ bắt đầu ngay một video khác, bỏ đánh dấu để các video đang chạy hoàn tất trước.\n\nChỉ ảnh hưởng tốc độ có kết quả, không bao giờ ảnh hưởng kết quả.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Bấm Tìm ffmpeg.exe để chỉ đến nó.",
   "ffmpeg not usable": "Không dùng được ffmpeg",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nĐã tìm ffmpeg tại:\n  {path}",
@@ -1279,7 +1277,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Thống kê của {label} là của các giây trọn vẹn chứa các khung này.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} chỉ chấm điểm toàn bộ video: không có điểm cho một phần video.",
   " — frames {first} to {last}": " — khung {first} đến {last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Khi VMAF chạy trên GPU, PSNR, SSIM và XPSNR thường được tính trong cùng lượt đó, và GPU xử lý từng video một: khi đó ô này không áp dụng cho chúng.",
   "A frame is weak where:": "Một khung là yếu khi:",
   "Add condition": "Thêm điều kiện",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP chấm điểm từng giây: mỗi hàng là khung đầu tiên của giây đó, và một chỗ tụt là các giây cách một giây tệ hơn không quá 1 s.",
@@ -1493,7 +1490,11 @@
   "Ready": "Sẵn sàng",
   "Ready: no test videos ticked.": "Sẵn sàng: chưa đánh dấu video thử nào.",
   "Ready: {videos}, {metrics}.": "Sẵn sàng: {videos}, {metrics}.",
-  "{low} to {high} metrics": "{low} đến {high} chỉ số"
+  "{low} to {high} metrics": "{low} đến {high} chỉ số",
+  "Rebuild index": "Dựng lại chỉ mục",
+  "Reading the saved results' folders...": "Đang đọc các thư mục kết quả đã lưu...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Chỉ cần khi các phép so sánh đã lưu bị thay đổi bên ngoài phiên bản ứng dụng này: đọc lại mọi thư mục đã lưu vào chỉ mục. Không có gì bị xóa hay chấm điểm lại.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "Không thể tạo chỉ mục trong thư mục này; kết quả đã lưu được đọc từ thư mục của chúng."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1618,6 +1619,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Nhấp để mở tab Video: hàng của video lỗi cho biết thêm."],
   "{count} metric": ["{count} chỉ số"],
   "{count} metric each": ["mỗi video {count} chỉ số"],
-  "{count} test video ticked": ["{count} video thử được đánh dấu"]
+  "{count} test video ticked": ["{count} video thử được đánh dấu"],
+  "Read {count} saved comparison into the index.": ["Đã đọc {count} phép so sánh đã lưu vào chỉ mục."]
  }
 }

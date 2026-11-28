@@ -60,12 +60,6 @@ bool cuts_as_saved(const ComparisonResult& saved, const VideoInfo& source, const
 constexpr const char* saved_with_other_black_bars =
     "Its saved score was made with other black bars: it is calculated again on the next run.";
 
-// Videos in progress at once: one per CPU lane, plus the one on the GPU. A
-// video's CPU and GPU tasks run in separate queues, so one queue can run
-// ahead of the other, but not without limit: each video in progress has a
-// line of its own, and the list is still worked through in order.
-constexpr std::size_t max_videos_in_flight = max_parallel_jobs + 1;
-
 bool contains(const std::vector<std::string>& keys, std::string_view key) {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
@@ -452,47 +446,16 @@ public:
 // Python app's JobScheduler).
 class Scheduler {
 public:
-    Scheduler(const std::vector<VmafJob>& jobs, int parallel_jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, unsigned cores,
-              const CancelToken& cancel)
+    Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel)
         : events(events),
           runner(runner),
           perceptual_runner(perceptual),
           gpu_metrics_together(gpu_metrics_together),
           cancel(cancel),
-          jobs_(jobs),
-          parallel_jobs_(std::clamp(parallel_jobs, 1, max_parallel_jobs)),
-          cores_(cores) {}
+          jobs_(jobs) {}
 
     void run();
-
-    // "Auto" libvmaf threads replaced with a video's share of the CPU, as it
-    // starts: a single video runs alone whatever the setting says, so it
-    // keeps every core. A thread count the user chose is kept.
-    VmafOptions share_cores(VmafOptions options) const {
-        const int concurrent = concurrent_cpu_tasks();
-        if (options.n_threads <= 0 && concurrent > 1) {
-            options.n_threads = static_cast<int>(std::max(1u, cores_ / static_cast<unsigned>(concurrent)));
-        }
-        return options;
-    }
-
-    // How many tasks the CPU's queue may run at once. The CPU's perceptual
-    // tools, which score several frame pairs at a time, divide the cores and
-    // memory by it, as share_cores divides libvmaf's threads.
-    int concurrent_cpu_tasks() const { return std::max(1, std::min(parallel_jobs_.load(), lane_count_)); }
-
-    // How many videos' CPU metrics may run at once, while the run goes on
-    // (JobScheduler::set_parallel_jobs).
-    void set_parallel_jobs(int count) {
-        {
-            const std::lock_guard lock(mutex_);
-            parallel_jobs_ = std::clamp(count, 1, max_parallel_jobs);
-        }
-        room_.notify_all();  // a lane waiting for room may now have it
-    }
-
-    int parallel_jobs() const { return parallel_jobs_; }
 
     // Which of a video's tasks lanes have taken.
     std::vector<bool> admitted(const JobRun& run) {
@@ -522,11 +485,6 @@ private:
     void drain_queue(Pool pool);
 
     const std::vector<VmafJob>& jobs_;
-    std::atomic<int> parallel_jobs_;  // changed under mutex_, read anywhere
-    const unsigned cores_;
-    // How many CPU lanes the run has: at least one, and never more than
-    // there are CPU tasks.
-    int lane_count_ = 1;
     std::vector<std::unique_ptr<JobRun>> runs_;
     std::atomic<bool> cancellation_reported_{false};
     // Guards what follows; `room_` is signalled whenever a lane may find
@@ -678,7 +636,7 @@ bool JobRun::begin() {
     if (!claimed_) {
         return false;
     }
-    options_ = scheduler_.share_cores(job_.options);
+    options_ = job_.options;
     began_ = scheduler_.cancel.now();
     paused_before_ = scheduler_.cancel.paused_seconds();
     started_utc_ = utc_text(std::chrono::system_clock::now());
@@ -742,8 +700,8 @@ PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
         report_pass_start(task, number, count, keys);
     };
     hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
-    return scheduler_.perceptual_runner(job_, job_.tasks[task].metric_keys, scheduler_.gpu_metrics_together,
-                                        scheduler_.concurrent_cpu_tasks(), hooks, scheduler_.cancel);
+    return scheduler_.perceptual_runner(job_, job_.tasks[task].metric_keys, scheduler_.gpu_metrics_together, hooks,
+                                        scheduler_.cancel);
 }
 
 void JobRun::report_pass(const PerceptualTaskOutput& output) {
@@ -1524,8 +1482,7 @@ void Scheduler::run() {
         runs_.push_back(std::make_unique<JobRun>(*this, index, jobs_[index]));
     }
     logger.info(std::string(app_log::run_start) + " " + std::to_string(jobs_.size()) +
-                " video(s), CPU metrics for up to " + std::to_string(parallel_jobs_.load()) +
-                " at once, GPU metrics one video at a time" +
+                " video(s), CPU metrics one task at a time, GPU metrics one video at a time" +
                 (gpu_metrics_together ? ", each video's in one pass" : ""));
     for (const std::unique_ptr<JobRun>& run : runs_) {
         logger.info(run->describe());
@@ -1541,35 +1498,19 @@ void Scheduler::run() {
             queues_[run->pool_of(task)].emplace_back(run.get(), task);
         }
     }
-    if (parallel_jobs_.load() > 1 && queues_[cpu_pool].empty() && !queues_[gpu_pool].empty() && runs_.size() > 1) {
-        // Issue #21: PSNR, SSIM and XPSNR in VMAF's GPU pass, say (plan_tasks).
-        logger.info("Every task of this run is on the GPU, one video at a time: CPU metrics for several videos at "
-                    "once do not apply");
-    }
-    // The GPU has one lane. The last lane runs on this thread. CPU lanes for
-    // the CPU tasks that may run at once: a video's heavy_cpu tasks count as
-    // one, which then has every core (share_cores).
-    int cpu_tasks_at_once = 0;
-    for (const std::unique_ptr<JobRun>& run : runs_) {
-        bool heavy = false;
-        for (std::size_t task = 0; task < run->task_count(); ++task) {
-            if (run->pool_of(task) == cpu_pool) {
-                const bool counted = !run->heavy_cpu(task) || !heavy;
-                heavy = heavy || run->heavy_cpu(task);
-                cpu_tasks_at_once += counted ? 1 : 0;
-            }
+    // One lane for the CPU's tasks, one at a time: each already runs on
+    // every core, so two at once only share them (measured: no faster). One
+    // lane for the GPU's. The last lane runs on this thread.
+    std::vector<Pool> lanes;
+    for (const Pool pool : {cpu_pool, gpu_pool}) {
+        if (!queues_[pool].empty()) {
+            lanes.push_back(pool);
         }
-    }
-    const int cpu_lanes = std::min(max_parallel_jobs, cpu_tasks_at_once);
-    lane_count_ = std::max(1, cpu_lanes);
-    std::vector<Pool> lanes(static_cast<std::size_t>(cpu_lanes), cpu_pool);
-    if (!queues_[gpu_pool].empty()) {
-        lanes.push_back(gpu_pool);
     }
     std::vector<std::thread> threads;
     for (std::size_t lane = 0; lane + 1 < lanes.size(); ++lane) {
         // Named in the log as the Python app named them.
-        std::string thread_name = lanes[lane] == gpu_pool ? "vmaf-gpu" : "vmaf-cpu-" + std::to_string(lane);
+        std::string thread_name = lanes[lane] == gpu_pool ? "vmaf-gpu" : "vmaf-cpu-0";
         threads.emplace_back([this, pool = lanes[lane], thread_name = std::move(thread_name)]() mutable {
             app_log::set_thread_name(std::move(thread_name));
             drain_queue(pool);
@@ -1618,7 +1559,7 @@ std::optional<Scheduler::Picked> Scheduler::next_task(Pool pool) {
 // Takes the task this queue may start now off it, or nothing when there is
 // no room for one. Called with mutex_ held.
 std::optional<Scheduler::Picked> Scheduler::take_next(Pool pool) {
-    if (busy_[pool] >= (pool == cpu_pool ? parallel_jobs_.load() : 1)) {
+    if (busy_[pool] >= 1) {
         return std::nullopt;
     }
     // The first task whose video is in progress, or that may start a new
@@ -1994,15 +1935,14 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                     job.result_distorted_path, job.gpu_answers.engine);
 }
 
-void run_jobs(const std::vector<VmafJob>& jobs, int parallel_jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, unsigned cores,
-              const CancelToken& cancel) {
-    Scheduler(jobs, parallel_jobs, events, runner, perceptual, gpu_metrics_together, cores, cancel).run();
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel) {
+    Scheduler(jobs, events, runner, perceptual, gpu_metrics_together, cancel).run();
 }
 
-void run_jobs(const std::vector<VmafJob>& jobs, int parallel_jobs, const RunEvents& events, const TaskRunner& runner,
-              unsigned cores, const CancelToken& cancel) {
-    run_jobs(jobs, parallel_jobs, events, runner, PerceptualRunner(), false, cores, cancel);
+void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
+              const CancelToken& cancel) {
+    run_jobs(jobs, events, runner, PerceptualRunner(), false, cancel);
 }
 
 CropPair job_crops(const VmafJob& job, const std::string& ffmpeg, const CancelToken& cancel) {
@@ -2053,14 +1993,14 @@ void calculate_saved_scores_of_other_bars(std::vector<VmafJob>& jobs, const std:
 
 // What the Scheduler refers to, kept here for as long as it runs.
 struct JobScheduler::Parts {
-    Parts(std::vector<VmafJob> jobs_given, int parallel_jobs, RunEvents events_given, TaskRunner runner_given,
-          PerceptualRunner perceptual_given, bool gpu_metrics_together, unsigned cores, CancelToken cancel_given)
+    Parts(std::vector<VmafJob> jobs_given, RunEvents events_given, TaskRunner runner_given,
+          PerceptualRunner perceptual_given, bool gpu_metrics_together, CancelToken cancel_given)
         : jobs(std::move(jobs_given)),
           events(std::move(events_given)),
           runner(std::move(runner_given)),
           perceptual(std::move(perceptual_given)),
           cancel(std::move(cancel_given)),
-          scheduler(jobs, parallel_jobs, events, runner, perceptual, gpu_metrics_together, cores, cancel) {}
+          scheduler(jobs, events, runner, perceptual, gpu_metrics_together, cancel) {}
 
     std::vector<VmafJob> jobs;  // planned anew only before the run (calculate_saved_scores_of_other_bars)
     const RunEvents events;
@@ -2070,10 +2010,10 @@ struct JobScheduler::Parts {
     Scheduler scheduler;  // last: it refers to the rest
 };
 
-JobScheduler::JobScheduler(std::vector<VmafJob> jobs, int parallel_jobs, RunEvents events, TaskRunner runner,
-                           PerceptualRunner perceptual, bool gpu_metrics_together, unsigned cores, CancelToken cancel)
-    : parts_(std::make_unique<Parts>(std::move(jobs), parallel_jobs, std::move(events), std::move(runner),
-                                     std::move(perceptual), gpu_metrics_together, cores, std::move(cancel))) {}
+JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
+                           bool gpu_metrics_together, CancelToken cancel)
+    : parts_(std::make_unique<Parts>(std::move(jobs), std::move(events), std::move(runner), std::move(perceptual),
+                                     gpu_metrics_together, std::move(cancel))) {}
 
 JobScheduler::~JobScheduler() = default;
 
@@ -2082,9 +2022,5 @@ void JobScheduler::run() { parts_->scheduler.run(); }
 void JobScheduler::calculate_saved_scores_of_other_bars(const std::string& ffmpeg) {
     vml::calculate_saved_scores_of_other_bars(parts_->jobs, ffmpeg, parts_->cancel);
 }
-
-void JobScheduler::set_parallel_jobs(int count) { parts_->scheduler.set_parallel_jobs(count); }
-
-int JobScheduler::parallel_jobs() const { return parts_->scheduler.parallel_jobs(); }
 
 }  // namespace vml

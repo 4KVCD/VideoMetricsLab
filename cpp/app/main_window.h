@@ -858,8 +858,6 @@ private:
     void set_run_ui_active(bool active);
     // Called from the writes' thread: locks run `run`'s saved-scores folders.
     void add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all);
-    int parallel_jobs() const;
-    void on_parallel_jobs_changed(bool on);
     void on_cancel_clicked();
     void on_pause_clicked();
     void on_job_started(int index);
@@ -1092,7 +1090,6 @@ private:
     QPushButton* run_button_ = nullptr;
     QPushButton* pause_button_ = nullptr;
     QPushButton* cancel_button_ = nullptr;
-    QCheckBox* parallel_jobs_check_ = nullptr;
     QPushButton* load_button_ = nullptr;
     // The videos' colours, shared by the graphs, and Metric Graphs.
     VideoColors* video_colors_ = nullptr;

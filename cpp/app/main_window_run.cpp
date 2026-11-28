@@ -416,7 +416,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
 // Runs `jobs` on a RunWorker of their own, its signals wired to the window.
 void MainWindow::start_run_worker(std::vector<VmafJob> jobs) {
     use_crop_store();  // black bars found are kept for the next run, beside the saved scores
-    auto* worker = new RunWorker(std::move(jobs), parallel_jobs(), settings_.gpu_metrics_together, settings_, this);
+    auto* worker = new RunWorker(std::move(jobs), settings_.gpu_metrics_together, settings_, this);
     worker_ = worker;
     connect(worker, &RunWorker::job_started, this, [this](int index) { on_job_started(index); });
     connect(worker, &RunWorker::task_progress, this,
@@ -660,23 +660,6 @@ void MainWindow::set_run_ui_active(bool active) {
     run_button_->setEnabled(!active);
     pause_button_->setEnabled(active);
     cancel_button_->setEnabled(active);
-    // Left enabled on purpose: it changes how fast the queue drains, never
-    // what any result means, and it is during a run that someone wants it.
-    parallel_jobs_check_->setEnabled(true);
-}
-
-int MainWindow::parallel_jobs() const { return parallel_jobs_check_->isChecked() ? max_parallel_jobs : 1; }
-
-void MainWindow::on_parallel_jobs_changed(bool /*on*/) {
-    // Applies the choice now, and remembers it for next time. A run under
-    // way takes it: ticking lets a waiting lane start the next video at once,
-    // and unticking stops another from starting without interrupting any.
-    const int count = parallel_jobs();
-    settings_.parallel_jobs = count;
-    save_settings();
-    if (worker_ != nullptr && worker_->isRunning()) {
-        worker_->set_parallel_jobs(count);
-    }
 }
 
 void MainWindow::on_cancel_clicked() {
