@@ -14,8 +14,7 @@
 
 namespace vml::app {
 
-RunWorker::RunWorker(std::vector<VmafJob> jobs, int parallel_jobs, bool gpu_metrics_together, Settings settings,
-                     QObject* parent)
+RunWorker::RunWorker(std::vector<VmafJob> jobs, bool gpu_metrics_together, Settings settings, QObject* parent)
     : QThread(parent),
       job_count_(jobs.size()),
       gpu_decode_(std::any_of(jobs.begin(), jobs.end(), [](const VmafJob& job) { return job.options.gpu_decode; })),
@@ -57,19 +56,18 @@ RunWorker::RunWorker(std::vector<VmafJob> jobs, int parallel_jobs, bool gpu_metr
         return container_frame_counter(environment_.ffprobe, cancel_, read)(video);
     });
     scheduler_ = std::make_unique<JobScheduler>(
-        std::move(jobs), parallel_jobs, std::move(events),
+        std::move(jobs), std::move(events),
         [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& on_progress,
                const StatusCallback& on_status, const CancelToken& token) {
             return run_job_task(environment_, job, options, on_progress, on_status, token);
         },
-        [this](const VmafJob& job, const std::vector<std::string>& keys, bool together, int concurrent_cpu_tasks,
-               const PerceptualHooks& hooks, const CancelToken& token) {
-            const PerceptualRequest request{environment_, job.source_info, job.distorted_info,
-                                            job.options,  job.perceptual_backends, job.cvvdp,
-                                            concurrent_cpu_tasks};
+        [this](const VmafJob& job, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
+               const CancelToken& token) {
+            const PerceptualRequest request{environment_, job.source_info,         job.distorted_info,
+                                            job.options,  job.perceptual_backends, job.cvvdp};
             return run_perceptual_task(request, keys, together, hooks, token);
         },
-        gpu_metrics_together, platform::logical_cores(), cancel_);
+        gpu_metrics_together, cancel_);
 }
 
 RunWorker::~RunWorker() = default;
@@ -92,8 +90,6 @@ void RunWorker::resume() {
     run_logger.info("Run: resumed");
     cancel_.resume();
 }
-
-void RunWorker::set_parallel_jobs(int count) { scheduler_->set_parallel_jobs(count); }
 
 void RunWorker::run() {
     // A background boundary: whatever goes wrong ends the videos the run had

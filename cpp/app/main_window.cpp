@@ -125,10 +125,6 @@ void log_tools(const ToolsStatus& status, const std::vector<GpuVendor>& gpus) {
     main_logger.info("GPUs: " + (vendors.empty() ? std::string("none detected") : vendors));
 }
 
-// The videos in progress at once: two with the CPU's metrics, and one more
-// on the GPU (the Python app's job_runner MAX_VIDEOS_IN_FLIGHT).
-constexpr int max_videos_in_flight = max_parallel_jobs + 1;
-
 }  // namespace
 
 namespace {
@@ -213,8 +209,8 @@ MainWindow::MainWindow() {
     // row is added.
     settings_ = Settings::load();
     set_metric_order(settings_.metric_order);  // before any list of metrics is made
-    logger.info(std::string("Settings: parallel CPU metrics ") + (settings_.parallel_jobs > 1 ? "on" : "off") +
-                ", GPU decode " + (settings_.default_gpu_decode ? "on" : "off") + ", VVC decoded on the " +
+    logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
+                ", VVC decoded on the " +
                 (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + ", VMAF v0.6.1 and NEG on " +
                 (settings_.default_vmaf_on_gpu ? "GPU" : "CPU") + ", CAMBI on " +
                 (settings_.default_cambi_on_gpu ? "GPU" : "CPU") + ", CIEDE2000 on " +
@@ -349,7 +345,10 @@ void MainWindow::changeEvent(QEvent* event) {
     // The palette change comes after the colour scheme's signal; the style
     // sheets resolve palette() from the palette, which the signal may have
     // come before.
-    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
+    // A contrast theme turned on or off, or changed, is a ThemeChange alone
+    // while the app has a palette of its own (VML Modern's).
+    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange ||
+        event->type() == QEvent::ThemeChange) {
         theme_changed();
     }
     QMainWindow::changeEvent(event);
@@ -371,10 +370,12 @@ void MainWindow::apply_theme_colours() {
     const QPalette palette = QApplication::palette();
     const std::tuple<bool, unsigned, unsigned> applied{theme::is_dark(), palette.window().color().rgba(),
                                                        palette.highlight().color().rgba()};
-    if (theme_applied_ == applied) {
+    const std::optional<theme::SystemColours> contrast = theme::system_contrast();
+    if (theme_applied_ == applied && contrast_applied_ == contrast) {
         return;
     }
     theme_applied_ = applied;
+    contrast_applied_ = contrast;
     theme::refresh();
     make_title_buttons();  // VML Modern chosen in Settings: its buttons too
     if (title_buttons_ != nullptr) {
@@ -1170,6 +1171,7 @@ void MainWindow::add_reference_row(QBoxLayout* layout) {
     // and a file dropped on it from a file manager.
     source_edit_ = new QLineEdit;
     source_edit_->setPlaceholderText(app::tr("Drop a video here, paste its path, or click Browse"));
+    source_edit_->setAccessibleName(app::tr("Reference"));
     connect(source_edit_, &QLineEdit::editingFinished, this, [this] { on_source_path_entered(); });
     source_edit_->installEventFilter(this);
     source_browse_button_ = new QPushButton(app::tr("Browse"));
@@ -1241,6 +1243,7 @@ void MainWindow::build_test_table() {
         other_columns.push_back(item.column);
     }
     distorted_table_ = new FillColumnTable(0, column_count, col_path, other_columns);
+    distorted_table_->setAccessibleName(app::tr("Test videos"));
     distorted_table_->keep_a_row_selected();  // the Options panel always has a row to show
     // Seeded from the same defaults a new row gets, so the headers agree with
     // the Settings tab.
@@ -1543,33 +1546,15 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_button_);
     run_row->addWidget(pause_button_);
     run_row->addWidget(cancel_button_);
-    // Here rather than in Settings, and still editable while a run is going:
-    // a long queue is when someone notices their CPU is half idle.
-    const unsigned cores = std::max(1u, platform::logical_cores());
-    run_row->addSpacing(16);
-    // A check box rather than a number: the choice is only one or two.
-    parallel_jobs_check_ = new QCheckBox(app::tr("Calculate CPU metrics for 2 videos in parallel"));
-    parallel_jobs_check_->setChecked(settings_.parallel_jobs >= max_parallel_jobs);
-    parallel_jobs_check_->setToolTip(app::tr(
-        "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a "
-        "many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for "
-        "it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run "
-        "is in progress: ticking it starts another video straight away, unticking it lets the running ones finish "
-        "first.\n\nOnly affects how fast results arrive, never what they are.",
-        {{"cores", cores}}) + "\n\n" +
-        // Issue #21: with VMAF on the GPU, PSNR, SSIM and XPSNR share its pass, in the GPU's one lane (plan_tasks).
-        app::tr("With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one "
-                "video at a time: this box then does not apply to them."));
-    connect(parallel_jobs_check_, &QCheckBox::toggled, this, [this](bool on) { on_parallel_jobs_changed(on); });
-    run_row->addWidget(parallel_jobs_check_);
     run_row->addStretch(1);
     layout->addLayout(run_row);
 
     status_label_ = new QLabel;
     layout->addWidget(status_label_);
-    // One line of text per running video, built once and hidden: lines
-    // appearing and disappearing mid-run would shift everything below them.
-    for (int i = 0; i < max_videos_in_flight; ++i) {
+    // One line of text per running video (job_runner.h's
+    // max_videos_in_flight), built once and hidden: lines appearing and
+    // disappearing mid-run would shift everything below them.
+    for (std::size_t i = 0; i < max_videos_in_flight; ++i) {
         auto* line = new WrappingLabel;
         theme::style(line, "color: {run_line};");
         line->setVisible(false);

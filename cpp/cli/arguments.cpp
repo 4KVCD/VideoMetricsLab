@@ -53,9 +53,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--no-gpu-decode |
                                    --gpu-decode {auto,nvidia,intel,amd}]
                                    [--vvc-decoder {gpu,cpu}] [--gpu NAME]
-                                   [--parallel N] [--frame-counts {check,skip}]
-                                   [--recalculate] [--difference]
-                                   [--test-remuxes {on,off}]
+                                   [--frame-counts {check,skip}] [--recalculate]
+                                   [--difference] [--test-remuxes {on,off}]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
                                    [--score-summary FOLDER]
@@ -104,7 +103,7 @@ const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filt
                                  [--stills-count N] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER]
-                                 {list,show,delete} [ITEM ...]
+                                 {list,show,delete,rebuild} [ITEM ...]
 )";
 
 const char* const report_usage = R"(usage: VideoMetricsLab-cli report [-h] [--json FILE] [--csv FOLDER]
@@ -375,8 +374,6 @@ R"(  --no-gpu-decode       decode the videos on the CPU
                         ("radeon"), on a PC with more than one; its maker's
                         decoder is tried first. auto: a discrete GPU first
                         (default: the app's)
-  --parallel N          videos calculated at once on the CPU, 1-2 (default:
-                        the app's)
   --frame-counts {check,skip}
                         when a video may be out of sync with the reference
                         (fewer frames were compared than its length should
@@ -591,9 +588,13 @@ The comparisons the app has saved (Settings > Saved Results > Folder, the
 Saved Results tab), without their videos: their files may be gone.
 
 positional arguments:
-  {list,show,delete}    list: every saved comparison, newest first, with its
+  {list,show,delete,rebuild}
+                        list: every saved comparison, newest first, with its
                         ID; show: the scores of those ITEM names, as compare
-                        gives them; delete: those ITEM names (asks nothing)
+                        gives them; delete: those ITEM names (asks nothing);
+                        rebuild: read every saved comparison's folder into
+                        the index again (Settings > Saved Results > Rebuild
+                        index)
   ITEM                  a saved comparison's ID, or the first hex digits of
                         it (at least 6; 12 to delete), or for show a test
                         video's path: every comparison of that video
@@ -1628,13 +1629,17 @@ Parser compare_parser(CompareArguments& parsed) {
         option({"--vvc-decoder"},
                [&parsed](const std::string& value) { parsed.vvc_decoder = choice(value, {"gpu", "cpu"}); }),
         option({"--gpu"}, [&parsed](const std::string& value) { parsed.gpu = value; }),
+        // No longer used (the CPU's metrics run one video at a time), still
+        // taken so scripts that give it keep working: compare says it is
+        // ignored. Not in the usage or the help.
         option({"--parallel"},
                [&parsed](const std::string& value) {
                    const std::optional<long long> number = python_int(value);
                    if (!number) {
                        throw ArgumentError{"invalid int value: " + python_string_repr(value)};
                    }
-                   parsed.parallel = static_cast<int>(std::stoi(choice(std::to_string(*number), {"1", "2"})));
+                   parsed.parallel = static_cast<int>(std::clamp<long long>(
+                       *number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
                }),
         option({"--frame-counts"},
                [&parsed](const std::string& value) { parsed.frame_counts = choice(value, {"check", "skip"}); }),
@@ -1747,9 +1752,9 @@ Parser saved_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
         help(std::string(saved_usage) + saved_sections + examples),
-        {{}, "{list,show,delete}", Nargs::one, true,
+        {{}, "{list,show,delete,rebuild}", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) {
-             parsed.action = choice(values.front(), {"list", "show", "delete"});
+             parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild"});
          }},
         {{}, "ITEM", Nargs::one_or_more, false,
          [&parsed](const std::vector<std::string>& values) { parsed.items = values; }},
@@ -1788,7 +1793,10 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
     if (parsed.action == "list" && !parsed.items.empty()) {
         return "list takes no ITEM (--filter narrows it)";
     }
-    if (parsed.action != "list" && parsed.items.empty()) {
+    if (parsed.action == "rebuild" && !parsed.items.empty()) {
+        return "rebuild takes no ITEM: it reads every saved comparison";
+    }
+    if (parsed.action != "list" && parsed.action != "rebuild" && parsed.items.empty()) {
         return parsed.action + " needs at least one ITEM: a saved comparison's ID (saved list gives them)";
     }
     if (parsed.action != "list" && parsed.filter) {
@@ -1800,7 +1808,7 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
     if (parsed.action != "show" && writes) {
         return "the scores' options (--csv, --segments...) are show's";
     }
-    if (parsed.action == "delete" && output.json_path) {
+    if ((parsed.action == "delete" || parsed.action == "rebuild") && output.json_path) {
         return "argument --json: only with list and show";
     }
     return std::nullopt;

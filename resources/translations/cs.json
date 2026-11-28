@@ -10,6 +10,7 @@
   "Save stills": "Uložit statické snímky",
   "Save summary": "Uložit souhrn",
   "Arrow: Save as...": "Šipka: Uložit jako...",
+  "Windows' contrast theme sets the colors while it is on. The accent, theme and looks chosen here apply once it is off.": "Dokud je zapnutý kontrastní motiv Windows, určuje barvy on. Akcent, motiv a vzhledy zvolené zde se použijí, až ho vypnete.",
   "Add": "Přidat",
   "Title on the graph:": "Název v grafu:",
   "Show frame {frame} in Video Compare": "Zobrazit snímek {frame} v Porovnání videa",
@@ -533,7 +534,7 @@
   "Video preparation (calculation only)": "Příprava videa (jen pro výpočet)",
   "Auto": "Automaticky",
   "libvmaf threads:": "Vlákna libvmaf:",
-  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core, or half of them for each video when two are calculated in parallel.": "Řídí výpočet VMAF, PSNR a SSIM v libvmaf, ne XPSNR ani dekódování videa.\n\nAutomaticky použije všechna jádra, nebo polovinu na video, když se počítají dvě videa souběžně.",
+  "Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every core.": "Řídí výpočet VMAF, PSNR a SSIM v libvmaf, ne XPSNR ani dekódování videa.\n\nAutomaticky použije všechna jádra.",
   "libvmaf frame subsample:": "Vzorkování snímků libvmaf:",
   "1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain values at libvmaf's sampled frames.": "1 = každý snímek. Platí pro VMAF, PSNR a SSIM. XPSNR se počítá pro každý snímek; společné běhy uchovávají jeho hodnoty ve snímcích vzorkovaných libvmaf.",
   "The display CVVDP predicts visible differences on. The score depends on the display as much as on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen in Settings. Saving a preset of your own makes it that default.": "Displej, pro který CVVDP předpovídá viditelné rozdíly. Skóre závisí na displeji stejně jako na videu, proto porovnávejte videa hodnocená pro stejný displej.\n\nNová videa začínají s předvolbou zvolenou v Nastavení. Uložením vlastní předvolby se z ní tato výchozí stane.",
@@ -556,8 +557,6 @@
   "Calculate metrics": "Spočítat metriky",
   "Pause": "Pozastavit",
   "Cancel": "Zrušit",
-  "Calculate CPU metrics for 2 videos in parallel": "CPU metriky 2 videí najednou",
-  "Runs CPU metric work for two videos simultaneously on this {cores}-core machine. libvmaf does not keep a many-core CPU busy on its own, so a second video largely fills the idle capacity rather than competing for it. libvmaf threads left on Auto are shared: each video gets half the cores.\n\nCan be changed while a run is in progress: ticking it starts another video straight away, unticking it lets the running ones finish first.\n\nOnly affects how fast results arrive, never what they are.": "Počítá metriky CPU pro dvě videa současně na tomto počítači s {cores} jádry. Samotná libvmaf vícejádrový CPU plně nevytíží, takže druhé video většinou využije volnou kapacitu, místo aby o ni soupeřilo. Vlákna libvmaf ponechaná na Automaticky se rozdělí: každé video dostane polovinu jader.\n\nLze měnit během běhu: zaškrtnutí ihned spustí další video, zrušení zaškrtnutí nechá běžící nejprve dokončit.\n\nOvlivňuje jen to, jak rychle výsledky přijdou, nikdy výsledky samotné.",
   "  Click \"Locate ffmpeg.exe\" to point at it.": "  Klikněte na Najít ffmpeg.exe a zadejte jeho umístění.",
   "ffmpeg not usable": "ffmpeg nelze použít",
   "\n\nffmpeg was looked for at:\n  {path}": "\n\nffmpeg byl hledán v:\n  {path}",
@@ -1288,7 +1287,6 @@
   "{label}'s statistics are of the whole seconds these frames are in.": "Statistiky {label} jsou z celých sekund, do kterých tyto snímky spadají.",
   "{label} scores whole videos only: it has no score for part of one.": "{label} hodnotí jen celá videa: pro jejich část skóre nemá.",
   " — frames {first} to {last}": " — snímky {first} až {last}",
-  "With VMAF on the GPU, PSNR, SSIM and XPSNR are usually calculated in its pass, and the GPU takes one video at a time: this box then does not apply to them.": "Když VMAF běží na GPU, PSNR, SSIM a XPSNR se obvykle počítají v jeho průchodu a GPU zpracovává jedno video po druhém: na ně se pak tato volba nevztahuje.",
   "A frame is weak where:": "Snímek je slabý, kde:",
   "Add condition": "Přidat podmínku",
   "CVVDP scores each second: a row is its second's first frame, and a dip is the seconds within 1 s of a worse one.": "CVVDP hodnotí každou sekundu: řádek je první snímek své sekundy a propad tvoří sekundy do 1 s od horší.",
@@ -1498,7 +1496,17 @@
   "Ready": "Připraveno",
   "Ready: no test videos ticked.": "Připraveno: nejsou zaškrtnuta žádná testovací videa.",
   "Ready: {videos}, {metrics}.": "Připraveno: {videos}, {metrics}.",
-  "{low} to {high} metrics": "{low} až {high} metrik"
+  "Frame shown": "Zobrazený snímek",
+  "Timeline": "Časová osa",
+  "Loop: seconds before": "Smyčka: sekundy před",
+  "Loop: frames before": "Smyčka: snímky před",
+  "Loop: seconds after": "Smyčka: sekundy po",
+  "Loop: frames after": "Smyčka: snímky po",
+  "{low} to {high} metrics": "{low} až {high} metrik",
+  "Rebuild index": "Znovu sestavit index",
+  "Reading the saved results' folders...": "Čtení složek uložených výsledků...",
+  "Only needed if saved comparisons were changed outside this version of the app: reads every saved folder again into the index. Nothing is deleted or scored again.": "Potřeba jen tehdy, pokud byla uložená porovnání změněna mimo tuto verzi aplikace: znovu načte každou uloženou složku do indexu. Nic se nesmaže ani znovu nehodnotí.",
+  "The index could not be made in this folder; the saved results are read from their folders.": "Index v této složce nelze vytvořit; uložené výsledky se čtou z jejich složek."
  },
  "plurals": {
   "Deleted the saved scores of {count} comparison.": [
@@ -1695,6 +1703,7 @@
   "Click to open the Videos tab: the failed video's row says more.": ["Kliknutím otevřete kartu Videa: více řekne řádek videa, které selhalo.", "Kliknutím otevřete kartu Videa: více řeknou řádky videí, která selhala.", "Kliknutím otevřete kartu Videa: více řeknou řádky videí, která selhala."],
   "{count} metric": ["{count} metrika", "{count} metriky", "{count} metrik"],
   "{count} metric each": ["{count} metrika u každého", "{count} metriky u každého", "{count} metrik u každého"],
-  "{count} test video ticked": ["{count} zaškrtnuté testovací video", "{count} zaškrtnutá testovací videa", "{count} zaškrtnutých testovacích videí"]
+  "{count} test video ticked": ["{count} zaškrtnuté testovací video", "{count} zaškrtnutá testovací videa", "{count} zaškrtnutých testovacích videí"],
+  "Read {count} saved comparison into the index.": ["Do indexu načteno {count} uložené porovnání.", "Do indexu načtena {count} uložená porovnání.", "Do indexu načteno {count} uložených porovnání."]
  }
 }

@@ -180,6 +180,10 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     check_item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
     check_item->setCheckState(Qt::Checked);
     distorted_table_->setItem(row, col_check, check_item);
+    // The remove mark's cell, for what a screen reader says of it (new_item).
+    if (const auto* marks = dynamic_cast<const RemoveMarkDelegate*>(distorted_table_->itemDelegateForColumn(col_remove))) {
+        distorted_table_->setItem(row, col_remove, marks->new_item());
+    }
 
     auto* path_item = new QTableWidgetItem(name_of(path));
     path_item->setToolTip(text_of(path));  // the full path on hover
