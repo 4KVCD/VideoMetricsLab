@@ -62,8 +62,8 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
    the comparison recipe and each metric's request, not where or how it is
    calculated. A saved score fills in its metric, and a task whose metrics
    are all saved is left out.
-4. The CPU's queue runs two tasks at once at most (the parallel jobs
-   setting), the GPU's one. GPU work runs in a process of its own
+4. The CPU's queue and the GPU's each run one task at a time (a task on
+   the CPU already uses every core). GPU work runs in a process of its own
    (`isolated.h`): a crash in libvmaf, Vship or the GPU's driver ends that
    process, not the run, and FFmpeg's filters then calculate VMAF and the
    others on the CPU, and the app's engines SSIMULACRA2 and Butteraugli.

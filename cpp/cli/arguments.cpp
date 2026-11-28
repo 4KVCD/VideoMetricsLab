@@ -53,9 +53,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--no-gpu-decode |
                                    --gpu-decode {auto,nvidia,intel,amd}]
                                    [--vvc-decoder {gpu,cpu}] [--gpu NAME]
-                                   [--parallel N] [--frame-counts {check,skip}]
-                                   [--recalculate] [--difference]
-                                   [--test-remuxes {on,off}]
+                                   [--frame-counts {check,skip}] [--recalculate]
+                                   [--difference] [--test-remuxes {on,off}]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
                                    [--score-summary FOLDER]
@@ -375,8 +374,6 @@ R"(  --no-gpu-decode       decode the videos on the CPU
                         ("radeon"), on a PC with more than one; its maker's
                         decoder is tried first. auto: a discrete GPU first
                         (default: the app's)
-  --parallel N          videos calculated at once on the CPU, 1-2 (default:
-                        the app's)
   --frame-counts {check,skip}
                         when a video may be out of sync with the reference
                         (fewer frames were compared than its length should
@@ -1632,13 +1629,17 @@ Parser compare_parser(CompareArguments& parsed) {
         option({"--vvc-decoder"},
                [&parsed](const std::string& value) { parsed.vvc_decoder = choice(value, {"gpu", "cpu"}); }),
         option({"--gpu"}, [&parsed](const std::string& value) { parsed.gpu = value; }),
+        // No longer used (the CPU's metrics run one video at a time), still
+        // taken so scripts that give it keep working: compare says it is
+        // ignored. Not in the usage or the help.
         option({"--parallel"},
                [&parsed](const std::string& value) {
                    const std::optional<long long> number = python_int(value);
                    if (!number) {
                        throw ArgumentError{"invalid int value: " + python_string_repr(value)};
                    }
-                   parsed.parallel = static_cast<int>(std::stoi(choice(std::to_string(*number), {"1", "2"})));
+                   parsed.parallel = static_cast<int>(std::clamp<long long>(
+                       *number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
                }),
         option({"--frame-counts"},
                [&parsed](const std::string& value) { parsed.frame_counts = choice(value, {"check", "skip"}); }),

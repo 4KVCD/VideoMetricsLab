@@ -54,8 +54,7 @@ decode of each video as VMAF on the GPU and PSNR, SSIM and XPSNR in the app
 (where they cannot share a decode, it decodes the videos once more). A video that is not PQ is refused, with
 the reason in its log; its other metrics are still scored. It is not
 calculated in resolution tests.
-4. Choose **Calculate metrics**. Optional two-job parallelism can help on large
-   CPUs, but increases resource use and is not always faster.
+4. Choose **Calculate metrics**.
 5. Inspect per-frame curves in **Metric Graphs**. Click a metric's mean column
    to show its detailed statistics. The save icon at the statistics card's
    top right saves the table as shown (the frame range's when one is
@@ -822,7 +821,6 @@ $run.videos[0].metrics.vmaf.score
 | `--gpu NAME` | The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP, on a PC with more than one: its name as Windows gives it, or a part of it (`radeon`, `"rtx 5090"`), with `#2` for the second of two GPUs of one name; its maker's decoder is tried first. `auto`: a discrete GPU first. A name no GPU has is refused, with the GPUs there are, and so is a part that more than one GPU's name has, with those GPUs. Left out: as Settings > Metrics > GPU metrics sets it. |
 | `--vvc-decoder gpu\|cpu` | Decode a VVC video on the GPU (vvdec-vulkan, experimental) or on the CPU (VVdeC). The scores are the same. Left out: as Settings > Metrics > GPU metrics sets it (the CPU unless changed). |
 | `--threads N` | libvmaf threads. Left out: automatic. |
-| `--parallel 1\|2` | Videos calculated at once on the CPU. |
 | `--frame-counts check\|skip` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. check: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; skip: don't. Default: Settings > Storage. |
 | `--recalculate` | Ignore saved scores. |
 | `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Recognize test videos remuxed after scoring** (off unless changed). |

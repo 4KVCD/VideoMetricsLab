@@ -30,12 +30,6 @@ struct VmafOptions;
 // graphs while no format is ticked.
 std::vector<std::string> exported_items(const Settings& settings);
 
-// Above this many logical cores, a new install scores two videos at once.
-constexpr unsigned parallel_by_default_above_cores = 12;
-
-// The parallel-jobs setting a PC with `cores` logical cores starts with.
-int default_parallel_jobs(unsigned cores);
-
 // The environment variable that names the folder of the app's own files in
 // place of the user's home/.videometricslab: a profile of its own, for the
 // window and the command line alike.
@@ -137,8 +131,6 @@ struct Settings {
     std::string weak_segment_profiles_json = "[]";
     std::string weak_segment_profile;
 
-    // How many videos to score at once (1 or 2).
-    int parallel_jobs = 1;
     // Calculate a video's GPU metrics in one Vship pass; otherwise one at a
     // time.
     bool gpu_metrics_together = false;
