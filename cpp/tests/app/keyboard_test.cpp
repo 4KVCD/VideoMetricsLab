@@ -297,6 +297,56 @@ TEST(Keyboard, SavedKeysThatClashAreLeftOutAsTheyAreRead) {
     EXPECT_EQ(read.at("show_source"), std::vector<QKeySequence>{QKeySequence(Qt::Key_Delete)});
 }
 
+// Settings > Shortcuts from the keyboard: a row's reset keeps the focus on
+// that row (the table filled anew deleted the focused button, and the focus
+// went to the window's tab bar), and a held Delete removes one key.
+TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) {
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(tabs->count() - 1);
+    QApplication::processEvents();
+    window_->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
+    auto* page = window_->findChild<ShortcutsPage*>();
+    ASSERT_NE(page, nullptr);
+    auto* sections = window_->findChild<QTabWidget*>("settingsSections");
+    ASSERT_NE(sections, nullptr);
+    sections->setCurrentWidget(page);
+    QApplication::processEvents();
+    auto* table = page->findChild<QTableWidget*>("shortcutsTable");
+    ASSERT_NE(table, nullptr);
+    const auto row_of = [table](const QString& id) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->item(row, 0) != nullptr && table->item(row, 0)->data(Qt::UserRole).toString() == id) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    ASSERT_TRUE(page->bind("export_all", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    QWidget* reset = table->cellWidget(row_of("export_all"), 3);
+    ASSERT_NE(reset, nullptr);
+    reset->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(reset, Qt::Key_Space);
+    QApplication::processEvents();
+    EXPECT_EQ(keys_for("export_all"), std::vector<QKeySequence>{QKeySequence(Qt::CTRL | Qt::Key_E)});
+    EXPECT_EQ(QApplication::focusWidget(), table);
+    EXPECT_EQ(table->currentRow(), row_of("export_all"));
+    // Two keys, Delete held on the first: one goes.
+    ASSERT_TRUE(page->bind("export_all", 1, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
+    table->setCurrentCell(row_of("export_all"), 1);
+    table->setFocus();
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+    QApplication::sendEvent(table, &press);
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), true);
+    QApplication::sendEvent(table, &held);
+    EXPECT_EQ(keys_for("export_all").size(), 1U);
+    page->reset_all();
+    tabs->setCurrentIndex(0);
+}
+
 TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const KeyBindings bindings{{"calculate", {QKeySequence(Qt::CTRL | Qt::Key_R)}}, {"cancel", {}}};
     const std::string json = key_bindings_json(bindings);
