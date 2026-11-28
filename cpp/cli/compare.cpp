@@ -901,7 +901,8 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
             store_result(*cache_folder, result.source, target.saved_path(), target.request.recipe, result,
                          platform::path_text(target.path.stem()), target.saved_metrics);
         } catch (const std::exception& error) {
-            progress.message(target.label() + ": the scores could not be saved (" + error.what() + ")");
+            // With -q too: the run looks right, and nothing would say they are not kept.
+            progress.problem(target.label() + ": the scores could not be saved (" + error.what() + ")");
         }
     };
     // A metric that fell back from the GPU, to the CPU or to stock Vship
