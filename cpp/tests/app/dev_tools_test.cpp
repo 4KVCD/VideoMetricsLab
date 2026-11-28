@@ -61,6 +61,35 @@ struct ResultSpies {
     QSignalSpy cancelled;
 };
 
+// A faked run over a video scored already (nothing left to plan) runs, and
+// can be cancelled, as over one not scored: it did not fail at once as
+// having no task.
+TEST(DevTools, AFakedRunOverAScoredVideoRuns) {
+    VmafJob scored = job_with_saved_scores();
+    scored.tasks.clear();
+    {
+        RunWorker worker({scored}, false, Settings{}, nullptr, FakeRun::endless);
+        ResultSpies spies(worker);
+        QSignalSpy started(&worker, &RunWorker::job_started);
+        QSignalSpy progress(&worker, &RunWorker::task_progress);
+        worker.start();
+        ASSERT_TRUE(progress.wait(30000) || progress.count() > 0);
+        EXPECT_EQ(started.count(), 1);
+        worker.cancel();
+        ASSERT_TRUE(worker.wait(30000));
+        EXPECT_EQ(spies.cancelled.count(), 1);
+        EXPECT_EQ(spies.failed.count() + spies.finished.count() + spies.partly.count(), 0);
+    }
+    {
+        RunWorker worker({scored}, false, Settings{}, nullptr, FakeRun::failing);
+        QSignalSpy failed(&worker, &RunWorker::job_failed);
+        worker.start();
+        ASSERT_TRUE(worker.wait(30000));
+        ASSERT_EQ(failed.count(), 1);
+        EXPECT_TRUE(failed.at(0).at(1).toString().contains("fake")) << failed.at(0).at(1).toString().toStdString();
+    }
+}
+
 // A faked run that fails, or is cancelled, gives its video no result: the
 // window then neither saves scores (save_job_result, on a finished or partly
 // failed video only) nor changes the row's earlier ones. A real run gives a
