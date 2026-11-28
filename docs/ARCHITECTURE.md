@@ -67,10 +67,6 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
    (`isolated.h`): a crash in libvmaf, Vship or the GPU's driver ends that
    process, not the run, and FFmpeg's filters then calculate VMAF and the
    others on the CPU, and the app's engines SSIMULACRA2 and Butteraugli.
-   Within a run, the process that scored one video's VMAF pass is kept for
-   the next (`KeptWorkers`), unless it failed or its GPU decoding did; a
-   pass that fails in a kept process is tried once more in a new one. A
-   kept process that waits 10 s unused ends, and all end with the run.
 5. Each task's scores come back as a `MetricResultSet` (`results.h`): each
    metric's frame or sequence result, with its provenance.
 6. The window shows each result as it arrives, saves its scores off its
@@ -200,19 +196,14 @@ sees events on its own thread, in the order they were sent. File writes run
 on one thread of their own, in the order they were asked for, and closing
 the window ends the run and waits for them.
 
-## The window's interfaces
+## The window's interface
 
-The window has two interfaces, chosen in Settings > Window > Interface
-(`app/theme.h`):
-
-- **VML Classic:** the system's style (windows11 on Windows, Fusion on
-  macOS) with its own palette, and no style sheet of the app's own.
-- **VML Modern:** Fusion, with a palette and one application style sheet
-  made from Modern's colours and the accent.
-
-Both follow light and dark. A panel is laid out once, for both. What
-differs is drawn by the style sheet, from a role a widget is given with
-`theme::set_role`:
+The window's interface is VML Modern (`app/theme.h`): Fusion, with a
+palette and one application style sheet made from Modern's colours and the
+accent. It follows light and dark. (VML Classic, the system's own style,
+was retired in #249; a setting saved as Classic opens in Modern.) What a
+widget is drawn as comes from the style sheet, from a role it is given
+with `theme::set_role`:
 
 | Role | For | In Modern |
 | --- | --- | --- |
@@ -225,13 +216,12 @@ differs is drawn by the style sheet, from a role a widget is given with
 | `separator` | a line between a toolbar's groups (`theme::separator()`) | a line of the border colour |
 | `segmented` | a tab bar of a few choices, and its tab widget (Settings' sections, Metric Graphs' metrics) | a row of pills, the current one in the accent |
 | `notice` | a label set apart: what a run locks, say | a tinted strip |
-| `unboxed` | a group box only Classic frames (`theme::classic_box`) | no box, no title: its cards are the boxes |
+| `unboxed` | a group box that only holds cards | no box, no title: its cards are the boxes |
 | `footer` | a strip of buttons along a card's bottom | a strip of the card's alternate colour |
 | `title`, `hint` | a card's title and the line beside it | semibold; muted |
 | `choice` | a frame picked as a whole, with a `checked` property (Settings' interface cards) | a raised card, the one picked tinted and edged in the accent |
 | `segments` | a row of checkable buttons, one of a few (Settings' Theme) | a sunken strip, the one picked raised |
 
-Classic draws every role alike, as the system draws the widget.
 
 In a Windows contrast theme (Settings > Accessibility > Contrast themes),
 VML Modern draws in the theme's colours alone (`theme::system_contrast`,
@@ -264,13 +254,12 @@ buttons' state has changed (Qt 6.12, QTBUG-152532), so every click came twice, a
 menu closed as it opened and double clicks went unseen. It also shows the system menu for
 Alt+Space, the icon and a right-click, with Minimize and Maximize enabled
 (Qt's own menu for Alt+Space would have them off). The bar is made when the
-window is built, so it follows the interface the app started in, and not in
-high-contrast mode, where the system's colours belong. Its three buttons
-(`TitleButtons`: a run's progress, the theme, an update) are VML Modern's on
+window is built, and not in a contrast theme, where the system's colours
+belong. Its three buttons
+(`TitleButtons`: a run's progress, the theme, an update) are there on
 every system: in the bar, or at the tab bar's right end where there is none,
 before the export indicator and the Export button, which is the tab bar's
-last in both interfaces. VML Classic has the progress button alone, there
-too. It is
+last. The progress button is
 always there; what it shows (Ready, the run's progress, Done or Cancelled
 until the ticks change) is `RunBadge`'s (`app/run_badge.h`).
 
@@ -297,20 +286,14 @@ When you add to the window:
 - **A role is one of the table's.** A new one needs its rule in
   `modern_style_sheet` first. `vml_appearance_tests` fails on a role the
   style sheet doesn't style: misspelt, or added without its rule.
-- **A hint's slant is `{hint_style}`** in a `theme::style` template: italic
-  in Classic, upright in Modern. A widget whose own sheet only Classic
-  should draw uses `theme::style_classic`.
-- **Classic stays as it is.** Layout that is Modern's alone is built with
-  `theme::container` (a card, a toolbar or a footer whose margins are
-  Modern's only), `theme::modern_only` and `theme::classic_only` (a widget
-  one interface shows), and `theme::classic_box` (a group box Classic frames
-  and titles, Modern leaves unboxed). Each follows the interface applied.
+- **Room by role.** A card, a toolbar or a footer is built with
+  `theme::container`, whose margins are the role's at the text size in use.
 - **Colour nothing in a panel by hand.** A colour comes from the palette, from
-  `theme::color`, or from a role. Anything else shows in one interface and not
-  the other.
-- **Look at the change in both interfaces**, light and dark.
-  `vml_appearance_tests` saves every tab in each when `VML_UI_SNAPSHOTS` names
-  a folder (`CONTRIBUTING.md`).
+  `theme::color`, or from a role. Anything else misses the looks and the
+  contrast themes.
+- **Look at the change in light and dark.** `vml_appearance_tests` saves
+  every tab in each when `VML_UI_SNAPSHOTS` names a folder
+  (`CONTRIBUTING.md`).
 
 ### Buttons that open a panel
 
@@ -372,8 +355,8 @@ not the first. Each rule here is one a reviewer can check.
   what it describes; so does what a control's own row says of a click on
   it (Delete...'s result, drawn bold, then faded to its muted line; Remove
   all's "click again"). No window opens to say something worked.
-- **A setting that shows only after a restart** (the language, VML
-  Classic) asks at once, in the app's own question: Restart now or Later.
+- **A setting that shows only after a restart** (the language) asks at
+  once, in the app's own question: Restart now or Later.
   Later, and any change during a run (a restart would stop it), leaves a
   note in the indicator until clicked.
 - **A line in the tab bar's indicator** (`ExportIndicator`: an export's
@@ -445,16 +428,26 @@ says how each went in one place. A new export is one of the two.
 **A quick save saves what a card shows.** Every card that shows something
 exportable (a table or list, a graph, the statistics, BD-rate's table and
 chart, the Bitrate Viewer's graph, Video Compare's frame pair) has a save
-icon (`SaveButton`, quick_save.h) in its top-right corner.
+button (`SaveButton`, quick_save.h) in its top-right corner (issue #261): a
+glyph for its kind (a picture for a PNG, a small table for data), words
+saying what it saves ("Save graph", "Save statistics"), and an arrow.
 - One click saves what the card shows (its metric, conditions, dips, range
   and videos) into the export folder (Settings' Export folder, Documents
   where it is blank), in the formats Settings > Storage > *Quick saves*
   names: JSON and/or CSV for data, PNG for a graph. Its files are named as
   the Save dialog suggests them (`suggested_file_name`).
+- One button saves one thing: a picture or data, never both, and nothing
+  else changes what a click saves. Anything more (the difference the band
+  shows, a graph's data) is its own Save as... item.
+- Its words never name a format, so they don't change with *Quick saves*.
+  Its minimum width is its glyph and arrow: where its row has no room for
+  its words (a narrow window, a long translation) it shows those alone, so
+  it never widens the window. Its accessible name is its words.
 - Its tooltip says what it will save, in which formats, and where. Where it
   can't save, it is grayed and its tooltip says why: before the click, not
   in a window after it.
-- A right-click on it, or on the card's view, offers Save as...: the same
+- Its arrow (on the press, as a menu opens), Alt+Down, the menu key, or a
+  right-click on it or on the card's view, offers Save as...: the same
   saves one at a time, each with the Save dialog (`Dialogs::save_file`).
   Items read "{What} as {FORMAT}...": "Graph as PNG...", "Worst frames as
   CSV...", JSON before CSV; "..." (three ASCII dots) ends every item that
@@ -500,18 +493,20 @@ control before the click. The after-run export says only where it fails.
 ### Adding an export
 
 **A new tab or card that shows data** gets, in the same change:
-- a `SaveButton` in the card's top-right corner, its `why_not` and
+- a `SaveButton` in the card's top-right corner, its words ("Save
+  {what}", never a format) and kind (`SaveKind`: picture or data), its
+  `why_not` and
   `describe` saying what it saves or why it can't (grayed), its `save`
   going through `QuickSaves::save`: what it reads of the card is taken at
   the click, and its files are made and written on the file writer, so the
   window answers meanwhile;
-- its Save as... items on a right-click, "{What} as {FORMAT}...", JSON
-  before CSV.
+- its Save as... items on its arrow and a right-click, "{What} as
+  {FORMAT}...", JSON before CSV.
 
 A table, list or chart that is not data to save (a list of files to read,
 one to pick from) is marked `not_exported`, with why. The appearance tests
 (`EveryCardThatShowsDataHasASaveIcon`) fail on any other without a save
-icon on its card.
+button on its card.
 
 **A new kind of data** decides, and says in its change:
 - whether it is an archive item: then a key in `export_item_keys`, which
@@ -525,7 +520,7 @@ icon on its card.
 
 **Settings say what is written**, and nothing else does: *Exports include*
 (`Settings::export_items`, `export_formats`, `export_zip`) for the archive,
-*Quick saves* (`Settings::quick_save_formats`) for the save icons, each a
+*Quick saves* (`Settings::quick_save_formats`) for the save buttons, each a
 settings.json key. A new file format is:
 - a key in `export_format_keys`, in the order everything lists it (JSON,
   CSV, then the new one), with its tooltip in *Exports include*'s row

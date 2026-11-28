@@ -77,10 +77,6 @@ struct ProcessOptions {
     // than at this one's, on Windows; elsewhere a lowered priority cannot be
     // raised again, and the program keeps this one's.
     bool at_least_normal_priority = false;
-    // A pipe to the program's standard input, which write_input() writes and
-    // close_input() closes (the program then finds the end of its input).
-    // Without it the program's input is empty (NUL, /dev/null).
-    bool input_pipe = false;
 };
 
 // A program run to its end: its exit code, everything it wrote to standard
@@ -126,14 +122,6 @@ public:
     // program closed it, otherwise the system's error code for the read
     // that failed while it was open (Windows' GetLastError, elsewhere errno).
     int output_error() const;
-
-    // Writes `text` to the program's standard input (ProcessOptions::
-    // input_pipe): false once the program has closed it or ended, after
-    // close_input(), or without the pipe. One thread at a time.
-    bool write_input(std::string_view text);
-
-    // Closes the program's standard input, whose end it then reads.
-    void close_input();
 
     // Waits until `bytes` of standard output are waiting to be read, the
     // program has ended, or `stop` is set, so that one read takes them at

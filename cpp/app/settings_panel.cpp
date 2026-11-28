@@ -56,6 +56,7 @@
 #include "file_writes.h"
 #include "formatting.h"
 #include "i18n.h"
+#include "key_bindings.h"
 #include "in_place_name.h"
 #include "metric_list.h"
 #include "metric_order.h"
@@ -63,6 +64,8 @@
 #include "saved_deletion.h"
 #include "saved_score_details.h"
 #include "segment_rules_editor.h"
+#include "shortcuts.h"
+#include "shortcuts_page.h"
 #include "theme.h"
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
@@ -88,6 +91,40 @@ namespace {
 
 const app_log::Logger logger("vml.settings_panel");
 
+// The tooltip of Use the keyboard shortcuts, with some of the keys in use
+// (key_bindings.h) as the system names them (Cmd on the Mac).
+QString keyboard_shortcuts_tip() {
+    const auto first = [](const char* id) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        return keys.empty() ? QString() : keys.front().toString(QKeySequence::NativeText);
+    };
+    QStringList some;
+    for (const char* id : {"calculate", "add_videos"}) {
+        if (const QString keys = first(id); !keys.isEmpty()) {
+            some.append(keys);
+        }
+    }
+    // The first and the last tab's keys (Ctrl+1 ... Ctrl+8), the last from
+    // the key table, not named here.
+    const char* last_tab = nullptr;
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::tabs) {
+            last_tab = action.id;
+        }
+    }
+    if (last_tab != nullptr && !first("tab_1").isEmpty() && !first(last_tab).isEmpty()) {
+        some.append(first("tab_1") + QString::fromUtf8(" \xE2\x80\xA6 ") + first(last_tab));
+    }
+    const auto native = [](const QKeySequence& keys) { return keys.toString(QKeySequence::NativeText); };
+    return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
+                   "{next_section}, the graphs' keys and Video Compare's keys still work.",
+                   {{"keys", some.join(QStringLiteral(", "))},
+                    {"next_tab", native(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
+                    // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
+                    {"next_section", native(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
+                                         native(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}});
+}
+
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
 }  // namespace
@@ -110,8 +147,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, std::f
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_file_writes_idle(); });
     auto* layout = new QVBoxLayout(this);
     // Shown while metrics are calculated (set_run_active).
-    // A padlock before it in Classic; in VML Modern a tinted strip (the
-    // notice role), its text alone (set_run_active).
+    // A tinted strip (the notice role), its text alone (set_run_active).
     run_lock_note = new QLabel;
     run_lock_note->setObjectName("runLockNote");
     theme::set_role(run_lock_note, "notice");
@@ -127,6 +163,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, std::f
     sections->setObjectName("settingsSections");
     sections->setDocumentMode(true);
     keep_focus_on_tab_click(sections);  // a section clicked focuses none of its boxes
+    pass_ctrl_tab_up(sections);         // Ctrl+Tab: the window's tabs; Ctrl+PgDn and PgUp: these
     theme::set_role(sections, "segmented");  // VML Modern: a row of pills
     theme::set_role(sections->tabBar(), "segmented");
     const auto add_section = [this](const QString& name, std::initializer_list<QGroupBox*> boxes) {
@@ -142,6 +179,9 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, std::f
         sections->addTab(page, name);
     };
     add_section(app::tr("General"), {build_ffmpeg_box(), build_window_box(), build_compare_box()});
+    // The keys and the mouse (key_bindings.h), and whether the shortcuts work.
+    sections->addTab(new ShortcutsPage(settings_, {keyboard_shortcuts, shortcuts_list_button}, [this] { on_edited(); }),
+                     app::tr("Shortcuts"));
     sections->addTab(build_appearance_page(), app::tr("Appearance"));
     add_section(app::tr("Metrics"), {build_defaults_box(), build_gpu_box()});
     add_section(app::tr("Weak segments"), {build_weak_segments_box()});
@@ -643,7 +683,7 @@ void SettingsPanel::show_export_choices() {
 }
 
 QWidget* SettingsPanel::build_quick_save_choices() {
-    // The formats each card's save icon writes what it shows in (issue
+    // The formats each card's save button writes what it shows in (issue
     // #224): a box for each, as Exports include has; graphs are images.
     auto* quick = new QWidget;
     auto* row = new QHBoxLayout(quick);
@@ -651,7 +691,7 @@ QWidget* SettingsPanel::build_quick_save_choices() {
     for (const std::string& key : export_format_keys()) {
         auto* box = new QCheckBox(QString::fromStdString(key).toUpper());
         box->setToolTip(Qt::convertFromPlainText(
-            app::tr("The formats a table's or list's save icon writes what it shows in. With neither ticked, "
+            app::tr("The formats a table's or list's save button writes what it shows in. With neither ticked, "
                     "only graphs are saved at one click."),
             Qt::WhiteSpaceNormal));
         box->setChecked(std::find(settings_.quick_save_formats.begin(), settings_.quick_save_formats.end(), key) !=
@@ -661,7 +701,7 @@ QWidget* SettingsPanel::build_quick_save_choices() {
         row->addWidget(box);
     }
     row->addSpacing(12);
-    auto* note = new QLabel(app::tr("Graphs: always PNG. Each table's, list's and graph's save icon saves what it "
+    auto* note = new QLabel(app::tr("Graphs: always PNG. Each table's, list's and graph's save button saves what it "
                                     "shows, at one click, in the export folder."));
     note->setWordWrap(true);
     theme::style(note, "color: {muted};");
@@ -919,7 +959,7 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     auto* defaults_layout = new QVBoxLayout(defaults_box);
     auto* hint = new QLabel(app::tr("These are only a starting point -- each video's own settings are "
                                     "edited in the Videos tab."));
-    theme::style(hint, "color: {muted}; font-style: {hint_style};");
+    theme::style(hint, "color: {muted};");
     defaults_layout->addWidget(hint);
     default_gpu = new QCheckBox(app::tr("Use GPU decoding"));
     default_gpu->setChecked(settings_.default_gpu_decode);
@@ -1234,6 +1274,19 @@ QGroupBox* SettingsPanel::build_window_box() {
     confirm_close->setChecked(settings_.confirm_close_during_run);
     connect(confirm_close, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(confirm_close);
+    // The window's shortcut keys on or off (shortcuts.h), and their list,
+    // also F1.
+    keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
+    keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
+    keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,
+            [box = keyboard_shortcuts] { box->setToolTip(keyboard_shortcuts_tip()); });  // the keys changed
+    keyboard_shortcuts->setChecked(settings_.keyboard_shortcuts);
+    connect(keyboard_shortcuts, &QCheckBox::toggled, this, [this] { on_edited(); });
+    // Both shown at the top of the Shortcuts section (shortcuts_page.h).
+    shortcuts_list_button = new QPushButton(app::tr("Keyboard shortcuts"));
+    shortcuts_list_button->setObjectName("keyboardShortcuts");
+    connect(shortcuts_list_button, &QPushButton::clicked, this, &SettingsPanel::shortcuts_requested);
     return window_box;
 }
 
@@ -1323,7 +1376,7 @@ void SettingsPanel::pulse_delete_preview() {
     // muted line it is: each result of Delete... (what it deleted, or why
     // it deleted nothing) drawn to the eye once (the user, 2026-11-25),
     // without a window or a sound. The previews under it aren't.
-    // The look's text, both interfaces: the panel's, as the line's own style
+    // The look's text: the panel's, as the line's own style
     // sheet makes its palette the muted colour.
     const QColor from = palette().color(QPalette::WindowText);
     const QColor to = theme::color("muted");
@@ -1580,16 +1633,12 @@ void SettingsPanel::on_edited() {
         emit ffmpeg_folder_changed();  // after the save: the tools are looked for in the folder saved
     }
     // A change that shows only once the app starts again: the window offers
-    // to restart it now. Changed back (VML Modern picked again, the language
-    // the app started in), none is needed: said with an empty `what`, which
-    // takes the note away.
+    // to restart it now. Changed back (the language the app started in),
+    // none is needed: said with an empty `what`, which takes the note away.
     if (!error) {
         const bool language_later = settings_.language != started_language_;
-        const bool interface_later = theme::interface_of(settings_.interface_style) == theme::Interface::classic &&
-                                     theme::current_interface() == theme::Interface::modern;
-        const QString what = language_later  ? app::tr("The new language shows when the app is next started.")
-                             : interface_later ? app::tr("VML Classic shows when the app is next started.")
-                                               : QString();
+        const QString what =
+            language_later ? app::tr("The new language shows when the app is next started.") : QString();
         if (what != restart_said_) {
             restart_said_ = what;
             emit restart_needed(what);
@@ -1670,11 +1719,11 @@ void SettingsPanel::read_controls() {
     }
     settings_.check_for_updates = check_updates->isChecked();
     settings_.confirm_close_during_run = confirm_close->isChecked();
+    settings_.keyboard_shortcuts = keyboard_shortcuts->isChecked();
     settings_.language = language->currentData().toString().toStdString();
     settings_.theme = theme_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.light_look = light_look_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.dark_look = dark_look_buttons->checkedButton()->property("value").toString().toStdString();
-    settings_.interface_style = interface_buttons->checkedId() == 1 ? "modern" : "classic";
     settings_.accent_colour = accent_value.toStdString();
     settings_.video_names = video_names->currentData().toString().toStdString();
     settings_.video_name_start = video_name_start->value();
@@ -1714,14 +1763,15 @@ void SettingsPanel::set_run_active(bool active) {
         const QString text = app::tr("Metrics are being calculated: the ffmpeg folder, the saved results' folder and "
                                      "deleting saved results are locked until the run ends, because the run uses "
                                      "them. Everything else can be changed now.");
-        run_lock_note->setText(theme::current_interface() == theme::Interface::modern
-                                   ? text
-                                   : QStringLiteral("\U0001F512 ") + text);
+        run_lock_note->setText(text);
     }
     run_lock_note->setVisible(active);
 }
 
 void SettingsPanel::apply_global_changes(const Settings& before) {
+    if (settings_.keyboard_shortcuts != before.keyboard_shortcuts) {
+        emit keyboard_shortcuts_changed();
+    }
     if (settings_.theme != before.theme || settings_.light_look != before.light_look ||
         settings_.dark_look != before.dark_look) {
         // the window's changeEvent follows
@@ -1730,11 +1780,10 @@ void SettingsPanel::apply_global_changes(const Settings& before) {
             set_accent(QString());  // the accent box shows the one in use now (the look's, or the system's)
         }
     }
-    // VML Modern at once, its accent too; VML Classic, chosen while Modern
-    // is shown, at the next start (theme::apply_appearance; the status says so).
-    if ((settings_.interface_style != before.interface_style || settings_.accent_colour != before.accent_colour) &&
-        theme::interface_of(settings_.interface_style) == theme::Interface::modern) {
-        theme::apply_appearance(theme::Interface::modern, theme::accent_of(settings_.accent_colour));
+    // The accent at once, where the appearance is the app's (not a panel
+    // alone, in a test, where it would be every later test's style).
+    if (settings_.accent_colour != before.accent_colour && theme::appearance_applied()) {
+        theme::apply_appearance(theme::accent_of(settings_.accent_colour));
     }
 }
 

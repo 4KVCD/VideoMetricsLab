@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QTabBar>
 #include <QTableWidget>
+#include <QTest>
 #include <QToolButton>
 
 #include <gtest/gtest.h>
@@ -28,6 +29,7 @@
 #include "chart.h"
 #include "graph_legend.h"
 #include "in_place_name.h"
+#include "keyboard.h"
 #include "worst_frames_tab.h"
 
 #include "quick_save.h"
@@ -67,7 +69,7 @@ QString header(const QTableWidget& table, int column) { return table.horizontalH
 
 // Every Export menu's items, as each shows them when opened.
 QList<QAction*> export_items(const WorstFramesTab& tab) {
-    // Every card's save icon's Save as... items.
+    // Every card's save button's Save as... items.
     QList<QAction*> items;
     for (SaveButton* button : tab.findChildren<SaveButton*>()) {
         auto* menu = new QMenu(button);
@@ -184,7 +186,7 @@ TEST(WorstFramesTab, ListsTheDipsAndTheSegmentsAndOpensThemInVideoCompare) {
     EXPECT_EQ(tab.segments().size(), 1U);
 
     // The exports are named after the metrics they cover; each is on a
-    // right-click on its card's save icon.
+    // right-click on its card's save button.
     QStringList suggested;
     Dialogs dialogs;
     dialogs.save_file = [&suggested](const QString&, const QString& name, const QString&) {
@@ -794,6 +796,38 @@ TEST(WorstFramesTab, KeepsTheChosenVideoWhenItIsScoredAgain) {
     EXPECT_EQ(tab.chosen_video()->identity, "run:6");
 }
 
+// The chart made anew for another metric (the one shown dropped by a run)
+// takes over the focus the old one had, ringed: Tab reaches the graph, for
+// its keys, and the focus stays there.
+TEST(WorstFramesTab, AChartMadeAnewKeepsTheFocus) {
+    keyboard::install();
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.resize(1200, 900);
+    tab.show();
+    tab.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&tab));
+    auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
+    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
+                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    tab.set_videos({{"run:1", "b", both}});
+    tab.metric_bar()->setCurrentIndex(1);  // SSIMULACRA2
+    QApplication::processEvents();
+    ChartWidget* before = tab.chart();
+    ASSERT_NE(before, nullptr);
+    before->setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::focusWidget(), before);
+    tab.set_videos({{"run:1", "b", vmaf_result("b.mkv", {95, 55, 95})}});
+    QApplication::processEvents();
+    ASSERT_NE(tab.chart(), nullptr);
+    EXPECT_EQ(std::string(tab.shown_metric()->key), "vmaf");
+    EXPECT_EQ(QApplication::focusWidget(), tab.chart());
+    EXPECT_TRUE(keyboard::focus_visible());
+    keyboard::set_focus_visible(false);
+}
+
 // The row opened in Video Compare is the one selected on the way back,
 // though the window fills the lists again whenever the tab is opened; after
 // Previous / Next worst there, the frame Video Compare stepped to.
@@ -857,6 +891,44 @@ TEST(WorstFramesTab, NamesTheVideosAsMetricGraphsDoes) {
     EXPECT_EQ(videos->item(0, 0)->text(), "…CRF 20");
     EXPECT_EQ(videos->item(0, 0)->toolTip(), "Example Show - S01E03 - CRF 20");
     EXPECT_EQ(videos->item(1, 0)->text(), "b");
+}
+
+// Tab goes from the profile's buttons into the conditions, row by row,
+// then on to Add condition and the options under it, as they are shown. The
+// conditions are made anew for each video and were put last in the window's
+// focus chain, after the lists on the right, their rows after the options.
+TEST(WorstFramesTab, TabGoesThroughTheConditionsWhereTheyAreShown) {
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.resize(1400, 900);
+    tab.show();
+    tab.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&tab));
+    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", std::vector<float>(30, 95.0F))}});
+    QApplication::processEvents();  // the conditions shown
+    QPushButton* save_new = nullptr;
+    for (QPushButton* button : tab.findChildren<QPushButton*>()) {
+        if (button->text() == "Save as new profile") {
+            save_new = button;
+        }
+    }
+    ASSERT_NE(save_new, nullptr);
+    save_new->setFocus(Qt::TabFocusReason);
+    QStringList order;
+    for (int step = 0; step < 6; ++step) {
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+        QWidget* focus = QApplication::focusWidget();
+        if (auto* button = qobject_cast<QPushButton*>(focus)) {
+            order << button->text();
+        } else if (auto* combo = qobject_cast<QComboBox*>(focus)) {
+            order << combo->currentText();
+        } else {
+            order << QString::fromLatin1(focus->metaObject()->className());
+        }
+    }
+    EXPECT_EQ(order.join(" | ").toStdString(),
+              "VMAF v0.6.1 | is below | QDoubleSpinBox | Remove | Add condition | any condition holds");
 }
 
 }  // namespace

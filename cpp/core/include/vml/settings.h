@@ -159,14 +159,17 @@ struct Settings {
     // Whether closing the window during a run asks first (the run stops):
     // off once "Don't ask again" was ticked, back on in Settings > General.
     bool confirm_close_during_run = true;
+    // The window's shortcut keys (F5, Ctrl+O, Ctrl+1 to Ctrl+8...): off, they
+    // do nothing; Tab, Ctrl+Tab and Video Compare's keys work either way.
+    bool keyboard_shortcuts = true;
+    // Settings > Shortcuts: the keys and Video Compare's mouse gestures the
+    // user changed, as JSON objects (app/key_bindings.h reads them): action
+    // id to its keys, gesture id to its action. Written only when not empty.
+    std::string key_bindings_json = "{}";
+    std::string mouse_bindings_json = "{}";
     std::string skipped_update_version;
     std::string language;
     std::string theme;
-    // The window's interface: "modern" (VML Modern: cards, grouped
-    // toolbars, one accent button per tab; the default, also for a settings
-    // file from before there was a choice) or "classic" (the system's own
-    // controls); anything else is classic.
-    std::string interface_style = "modern";
     // The accent colour, "#rrggbb", or "" for the system's.
     std::string accent_colour;
     // VML Modern's look for light ("light", "dim", "paper" or "desert") and

@@ -1,6 +1,7 @@
 #include "graph_panel.h"
 
 #include <QAbstractItemView>
+#include <QApplication>
 #include <QCheckBox>
 #include <QColor>
 #include <QFileInfo>
@@ -12,6 +13,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
@@ -31,6 +33,7 @@
 #include "chart.h"
 #include "export_image.h"
 #include "file_writes.h"
+#include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
 #include "metric_order.h"
@@ -377,7 +380,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
                                         "header before running to see it here.",
                                         {{"label", qt_text(metric.label)}}));
     no_data_label_->setAlignment(Qt::AlignCenter);
-    theme::style(no_data_label_, "color: {faint}; font-style: {hint_style}; padding: 12px;");
+    theme::style(no_data_label_, "color: {faint}; padding: 12px;");
     no_data_label_->setVisible(false);
     layout->addWidget(no_data_label_);
 
@@ -960,6 +963,11 @@ std::size_t MetricPage::find_hover_index(const MetricCurve& curve, double x, dou
     if (lo >= hi) {
         return nearest_index_by_time(times, x);
     }
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the frame at
+        // their cursor itself, scored or not, never a dip near it.
+        return nearest_index_by_time(times, x);
+    }
     // Compared as 32-bit floats, as numpy compares the scores with the
     // pointer. NaN is never at or below it.
     const auto at_or_below = static_cast<float>(y * sign_);
@@ -994,6 +1002,25 @@ std::optional<MetricPage::HoverPoint> MetricPage::find_shared_hover_point(const 
     // find_hover_index for several lines: one point for all of them, by the
     // same rule over their points together, whose moment and frame every
     // line's readout is of. Nothing when no line has a scored point near `x`.
+    if (std::isinf(y)) {
+        // The graph's keys (ChartWidget::move_key_cursor): the point nearest
+        // their cursor in time, scored or not; the first line's of two as
+        // near, the one the cursor steps along (ChartWidget::key_times).
+        std::optional<HoverPoint> nearest;
+        double nearest_distance = 0;
+        for (const MetricCurve* curve : shown) {
+            if (curve->times.empty()) {
+                continue;
+            }
+            const std::size_t index = nearest_index_by_time(curve->times, x);
+            const double distance = std::abs(curve->times[index] - x);
+            if (!nearest || distance < nearest_distance) {
+                nearest = HoverPoint{curve, index};
+                nearest_distance = distance;
+            }
+        }
+        return nearest;
+    }
     const auto at_or_below = static_cast<float>(y * sign_);
     std::optional<HoverPoint> best;
     double best_distance = 0;
@@ -1392,9 +1419,9 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     stats_hint_ = new QLabel;
     stats_hint_->setWordWrap(true);  // with a frame range it says more: wrapped, not widening the window
     theme::style(stats_hint_, "color: {muted};");
-    // The card's save icon at its top right (issue #224): the statistics
+    // The card's save button at its top right (issue #224): the statistics
     // shown, in Settings' Quick saves formats.
-    stats_save_ = new SaveButton;
+    stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     stats_save_->why_not = [this] {
         return export_table().second.empty()          ? nothing_shown_text()
                : quick_saves.data_formats().empty() ? no_format_text()
@@ -1416,6 +1443,8 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     hint_row->addWidget(stats_save_, 0, Qt::AlignTop);
     top_layout->addLayout(hint_row);
     stats_table_ = new QTableWidget;
+    // Tab leaves the table for the next control; the arrows move between its cells.
+    stats_table_->setTabKeyNavigation(false);
     stats_table_->setAccessibleName(app::tr("Series and statistics"));
     auto* swatches = new ColorSwatchDelegate(stats_table_);
     connect(swatches, &ColorSwatchDelegate::clicked, this, [this](int row) { choose_video_color(row); });
@@ -1445,31 +1474,34 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     // drawing, its main cost, so pages are built when first shown. Until a
     // line comes, the preferred metric's tab alone.
     tabs_ = new QuietTabWidget;
+    pass_ctrl_tab_up(tabs_);  // Ctrl+Tab: the window's tabs; Ctrl+PgDn and PgUp: the metrics
     theme::set_role(tabs_, "segmented");
     // The metrics are pills in rows that wrap (TabPills), every name whole:
     // the tab bar, scrolling, cut one at an end. The bar stays, hidden.
     tabs_->tabBar()->hide();
+    // The pills choose the metric, so the tab widget and its hidden bar (its
+    // focus proxy) are no Tab stop: Tab would go to the hidden bar, which can't
+    // take the focus, and stay where it was (the graph's Save), never reaching
+    // the chart or the Go to frame row.
+    tabs_->tabBar()->setFocusPolicy(Qt::NoFocus);
+    tabs_->setFocusPolicy(Qt::NoFocus);
     const MetricDefinition& first = *find_metric(preferred_metric_);
     shown_metrics_ = {&first};
     tabs_->addTab(build_page(first), qt_text(first.label));
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     metric_pills_ = new TabPills(tabs_->tabBar());
     metric_pills_->setAccessibleName(app::tr("Metrics"));
-    theme::style_pills(metric_pills_);
-    // VML Modern: the metrics' pills, the chart and its readout one card,
-    // as the stats are; Classic: the tabs as they were (theme::container).
+    // The metrics' pills, the chart and its readout one card, as the stats
+    // are (theme::container).
     QBoxLayout* graph_layout = nullptr;
     QWidget* graph_card = theme::container("card", false, &graph_layout);
     graph_card->setObjectName("graphCard");
-    // The graph's save icon, at the right end of the metrics' row: the graph
-    // shown as PNG, and the difference where the band shows one.
-    graph_save_ = new SaveButton;
+    // The graph's save button, at the right end of the metrics' row: the
+    // graph shown as PNG (issue #261: the difference is Save as...'s).
+    graph_save_ = new SaveButton(app::tr("Save graph"), SaveKind::picture);
     graph_save_->why_not = [this] { return shown_graph() ? QString() : nothing_shown_text(); };
     graph_save_->describe = [this] {
-        return quick_save_tooltip(difference_on_ && shown_difference_pair()
-                                      ? app::tr("this graph as PNG and the difference as CSV")
-                                      : app::tr("this graph as PNG"),
-                                  {});
+        return quick_save_tooltip(app::tr("this graph as PNG"), {});
     };
     graph_save_->save = [this] { save_graph(); };
     graph_save_->save_as = [this](QMenu& menu) {
@@ -1599,6 +1631,14 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     // The tabs laid out again, `current`'s shown and built. A page built is
     // kept while its metric stays; one whose metric goes has no line left
     // and is deleted, with the stand-ins of pages never shown.
+    // Taken out and put back, a kept page loses the focus its chart (or any
+    // control of it) had: given back after, ringed if it was, so the keys
+    // go on working where the user was (a run bringing a new metric).
+    QPointer<QWidget> focus = QApplication::focusWidget();
+    if (focus != nullptr && !tabs_->isAncestorOf(focus)) {
+        focus = nullptr;
+    }
+    const bool ringed = focus != nullptr && keyboard::focus_visible();
     const bool blocked = tabs_->blockSignals(true);
     std::vector<QWidget*> old;
     while (tabs_->count() > 0) {
@@ -1625,6 +1665,12 @@ void GraphPanel::set_metric_tabs(std::vector<const MetricDefinition*> shown, con
     tabs_->blockSignals(blocked);
     metric_pills_->rebuild();  // now, not after the next event loop pass
     build_current_page();
+    if (focus != nullptr && focus->isVisible()) {
+        focus->setFocus(Qt::OtherFocusReason);
+        if (ringed) {
+            keyboard::set_focus_visible(true);
+        }
+    }
 }
 
 QWidget* GraphPanel::build_action_bar() {
@@ -1640,9 +1686,9 @@ QWidget* GraphPanel::build_action_bar() {
     auto* add_button = new QPushButton(app::tr("Import run file..."));
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_saved_run(); });
     layout->addWidget(add_button);
-    layout->addWidget(theme::separator(16));
+    layout->addWidget(theme::separator());
     layout->addWidget(frame_controls_);  // made in the constructor
-    layout->addWidget(theme::separator(16));
+    layout->addWidget(theme::separator());
     // Usable once a page shows two lines (refresh_page_controls).
     difference_box_ = new QCheckBox(app::tr("Difference"));
     difference_box_->setEnabled(false);
@@ -1690,7 +1736,7 @@ void GraphPanel::refresh_page_controls() {
     // The controls under the graph brought up to date for the page shown:
     // the Go to frame box bounded by what is drawn, so that it cannot ask
     // for a frame no line has, the range boxes likewise, and the Difference
-    // box usable where the page shows two lines. The save icons greyed or
+    // box usable where the page shows two lines. The save buttons greyed or
     // not for it.
     if (stats_save_ != nullptr && graph_save_ != nullptr) {  // made after the first pages are
         stats_save_->refresh();
@@ -2547,29 +2593,13 @@ QString GraphPanel::png_name() const {
 }
 
 void GraphPanel::save_graph() {
-    // The PNG now; the difference, which takes seconds for a feature-length
-    // run, off the window's thread, both numbered alike and said together.
+    // The graph as PNG alone (issue #261): the difference the band shows is
+    // the Save as... menu's own item (on_export_difference).
     if (!shown_graph()) {
         return;
     }
-    const QString folder = quick_saves.export_folder();
-    const std::optional<std::pair<int, int>> pair = difference_on_ ? shown_difference_pair() : std::nullopt;
-    std::vector<QString> names{png_name()};
-    if (pair) {
-        names.push_back(difference_name(*pair));
-    }
-    std::error_code ignored;
-    std::filesystem::create_directories(path_of(folder), ignored);
-    std::set<std::filesystem::path> reserved;
-    const std::vector<QString> paths = quick_save_paths(folder, names, reserved);
-    ExportOutcome png = save_as(paths.front(), [this](const QString& out) {
-        return render_export_image().save(out) ? QString() : could_not_write(out);
-    });
-    if (!png.error.isEmpty() || !pair) {
-        report_to(export_report, png);
-        return;
-    }
-    write_difference(*pair, paths.back(), png.files);
+    quick_saves.save(quick_saves.export_folder(),
+                     {image_file(png_name(), [this] { return render_export_image(); })}, export_report);
 }
 
 void GraphPanel::on_export_png() {
@@ -2594,7 +2624,7 @@ void GraphPanel::on_export_difference() {
     const QString path =
         dialogs.save_file(app::tr("Export the difference"), difference_name(*pair), app::tr("CSV file (*.csv)"));
     if (!path.isEmpty()) {
-        write_difference(*pair, path, {});
+        write_difference(*pair, path);
     }
 }
 
@@ -2613,18 +2643,18 @@ QString GraphPanel::difference_name(const std::pair<int, int>& pair) const {
         ".csv");
 }
 
-void GraphPanel::write_difference(const std::pair<int, int>& pair, const QString& path, const QStringList& with) {
+void GraphPanel::write_difference(const std::pair<int, int>& pair, const QString& path) {
     // Off the window's thread (a feature-length run's is big), said on the
-    // indicator once written, with the files `with` written before it.
+    // indicator once written.
     const QString description = app::tr("export {name}", {{"name", name_of(path_of(path))}});
     file_writes_->submit(
         description,
         [first = entries_.at(pair.first).result, second = entries_.at(pair.second).result, out = path_of(path)] {
             export_difference_csv(*first, *second, out);
         },
-        [this, path, with, description](const QString& error) {
+        [this, path, description](const QString& error) {
             report_to(export_report,
-                      error.isEmpty() ? ExportOutcome{with + QStringList{path}, {}, {}}
+                      error.isEmpty() ? ExportOutcome{QStringList{path}, {}, {}}
                                       : ExportOutcome{{},
                                                       tr_message(error),
                                                       app::tr("Could not {description}: {error}",
@@ -2725,7 +2755,13 @@ void GraphPanel::fill_graph_menu(QMenu& menu, MetricPage& page, const QPoint& po
     // show_in_video_compare says why it cannot be shown.
     const ChartWidget& chart = page.chart();
     std::vector<std::pair<const SeriesEntry*, int>> frames;
-    if (chart.plot_rect().contains(position)) {
+    if (const std::optional<double> keys_at = chart.keys_menu_time()) {
+        // The keys' menu: the frame at their cursor, as their readout reports
+        // it (the keys' infinite height, find_hover_index). A time read back
+        // from the menu's pixel could be a frame or more off when frames are
+        // narrower than a pixel (frame 1499 for 1500 on a long video).
+        frames = page.frames_at(*keys_at, std::numeric_limits<double>::infinity(), entries_);
+    } else if (chart.plot_rect().contains(position)) {
         frames = page.frames_at(chart.time_at(position.x()), chart.value_at(position.y()), entries_);
     }
     const auto add_open = [this](QMenu& into, const QString& text, std::string identity, int frame) {

@@ -219,6 +219,8 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     layout->addLayout(name_row);
 
     side.sequences = new QTableWidget(0, 3);
+    // Tab leaves the table for the next control; the arrows move between its cells.
+    side.sequences->setTabKeyNavigation(false);
     not_exported(side.sequences);  // the encodes compared, not data to save: the table's is the BD-rates
     side.sequences->setHorizontalHeaderLabels({app::tr("Sequence"), app::tr("Encodes"), app::tr("Metrics scored")});
     side.sequences->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -243,7 +245,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     connect(side.clear_button, &QPushButton::clicked, this, [this, &side] { on_clear(side); });
     buttons->addWidget(side.add_videos_button);
     buttons->addWidget(side.import_button);
-    buttons->addWidget(theme::separator(0));
+    buttons->addWidget(theme::separator());
     buttons->addWidget(side.clear_button);
     buttons->addStretch(1);
     layout->addLayout(buttons);
@@ -262,7 +264,7 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
 
 // Group by, the warnings, Copy as markdown and Export.
 void BdRatePanel::add_options_row(QVBoxLayout* root) {
-    // A toolbar of its own in VML Modern; in Classic the row as it was.
+    // A toolbar of its own.
     QBoxLayout* row = nullptr;
     QWidget* bar = theme::container("toolbar", true, &row);
     bar->setObjectName("options_bar");
@@ -280,7 +282,7 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
     row->addWidget(warnings_button);
     row->addStretch(1);
     // Copy as markdown is the clipboard's, not an export: the table's and
-    // the chart's saves are their cards' save icons (add_results, add_chart).
+    // the chart's saves are their cards' save buttons (add_results, add_chart).
     copy_button = new QPushButton(app::tr("Copy as markdown"));
     connect(copy_button, &QPushButton::clicked, this, [this] { on_copy(); });
     row->addWidget(copy_button);
@@ -291,17 +293,16 @@ void BdRatePanel::add_options_row(QVBoxLayout* root) {
 // The heading and the table: a column per metric, a row per summary and
 // sequence.
 void BdRatePanel::add_results(QVBoxLayout* root) {
-    // The heading over its table, one card in VML Modern, the heading its
-    // title; in Classic as they were.
+    // The heading over its table, one card, the heading its title.
     QBoxLayout* layout = nullptr;
     QWidget* card = theme::container("card", false, &layout);
     card->setObjectName("results_card");
     heading_label = new QLabel;
     heading_label->setWordWrap(true);
     theme::set_role(heading_label, "title");
-    // The table's save icon in the card's top-right corner (issue #224): the
+    // The table's save button in the card's top-right corner (issue #224): the
     // table as shown, in Settings' Quick saves formats.
-    table_save = new SaveButton;
+    table_save = new SaveButton(app::tr("Save table"), SaveKind::data);
     table_save->why_not = [this] {
         return !report_                               ? nothing_shown_text()
                : quick_saves.data_formats().empty() ? no_format_text()
@@ -317,8 +318,10 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     head->addWidget(table_save, 0, Qt::AlignTop);
     layout->addLayout(head);
     results = new QTableWidget(0, 1 + static_cast<int>(metrics().size()));
+    // Tab leaves the table for the next control; the arrows move between its cells.
+    results->setTabKeyNavigation(false);
     results->setAccessibleName(app::tr("Results"));
-    // A right-click: the save icon's Save as... items.
+    // A right-click: the save button's Save as... items.
     results->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(results, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         if (report_) {
@@ -360,8 +363,8 @@ void BdRatePanel::add_chart(QVBoxLayout* root) {
     connect(metric_combo, &QComboBox::currentIndexChanged, this, [this] { refresh_chart(); });
     row->addWidget(metric_combo);
     row->addStretch(1);
-    // The chart's save icon: the chart shown, as PNG.
-    chart_save = new SaveButton;
+    // The chart's save button: the chart shown, as PNG.
+    chart_save = new SaveButton(app::tr("Save chart"), SaveKind::picture);
     chart_save->why_not = [this] { return chart->plot() ? QString() : nothing_shown_text(); };
     chart_save->describe = [] { return quick_save_tooltip(app::tr("the chart as PNG"), {}); };
     chart_save->save = [this] { save_chart(); };

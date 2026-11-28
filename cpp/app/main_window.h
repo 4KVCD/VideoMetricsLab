@@ -49,6 +49,8 @@
 #include "theme.h"
 #include "row_state.h"
 #include "run_badge.h"
+#include "key_bindings.h"
+#include "shortcuts.h"
 #include "worst_frame_list.h"
 #include "vml/score_summary.h"
 #include "vml/analysis_request.h"
@@ -97,6 +99,11 @@ class Notifier;
 class OptionsPanel;
 class QuietTabWidget;
 class RunWorker;
+enum class FakeRun : int;  // run_worker.h
+namespace dev {
+enum class Command;  // dev_tools.h
+class Overlay;
+}  // namespace dev
 class ScrollingPage;
 class SettingsPanel;
 class UpdateOffer;
@@ -364,6 +371,11 @@ private:
     void offer_restart(const QString& what);
     QString restart_note_;  // the kept note of a restart to make, taken away if the setting goes back
     bool restart_on_close_ = false;  // Restart now chosen: started again as the window closes
+    dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
+    int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
+    // The next run started is faked (dev_tools.h): taken by start_run_worker.
+    FakeRun fake_run_{};                // none
+    bool dev_fake_run_active_ = false;  // the run under way is a faked one
     // A failure, kept until clicked; `details`, where set, the whole reason
     // in its tooltip (a file that would not import, a video that would not
     // read).
@@ -404,8 +416,7 @@ private:
 
     // The title buttons (title_bar.h), made with the window: in VML Modern
     // in the app's title bar where the window has one, else at the tab bar's
-    // right end; in VML Classic the progress button alone, at the tab bar's
-    // right end. Modern chosen in Settings shows the others.
+    // right end.
     void make_title_buttons();
     // The title bar's theme menu ticked as Settings has the theme and looks.
     void show_theme_in_title();
@@ -677,6 +688,20 @@ private:
     // The tab bar's right end (the indicator; VML Modern's title buttons
     // where the window has no title bar of its own), made once.
     void build_tab_corner();
+    // The window's keyboard shortcuts (shortcuts.h): each main action's key,
+    // and that key in its button's tooltip.
+    void add_shortcuts();
+    // The shortcuts on or off as Settings says (Settings.keyboard_shortcuts):
+    // their actions, and the buttons' tooltip lines.
+    void use_keyboard_shortcuts();
+    // Runs a window-wide action of key_bindings.h by its id.
+    void run_action(const std::string& id);
+    // The developers' tools (dev_tools.h, main_window_dev.cpp), with VML_DEV=1.
+    void add_dev_tools();
+    void run_dev_command(dev::Command command);
+    void restart_for_dev();
+    void next_fake_state();
+    void show_shortcuts();
     // Says how an export went on the indicator (export_indicator.h).
     void report_export(const ExportOutcome& outcome);
     // Writes an export off the window's thread (file_writes_), the indicator
@@ -684,7 +709,7 @@ private:
     // why it failed. `quiet` (the after-run export): only a failure is said.
     // No export opens a window, for success or failure.
     void submit_export(const QString& description, std::function<QStringList()> write, bool quiet = false);
-    // What every tab's save icons save by: the export folder and Settings'
+    // What every tab's save buttons save by: the export folder and Settings'
     // Quick saves formats, read at each save; their files made and written
     // on file_writes_ (written_by), the indicator saying "Saving..." until
     // they are.
@@ -713,7 +738,7 @@ private:
     // user says, suggested after `name`.
     // Score summary (score_summary.h): of saved comparisons; saved where the
     // user says (Score summary as JSON / CSV...), or at one click in the
-    // quick saves' formats (the details panel's save icon).
+    // quick saves' formats (the details panel's save button).
     std::vector<ScoreSummaryEntry> saved_score_summary(const std::vector<LoadedSavedResult>& results) const;
     void save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name, bool csv);
     void quick_save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name);
@@ -722,7 +747,7 @@ private:
     // user picks, each file named after its label.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
                               bool json);
-    // The Videos card's save icon's Save as...: each kind on its own, of the
+    // The Videos card's save button's Save as...: each kind on its own, of the
     // rows export_menu_rows gives.
     void fill_videos_quick_menu(QMenu& menu);
     // A row's video for the Videos tab's Export menu: a finished run of the
@@ -745,9 +770,9 @@ private:
     // The menu's export of one kind, of its rows as they are now.
     void export_rows_as(SavedResultsPanel::Export kind);
     // Saves `document` (Export results') in Settings' Quick saves formats,
-    // into the export folder, named after `name`: a save icon's results.
+    // into the export folder, named after `name`: a save button's results.
     void quick_save_results(nlohmann::ordered_json document, const QString& name);
-    // The Videos card's save icon: the selected rows' results (else every
+    // The Videos card's save button: the selected rows' results (else every
     // scored row's), what it would save, and why it cannot.
     void save_rows_results();
     QString rows_save_text() const;
@@ -1069,7 +1094,7 @@ private:
     // Opens it (or keeps it open), `problem` on its line; empty: none.
     void open_ffmpeg_setup(const QString& problem = {});
     // What it says is wrong, from tools_status_.
-    QString ffmpeg_setup_text() const;
+    QString ffmpeg_setup_text(const ToolsStatus& status) const;
     QuietTabWidget* tabs_ = nullptr;
     QGroupBox* files_box_ = nullptr;
     QLineEdit* source_edit_ = nullptr;
@@ -1099,6 +1124,10 @@ private:
     QPushButton* pause_button_ = nullptr;
     QPushButton* cancel_button_ = nullptr;
     QPushButton* load_button_ = nullptr;
+    QPushButton* add_files_button_ = nullptr;
+    std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
+    // The list of the window's keys (shortcuts.h), made when first shown.
+    ShortcutsDialog* shortcuts_dialog_ = nullptr;
     // The videos' colours, shared by the graphs, and Metric Graphs.
     VideoColors* video_colors_ = nullptr;
     GraphPanel* graph_panel_ = nullptr;
@@ -1108,8 +1137,8 @@ private:
     BdRatePanel* bd_rate_panel_ = nullptr;
     // The update check, and the newer release it offers (update_offer.h).
     UpdateOffer* update_offer_ = nullptr;
-    TitleBar* title_bar_ = nullptr;          // Windows, VML Modern: the window's own title bar
-    TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons (Classic: progress)
+    TitleBar* title_bar_ = nullptr;          // Windows: the window's own title bar
+    TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons
     RunBadge run_badge_;                     // what the progress button shows
     bool ticks_check_due_ = false;           // check_ticks_soon's, until it runs
     // The GPU checks a run is waiting for (wait_for_gpu_checks), while it is,
@@ -1129,7 +1158,7 @@ private:
     // The rows ticked when the run started, those already scored too: their
     // results go to the graph when it ends.
     std::vector<std::shared_ptr<RowData>> checked_rows_for_run_;
-    // The test videos' card's save icon (issue #224).
+    // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
     // The tab bar's right end (build_tab_corner), and the indicator there
     // that says how each export went.

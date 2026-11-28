@@ -189,7 +189,7 @@ public:
     std::map<std::string, QCheckBox*> export_item_boxes;
     std::map<std::string, QCheckBox*> export_format_boxes;  // by export_format_keys' key
     QComboBox* export_form = nullptr;
-    // Quick saves: a box for each format a save icon writes data in.
+    // Quick saves: a box for each format a save button writes data in.
     std::map<std::string, QCheckBox*> quick_format_boxes;  // by export_format_keys' key
     QCheckBox* after_run_box = nullptr;
     QComboBox* after_run_place = nullptr;
@@ -220,15 +220,12 @@ public:
     QComboBox* decoded_videos = nullptr;
     QComboBox* language = nullptr;
     // Settings > Appearance (settings_appearance.cpp, theme::apply_appearance):
-    // the interface (0 Classic, 1 Modern), its cards; Modern's accent, the
-    // system's ("") or "#rrggbb", its choices (each button's "hex"), the
-    // code shown and typed, and Modern's card's picture of it; light or
-    // dark (each button's "value": "", "light" or "dark").
-    QButtonGroup* interface_buttons = nullptr;
+    // the accent, the system's ("") or "#rrggbb", its choices (each
+    // button's "hex") and the code shown and typed; light or dark (each
+    // button's "value": "", "light" or "dark").
     QButtonGroup* accent_buttons = nullptr;
     QWidget* accent_controls = nullptr;
     QLineEdit* accent_hex = nullptr;
-    QWidget* modern_preview = nullptr;
     QString accent_value;
     QButtonGroup* theme_buttons = nullptr;
     QButtonGroup* light_look_buttons = nullptr;  // Settings.light_look's
@@ -244,6 +241,8 @@ public:
     QCheckBox* remember_videos = nullptr;
     QCheckBox* check_updates = nullptr;
     QCheckBox* confirm_close = nullptr;
+    QCheckBox* keyboard_shortcuts = nullptr;
+    QPushButton* shortcuts_list_button = nullptr;
     // Notifications (settings_notifications.cpp): when, the services and
     // their keys, how the keys are stored, and the message's templates with
     // their preview.
@@ -310,12 +309,16 @@ signals:
     // How Saved Results shows a comparison's scores changed (a card for the
     // score used, or for each).
     void saved_scores_changed();
-    // A setting saved shows only once the app starts again (the language,
-    // VML Classic): `what` says so; the window offers to restart. Empty: the
+    // A setting saved shows only once the app starts again (the language):
+    // `what` says so; the window offers to restart. Empty: the
     // setting went back, and no restart is needed any more.
     void restart_needed(const QString& what);
     // How test videos' names are shown changed (Video names).
     void video_names_changed();
+    // Keyboard shortcuts was clicked: the window shows its list.
+    void shortcuts_requested();
+    // Use the keyboard shortcuts was ticked or unticked (saved).
+    void keyboard_shortcuts_changed();
 
 private:
     QGroupBox* build_ffmpeg_box();

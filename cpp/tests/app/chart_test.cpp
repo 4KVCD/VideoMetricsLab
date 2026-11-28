@@ -3,10 +3,13 @@
 // labels were added since), and to what drawing must keep: a narrow dip in a
 // long line, and one drawing per size the window settles on.
 #include "chart.h"
+#include "key_bindings.h"
 
 #include <QColor>
 #include <QCoreApplication>
+#include <QContextMenuEvent>
 #include <QImage>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStringList>
@@ -20,6 +23,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -649,6 +653,169 @@ TEST(ExportChartColours, ThePaletteAskedForWithTheColoursChosen) {
     EXPECT_EQ(chosen.highlight, theme::chart_colours(true).highlight);  // the palette's own
     // A colour that is not one is not chosen.
     EXPECT_TRUE(same(theme::export_chart_colours("dark", "not a colour", ""), theme::chart_colours(true)));
+}
+
+// The keys (with the focus): Left and Right step the cursor through the
+// first line's points, read out as the pointer would be at a height every
+// point is at or below (the frame itself, not a dip near it); Shift steps
+// ten; Home and End go to the ends; + zooms around the cursor and 0 shows
+// all of it again; the menu key opens the right-click menu at the cursor;
+// Esc takes the cursor away (#260's keyboard path to Show frame).
+// The keys' menu opens in the plot, at a frame there is: after the mouse
+// panned the cursor out of view, after a shorter video came in, after its
+// line was hidden; and with no cursor after the graph was emptied.
+TEST_F(ChartTest, TheKeysMenuOpensInViewAtAFrameThereIs) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    std::vector<double> times;
+    for (int frame = 0; frame < 100; ++frame) {
+        times.push_back(frame / 25.0);
+    }
+    const std::vector<double> shorter(times.begin(), times.begin() + 50);
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    std::optional<QPoint> menu;
+    QObject::connect(&chart, &QWidget::customContextMenuRequested, [&](const QPoint& at) { menu = at; });
+    double read = -1;  // the frame's time the readout is given
+    QObject::connect(&chart, &ChartWidget::hovered, [&read](double t, double) { read = t; });
+    const auto press = [&chart](int key) {
+        QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+        QCoreApplication::sendEvent(&chart, &event);
+    };
+    const auto open_menu = [&] {
+        menu.reset();
+        QContextMenuEvent event(QContextMenuEvent::Keyboard, chart.rect().center(),
+                                chart.mapToGlobal(chart.rect().center()));
+        QCoreApplication::sendEvent(&chart, &event);
+        return menu.has_value() && chart.plot_rect().contains(*menu);
+    };
+    // The menu at a frame's pixel, inside the plot (the last frame's is one
+    // past its right edge).
+    const auto pixel_of = [&chart](double t) {
+        return std::clamp(chart.pixel_for_time(t), chart.plot_rect().left(), chart.plot_rect().right());
+    };
+    press(Qt::Key_End);
+    press(Qt::Key_Plus);
+    chart.bring_into_view(times[5]);  // as a pan with the mouse
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(times[99]));
+    EXPECT_EQ(read, times[99]);
+    // A shorter video: its last frame.
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(shorter.back()));
+    EXPECT_EQ(read, shorter.back());
+    // The longer line hidden, the shorter one left.
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    chart.set_series(1, line_of(shorter, std::vector<float>(shorter.size(), 80.0F)));
+    press(Qt::Key_End);
+    chart.set_series_visible(0, false);
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(shorter.back()));
+    EXPECT_EQ(read, shorter.back());
+    // Emptied, then new lines: no cursor kept, so the view's middle (between
+    // frames 49 and 50: the later).
+    chart.clear();
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    ASSERT_TRUE(open_menu());
+    EXPECT_EQ(menu->x(), pixel_of(times[50]));
+    EXPECT_EQ(read, times[50]);
+}
+
+// The lines changed under the keys' cursor (a shorter video's): the readout
+// names the frame the cursor snapped to, not until the next key the one it
+// was at, and goes with the cursor. Not read out again while it isn't shown.
+TEST_F(ChartTest, TheReadoutFollowsTheKeysCursorWhenTheLinesChange) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    std::vector<double> times;
+    for (int frame = 0; frame < 100; ++frame) {
+        times.push_back(frame / 25.0);
+    }
+    const std::vector<double> shorter(times.begin(), times.begin() + 50);
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    std::optional<double> read;
+    int lefts = 0;
+    QObject::connect(&chart, &ChartWidget::hovered, [&read](double t, double) { read = t; });
+    QObject::connect(&chart, &ChartWidget::left, [&lefts] { ++lefts; });
+    QKeyEvent end(QEvent::KeyPress, Qt::Key_End, Qt::NoModifier);
+    QCoreApplication::sendEvent(&chart, &end);
+    ASSERT_EQ(read, times.back());
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(read, shorter.back());
+    chart.clear();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(lefts, 1);
+    // The readout hidden (the pointer left): a change shows none.
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    QCoreApplication::sendEvent(&chart, &end);
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&chart, &leave);
+    read.reset();
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(read.has_value());
+}
+
+TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    std::vector<double> times;
+    std::vector<float> values;
+    for (int frame = 0; frame < 100; ++frame) {
+        times.push_back(frame / 25.0);
+        values.push_back(frame == 50 ? 40.0F : 90.0F);
+    }
+    chart.set_series(0, line_of(times, values));
+    std::vector<double> read;
+    double height = 0;
+    QObject::connect(&chart, &ChartWidget::hovered, [&](double t, double y) {
+        read.push_back(t);
+        height = y;
+    });
+    std::optional<QPoint> menu;
+    QObject::connect(&chart, &QWidget::customContextMenuRequested, [&](const QPoint& at) { menu = at; });
+    bool left = false;
+    QObject::connect(&chart, &ChartWidget::left, [&] { left = true; });
+    const auto press = [&chart](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers);
+        QCoreApplication::sendEvent(&chart, &event);
+    };
+    EXPECT_NE(chart.focusPolicy() & Qt::TabFocus, 0);
+    press(Qt::Key_Home);
+    press(Qt::Key_Right);
+    press(Qt::Key_Right, Qt::ShiftModifier);
+    press(Qt::Key_End);
+    press(Qt::Key_Left);
+    EXPECT_EQ(read, (std::vector<double>{times[0], times[1], times[11], times[99], times[98]}));
+    EXPECT_EQ(height, std::numeric_limits<double>::infinity());
+    press(Qt::Key_Plus);
+    const auto [lo, hi] = chart.x_range();
+    EXPECT_LT(hi - lo, times.back() - times.front());
+    EXPECT_LE(lo, times[98]);
+    EXPECT_GE(hi, times[98]);
+    press(Qt::Key_0);
+    EXPECT_EQ(chart.x_range(), std::pair(times.front(), times.back()));
+    // The menu key and Shift+F10, as Windows sends them: a context menu
+    // event at the chart's middle.
+    QContextMenuEvent keyboard_menu(QContextMenuEvent::Keyboard, chart.rect().center(), chart.mapToGlobal(chart.rect().center()));
+    QCoreApplication::sendEvent(&chart, &keyboard_menu);
+    ASSERT_TRUE(menu.has_value());
+    EXPECT_EQ(menu->x(), chart.pixel_for_time(times[98]));
+    EXPECT_TRUE(chart.plot_rect().contains(*menu));
+    press(Qt::Key_Escape);
+    EXPECT_TRUE(left);
+    // A key changed in Settings > Shortcuts (key_bindings.h): the new one
+    // steps, the old one no longer; + typed with Shift zooms too.
+    use_bindings({{"graph_next_frame", {QKeySequence(Qt::Key_L)}}}, {});
+    read.clear();
+    press(Qt::Key_Home);
+    press(Qt::Key_Right);
+    press(Qt::Key_L);
+    EXPECT_EQ(read, (std::vector<double>{times[0], times[1]}));
+    use_bindings({}, {});
+    press(Qt::Key_Plus, Qt::ShiftModifier);
+    EXPECT_LT(chart.x_range().second - chart.x_range().first, times.back() - times.front());
 }
 
 }  // namespace

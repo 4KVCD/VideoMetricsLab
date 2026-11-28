@@ -1,6 +1,8 @@
 #include "chart.h"
 
+#include <QContextMenuEvent>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QFontMetrics>
 #include <QLineF>
 #include <QMouseEvent>
@@ -22,8 +24,10 @@
 #include <span>
 #include <vector>
 
+#include "key_bindings.h"
 #include "screen_frame_clock.h"
 #include "theme.h"
+#include "widgets.h"
 #include "window_helpers.h"
 #include "vml/number_format.h"
 #include "vml/time_format.h"
@@ -31,6 +35,8 @@
 namespace vml::app {
 
 namespace {
+
+std::size_t nearest_point(std::span<const double> times, double t);  // below
 
 // Room for the axis labels around the plotting area.
 constexpr int margin_left = 62;
@@ -207,9 +213,15 @@ double nice_value_step(double span, double ticks) {
 ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max, bool invert_y, QWidget* parent)
     : QWidget(parent), y_axis_label_(std::move(y_axis_label)), fixed_y_max_(fixed_y_max), invert_y_(invert_y) {
     setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);  // Tab and a click reach it, for its keys
+    // As a screen reader says it, reached by Tab: a chart of what it plots.
+    setAccessibleName(y_axis_label_);
+    set_accessible_role(this, QAccessible::Chart);
     setMinimumSize(240, 140);
     setAutoFillBackground(false);
     setAttribute(Qt::WA_OpaquePaintEvent);  // every pixel is painted: no clearing first
+    connect(this, &ChartWidget::hovered, this, [this] { read_out_ = true; });
+    connect(this, &ChartWidget::left, this, [this] { read_out_ = false; });
     resize_settle_ = new QTimer(this);
     resize_settle_->setSingleShot(true);
     resize_settle_->setInterval(100);
@@ -240,7 +252,48 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
 void ChartWidget::set_series(int key, ChartSeries series) {
     series_.insert_or_assign(key, std::move(series));
     forget_view_off_the_data();
+    keep_key_cursor_on_the_data();
     invalidate(true);
+}
+
+void ChartWidget::keep_key_cursor_on_the_data() {
+    // On a point of the lines shown now (a shorter video's last, say), or,
+    // with none, gone.
+    if (!key_time_) {
+        return;
+    }
+    const std::span<const double> times = key_times();
+    const std::optional<double> was = key_time_;
+    if (times.empty()) {
+        key_time_.reset();
+    } else {
+        key_time_ = times[nearest_point(times, *key_time_)];
+    }
+    if (key_time_ != was) {
+        read_out_key_cursor_again();
+    }
+}
+
+void ChartWidget::read_out_key_cursor_again() {
+    // Moved by the lines, the readout would name a frame they no longer have
+    // (a shorter video's) until the next key: read out again, or gone with
+    // the cursor. After the change is through (the panel's own lines updated
+    // with the chart's), once however many lines change at once.
+    if (read_out_ && !readout_queued_) {
+        readout_queued_ = true;
+        QTimer::singleShot(0, this, [this] {
+            readout_queued_ = false;
+            if (!read_out_) {
+                return;
+            }
+            if (key_time_) {
+                constexpr double infinity = std::numeric_limits<double>::infinity();
+                emit hovered(*key_time_, invert_y_ ? -infinity : infinity);
+            } else {
+                emit left();
+            }
+        });
+    }
 }
 
 void ChartWidget::forget_view_off_the_data() {
@@ -279,6 +332,7 @@ void ChartWidget::remove_series(const std::vector<int>& keys) {
     }
     if (removed) {
         forget_view_off_the_data();
+        keep_key_cursor_on_the_data();
         invalidate(true);
     }
 }
@@ -288,6 +342,7 @@ void ChartWidget::set_series_visible(int key, bool visible) {
     if (found != series_.end() && found->second.visible != visible) {
         found->second.visible = visible;
         forget_view_off_the_data();
+        keep_key_cursor_on_the_data();
         invalidate(true);
     }
 }
@@ -295,6 +350,7 @@ void ChartWidget::set_series_visible(int key, bool visible) {
 void ChartWidget::set_y_axis_label(const QString& label) {
     if (label != y_axis_label_) {
         y_axis_label_ = label;
+        setAccessibleName(label);
         invalidate();
     }
 }
@@ -333,6 +389,10 @@ void ChartWidget::set_band(std::optional<ChartBand> band) {
 void ChartWidget::clear() {
     series_.clear();
     band_.reset();
+    if (key_time_) {
+        key_time_.reset();
+        read_out_key_cursor_again();
+    }
     invalidate(true);
 }
 
@@ -1027,7 +1087,10 @@ void ChartWidget::mouseMoveEvent(QMouseEvent* event) {
     ask_for_hover_frame();
 }
 
-void ChartWidget::report_hover(QPoint pos) { emit hovered(time_at(pos.x()), value_at(pos.y())); }
+void ChartWidget::report_hover(QPoint pos) {
+    key_time_ = time_at(pos.x());  // the keys go on from where the pointer is
+    emit hovered(*key_time_, value_at(pos.y()));
+}
 
 bool ChartWidget::waiting_for_hover_frame() const {
     return hover_frame_asked_ && hover_frame_asked_at_.elapsed() < frames_without_a_frame * frame_ms();
@@ -1127,9 +1190,11 @@ void ChartWidget::wheelEvent(QWheelEvent* event) {
     if (steps == 0) {
         return;
     }
-    const double factor = std::pow(0.8, steps);
+    zoom_by(time_at(event->position().toPoint().x()), std::pow(0.8, steps));
+}
+
+void ChartWidget::zoom_by(double anchor, double factor) {
     const View view = current_view();
-    const double anchor = time_at(event->position().toPoint().x());
     // No narrower than five of the time axis' finest steps: zoomed past them,
     // it would have one label or none.
     const double new_span = std::max(view.span * factor, 5 * time_steps.front());
@@ -1150,6 +1215,110 @@ void ChartWidget::wheelEvent(QWheelEvent* event) {
     view_ = View{new_x0, new_span};
     invalidate();
     emit view_changed();
+}
+
+namespace {
+
+// The index of the point of `times` (in order) nearest `t`, the later of two
+// as near.
+std::size_t nearest_point(std::span<const double> times, double t) {
+    const auto found = std::lower_bound(times.begin(), times.end(), t);
+    if (found == times.end()) {
+        return times.size() - 1;
+    }
+    const auto index = static_cast<std::size_t>(found - times.begin());
+    return index > 0 && t - times[index - 1] < *found - t ? index - 1 : index;
+}
+
+}  // namespace
+
+bool ChartWidget::event(QEvent* event) {
+    if (event->type() == QEvent::ContextMenu &&
+        static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Keyboard) {
+        const std::span<const double> times = key_times();
+        if (!times.empty()) {
+            // On a point there is, in view: the mouse may have panned or
+            // zoomed away from it, or its hover left it between points. None
+            // yet: the view's middle.
+            const auto [lo, hi] = x_range();
+            move_key_cursor(times[nearest_point(times, key_time_.value_or((lo + hi) / 2.0))]);
+            // At the cursor, at the top of the lines: a height every point
+            // is at or below, as the keys' readout (move_key_cursor). Inside
+            // the plot, whose menus open there only: the last point's pixel
+            // is one past its right edge.
+            const QRect plot = plot_rect();
+            keys_menu_time_ = key_time_;
+            emit customContextMenuRequested(
+                QPoint(std::clamp(pixel_for_time(*key_time_), plot.left(), plot.right()), lines_rect().top() + 1));
+            keys_menu_time_.reset();
+            event->accept();
+            return true;
+        }
+    }
+    return QWidget::event(event);
+}
+
+std::span<const double> ChartWidget::key_times() const {
+    for (const ChartSeries* series : visible_series()) {
+        if (!series->times.empty()) {
+            return series->times;
+        }
+    }
+    return {};
+}
+
+void ChartWidget::move_key_cursor(double t) {
+    key_time_ = t;
+    bring_into_view(t);
+    // Read out as the pointer is, at a height every point is at or below
+    // (value_at over the band): the frame at the cursor itself, not a dip
+    // near it, which the pointer's readout snaps to.
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    emit hovered(t, invert_y_ ? -infinity : infinity);
+}
+
+void ChartWidget::keyPressEvent(QKeyEvent* event) {
+    // The graphs' keys (key_bindings.h; by default Left and Right a point,
+    // Shift ten, Home and End the first and last, Page Up and Down a view's
+    // width, + and - zoom around the cursor, 0 the whole of the data). Esc
+    // takes the cursor away; the menu key is event's.
+    const std::span<const double> times = key_times();
+    if (times.empty()) {
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    const auto [view_lo, view_hi] = x_range();
+    // The point at the cursor, or, with none yet, the one in the view's middle.
+    const double at = key_time_.value_or((view_lo + view_hi) / 2.0);
+    const std::size_t index = nearest_point(times, at);
+    const auto step_to = [&](long long offset) {
+        const long long last = static_cast<long long>(times.size()) - 1;
+        // Without a cursor yet, the first press puts it in the view's middle.
+        const long long to = key_time_ ? std::clamp(static_cast<long long>(index) + offset, 0LL, last)
+                                       : static_cast<long long>(index);
+        move_key_cursor(times[static_cast<std::size_t>(to)]);
+    };
+    if (matches(*event, "graph_previous_frame") || matches(*event, "graph_next_frame")) {
+        step_to(matches(*event, "graph_previous_frame") ? -1 : 1);
+    } else if (matches(*event, "graph_back_ten") || matches(*event, "graph_forward_ten")) {
+        step_to(matches(*event, "graph_back_ten") ? -10 : 10);
+    } else if (matches(*event, "graph_first_frame") || matches(*event, "graph_last_frame")) {
+        move_key_cursor(matches(*event, "graph_first_frame") ? times.front() : times.back());
+    } else if (matches(*event, "graph_page_back") || matches(*event, "graph_page_forward")) {
+        const double width = (matches(*event, "graph_page_back") ? -1 : 1) * (view_hi - view_lo);
+        move_key_cursor(times[nearest_point(times, at + width)]);
+    } else if (matches(*event, "graph_zoom_in") || matches(*event, "graph_zoom_out")) {
+        zoom_by(at, matches(*event, "graph_zoom_out") ? 2.0 : 0.5);
+    } else if (matches(*event, "graph_whole")) {
+        reset_view();
+    } else if (event->key() == Qt::Key_Escape && event->modifiers() == Qt::NoModifier && key_time_) {
+        key_time_.reset();
+        emit left();
+    } else {
+        QWidget::keyPressEvent(event);
+        return;
+    }
+    event->accept();
 }
 
 QPixmap ChartWidget::render_to_pixmap(const theme::ChartColours& colours) const {
