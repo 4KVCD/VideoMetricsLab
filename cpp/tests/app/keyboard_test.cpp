@@ -332,6 +332,13 @@ TEST_F(KeyboardInWindow, CtrlTabIsTheWindowsTabsEvenInsideSettings) {
     EXPECT_EQ(tabs->currentIndex(), settings_tab);
     QTest::keyClick(sections->currentWidget(), Qt::Key_PageUp, Qt::ControlModifier);
     EXPECT_EQ(sections->currentIndex(), 0);
+    // With the focus on the page above the sections, where a tab switched to
+    // by a key (Ctrl+,) puts it.
+    tabs->currentWidget()->setFocus();
+    QTest::keyClick(tabs->currentWidget(), Qt::Key_PageDown, Qt::ControlModifier);
+    EXPECT_EQ(sections->currentIndex(), 1);
+    QTest::keyClick(tabs->currentWidget(), Qt::Key_PageUp, Qt::ControlModifier);
+    EXPECT_EQ(sections->currentIndex(), 0);
     field->setFocus();
     QTest::keyClick(field, Qt::Key_Tab, Qt::ControlModifier);
     EXPECT_EQ(tabs->currentIndex(), 0);  // past the last tab: the first
