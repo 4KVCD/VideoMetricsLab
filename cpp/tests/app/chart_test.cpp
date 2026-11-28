@@ -721,6 +721,42 @@ TEST_F(ChartTest, TheKeysMenuOpensInViewAtAFrameThereIs) {
     EXPECT_EQ(read, times[50]);
 }
 
+// The lines changed under the keys' cursor (a shorter video's): the readout
+// names the frame the cursor snapped to, not until the next key the one it
+// was at, and goes with the cursor. Not read out again while it isn't shown.
+TEST_F(ChartTest, TheReadoutFollowsTheKeysCursorWhenTheLinesChange) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    std::vector<double> times;
+    for (int frame = 0; frame < 100; ++frame) {
+        times.push_back(frame / 25.0);
+    }
+    const std::vector<double> shorter(times.begin(), times.begin() + 50);
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    std::optional<double> read;
+    int lefts = 0;
+    QObject::connect(&chart, &ChartWidget::hovered, [&read](double t, double) { read = t; });
+    QObject::connect(&chart, &ChartWidget::left, [&lefts] { ++lefts; });
+    QKeyEvent end(QEvent::KeyPress, Qt::Key_End, Qt::NoModifier);
+    QCoreApplication::sendEvent(&chart, &end);
+    ASSERT_EQ(read, times.back());
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    QCoreApplication::processEvents();
+    EXPECT_EQ(read, shorter.back());
+    chart.clear();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(lefts, 1);
+    // The readout hidden (the pointer left): a change shows none.
+    chart.set_series(0, line_of(times, std::vector<float>(times.size(), 90.0F)));
+    QCoreApplication::sendEvent(&chart, &end);
+    QEvent leave(QEvent::Leave);
+    QCoreApplication::sendEvent(&chart, &leave);
+    read.reset();
+    chart.set_series(0, line_of(shorter, std::vector<float>(shorter.size(), 90.0F)));
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(read.has_value());
+}
+
 TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);

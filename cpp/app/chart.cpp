@@ -220,6 +220,8 @@ ChartWidget::ChartWidget(QString y_axis_label, std::optional<double> fixed_y_max
     setMinimumSize(240, 140);
     setAutoFillBackground(false);
     setAttribute(Qt::WA_OpaquePaintEvent);  // every pixel is painted: no clearing first
+    connect(this, &ChartWidget::hovered, this, [this] { read_out_ = true; });
+    connect(this, &ChartWidget::left, this, [this] { read_out_ = false; });
     resize_settle_ = new QTimer(this);
     resize_settle_->setSingleShot(true);
     resize_settle_->setInterval(100);
@@ -261,11 +263,37 @@ void ChartWidget::keep_key_cursor_on_the_data() {
         return;
     }
     const std::span<const double> times = key_times();
+    const std::optional<double> was = key_time_;
     if (times.empty()) {
         key_time_.reset();
-        return;
+    } else {
+        key_time_ = times[nearest_point(times, *key_time_)];
     }
-    key_time_ = times[nearest_point(times, *key_time_)];
+    if (key_time_ != was) {
+        read_out_key_cursor_again();
+    }
+}
+
+void ChartWidget::read_out_key_cursor_again() {
+    // Moved by the lines, the readout would name a frame they no longer have
+    // (a shorter video's) until the next key: read out again, or gone with
+    // the cursor. After the change is through (the panel's own lines updated
+    // with the chart's), once however many lines change at once.
+    if (read_out_ && !readout_queued_) {
+        readout_queued_ = true;
+        QTimer::singleShot(0, this, [this] {
+            readout_queued_ = false;
+            if (!read_out_) {
+                return;
+            }
+            if (key_time_) {
+                constexpr double infinity = std::numeric_limits<double>::infinity();
+                emit hovered(*key_time_, invert_y_ ? -infinity : infinity);
+            } else {
+                emit left();
+            }
+        });
+    }
 }
 
 void ChartWidget::forget_view_off_the_data() {
@@ -361,7 +389,10 @@ void ChartWidget::set_band(std::optional<ChartBand> band) {
 void ChartWidget::clear() {
     series_.clear();
     band_.reset();
-    key_time_.reset();
+    if (key_time_) {
+        key_time_.reset();
+        read_out_key_cursor_again();
+    }
     invalidate(true);
 }
 

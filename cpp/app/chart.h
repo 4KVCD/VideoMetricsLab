@@ -255,6 +255,11 @@ private:
     std::optional<double> keys_menu_time_;  // keys_menu_time(), while the keys' menu is asked for
     // After the lines changed: the keys' cursor on a point of those shown.
     void keep_key_cursor_on_the_data();
+    void read_out_key_cursor_again();
+    // Whether the readout shows now (hovered sent since the last left): a
+    // cursor the lines moved is read out again only then.
+    bool read_out_ = false;
+    bool readout_queued_ = false;
     // The time axis zoomed by `factor` around `anchor`, which stays where it
     // is: the wheel's and the keys' zoom.
     void zoom_by(double anchor, double factor);
