@@ -6,6 +6,7 @@
 #include <fstream>
 #include <random>
 #include <set>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -786,6 +787,30 @@ void Settings::take_default_metrics(VmafOptions& options) const {
             options.set_metric_enabled(key, *ticked);
         }
     }
+}
+
+std::set<std::string> changed_settings(const Settings& before, const Settings& after) {
+    // Read back from the saved text, so a change is one in what is saved, by
+    // the file's own key names; a few KB, parsed once per edit.
+    const Json old_values = Json::parse(before.text());
+    const Json new_values = Json::parse(after.text());
+    std::set<std::string> changed;
+    for (const auto& [key, value] : old_values.items()) {
+        const auto found = new_values.find(key);
+        if (found == new_values.end() || *found != value) {
+            changed.insert(key);
+        }
+    }
+    for (const auto& [key, value] : new_values.items()) {
+        if (!old_values.contains(key)) {
+            changed.insert(key);
+        }
+    }
+    return changed;
+}
+
+bool changed_any(const std::set<std::string>& changed, std::span<const std::string_view> keys) {
+    return std::ranges::any_of(keys, [&changed](std::string_view key) { return changed.contains(std::string(key)); });
 }
 
 }  // namespace vml

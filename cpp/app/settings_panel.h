@@ -75,6 +75,9 @@ public:
     // went (its show_outcome). Unset: nothing said (tests may set them).
     std::function<void(const QString& text, ExportIndicator::Note kind)> notify;
     ExportReport report_export;
+    // Saves an edit made here (the window's settings_changed, which says a
+    // failure and returns it). Unset: nothing saved (tests).
+    std::function<std::optional<std::string>()> save;
     // `settings` are the window's own, which this panel edits and saves;
     // `file_writes` the window's queue of writes, which clearing the saved
     // results goes through; `tools` gives the window's latest check of
@@ -99,30 +102,19 @@ public:
     // Settings > Appearance would: saved and applied (the title bar's theme
     // menu).
     void choose_theme(const QString& value);
-    // Shows the export folder and Exports include as the settings have them
-    // now: changed by the tab bar's Export panel.
-    void show_export_choices();
+    // Shows the settings `changed` (changed_settings' keys) as they are now,
+    // without treating it as an edit: changed elsewhere in the window (the
+    // Export panel, a profile saved from Worst Frames, a column heading's
+    // default, a question's "Don't ask again").
+    void show_settings(const std::set<std::string>& changed);
     // Settings.light_look (`dark` false) or dark_look set to `value`, as its
     // button in Settings > Appearance would (the title bar's theme menu).
     void choose_look(bool dark, const QString& value);
-    // Lists every CVVDP preset in Settings, the default selected. The window
-    // calls it again when a preset is saved or deleted.
-    void fill_cvvdp_default_combo();
     // Shows a FFmpeg folder the window has already saved (after the user
     // located ffmpeg.exe), without treating it as an edit.
     void show_ffmpeg_folder(const QString& directory);
-    // Ticks or unticks a "Default metrics" box to match a default the window
-    // has already saved (from the table's column heading), without treating
-    // it as an edit.
-    void show_default_metric(const std::string& key, bool checked);
     // Settings > Saved Results shown (the details panel's link).
     void show_saved_results_section();
-    // Shows the film grain default the window has already saved (answered
-    // "Don't ask again"), without treating it as an edit.
-    void show_film_grain_default();
-    // Settings' "Ask before closing the window during a run", after the
-    // window's question was told not to ask again.
-    void show_confirm_close();
     // Delete...: the saved results delete_scope names (every one, those last
     // saved more than delete_days ago, or from delete_from to delete_to),
     // after the question every deletion of them asks (saved_deletion.h),
@@ -132,9 +124,6 @@ public:
     void wait_for_deletion_count();
     // Waits for the saved results' count (refresh_status), and shows it.
     void wait_for_count();
-    // Shows the weak segment profiles the window has already saved (Weak
-    // segments' Save to profile), without treating it as an edit.
-    void show_weak_segment_rules();
     // Settings > Weak segments' New..., Rename... and Delete (the tests call
     // them, with the dialogs answered).
     void new_weak_profile();
@@ -305,18 +294,10 @@ signals:
     // Clear saved results has deleted them: the window's rows are to be
     // calculated again.
     void saved_results_cleared();
-    // The weak segment profiles, or the one in use, were edited and saved:
-    // the Worst Frames tab starts from them.
-    void weak_segment_rules_changed();
-    // How Saved Results shows a comparison's scores changed (a card for the
-    // score used, or for each).
-    void saved_scores_changed();
     // A setting saved shows only once the app starts again (the language):
     // `what` says so; the window offers to restart. Empty: the
     // setting went back, and no restart is needed any more.
     void restart_needed(const QString& what);
-    // How test videos' names are shown changed (Video names).
-    void video_names_changed();
     // Keyboard shortcuts was clicked: the window shows its list.
     void shortcuts_requested();
     // Enable keyboard shortcuts was ticked or unticked (saved).
@@ -423,6 +404,13 @@ private:
     QVariantAnimation* delete_pulse_ = nullptr;  // that line fading from bold to muted
     void pulse_delete_preview();
     void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done) const;
+    // show_settings' parts: the export folder and Exports include; every
+    // CVVDP preset, the default selected; the film grain default; "Ask before
+    // closing the window during a run".
+    void show_export_choices();
+    void fill_cvvdp_default_combo();
+    void show_film_grain_default();
+    void show_confirm_close();
     std::string started_language_;  // the language the app started in: another shows after a restart
     QString restart_said_;           // the restart last asked for (restart_needed), or none
     // The range delete_scope names: the saved times from (none: no bound) up

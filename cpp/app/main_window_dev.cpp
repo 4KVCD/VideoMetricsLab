@@ -118,7 +118,7 @@ void MainWindow::run_dev_command(dev::Command command) {
 }
 
 void MainWindow::restart_for_dev() {
-    save_settings();
+    settings_changed();
     restart_on_close_ = true;
     close();
     if (!closing_) {

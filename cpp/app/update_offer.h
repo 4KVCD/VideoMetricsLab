@@ -29,7 +29,7 @@ public:
     struct Window {
         QWidget* widget;  // the dialog's parent, and this object's
         Settings& settings;  // check_for_updates, skipped_update_version
-        std::function<void()> save_settings;
+        std::function<void()> settings_changed;  // saves them (MainWindow::settings_changed)
         // The title buttons, or nullptr: asked at each use, as they can be
         // made after the window.
         std::function<TitleButtons*()> badge;

@@ -8,6 +8,7 @@
 #include <iterator>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -130,6 +131,22 @@ TEST(Settings, LoadsSettingsJsonAsThePythonAppDoes) {
 // was going; both, all in the .zip; neither, the defaults (everything, as
 // JSON and CSV, in a .zip, not after each run). A file that has the new
 // choice keeps it.
+TEST(Settings, ChangedSettingsNamesTheSavedKeysAnEditChanged) {
+    const Settings before;
+    EXPECT_TRUE(changed_settings(before, before).empty());
+    Settings after = before;
+    after.graph_metric = "psnr";
+    after.weak_segment_profiles_json = R"([{"name": "strict"}])";  // saved as weak_segment_profiles
+    after.export_items.push_back("csv");
+    EXPECT_EQ(changed_settings(before, after),
+              (std::set<std::string>{"export_items", "graph_metric", "weak_segment_profiles"}));
+    // A key saved on one side only: key_bindings is left out while empty.
+    Settings bound = before;
+    bound.key_bindings_json = R"({"run": "Ctrl+R"})";
+    EXPECT_EQ(changed_settings(before, bound), std::set<std::string>{"key_bindings"});
+    EXPECT_EQ(changed_settings(bound, before), std::set<std::string>{"key_bindings"});
+}
+
 TEST(Settings, ExportsCarryOverTheOldAfterRunChoices) {
     const test::Folder folder;
     const auto load = [&folder](const std::string& text) {

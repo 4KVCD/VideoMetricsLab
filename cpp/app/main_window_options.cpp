@@ -255,7 +255,7 @@ void MainWindow::on_panel_field_edited(const QString& field) {
     if (field == "vmaf_on_gpu") {
         // The last choice is what the next session starts with.
         settings_.default_vmaf_on_gpu = panel.vmaf_on_gpu;
-        save_settings();
+        settings_changed();
     }
     const bool metric_route = std::ranges::any_of(
         metric_gpu_routes, [&field](const MetricGpuRoute& route) { return field.toStdString() == route.field; });
@@ -263,7 +263,7 @@ void MainWindow::on_panel_field_edited(const QString& field) {
         settings_.default_cambi_on_gpu = panel.cambi_on_gpu;
         settings_.default_ciede2000_on_gpu = panel.ciede2000_on_gpu;
         settings_.default_ms_ssim_on_gpu = panel.ms_ssim_on_gpu;
-        save_settings();
+        settings_changed();
     }
     if (field == "vship_build" && !vship_probe_ready(panel.vship_build)) {
         // Its GPU check, for the rows to say what it can calculate: a build
@@ -669,10 +669,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
     if (!replacing || settings_.cvvdp_default_preset == *replacing) {
         settings_.cvvdp_default_preset = name;
     }
-    const std::optional<std::string> error = settings_.save();
-    if (settings_panel_ != nullptr) {
-        settings_panel_->fill_cvvdp_default_combo();
-    }
+    const std::optional<std::string> error = settings_changed();
     const auto with_saved_display = [&saved](const CvvdpSettings& old) {
         CvvdpSettings changed = old;
         changed.display = saved;
@@ -716,9 +713,7 @@ void MainWindow::save_cvvdp_preset(const CvvdpDisplayDialog& dialog, const Cvvdp
                        "Settings); choose it in the CVVDP display list to use it for the selected videos.",
                        {{"name", quoted}});
     }
-    if (error) {
-        notify_failed(tr_message(QString::fromStdString(*error)));
-    } else {
+    if (!error) {  // a failure is said already
         notify_done(done);
     }
 }
@@ -738,16 +733,11 @@ void MainWindow::on_cvvdp_delete_preset() {
     if (settings_.cvvdp_default_preset == name) {
         settings_.cvvdp_default_preset.clear();  // Automatic
     }
-    const std::optional<std::string> error = settings_.save();
-    if (settings_panel_ != nullptr) {
-        settings_panel_->fill_cvvdp_default_combo();
-    }
+    const std::optional<std::string> error = settings_changed();
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
-    if (error) {
-        notify_failed(tr_message(QString::fromStdString(*error)));
-    } else {
+    if (!error) {  // a failure is said already
         notify_done(app::tr("Deleted the CVVDP preset \"{name}\".", {{"name", quoted}}));
     }
 }
