@@ -788,7 +788,7 @@ std::string failure_of(const DetectionOutput& output) {
         return "its pictures could not be read (" + output.read_error + ")";
     }
     const std::string line = last_error_line(output.tail);
-    return line.empty() ? "ffmpeg exited with code " + platform::exit_code_text(output.code) : line;
+    return line.empty() ? "FFmpeg exited with code " + platform::exit_code_text(output.code) : line;
 }
 
 // Runs the detection command `command` makes for a decoder, the GPU's
@@ -1779,7 +1779,7 @@ std::optional<CropBox> box_from_edges(const CropEdges& edges, const VideoInfo& v
     for (const int lines : {edges.top, edges.bottom, edges.left, edges.right}) {
         if (lines < 0 || lines % 2 != 0) {
             throw CropEntryError("The crop entered for " + std::string(which) + " (top:bottom:left:right " + entered +
-                                 ") must be even numbers of lines: 4:2:0 video keeps its colour in pairs of lines.");
+                                 ") must be even numbers of lines: 4:2:0 video keeps its color in pairs of lines.");
         }
     }
     const int w = (width - edges.left - edges.right) & ~1;

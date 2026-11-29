@@ -60,7 +60,7 @@ std::vector<NotificationPreset> notification_presets() {
          std::string(standard_notification_video_line)},
         {app::tr("Detailed"), "{app}: {outcome} ({scored_count}/{video_count})",
          app::tr("Reference: {reference}\nEnded {finished}, after {duration}\n\n{videos}").toStdString(),
-         app::tr("{name}: {result}, {frames} frames\nMean: {scores}\nMinimum: {scores.min}\nWorst 1%: "
+         app::tr("{name}: {status}, {frames} frames\nMean: {scores}\nMinimum: {scores.min}\nWorst 1%: "
                  "{scores.worst_1}")
              .toStdString()},
     };

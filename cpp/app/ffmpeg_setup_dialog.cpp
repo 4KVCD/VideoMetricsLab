@@ -12,7 +12,7 @@
 namespace vml::app {
 
 FfmpegSetupDialog::FfmpegSetupDialog(QWidget* parent, const QString& text)
-    : AppDialog(parent, app::tr("ffmpeg not usable")) {
+    : AppDialog(parent, app::tr("FFmpeg not usable")) {
     auto* layout = new QVBoxLayout(body());
     auto* top = new QHBoxLayout;
     auto* icon = new QLabel;

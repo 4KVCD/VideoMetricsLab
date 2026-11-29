@@ -231,10 +231,10 @@ std::optional<std::string> shape_problem(const VideoInfo& source, const VideoInf
                                             std::to_string(info.frame_size().second);
         return size + ", " + format_fixed(shape, 3) + ":1";
     };
-    return "The two videos are different shapes after cropping: source " +
-           describe(source, source_crop, source_shape) + " versus distorted " +
+    return "The two videos are different shapes after cropping: reference " +
+           describe(source, source_crop, source_shape) + " versus test video " +
            describe(distorted, distorted_crop, distorted_shape) +
-           ". Scoring them would stretch one to fit the other and the result would be meaningless. If one is "
+           ". Scoring them would stretch one to fit the other and the scores would be meaningless. If one is "
            "letterboxed, set black-bar handling to 'Auto-detect' so the bars are removed before comparison.";
 }
 
@@ -276,9 +276,9 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range) {
     if (source.rotation != distorted.rotation) {
-        return "The two videos are stored at different rotations: source " + std::to_string(source.rotation) +
-               " degrees versus distorted " + std::to_string(distorted.rotation) +
-               " degrees. Compared as stored, one would be sideways or upside down against the other and the result "
+        return "The two videos are stored at different rotations: reference " + std::to_string(source.rotation) +
+               " degrees versus test video " + std::to_string(distorted.rotation) +
+               " degrees. Compared as stored, one would be sideways or upside down against the other and the scores "
                "would be meaningless.";
     }
     for (const VideoInfo* video : {&source, &distorted}) {

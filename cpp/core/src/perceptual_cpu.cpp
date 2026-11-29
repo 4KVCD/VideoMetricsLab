@@ -546,7 +546,7 @@ std::pair<VideoColour, VideoColour> scored_colours(const VideoInfo& source, cons
     std::string refused;
     if (!source_colour) refused = named(source, source_read);
     if (!distorted_colour) refused += (refused.empty() ? "" : " and ") + named(distorted, distorted_read);
-    throw PerceptualRunError("SSIMULACRA2 and Butteraugli do not support the colours of " + refused + ".");
+    throw PerceptualRunError("SSIMULACRA2 and Butteraugli do not support the colors of " + refused + ".");
 }
 
 // ------------------------------------------------- scored in this process

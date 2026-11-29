@@ -573,9 +573,9 @@ bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<R
         app::tr("Calculating SSIMULACRA2 or Butteraugli on the CPU is not recommended for videos longer than 10 "
                 "minutes:\n\n") +
             lines.join("\n") +
-            app::tr("\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame "
-                    "for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the "
-                    "estimates above assume a CPU like the one they were measured on). Set a range to score only a "
+            app::tr("\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for "
+                    "both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the "
+                    "estimates above assume a CPU like the one used to measure them). Set a range to score only a "
                     "part of the videos.\n\nCalculate anyway?");
     message.buttons = {{app::tr("Yes"), MessageButton::Role::plain}, {app::tr("No"), MessageButton::Role::primary}};
     message.default_button = 1;  // Enter doesn't start hours of work
@@ -686,9 +686,9 @@ void MainWindow::on_cancel_clicked() {
     worker_->cancel();
     if (!closing_) {
         run_hold_ = RunHold::message;
-        run_hold_message_ = app::tr("Cancelling...");
+        run_hold_message_ = app::tr("Canceling...");
     }
-    show_status(app::tr("Cancelling..."));
+    show_status(app::tr("Canceling..."));
 }
 
 void MainWindow::on_pause_clicked() {
@@ -975,7 +975,7 @@ QString MainWindow::run_end_message() const {
     const std::optional<double> elapsed = run_elapsed();
     const QString took = elapsed ? QString::fromStdString(format_hms(*elapsed)) : QString();
     if (run_was_cancelled_) {
-        return elapsed ? app::tr("Cancelled after {time}.", {{"time", took}}) : app::tr("Cancelled.");
+        return elapsed ? app::tr("Canceled after {time}.", {{"time", took}}) : app::tr("Canceled.");
     }
     QStringList issues;
     if (run_failed_count_ > 0) {
@@ -1497,7 +1497,7 @@ void MainWindow::notify_run_end() {
     }
     NotifiedRun run;
     run.outcome = outcome;
-    run.outcome_text = (outcome == RunOutcome::cancelled                ? app::tr("Cancelled")
+    run.outcome_text = (outcome == RunOutcome::cancelled                ? app::tr("Canceled")
                         : outcome == RunOutcome::finished_with_failures ? app::tr("Finished with failures")
                                                                         : app::tr("Finished"))
                            .toStdString();

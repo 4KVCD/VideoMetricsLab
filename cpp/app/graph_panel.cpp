@@ -357,11 +357,11 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     // The readout's other metrics in their new order (extra_columns).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { refresh_readout_layout(); });
     placeholder_ = worst_is_high(metric)
-                       ? app::tr("Hover to inspect a point (locks onto the worst nearby score at or below your cursor, "
-                                 "so dips are easy to land on).\nScroll to zoom, drag to pan, Shift+drag to select "
-                                 "frames, double-click to reset.")
+                       ? app::tr("Hover to inspect a point (locks onto the worst nearby score at or below your "
+                                 "cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to "
+                                 "select frames, double-click to reset.")
                        : app::tr("Hover to inspect a point (locks onto the lowest nearby score at or below your "
-                                 "cursor, so dips are easy to land on).\nScroll to zoom, drag to pan, Shift+drag to "
+                                 "cursor, so dips are easy to hit).\nScroll to zoom, drag to pan, Shift+drag to "
                                  "select frames, double-click to reset.");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -1843,7 +1843,7 @@ void GraphPanel::setup_stats_table() {
         hint = app::tr("Statistics of frames {first} to {last}.", {{"first", frames->first}, {"last", frames->second}}) +
                " " + hint;
         if (metric.kind == MetricKind::sequence) {
-            hint += " " + app::tr("{label}'s statistics are of the whole seconds these frames are in.",
+            hint += " " + app::tr("{label}'s statistics are of the whole seconds that contain these frames.",
                                   {{"label", qt_text(metric.label)}});
         }
     }

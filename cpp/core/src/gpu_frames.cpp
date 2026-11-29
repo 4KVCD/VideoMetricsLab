@@ -1176,7 +1176,7 @@ std::vector<unsigned char> configuration(const std::string& ffprobe, const std::
 }  // namespace
 
 std::string decoding_failed_status(const GpuDecodeFailedError& error, std::string_view instead) {
-    const std::string what = error.backend() == software_decoder ? "Decoding in the app" : "GPU decoding";
+    const std::string what = error.backend() == software_decoder ? "Decoding in VideoMetricsLab" : "GPU decoding";
     return what + " failed (" + error.what() + "); decoding " + std::string(instead) + " instead…";
 }
 
@@ -1434,7 +1434,7 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
         return {false, plan.codec + " is not decoded by the " + std::string(backend) + " decoder"};
     }
     if (plan.software_only && backend != software_decoder && backend != vvdec_decoder) {
-        return {false, "only the app's VVC decoders add the H.274 film grain the video is scored with"};
+        return {false, "only VideoMetricsLab's VVC decoders add the H.274 film grain the video is scored with"};
     }
     if (backend == software_decoder && plan.scaled() && !plan.software_only) {
         // On the caller's one thread it is slower than FFmpeg's scaling. (A
@@ -2351,7 +2351,7 @@ void GpuFrameStream::throw_final_if_software_only(const GpuDecodeFailedError& er
         // The only decoder for its pictures: decoding them again by another
         // route would fail the same way. (VVdeC on the CPU is another for
         // vvdec-vulkan's.)
-        throw FilmGrainRefusal(std::string("the app could not decode its pictures: ") + error.what());
+        throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what());
     }
 }
 

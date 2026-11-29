@@ -418,7 +418,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     QMenu menu(this);
     const QAction* recalculate = nullptr;
     if (!run_active_ && !selected.empty()) {
-        recalculate = menu.addAction(app::tr("Recalculate selected metrics (ignore cached/previous results)"));
+        recalculate = menu.addAction(app::tr("Recalculate selected metrics (ignore saved scores)"));
         menu.addSeparator();
     }
     // The rows selected, where the row clicked is one of several selected;

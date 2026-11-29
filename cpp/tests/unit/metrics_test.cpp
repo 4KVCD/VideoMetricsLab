@@ -78,7 +78,7 @@ TEST(Metrics, FormatValueShowsScoresAsThePythonAppDoes) {
 }
 
 // The videos' best and worst scores, as the Python app marks them for
-// Highlight best/worst results: by the metric's direction, compared as
+// Highlight best/worst scores: by the metric's direction, compared as
 // shown, none with fewer than two scores or all showing the same.
 TEST(Metrics, BestAndWorstAreThePythonApps) {
     const nlohmann::json reference = test::load_reference("metrics.json");

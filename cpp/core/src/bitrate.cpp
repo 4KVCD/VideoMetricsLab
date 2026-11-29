@@ -581,7 +581,7 @@ BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
         }
     }
     if (times.empty()) {
-        throw BitrateError("The AV2 video has no picture the app could read.");
+        throw BitrateError("The AV2 video has no picture VideoMetricsLab could read.");
     }
     BitrateData data = bitrate_data(info.path, std::move(times), std::move(durations), std::move(sizes),
                                     std::move(keyframes));

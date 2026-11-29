@@ -168,8 +168,8 @@ TEST(I18n, TheLongTextLanguageStretchesEachText) {
     EXPECT_EQ(tr("Close").toStdString(), "[Close \u00B7\u00B7]");
     EXPECT_EQ(tr("Shortcut: {keys}", {{"keys", QStringLiteral("F5")}}).toStdString(),
               "[Shortcut: F5 \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
-    EXPECT_EQ(tr("\n\nffmpeg was looked for at:").toStdString(),
-              "\n\n[ffmpeg was looked for at: \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
+    EXPECT_EQ(tr("\n\nFFmpeg was looked for at:").toStdString(),
+              "\n\n[FFmpeg was looked for at: \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
     set_language("en");
     EXPECT_EQ(tr("Close").toStdString(), "Close");
 }

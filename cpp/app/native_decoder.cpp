@@ -1464,7 +1464,7 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     if (video_.shaded_ == NativeShading::sdr) {
         details.append(QString::fromUtf8("GPU HDR\xE2\x86\x92SDR \xC2\xB7 fixed Reinhard 1000\xE2\x86\x92" "100 nit"));
     } else if (video_.shaded_ == NativeShading::hdr) {
-        details.append(QString::fromUtf8("GPU colours \xE2\x86\x92 PQ BT.2020, HDR kept"));
+        details.append(QString::fromUtf8("GPU colors \xE2\x86\x92 PQ BT.2020, HDR kept"));
     }
     const std::lock_guard lock(video_.mutex_);
     video_.status_ = details.join(QString::fromUtf8(" \xC2\xB7 "));

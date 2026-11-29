@@ -21,7 +21,7 @@ class ChildProcess;
 // A run was cancelled by the user: nothing went wrong.
 class Cancelled : public std::runtime_error {
 public:
-    Cancelled() : std::runtime_error("Cancelled by user") {}
+    Cancelled() : std::runtime_error("Canceled by user") {}
 };
 
 // A run's Cancel and Pause, as the Python app's cancel event and process

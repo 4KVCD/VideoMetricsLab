@@ -27,8 +27,8 @@ SegmentRules rules(std::vector<WeakCondition> conditions, int min_frames, int me
 const std::vector<SegmentPreset>& segment_presets() {
     static const std::vector<SegmentPreset> presets{
         {"animation", N_("Animation"),
-         N_("Flat colour and sharp lines, which encode well and score high: high VMAF and SSIMULACRA2 thresholds "
-            "catch banding and damaged lines."),
+         N_("Flat color and sharp lines, which encode well and score high: high VMAF and SSIMULACRA2 thresholds catch "
+            "banding and damaged lines."),
          rules({{"vmaf", '<', 93.0}, {"ssimulacra2", '<', 75.0}}, 3, 6)},
         {"cgi", N_("CGI"),
          N_("Clean rendered detail and smooth gradients: high VMAF and SSIMULACRA2 thresholds catch lost detail and "

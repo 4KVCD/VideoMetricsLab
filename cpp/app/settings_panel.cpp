@@ -202,7 +202,7 @@ SettingsPanel::~SettingsPanel() {
 }
 
 QGroupBox* SettingsPanel::build_ffmpeg_box() {
-    auto* tools_box = new QGroupBox("ffmpeg");
+    auto* tools_box = new QGroupBox("FFmpeg");
     auto* tools_form = new QFormLayout(tools_box);
     ffmpeg_edit = new QLineEdit(text_of(settings_.ffmpeg_dir));
     ffmpeg_edit->setPlaceholderText(app::tr("blank = search PATH"));
@@ -213,7 +213,7 @@ QGroupBox* SettingsPanel::build_ffmpeg_box() {
     auto* ffmpeg_row = new QHBoxLayout;
     ffmpeg_row->addWidget(ffmpeg_edit, 1);
     ffmpeg_row->addWidget(browse_ffmpeg);
-    tools_form->addRow(app::tr("ffmpeg folder:"), ffmpeg_row);
+    tools_form->addRow(app::tr("FFmpeg folder:"), ffmpeg_row);
     ffmpeg_edit->setObjectName("ffmpegFolder");
     run_locked_.insert(run_locked_.end(), {ffmpeg_edit, browse_ffmpeg});
     ffmpeg_status = new QLabel;
@@ -279,13 +279,13 @@ QGroupBox* SettingsPanel::build_storage_box() {
     // As rich text, which Qt wraps (a plain tooltip is one line however long)
     check_frame_counts->setToolTip(Qt::convertFromPlainText(app::tr(
         "Sometimes a test video ends up with a few more or fewer frames than the reference, for example when an "
-        "encoder duplicates frames to keep a constant frame rate. Frames are then compared with the wrong "
-        "reference frames, and every score from that point on is wrong.\n\nThe app notices when this may have "
-        "happened and checks the frame counts that MP4 files, and MKV files made by mkvmerge, store. Many other "
-        "files, including those made by FFmpeg and HandBrake, don't store one.\n\nWhen this is on, such a file is "
-        "read from start to finish to count its frames. This happens only for a video that looks out of sync, "
-        "after it has been scored, but it can add several minutes per video for a film on a network drive. When "
-        "it's off, the video is only marked as possibly out of sync.\n\nTakes effect from the next run."),
+        "encoder duplicates frames to keep a constant frame rate. Frames are then compared with the wrong reference "
+        "frames, and every score from that point on is wrong.\n\nVideoMetricsLab notices when this may have happened "
+        "and checks the frame counts that MP4 files, and MKV files made by mkvmerge, store. Many other files, "
+        "including those made by FFmpeg and HandBrake, don't store one.\n\nWhen this is on, such a file is read from "
+        "start to finish to count its frames. This happens only for a video that looks out of sync, after it has been "
+        "scored, but it can add several minutes per video for a film on a network drive. When it's off, the video is "
+        "only marked as possibly out of sync.\n\nTakes effect from the next run."),
         Qt::WhiteSpaceNormal));
     check_frame_counts->setChecked(settings_.check_frame_counts);
     connect(check_frame_counts, &QCheckBox::toggled, this, [this] { on_edited(); });
@@ -360,7 +360,7 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
     saved_pick = combo(settings_.saved_score_pick,
                        {{app::tr("the one the Videos tab would use"), QStringLiteral("videos")},
                         {app::tr("the newest"), QStringLiteral("newest")},
-                        {app::tr("the one made by the newest version of the app"), QStringLiteral("newest_app")}});
+                        {app::tr("the one the newest version made"), QStringLiteral("newest_app")}});
     saved_pick->setObjectName(QStringLiteral("savedScorePick"));
     saved_pick->setToolTip(app::tr(
         "The score the card shows and Open in Metric Graphs and the exports take, unless you pick another in the "
@@ -370,10 +370,10 @@ QGroupBox* SettingsPanel::build_saved_scores_box() {
                                                          {app::tr("on the GPU first"), QStringLiteral("gpu")},
                                                          {app::tr("on the CPU first"), QStringLiteral("cpu")}});
     saved_engine = combo(settings_.saved_score_engine, {{app::tr("by any engine"), QStringLiteral("any")},
-                                                         {app::tr("by the app's own first"), QStringLiteral("app")},
+                                                         {app::tr("by VideoMetricsLab first"), QStringLiteral("app")},
                                                          {app::tr("by FFmpeg first"), QStringLiteral("ffmpeg")}});
     for (QComboBox* first : {saved_device, saved_engine}) {
-        first->setToolTip(app::tr("Of the newest, or of those the newest version of the app made, these come "
+        first->setToolTip(app::tr("Of the newest, or of those the newest version of VideoMetricsLab made, these come "
                                   "first. The Videos tab's choice goes by the settings instead."));
     }
     const auto follow_pick = [this] {
@@ -493,7 +493,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     auto* rebuild_hint = new WrappingLabel;
     rebuild_hint->setObjectName("rebuildSavedIndexHint");
     rebuild_hint->set_text(
-        app::tr("Only needed if saved comparisons were changed outside this version of the app: reads every saved "
+        app::tr("Only needed if saved results were changed outside this version of VideoMetricsLab: reads every saved "
                 "folder again into the index. Nothing is deleted or scored again."));
     theme::style(rebuild_hint, "color: {muted};");
     rebuild_index_button->setAccessibleDescription(rebuild_hint->full_text());
@@ -696,7 +696,7 @@ QWidget* SettingsPanel::build_quick_save_choices() {
     for (const std::string& key : export_format_keys()) {
         auto* box = new QCheckBox(QString::fromStdString(key).toUpper());
         box->setToolTip(Qt::convertFromPlainText(
-            app::tr("The formats a table's or list's save button writes what it shows in. With neither ticked, "
+            app::tr("The formats in which a table's or list's save button writes what it shows. With neither ticked, "
                     "only graphs are saved at one click."),
             Qt::WhiteSpaceNormal));
         box->setChecked(std::find(settings_.quick_save_formats.begin(), settings_.quick_save_formats.end(), key) !=
@@ -1055,7 +1055,7 @@ QGroupBox* SettingsPanel::build_gpu_box() {
             "The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP on a PC with more than one, "
             "and whose maker's decoder is tried first when GPU decoding is automatic. A metric its GPU cannot "
             "calculate is calculated on the CPU rather than on another GPU. Automatic uses a discrete GPU first.\n\n"
-            "Takes effect when the app is next started; the command line's --gpu chooses for one run."));
+            "Takes effect when VideoMetricsLab is next started; the command line's --gpu chooses for one run."));
         connect(gpu_choice, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
         choice_row->addWidget(gpu_choice);
         choice_row->addStretch(1);
@@ -1144,8 +1144,8 @@ QGroupBox* SettingsPanel::build_compare_box() {
     // label column ends.
     auto* decoded_row = new QHBoxLayout;
     decoded_row->addWidget(decoded_videos);
-    decoded_row->addWidget(new QLabel(app::tr("Number of test videos decoded simultaneously for fast comparison "
-                                              "switching")));
+    decoded_row->addWidget(new QLabel(app::tr("Number of test videos decoded simultaneously for fast switching "
+                                              "between them")));
     decoded_row->addStretch(1);
     compare_layout->addLayout(decoded_row);
     return compare_box;
@@ -1209,8 +1209,8 @@ QGroupBox* SettingsPanel::build_window_box() {
         language->style()->sizeFromContents(QStyle::CT_ComboBox, &option, QSize(widest, metrics.height()), language)
             .width());
     language->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    language->setToolTip(app::tr("The language of the window. Takes effect when the app is next started. The log, "
-                                 "saved results and exported files stay in English."));
+    language->setToolTip(app::tr("The language of the window. Takes effect when VideoMetricsLab is next started. The "
+                                 "log, saved results and exported files stay in English."));
     connect(language, &QComboBox::currentIndexChanged, this, [this] { on_edited(); });
     auto* language_row = new QHBoxLayout;
     language_row->addWidget(new QLabel(app::tr("Language:")));
@@ -1261,13 +1261,13 @@ QGroupBox* SettingsPanel::build_window_box() {
     remember_size->setChecked(settings_.remember_window_size);
     connect(remember_size, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(remember_size);
-    remember_videos = new QCheckBox(app::tr("Reopen the videos that were open when the app was last closed"));
+    remember_videos = new QCheckBox(app::tr("Reopen the videos that were open last time"));
     remember_videos->setToolTip(
         app::tr("The reference and the test videos, those still there. Resolution tests are not reopened."));
     remember_videos->setChecked(settings_.remember_videos);
     connect(remember_videos, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(remember_videos);
-    check_updates = new QCheckBox(app::tr("Check GitHub for a newer version when the app starts"));
+    check_updates = new QCheckBox(app::tr("Check GitHub for a newer version at startup"));
     check_updates->setToolTip(app::tr("Once, at startup, asks GitHub's public list of releases whether there is a "
                                       "newer one, and says so only if there is. Nothing is sent but the request; "
                                       "GitHub sees your address, as it would for any page."));
@@ -1304,7 +1304,7 @@ void SettingsPanel::refresh_status() {
     for (const std::string& problem : problems) {
         said.append(tr_message(text_of(problem)));
     }
-    ffmpeg_status->setText(problems.empty() ? app::tr("ffmpeg {version} and ffprobe found.",
+    ffmpeg_status->setText(problems.empty() ? app::tr("FFmpeg {version} and ffprobe found.",
                                                       {{"version", text_of(format_version(tools.ffmpeg.version))}})
                                             : said.join(' '));
     theme::style(ffmpeg_status, problems.empty() ? "color: {good};" : "color: {failed};");
@@ -1444,8 +1444,8 @@ void SettingsPanel::show_delete_preview() {
         bytes = summary.bytes;  // the bitrate readings too
     }
     delete_preview->setText(count == 0 ? app::tr("No saved results in that range.")
-                                       : ntr("Would delete {count} comparison's saved scores, {size}.",
-                                             "Would delete {count} comparisons' saved scores, {size}.", count,
+                                       : ntr("Would delete {count} saved result, {size}.",
+                                             "Would delete {count} saved results, {size}.", count,
                                              {{"size", saved_size_text(bytes)}}));
 }
 
@@ -1553,7 +1553,7 @@ void SettingsPanel::rebuild_index() {
 void SettingsPanel::show_index_rebuilt() {
     const std::optional<int> read = rebuilding_->result();
     rebuild_index_note->setText(
-        read ? ntr("Read {count} saved comparison into the index.", "Read {count} saved comparisons into the index.",
+        read ? ntr("Read {count} saved result into the index.", "Read {count} saved results into the index.",
                    *read)
              : app::tr("The index could not be made in this folder; the saved results are read from their "
                        "folders."));
@@ -1606,8 +1606,8 @@ void SettingsPanel::on_file_writes_idle() {
     // Said beside Delete..., where it was asked for (docs/ARCHITECTURE.md,
     // "Asking and telling the user"), until the count shown again replaces
     // it with what the row would delete now.
-    deleted_note_ = ntr("Deleted the saved scores of {count} comparison.",
-                        "Deleted the saved scores of {count} comparisons.", cleared.removed);
+    deleted_note_ = ntr("Deleted {count} saved result.",
+                        "Deleted {count} saved results.", cleared.removed);
     delete_preview->setText(deleted_note_);
     pulse_delete_preview();
     refresh_status();
@@ -1651,7 +1651,7 @@ void SettingsPanel::on_edited() {
     if (!error) {
         const bool language_later = settings_.language != started_language_;
         const QString what =
-            language_later ? app::tr("The new language shows when the app is next started.") : QString();
+            language_later ? app::tr("The new language shows when VideoMetricsLab is next started.") : QString();
         if (what != restart_said_) {
             restart_said_ = what;
             emit restart_needed(what);
@@ -1773,7 +1773,7 @@ void SettingsPanel::set_run_active(bool active) {
         }
     }
     if (active) {
-        const QString text = app::tr("Metrics are being calculated: the ffmpeg folder, the saved results' folder and "
+        const QString text = app::tr("Metrics are being calculated: the FFmpeg folder, the saved results' folder and "
                                      "deleting saved results are locked until the run ends, because the run uses "
                                      "them. Everything else can be changed now.");
         run_lock_note->setText(text);

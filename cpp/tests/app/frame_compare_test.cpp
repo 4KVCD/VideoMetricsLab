@@ -289,7 +289,7 @@ TEST_F(FramePanelTest, ThePairsAreListedOnTheirCommonFramesAndStepTogether) {
     EXPECT_EQ(panel->video_combo->count(), 1);
     EXPECT_TRUE(panel->frame_spin->isEnabled());
     EXPECT_EQ(panel->frame_spin->maximum(), 119);
-    EXPECT_TRUE(panel->detail_label->full_text().contains("No metric results loaded"));
+    EXPECT_TRUE(panel->detail_label->full_text().contains("No scores loaded"));
     EXPECT_FALSE(panel->detail_label->full_text().contains("VMAF"));
 }
 

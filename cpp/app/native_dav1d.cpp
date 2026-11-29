@@ -69,7 +69,7 @@ struct Dav1dLibrary {
             return;
         }
         if (version_api() >> 16 != kDav1dApiMajor) {
-            problem = QStringLiteral("dav1d is not the version the app was made for");
+            problem = QStringLiteral("dav1d is not the version VideoMetricsLab was made for");
             library.reset();
         }
     }

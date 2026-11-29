@@ -66,7 +66,7 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         break;
     case RunBadge::Phase::cancelled:
         look.fraction = std::clamp(counts.fraction, 0.0, 1.0);  // where it stopped
-        parts = {app::tr("Cancelled"), of};
+        parts = {app::tr("Canceled"), of};
         look.tone = BadgeLook::Tone::muted;
         break;
     }

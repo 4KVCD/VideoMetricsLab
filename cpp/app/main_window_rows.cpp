@@ -52,7 +52,7 @@ namespace vml::app {
 
 namespace {
 
-// A metric cell's score, as compared by Highlight best/worst results:
+// A metric cell's score, as compared by Highlight best/worst scores:
 // nothing where it shows none to compare.
 constexpr int score_role = Qt::UserRole;
 
@@ -162,7 +162,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
                           {{"compared", short_of.scored_pairs},
                            {"length", short_of.length_frames},
                            {"setting", setting},
-                           {"recalculate", app::tr("Recalculate selected metrics (ignore cached/previous results)")}});
+                           {"recalculate", app::tr("Recalculate selected metrics (ignore saved scores)")}});
 }
 
 }  // namespace

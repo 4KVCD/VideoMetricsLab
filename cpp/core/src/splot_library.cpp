@@ -22,7 +22,7 @@ void load(SplotLibrary& splot) {
         if (const char* missing = splot.calls.bind([&](const char* name) { return loaded.find(name); })) {
             splot.problem = std::string("splot has no ") + missing;
         } else if (std::strcmp(splot.calls.version(), kSplotVersion) != 0) {
-            splot.problem = "splot is not the version the app was made for";
+            splot.problem = "splot is not the version VideoMetricsLab was made for";
         }
     } catch (const platform::LibraryError& error) {
         splot.problem = std::string("splot could not be loaded: ") + error.what();

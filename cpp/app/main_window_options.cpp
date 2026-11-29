@@ -461,8 +461,8 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     if (added == 0) {
         dialogs_.inform(
             app::tr("Nothing to add"),
-            app::tr("Selected row(s) either already have a matching-opposite row, don't have a resolution "
-                    "mismatch against the reference, or aren't a normal comparison (e.g. a resolution test)."));
+            app::tr("Selected row(s) either already have a matching-opposite row, don't have a resolution mismatch "
+                    "against the reference, or aren't a normal test video (e.g. a resolution test)."));
         return;
     }
     notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "

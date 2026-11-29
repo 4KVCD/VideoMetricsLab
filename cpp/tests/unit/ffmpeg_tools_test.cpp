@@ -38,7 +38,7 @@ TEST(FfmpegTools, AnFfmpegOlderThan9IsAProblem) {
     status.ffprobe.name = "ffprobe";
     status.ffprobe.runnable = true;
     ASSERT_EQ(status.problems().size(), 1u);
-    EXPECT_EQ(status.problems().front(), "ffmpeg 8.1 is too old -- version 9 or newer is required.");
+    EXPECT_EQ(status.problems().front(), "FFmpeg 8.1 is too old -- version 9 or newer is required.");
     status.ffmpeg.version = std::vector<int>{9, 0, 1};
     EXPECT_TRUE(status.ok());
     status.ffmpeg.version.reset();

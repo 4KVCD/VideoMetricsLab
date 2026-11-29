@@ -100,7 +100,7 @@ QString saved_details_tip(const std::string& key) {
            : key == "saved"  ? app::tr("When the score was saved.")
            : key == "device" ? app::tr("Whether the score was calculated on the CPU or the GPU.")
            : key == "made"   ? app::tr("What calculated the score, and its version.")
-           : key == "model"  ? app::tr("VMAF's model, or the display CVVDP modelled.")
+           : key == "model"  ? app::tr("VMAF's model, or the display CVVDP modeled.")
                              : QString();
 }
 

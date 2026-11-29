@@ -130,9 +130,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(checking_, &QFutureWatcher<std::vector<bool>>::finished, this, [this] { show_references(); });
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { reorder_metrics(); });
     auto* layout = new QVBoxLayout(this);
-    auto* note = new QLabel(app::tr("Every comparison the app has saved scores of. Open them in Metric Graphs, or "
-                                    "export their results, per-frame scores, graphs and weak segments, without the "
-                                    "videos being added again."));
+    auto* note = new QLabel(app::tr("Every result VideoMetricsLab has saved. Open them in Metric Graphs, or export "
+                                    "their scores, per-frame scores, graphs and weak segments, without the videos "
+                                    "being added again."));
     note->setWordWrap(true);
     theme::style(note, "color: {muted};");
     layout->addWidget(note);
@@ -152,16 +152,16 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     // The list's save button, at its top right (issue #224).
     save_button_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     save_button_->why_not = [this] {
-        return selected().empty()                                   ? app::tr("Select the comparisons to save.")
+        return selected().empty()                                   ? app::tr("Select the results to save.")
                : !quick_formats || quick_formats().empty() ? no_format_text()
                                                                     : QString();
     };
     save_button_->describe = [this] {
         const std::vector<const SavedComparison*> chosen = selected();
         const QString what = chosen.size() == 1
-                                 ? app::tr("the selected comparison's results ({name})",
+                                 ? app::tr("the selected result ({name})",
                                            {{"name", text_of(chosen.front()->distorted.filename())}})
-                                 : app::tr("the selected comparisons' results ({count})",
+                                 : app::tr("the selected results ({count})",
                                            {{"count", static_cast<long long>(chosen.size())}});
         return quick_save_tooltip(what, quick_formats ? quick_formats() : std::vector<std::string>{});
     };
@@ -258,8 +258,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     details_button_ = new QToolButton;
     details_button_->setObjectName(QStringLiteral("savedScoresDetailsButton"));
     details_button_->setAutoRaise(true);
-    details_button_->setToolTip(app::tr("Every saved score of this comparison: its statistics, when it was saved and "
-                                        "how it was made"));
+    details_button_->setToolTip(app::tr("Every saved score of this result: its statistics, when it was saved and how "
+                                        "it was made"));
     details_button_->setAccessibleName(app::tr("Details"));
     draw_details_icon();
     PopupPanel::open_on_press(details_button_, [this] { open_details(); });
@@ -447,7 +447,7 @@ void SavedResultsPanel::show_list(std::vector<SavedComparison> list) {
     emit listed();
     ++listing_;
     stop_details_read();
-    folder_label_->setText(ntr("{count} saved comparison in {directory}", "{count} saved comparisons in {directory}",
+    folder_label_->setText(ntr("{count} saved result in {directory}", "{count} saved results in {directory}",
                                static_cast<long long>(list_.size()), {{"directory", text_of(base())}}));
     const QSignalBlocker blocker(table_);
     table_->setSortingEnabled(false);
@@ -642,8 +642,8 @@ void SavedResultsPanel::show_details() {
     details_name_->clear_text();
     details_button_->setEnabled(false);  // until its scores are read
     if (!one) {
-        auto* none = new QLabel(chosen.empty() ? app::tr("Select a comparison to see its saved scores.")
-                                               : app::tr("Select one comparison to see its saved scores."));
+        auto* none = new QLabel(chosen.empty() ? app::tr("Select a result to see its saved scores.")
+                                               : app::tr("Select one result to see its saved scores."));
         none->setWordWrap(true);
         // As wide as the column, wrapped: aligned, it kept its one line's width.
         details_grid_->addWidget(none, 0, 0, 1, -1);
@@ -1365,8 +1365,8 @@ void SavedResultsPanel::on_writes_idle() {
         // Delete, as the rows not deleted stay in the list.
         delete_note_->setText(
             QString::fromUtf8("\xE2\x9C\x95 ") +
-            ntr("{count} comparison's saved scores could not be deleted: a file of theirs may be open.",
-                "{count} comparisons' saved scores could not be deleted: a file of theirs may be open.", failed));
+            ntr("{count} saved result could not be deleted: one of its files may be open.",
+                "{count} saved results could not be deleted: a file of theirs may be open.", failed));
     }
     emit deleted();
     refresh();

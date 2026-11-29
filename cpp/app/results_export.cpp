@@ -230,8 +230,8 @@ QString no_conditions_text() {
 }
 
 QString one_reference_text() {
-    return app::tr("Graphs and weak segments are exported for test videos of one reference: select comparisons that "
-                   "share it.");
+    return app::tr("Graphs and weak segments are exported for test videos of one reference: select results that share "
+                   "it.");
 }
 
 bool settled_for_export(const std::vector<std::string>& requested, const std::vector<std::string>& kept,

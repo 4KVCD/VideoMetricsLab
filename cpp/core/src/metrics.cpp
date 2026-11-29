@@ -324,9 +324,9 @@ namespace {
 
 // The app's bands (the thresholds above) in words: the edges Metric Graphs'
 // statistics count frames past.
-constexpr const char* vmaf_ranges = N_("The app's bands: above 95 hard to tell apart, 90 to 95 very good, 85 to 90 good, 80 to 85 some loss, 70 to 80 visible loss, below 70 poor.");
-constexpr const char* psnr_ranges = N_("The app's bands: above 41 dB excellent, 38 to 41 very good, 35 to 38 good, 34 to 35 some loss, 32 to 34 visible loss, below 32 poor.");
-constexpr const char* ssim_ranges = N_("The app's bands: above 0.99 excellent, 0.98 to 0.99 very good, 0.97 to 0.98 good, 0.96 to 0.97 some loss, 0.95 to 0.96 visible loss, below 0.95 poor.");
+constexpr const char* vmaf_ranges = N_("VideoMetricsLab's bands: above 95 hard to tell apart, 90 to 95 very good, 85 to 90 good, 80 to 85 some loss, 70 to 80 visible loss, below 70 poor.");
+constexpr const char* psnr_ranges = N_("VideoMetricsLab's bands: above 41 dB excellent, 38 to 41 very good, 35 to 38 good, 34 to 35 some loss, 32 to 34 visible loss, below 32 poor.");
+constexpr const char* ssim_ranges = N_("VideoMetricsLab's bands: above 0.99 excellent, 0.98 to 0.99 very good, 0.97 to 0.98 good, 0.96 to 0.97 some loss, 0.95 to 0.96 visible loss, below 0.95 poor.");
 
 // Each listed metric's guide (metric_guide), by key.
 struct KeyedGuide {
@@ -373,7 +373,7 @@ const std::array<KeyedGuide, 19> guides{{
     {"xpsnr",
      {N_("PSNR weighted by how visible errors are"),
       N_("Extended perceptually weighted PSNR (XPSNR) of the luma (Y) plane: each block's error weighted by how visible it is. In dB, higher is better."),
-      N_("The app's bands: above 38 dB excellent, 35 to 38 very good, 33 to 35 good, 30 to 33 some loss, 27 to 30 visible loss, below 27 poor."),
+      N_("VideoMetricsLab's bands: above 38 dB excellent, 35 to 38 very good, 33 to 35 good, 30 to 33 some loss, 27 to 30 visible loss, below 27 poor."),
       "the app's XPSNR bands, xpsnr_thresholds above"}},
     {"ms_ssim",
      {N_("SSIM at five scales, as MSU reports it"),
@@ -404,11 +404,11 @@ const std::array<KeyedGuide, 19> guides{{
     {"ssimulacra2",
      {N_("JPEG XL's perceptual score"),
       N_("SSIMULACRA2, from the JPEG XL project: a perceptual score of the structure, color and edge errors at several scales. 100 is identical, higher is better."),
-      N_("The app's bands are at 90, 80, 70, 50 and 30; the JPEG XL project calls 90 very high quality (hard to tell from the original side by side), 70 high, 50 medium and 30 low."),
+      N_("VideoMetricsLab's bands are at 90, 80, 70, 50 and 30; the JPEG XL project calls 90 very high quality (hard to tell from the original side by side), 70 high, 50 medium and 30 low."),
       "the app's SSIMULACRA2 bands, ssimulacra2_thresholds above; the words: libjxl's tools/ssimulacra2 README"}},
     {"butteraugli",
      {N_("JPEG XL's visible-difference model"),
-      N_("Butteraugli, from the JPEG XL project: how visible the differences are, by a model of the eye. The app shows its 3-norm, a mean of the frame's differences that weighs the larger ones more, not their maximum. 0 is identical, lower is better."),
+      N_("Butteraugli, from the JPEG XL project: how visible the differences are, by a model of the eye. VideoMetricsLab shows its 3-norm, a mean of the frame's differences that weighs the larger ones more, not their maximum. 0 is identical, lower is better."),
       {}}},
     {"cvvdp",
      {N_("visible difference on your display"),

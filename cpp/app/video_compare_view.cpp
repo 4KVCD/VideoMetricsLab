@@ -1122,7 +1122,7 @@ void VideoCompareView::wait_for_pair(long long target, const std::string& source
     const auto failure = failures_.contains(source) ? failures_.find(source) : failures_.find(distorted);
     status(failure != failures_.end()
                ? QStringLiteral("Selected video failed: %1").arg(failure->second)
-               : QStringLiteral("Buffering selected comparison; adjacent videos are preparing in the background"));
+               : QStringLiteral("Buffering the selected video; adjacent videos are preparing in the background"));
     pace(failure != failures_.end());
 }
 

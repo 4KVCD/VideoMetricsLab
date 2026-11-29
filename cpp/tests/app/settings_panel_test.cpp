@@ -156,11 +156,11 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(summary->text().contains(" to ")) << summary->text().toStdString();  // two dates
 
     panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("all"));
-    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 2 comparisons'"))
+    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 2 saved results,"))
         << panel.delete_preview->text().toStdString();
     panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("older"));
     panel.delete_days->setValue(30);
-    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 1 comparison's"))
+    EXPECT_TRUE(panel.delete_preview->text().startsWith("Would delete 1 saved result,"))
         << panel.delete_preview->text().toStdString();
     EXPECT_FALSE(panel.delete_days->isHidden());  // the scope's own control, the dates' hidden
     EXPECT_TRUE(panel.delete_from->isHidden());
@@ -170,7 +170,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     panel.delete_button->click();
     panel.wait_for_deletion_count();
     EXPECT_EQ(asked.kind, MessageKind::danger);
-    EXPECT_TRUE(asked.headline.contains("1 comparison are deleted")) << asked.headline.toStdString();
+    EXPECT_TRUE(asked.headline.contains("1 saved result is deleted")) << asked.headline.toStdString();
     EXPECT_TRUE(asked.text.contains("1 of them can't be scored again")) << asked.text.toStdString();
     EXPECT_EQ(asked.default_button, 1);  // Cancel
     EXPECT_TRUE(idle.count() > 0 || idle.wait(30000));
@@ -179,7 +179,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     EXPECT_TRUE(std::filesystem::exists(saved["new"] / "context.json"));
     // Said under Delete..., where it was asked for, past the count after it.
     panel.wait_for_count();
-    EXPECT_EQ(panel.delete_preview->text(), "Deleted the saved scores of 1 comparison.");
+    EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result.");
     EXPECT_TRUE(panel.delete_preview->styleSheet().contains("font-weight: 700"));  // at first; then it fades to muted
 }
 

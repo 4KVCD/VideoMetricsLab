@@ -406,7 +406,7 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
         const std::int64_t now = form();  // another process may have made it meanwhile
         if (now != index_form) {
             if (now > index_form) {
-                throw std::runtime_error("the index is of a newer version of the app");
+                throw std::runtime_error("the index is of a newer version of VideoMetricsLab");
             }
             exec(db, "DROP TABLE IF EXISTS score; DROP TABLE IF EXISTS record; DROP TABLE IF EXISTS comparison; "
                      "DROP TABLE IF EXISTS pending; DROP TABLE IF EXISTS folder_state;");

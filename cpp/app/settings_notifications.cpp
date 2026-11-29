@@ -56,13 +56,13 @@ QPlainTextEdit* template_editor(const std::string& text, int lines) {
 // What a field holds, for the Insert field menu.
 QString fields_help() {
     return app::tr(
-        "Fields are filled in when the message is sent. In the title and the message: {outcome} how the run "
-        "ended, {duration} how long it took, {reference} the reference's file name, {finished} when it ended, "
-        "{app} the app and its version, {video_count}, {scored_count} and {failed_count}, and {videos}: each test "
-        "video's line, one after another. In a test video's line: {name} its file name, {result} how it ended, "
+        "Fields are filled in when the message is sent. In the title and the message: {outcome} how the run ended, "
+        "{duration} how long it took, {reference} the reference's file name, {finished} when it ended, {app} "
+        "VideoMetricsLab and its version, {video_count}, {scored_count} and {failed_count}, and {videos}: each test "
+        "video's line, one after another. In a test video's line: {name} its file name, {status} how it ended, "
         "{frames} the frames compared, {scores} each metric's mean, {scores.min} (or another statistic) each "
-        "metric's, and a metric's own: {vmaf}, {vmaf.min}, {ssimulacra2.worst_1}... A metric the video has no "
-        "score for shows a dash. Leave a line empty to leave it out.");
+        "metric's, and a metric's own: {vmaf}, {vmaf.min}, {ssimulacra2.worst_1}... A metric the video has no score "
+        "for shows a dash. Leave a line empty to leave it out.");
 }
 
 }  // namespace
@@ -106,7 +106,7 @@ QGroupBox* SettingsPanel::build_notify_when_box() {
     auto* layout = new QVBoxLayout(box);
     notify_finished = new QCheckBox(app::tr("Finished"));
     notify_with_failures = new QCheckBox(app::tr("Finished with failures"));
-    notify_cancelled = new QCheckBox(app::tr("Cancelled"));
+    notify_cancelled = new QCheckBox(app::tr("Canceled"));
     notify_finished->setChecked(settings_.notify_finished);
     notify_with_failures->setChecked(settings_.notify_with_failures);
     notify_cancelled->setChecked(settings_.notify_cancelled);
@@ -223,7 +223,7 @@ QGroupBox* SettingsPanel::build_services_box() {
                                         "right-click, Copy ID), @here or @everyone. Leave it empty for no one."));
     connect(discord_mention, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     discord_mention_when = new QComboBox;
-    discord_mention_when->addItem(app::tr("When a run has failures or is cancelled"), "problems");
+    discord_mention_when->addItem(app::tr("When a run has failures or is canceled"), "problems");
     discord_mention_when->addItem(app::tr("Every run"), "always");
     discord_mention_when->setCurrentIndex(
         std::max(0, discord_mention_when->findData(text_of(settings_.discord_mention_when))));
@@ -419,7 +419,7 @@ QGroupBox* SettingsPanel::build_message_box() {
         run_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
     }
     QMenu* video_fields = fields->addMenu(app::tr("Each test video"));
-    for (const char* field : {"{name}", "{result}", "{frames}"}) {
+    for (const char* field : {"{name}", "{status}", "{frames}"}) {
         video_fields->addAction(field, this, [this, field] { insert_notification_field(field); });
     }
     video_fields->addSeparator();
