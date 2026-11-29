@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/http.h"
 
 namespace vml::platform {
@@ -144,6 +145,7 @@ void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& respons
 }  // namespace
 
 HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout, const std::function<bool()>& stop) {
+    blocking_call("HTTP request");
     HttpResponse response;
     const std::wstring wide_url = widen(asked.url);
     URL_COMPONENTS parts{};

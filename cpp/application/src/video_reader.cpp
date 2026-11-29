@@ -9,6 +9,7 @@
 #include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 
@@ -115,6 +116,7 @@ void VideoReads::cancel() {
 }
 
 void VideoReads::wait() {
+    platform::blocking_call("video reads' wait");
     std::unique_lock lock(mutex_);
     done_changed_.wait(lock, [this] { return done_; });
 }

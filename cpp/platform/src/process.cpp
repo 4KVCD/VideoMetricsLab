@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "vml/platform/blocking_calls.h"
 
 namespace vml::platform {
 
@@ -20,12 +23,18 @@ std::optional<ProcessOutput> finished_program(const std::vector<std::string>& ar
 }
 
 std::string read_to_end(ChildProcess& process) {
+    blocking_call("program output read to its end");
     std::string all;
     std::vector<char> chunk(1 << 16);
     while (const std::size_t count = process.read(chunk.data(), chunk.size())) {
         all.append(chunk.data(), count);
     }
     return all;
+}
+
+int ChildProcess::wait() {
+    blocking_call("program's end");
+    return wait_untold();
 }
 
 std::size_t ChildProcess::read_full(void* into, std::size_t bytes, const std::atomic<bool>& stop) {
@@ -82,6 +91,9 @@ ProcessOutput run_program(const std::vector<std::string>& arguments, std::chrono
     // A question with a time limit (a tool's version, a file's streams): at
     // Idle priority on a busy PC it could take minutes and run out of time,
     // which would be taken for a broken tool or file.
+    if (!arguments.empty()) {
+        blocking_call(std::filesystem::path(arguments[0]).filename().string());
+    }
     ProcessOptions question = options;
     question.at_least_normal_priority = true;
     ChildProcess child = ChildProcess::start(arguments, question);
@@ -114,7 +126,7 @@ ProcessOutput run_program(const std::vector<std::string>& arguments, std::chrono
             break;
         }
     }
-    result.exit_code = child.wait();
+    result.exit_code = child.wait_untold();  // it has ended, or was ended: told at the start
     reader.join();
     result.standard_output = std::move(output);
     result.standard_error = child.standard_error();

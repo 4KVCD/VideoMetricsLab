@@ -411,7 +411,7 @@ void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
 
 std::string exit_code_text(int exit_code) { return std::to_string(static_cast<std::uint32_t>(exit_code)); }
 
-int ChildProcess::wait() {
+int ChildProcess::wait_untold() {
     WaitForSingleObject(state_->process.get(), INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(state_->process.get(), &code);

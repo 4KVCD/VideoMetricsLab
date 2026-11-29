@@ -2,10 +2,12 @@
 
 #include <exception>
 
+#include "vml/platform/blocking_calls.h"
+
 namespace vml {
 
 WriteQueue::~WriteQueue() {
-    wait_until_idle();
+    wait_for_writes();
     if (thread_.joinable()) {
         thread_.join();  // it ends once the queue is empty
     }
@@ -31,6 +33,11 @@ bool WriteQueue::wait_until_idle(std::chrono::milliseconds timeout) {
 }
 
 void WriteQueue::wait_until_idle() {
+    platform::blocking_call("file writes' wait");
+    wait_for_writes();
+}
+
+void WriteQueue::wait_for_writes() {
     std::unique_lock lock(mutex_);
     idle_.wait(lock, [this] { return pending_ == 0; });
 }

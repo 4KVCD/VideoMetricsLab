@@ -46,6 +46,9 @@ public:
 
 private:
     void write_all();
+    // wait_until_idle() without telling it as a blocking call: the
+    // destructor's, at the end on purpose.
+    void wait_for_writes();
 
     std::mutex mutex_;
     std::condition_variable idle_;

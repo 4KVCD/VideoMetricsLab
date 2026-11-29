@@ -55,6 +55,7 @@
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
+#include "vml/platform/blocking_calls.h"
 #include "vml/results_summary.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
@@ -1298,6 +1299,7 @@ void SavedResultsPanel::delete_selected() {
     // looked for, on a share's first look).
     if (checking_->isRunning()) {
         QApplication::setOverrideCursor(Qt::WaitCursor);
+        platform::blocking_call("saved list's reference check");
         checking_->waitForFinished();
         QApplication::restoreOverrideCursor();
     }

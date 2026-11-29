@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "test_videos.h"
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/pipe.h"
 
 #ifdef _WIN32
@@ -221,6 +222,17 @@ TEST(Process, ASuspendedProgramIsNotEndedByWaitingForIt) {
     EXPECT_EQ(code.load(), -SIGKILL);
 }
 #endif
+
+TEST(BlockingCalls, AreToldOnTheWatchedThreadOnly) {
+    std::vector<std::string> told;
+    watch_blocking_calls(std::this_thread::get_id(), [&told](std::string_view what) { told.emplace_back(what); });
+    blocking_call("a wait");
+    blocking_call("a wait");
+    std::thread([] { blocking_call("another thread's wait"); }).join();
+    watch_blocking_calls({}, {});
+    blocking_call("after the watch");
+    EXPECT_EQ(told, (std::vector<std::string>{"a wait", "a wait"}));
+}
 
 }  // namespace
 }  // namespace vml::platform

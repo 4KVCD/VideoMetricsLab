@@ -531,7 +531,7 @@ void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
 
 std::string exit_code_text(int exit_code) { return std::to_string(exit_code); }
 
-int ChildProcess::wait() {
+int ChildProcess::wait_untold() {
     state_->reap(true);
     return state_->exit_code;
 }

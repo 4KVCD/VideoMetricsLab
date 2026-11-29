@@ -2,19 +2,26 @@
 
 ## Boundaries
 
-The app is C++ (`cpp`), in four parts, each a CMake target:
+The app is C++ (`cpp`), in five parts, each a CMake target:
 
 | Part | What it holds |
 | --- | --- |
 | `vml_platform` (`cpp/platform`) | What differs between systems: starting programs and their pipes, loading libraries, the console, the PATH, the GPUs. Its headers are the same on every system. |
 | `vml_core` (`cpp/core`) | The engine: reading videos, planning and running the metrics, the saved scores and saved runs, statistics. |
+| `vml_application` (`cpp/application`) | What the window and the command line share above the engine: reading videos (`video_reader.cpp`), a run (`comparison_run.cpp`), comparison lists, stills, quality gates, the session's threads and file writes. |
 | `vml_cli` (`cpp/cli`) | The command line, `vml-cli` (`VideoMetricsLab-cli.exe` in the package). |
 | `vml_app` (`cpp/app`) | The window, `VideoMetricsLab` (Qt 6), with Video Compare's native playback, which only the window uses. |
 
-The window and the command line use the engine; the engine uses neither,
-and links no Qt and no operating-system headers, so the same code runs under
-both and on every system. CMake holds that boundary: `vml_core` links only
-`vml_platform` and its vendored libraries (`cpp/third_party`).
+The window and the command line use the application layer and the engine;
+neither of those uses a front end, and they link no Qt and no
+operating-system headers, so the same code runs under both and on every
+system. CMake holds that boundary: `vml_core` links only `vml_platform` and
+its vendored libraries (`cpp/third_party`). A rule both programs follow
+belongs in `vml_application` or `vml_core`, not in a front end: the test
+`engine_includes` (`cpp/tests/check_engine_includes.cmake`) lists every
+front-end include of the engine's lower-level headers (`ffprobe.h`,
+`crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`,
+`film_grain_detect.h`) and fails on a new one.
 
 The native libraries in `native` (C++ with a C API, built by the
 `scripts/build_*.ps1` into `resources/native`) are loaded when first needed:
@@ -228,6 +235,16 @@ runs off the window's thread and reports with queued signals, so the window
 sees events on its own thread, in the order they were sent. File writes run
 on one thread of their own, in the order they were asked for, and closing
 the window ends the run and waits for them.
+
+A call that waits for something else on the window's thread freezes the
+window. The calls that wait (a program run to its end or read to its end,
+an HTTP request, the waits for video reads, file writes, a run or a frame
+step's side thread) say so with `platform::blocking_call`
+(`vml/platform/blocking_calls.h`), and the window's `main` logs each kind
+made on its thread once, as "Blocking call on the window's thread". The
+destructors' waits and closing's timed wait for file writes are not told:
+they wait on purpose. Work done on the thread itself (a database query, a
+file parsed) is not labelled, so it is not caught.
 
 ## The window's interface
 

@@ -17,6 +17,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/metric_cache.h"
 #include "vml/perceptual.h"
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "vml/session.h"
 #include "vml/vship_run.h"
@@ -627,7 +628,12 @@ ComparisonRun::ComparisonRun(Session& session, const Settings& settings, RunRequ
           run(session, settings, std::move(request));
       }) {}
 
-ComparisonRun::~ComparisonRun() { wait(); }
+ComparisonRun::~ComparisonRun() {
+    // Not told as a blocking call: the end of its owner, on purpose.
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+}
 
 void ComparisonRun::cancel() {
     logger.info("Run: cancel requested");
@@ -647,6 +653,7 @@ void ComparisonRun::resume() {
 void ComparisonRun::rate_sampled(const VideoInfo& estimate) { rates_.add(estimate); }
 
 void ComparisonRun::wait() {
+    platform::blocking_call("run's end");
     if (thread_.joinable()) {
         thread_.join();
     }

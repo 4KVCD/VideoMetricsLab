@@ -19,6 +19,7 @@
 #include <memory>
 #endif
 
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/http.h"
 #include "vml/platform/process.h"
 
@@ -172,6 +173,7 @@ std::optional<CurlProxy> system_proxy(const std::string& url, std::chrono::stead
 #endif
 
 HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout, const std::function<bool()>& stop) {
+    blocking_call("HTTP request");
     HttpResponse response;
     const std::string_view url = request.url;
     if (url.substr(0, 8) != "https://" && !(request.plain_http && url.substr(0, 7) == "http://")) {

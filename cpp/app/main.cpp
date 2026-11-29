@@ -14,7 +14,9 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -40,6 +42,7 @@
 #include "vml/app_log.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"  // the GPU probes' cancel
+#include "vml/platform/blocking_calls.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/process_start.h"
@@ -133,6 +136,19 @@ void start_session_log() {
     log.info(std::string("Qt ") + qVersion());
     qt_default_handler = qInstallMessageHandler(log_qt_message);
     std::set_terminate(log_uncaught_exception);
+}
+
+// A call on the window's thread that waits for something else (a program, a
+// thread) freezes the window until it is done: each kind is said in the log,
+// once, as a warning. Calls on other threads are not told.
+void watch_window_thread() {
+    auto told = std::make_shared<std::set<std::string, std::less<>>>();
+    vml::platform::watch_blocking_calls(std::this_thread::get_id(), [told](std::string_view what) {
+        if (told->insert(std::string(what)).second) {
+            vml::app_log::write(vml::app_log::Level::warning, "vml.main",
+                                "Blocking call on the window's thread: " + std::string(what));
+        }
+    });
 }
 
 #ifdef _WIN32
@@ -279,6 +295,9 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     direct3d_warmup.reset();
 #endif
+    // Once the window shows: the start's own waits (the tools' check) come
+    // before there is a window to freeze.
+    watch_window_thread();
     window.check_for_updates();  // once, now, and at no other time
     const int code = QApplication::exec();
     // Qt waits for its pool's threads as the app ends: GPU probes still

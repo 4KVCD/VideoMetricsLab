@@ -131,6 +131,11 @@ set(gpu_suites "GpuFrames.*:VmafVulkan.*:Vship.*")
 vml_add_test_shards(vml_tests vml_tests 8 "-${gpu_suites}")
 vml_add_test_shards(vml_tests_gpu vml_tests 1 "${gpu_suites}" RESOURCE_LOCK gpu)
 
+# The front ends include no engine header beyond today's list.
+add_test(NAME engine_includes COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/.. -P
+                                      ${CMAKE_CURRENT_SOURCE_DIR}/check_engine_includes.cmake)
+set_tests_properties(engine_includes PROPERTIES LABELS unit)
+
 # The window's tests, where the window is built (app/CMakeLists.txt). They
 # run with no screen, each in a profile of its own (app/main.cpp).
 if(TARGET vml_app)

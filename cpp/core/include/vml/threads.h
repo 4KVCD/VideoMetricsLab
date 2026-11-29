@@ -11,6 +11,8 @@
 #include <string>
 #include <thread>
 
+#include "vml/platform/blocking_calls.h"
+
 namespace vml {
 
 // A queue between threads: put() from one, get() in another, which waits
@@ -69,6 +71,7 @@ public:
 
     // Waits for the job run() started, and throws what it threw.
     void wait() {
+        platform::blocking_call("frame step's side thread");
         if (const std::exception_ptr error = done_.get()) {
             std::rethrow_exception(error);
         }

@@ -138,8 +138,14 @@ public:
     // once the program has closed it.
     std::size_t read_full(void* into, std::size_t bytes, const std::atomic<bool>& stop);
 
-    // Waits for the program to end, and returns its exit code.
+    // Waits for the program to end, and returns its exit code. Told as a
+    // blocking call (blocking_calls.h).
     int wait();
+
+    // wait() without telling it as a blocking call, for a wait that is
+    // short by design: once wait_for has found the end, or after
+    // terminate().
+    int wait_untold();
 
     // Waits up to `timeout`; true if the program has ended.
     bool wait_for(std::chrono::milliseconds timeout);
