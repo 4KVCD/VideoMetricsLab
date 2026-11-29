@@ -131,8 +131,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { reorder_metrics(); });
     auto* layout = new QVBoxLayout(this);
     auto* note = new QLabel(app::tr("Every result VideoMetricsLab has saved. Open them in Metric Graphs, or export "
-                                    "their scores, per-frame scores, graphs and weak segments, without the videos "
-                                    "being added again."));
+                                    "their scores, per-frame scores, graphs and weak segments, without adding the "
+                                    "videos again."));
     note->setWordWrap(true);
     theme::style(note, "color: {muted};");
     layout->addWidget(note);

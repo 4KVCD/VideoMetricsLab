@@ -318,7 +318,7 @@ const char* const templates[] = {
     "GPU decode failed for the test video, decoding it in software…",
     "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted (GPU decode: off)…",
     "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted…",
-    "Calculating selected perceptual metric(s) on CPU…",
+    "Calculating the selected perceptual metrics on the CPU…",
     "{metrics} failed in the shared GPU pass; calculating it in a pass of its own…",
     "{metrics} failed in the shared GPU pass; calculating each in a pass of its own…",
     "{metrics} failed on the GPU; calculating it with stock Vship…",
@@ -370,8 +370,8 @@ const char* const templates[] = {
     "The chosen size is not smaller than the video without its black bars.",
     "Its saved score was made with other black bars: it is calculated again on the next run.",
     "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them "
-    "would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set black-bar "
-    "handling to 'Auto-detect' so the bars are removed before comparison.",
+    "would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set Black-bar "
+    "handling to \"Auto-detect (recommended)\" so the bars are removed before comparison.",
     "The two videos are stored at different rotations: reference {source} degrees versus test video {test} degrees. "
     "Compared as stored, one would be sideways or upside down against the other and the scores would be meaningless.",
     "FFmpeg could not prepare lossless perceptual-metric frames.",

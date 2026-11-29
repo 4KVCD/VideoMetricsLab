@@ -235,7 +235,8 @@ std::optional<std::string> shape_problem(const VideoInfo& source, const VideoInf
            describe(source, source_crop, source_shape) + " versus test video " +
            describe(distorted, distorted_crop, distorted_shape) +
            ". Scoring them would stretch one to fit the other and the scores would be meaningless. If one is "
-           "letterboxed, set black-bar handling to 'Auto-detect' so the bars are removed before comparison.";
+           "letterboxed, set Black-bar handling to \"Auto-detect (recommended)\" so the bars are removed before "
+           "comparison.";
 }
 
 std::optional<NearMissCrop> near_miss_crop(const VideoInfo& source, const VideoInfo& distorted,

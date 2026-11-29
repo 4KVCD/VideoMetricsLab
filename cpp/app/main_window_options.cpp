@@ -421,7 +421,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     // and compared side by side, rather than one picked and the other run
     // again later.
     if (!source_info_) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Please select a reference video first."));
+        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
         return;
     }
     int added = 0;
@@ -461,8 +461,8 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     if (added == 0) {
         dialogs_.inform(
             app::tr("Nothing to add"),
-            app::tr("Selected row(s) either already have a matching-opposite row, don't have a resolution mismatch "
-                    "against the reference, or aren't a normal test video (e.g. a resolution test)."));
+            app::tr("Each selected row already has a matching opposite row, has the same resolution as the reference, "
+                    "or is not a normal test video (a resolution test, for example)."));
         return;
     }
     notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "

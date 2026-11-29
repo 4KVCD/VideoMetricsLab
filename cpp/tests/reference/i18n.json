@@ -851,12 +851,6 @@
    }
   },
   {
-   "text": "Detected GPU(s): {names}",
-   "values": {
-    "names": "<names>"
-   }
-  },
-  {
    "text": "Done in {time}.",
    "values": {
     "time": "<time>"
@@ -1190,7 +1184,7 @@
    }
   },
   {
-   "text": "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set black-bar handling to 'Auto-detect' so the bars are removed before comparison.",
+   "text": "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set Black-bar handling to \"Auto-detect (recommended)\" so the bars are removed before comparison.",
    "values": {
     "source": "<source>",
     "test": "<test>"
@@ -1518,7 +1512,7 @@
    }
   },
   {
-   "text": "{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. Please select {ffprobe_exe} as well (it normally ships in the same folder).",
+   "text": "{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. Select {ffprobe_exe} as well (it normally ships in the same folder).",
    "values": {
     "ffprobe_exe": "<ffprobe_exe>",
     "ffmpeg_exe": "<ffmpeg_exe>"
@@ -2020,6 +2014,13 @@
    "values": {
     "counts": "<counts>"
    }
+  },
+  {
+   "singular": "Detected GPU: {names}",
+   "plural": "Detected GPUs: {names}",
+   "values": {
+    "names": "<names>"
+   }
   }
  ],
  "counted_counts": [
@@ -2059,7 +2060,7 @@
   "GPU decode failed for the test video, decoding it in software…",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted (GPU decode: off)…",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted…",
-  "Calculating selected perceptual metric(s) on CPU…",
+  "Calculating the selected perceptual metrics on the CPU…",
   "Vmetrics failed in the shared GPU pass; calculating it in a pass of its own…",
   "Vmetrics failed in the shared GPU pass; calculating each in a pass of its own…",
   "Vmetrics failed on the GPU; calculating it on the CPU…",
@@ -2097,7 +2098,7 @@
   "Frame rates do not match (Vsource vs Vtest fps).",
   "Durations do not match (Vsource vs Vtest seconds). Set a range within both files if comparing only a part they share.",
   "The range extends beyond the end of one of the videos.",
-  "The two videos are different shapes after cropping: reference Vsource versus test video Vtest. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set black-bar handling to 'Auto-detect' so the bars are removed before comparison.",
+  "The two videos are different shapes after cropping: reference Vsource versus test video Vtest. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set Black-bar handling to \"Auto-detect (recommended)\" so the bars are removed before comparison.",
   "FFmpeg could not prepare lossless perceptual-metric frames.",
   "FFmpeg produced no frame pairs for perceptual metrics.",
   "Vmetric did not produce a numeric score: Vvalue",
@@ -2195,7 +2196,7 @@
   "GPU decode failed for the test video, decoding it in software",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted (GPU decode: off)",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
-  "Calculating selected perceptual metric(s) on CPU",
+  "Calculating the selected perceptual metrics on the CPU",
   "Vmetrics failed in the shared GPU pass; calculating it in a pass of its own",
   "Vmetrics failed in the shared GPU pass; calculating each in a pass of its own",
   "Vmetrics failed on the GPU; calculating it on the CPU",
@@ -2222,7 +2223,7 @@
   "Frame rates do not match (Vsource vs Vtest fps)",
   "Durations do not match (Vsource vs Vtest seconds). Set a range within both files if comparing only a part they share",
   "The range extends beyond the end of one of the videos",
-  "The two videos are different shapes after cropping: reference Vsource versus test video Vtest. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set black-bar handling to 'Auto-detect' so the bars are removed before comparison",
+  "The two videos are different shapes after cropping: reference Vsource versus test video Vtest. Scoring them would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set Black-bar handling to \"Auto-detect (recommended)\" so the bars are removed before comparison",
   "FFmpeg could not prepare lossless perceptual-metric frames",
   "FFmpeg produced no frame pairs for perceptual metrics",
   "Could not parse Vmetric score",
@@ -2278,7 +2279,7 @@
   "GPU decode failed for the test video, decoding it in software...",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted (GPU decode: off)...",
   "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted...",
-  "Calculating selected perceptual metric(s) on CPU...",
+  "Calculating the selected perceptual metrics on the CPU...",
   "Vmetrics failed in the shared GPU pass; calculating it in a pass of its own...",
   "Vmetrics failed in the shared GPU pass; calculating each in a pass of its own...",
   "Vmetrics failed on the GPU; calculating it on the CPU...",
@@ -2367,7 +2368,6 @@
     "Decoder: Quelle: <source>, Testvideo: <test>",
     "Dekodierung in VideoMetricsLab fehlgeschlagen (<error>); stattdessen Dekodierung über FFmpeg…",
     "Die CVVDP-Vorlage „<name>“ wurde gelöscht.",
-    "Erkannte GPU(s): <names>",
     "Fertig in <time>.",
     "Herunterskalieren auf <down>, zurück hochskalieren auf <back>",
     "Die Dauern stimmen nicht überein (<source> gegenüber <test> Sekunden). Setzen Sie einen Bereich innerhalb beider Dateien, wenn Sie nur einen gemeinsamen Teil vergleichen.",
@@ -2420,7 +2420,7 @@
     "Die GPU-Metriken können das dekodierte Pixelformat <format> nicht lesen.",
     "Die Referenz hat <reference> und das Testvideo <test>, ein Unterschied in nur einer Dimension – die Form schwarzer Balken in einem der beiden.\n\nBalken werden beim Berechnen dieser Zeile erkannt und vor dem Vergleich entfernt; eine Skalierung ist daher normalerweise nicht nötig. Unterscheiden sich die Größen dann noch, wird ein Video auf die Größe des anderen skaliert.",
     "Der kleinste Auflösungstest ist <smallest> Pixel breit, das liegt nicht unter der Breite dieser Referenz von <width> Pixeln.",
-    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz <source> gegenüber Testvideo <test>. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen“, damit die Balken vor dem Vergleich entfernt werden.",
+    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz <source> gegenüber Testvideo <test>. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen (empfohlen)“, damit die Balken vor dem Vergleich entfernt werden.",
     "Es gibt bereits eine Vorlage namens „<name>“. Wählen Sie einen anderen Namen.",
     "Unter <path> gibt es keine Datei.",
     "Dieser gespeicherte Durchlauf wurde gemessen gegen:\n    <source>\n\naber die ausgewählte Referenz ist:\n    <path>\n\nWerte gegen zwei verschiedene Referenzen sind nicht vergleichbar. Zur Referenz dieses Durchlaufs wechseln?",
@@ -2471,7 +2471,7 @@
     "<ffmpeg_exe> (<ffmpeg_exe>);;Alle Dateien (*)",
     "<ffmpeg_exe> und <ffprobe_exe> müssen im selben Ordner liegen, damit VideoMetricsLab beide findet.",
     "<ffprobe_exe> (<ffprobe_exe>);;Alle Dateien (*)",
-    "<ffprobe_exe> wurde neben <ffmpeg_exe> nicht gefunden.\n\nVideoMetricsLab benötigt beide. Bitte wählen Sie auch <ffprobe_exe> aus (es liegt normalerweise im selben Ordner).",
+    "<ffprobe_exe> wurde neben <ffmpeg_exe> nicht gefunden.\n\nVideoMetricsLab benötigt beide. Wählen Sie auch <ffprobe_exe> aus (es liegt normalerweise im selben Ordner).",
     "1234.6 fps",
     "<identical> mit der Referenz identische Bilder sind im XPSNR-Sequenzmittelwert enthalten: null Verzerrung, und ihre Bilder zählen zur Anzahl.",
     "<kind> (<step>)",
@@ -2667,16 +2667,16 @@
      "1,001 Pakete"
     ],
     [
-     "0 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "1 angehaktes Video hat bereits Bitratenergebnisse.\n\nNeu berechnen? Wählen Sie „Nein“, um seine Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "2 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "3 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "5 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "11 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "21 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "22 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "101 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen.",
-     "1001 angehakte Videos haben bereits Bitratenergebnisse.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Ergebnisse zu behalten und nur Dateien ohne Ergebnisse zu berechnen."
+     "0 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "1 angehaktes Video hat bereits Bitrate-Daten.\n\nNeu berechnen? Wählen Sie „Nein“, um seine Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "2 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "3 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "5 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "11 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "21 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "22 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "101 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen.",
+     "1001 angehakte Videos haben bereits Bitrate-Daten.\n\nDiese Dateien neu berechnen? Wählen Sie „Nein“, um ihre Daten zu behalten und nur Dateien ohne Bitrate-Daten zu berechnen."
     ],
     [
      "0 andere Videos verwenden Ihre Vorlage „<name>“. Auch diese auf die gespeicherten Werte aktualisieren?\n\nEin CVVDP-Wert für die alten Werte wird gelöscht; ein bereits gespeicherter für die neuen Werte wird stattdessen gezeigt. Wählen Sie „Nein“, um die alten Werte zu behalten (als „Benutzerdefiniert“ gezeigt).",
@@ -2737,6 +2737,18 @@
      "22 Videos: <counts>",
      "101 Videos: <counts>",
      "1001 Videos: <counts>"
+    ],
+    [
+     "Erkannte GPUs: <names>",
+     "Erkannte GPU: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>",
+     "Erkannte GPUs: <names>"
     ]
    ],
    "messages": [
@@ -2764,7 +2776,7 @@
     "GPU-Dekodierung des Testvideos fehlgeschlagen, es wird per Software dekodiert…",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden (GPU-Dekodierung: aus)…",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden…",
-    "Ausgewählte perzeptuelle Metrik(en) werden auf der CPU berechnet…",
+    "Die ausgewählten perzeptuellen Metriken werden auf der CPU berechnet…",
     "Vmetrics ist im gemeinsamen GPU-Durchgang fehlgeschlagen; wird in einem eigenen Durchgang berechnet…",
     "Vmetrics sind im gemeinsamen GPU-Durchgang fehlgeschlagen; jede wird in einem eigenen Durchgang berechnet…",
     "Vmetrics ist auf der GPU fehlgeschlagen; wird auf der CPU berechnet…",
@@ -2802,7 +2814,7 @@
     "Die Bildraten stimmen nicht überein (Vsource gegenüber Vtest fps).",
     "Die Dauern stimmen nicht überein (Vsource gegenüber Vtest Sekunden). Setzen Sie einen Bereich innerhalb beider Dateien, wenn Sie nur einen gemeinsamen Teil vergleichen.",
     "Der Bereich reicht über das Ende eines der Videos hinaus.",
-    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz Vsource gegenüber Testvideo Vtest. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen“, damit die Balken vor dem Vergleich entfernt werden.",
+    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz Vsource gegenüber Testvideo Vtest. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen (empfohlen)“, damit die Balken vor dem Vergleich entfernt werden.",
     "FFmpeg konnte keine verlustfreien Bilder für die perzeptuellen Metriken vorbereiten.",
     "FFmpeg hat keine Bildpaare für die perzeptuellen Metriken geliefert.",
     "Vmetric hat keinen numerischen Wert geliefert: Vvalue",
@@ -2900,7 +2912,7 @@
     "GPU-Dekodierung des Testvideos fehlgeschlagen, es wird per Software dekodiert",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden (GPU-Dekodierung: aus)",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden",
-    "Ausgewählte perzeptuelle Metrik(en) werden auf der CPU berechnet",
+    "Die ausgewählten perzeptuellen Metriken werden auf der CPU berechnet",
     "Vmetrics ist im gemeinsamen GPU-Durchgang fehlgeschlagen; wird in einem eigenen Durchgang berechnet",
     "Vmetrics sind im gemeinsamen GPU-Durchgang fehlgeschlagen; jede wird in einem eigenen Durchgang berechnet",
     "Vmetrics ist auf der GPU fehlgeschlagen; wird auf der CPU berechnet",
@@ -2927,7 +2939,7 @@
     "Die Bildraten stimmen nicht überein (Vsource gegenüber Vtest fps)",
     "Die Dauern stimmen nicht überein (Vsource gegenüber Vtest Sekunden). Setzen Sie einen Bereich innerhalb beider Dateien, wenn Sie nur einen gemeinsamen Teil vergleichen",
     "Der Bereich reicht über das Ende eines der Videos hinaus",
-    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz Vsource gegenüber Testvideo Vtest. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen“, damit die Balken vor dem Vergleich entfernt werden",
+    "Die beiden Videos haben nach dem Zuschnitt unterschiedliche Formen: Referenz Vsource gegenüber Testvideo Vtest. Eine Bewertung würde eines auf das andere strecken, und die Werte wären bedeutungslos. Ist eines im Letterbox-Format, stellen Sie „Schwarze Balken“ auf „Automatisch erkennen (empfohlen)“, damit die Balken vor dem Vergleich entfernt werden",
     "FFmpeg konnte keine verlustfreien Bilder für die perzeptuellen Metriken vorbereiten",
     "FFmpeg hat keine Bildpaare für die perzeptuellen Metriken geliefert",
     "Der Wert von Vmetric konnte nicht gelesen werden",
@@ -2983,7 +2995,7 @@
     "GPU-Dekodierung des Testvideos fehlgeschlagen, es wird per Software dekodiert…",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden (GPU-Dekodierung: aus)…",
     "SSIMULACRA2/Butteraugli werden auf der CPU berechnet, während Bilder extrahiert werden…",
-    "Ausgewählte perzeptuelle Metrik(en) werden auf der CPU berechnet…",
+    "Die ausgewählten perzeptuellen Metriken werden auf der CPU berechnet…",
     "Vmetrics ist im gemeinsamen GPU-Durchgang fehlgeschlagen; wird in einem eigenen Durchgang berechnet…",
     "Vmetrics sind im gemeinsamen GPU-Durchgang fehlgeschlagen; jede wird in einem eigenen Durchgang berechnet…",
     "Vmetrics ist auf der GPU fehlgeschlagen; wird auf der CPU berechnet…",
@@ -3072,7 +3084,6 @@
     "Декодер: исходник: <source>, тестовое видео: <test>",
     "Ошибка декодирования в VideoMetricsLab (<error>); декодирование через FFmpeg…",
     "Пресет CVVDP «<name>» удалён.",
-    "Найденные GPU: <names>",
     "Готово за <time>.",
     "Уменьшить до <down>, снова увеличить до <back>",
     "Длительности не совпадают (<source> и <test> с). Задайте диапазон в пределах обоих файлов, если сравниваете только их общую часть.",
@@ -3125,7 +3136,7 @@
     "Метрики на GPU не могут прочитать декодированный формат пикселей <format>.",
     "Эталон — <reference>, тестовое видео — <test>: разница только по одному измерению, как бывает при чёрных полосах у одного из них.\n\nПолосы определяются при расчёте этой строки и удаляются перед сравнением, поэтому масштабирование обычно не нужно. Если размеры и тогда различаются, одно видео масштабируется под другое.",
     "Самый маленький тест разрешения имеет ширину <smallest> пикселей, что не меньше ширины этого эталона (<width> пикселей).",
-    "После обрезки у двух видео разная форма: эталон <source>, тестовое видео <test>. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение», чтобы они удалялись перед сравнением.",
+    "После обрезки у двух видео разная форма: эталон <source>, тестовое видео <test>. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение (рекомендуется)», чтобы они удалялись перед сравнением.",
     "Пресет с названием «<name>» уже существует. Выберите другое название.",
     "Файла <path> не существует.",
     "Этот сохранённый расчёт измерялся относительно:\n    <source>\n\nа выбранный эталон:\n    <path>\n\nОценки относительно двух разных эталонов нельзя сравнивать. Переключить эталон на тот, что использовался в этом расчёте?",
@@ -3372,16 +3383,16 @@
      "1,001 пакет"
     ],
     [
-     "У 0 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 1 отмеченного видео уже есть результаты битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 2 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 3 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 5 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 11 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 21 отмеченного видео уже есть результаты битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 22 отмеченных видео уже есть результаты битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 101 отмеченного видео уже есть результаты битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов.",
-     "У 1001 отмеченного видео уже есть результаты битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить результаты и вычислить только файлы без результатов."
+     "У 0 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 1 отмеченного видео уже есть данные битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 2 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 3 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 5 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 11 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 21 отмеченного видео уже есть данные битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 22 отмеченных видео уже есть данные битрейта.\n\nПересчитать эти файлы? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 101 отмеченного видео уже есть данные битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта.",
+     "У 1001 отмеченного видео уже есть данные битрейта.\n\nПересчитать его? Выберите «Нет», чтобы сохранить данные и вычислить только файлы без данных битрейта."
     ],
     [
      "Ещё 0 видео используют ваш пресет «<name>». Обновить и их до сохранённых значений?\n\nОценка CVVDP для старых значений удаляется; вместо неё показывается уже сохранённая для новых значений. Выберите «Нет», чтобы оставить старые значения (показываются как «Свой»).",
@@ -3442,6 +3453,18 @@
      "22 видео: <counts>",
      "101 видео: <counts>",
      "1001 видео: <counts>"
+    ],
+    [
+     "Найденные GPU: <names>",
+     "Найденный GPU: <names>",
+     "Найденные GPU: <names>",
+     "Найденные GPU: <names>",
+     "Найденные GPU: <names>",
+     "Найденные GPU: <names>",
+     "Найденный GPU: <names>",
+     "Найденные GPU: <names>",
+     "Найденный GPU: <names>",
+     "Найденный GPU: <names>"
     ]
    ],
    "messages": [
@@ -3507,7 +3530,7 @@
     "Частоты кадров не совпадают (Vsource и Vtest к/с).",
     "Длительности не совпадают (Vsource и Vtest с). Задайте диапазон в пределах обоих файлов, если сравниваете только их общую часть.",
     "Диапазон выходит за конец одного из видео.",
-    "После обрезки у двух видео разная форма: эталон Vsource, тестовое видео Vtest. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение», чтобы они удалялись перед сравнением.",
+    "После обрезки у двух видео разная форма: эталон Vsource, тестовое видео Vtest. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение (рекомендуется)», чтобы они удалялись перед сравнением.",
     "FFmpeg не смог подготовить кадры без потерь для перцептивных метрик.",
     "FFmpeg не выдал пар кадров для перцептивных метрик.",
     "Vmetric не выдала числовую оценку: Vvalue",
@@ -3632,7 +3655,7 @@
     "Частоты кадров не совпадают (Vsource и Vtest к/с)",
     "Длительности не совпадают (Vsource и Vtest с). Задайте диапазон в пределах обоих файлов, если сравниваете только их общую часть",
     "Диапазон выходит за конец одного из видео",
-    "После обрезки у двух видео разная форма: эталон Vsource, тестовое видео Vtest. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение», чтобы они удалялись перед сравнением",
+    "После обрезки у двух видео разная форма: эталон Vsource, тестовое видео Vtest. Оценка растянула бы одно под другое, и оценки были бы бессмысленными. Если у одного есть чёрные полосы (letterbox), выберите для чёрных полос «Автоопределение (рекомендуется)», чтобы они удалялись перед сравнением",
     "FFmpeg не смог подготовить кадры без потерь для перцептивных метрик",
     "FFmpeg не выдал пар кадров для перцептивных метрик",
     "Не удалось разобрать оценку Vmetric",
@@ -3777,7 +3800,6 @@
     "وحدة فك الترميز: المصدر: <source>، فيديو الاختبار: <test>",
     "فشل فك الترميز داخل VideoMetricsLab (<error>)؛ يُفك الترميز عبر FFmpeg بدلًا من ذلك…",
     "حُذف إعداد CVVDP المسبق «<name>».",
-    "وحدات GPU المكتشفة: <names>",
     "اكتمل في <time>.",
     "تصغير إلى <down>، ثم تكبير من جديد إلى <back>",
     "المدتان غير متطابقتين (<source> مقابل <test> ثانية). اضبط نطاقًا ضمن الملفين إذا كنت تقارن جزءًا مشتركًا فقط.",
@@ -3830,7 +3852,7 @@
     "لا تستطيع مقاييس GPU قراءة تنسيق البكسل المفكوك ترميزه <format>.",
     "المرجع <reference> وفيديو الاختبار <test>، والفرق في بُعد واحد فقط — وهذا شكل أشرطة سوداء في أحدهما.\n\nتُكتشف الأشرطة عند تشغيل هذا الصف وتُزال قبل المقارنة، لذا لا يلزم تغيير الحجم عادةً. وإن بقي الحجمان مختلفين حينها، يُغيَّر حجم أحد الفيديوهين ليطابق الآخر.",
     "أصغر اختبار دقة عرضه <smallest> بكسل، وهذا ليس أقل من عرض هذا المرجع البالغ <width> بكسل.",
-    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع <source> مقابل فيديو الاختبار <test>. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي» لإزالتها قبل المقارنة.",
+    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع <source> مقابل فيديو الاختبار <test>. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي (مستحسن)» لإزالتها قبل المقارنة.",
     "يوجد بالفعل إعداد مسبق باسم «<name>». اختر اسمًا آخر.",
     "لا يوجد ملف في <path>.",
     "قيس هذا التشغيل المحفوظ مقابل:\n    <source>\n\nلكن المرجع المحدد هو:\n    <path>\n\nلا يمكن مقارنة درجات مقابل مرجعين مختلفين. هل تريد التبديل إلى المرجع الذي استخدمه هذا التشغيل؟",
@@ -4077,16 +4099,16 @@
      "1,001 حزمة"
     ],
     [
-     "لدى الفيديو المحدد (0) نتائج معدل بت بالفعل.\n\nهل تعيد حسابه؟ اختر «لا» للإبقاء على نتائجه وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديو المحدد (1) نتائج معدل بت بالفعل.\n\nهل تعيد حسابه؟ اختر «لا» للإبقاء على نتائجه وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوين المحددين (2) نتائج معدل بت بالفعل.\n\nهل تعيد حسابهما؟ اختر «لا» للإبقاء على نتائجهما وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (3) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (5) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (11) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (21) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (22) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (101) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط.",
-     "لدى الفيديوهات المحددة (1001) نتائج معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على نتائجها وحساب الملفات التي بلا نتائج فقط."
+     "لدى الفيديو المحدد (0) بيانات معدل بت بالفعل.\n\nهل تعيد حسابه؟ اختر «لا» للإبقاء على بياناته وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديو المحدد (1) بيانات معدل بت بالفعل.\n\nهل تعيد حسابه؟ اختر «لا» للإبقاء على بياناته وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوين المحددين (2) بيانات معدل بت بالفعل.\n\nهل تعيد حسابهما؟ اختر «لا» للإبقاء على بياناتهما وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (3) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (5) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (11) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (21) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (22) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (101) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط.",
+     "لدى الفيديوهات المحددة (1001) بيانات معدل بت بالفعل.\n\nهل تعيد حساب هذه الملفات؟ اختر «لا» للإبقاء على بياناتها وحساب الملفات التي بلا بيانات معدل بت فقط."
     ],
     [
      "0 فيديو آخر يستخدم إعدادك المسبق «<name>». هل تحدّثه أيضًا إلى القيم المحفوظة؟\n\nتُمسح درجة CVVDP المحسوبة بالقيم القديمة؛ وتُعرض بدلًا منها درجة محفوظة للقيم الجديدة إن وُجدت. اختر «لا» للإبقاء على القيم القديمة (تُعرض كـ «مخصص»).",
@@ -4147,6 +4169,18 @@
      "22 فيديو: <counts>",
      "101 فيديو: <counts>",
      "1001 فيديو: <counts>"
+    ],
+    [
+     "وحدات GPU المكتشفة: <names>",
+     "وحدة GPU المكتشفة: <names>",
+     "وحدتا GPU المكتشفتان: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>",
+     "وحدات GPU المكتشفة: <names>"
     ]
    ],
    "messages": [
@@ -4212,7 +4246,7 @@
     "معدلا الإطارات غير متطابقين (Vsource مقابل Vtest إطار/ث).",
     "المدتان غير متطابقتين (Vsource مقابل Vtest ثانية). اضبط نطاقًا ضمن الملفين إذا كنت تقارن جزءًا مشتركًا فقط.",
     "النطاق يتجاوز نهاية أحد الفيديوين.",
-    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع Vsource مقابل فيديو الاختبار Vtest. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي» لإزالتها قبل المقارنة.",
+    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع Vsource مقابل فيديو الاختبار Vtest. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي (مستحسن)» لإزالتها قبل المقارنة.",
     "تعذّر على FFmpeg تحضير إطارات بلا فقد للمقاييس الإدراكية.",
     "لم يُنتج FFmpeg أزواج إطارات للمقاييس الإدراكية.",
     "لم يُنتج Vmetric درجة رقمية: Vvalue",
@@ -4337,7 +4371,7 @@
     "معدلا الإطارات غير متطابقين (Vsource مقابل Vtest إطار/ث)",
     "المدتان غير متطابقتين (Vsource مقابل Vtest ثانية). اضبط نطاقًا ضمن الملفين إذا كنت تقارن جزءًا مشتركًا فقط",
     "النطاق يتجاوز نهاية أحد الفيديوين",
-    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع Vsource مقابل فيديو الاختبار Vtest. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي» لإزالتها قبل المقارنة",
+    "للفيديوين شكلان مختلفان بعد الاقتصاص: المرجع Vsource مقابل فيديو الاختبار Vtest. التقييم سيمطّ أحدهما ليلائم الآخر وستكون الدرجات بلا معنى. إن كان في أحدهما أشرطة (letterbox)، فاضبط «الأشرطة السوداء» على «اكتشاف تلقائي (مستحسن)» لإزالتها قبل المقارنة",
     "تعذّر على FFmpeg تحضير إطارات بلا فقد للمقاييس الإدراكية",
     "لم يُنتج FFmpeg أزواج إطارات للمقاييس الإدراكية",
     "تعذّر تحليل درجة Vmetric",
@@ -4482,7 +4516,6 @@
     "デコーダー：ソース：<source>、テスト動画：<test>",
     "VideoMetricsLab 内でのデコードに失敗したため（<error>）、代わりに FFmpeg でデコード中…",
     "CVVDP プリセット「<name>」を削除しました。",
-    "検出された GPU：<names>",
     "<time> で完了しました。",
     "<down> に縮小し、<back> に再拡大",
     "長さが一致しません（<source> と <test> 秒）。共通する部分だけを比較する場合は、両方のファイルに収まる範囲を設定してください。",
@@ -4535,7 +4568,7 @@
     "GPU 指標はデコード後のピクセル形式 <format> を読み取れません。",
     "参照動画は <reference>、テスト動画は <test> で、差は一方の次元だけです。これはどちらかに黒帯がある形です。\n\n黒帯はこの行の実行時に検出され、比較の前に取り除かれるため、通常スケーリングは不要です。それでもサイズが異なる場合は、一方の動画をもう一方に合わせてスケーリングします。",
     "最小の解像度テストは幅 <smallest> ピクセルで、この参照動画の幅 <width> ピクセルより小さくありません。",
-    "クロップ後の 2 本の動画の形が異なります：参照動画 <source>、テスト動画 <test>。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出］にしてください。",
+    "クロップ後の 2 本の動画の形が異なります：参照動画 <source>、テスト動画 <test>。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出（推奨）］にしてください。",
     "「<name>」という名前のプリセットはすでにあります。別の名前を選んでください。",
     "<path> にファイルがありません。",
     "この保存済みの実行は次の参照動画に対して測定されました：\n    <source>\n\nしかし選択中の参照動画は次のとおりです：\n    <path>\n\n異なる参照動画に対するスコアは比較できません。この実行で使った参照動画に切り替えますか？",
@@ -4782,16 +4815,16 @@
      "1,001 パケット"
     ],
     [
-     "チェックを入れた 0 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 1 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 2 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 3 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 5 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 11 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 21 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 22 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 101 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。",
-     "チェックを入れた 1001 本の動画には、すでにビットレートの結果があります。\n\nそれらを再計算しますか？ 結果を残して結果のないファイルだけを計算するには［いいえ］を選んでください。"
+     "チェックを入れた 0 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 1 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 2 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 3 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 5 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 11 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 21 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 22 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 101 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。",
+     "チェックを入れた 1001 本の動画には、すでにビットレートデータがあります。\n\nそれらを再計算しますか？ データを残してビットレートデータのないファイルだけを計算するには［いいえ］を選んでください。"
     ],
     [
      "ほかに 0 本の動画があなたのプリセット「<name>」を使っています。それらも保存した値に更新しますか？\n\n古い値で算出した CVVDP スコアは消去され、新しい値で保存済みのスコアがあればそれが表示されます。古い値のままにするには［いいえ］を選んでください（［カスタム］として表示されます）。",
@@ -4852,6 +4885,18 @@
      "動画 22 本：<counts>",
      "動画 101 本：<counts>",
      "動画 1001 本：<counts>"
+    ],
+    [
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>",
+     "検出された GPU：<names>"
     ]
    ],
    "messages": [
@@ -4917,7 +4962,7 @@
     "フレームレートが一致しません（Vsource と Vtest fps）。",
     "長さが一致しません（Vsource と Vtest 秒）。共通する部分だけを比較する場合は、両方のファイルに収まる範囲を設定してください。",
     "範囲がどちらかの動画の終わりを超えています。",
-    "クロップ後の 2 本の動画の形が異なります：参照動画 Vsource、テスト動画 Vtest。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出］にしてください。",
+    "クロップ後の 2 本の動画の形が異なります：参照動画 Vsource、テスト動画 Vtest。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出（推奨）］にしてください。",
     "FFmpeg が知覚指標用のロスレスフレームを準備できませんでした。",
     "FFmpeg が知覚指標用のフレームペアを出力しませんでした。",
     "Vmetric が数値のスコアを出力しませんでした：Vvalue",
@@ -5042,7 +5087,7 @@
     "フレームレートが一致しません（Vsource と Vtest fps）",
     "長さが一致しません（Vsource と Vtest 秒）。共通する部分だけを比較する場合は、両方のファイルに収まる範囲を設定してください",
     "範囲がどちらかの動画の終わりを超えています",
-    "クロップ後の 2 本の動画の形が異なります：参照動画 Vsource、テスト動画 Vtest。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出］にしてください",
+    "クロップ後の 2 本の動画の形が異なります：参照動画 Vsource、テスト動画 Vtest。採点すると一方をもう一方に引き伸ばすことになり、スコアは無意味です。一方にレターボックスがある場合は、比較の前に黒帯が取り除かれるよう［黒帯の扱い］を［自動検出（推奨）］にしてください",
     "FFmpeg が知覚指標用のロスレスフレームを準備できませんでした",
     "FFmpeg が知覚指標用のフレームペアを出力しませんでした",
     "Vmetric のスコアを解析できませんでした",
@@ -5187,7 +5232,6 @@
     "解码器：源：<source>，测试视频：<test>",
     "VideoMetricsLab 内解码失败（<error>）；改为通过 FFmpeg 解码…",
     "已删除 CVVDP 预设“<name>”。",
-    "检测到的 GPU：<names>",
     "完成，用时 <time>。",
     "缩小到 <down>，再放大回 <back>",
     "时长不一致（<source> 与 <test> 秒）。如果只比较两者共同的部分，请设置一个在两个文件之内的范围。",
@@ -5240,7 +5284,7 @@
     "GPU 指标无法读取解码后的像素格式 <format>。",
     "参考视频为 <reference>，测试视频为 <test>，只有一个维度不同——这正是其中一个视频有黑边的样子。\n\n运行此行时会检测黑边，并在比较前去除，因此通常无需缩放。如果尺寸仍不同，会将一个视频缩放到另一个的尺寸。",
     "最小的分辨率测试宽 <smallest> 像素，并不小于此参考视频的宽度 <width> 像素。",
-    "两个视频裁切后的形状不同：参考视频为 <source>，测试视频为 <test>。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，请将黑边处理设为“自动检测”，以便在比较前去除黑边。",
+    "两个视频裁切后的形状不同：参考视频为 <source>，测试视频为 <test>。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，将黑边处理设为“自动检测（推荐）”，以便在比较前去除黑边。",
     "已经有名为“<name>”的预设。请换一个名称。",
     "<path> 处没有文件。",
     "此已保存的运行是针对以下参考视频测量的：\n    <source>\n\n但当前选择的参考视频是：\n    <path>\n\n针对两个不同参考视频的分数无法比较。要切换到此运行所用的参考视频吗？",
@@ -5291,7 +5335,7 @@
     "<ffmpeg_exe> (<ffmpeg_exe>);;所有文件 (*)",
     "<ffmpeg_exe> 和 <ffprobe_exe> 必须在同一文件夹中，VideoMetricsLab 才能同时找到它们。",
     "<ffprobe_exe> (<ffprobe_exe>);;所有文件 (*)",
-    "在 <ffmpeg_exe> 旁边未找到 <ffprobe_exe>。\n\nVideoMetricsLab 需要两者。请同时选择 <ffprobe_exe>（它通常在同一文件夹中）。",
+    "在 <ffmpeg_exe> 旁边未找到 <ffprobe_exe>。\n\nVideoMetricsLab 需要两者。还需选择 <ffprobe_exe>（它通常在同一文件夹中）。",
     "1234.6 fps",
     "与参考视频相同的 <identical> 帧计入 XPSNR 序列平均值：零失真，并计入帧数。",
     "<kind>（<step>）",
@@ -5487,16 +5531,16 @@
      "1,001 个数据包"
     ],
     [
-     "所勾选的 0 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 1 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 2 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 3 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 5 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 11 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 21 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 22 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 101 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。",
-     "所勾选的 1001 个视频已有码率结果。\n\n要重新计算这些文件吗？选择“否”保留其结果，只计算没有结果的文件。"
+     "所勾选的 0 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 1 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 2 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 3 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 5 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 11 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 21 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 22 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 101 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。",
+     "所勾选的 1001 个视频已有码率数据。\n\n要重新计算这些文件吗？选择“否”保留其数据，只计算没有码率数据的文件。"
     ],
     [
      "另有 0 个视频使用你的预设“<name>”。也将它们更新为保存的数值吗？\n\n为旧数值计算的 CVVDP 分数会被清除；如已为新数值保存过分数，则改为显示该分数。选择“否”保留旧数值（显示为“自定义”）。",
@@ -5557,6 +5601,18 @@
      "22 个视频：<counts>",
      "101 个视频：<counts>",
      "1001 个视频：<counts>"
+    ],
+    [
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>",
+     "检测到的 GPU：<names>"
     ]
    ],
    "messages": [
@@ -5622,7 +5678,7 @@
     "帧率不一致（Vsource 与 Vtest fps）。",
     "时长不一致（Vsource 与 Vtest 秒）。如果只比较两者共同的部分，请设置一个在两个文件之内的范围。",
     "范围超出了其中一个视频的结尾。",
-    "两个视频裁切后的形状不同：参考视频为 Vsource，测试视频为 Vtest。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，请将黑边处理设为“自动检测”，以便在比较前去除黑边。",
+    "两个视频裁切后的形状不同：参考视频为 Vsource，测试视频为 Vtest。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，将黑边处理设为“自动检测（推荐）”，以便在比较前去除黑边。",
     "FFmpeg 无法为感知指标准备无损帧。",
     "FFmpeg 没有为感知指标生成帧对。",
     "Vmetric 没有产生数值分数：Vvalue",
@@ -5747,7 +5803,7 @@
     "帧率不一致（Vsource 与 Vtest fps）",
     "时长不一致（Vsource 与 Vtest 秒）。如果只比较两者共同的部分，请设置一个在两个文件之内的范围",
     "范围超出了其中一个视频的结尾",
-    "两个视频裁切后的形状不同：参考视频为 Vsource，测试视频为 Vtest。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，请将黑边处理设为“自动检测”，以便在比较前去除黑边",
+    "两个视频裁切后的形状不同：参考视频为 Vsource，测试视频为 Vtest。评分会把一个拉伸以适应另一个，分数将毫无意义。如果其中一个带有黑边，将黑边处理设为“自动检测（推荐）”，以便在比较前去除黑边",
     "FFmpeg 无法为感知指标准备无损帧",
     "FFmpeg 没有为感知指标生成帧对",
     "无法解析 Vmetric 分数",
@@ -5892,7 +5948,6 @@
     "ตัวถอดรหัส: ต้นฉบับ: <source>, วิดีโอทดสอบ: <test>",
     "การถอดรหัสใน VideoMetricsLab ล้มเหลว (<error>) กำลังถอดรหัสผ่าน FFmpeg แทน…",
     "ลบพรีเซ็ต CVVDP \"<name>\" แล้ว",
-    "GPU ที่ตรวจพบ: <names>",
     "เสร็จสิ้นใน <time>",
     "ย่อเป็น <down> แล้วขยายกลับเป็น <back>",
     "ความยาวไม่ตรงกัน (<source> กับ <test> วินาที) ตั้งค่าช่วงให้อยู่ในทั้งสองไฟล์ หากเปรียบเทียบเฉพาะส่วนที่ตรงกัน",
@@ -5945,7 +6000,7 @@
     "เมตริก GPU อ่านรูปแบบพิกเซลที่ถอดรหัสแล้ว <format> ไม่ได้",
     "วิดีโออ้างอิง <reference> และวิดีโอทดสอบ <test> ต่างกันเพียงมิติเดียว — ลักษณะของแถบดำในวิดีโอหนึ่ง\n\nแถบจะถูกตรวจหาเมื่อแถวนี้ทำงาน และนำออกก่อนเปรียบเทียบ จึงปกติไม่ต้องปรับขนาด หากขนาดยังต่างกันอยู่ วิดีโอหนึ่งจะถูกปรับขนาดให้ตรงกับอีกวิดีโอ",
     "การทดสอบความละเอียดที่เล็กที่สุดกว้าง <smallest> พิกเซล ซึ่งไม่เล็กกว่าความกว้าง <width> พิกเซลของวิดีโออ้างอิงนี้",
-    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง <source> กับวิดีโอทดสอบ <test> การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็นตรวจหาอัตโนมัติ เพื่อนำออกก่อนเปรียบเทียบ",
+    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง <source> กับวิดีโอทดสอบ <test> การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็น \"ตรวจหาอัตโนมัติ (แนะนำ)\" เพื่อนำออกก่อนเปรียบเทียบ",
     "มีพรีเซ็ตชื่อ \"<name>\" อยู่แล้ว โปรดเลือกชื่ออื่น",
     "ไม่มีไฟล์ที่ <path>",
     "การรันที่บันทึกไว้นี้วัดเทียบกับ:\n    <source>\n\nแต่วิดีโออ้างอิงที่เลือกคือ:\n    <path>\n\nคะแนนที่วัดเทียบกับวิดีโออ้างอิงต่างกันเปรียบเทียบกันไม่ได้ สลับไปใช้วิดีโออ้างอิงที่การรันนี้ใช้หรือไม่",
@@ -5996,7 +6051,7 @@
     "<ffmpeg_exe> (<ffmpeg_exe>);;ทุกไฟล์ (*)",
     "<ffmpeg_exe> และ <ffprobe_exe> ต้องอยู่ในโฟลเดอร์เดียวกัน VideoMetricsLab จึงจะพบทั้งสองไฟล์",
     "<ffprobe_exe> (<ffprobe_exe>);;ทุกไฟล์ (*)",
-    "ไม่พบ <ffprobe_exe> ข้าง <ffmpeg_exe>\n\nVideoMetricsLab ต้องใช้ทั้งสองไฟล์ โปรดเลือก <ffprobe_exe> ด้วย (มักอยู่ในโฟลเดอร์เดียวกัน)",
+    "ไม่พบ <ffprobe_exe> ข้าง <ffmpeg_exe>\n\nVideoMetricsLab ต้องใช้ทั้งสองไฟล์ เลือก <ffprobe_exe> ด้วย (มักอยู่ในโฟลเดอร์เดียวกัน)",
     "1234.6 fps",
     "รวม <identical> เฟรมที่เหมือนวิดีโออ้างอิงทุกประการไว้ในค่าเฉลี่ยลำดับของ XPSNR: ความผิดเพี้ยนเป็นศูนย์ และนับเฟรมเหล่านั้น",
     "<kind> (<step>)",
@@ -6192,16 +6247,16 @@
      "1,001 แพ็กเก็ต"
     ],
     [
-     "วิดีโอที่เลือก 0 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 1 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 2 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 3 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 5 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 11 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 21 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 22 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 101 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์",
-     "วิดีโอที่เลือก 1001 รายการมีผลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงผลลัพธ์ และคำนวณเฉพาะไฟล์ที่ยังไม่มีผลลัพธ์"
+     "วิดีโอที่เลือก 0 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 1 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 2 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 3 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 5 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 11 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 21 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 22 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 101 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต",
+     "วิดีโอที่เลือก 1001 รายการมีข้อมูลบิตเรตแล้ว\n\nคำนวณใหม่หรือไม่ เลือก ไม่ เพื่อคงข้อมูล และคำนวณเฉพาะไฟล์ที่ยังไม่มีข้อมูลบิตเรต"
     ],
     [
      "วิดีโออื่นอีก 0 รายการใช้พรีเซ็ต \"<name>\" ของคุณ อัปเดตเป็นค่าที่บันทึกด้วยหรือไม่\n\nคะแนน CVVDP ที่คำนวณด้วยค่าเดิมจะถูกล้าง และแสดงคะแนนที่บันทึกไว้สำหรับค่าใหม่แทนถ้ามี เลือก ไม่ เพื่อคงค่าเดิม (แสดงเป็นกำหนดเอง)",
@@ -6262,6 +6317,18 @@
      "วิดีโอ 22 รายการ: <counts>",
      "วิดีโอ 101 รายการ: <counts>",
      "วิดีโอ 1001 รายการ: <counts>"
+    ],
+    [
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>",
+     "GPU ที่ตรวจพบ: <names>"
     ]
    ],
    "messages": [
@@ -6327,7 +6394,7 @@
     "อัตราเฟรมไม่ตรงกัน (Vsource กับ Vtest fps)",
     "ความยาวไม่ตรงกัน (Vsource กับ Vtest วินาที) ตั้งค่าช่วงให้อยู่ในทั้งสองไฟล์ หากเปรียบเทียบเฉพาะส่วนที่ตรงกัน",
     "ช่วงเกินจุดสิ้นสุดของวิดีโอหนึ่ง",
-    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง Vsource กับวิดีโอทดสอบ Vtest การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็นตรวจหาอัตโนมัติ เพื่อนำออกก่อนเปรียบเทียบ",
+    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง Vsource กับวิดีโอทดสอบ Vtest การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็น \"ตรวจหาอัตโนมัติ (แนะนำ)\" เพื่อนำออกก่อนเปรียบเทียบ",
     "FFmpeg เตรียมเฟรมแบบไม่สูญเสียสำหรับเมตริกการรับรู้ไม่ได้",
     "FFmpeg ไม่ได้สร้างคู่เฟรมสำหรับเมตริกการรับรู้",
     "Vmetric ไม่ได้ให้คะแนนเป็นตัวเลข: Vvalue",
@@ -6452,7 +6519,7 @@
     "อัตราเฟรมไม่ตรงกัน (Vsource กับ Vtest fps)",
     "ความยาวไม่ตรงกัน (Vsource กับ Vtest วินาที) ตั้งค่าช่วงให้อยู่ในทั้งสองไฟล์ หากเปรียบเทียบเฉพาะส่วนที่ตรงกัน",
     "ช่วงเกินจุดสิ้นสุดของวิดีโอหนึ่ง",
-    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง Vsource กับวิดีโอทดสอบ Vtest การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็นตรวจหาอัตโนมัติ เพื่อนำออกก่อนเปรียบเทียบ",
+    "วิดีโอทั้งสองมีสัดส่วนต่างกันหลังครอป: วิดีโออ้างอิง Vsource กับวิดีโอทดสอบ Vtest การให้คะแนนจะยืดวิดีโอหนึ่งให้พอดีกับอีกวิดีโอ และคะแนนจะไม่มีความหมาย หากวิดีโอหนึ่งมีแถบ (letterbox) ให้ตั้งแถบดำเป็น \"ตรวจหาอัตโนมัติ (แนะนำ)\" เพื่อนำออกก่อนเปรียบเทียบ",
     "FFmpeg เตรียมเฟรมแบบไม่สูญเสียสำหรับเมตริกการรับรู้ไม่ได้",
     "FFmpeg ไม่ได้สร้างคู่เฟรมสำหรับเมตริกการรับรู้",
     "แยกวิเคราะห์คะแนน Vmetric ไม่ได้",

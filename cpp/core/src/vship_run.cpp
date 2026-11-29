@@ -2621,7 +2621,7 @@ private:
         }
         announce_cpu(cpu_keys);
         if (hooks_.on_status && gpu_failed.empty()) {
-            hooks_.on_status({"Calculating selected perceptual metric(s) on CPU\xE2\x80\xA6"});
+            hooks_.on_status({"Calculating the selected perceptual metrics on the CPU\xE2\x80\xA6"});
         } else if (hooks_.on_status) {
             hooks_.on_status({metric_labels(gpu_failed, " and ") + " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});

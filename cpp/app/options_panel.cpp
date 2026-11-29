@@ -363,7 +363,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         app::tr("When the two resolutions differ: either evaluate quality at the resolution actually\n"
                 "delivered (source scaled to match test -- the default), or as if the test\n"
                 "video were upscaled back to the reference's native resolution for playback.\n"
-                "\"Test both\" doesn't change this row -- it adds a second row for the same test\n"
+                "\"Test both (adds a row)\" doesn't change this row -- it adds a second row for the same test\n"
                 "file using the other direction, so you can run and compare both."));
     connect(scale_direction_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::scale_direction_chosen);
     form->addRow(app::tr("Resolution mismatch:"), scale_direction_combo);
@@ -615,7 +615,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     }
 #endif
     if (!names.isEmpty()) {
-        form->addRow(QString(), new QLabel(app::tr("Detected GPU(s): {names}", {{"names", names.join(", ")}})));
+        form->addRow(QString(), new QLabel(app::ntr("Detected GPU: {names}", "Detected GPUs: {names}", names.size(),
+                                                    {{"names", names.join(", ")}})));
     }
 
     threads_spin = new QSpinBox;

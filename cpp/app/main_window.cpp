@@ -1991,7 +1991,7 @@ bool MainWindow::on_locate_ffmpeg() {
     if (!std::filesystem::is_regular_file(directory / platform::path_from_text(ffprobe_exe.toStdString()), error)) {
         // Said in the setup, the picker for ffprobe opening over it.
         open_ffmpeg_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. "
-                                  "Please select {ffprobe_exe} as well (it normally ships in the same folder).",
+                                  "Select {ffprobe_exe} as well (it normally ships in the same folder).",
                                   {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
         const QString probe_chosen = dialogs_.open_file_at(
             app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),

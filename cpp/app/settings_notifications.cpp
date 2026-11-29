@@ -563,9 +563,10 @@ void SettingsPanel::show_secret_note() {
         encrypted ? app::tr("Encrypted: only this Windows user, on this PC, can read them back. On another PC, or "
                             "after Windows is reinstalled, enter them again.")
                   : QStringLiteral("⚠ ") +
-                        app::tr("Plain text: anyone who can read settings.json (a backup, a synced or shared "
-                                "folder, a copy of your profile, another program) can read these keys and send "
-                                "messages as you. Choose Encrypted unless you need to copy them between PCs."));
+                        app::tr("Plain text: anyone who can read settings.json (a backup, a synced or shared folder, "
+                                "a copy of your profile, another program) can read these keys and send messages as "
+                                "you. Choose \"Encrypted for this Windows user\" unless you need to copy them between "
+                                "PCs."));
     theme::style(secret_note, encrypted ? "color: {muted};" : "");
 }
 

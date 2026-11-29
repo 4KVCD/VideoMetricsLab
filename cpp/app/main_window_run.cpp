@@ -163,7 +163,7 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         return false;
     }
     if (!source_info_) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Please select a reference video."));
+        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video."));
         return false;
     }
     if (checked.empty()) {
