@@ -21,8 +21,8 @@ struct KeyRow {
 };
 
 // Video Compare's main keys as its guide shows them, from the keys in use
-// (key_bindings.h): the source, the test video, play and pause. An action
-// with no key is left out.
+// (key_bindings.h): the source, the test video, play and pause, the worst
+// frames. An action with no key is left out.
 std::vector<KeyRow> video_compare_keys();
 
 class KeyGuide : public QFrame {
