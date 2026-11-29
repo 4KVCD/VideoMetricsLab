@@ -27,6 +27,7 @@
 #include <QStackedWidget>
 #include <QTest>
 #include <QThread>
+#include <QWheelEvent>
 
 #include <gtest/gtest.h>
 
@@ -42,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "key_bindings.h"
 #include "test_videos.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
@@ -649,6 +651,54 @@ TEST_F(FramePanelTest, HoldingSShowsTheSource) {
     // empty after this test).
     QTest::keyRelease(panel->viewer, Qt::Key_Shift);
     EXPECT_EQ(QGuiApplication::keyboardModifiers(), Qt::NoModifier);
+    panel->cancel();
+}
+
+// The mouse's gestures (Settings > Shortcuts, their defaults) on the playing
+// video: a click plays or pauses, the wheel steps a frame. On FFmpeg's
+// surface, and on native playback's, made as each pair plays natively, after
+// the panel looked at the view's children: on that one none did anything.
+TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
+    const auto panel = make_panel();
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays
+    panel->resize(1400, 900);
+    panel->show();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(shown_page(*panel), &view);
+    // Nothing on the double-click, so that a click acts at once rather than
+    // once a double-click can no longer follow; the rest the defaults.
+    use_bindings({}, {{"double_click", ""}});
+    const auto check = [&](QWidget* surface, const char* name) {
+        SCOPED_TRACE(name);
+        ASSERT_NE(surface, nullptr);
+        const bool playing = view.playback_requested();
+        QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
+        EXPECT_NE(view.playback_requested(), playing);
+        QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
+        EXPECT_EQ(view.playback_requested(), playing);
+        const int frame = panel->frame_spin->value();
+        const QPointF at = surface->rect().center();
+        QWheelEvent down(at, surface->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
+                         Qt::NoScrollPhase, false);
+        QApplication::sendEvent(surface, &down);
+        EXPECT_EQ(panel->frame_spin->value(), frame + 1);
+    };
+    QWidget* software = nullptr;
+    for (auto* surface : view.findChildren<StreamSurface*>()) {
+        software = surface->isVisible() ? surface : software;
+    }
+    check(software, "FFmpeg's surface");
+#ifdef VML_NATIVE_PLAYBACK
+    // Made by the native pool as it starts (native_pool.cpp), over the view.
+    auto* native = new PairedFrameWidget(&view);
+    native->setGeometry(view.rect());
+    native->show();
+    native->raise();
+    check(native, "native playback's surface");
+#endif
+    use_bindings({}, {});
     panel->cancel();
 }
 
