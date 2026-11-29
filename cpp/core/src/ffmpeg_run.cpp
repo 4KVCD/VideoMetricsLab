@@ -26,6 +26,7 @@
 #include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
 #include "vml/crop_detect.h"
+#include "vml/ffprobe.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
@@ -1811,6 +1812,48 @@ std::optional<std::string> short_comparison(long long expected, long long compar
            "copy that did not finish.";
 }
 
+bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps) {
+    if (!last_end || stated_end <= 0.0) {
+        return false;
+    }
+    const double slack = std::max(0.5, 2.0 / std::max(fps, 1.0));
+    return *last_end >= stated_end - slack;
+}
+
+namespace {
+
+// Whether `video`'s last frame comes where its stated length says it ends
+// (runs_to_its_length), both on its file's timeline (length_counts_from).
+bool video_runs_to_its_length(const VideoInfo& video, const std::string& ffprobe, const CancelToken& cancel) {
+    const std::optional<double> origin = length_counts_from(video, video_start_time(video.path, ffprobe, cancel));
+    if (!origin || video.length_seconds() <= 0.0) {
+        return false;
+    }
+    const double stated_end = *origin + video.length_seconds();
+    return runs_to_its_length(last_frame_end(video.path, stated_end, ffprobe, cancel), stated_end, video.fps);
+}
+
+}  // namespace
+
+std::optional<std::string> short_of_its_videos(long long expected, long long compared, long long first_frame,
+                                               double fps, int step, const FrameRange& range,
+                                               const VideoInfo& source, const VideoInfo* distorted,
+                                               const std::string& ffprobe, const CancelToken& cancel) {
+    std::optional<std::string> short_run = short_comparison(expected, compared, first_frame, fps, step);
+    if (!short_run || !range.whole() || range.decode_end) {
+        return short_run;
+    }
+    for (const VideoInfo* video : {&source, distorted}) {
+        if (video != nullptr && !video_runs_to_its_length(*video, ffprobe, cancel)) {
+            return short_run;
+        }
+    }
+    logger.info("Only " + std::to_string(compared) + " of the " + std::to_string(expected) +
+                " frames expected were compared, but the videos run to their ends: gaps in their timestamps "
+                "(a variable frame rate), not a video cut short");
+    return std::nullopt;
+}
+
 bool cpu_metrics_in_app() {
     std::error_code ignored;
     return ascii_lower(platform::environment_variable(cpu_metrics_variable).value_or("")) != "ffmpeg" &&
@@ -2756,7 +2799,8 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         }
         const long long compared = part.frame.empty() ? 0 : static_cast<long long>(part.frame.back()) + 1 - first_frame;
         if (const std::optional<std::string> short_run =
-                short_comparison(total_frames, compared, first_frame, distorted.fps, options.n_subsample)) {
+                short_of_its_videos(total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
+                                    source, &distorted, environment.ffprobe, cancel)) {
             throw VmafRunError(*short_run);
         }
     }
@@ -3058,7 +3102,8 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
     if (!scores.order.empty() || scores.failed.empty()) {
         const long long compared = scores.frame.empty() ? 0 : static_cast<long long>(scores.frame.back()) + 1 - range.start;
         if (const std::optional<std::string> short_run =
-                short_comparison(total_frames, compared, range.start, source.fps, options.n_subsample)) {
+                short_of_its_videos(total_frames, compared, range.start, source.fps, options.n_subsample, range,
+                                    source, nullptr, environment.ffprobe, cancel)) {
             throw VmafRunError(*short_run);
         }
     }

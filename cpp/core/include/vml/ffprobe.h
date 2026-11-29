@@ -145,6 +145,31 @@ std::optional<long long> stated_frame_count(const std::filesystem::path& path, c
 long long count_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                               const CancelToken& cancel);
 
+// When a file's last video frame ends, in seconds on its timeline: the
+// latest packet time plus that packet's duration, read from a seek to
+// `stated_end` less ten seconds, so at once for a film. Nothing where
+// ffprobe lists no packet times.
+std::optional<double> last_frame_end(const std::filesystem::path& path, double stated_end, const std::string& ffprobe,
+                                     const CancelToken& cancel);
+
+// The time of a file's first video frame on its timeline (ffprobe's
+// start_time: 1.4 s in an MPEG-TS, 5 s in an MP4 whose edit list starts it
+// there); nothing where ffprobe gives none.
+std::optional<double> video_start_time(const std::filesystem::path& path, const std::string& ffprobe,
+                                       const CancelToken& cancel);
+
+// Where on its file's timeline `video`'s stated length (length_seconds)
+// counts from, so that it ends there plus its length. A Matroska length
+// runs from the file's zero (lead_in: matroska_lead_in), read already;
+// any other file's from its video's first frame, `start_time`
+// (video_start_time), which only those need. Nothing where that is not
+// known.
+std::optional<double> length_counts_from(const VideoInfo& video, std::optional<double> start_time);
+
+// The latest end (time plus duration) in ffprobe's "pts_time,duration_time"
+// listing of packets (csv=p=0); nothing where no packet has a time.
+std::optional<double> latest_packet_end(std::string_view listed);
+
 // The frames a decoder delivers from a file, from the count it states, where
 // that can be trusted: its stream's own (an MP4's samples), or Matroska's
 // NUMBER_OF_FRAMES tag unless FFmpeg wrote the file (its encoder tag is
