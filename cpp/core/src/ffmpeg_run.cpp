@@ -3163,11 +3163,11 @@ ComparisonResult run_resample_test(const RunEnvironment& environment, const Vide
     // VMAF's conversion is not part of: it fails alone, the others stand.
     const bool hdr_refused = std::exchange(options.compute_vmaf_hdr, false);
     if (hdr_refused && options.requested_metrics().empty()) {
-        throw VmafRunError("HDR VMAF is not calculated in resolution tests");
+        throw VmafRunError(hdr_vmaf_in_resolution_tests);
     }
     const auto with_hdr_refusal = [hdr_refused](ComparisonResult result) {
         if (hdr_refused) {
-            result.metric_failures["vmaf_hdr"] = "HDR VMAF is not calculated in resolution tests";
+            result.metric_failures["vmaf_hdr"] = hdr_vmaf_in_resolution_tests;
         }
         return result;
     };

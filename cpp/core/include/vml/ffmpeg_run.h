@@ -383,6 +383,10 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
 std::filesystem::path synthetic_resample_distorted_path(const std::filesystem::path& source,
                                                         const ResampleTarget& target);
 
+// Why a resolution test calculates no HDR VMAF: its test video is made in
+// FFmpeg's filters, which HDR VMAF's conversion is not part of.
+inline constexpr const char* hdr_vmaf_in_resolution_tests = "HDR VMAF is not calculated in resolution tests";
+
 // Runs a resolution test (VmafOptions::resample_test): the source scaled
 // down to the target width and back up to its own size, compared with the
 // untouched source: VMAF on the GPU where it is placed there, else on the CPU

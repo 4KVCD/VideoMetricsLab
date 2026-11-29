@@ -16,6 +16,7 @@
 #include "metric_order.h"
 #include "options_panel.h"
 #include "settings_panel.h"
+#include "vml/metric_availability.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/pair_job.h"
@@ -64,22 +65,31 @@ std::vector<std::string> MainWindow::requested_metrics(const RowData& row_data) 
     return with_metric_inputs(std::move(requested));  // VMAF with VMAF YUV, which is made from its score
 }
 
-std::optional<QString> MainWindow::metric_unavailable_reason(const RowData& row_data, const std::string& key) {
-    // CVVDP needs every frame, as it judges each one together with the frames
-    // before it, and a supported GPU, as the app has no CPU version of it.
-    if (key == "cvvdp") {
-        if (row_data.options.n_subsample > 1) {
-            return app::tr("CVVDP judges each frame together with the frames before it, so it needs every frame: it is "
-                           "not available while libvmaf frame subsample is above 1.");
+std::optional<QString> MainWindow::metric_unavailable_reason(const RowData& row_data, const std::string& key) const {
+    // The command line's rule (metric_unavailable), in the window's words. A
+    // GPU not checked yet counts as there (vship_available): the window never
+    // waits for the check.
+    const std::optional<MetricUnavailable> unavailable =
+        metric_unavailable(key, row_data.options, source_info_ ? &*source_info_ : nullptr,
+                           row_data.video_info ? &*row_data.video_info : nullptr, vship_available);
+    if (!unavailable) {
+        return std::nullopt;
+    }
+    switch (unavailable->why) {
+    case MetricUnavailable::Why::needs_every_frame:
+        return app::tr("CVVDP judges each frame together with the frames before it, so it needs every frame: it is "
+                       "not available while libvmaf frame subsample is above 1.");
+    case MetricUnavailable::Why::no_gpu:
+        if (row_data.options.vship_build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
+            return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with "
+                           "Vship compute set to GPU it can be calculated.",
+                           {{"build", vship_short_name(row_data.options.vship_build)}});
         }
-        if (!vship_available(row_data.options.vship_build)) {
-            if (row_data.options.vship_build != VshipBuild::fast && vship_available(VshipBuild::fast)) {
-                return app::tr("CVVDP is calculated on the GPU only, and no GPU that {build} can use was found; with "
-                               "Vship compute set to GPU it can be calculated.",
-                               {{"build", vship_short_name(row_data.options.vship_build)}});
-            }
-            return app::tr("CVVDP is calculated on the GPU only, and no GPU that Vship can use was found.");
-        }
+        return app::tr("CVVDP is calculated on the GPU only, and no GPU that Vship can use was found.");
+    case MetricUnavailable::Why::not_pq:
+        return QString::fromStdString(unavailable->detail);  // core's sentence, as the run's failure said it
+    case MetricUnavailable::Why::resolution_test:
+        return app::tr("HDR VMAF is not calculated in resolution tests.");
     }
     return std::nullopt;
 }

@@ -576,7 +576,7 @@ private:
     std::vector<std::string> requested_metrics(const RowData& row_data) const;
     // The facts of `row_data`'s saved scores, shown as `shown`.
     std::shared_ptr<const RunFacts> saved_facts(const RowData& row_data, const ComparisonResult& shown) const;
-    static std::optional<QString> metric_unavailable_reason(const RowData& row_data, const std::string& key);
+    std::optional<QString> metric_unavailable_reason(const RowData& row_data, const std::string& key) const;
     static bool row_metric_enabled(const RowData& row_data, int column);
     // Whether `key`'s column is shown: not hidden with Add/remove metrics,
     // and for a plane, the planes shown and its metric too.

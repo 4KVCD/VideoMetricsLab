@@ -36,6 +36,7 @@ inline constexpr const char* run_unreadable = "run_unreadable";
 inline constexpr const char* needs_every_frame = "needs_every_frame";  // CVVDP with --subsample above 1
 inline constexpr const char* no_gpu = "no_gpu";                        // a GPU-only metric, and no GPU for it
 inline constexpr const char* hdr_vmaf_colours = "hdr_vmaf_colours";    // HDR VMAF of a pair not PQ (HDR10)
+inline constexpr const char* hdr_vmaf_resolution_test = "hdr_vmaf_resolution_test";  // HDR VMAF in a resolution test
 
 // What a note says (`note_codes`).
 inline constexpr const char* gpu_fallback = "gpu_fallback";            // a GPU metric fell back

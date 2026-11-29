@@ -36,6 +36,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
+#include "vml/metric_availability.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
@@ -1357,8 +1358,7 @@ public:
     std::optional<std::string> command_wrong;
 
 private:
-    void leave_out_cvvdp_if_unable(TestVideo& video, const VmafOptions& options) const;
-    void leave_out_hdr_vmaf_if_not_pq(TestVideo& video) const;
+    void leave_out_unavailable(TestVideo& video, const VmafOptions& options) const;
     void add_colour_notes(TestVideo& video) const;
     void add_film_grain_notes(TestVideo& video) const;
     // The comparison every entry starts from: the command's options,
@@ -1556,8 +1556,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     test_video_read_ = true;
     add_film_grain_notes(video);
     video.metrics = entry.metrics;
-    leave_out_cvvdp_if_unable(video, entry.options);
-    leave_out_hdr_vmaf_if_not_pq(video);
+    leave_out_unavailable(video, entry.options);
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
         video.error_code = codes::no_metric;
@@ -1613,8 +1612,7 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::s
         video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
         add_film_grain_notes(video);
         video.metrics = entry.metrics;
-        leave_out_cvvdp_if_unable(video, entry.options);
-        leave_out_hdr_vmaf_if_not_pq(video);
+        leave_out_unavailable(video, entry.options);
         if (video.metrics.empty()) {
             video.error = "none of the metrics asked for can be calculated for it";
             video.error_code = codes::no_metric;
@@ -1645,50 +1643,51 @@ std::vector<TestVideo*> ComparisonPlanner::job_targets() {
     return targets;
 }
 
-// CVVDP left out of `video`'s metrics, with a note why, where it cannot be
-// calculated with `options`: with --subsample above 1, or with no GPU their
-// Vship build can use.
-void ComparisonPlanner::leave_out_cvvdp_if_unable(TestVideo& video, const VmafOptions& options) const {
-    if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end()) {
-        return;
-    }
-    const VshipBuild build = options.vship_build;
-    std::optional<std::string> reason;
-    const char* code = codes::needs_every_frame;
-    if (options.n_subsample > 1) {
-        reason = "CVVDP needs every frame: it is not calculated with --subsample above 1";
-    } else if (!detect_vship_device(build, gpu_probes_token()).first) {
-        reason = "CVVDP is calculated on the GPU only, and no GPU that " + std::string(vship_build_label(build)) +
-                 " can use was found";
-        code = codes::no_gpu;
-    }
-    if (reason) {
-        std::erase(video.metrics, "cvvdp");
-        // Asked for by name, its absence is a failure of the run; ticked by
-        // default in the settings, a note.
-        if (arguments_.metrics) {
-            video.failures.emplace_back("cvvdp", *reason);
-            video.failure_codes["cvvdp"] = code;
-        } else {
-            video.note(codes::metric_left_out, *reason);
+// The metrics of `video` that cannot be calculated with `options` left out
+// (metric_unavailable), each as its reason is told: CVVDP's (--subsample
+// above 1, no GPU its Vship build can use) a failure of the run where it was
+// asked for by name, a note where the settings tick it; HDR VMAF's (a pair
+// that is not PQ, a resolution test) "not applicable", however it was asked
+// for: the other metrics are the video's (metric_not_applicable).
+void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOptions& options) const {
+    const auto vship_usable = [](VshipBuild build) {
+        return detect_vship_device(build, gpu_probes_token()).first.has_value();
+    };
+    const std::vector<std::string> asked = video.metrics;
+    for (const std::string& key : asked) {
+        const std::optional<MetricUnavailable> unavailable =
+            metric_unavailable(key, options, &video.source, &*video.info, vship_usable);
+        if (!unavailable) {
+            continue;
         }
-    }
-}
-
-// HDR VMAF left out of `video`'s metrics where it does not apply: a pair HDR
-// VMAF cannot score, as it scores PQ (HDR10) video only (hdr_colours). Not a
-// failure, whether asked for by name or by the settings: the other metrics
-// are the video's, and its outcome says why (metric_not_applicable).
-void ComparisonPlanner::leave_out_hdr_vmaf_if_not_pq(TestVideo& video) const {
-    if (std::find(video.metrics.begin(), video.metrics.end(), "vmaf_hdr") == video.metrics.end()) {
-        return;
-    }
-    const std::variant<HdrColours, std::string> colours = hdr_colours(video.source, *video.info);
-    if (const std::string* why = std::get_if<std::string>(&colours)) {
-        std::erase(video.metrics, "vmaf_hdr");
-        video.not_applicable.emplace_back("vmaf_hdr",
-                                          MetricOutcome{metric_not_applicable, *why, codes::hdr_vmaf_colours});
-        video.note(codes::not_applicable, "HDR VMAF is not calculated: " + *why);
+        std::erase(video.metrics, key);
+        std::string why = unavailable->detail;
+        const char* code = codes::needs_every_frame;
+        switch (unavailable->why) {
+        case MetricUnavailable::Why::needs_every_frame:
+            why = "CVVDP needs every frame: it is not calculated with --subsample above 1";
+            break;
+        case MetricUnavailable::Why::no_gpu:
+            why = "CVVDP is calculated on the GPU only, and no GPU that " +
+                  std::string(vship_build_label(options.vship_build)) + " can use was found";
+            code = codes::no_gpu;
+            break;
+        case MetricUnavailable::Why::not_pq:
+            video.not_applicable.emplace_back(key, MetricOutcome{metric_not_applicable, why, codes::hdr_vmaf_colours});
+            video.note(codes::not_applicable, "HDR VMAF is not calculated: " + why);
+            continue;
+        case MetricUnavailable::Why::resolution_test:
+            video.not_applicable.emplace_back(
+                key, MetricOutcome{metric_not_applicable, why, codes::hdr_vmaf_resolution_test});
+            video.note(codes::not_applicable, why);
+            continue;
+        }
+        if (arguments_.metrics) {
+            video.failures.emplace_back(key, why);
+            video.failure_codes[key] = code;
+        } else {
+            video.note(codes::metric_left_out, why);
+        }
     }
 }
 

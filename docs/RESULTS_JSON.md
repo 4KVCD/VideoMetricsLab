@@ -269,6 +269,7 @@ does not know as the general case (an error, a failure, a note).
 | `not_planned` | `metric_status` | Not run: no task was planned to calculate it. |
 | `no_saved_score` | `metric_status` | Window only, not run: a video shown from saved scores that has none for the metric. |
 | `hdr_vmaf_colours` | `metric_status` | Not applicable: HDR VMAF scores PQ (HDR10) video, with colours libvmaf converts, only. |
+| `hdr_vmaf_resolution_test` | `metric_status` | Not applicable: HDR VMAF is not calculated in resolution tests. |
 | `gpu_fallback` | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship. |
 | `metric_left_out` | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
 | `not_applicable` | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |

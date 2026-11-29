@@ -45,7 +45,7 @@ struct GateCheck {
     // none where there is none (the metric not scored, not applicable).
     std::optional<double> value;
     // Whether it holds; none where it does not apply (HDR VMAF of a video
-    // that is not PQ), which does not fail the gate.
+    // that is not PQ, or in a resolution test), which does not fail the gate.
     std::optional<bool> passed;
     std::string why;  // for a check that failed with no value, or does not apply
 };
