@@ -49,7 +49,6 @@
 #include "metric_order.h"
 #include "notifier.h"
 #include "options_panel.h"
-#include "run_worker.h"
 #include "series_colors.h"
 #include "settings_panel.h"
 #include "stream_records.h"
@@ -328,14 +327,14 @@ MainWindow::~MainWindow() {
         worker->cancel();
     }
     // A run ends every program it started.
-    if (worker_ != nullptr) {
-        worker_->cancel();
+    if (run_ != nullptr) {
+        run_->cancel();
     }
     for (ProbeWorker* worker : probe_workers_) {
         worker->wait();
     }
-    if (worker_ != nullptr) {
-        worker_->wait();
+    if (run_ != nullptr) {
+        run_->wait();
     }
     if (run_active_) {
         set_run_ui_active(false);  // the PC may sleep again
@@ -408,9 +407,6 @@ std::vector<QThread*> MainWindow::live_workers() const {
             workers.push_back(worker);
         }
     }
-    if (worker_ != nullptr && worker_->isRunning()) {
-        workers.push_back(worker_);
-    }
     for (QThread* worker : frame_compare_panel_->live_workers()) {
         workers.push_back(worker);
     }
@@ -464,8 +460,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         for (ProbeWorker* worker : probe_workers_) {
             worker->cancel();
         }
-        if (worker_ != nullptr) {
-            worker_->cancel();
+        if (run_ != nullptr) {
+            run_->cancel();
         }
     }
     // Nor during a write of saved scores or a saved run, which closing would
@@ -475,13 +471,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // Nor, for a few seconds, while a run-end notification is being sent:
     // the run a close cancels ends with one, and quitting would cut it off.
     // Only with notifications set up is one ever sent. The run is busy until
-    // its thread is let go (on_run_thread_finished), which comes after
-    // on_all_finished has queued the notification: its thread ends as it
-    // says all_finished, so it no longer running did not mean the
-    // notification was queued. The seconds count from the end of the busy
+    // it is let go (on_run_ended), just after on_all_finished has queued the
+    // notification. The seconds count from the end of the busy
     // time, when the notification is sent: a cancel that took longer than
     // them left none (#221's review).
-    const bool busy = !live_workers().empty() || worker_ != nullptr || !written;
+    const bool busy = !live_workers().empty() || run_ != nullptr || !written;
     if (busy) {
         close_clock_.restart();
     }

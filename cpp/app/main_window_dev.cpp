@@ -11,7 +11,6 @@
 #include "ffmpeg_setup_dialog.h"
 #include "i18n.h"
 #include "main_window.h"
-#include "run_worker.h"
 #include "settings_panel.h"
 #include "theme.h"
 #include "vml/app_log.h"
@@ -134,11 +133,11 @@ void MainWindow::next_fake_state() {
     // of the user's own going, nothing to run) starts the cycle over.
     const auto step = static_cast<FakeStep>(dev_fake_step_);
     dev_fake_step_ = (dev_fake_step_ + 1) % static_cast<int>(FakeStep::count);
-    const bool fake_running = worker_ != nullptr && worker_->isRunning() && dev_fake_run_active_;
+    const bool fake_running = run_ != nullptr && dev_fake_run_active_;
     switch (step) {
     case FakeStep::running:
     case FakeStep::failed: {
-        if (worker_ != nullptr && worker_->isRunning()) {
+        if (run_ != nullptr) {
             dev_logger.info("Faked run not started: a run is under way");
             dev_fake_step_ = 0;
             return;
@@ -157,7 +156,7 @@ void MainWindow::next_fake_state() {
         }
         fake_run_ = step == FakeStep::running ? FakeRun::endless : FakeRun::failing;
         begin_run(checked, std::move(job_rows), 0);
-        start_run_worker(std::move(*jobs));
+        start_run(std::move(*jobs));
         return;
     }
     case FakeStep::paused:

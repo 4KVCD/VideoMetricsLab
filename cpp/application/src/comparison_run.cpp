@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <exception>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <utility>
 
@@ -27,6 +28,57 @@ namespace {
 using namespace run_events;
 
 const app_log::Logger logger("vml.job_runner");
+
+// A fake run's task (FakeRun): frames counted at about 120 a second to three
+// fifths of the video, then held there, until the run is cancelled; paused
+// while the run is. A failing one fails at once. Nothing is read or scored.
+// It never returns: its job's real task is never run.
+[[noreturn]] void fake_task(FakeRun fake, long long total, const ProgressCallback& on_progress,
+                            const CancelToken& cancel) {
+    if (fake == FakeRun::failing) {
+        throw std::runtime_error("A fake failure (VML_DEV): nothing was scored.");
+    }
+    total = std::max(total, 1000LL);
+    long long current = 0;
+    // A step of 12 frames every tenth tick of 10 ms: a cancel is seen within
+    // 10 ms.
+    for (int tick = 0;; ++tick) {
+        cancel.throw_if_cancelled();
+        if (!cancel.paused() && tick % 10 == 0) {
+            current = std::min(current + 12, total * 3 / 5);
+            if (on_progress) {
+                on_progress(current, total, 120.0);
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+}
+
+// The jobs of a fake run (FakeRun): without the saved scores a video's
+// result is made from, a failed or cancelled fake video has no result, and
+// so is never shown or saved again (a real run keeps and saves what was
+// saved, with what it finished); and a video scored already, which has
+// nothing planned, is given a task to fake rather than failing at once.
+void fake_jobs(std::vector<RunJob>& jobs) {
+    for (RunJob& run_job : jobs) {
+        VmafJob& job = run_job.job;
+        job.cached_result.reset();
+        job.cached_metrics = MetricResultSet();
+        if (job.tasks.empty()) {
+            job.tasks.push_back(
+                MetricTask{"ffmpeg", job.metric_keys.empty() ? std::vector<std::string>{"psnr"} : job.metric_keys});
+        }
+        run_job.save.reset();  // nothing to save
+    }
+}
+
+// Whether two paths name the same file, as the system compares names.
+bool same_file(const std::filesystem::path& a, const std::filesystem::path& b) {
+    const auto compared = [](const std::filesystem::path& path) {
+        return platform::name_as_compared(platform::path_text(std::filesystem::path(path).make_preferred()));
+    };
+    return compared(a) == compared(b);
+}
 
 // Finds the black bars of each video that detects them, in list order, on a
 // thread of its own as the run starts: each job would otherwise detect its
@@ -174,27 +226,35 @@ private:
 };
 
 // One run of run_comparisons: the jobs' scheduler, their events turned into
-// RunEvents, the saves, and the --video-timeout watch.
-class ComparisonRun {
+// RunEvents, the saves, and the --video-timeout watch. `rates`: the bit rates
+// sampled as it goes, or none.
+class Comparisons {
 public:
-    ComparisonRun(Session& session, RunRequest& request, const RunEventSink& on_event, const CancelToken& cancel)
+    Comparisons(Session& session, RunRequest& request, const RunEventSink& on_event, const CancelToken& cancel,
+                const SampledRates* rates)
         : on_event_(on_event),
           cancel_(cancel),
+          rates_(rates),
+          fake_(request.fake),
           environment_(std::move(request.environment)),
           read_whole_files_(request.read_whole_files),
           video_timeout_(request.video_timeout),
-          saves_(saves_of(request.jobs)),
+          saves_(saves_of(request.jobs, request.fake)),
           saving_(session.writes(), on_event),
           ended_(request.jobs.size(), false),
           timed_out_(request.jobs.size(), false),
           deadlines_(0.0, std::nullopt, request.video_timeout),
           scheduler_(jobs_of(request.jobs), events(), task_runner(), perceptual_runner(), request.gpu_metrics_together,
                      cancel) {}
-    ComparisonRun(const ComparisonRun&) = delete;
-    ComparisonRun& operator=(const ComparisonRun&) = delete;
-    ~ComparisonRun() { stop_watch(); }
+    Comparisons(const Comparisons&) = delete;
+    Comparisons& operator=(const Comparisons&) = delete;
+    ~Comparisons() { stop_watch(); }
 
     void run() {
+        if (fake_ != FakeRun::none) {
+            scheduler_.run();  // nothing read, not even ahead
+            return;
+        }
         trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
         scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
         const FingerprintsAhead fingerprints_ahead(saved_references());
@@ -233,7 +293,11 @@ private:
         ~SavesWritten() { saves.wait(); }
     };
 
-    static std::vector<std::optional<SaveTarget>> saves_of(std::vector<RunJob>& jobs) {
+    // Each job's save, and its job made ready to be faked where the run is.
+    static std::vector<std::optional<SaveTarget>> saves_of(std::vector<RunJob>& jobs, FakeRun faked) {
+        if (faked != FakeRun::none) {
+            fake_jobs(jobs);
+        }
         std::vector<std::optional<SaveTarget>> saves;
         for (RunJob& job : jobs) {
             saves.push_back(std::move(job.save));
@@ -281,11 +345,16 @@ private:
 
     // Tells job `job`'s scores, `result` (partly_failed: with what failed),
     // and saves them where the job is saved: told first, so that its
-    // ScoresSaved comes after them. The event and the save share one copy.
+    // ScoresSaved comes after them. The event and the save share one copy,
+    // with the bit rates sampled since the run started.
     void tell_scores(std::size_t job, JobScores::Kind kind, const ComparisonResult& result,
                      const std::string& message = {}, const std::string& stderr_tail = {},
                      const MetricFailures& failures = {}) {
-        auto shared = std::make_shared<const ComparisonResult>(result);
+        ComparisonResult copy = result;
+        if (rates_ != nullptr) {
+            rates_->apply(copy);
+        }
+        auto shared = std::make_shared<const ComparisonResult>(std::move(copy));
         on_event_(JobScores{job, kind, shared, message, stderr_tail, failures, timed_out(job)});
         if (saves_[job]) {
             saving_.save(job, *saves_[job], std::move(shared));
@@ -327,9 +396,11 @@ private:
         events.cancelled = [this] { tell_cancelled(); };
         // The counts files state, always (they cost nothing); whole files read
         // only when asked. Each file once: every test video's pairing asks for
-        // the reference's.
-        events.count_frames =
-            counting_each_file_once(container_frame_counter(environment_.ffprobe, cancel_, read_whole_files_));
+        // the reference's. A fake run reads no file.
+        if (fake_ == FakeRun::none) {
+            events.count_frames =
+                counting_each_file_once(container_frame_counter(environment_.ffprobe, cancel_, read_whole_files_));
+        }
         return events;
     }
 
@@ -337,12 +408,18 @@ private:
     TaskRunner task_runner() const {
         return [this](const VmafJob& job, const VmafOptions& options, const ProgressCallback& on_progress,
                       const StatusCallback& on_status, const CancelToken& token) {
+            if (fake_ != FakeRun::none) {
+                fake_task(fake_, job.distorted_info.nb_frames, on_progress, token);  // never returns
+            }
             return run_job_task(environment_, job, options, on_progress, on_status, token);
         };
     }
     PerceptualRunner perceptual_runner() const {
         return [this](const VmafJob& job, const std::vector<std::string>& keys, bool together,
                       const PerceptualHooks& hooks, const CancelToken& token) {
+            if (fake_ != FakeRun::none) {
+                fake_task(fake_, job.distorted_info.nb_frames, hooks.on_progress, token);  // never returns
+            }
             const PerceptualRequest request{environment_, job.source_info,         job.distorted_info,
                                             job.options,  job.perceptual_backends, job.cvvdp};
             return run_perceptual_task(request, keys, together, hooks, token);
@@ -388,6 +465,8 @@ private:
 
     const RunEventSink& on_event_;
     const CancelToken& cancel_;
+    const SampledRates* const rates_;
+    const FakeRun fake_;
     const RunEnvironment environment_;
     const bool read_whole_files_;
     const std::optional<double> video_timeout_;
@@ -405,10 +484,10 @@ private:
     std::thread watch_;       // last: started once the rest is made
 };
 
-}  // namespace
-
-void run_comparisons(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel) {
-    ComparisonRun run(session, request, on_event, cancel);
+// run_comparisons, with the bit rates sampled as it goes (`rates`, or none).
+void run_jobs(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel,
+              const SampledRates* rates) {
+    Comparisons run(session, request, on_event, cancel, rates);
     // A background boundary: whatever goes wrong ends the videos the run had
     // not ended, with why, rather than the program.
     try {
@@ -422,12 +501,100 @@ void run_comparisons(Session& session, RunRequest request, const RunEventSink& o
     run.wait_for_saves();
 }
 
-RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<VmafJob>& jobs) {
+}  // namespace
+
+void run_comparisons(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel) {
+    run_jobs(session, std::move(request), on_event, cancel, nullptr);
+}
+
+RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJob>& jobs) {
     const bool gpu_decode =
-        std::any_of(jobs.begin(), jobs.end(), [](const VmafJob& job) { return job.options.gpu_decode; });
+        std::any_of(jobs.begin(), jobs.end(), [](const RunJob& job) { return job.job.options.gpu_decode; });
     return RunEnvironment{tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffprobe.path,
                           gpu_decode ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
                           platform::logical_cores()};
+}
+
+void SampledRates::add(const VideoInfo& estimate) {
+    const std::lock_guard lock(mutex_);
+    const auto same = std::ranges::find_if(
+        estimates_, [&estimate](const VideoInfo& earlier) { return same_file(earlier.path, estimate.path); });
+    if (same == estimates_.end()) {
+        estimates_.push_back(estimate);
+    } else {
+        *same = estimate;
+    }
+}
+
+void SampledRates::apply(ComparisonResult& result) const {
+    const std::lock_guard lock(mutex_);
+    for (const VideoInfo& estimate : estimates_) {
+        for (VideoInfo* info : {&result.source_info, &result.distorted_info}) {
+            if (same_file(info->path, estimate.path)) {
+                info->take_bit_rate(estimate);
+            }
+        }
+    }
+}
+
+ComparisonRun::ComparisonRun(Session& session, const Settings& settings, RunRequest request, RunEventSink on_event,
+                             std::function<void()> on_end)
+    : on_event_(std::move(on_event)),
+      on_end_(std::move(on_end)),
+      thread_([this, &session, settings, request = std::move(request)]() mutable {
+          run(session, settings, std::move(request));
+      }) {}
+
+ComparisonRun::~ComparisonRun() { wait(); }
+
+void ComparisonRun::cancel() {
+    logger.info("Run: cancel requested");
+    cancel_.cancel();
+}
+
+void ComparisonRun::pause() {
+    logger.info("Run: paused");
+    cancel_.pause();
+}
+
+void ComparisonRun::resume() {
+    logger.info("Run: resumed");
+    cancel_.resume();
+}
+
+void ComparisonRun::rate_sampled(const VideoInfo& estimate) { rates_.add(estimate); }
+
+void ComparisonRun::wait() {
+    if (thread_.joinable()) {
+        thread_.join();
+    }
+}
+
+void ComparisonRun::run(Session& session, const Settings& settings, RunRequest request) {
+    // A background boundary: whatever goes wrong before the run starts fails
+    // its videos, with why, rather than ending the program.
+    const std::size_t job_count = request.jobs.size();
+    try {
+        if (request.fake == FakeRun::none) {
+            const ToolsStatus tools = check_tools(settings);
+            if (!tools.ok()) {
+                std::string why = "FFmpeg cannot be used:";
+                for (const std::string& problem : tools.problems()) {
+                    why += " " + problem;
+                }
+                throw std::runtime_error(why);
+            }
+            request.environment = run_environment(tools, request.jobs);
+            environment_ = request.environment;
+        }
+        run_jobs(session, std::move(request), on_event_, cancel_, &rates_);
+    } catch (const std::exception& error) {
+        // Nothing of the run began: every video ends with why.
+        for (std::size_t job = 0; job < job_count; ++job) {
+            tell_safely(on_event_, JobFailed{job, error.what(), "", false});
+        }
+    }
+    on_end_();
 }
 
 }  // namespace vml
