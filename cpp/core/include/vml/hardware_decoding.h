@@ -145,7 +145,9 @@ bool h264_profile_unknown(const VideoInfo& video);
 // frames), its profile where it has none, and monochrome_h264 where the
 // reading found it (a run saved before 2.5 has not). True when it changed
 // anything.
-// Only those: the rest stays as the run measured it.
+// Only those: the rest stays as the run measured it. Saved scores, which are
+// always for the file as it is, take the whole reading instead
+// (VideoInfo::take_current_reading).
 bool take_read_details(VideoInfo& saved, const VideoInfo& read);
 
 // The -hwaccel for `video`, as pick_decode gives it for its codec, format and

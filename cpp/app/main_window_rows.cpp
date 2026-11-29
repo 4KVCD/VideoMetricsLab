@@ -732,6 +732,11 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
+        if (row_data.completed_run && !row_data.options.resample_test) {
+            // Saved scores found before the video was read (the lookup starts
+            // with the probe) kept their saved details (on_saved_found).
+            row_data.completed_run->result.distorted_info.take_current_reading(*info);
+        }
         mark_row_length(row);  // its tooltip: the film grain, and its length against the reference's
         set_row_scaling(row);
         if (row_data.analysis_status == RowState::reading) {

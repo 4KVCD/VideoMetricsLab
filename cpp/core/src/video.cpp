@@ -99,6 +99,12 @@ void VideoInfo::take_bit_rate(const VideoInfo& from) {
     stream_bytes = from.stream_bytes;
 }
 
+void VideoInfo::take_current_reading(const VideoInfo& read) {
+    std::optional<std::pair<int, int>> scaled = std::move(scaled_to);
+    *this = read;
+    scaled_to = std::move(scaled);
+}
+
 bool VideoInfo::is_raw_stream() const {
     // FFmpeg's demuxers of bare elementary streams, which carry no timestamps
     // (a .mjpeg file is read as jpeg_pipe, a run of JPEG pictures), and of

@@ -21,7 +21,6 @@
 #include "window_helpers.h"
 #include "vml/append.h"
 #include "vml/file_fingerprint.h"
-#include "vml/film_grain_scoring.h"
 #include "vml/metric_cache.h"
 
 // The window's text is app::tr's, as in main_window.cpp.
@@ -298,19 +297,18 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // as that row, and its graph line is not taken for the video's own.
     run->result.distorted = row_data.path;
     run->label = text_of(row_data.path.stem());
-    // They answer the row's request as it is now (its token): its videos'
-    // film grain as read and chosen now, which a result saved before either
-    // was known lacks, and their bitrates as read now, which an older
-    // version may have taken from the whole file (the BD-rate tab reads
-    // them). A resolution test's test video is the reference.
-    take_film_grain(run->result.source_info, *rows_.reference());
-    run->result.source_info.take_bit_rate(*rows_.reference());
+    // They answer the row's request as it is now (its token): its videos as
+    // read and chosen now. Saved scores keep fewer details (the lead-in the
+    // frame counts follow from, the container the export names), a result
+    // saved before the film grain was known lacks it, and an older version
+    // may have taken the whole file's bitrate (the BD-rate tab reads it). A
+    // resolution test's test video is the reference; a row not read yet takes
+    // its reading when it comes (set_row_info).
+    run->result.source_info.take_current_reading(*rows_.reference());
     if (row_data.options.resample_test) {
-        take_film_grain(run->result.distorted_info, *rows_.reference());
-        run->result.distorted_info.take_bit_rate(*rows_.reference());
+        run->result.distorted_info.take_current_reading(*rows_.reference());
     } else if (row_data.video_info) {
-        take_film_grain(run->result.distorted_info, *row_data.video_info);
-        run->result.distorted_info.take_bit_rate(*row_data.video_info);
+        run->result.distorted_info.take_current_reading(*row_data.video_info);
     }
     if (previous) {
         // The row's line updated in place: its colour, and whether it is

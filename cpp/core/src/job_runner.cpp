@@ -19,7 +19,6 @@
 #include "vml/chroma_vmaf.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
-#include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
@@ -1409,13 +1408,13 @@ std::optional<ComparisonResult> JobRun::merged() const {
         result = *ffmpeg;
     } else if (cached) {
         // FFmpeg's metrics are all saved: the saved result is the base, with
-        // its crops, frame count and the videos' details, but their film
-        // grain as this run reads and scores them (one saved before either
-        // was known has none, and its scores would be saved under another
-        // identity).
+        // its crops and frame count, but the videos as this run reads and
+        // scores them (saved scores keep fewer details, and one saved before
+        // the film grain was known has none: its scores would be saved under
+        // another identity).
         result = *job_.cached_result;
-        take_film_grain(result->source_info, job_.source_info);
-        take_film_grain(result->distorted_info, job_.distorted_info);
+        result->source_info.take_current_reading(job_.source_info);
+        result->distorted_info.take_current_reading(job_.distorted_info);
     }
     for (std::size_t part = 1; part < parts.size(); ++part) {
         const ComparisonResult& other = *parts[part];

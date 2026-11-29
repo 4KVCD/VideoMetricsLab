@@ -364,6 +364,31 @@ TEST(Decisions, ASavedVideoTakesOnlyTheProfileReadFromItsFile) {
     EXPECT_TRUE(saved.monochrome_h264);
 }
 
+// A saved result's video, its file just read again (its scores were saved for
+// this very file), is the file as read now: the reading knows what saved
+// scores do not keep (the lead-in, the container) and the bitrate and film
+// grain as read now. Only the size the run scaled its frames to stays.
+TEST(Decisions, ASavedResultsVideoIsItsFileAsReadNow) {
+    VideoInfo saved;
+    saved.path = "E:/videos/moved from here/test.mkv";
+    saved.duration = 10.302;
+    saved.scaled_to = std::pair(1920, 1080);
+    VideoInfo read;
+    read.path = "E:/videos/test.mkv";
+    read.duration = 10.302;
+    read.lead_in = 0.167;
+    read.format_name = "matroska,webm";
+    read.bit_rate = 1'500'000;
+    read.film_grain = 1u;
+    saved.take_current_reading(read);
+    EXPECT_EQ(saved.path, read.path);
+    EXPECT_EQ(saved.lead_in, 0.167);
+    EXPECT_EQ(saved.format_name, "matroska,webm");
+    EXPECT_EQ(saved.bit_rate, 1'500'000);
+    EXPECT_EQ(saved.film_grain, 1u);
+    EXPECT_EQ(saved.scaled_to, std::pair(1920, 1080));
+}
+
 TEST(Decisions, FrameRatesBecomeThePythonAppsFractions) {
     for (const Json& item : decisions()["fractions"]) {
         const double rate = *test::reference_number(item["value"]);

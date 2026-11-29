@@ -966,11 +966,13 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
         if (auto found = load_result(cache_folder, source.path, video.saved_path(), video.request.recipe,
                                      video.request.metrics, video.request.perceptual_backends, lumas)) {
             saved = std::move(found->first);
-            // The bitrates as read now, as the window takes them
-            // (on_saved_found): an older version may have taken the whole
-            // file's.
-            saved->source_info.take_bit_rate(source);
-            saved->distorted_info.take_bit_rate(*video.info);
+            // The videos as read now, as the window takes them
+            // (on_saved_found): saved scores keep fewer details (the lead-in
+            // the frame counts follow from), and an older version may have
+            // taken the whole file's bitrate. A resolution test's test video
+            // is the reference.
+            saved->source_info.take_current_reading(source);
+            saved->distorted_info.take_current_reading(*video.info);
             // Saved by an older version: its files recorded now, so that it
             // is found when they move (not with --no-save).
             if (save) {

@@ -203,6 +203,15 @@ struct VideoInfo {
     // read again: a saved result's copy of a video read since, which an
     // older rule gave another rate.
     void take_bit_rate(const VideoInfo& from);
+    // Becomes `read`, its file just read again: the video of a result answered
+    // from saved scores, which were saved for this very file. Saved scores keep
+    // fewer details than a reading finds (result_json.cpp's video_info_to_dict:
+    // no container, start offset, lead-in, level or encoder), and older ones
+    // another bitrate rule and no film grain choice. Only what the run found
+    // as it scored stays: the size every frame was scaled to (scaled_to).
+    // Not for run files, which keep their details and may be another file now:
+    // hardware_decoding.h's take_read_details.
+    void take_current_reading(const VideoInfo& read);
     // A bare elementary stream (a .hevc or .264 file) or raw pictures (a
     // .yuv file), not a container: it has no timestamps, so its frame rate
     // cannot be known.
