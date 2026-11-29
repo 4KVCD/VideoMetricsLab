@@ -44,11 +44,11 @@
     {
      "side": "source",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,format=rgb24"
      },
      "commands": {
@@ -69,7 +69,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -99,7 +99,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -129,7 +129,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1920:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -151,7 +151,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p10le,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -293,11 +293,11 @@
     {
      "side": "source",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -318,7 +318,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -348,7 +348,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -378,7 +378,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -400,7 +400,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,scale=3840:2160:flags=lanczos,setsar=1,format=rgb24"
      },
      "commands": {
@@ -552,11 +552,11 @@
     {
      "side": "source",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,format=rgb24"
      },
      "commands": {
@@ -577,7 +577,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -607,7 +607,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -637,7 +637,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,scale=3838:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -655,11 +655,11 @@
     {
      "side": "distorted",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -680,7 +680,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -710,7 +710,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -740,7 +740,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3838:1600:2:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin= SMPTE2084 :min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -806,11 +806,11 @@
     {
      "side": "source",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -831,7 +831,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -861,7 +861,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -891,7 +891,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -909,11 +909,11 @@
     {
      "side": "distorted",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -934,7 +934,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -964,7 +964,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -994,7 +994,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=arib-std-b67:min=bt2020nc:rin=pc:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1060,11 +1060,11 @@
     {
      "side": "source",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1085,7 +1085,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1115,7 +1115,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1145,7 +1145,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "crop=3840:1600:0:280,format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1163,11 +1163,11 @@
     {
      "side": "distorted",
      "filters": {
-      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, Windows HDR off": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "display-aware, unknown": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 203 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=203,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, Windows HDR off": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "display-aware, unknown": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1188,7 +1188,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1218,7 +1218,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1248,7 +1248,7 @@
        "-sn",
        "-dn",
        "-vf",
-       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+       "format=yuv420p10le,scale=1280:720:flags=bicubic,scale=3840:1600:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
        "-frames:v",
        "1",
        "-f",
@@ -1313,7 +1313,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,scale=1440:1080:flags=bicubic,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1416,7 +1416,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p10le,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p10le,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p10le,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p10le,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p10le,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1562,7 +1562,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,scale=1920:816:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:816:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1665,7 +1665,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1811,7 +1811,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
      },
      "commands": {
@@ -1914,7 +1914,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
      },
      "commands": {
@@ -2060,7 +2060,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,scale=1920:1038:flags=bicubic:force_original_aspect_ratio=decrease,pad=1920:1038:(ow-iw)/2:(oh-ih)/2,setsar=1,format=rgb24"
      },
      "commands": {
@@ -2163,7 +2163,7 @@
       "display-aware, Windows HDR on at 30 nits": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, Windows HDR off": "format=yuv420p,setsar=1,format=rgb24",
       "display-aware, unknown": "format=yuv420p,setsar=1,format=rgb24",
-      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
+      "HDR to SDR": "format=yuv420p,setsar=1,zscale=pin=bt2020:tin=smpte2084:min=bt2020nc:rin=tv:p=bt2020:m=bt2020nc:t=linear:npl=100,format=gbrpf32le,tonemap=mobius:desat=2,zscale=p=bt709:t=bt709:m=bt709:r=tv:dither=error_diffusion,format=rgb24",
       "unmanaged": "format=yuv420p,setsar=1,format=rgb24"
      },
      "commands": {
