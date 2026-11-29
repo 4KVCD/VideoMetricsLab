@@ -91,7 +91,7 @@ namespace {
 
 const app_log::Logger logger("vml.settings_panel");
 
-// The tooltip of Use the keyboard shortcuts, with some of the keys in use
+// The tooltip of Enable keyboard shortcuts, with some of the keys in use
 // (key_bindings.h) as the system names them (Cmd on the Mac).
 QString keyboard_shortcuts_tip() {
     const auto first = [](const char* id) {
@@ -1281,7 +1281,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     window_layout->addWidget(confirm_close);
     // The window's shortcut keys on or off (shortcuts.h), and their list,
     // also F1.
-    keyboard_shortcuts = new QCheckBox(app::tr("Use the keyboard shortcuts"));
+    keyboard_shortcuts = new QCheckBox(app::tr("Enable keyboard shortcuts"));
     keyboard_shortcuts->setObjectName("useKeyboardShortcuts");
     keyboard_shortcuts->setToolTip(keyboard_shortcuts_tip());
     connect(key_bindings_signal(), &KeyBindingsSignal::changed, keyboard_shortcuts,

@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Další nebo předchozí karta",
   "Pause / resume": "Pozastavit / pokračovat",
   "Shortcut: {keys}": "Zkratka: {keys}",
-  "Use the keyboard shortcuts": "Používat klávesové zkratky",
+  "Enable keyboard shortcuts": "Povolit klávesové zkratky",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Vypnuto: zkratky ze seznamu ({keys} a ostatní) nic nedělají. Tab, {next_tab}, {next_section}, klávesy grafů a klávesy Porovnání videa fungují dál.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Další nebo předchozí oddíl v Nastavení, nebo metrika v Grafy metrik",
   "The whole graph": "Celý graf",

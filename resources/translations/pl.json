@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Następna lub poprzednia karta",
   "Pause / resume": "Wstrzymaj / wznów",
   "Shortcut: {keys}": "Skrót: {keys}",
-  "Use the keyboard shortcuts": "Używaj skrótów klawiszowych",
+  "Enable keyboard shortcuts": "Włącz skróty klawiszowe",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Po wyłączeniu skróty z listy ({keys} i pozostałe) nic nie robią. Tab, {next_tab}, {next_section}, klawisze wykresów i klawisze Porównania wideo nadal działają.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk",
   "The whole graph": "Cały wykres",

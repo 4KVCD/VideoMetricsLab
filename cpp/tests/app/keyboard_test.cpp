@@ -167,7 +167,7 @@ TEST_F(KeyboardInWindow, AGrayedButtonsShortcutLeavesTheTab) {
     tabs->setCurrentIndex(0);
 }
 
-// Settings' "Use the keyboard shortcuts" unticked: the shortcuts do nothing
+// Settings' "Enable keyboard shortcuts" unticked: the shortcuts do nothing
 // and the buttons' tooltips leave out their keys; ticked again, both are
 // back.
 TEST_F(KeyboardInWindow, TheShortcutsCanBeTurnedOff) {
@@ -223,7 +223,7 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_Tab)));  // the window's own
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::Key_K)));                // would stop typing
     ASSERT_TRUE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_3)));
-    // Use the keyboard shortcuts' tooltip names the keys in use.
+    // Enable keyboard shortcuts' tooltip names the keys in use.
     auto* use = window_->findChild<QCheckBox*>("useKeyboardShortcuts");
     ASSERT_NE(use, nullptr);
     EXPECT_TRUE(use->toolTip().contains("F5")) << use->toolTip().toStdString();

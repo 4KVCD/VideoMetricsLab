@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Volgend of vorig tabblad",
   "Pause / resume": "Pauzeren / hervatten",
   "Shortcut: {keys}": "Sneltoets: {keys}",
-  "Use the keyboard shortcuts": "Sneltoetsen gebruiken",
+  "Enable keyboard shortcuts": "Sneltoetsen inschakelen",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Uit doen de sneltoetsen uit de lijst ({keys} en de rest) niets. Tab, {next_tab}, {next_section}, de toetsen van de grafieken en die van Videovergelijking blijven werken.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken",
   "The whole graph": "De hele grafiek",

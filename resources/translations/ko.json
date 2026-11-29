@@ -1489,7 +1489,7 @@
   "Next or previous tab": "다음 또는 이전 탭",
   "Pause / resume": "일시 중지 / 재개",
   "Shortcut: {keys}": "단축키: {keys}",
-  "Use the keyboard shortcuts": "키보드 단축키 사용",
+  "Enable keyboard shortcuts": "키보드 단축키 사용",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "끄면 목록의 단축키({keys} 등)가 아무 동작도 하지 않습니다. Tab, {next_tab}, {next_section}, 그래프의 키와 영상 비교의 키는 계속 작동합니다.",
   "Next or previous section of Settings, or metric of Metric Graphs": "설정의 다음 또는 이전 섹션, 또는 지표 그래프의 지표",
   "The whole graph": "그래프 전체",

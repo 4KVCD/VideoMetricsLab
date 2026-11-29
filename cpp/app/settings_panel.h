@@ -318,7 +318,7 @@ signals:
     void video_names_changed();
     // Keyboard shortcuts was clicked: the window shows its list.
     void shortcuts_requested();
-    // Use the keyboard shortcuts was ticked or unticked (saved).
+    // Enable keyboard shortcuts was ticked or unticked (saved).
     void keyboard_shortcuts_changed();
 
 private:

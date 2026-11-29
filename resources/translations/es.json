@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Pestaña siguiente o anterior",
   "Pause / resume": "Pausar / reanudar",
   "Shortcut: {keys}": "Atajo: {keys}",
-  "Use the keyboard shortcuts": "Usar los atajos de teclado",
+  "Enable keyboard shortcuts": "Activar los atajos de teclado",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Desactivado, los atajos de la lista ({keys} y los demás) no hacen nada. Tab, {next_tab}, {next_section}, las teclas de los gráficos y las de Comparación de vídeo siguen funcionando.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Sección siguiente o anterior de Configuración, o métrica de Gráficos de métricas",
   "The whole graph": "Todo el gráfico",

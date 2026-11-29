@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Sonraki veya önceki sekme",
   "Pause / resume": "Duraklat / sürdür",
   "Shortcut: {keys}": "Kısayol: {keys}",
-  "Use the keyboard shortcuts": "Klavye kısayollarını kullan",
+  "Enable keyboard shortcuts": "Klavye kısayollarını etkinleştir",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Kapalıyken listedeki kısayollar ({keys} ve diğerleri) hiçbir şey yapmaz. Tab, {next_tab}, {next_section}, grafik tuşları ve Video Karşılaştırma tuşları çalışmaya devam eder.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri içinde metrik",
   "The whole graph": "Grafiğin tamamı",

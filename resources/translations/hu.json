@@ -1489,7 +1489,7 @@
   "Next or previous tab": "Következő vagy előző lap",
   "Pause / resume": "Szünet / folytatás",
   "Shortcut: {keys}": "Billentyűparancs: {keys}",
-  "Use the keyboard shortcuts": "Billentyűparancsok használata",
+  "Enable keyboard shortcuts": "Billentyűparancsok engedélyezése",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Kikapcsolva a lista billentyűparancsai ({keys} és a többi) nem tesznek semmit. A Tab, a {next_tab}, a {next_section}, a grafikonok és a Videó-összehasonlítás billentyűi továbbra is működnek.",
   "Next or previous section of Settings, or metric of Metric Graphs": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok",
   "The whole graph": "Az egész grafikon",
