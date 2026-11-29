@@ -37,20 +37,26 @@ std::vector<std::string> tone_map_filters(const VideoInfo& info, const PreviewCo
     // HDR → SDR doubles as the way to show an HDR file whose container lost
     // its colour tags: it assumes PQ (its label says so). Display-aware
     // never guesses from the bit depth, as 10-bit SDR is common.
-    std::vector<std::string> options;
-    if (!kind) {
-        options = {"pin=bt2020", "tin=smpte2084", "min=bt2020nc", "rin=tv"};
-    } else {
+    std::string primaries = "bt2020";
+    std::string transfer = "smpte2084";
+    std::string matrix = "bt2020nc";
+    std::string range = "tv";
+    if (kind) {
         // A remux can keep the PQ or HLG tag and lose the primaries, the
         // matrix or the range, and zscale refuses an unspecified conversion:
         // BT.2020's HDR defaults stand in for only what is missing.
-        const std::string primaries = is_untagged_tag(info.color_primaries) ? "bt2020" : info.color_primaries;
-        const std::string matrix = is_untagged_tag(info.color_space) ? "bt2020nc" : info.color_space;
+        primaries = is_untagged_tag(info.color_primaries) ? "bt2020" : info.color_primaries;
+        transfer = info.color_transfer;
+        matrix = is_untagged_tag(info.color_space) ? "bt2020nc" : info.color_space;
         static const std::set<std::string, std::less<>> ranges{"tv", "pc", "limited", "full"};
-        const std::string range = ranges.contains(info.color_range) ? info.color_range : "tv";
-        options = {"pin=" + primaries, "tin=" + info.color_transfer, "min=" + matrix, "rin=" + range};
+        range = ranges.contains(info.color_range) ? info.color_range : "tv";
     }
-    options.push_back("t=linear");
+    // Only the transfer changes (to linear): the output's primaries and
+    // matrix are named too, as zscale otherwise takes them from the frame,
+    // which for a file without those tags has none, and finds "no path
+    // between colorspaces".
+    std::vector<std::string> options{"pin=" + primaries, "tin=" + transfer, "min=" + matrix, "rin=" + range,
+                                     "p=" + primaries,   "m=" + matrix,     "t=linear"};
     options.push_back("npl=" + format_general(colors.target_nits()));
     std::string linear;
     for (const std::string& option : options) {
