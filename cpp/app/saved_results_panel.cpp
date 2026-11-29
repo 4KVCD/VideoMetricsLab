@@ -336,9 +336,7 @@ void SavedResultsPanel::clear_layout(QLayout* layout) {
     }
 }
 
-std::filesystem::path SavedResultsPanel::base() const {
-    return settings_.cache_dir_path().value_or(default_cache_dir());
-}
+std::filesystem::path SavedResultsPanel::base() const { return cache_folder_of(settings_); }
 
 void SavedResultsPanel::refresh() {
     folder_label_->setText(app::tr("Reading {directory}...", {{"directory", text_of(base())}}));

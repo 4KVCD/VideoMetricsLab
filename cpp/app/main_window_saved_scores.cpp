@@ -27,9 +27,7 @@
 // The window's text is app::tr's, as in main_window.cpp.
 namespace vml::app {
 
-std::filesystem::path MainWindow::cache_folder() const {
-    return settings_.cache_dir_path().value_or(default_cache_dir());
-}
+std::filesystem::path MainWindow::cache_folder() const { return cache_folder_of(settings_); }
 
 void MainWindow::use_saved_scores_settings() {
     // The black bars found are kept with the saved scores, in the folder

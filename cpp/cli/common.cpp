@@ -44,8 +44,8 @@ ChosenSettings choose_settings(const ProfileArguments& profile) {
 
 SavedScoresUse saved_scores_use(const ProfileArguments& profile, const Settings& settings) {
     SavedScoresUse use;
-    use.folder = profile.cache_dir ? std::filesystem::absolute(python_path(*profile.cache_dir))
-                                   : settings.cache_dir_path().value_or(default_cache_dir());
+    use.folder =
+        profile.cache_dir ? std::filesystem::absolute(python_path(*profile.cache_dir)) : cache_folder_of(settings);
     use.read = !profile.no_cache;
     use.save = !profile.no_cache && !profile.no_save;
     return use;

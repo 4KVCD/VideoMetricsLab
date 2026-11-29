@@ -28,6 +28,8 @@
 
 namespace vml {
 
+struct Settings;
+
 // The format of the saved scores this app reads and writes.
 inline constexpr int metric_cache_format_version = 2;
 
@@ -43,6 +45,9 @@ inline constexpr int black_bars_rule_version = 3;
 // The folder the scores are saved in unless Settings name another:
 // results_cache in app_data_folder() (settings.h).
 std::filesystem::path default_cache_dir();
+// The saved scores' folder Settings gives (its cache folder), else the
+// default one.
+std::filesystem::path cache_folder_of(const Settings& settings);
 
 // How the saved scores recognise a reference whose path changed: given a
 // file and what stops the decoding, its video_fingerprint

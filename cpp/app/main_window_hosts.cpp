@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "export_indicator.h"
+#include "exports.h"
 #include "i18n.h"
 #include "results_export.h"
 #include "window_helpers.h"
@@ -19,9 +20,9 @@ theme::ChartColours MainWindow::ChartExports::export_colours() const {
                                        settings.export_graph_text);
 }
 
-void MainWindow::ChartExports::report_export(const ExportOutcome& outcome) { window_.report_export(outcome); }
+void MainWindow::ChartExports::report_export(const ExportOutcome& outcome) { window_.exports_->report(outcome); }
 
-QuickSaves MainWindow::ChartExports::quick_saves() const { return window_.window_quick_saves(); }
+QuickSaves MainWindow::ChartExports::quick_saves() const { return window_.exports_->quick_saves(); }
 
 void MainWindow::ChartExports::notify_failed(const QString& line, const QString& details) {
     window_.notify_failed(line, details);
@@ -72,18 +73,9 @@ void MainWindow::SavedResultsHost::save_results(const std::vector<LoadedSavedRes
     if (results.empty()) {
         return;
     }
-    std::vector<ExportedRun> runs;
-    for (const LoadedSavedResult& saved : results) {
-        runs.push_back({saved.result, saved.label});
-    }
-    const std::filesystem::path& reference = results.front().result->source;
-    const bool one_reference = std::all_of(results.begin(), results.end(), [&reference](const auto& saved) {
-        return same_path(saved.result->source, reference);
-    });
-    window_.quick_save_results(
-        export_document(one_reference ? std::optional(results.front().result->source_info) : std::nullopt, runs,
-                        window_.current_machine()),
-        results.size() == 1 ? results.front().label : text_of(reference.stem()));
+    window_.exports_->quick_save_results(
+        saved_results_document(results, window_.current_machine()),
+        results.size() == 1 ? results.front().label : text_of(results.front().result->source.stem()));
 }
 
 std::vector<std::string> MainWindow::SavedResultsHost::quick_formats() const {
@@ -92,7 +84,8 @@ std::vector<std::string> MainWindow::SavedResultsHost::quick_formats() const {
 
 void MainWindow::SavedResultsHost::save_score_summary(const std::vector<LoadedSavedResult>& results) {
     if (!results.empty()) {
-        window_.quick_save_score_summary(window_.saved_score_summary(results), results.front().label);
+        window_.exports_->quick_save_score_summary(
+            summary_entries(saved_export_items(results), window_.settings_.cvvdp_presets_json), results.front().label);
     }
 }
 

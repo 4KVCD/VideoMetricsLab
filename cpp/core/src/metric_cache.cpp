@@ -1217,6 +1217,10 @@ std::filesystem::path default_cache_dir() {
     return app_data_folder() / "results_cache";
 }
 
+std::filesystem::path cache_folder_of(const Settings& settings) {
+    return settings.cache_dir_path().value_or(default_cache_dir());
+}
+
 std::string recipe_hash(const std::filesystem::path& source, const std::filesystem::path& distorted,
                         const ComparisonRecipe& recipe) {
     return hash_of(file_identity(source), file_identity(distorted), recipe.identity());

@@ -1,10 +1,10 @@
-// The window's graph exports (graph_bundle.h): Export > Graphs as ZIP, a
-// scored video's results with or without its graphs from its right-click
-// menu, and Settings' export of each video's results and graphs after its
-// run; and the weak segments report, of every video or after each run. The
-// bitrate graphs need the files' bitrate, which the Bitrate tab reads after
-// each run: an export made before it is read waits for it, and says so
-// (export_queue.h).
+// What the window's exports export (exports.h writes them): Export > Graphs
+// as ZIP, the tab bar's Export panel, a scored video's results with or
+// without its graphs from its right-click menu, the Videos table's and Saved
+// Results' Export menus, and Settings' export of each video's results and
+// graphs after its run. The bitrate graphs need the files' bitrate, which the
+// Bitrate tab reads after each run: an export made before it is read waits
+// for it, and says so (export_queue.h).
 #include "main_window.h"
 #include "main_window_hosts.h"
 
@@ -13,48 +13,19 @@
 #include <QPushButton>
 
 #include <algorithm>
-#include <exception>
 #include <set>
-#include <stdexcept>
 #include <utility>
 
-#include "bitrate_panel.h"
 #include "export_indicator.h"
-#include "export_queue.h"
-#include "file_writes.h"
-#include "frame_compare_panel.h"
+#include "exports.h"
 #include "graph_panel.h"
-#include "settings_panel.h"
-#include "worst_frames_tab.h"
-#include "bd_rate_panel.h"
-#include "quick_save.h"
 #include "i18n.h"
-#include "vml/score_summary.h"
-#include "vml/app_log.h"
-#include "vml/bitrate_store.h"
-#include "vml/export_csv.h"
-#include "vml/metric_cache.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
-#include "vml/results_summary.h"
 #include "vml/segment_profiles.h"
-#include "vml/temp_files.h"
-#include "vml/weak_frames.h"
-#include "vml/zip_archive.h"
 #include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {
-
-namespace {
-
-const app_log::Logger logger("vml.graph_export");
-
-// An export that cannot be made: said on the indicator, as one that failed,
-// not in a window.
-ExportOutcome refused(const QString& why) { return {{}, why, why}; }
-
-}  // namespace
 
 void MainWindow::build_tab_corner() {
     // The tab bar's right end: the indicator, then the Export button (the
@@ -75,13 +46,13 @@ void MainWindow::build_tab_corner() {
     // below: the corner is a row shorter than the button's 28 (Modern's
     // button), and a margin there cut off its bottom border instead.
     theme::modern_margins(tab_corner_, QMargins(0, 1, 2, 0));
-    // The indicator and Export, in a row of their own.
+    // The indicator (made with the window, as exports_ says through it) and
+    // Export, in a row of their own.
     auto* exports = new QWidget;
     auto* layout = new QHBoxLayout(exports);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
     corner->addWidget(exports);
-    export_indicator_ = new ExportIndicator;  // Details: a tooltip beside it, no window
     layout->addWidget(export_indicator_);
     tab_export_button_ = new QPushButton(app::tr("Export"));
     tab_export_button_->setObjectName("tabExportButton");
@@ -104,6 +75,16 @@ void MainWindow::build_export_panel() {
         return;
     }
     export_panel_ = new ExportPanel(settings_, hosts_->export_panel, this);
+}
+
+std::vector<int> MainWindow::graph_selection_rows() const {
+    std::vector<int> rows;
+    for (const std::string& identity : graph_panel_->selected_identities()) {
+        if (const std::optional<int> row = row_of_graph(identity)) {
+            rows.push_back(*row);
+        }
+    }
+    return rows;
 }
 
 ExportPanel::Videos MainWindow::export_panel_videos() const {
@@ -136,15 +117,9 @@ ExportPanel::Videos MainWindow::export_panel_videos() const {
             }
         }
         break;
-    case tab_graph: {
-        std::vector<int> rows;
-        for (const std::string& identity : graph_panel_->selected_identities()) {
-            if (const std::optional<int> row = row_of_graph(identity)) {
-                rows.push_back(*row);
-            }
-        }
+    case tab_graph:
         if (!graph_panel_->selected_identities().empty()) {
-            const std::vector<QString> names = scored_names(rows);
+            const std::vector<QString> names = scored_names(graph_selection_rows());
             videos.selection = names.empty() ? app::tr("The selected videos on {tab}", {{"tab", tab}})
                                              : selection_text(names);
             if (names.empty()) {
@@ -153,7 +128,6 @@ ExportPanel::Videos MainWindow::export_panel_videos() const {
             }
         }
         break;
-    }
     case tab_saved_results: {
         const std::vector<LoadedSavedResult> chosen = saved_results_panel_->selected_results();
         if (!chosen.empty()) {
@@ -162,13 +136,7 @@ ExportPanel::Videos MainWindow::export_panel_videos() const {
                 names.push_back(saved.label);
             }
             videos.selection = selection_text(names);
-            const std::vector<std::string> items = exported_items(settings_);
-            const bool needs_one_reference = std::find(items.begin(), items.end(), "graphs") != items.end() ||
-                                             std::find(items.begin(), items.end(), "weak_segments") != items.end();
-            const bool one_reference = std::all_of(chosen.begin(), chosen.end(), [&chosen](const auto& saved) {
-                return same_path(saved.result->source, chosen.front().result->source);
-            });
-            if (needs_one_reference && !one_reference) {
+            if (needs_one_reference(settings_) && !one_reference(chosen)) {
                 videos.selection_refused = one_reference_text();
             }
         }
@@ -199,16 +167,9 @@ void MainWindow::export_from_panel(bool selection) {
     case tab_videos:
         export_rows(folder);
         return;
-    case tab_graph: {
-        std::vector<int> rows;
-        for (const std::string& identity : graph_panel_->selected_identities()) {
-            if (const std::optional<int> row = row_of_graph(identity)) {
-                rows.push_back(*row);
-            }
-        }
-        export_rows_of(rows, folder);
+    case tab_graph:
+        export_rows_of(graph_selection_rows(), folder);
         return;
-    }
     case tab_saved_results:
         export_saved_contents(saved_results_panel_->selected_results(), folder);
         return;
@@ -218,49 +179,25 @@ void MainWindow::export_from_panel(bool selection) {
     }
 }
 
-void MainWindow::report_export(const ExportOutcome& outcome) {
-    if (!outcome.error.isEmpty()) {
-        logger.info("Export failed: " + (outcome.details.isEmpty() ? outcome.error : outcome.details).toStdString());
-    }
-    export_indicator_->show_outcome(outcome);
-}
-
-void MainWindow::submit_export(const QString& description, std::function<QStringList()> write, bool quiet) {
-    if (!quiet) {
-        export_indicator_->show_saving();
-    }
-    auto written = std::make_shared<QStringList>();
-    file_writes_->submit(
-        description, [write = std::move(write), written] { *written = write(); },
-        [this, written, description, quiet](const QString& error) {
-            if (error.isEmpty()) {
-                if (!quiet) {
-                    report_export({*written, {}, {}});
-                }
-                return;
-            }
-            report_export({{},
-                           tr_message(error),
-                           app::tr("Could not {description}: {error}",
-                                   {{"description", description}, {"error", tr_message(error)}})});
-        });
-}
-
-QuickSaves MainWindow::window_quick_saves() {
-    return {dialogs_.export_folder, [this] { return quick_formats(settings_); },
-            [this, written = written_by(*file_writes_)](std::function<ExportOutcome()> save, ExportReport done) {
-                export_indicator_->show_saving();
-                written(std::move(save), std::move(done));
-            }};
-}
-
-std::optional<BundleVideo> MainWindow::scored_video(const RowData& row_data) const {
+std::optional<BundleVideo> MainWindow::exportable_video(const RowData& row_data) const {
+    // A finished run of the reference's, whatever its ticked metrics: what it
+    // has is exported, as Save selected results did.
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
     if (!rows_.reference() || !run || run->partial || row_data.cvvdp_display_of ||
         !same_path(run->result.source, rows_.reference()->path)) {
         return std::nullopt;
     }
-    // Every ticked metric scored, or failed on the run (settled_for_export).
+    return BundleVideo{std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
+                       row_data.media_path.value_or(row_data.path)};
+}
+
+std::optional<BundleVideo> MainWindow::scored_video(const RowData& row_data) const {
+    // An exportable video whose every ticked metric scored, or failed on the
+    // run (settled_for_export).
+    std::optional<BundleVideo> video = exportable_video(row_data);
+    if (!video) {
+        return std::nullopt;
+    }
     std::vector<std::string> failed;
     for (const auto& [key, why] : row_data.metric_failures) {
         failed.push_back(key);
@@ -268,8 +205,7 @@ std::optional<BundleVideo> MainWindow::scored_video(const RowData& row_data) con
     if (!settled_for_export(requested_metrics(row_data), reusable_metric_keys(row_data), failed)) {
         return std::nullopt;
     }
-    return BundleVideo{std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
-                       row_data.media_path.value_or(row_data.path)};
+    return video;
 }
 
 std::optional<int> MainWindow::row_of_graph(const std::string& identity) const {
@@ -293,32 +229,32 @@ std::vector<BundleVideo> MainWindow::scored_videos() const {
     return videos;
 }
 
-std::optional<nlohmann::ordered_json> MainWindow::row_document(const RowData& row_data) const {
-    // The video's entry as Export results makes it, alone.
-    const ComparisonResult* own = row_data.completed_run ? &row_data.completed_run->result : nullptr;
-    for (const ExportedRun& run : exported_runs()) {
-        if (run.result.get() == own) {
-            return export_document(rows_.reference(), {run}, current_machine());
+std::vector<ExportedRun> MainWindow::runs_of(const std::vector<int>& rows) const {
+    std::set<const ComparisonResult*> chosen;
+    for (const int row : rows) {
+        if (const std::shared_ptr<CompletedRun>& run = rows_[static_cast<std::size_t>(row)]->completed_run) {
+            chosen.insert(&run->result);
         }
     }
-    return std::nullopt;
+    std::vector<ExportedRun> runs;
+    for (ExportedRun& run : exported_runs()) {
+        if (chosen.contains(run.result.get())) {
+            runs.push_back(std::move(run));
+        }
+    }
+    return runs;
 }
 
-bool MainWindow::rows_selected() const {
-    return distorted_table_->selectionModel()->hasSelection();
-}
-
-std::optional<BundleVideo> MainWindow::exportable_video(const RowData& row_data) const {
-    // A finished run of the reference's, as scored_video, but whatever its
-    // ticked metrics: what it has is exported, as Save selected results did.
-    const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
-    if (!rows_.reference() || !run || run->partial || row_data.cvvdp_display_of ||
-        !same_path(run->result.source, rows_.reference()->path)) {
+std::optional<nlohmann::ordered_json> MainWindow::row_document(int row) const {
+    // The video's entry as Export results makes it, alone.
+    const std::vector<ExportedRun> runs = runs_of({row});
+    if (runs.empty()) {
         return std::nullopt;
     }
-    return BundleVideo{std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
-                       row_data.media_path.value_or(row_data.path)};
+    return export_document(rows_.reference(), runs, current_machine());
 }
+
+bool MainWindow::rows_selected() const { return distorted_table_->selectionModel()->hasSelection(); }
 
 std::vector<int> MainWindow::export_menu_rows() const {
     std::set<int> selected;
@@ -346,24 +282,6 @@ void MainWindow::fill_videos_quick_menu(QMenu& menu) {
         videos_refused());
 }
 
-void MainWindow::quick_save_results(nlohmann::ordered_json document, const QString& name) {
-    // Named as Export results names it; JSON and CSV numbered alike. Their
-    // text is made as they are written, off the window's thread: a 2-hour
-    // film's frames, each video's.
-    const auto shared = std::make_shared<const nlohmann::ordered_json>(std::move(document));
-    std::vector<QuickFile> files;
-    for (const std::string& format : quick_formats(settings_)) {
-        const bool csv = format == "csv";
-        files.push_back({file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
-                         [shared, csv](const QString& path) {
-                             return write_export_file(path,
-                                                      csv ? results_csv(*shared) : python_json_dumps(*shared) + "\n");
-                         }});
-    }
-    window_quick_saves().save(dialogs_.export_folder(), std::move(files),
-                              [this](const ExportOutcome& outcome) { report_export(outcome); });
-}
-
 QString MainWindow::rows_save_text() const {
     const std::vector<int> rows = export_menu_rows();
     if (rows_selected() && rows.size() == 1) {
@@ -381,19 +299,9 @@ void MainWindow::save_rows_results() {
     if (rows.empty() || !rows_.reference()) {
         return;
     }
-    std::set<const ComparisonResult*> chosen;
-    for (const int row : rows) {
-        chosen.insert(&rows_[static_cast<std::size_t>(row)]->completed_run->result);
-    }
-    std::vector<ExportedRun> runs;
-    for (ExportedRun& run : exported_runs()) {
-        if (chosen.contains(run.result.get())) {
-            runs.push_back(std::move(run));
-        }
-    }
     const QString name = rows.size() == 1 ? rows_[static_cast<std::size_t>(rows.front())]->completed_run->label
                                           : text_of(rows_.reference()->path.stem());
-    quick_save_results(export_document(rows_.reference(), runs, current_machine()), name);
+    exports_->quick_save_results(export_document(rows_.reference(), runs_of(rows), current_machine()), name);
 }
 
 std::map<SavedResultsPanel::Export, QString> MainWindow::videos_refused() const {
@@ -423,24 +331,16 @@ void MainWindow::export_rows_of(std::vector<int> rows, const std::optional<std::
         export_this_video(rows.front(), folder);
         return;
     }
-    std::set<const ComparisonResult*> chosen;
     std::vector<BundleVideo> videos;
     for (const int row : rows) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        chosen.insert(&row_data.completed_run->result);
-        videos.push_back(*scored_video(row_data));
+        videos.push_back(*scored_video(*rows_[static_cast<std::size_t>(row)]));
     }
-    std::vector<ExportedRun> runs;
-    for (ExportedRun& run : exported_runs()) {
-        if (chosen.contains(run.result.get())) {
-            runs.push_back(std::move(run));
-        }
-    }
-    save_export(export_plan(
-                    std::move(videos), rows_.reference()->path,
-                    [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
-                    archive_rules(), true, text_of(rows_.reference()->path.stem())),
-                folder);
+    const std::vector<ExportedRun> runs = runs_of(rows);
+    exports_->save(exports_->plan(
+                       std::move(videos), rows_.reference()->path,
+                       [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
+                       archive_rules(), true, text_of(rows_.reference()->path.stem())),
+                   folder);
 }
 
 void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
@@ -448,295 +348,29 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
     if (rows.empty() || !rows_.reference()) {
         return;
     }
-    std::set<const ComparisonResult*> chosen;
-    std::vector<BundleVideo> videos;
-    for (const int row : rows) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        chosen.insert(&row_data.completed_run->result);
-        videos.push_back(*exportable_video(row_data));
-    }
-    const QString name = videos.size() == 1 ? videos.front().label : text_of(rows_.reference()->path.stem());
-    switch (kind) {
-    case SavedResultsPanel::Export::contents:
+    if (kind == SavedResultsPanel::Export::contents) {
         export_rows();
         return;
-    case SavedResultsPanel::Export::run_file: {
-        std::vector<std::pair<const ComparisonResult*, QString>> runs;
-        for (const int row : rows) {  // finished runs only (exportable_video)
-            const CompletedRun& run = *rows_[static_cast<std::size_t>(row)]->completed_run;
-            runs.emplace_back(&run.result, run.label);
-        }
-        save_run_files(runs);
-        return;
     }
-    case SavedResultsPanel::Export::results_json:
-    case SavedResultsPanel::Export::results_csv: {
-        // As Export results lists them (exported_runs), with what each run
-        // knows of how it was made.
-        std::vector<ExportedRun> runs;
-        for (ExportedRun& run : exported_runs()) {
-            if (chosen.contains(run.result.get())) {
-                runs.push_back(std::move(run));
-            }
-        }
-        save_results_document(export_document(rows_.reference(), runs, current_machine()), name,
-                              kind == SavedResultsPanel::Export::results_csv);
-        return;
+    // Their results document as Export results lists them (exported_runs),
+    // with what each run knows of how it was made.
+    ExportSet set{{},
+                  [this, rows] { return export_document(rows_.reference(), runs_of(rows), current_machine()); },
+                  saved_weak_rules()};
+    for (const int row : rows) {
+        set.items.push_back({*exportable_video(*rows_[static_cast<std::size_t>(row)]), rows_.reference()->path});
     }
-    case SavedResultsPanel::Export::frames_json:
-    case SavedResultsPanel::Export::frames_csv: {
-        std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>> results;
-        for (const BundleVideo& video : videos) {
-            results.emplace_back(video.result, video.label);
-        }
-        save_per_frame_files(results, kind == SavedResultsPanel::Export::frames_json);
-        return;
-    }
-    case SavedResultsPanel::Export::score_summary_json:
-    case SavedResultsPanel::Export::score_summary_csv: {
-        std::vector<ScoreSummaryEntry> entries;
-        for (const BundleVideo& video : videos) {
-            entries.push_back({video.label.toStdString(), video.path, rows_.reference()->path,
-                               score_summary(*video.result, settings_.cvvdp_presets_json)});
-        }
-        save_score_summary(std::move(entries), name, kind == SavedResultsPanel::Export::score_summary_csv);
-        return;
-    }
-    case SavedResultsPanel::Export::graphs: {
-        // Each video's graph of every metric, all of them together, and their
-        // bitrate with the reference's, as one .zip file.
-        const QString path = dialogs_.save_file(app::tr("Export graphs"),
-                                                file_safe(name + QStringLiteral(" - graphs")) + ".zip",
-                                                app::tr("Zip archive (*.zip)"));
-        if (!path.isEmpty()) {
-            export_queue_->queue({videos, rows_.reference()->path, path_of(path), {}, true, false});
-        }
-        return;
-    }
-    case SavedResultsPanel::Export::segments: {
-        const SegmentRules rules = saved_weak_rules();
-        if (rules.conditions.empty()) {
-            report_export(refused(no_conditions_text()));
-            return;
-        }
-        std::vector<SegmentsReportVideo> report;
-        for (const BundleVideo& video : videos) {
-            report.push_back({video.label.toStdString(), platform::path_text(video.result->distorted),
-                              platform::path_text(video.result->source), video.result.get()});
-        }
-        save_segments_report(report, rules, rows_.reference()->path);
-        return;
-    }
-    }
-}
-
-std::vector<ScoreSummaryEntry> MainWindow::saved_score_summary(const std::vector<LoadedSavedResult>& results) const {
-    std::vector<ScoreSummaryEntry> entries;
-    for (const LoadedSavedResult& saved : results) {
-        entries.push_back({saved.label.toStdString(), saved.result->distorted, saved.result->source,
-                           score_summary(*saved.result, settings_.cvvdp_presets_json, saved.saved)});
-    }
-    return entries;
-}
-
-void MainWindow::save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name, bool csv) {
-    // As Results as JSON / CSV saves its file, with the columns Settings >
-    // Saved Results ticks.
-    const QString path = dialogs_.save_file(
-        app::tr("Export score summary"),
-        file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
-        csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    const std::vector<std::string>& columns = settings_.saved_details_columns;
-    std::string bytes = csv ? score_summary_csv(entries, columns)
-                            : python_json_dumps(score_summary_json(entries, columns)) + "\n";
-    submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
-                  [bytes = std::move(bytes), out = path_of(path)] {
-                      write_file_whole(out, bytes);
-                      return QStringList{text_of(out)};
-                  });
-}
-
-void MainWindow::quick_save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name) {
-    // At one click, in the quick saves' formats, as quick_save_results.
-    const auto shared = std::make_shared<const std::vector<ScoreSummaryEntry>>(std::move(entries));
-    const std::vector<std::string> columns = settings_.saved_details_columns;
-    std::vector<QuickFile> files;
-    for (const std::string& format : quick_formats(settings_)) {
-        const bool csv = format == "csv";
-        files.push_back({file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
-                         [shared, columns, csv](const QString& path) {
-                             return write_export_file(
-                                 path, csv ? score_summary_csv(*shared, columns)
-                                           : python_json_dumps(score_summary_json(*shared, columns)) + "\n");
-                         }});
-    }
-    window_quick_saves().save(dialogs_.export_folder(), std::move(files),
-                              [this](const ExportOutcome& outcome) { report_export(outcome); });
-}
-
-void MainWindow::save_results_document(const nlohmann::ordered_json& document, const QString& name, bool csv) {
-    const QString path = dialogs_.save_file(
-        app::tr("Export results"), file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
-        csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    std::string bytes = csv ? results_csv(document) : python_json_dumps(document) + "\n";
-    submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
-                  [bytes = std::move(bytes), out = path_of(path)] {
-                      write_file_whole(out, bytes);
-                      return QStringList{text_of(out)};
-                  });
-}
-
-void MainWindow::save_per_frame_files(
-    const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results, bool json) {
-    // A file per comparison, as the per-frame scores exports write it.
-    const QString folder = dialogs_.choose_folder(app::tr("Export per-frame scores to"),
-                                                  dialogs_.export_folder ? dialogs_.export_folder() : QString());
-    if (folder.isEmpty()) {
-        return;
-    }
-    std::set<std::filesystem::path> reserved;
-    std::vector<std::pair<std::shared_ptr<const ComparisonResult>, std::filesystem::path>> files;
-    for (const auto& [result, label] : results) {
-        files.emplace_back(result, unique_output_path(path_of(folder), output_stem(label.toStdString()),
-                                                      json ? ".json" : ".csv", reserved));
-    }
-    submit_export(app::tr("export {name}", {{"name", folder}}), [files = std::move(files), json] {
-        QStringList written;
-        for (const auto& [result, out] : files) {
-            if (json) {
-                export_per_frame_json(*result, out);
-            } else {
-                export_csv(*result, out);
-            }
-            written.append(text_of(out));
-        }
-        return written;
-    });
-}
-
-MainWindow::ExportPlan MainWindow::export_plan(std::vector<BundleVideo> videos,
-                                               const std::filesystem::path& reference,
-                                               const std::function<nlohmann::ordered_json()>& document,
-                                               const SegmentRules& rules, bool several, const QString& name) {
-    const std::vector<std::string> items = exported_items(settings_);
-    const bool graphs = std::find(items.begin(), items.end(), "graphs") != items.end();
-    ExportPlan plan{std::move(videos), reference, {}, {}, graphs, several, name};
-    bool segments_skipped = false;
-    plan.files =
-        export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, segments_skipped);
-    if (segments_skipped) {
-        logger.info("No weak segments exported for " + name.toStdString() + ": the rules have no condition");
-        notify_failed(app::tr("{name}'s weak segments weren't exported: no condition is set in Settings > Weak "
-                            "segments.",
-                            {{"name", name}}));
-    }
-    if (plan.videos.empty()) {
-        plan.graphs = false;  // a run's results without a scored video of the reference
-    }
-    return plan;
-}
-
-void MainWindow::save_export(ExportPlan plan, const std::optional<std::filesystem::path>& folder, bool automatic) {
-    if (plan.files.empty() && plan.frames.empty() && !plan.graphs) {
-        if (!automatic) {
-            report_export(
-                refused(app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.")));
-        }
-        return;
-    }
-    // The folders the videos' files go in (in_video_folders): their names,
-    // with several videos; none for one.
-    const std::vector<QString> folders =
-        plan.several && plan.videos.size() > 1 ? bundle_names(plan.videos) : std::vector<QString>{};
-    const std::vector<std::string> shared = shared_stems(plan.name);
-    if (settings_.export_zip) {
-        const QString file_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
-        std::filesystem::path destination;
-        if (folder) {
-            destination = *folder / path_of(file_name);
-        } else {
-            const QString path = dialogs_.save_file(app::tr("Export"), file_name, app::tr("Zip archive (*.zip)"));
-            if (path.isEmpty()) {
-                return;
-            }
-            destination = path_of(path);
-        }
-        // The file the user named is replaced, as they were asked; one
-        // written into a folder replaces none (the after-run export's is
-        // named after the video's file, which another video's may share).
-        const bool numbered = folder.has_value();
-        if (plan.graphs) {
-            export_queue_->queue({plan.videos, plan.reference, destination, std::move(plan.files), plan.several,
-                                  automatic, false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames),
-                                  folders, shared});
-            return;
-        }
-        const QString description = app::tr("export {name}", {{"name", name_of(destination)}});
-        if (automatic) {  // after a run: said only where it fails, on the indicator
-            submit_export(
-                description,
-                [files = std::move(plan.files), frames = std::move(plan.frames), out = destination, folders, shared] {
-                    const std::filesystem::path written = free_path(out);
-                    write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
-                    return QStringList{text_of(written)};
-                },
-                true);
-            return;
-        }
-        submit_export(description, [files = std::move(plan.files), frames = std::move(plan.frames), out = destination,
-                                    numbered, folders, shared] {
-            const std::filesystem::path written = numbered ? free_path(out) : out;
-            write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
-            return QStringList{text_of(written)};
-        });
-        return;
-    }
-    std::filesystem::path destination;
-    if (folder) {
-        destination = *folder;
-    } else {
-        const QString chosen = dialogs_.choose_folder(app::tr("Export to"),
-                                                      dialogs_.export_folder ? dialogs_.export_folder() : QString());
-        if (chosen.isEmpty()) {
-            return;
-        }
-        destination = path_of(chosen);
-    }
-    // Written at once with the graphs, if any, so that where a name is taken
-    // they are all numbered alike (write_loose_export).
-    if (plan.graphs) {
-        export_queue_->queue({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic,
-                              true, false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared});
-    } else if (automatic) {
-        submit_export(
-            app::tr("export {name}", {{"name", plan.name}}),
-            [files = std::move(plan.files), frames = std::move(plan.frames), destination, folders, shared] {
-                return write_loose(destination, in_video_folders(made_files(files, frames), folders, shared));
-            },
-            true);
-    } else {
-        submit_export(app::tr("export {name}", {{"name", plan.name}}),
-                      [files = std::move(plan.files), frames = std::move(plan.frames), destination, folders, shared] {
-                          return write_loose(destination, in_video_folders(made_files(files, frames), folders, shared));
-                      });
-    }
+    exports_->export_as(kind, set);
 }
 
 void MainWindow::export_this_video(int row, const std::optional<std::filesystem::path>& folder) {
-    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const std::optional<BundleVideo> video = scored_video(row_data);
-    const std::optional<nlohmann::ordered_json> document = row_document(row_data);
+    const std::optional<BundleVideo> video = scored_video(*rows_[static_cast<std::size_t>(row)]);
+    const std::optional<nlohmann::ordered_json> document = row_document(row);
     if (!video || !document) {
         return;
     }
-    save_export(
-        export_plan(
+    exports_->save(
+        exports_->plan(
             {*video}, rows_.reference()->path, [&document] { return *document; }, archive_rules(), false, video->label),
         folder);
 }
@@ -744,33 +378,16 @@ void MainWindow::export_this_video(int row, const std::optional<std::filesystem:
 void MainWindow::export_all_videos(const std::optional<std::filesystem::path>& folder) {
     const std::vector<ExportedRun> runs = exported_runs();
     if (runs.empty()) {
-        report_export(refused(nothing_scored_text()));
+        exports_->report(refused_export(nothing_scored_text()));
         return;
     }
     const std::filesystem::path reference = rows_.reference() ? rows_.reference()->path : std::filesystem::path();
     const QString name = rows_.reference() ? text_of(rows_.reference()->path.stem()) : QStringLiteral("results");
-    save_export(export_plan(
-                    scored_videos(), reference,
-                    [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
-                    archive_rules(), true, name),
-                folder);
-}
-
-SavedBitrates MainWindow::saved_bitrates(std::vector<BundleVideo>& videos,
-                                         const std::vector<LoadedSavedResult>& results) const {
-    // The file at a path is read by the Bitrate tab, which knows files by
-    // their path, only where it is the one the scores were saved for. Issue
-    // #134: a newer encode under the same name had its bitrate drawn beside
-    // the older one's scores.
-    std::vector<std::filesystem::path> folders;
-    for (const LoadedSavedResult& result : results) {
-        folders.push_back(result.folder);
-    }
-    return vml::app::saved_bitrates(
-        videos, folders, results.front().result->source, saved_file_at,
-        [base = cache_folder()](const std::filesystem::path& folder, bool reference, const std::filesystem::path& file) {
-            return load_saved_bitrate(base, saved_content_hash(folder, reference), file);
-        });
+    exports_->save(exports_->plan(
+                       scored_videos(), reference,
+                       [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
+                       archive_rules(), true, name),
+                   folder);
 }
 
 void MainWindow::export_saved_contents(const std::vector<LoadedSavedResult>& results,
@@ -779,33 +396,38 @@ void MainWindow::export_saved_contents(const std::vector<LoadedSavedResult>& res
         return;
     }
     const std::filesystem::path& reference = results.front().result->source;
-    const bool one_reference = std::all_of(results.begin(), results.end(), [&reference](const auto& saved) {
-        return same_path(saved.result->source, reference);
-    });
     const bool several = results.size() > 1;
-    const std::vector<std::string> items = exported_items(settings_);
-    if (several && !one_reference &&
-        (std::find(items.begin(), items.end(), "graphs") != items.end() ||
-         std::find(items.begin(), items.end(), "weak_segments") != items.end())) {
-        report_export(refused(one_reference_text()));
+    if (several && !one_reference(results) && needs_one_reference(settings_)) {
+        exports_->report(refused_export(one_reference_text()));
         return;
     }
     std::vector<BundleVideo> videos;
-    std::vector<ExportedRun> runs;
+    std::vector<std::filesystem::path> folders;
     for (const LoadedSavedResult& saved : results) {
         videos.push_back({saved.result, saved.label, saved.result->distorted});
-        runs.push_back({saved.result, saved.label});
+        folders.push_back(saved.folder);
     }
-    const std::optional<VideoInfo> source =
-        one_reference ? std::optional(results.front().result->source_info) : std::nullopt;
     const QString name = several ? text_of(reference.stem()) : results.front().label;
-    ExportPlan plan = export_plan(std::move(videos), reference,
-                                  [this, &runs, &source] { return export_document(source, runs, current_machine()); },
-                                  saved_results_panel_->segment_rules(), several, name);
+    Exports::Plan plan = exports_->plan(
+        std::move(videos), reference, [this, &results] { return saved_results_document(results, current_machine()); },
+        saved_results_panel_->segment_rules(), several, name);
     if (plan.graphs) {
-        plan.saved_bitrate = saved_bitrates(plan.videos, results);
+        plan.saved_bitrate = exports_->saved_bitrates(plan.videos, folders, reference);
     }
-    save_export(std::move(plan), folder);
+    exports_->save(std::move(plan), folder);
+}
+
+void MainWindow::export_saved_results(SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results) {
+    if (results.empty()) {
+        return;
+    }
+    if (kind == SavedResultsPanel::Export::contents) {
+        export_saved_contents(results);
+        return;
+    }
+    exports_->export_as(kind, {saved_export_items(results),
+                               [this, &results] { return saved_results_document(results, current_machine()); },
+                               saved_results_panel_->segment_rules()});
 }
 
 SegmentRules MainWindow::saved_weak_rules() const {
@@ -818,32 +440,13 @@ SegmentRules MainWindow::archive_rules() const {
     return saved_results_panel_->segment_rules();
 }
 
-void MainWindow::save_segments_report(const std::vector<SegmentsReportVideo>& report, const SegmentRules& rules,
-                                      const std::filesystem::path& reference) {
-    const QString suggested = file_safe(text_of(reference.stem()) + QStringLiteral(" - weak segments")) + "." +
-                              qt_text(segments_file_suffix(rules)) + ".json";
-    const QString path = dialogs_.save_file(app::tr("Export weak segments report"), suggested,
-                                            app::tr("JSON file (*.json);;CSV file (*.csv)"));
-    if (path.isEmpty()) {
-        return;
-    }
-    // Made now, while the results are the window's; written on the worker.
-    const bool csv = path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
-    std::string bytes =
-        csv ? segments_report_csv(report, rules) : python_json_dumps(segments_report_json(report, rules)) + "\n";
-    submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
-                  [bytes = std::move(bytes), out = path_of(path)] {
-                      write_file_whole(out, bytes);
-                      return QStringList{text_of(out)};
-                  });
-}
-
 void MainWindow::export_automatically(const RowData& row_data) {
     if (!settings_.after_run_export) {
         return;
     }
+    const std::optional<int> row = row_index_of(&row_data);
     const std::optional<BundleVideo> video = scored_video(row_data);
-    const std::optional<nlohmann::ordered_json> document = row_document(row_data);
+    const std::optional<nlohmann::ordered_json> document = row ? row_document(*row) : std::nullopt;
     if (!video || !document) {
         return;
     }
@@ -851,10 +454,10 @@ void MainWindow::export_automatically(const RowData& row_data) {
     const std::filesystem::path folder = settings_.after_run_place == "folder" && !settings_.export_dir.empty()
                                              ? platform::path_from_text(settings_.export_dir)
                                              : row_data.path.parent_path();
-    save_export(export_plan(
-                    {*video}, rows_.reference()->path, [&document] { return *document; }, saved_weak_rules(), false,
-                    video->label),
-                folder, true);
+    exports_->save(exports_->plan(
+                       {*video}, rows_.reference()->path, [&document] { return *document; }, saved_weak_rules(), false,
+                       video->label),
+                   folder, true);
 }
 
 void MainWindow::export_when_whole(const RowData& row_data) {
@@ -894,91 +497,6 @@ void MainWindow::export_when_whole(const RowData& row_data) {
         export_automatically(*owner);
     } else {
         auto_export_waiting_.push_back(owner);
-    }
-}
-
-void MainWindow::export_saved_results(SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results) {
-    if (results.empty()) {
-        return;
-    }
-    // One reference among them, or none (each entry names its own).
-    const std::filesystem::path& first_reference = results.front().result->source;
-    const bool one_reference = std::all_of(results.begin(), results.end(), [&first_reference](const auto& saved) {
-        return same_path(saved.result->source, first_reference);
-    });
-    const QString name = results.size() == 1 ? results.front().label : text_of(first_reference.stem());
-    switch (kind) {
-    case SavedResultsPanel::Export::contents:
-        export_saved_contents(results);
-        return;
-    case SavedResultsPanel::Export::run_file: {
-        // As the Videos table's: a saved comparison is a run's result.
-        std::vector<std::pair<const ComparisonResult*, QString>> runs;
-        for (const LoadedSavedResult& saved : results) {
-            runs.emplace_back(saved.result.get(), saved.label);
-        }
-        save_run_files(runs);
-        return;
-    }
-    case SavedResultsPanel::Export::results_json:
-    case SavedResultsPanel::Export::results_csv: {
-        std::vector<ExportedRun> runs;
-        for (const LoadedSavedResult& saved : results) {
-            runs.push_back({saved.result, saved.label});
-        }
-        save_results_document(
-            export_document(one_reference ? std::optional(results.front().result->source_info) : std::nullopt, runs,
-                            current_machine()),
-            name, kind == SavedResultsPanel::Export::results_csv);
-        return;
-    }
-    case SavedResultsPanel::Export::score_summary_json:
-    case SavedResultsPanel::Export::score_summary_csv:
-        save_score_summary(saved_score_summary(results), name,
-                           kind == SavedResultsPanel::Export::score_summary_csv);
-        return;
-    case SavedResultsPanel::Export::frames_json:
-    case SavedResultsPanel::Export::frames_csv: {
-        std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>> files;
-        for (const LoadedSavedResult& saved : results) {
-            files.emplace_back(saved.result, saved.label);
-        }
-        save_per_frame_files(files, kind == SavedResultsPanel::Export::frames_json);
-        return;
-    }
-    case SavedResultsPanel::Export::graphs: {
-        if (!one_reference) {
-            report_export(refused(one_reference_text()));
-            return;
-        }
-        std::vector<BundleVideo> videos;
-        for (const LoadedSavedResult& saved : results) {
-            videos.push_back({saved.result, saved.label, saved.result->distorted});
-        }
-        const QString path = dialogs_.save_file(app::tr("Export graphs"),
-                                                file_safe(name + QStringLiteral(" - graphs")) + ".zip",
-                                                app::tr("Zip archive (*.zip)"));
-        if (path.isEmpty()) {
-            return;
-        }
-        SavedBitrates saved = saved_bitrates(videos, results);
-        export_queue_->queue({videos, first_reference, path_of(path), {}, true, false, false, false, std::move(saved)});
-        return;
-    }
-    case SavedResultsPanel::Export::segments: {
-        const SegmentRules rules = saved_results_panel_->segment_rules();
-        if (rules.conditions.empty()) {
-            report_export(refused(no_conditions_text()));
-            return;
-        }
-        std::vector<SegmentsReportVideo> report;
-        for (const LoadedSavedResult& saved : results) {
-            report.push_back({saved.label.toStdString(), platform::path_text(saved.result->distorted),
-                              platform::path_text(saved.result->source), saved.result.get()});
-        }
-        save_segments_report(report, rules, first_reference);
-        return;
-    }
     }
 }
 

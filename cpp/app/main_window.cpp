@@ -37,6 +37,7 @@
 #include "bd_rate_panel.h"
 #include "bitrate_panel.h"
 #include "export_queue.h"
+#include "exports.h"
 #include "cvvdp_display_dialog.h"
 #include "ffmpeg_download_dialog.h"
 #include "ffmpeg_setup_dialog.h"
@@ -260,6 +261,15 @@ MainWindow::MainWindow(Settings settings, Session& session)
     // the status line, not in a dialog: a dialog taking the focus minutes
     // later would be worse than the failure it announces.
     file_writes_ = new FileWrites(session_.writes(), this);
+    // How exports went, said beside the tabs (build_tab_corner lays it out).
+    export_indicator_ = new ExportIndicator;  // Details: a tooltip beside it, no window
+    exports_ = std::make_unique<Exports>(Exports::Parts{
+        .settings = settings_,
+        .dialogs = dialogs_,
+        .writes = *file_writes_,
+        .indicator = *export_indicator_,
+        .queue_bundle = [this](PendingBundle bundle) { export_queue_->queue(std::move(bundle)); },
+    });
     update_offer_ = new UpdateOffer({this, settings_, [this] { settings_changed(); }, [this] { return title_buttons_; },
                                      [this] { return cache_folder(); }});
     stream_records_ = std::make_shared<StreamRecords>();
@@ -842,10 +852,9 @@ void MainWindow::build_ui() {
     });
     // Said on the indicator, as every export is: no window.
     connect(frame_compare_panel_, &FrameComparePanel::still_saved, this,
-            [this](const QStringList& files) { report_export({files, {}, {}}); });
-    connect(frame_compare_panel_, &FrameComparePanel::still_failed, this, [this](const QString& error) {
-        report_export({{}, tr_message(error), tr_message(error)});
-    });
+            [this](const QStringList& files) { exports_->report({files, {}, {}}); });
+    connect(frame_compare_panel_, &FrameComparePanel::still_failed, this,
+            [this](const QString& error) { exports_->report({{}, tr_message(error), tr_message(error)}); });
     tabs_->addTab(frame_compare_panel_, app::tr("Video Compare"));
     // Its own list of videos: a finished run adds its own (on_job_finished).
     bitrate_panel_ = new BitratePanel(video_colors_, session_.work(), hosts_->chart_exports, hosts_->bitrate);
@@ -856,7 +865,7 @@ void MainWindow::build_ui() {
         .bitrate = *bitrate_panel_,
         .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
         .submit = [this](const QString& description, std::function<QStringList()> write,
-                         bool quiet) { submit_export(description, std::move(write), quiet); },
+                         bool quiet) { exports_->submit(description, std::move(write), quiet); },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
         .show_status = [this](const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::kept); },
     });

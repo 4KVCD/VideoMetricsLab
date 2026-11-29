@@ -27,6 +27,7 @@ add_library(vml_app STATIC
     export_panel.cpp
     ffmpeg_download_dialog.cpp
     export_queue.cpp
+    exports.cpp
     file_writes.cpp
     formatting.cpp
     frame_compare_inspect.cpp

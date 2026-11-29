@@ -98,6 +98,7 @@ class StreamRecords;
 class BdRatePanel;
 class BitratePanel;
 class ExportQueue;
+class Exports;
 class FrameComparePanel;
 struct FrameComparisonEntry;
 class FillColumnTable;
@@ -659,12 +660,9 @@ private:
     void take_read_details_of_file(const Probed& probed);
     bool offer_to_switch_source(const ComparisonResult& result);
     bool offer_to_take_reference_film_grain(const ComparisonResult& result);
-    // Saves `runs` (a result and its name) as run files (.metrics.json):
-    // one where the user says, several into a folder, each named after it.
-    void save_run_files(const std::vector<std::pair<const ComparisonResult*, QString>>& runs);
     std::vector<ExportedRun> exported_runs() const;
 
-    // ------------------------------------- graph exports (main_window_exports.cpp)
+    // ------------------------------------- exports (main_window_exports.cpp)
     // The tab bar's right end (the indicator; VML Modern's title buttons
     // where the window has no title bar of its own), made once.
     void build_tab_corner();
@@ -682,18 +680,6 @@ private:
     void restart_for_dev();
     void next_fake_state();
     void show_shortcuts();
-    // Says how an export went on the indicator (export_indicator.h).
-    void report_export(const ExportOutcome& outcome);
-    // Writes an export off the window's thread (file_writes_), the indicator
-    // saying "Saving..." until `write` has run, then the files it gives, or
-    // why it failed. `quiet` (the after-run export): only a failure is said.
-    // No export opens a window, for success or failure.
-    void submit_export(const QString& description, std::function<QStringList()> write, bool quiet = false);
-    // What every tab's save buttons save by: the export folder and Settings'
-    // Quick saves formats, read at each save; their files made and written
-    // on file_writes_ (written_by), the indicator saying "Saving..." until
-    // they are.
-    QuickSaves window_quick_saves();
     // The scored test videos of the reference the Videos tab compares with,
     // in its order; a row's, when it is one of them.
     std::vector<BundleVideo> scored_videos() const;
@@ -702,11 +688,8 @@ private:
     // `identity`; none for a line of a saved run loaded, or of a row whose
     // result is not one to export.
     std::optional<int> row_of_graph(const std::string& identity) const;
-    // `videos`' weak segments by `rules` in one JSON or CSV file the user
-    // names, suggested after `reference` (the Videos table's and the Saved
-    // results tab's quick grabs).
-    void save_segments_report(const std::vector<SegmentsReportVideo>& videos, const SegmentRules& rules,
-                              const std::filesystem::path& reference);
+    // The rows of Metric Graphs' selected lines (row_of_graph), in its order.
+    std::vector<int> graph_selection_rows() const;
     // The Saved results tab's exports of the comparisons it read.
     void export_saved_results(SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results);
     // The rules of the weak segment profile in use (Settings > Weak segments).
@@ -714,19 +697,6 @@ private:
     // The rules the archive finds weak segments by: the Export panel's
     // Weak segments by (the profile in use until another is picked).
     SegmentRules archive_rules() const;
-    // Writes `document` as Export results saves it, JSON or CSV, where the
-    // user says, suggested after `name`.
-    // Score summary (score_summary.h): of saved comparisons; saved where the
-    // user says (Score summary as JSON / CSV...), or at one click in the
-    // quick saves' formats (the details panel's save button).
-    std::vector<ScoreSummaryEntry> saved_score_summary(const std::vector<LoadedSavedResult>& results) const;
-    void save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name, bool csv);
-    void quick_save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name);
-    void save_results_document(const nlohmann::ordered_json& document, const QString& name, bool csv);
-    // Writes each result's per-frame scores, JSON or CSV, into a folder the
-    // user picks, each file named after its label.
-    void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
-                              bool json);
     // The Videos card's save button's Save as...: each kind on its own, of the
     // rows export_menu_rows gives.
     void fill_videos_quick_menu(QMenu& menu);
@@ -749,9 +719,6 @@ private:
     void export_rows_of(std::vector<int> rows, const std::optional<std::filesystem::path>& folder);
     // The menu's export of one kind, of its rows as they are now.
     void export_rows_as(SavedResultsPanel::Export kind);
-    // Saves `document` (Export results') in Settings' Quick saves formats,
-    // into the export folder, named after `name`: a save button's results.
-    void quick_save_results(nlohmann::ordered_json document, const QString& name);
     // The Videos card's save button: the selected rows' results (else every
     // scored row's), what it would save, and why it cannot.
     void save_rows_results();
@@ -759,28 +726,6 @@ private:
     // The Videos table's quick grabs that cannot be made now, with why
     // (SavedResultsPanel::add_quick_grabs).
     std::map<SavedResultsPanel::Export, QString> videos_refused() const;
-    // What an export holds, by Settings' Exports include: for one video, its
-    // results (alone in the document) and its weak segments; for several,
-    // the run's results document and their weak segments report; and the
-    // graphs, of each (and all together, with several). Named after `name`.
-    struct ExportPlan {
-        std::vector<BundleVideo> videos;
-        std::filesystem::path reference;
-        std::vector<BundleFile> files;
-        std::vector<FrameFiles> frames;  // made as they are written
-        bool graphs = false;
-        bool several = false;
-        QString name;
-        SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
-    };
-    ExportPlan export_plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
-                           const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
-                           bool several, const QString& name);
-    // Saves `plan` as Settings' Exports include say (a .zip file, or loose
-    // files): where a dialog asks, or into `folder` (the Export panel's, or
-    // the after-run export's), its names numbered where taken. `automatic`:
-    // the after-run export, which says nothing unless it fails.
-    void save_export(ExportPlan plan, const std::optional<std::filesystem::path>& folder, bool automatic = false);
     // The archive of the video of `row`, and of all the videos (the Videos
     // tab's run, every video Export results lists): into `folder`, or where
     // a dialog asks.
@@ -794,12 +739,6 @@ private:
     void build_export_panel();
     ExportPanel::Videos export_panel_videos() const;
     void export_from_panel(bool selection);
-    // The bitrate the Saved results tab's exports draw for the selected
-    // comparisons' files that are not those their scores were saved for
-    // (gone, or another file there now): as it was saved with them
-    // (graph_bundle.h's saved_bitrates; `videos` are the results', in order).
-    SavedBitrates saved_bitrates(std::vector<BundleVideo>& videos,
-                                 const std::vector<LoadedSavedResult>& results) const;
     // Settings > Storage > After each run, for a video just scored: what
     // Exports include, next to it or in the export folder.
     void export_automatically(const RowData& row_data);
@@ -809,8 +748,10 @@ private:
     // ended. Until then it waits in auto_export_waiting_, which the run's
     // end exports as they are (a display that failed or was cancelled).
     void export_when_whole(const RowData& row_data);
-    // The document Export results makes with `row_data`'s video alone.
-    std::optional<nlohmann::ordered_json> row_document(const RowData& row_data) const;
+    // Export results' entries of `rows` (exported_runs), and the document it
+    // makes with the video of `row` alone.
+    std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
+    std::optional<nlohmann::ordered_json> row_document(int row) const;
 
     // ------------------------------------------------------------ the scores
     std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;
@@ -1029,6 +970,10 @@ private:
     // when the reading ends if nothing replaced it.
     QString stream_status_;
     FileWrites* file_writes_ = nullptr;
+    // Made with file_writes_ and the indicator, before the panels (their save
+    // buttons ask it); destroyed after the members whose ends may export.
+    ExportIndicator* export_indicator_ = nullptr;  // laid out by build_tab_corner
+    std::unique_ptr<Exports> exports_;
     // Test streams read after their scores are saved: shared with the writes
     // that queue them, which can outlive the window's other members.
     std::shared_ptr<StreamRecords> stream_records_;
@@ -1194,7 +1139,6 @@ private:
     // The tab bar's right end (build_tab_corner), and the indicator there
     // that says how each export went.
     QWidget* tab_corner_ = nullptr;
-    ExportIndicator* export_indicator_ = nullptr;
     // The Export button there, and its panel.
     QPushButton* tab_export_button_ = nullptr;
     ExportPanel* export_panel_ = nullptr;

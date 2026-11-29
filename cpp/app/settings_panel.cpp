@@ -1547,9 +1547,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
 
 // --------------------------------------------------------------- inside the tab
 
-std::filesystem::path SettingsPanel::cache_folder() const {
-    return settings_.cache_dir_path().value_or(default_cache_dir());
-}
+std::filesystem::path SettingsPanel::cache_folder() const { return cache_folder_of(settings_); }
 
 void SettingsPanel::rebuild_index() {
     // Not disabled meanwhile (that would move the keyboard's focus to the
