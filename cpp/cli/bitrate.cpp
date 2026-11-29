@@ -1,10 +1,8 @@
 #include "bitrate.h"
 
 #include <algorithm>
-#include <cerrno>
 #include <cmath>
 #include <exception>
-#include <fstream>
 #include <stdexcept>
 #include <system_error>
 
@@ -26,6 +24,7 @@
 #include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
+#include "vml/temp_files.h"
 #include "vml/time_format.h"
 
 namespace vml::cli {
@@ -140,20 +139,6 @@ void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe,
         }
     }
     progress.done();
-}
-
-// Writes `text` to `path` as it is (its lines ended already). Throws
-// std::runtime_error saying why it could not be, as the Python app's OSError.
-void write_file(const std::filesystem::path& path, const std::string& text) {
-    errno = 0;
-    std::ofstream file(path, std::ios::binary);
-    const int opened = errno;
-    file << text;
-    file.close();
-    if (!file) {
-        const int code = opened != 0 ? opened : (errno != 0 ? errno : EIO);
-        throw std::runtime_error(python_os_error(std::error_code(code, std::generic_category()), path));
-    }
 }
 
 // A signed number as the difference table shows it: "+" for 0 and up.
@@ -321,9 +306,9 @@ std::vector<std::filesystem::path> write_bitrate_csvs(const BitrateVideo& video,
     const std::vector<std::filesystem::path> paths =
         unique_output_paths(folder, platform::path_text(video.path.stem()),
                             {"_bitrate_frames.csv", "_bitrate_seconds.csv", "_bitrate_gops.csv"}, reserved);
-    write_file(paths[0], frames_csv(data, adjust_start));
-    write_file(paths[1], seconds_csv(data, adjust_start));
-    write_file(paths[2], gops_csv(data, adjust_start));
+    write_file_whole(paths[0], frames_csv(data, adjust_start));
+    write_file_whole(paths[1], seconds_csv(data, adjust_start));
+    write_file_whole(paths[2], gops_csv(data, adjust_start));
     return paths;
 }
 
@@ -335,11 +320,11 @@ std::vector<std::filesystem::path> write_difference_csvs(const BitrateVideo& fir
     const std::vector<std::filesystem::path> paths = unique_output_paths(
         folder, platform::path_text(first.path.stem()) + "_minus_" + platform::path_text(second.path.stem()),
         {"_bitrate_frames.csv", "_bitrate_seconds.csv", "_bitrate_gops.csv"}, reserved);
-    write_file(paths[0], frame_difference_csv(mine, theirs, adjust_start));
-    write_file(paths[1], step_difference_csv(step_difference_plot(second_plot(mine, adjust_start),
-                                                                  second_plot(theirs, adjust_start))));
-    write_file(paths[2], step_difference_csv(step_difference_plot(gop_plot(mine, adjust_start),
-                                                                  gop_plot(theirs, adjust_start))));
+    write_file_whole(paths[0], frame_difference_csv(mine, theirs, adjust_start));
+    write_file_whole(paths[1], step_difference_csv(step_difference_plot(second_plot(mine, adjust_start),
+                                                                        second_plot(theirs, adjust_start))));
+    write_file_whole(paths[2], step_difference_csv(
+                                   step_difference_plot(gop_plot(mine, adjust_start), gop_plot(theirs, adjust_start))));
     return paths;
 }
 

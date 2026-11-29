@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <optional>
 #include <tuple>
 
@@ -22,6 +21,7 @@
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/settings.h"
+#include "vml/temp_files.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 #ifdef VML_NATIVE_PLAYBACK
@@ -251,13 +251,10 @@ int run_self_test(const QApplication& app, const Settings& settings, bool quiet)
     // and an automated check has no one to close a dialog.
     std::fputs((report.text() + "\n").c_str(), stdout);
     std::optional<std::filesystem::path> destination = Settings::file().parent_path() / "self-test.txt";
-    std::error_code error;
-    std::filesystem::create_directories(destination->parent_path(), error);
-    std::ofstream file(*destination, std::ios::binary);
-    file << report.text() << '\n';  // a text file's last line ends too (the macOS build prints it)
-    // Closed before checking: what is still buffered is written at close.
-    file.close();
-    if (!file) {
+    try {
+        // A text file's last line ends too (the macOS build prints it).
+        write_file_whole(*destination, report.text() + "\n");
+    } catch (const std::runtime_error&) {
         destination.reset();
     }
     if (!quiet) {

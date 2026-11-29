@@ -15,7 +15,6 @@
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTabBar>
@@ -2594,15 +2593,15 @@ std::string GraphPanel::statistics_text(bool json) {
         for (std::size_t i = 0; i < headers.size(); ++i) {
             lines += (i > 0 ? "," : "") + cell(headers[i]);
         }
-        lines += "\n";
+        lines += "\r\n";  // as every CSV of the app's
         for (const auto& [label, colour, cells] : rows) {
             lines += cell(label);
             for (const QString& value : cells) {
                 lines += "," + cell(value);
             }
-            lines += "\n";
+            lines += "\r\n";
         }
-        text = text_lines(lines);
+        text = lines;
     }
     return text;
 }
@@ -2618,7 +2617,7 @@ void GraphPanel::export_statistics(bool json) {
         return;
     }
     const std::string text = statistics_text(json);
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_text_file(out, text); }));
+    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 void GraphPanel::save_statistics() {
@@ -2657,8 +2656,8 @@ void GraphPanel::on_export_png() {
     }
     const QString path = dialogs.save_file(app::tr("Export graph"), png_name(), app::tr("PNG image (*.png)"));
     report_to(export_report, save_as(path, [this, &title](const QString& out) {
-        return render_export_image(*title).save(out) ? QString() : could_not_write(out);
-    }));
+                  return write_image_file(out, render_export_image(*title).toImage());
+              }));
 }
 
 void GraphPanel::on_export_difference() {

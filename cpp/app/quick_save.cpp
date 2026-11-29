@@ -62,16 +62,14 @@ std::vector<QuickFile> data_files(const QString& stem, const std::vector<std::st
     std::vector<QuickFile> files;
     for (const std::string& format : formats) {
         files.push_back({suggested_file_name(stem, "." + QString::fromStdString(format)),
-                         [made = text(format)](const QString& path) { return write_text_file(path, made); }});
+                         [made = text(format)](const QString& path) { return write_export_file(path, made); }});
     }
     return files;
 }
 
 QuickFile image_file(const QString& name, const std::function<QPixmap()>& image) {
     // A QImage, which another thread may save; a QPixmap is the window's own.
-    return {name, [picture = image().toImage()](const QString& path) {
-                return picture.save(path) ? QString() : could_not_write(path);
-            }};
+    return {name, [picture = image().toImage()](const QString& path) { return write_image_file(path, picture); }};
 }
 
 QuickSaveRunner written_by(FileWrites& writes) {

@@ -216,9 +216,9 @@ TEST(WeakFrames, ExportsAndConditionsRead) {
     const std::vector<WeakSegment> segments{{10, 14, 1.0, 1.5, {{"vmaf", 40.0, 80.0, 72.0}}, {5}},
                                             {30, 31, 3.0, 3.2, {{"vmaf", 85.5, 86.0, std::nullopt}}, {2}}};
     EXPECT_EQ(segments_csv(segments, rules),
-              "first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\n"
-              "10,14,1.0,1.5,5,40.0,80.0,72.0\n"
-              "30,31,3.0,3.2,2,85.5,86.0,\n");
+              "first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\r\n"
+              "10,14,1.0,1.5,5,40.0,80.0,72.0\r\n"
+              "30,31,3.0,3.2,2,85.5,86.0,\r\n");
     EXPECT_EQ(segments_json(segments, rules).dump(),
               R"({"conditions":["vmaf<90"],"combine":"any","min_frames":2,"merge_frames":0,"ranges":[],)"
               R"("segments":[{"first_frame":10,"last_frame":14,"start_time":1.0,"end_time":1.5,"frames":5,)"
@@ -267,9 +267,9 @@ TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
                      MetricDirection::higher_is_better, 10);
     ASSERT_EQ(worst.size(), 2U);
     EXPECT_EQ(worst_frames_csv(results, worst),
-              "rank,frame,time,vmaf,butteraugli\n"
-              "1,15,1.5,40.0,4.5\n"
-              "2,3,0.3,60.0,1.0\n");
+              "rank,frame,time,vmaf,butteraugli\r\n"
+              "1,15,1.5,40.0,4.5\r\n"
+              "2,3,0.3,60.0,1.0\r\n");
     // Led by the head every such file has (document_head); the rest as follows.
     nlohmann::ordered_json json = worst_frames_json(results, "vmaf", worst, 10, {{0, 19}});
     EXPECT_EQ(json.begin().key(), "app");
@@ -285,9 +285,9 @@ TEST(WeakFrames, WorstFramesExportEveryMetricsScore) {
 
     // Every metric's, for the archive: Butteraugli's worst is its highest.
     EXPECT_EQ(worst_frames_report_csv(results, 1),
-              "metric,rank,frame,time,vmaf,butteraugli\n"
-              "vmaf,1,15,1.5,40.0,4.5\n"
-              "butteraugli,1,15,1.5,40.0,4.5\n");
+              "metric,rank,frame,time,vmaf,butteraugli\r\n"
+              "vmaf,1,15,1.5,40.0,4.5\r\n"
+              "butteraugli,1,15,1.5,40.0,4.5\r\n");
     // Led by the head too (worst-frames-report-1), the rest as follows.
     nlohmann::ordered_json report = worst_frames_report_json(results, 1);
     EXPECT_EQ(report.begin().key(), "app");
@@ -332,9 +332,9 @@ TEST(WeakFrames, ReportHoldsEveryVideosSegments) {
     EXPECT_TRUE(report["videos"][1]["segments"].empty());
 
     EXPECT_EQ(segments_report_csv(videos, rules),
-              "video,reference,first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\n"
-              "\"a, b\",D:/ref.mkv,3,4,0.3,0.5,2,70.0,80.0,75.0\n"
-              "\"a, b\",D:/ref.mkv,12,12,1.2,1.3,1,85.0,85.0,85.0\n");
+              "video,reference,first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\r\n"
+              "\"a, b\",D:/ref.mkv,3,4,0.3,0.5,2,70.0,80.0,75.0\r\n"
+              "\"a, b\",D:/ref.mkv,12,12,1.2,1.3,1,85.0,85.0,85.0\r\n");
 
     // Issue #132: every condition must hold, one on a metric no video has:
     // it is left out (and said), not taken as weak nowhere.

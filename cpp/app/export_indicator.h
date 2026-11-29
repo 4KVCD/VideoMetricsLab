@@ -12,7 +12,9 @@
 
 #include <functional>
 #include <string>
+#include <string_view>
 
+class QImage;
 class QLabel;
 class QGraphicsOpacityEffect;
 class QPropertyAnimation;
@@ -35,8 +37,17 @@ using ExportReport = std::function<void(const ExportOutcome&)>;
 // failed (not a Save dialog's Cancel).
 void report_to(const ExportReport& report, const ExportOutcome& outcome);
 
-// Writes `text` to `path` whole (QSaveFile): the error, empty when written.
-QString write_text_file(const QString& path, const std::string& text);
+// Writes `bytes` to `path` whole (write_file_whole): the error, empty when
+// written.
+QString write_export_file(const QString& path, std::string_view bytes);
+
+// `image` as a file of `format`'s ("PNG"): empty where it could not be made.
+std::string image_bytes(const QImage& image, const char* format);
+
+// Writes `image` to `path` (write_export_file), in the format its extension
+// names, as QImage::save(path) would (PNG for none): the error, empty when
+// written.
+QString write_image_file(const QString& path, const QImage& image);
 
 // A file of the Save as... dialog's, written by `write` (the error, empty when
 // written): its outcome, nothing written where `path` is empty (Cancel).

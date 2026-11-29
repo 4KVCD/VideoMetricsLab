@@ -227,9 +227,6 @@ private:
     // Writes `text` at `path`, the Save dialog's answer (nothing for Cancel),
     // and says how it went (export_report).
     void write_export(const QString& path, const std::string& text);
-    // A text file as the command line writes it (CR LF on Windows): the
-    // error, empty when written.
-    static QString write_text(const QString& path, const std::string& text);
     // The lists side by side where both fit at their natural widths, else
     // one above the other. Only compares the widths kept by fit_list with
     // the room: called on every resize of the work area.

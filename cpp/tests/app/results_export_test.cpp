@@ -228,7 +228,7 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     ASSERT_EQ(worst.size(), listed.size());  // made in place, in the same order
     const auto dips = static_cast<std::size_t>(std::max(settings.graph_worst_frames, 1));
     const std::string worst_json = python_json_dumps(worst_frames_report_json(result->metric_results, dips)) + "\n";
-    const std::string worst_csv = text_lines(worst_frames_report_csv(result->metric_results, dips));
+    const std::string worst_csv = worst_frames_report_csv(result->metric_results, dips);
     for (std::size_t i = 0; i < worst.size(); ++i) {
         EXPECT_EQ(worst[i].first, listed_names[i]);
     }

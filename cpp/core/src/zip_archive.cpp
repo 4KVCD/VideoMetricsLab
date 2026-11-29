@@ -2,10 +2,10 @@
 
 #include <miniz.h>
 
-#include <fstream>
 #include <stdexcept>
+#include <string_view>
 
-#include "vml/platform/system.h"
+#include "vml/temp_files.h"
 
 namespace vml {
 
@@ -27,11 +27,10 @@ void write_zip(const std::filesystem::path& destination, const std::vector<std::
         failure = "the zip file could not be made";
     }
     if (failure.empty()) {
-        std::ofstream out(destination, std::ios::binary | std::ios::trunc);
-        out.write(static_cast<const char*>(archive), static_cast<std::streamsize>(size));
-        out.close();  // the last of it may fail only now
-        if (!out) {
-            failure = platform::path_text(destination) + " could not be written";
+        try {
+            write_file_whole(destination, std::string_view(static_cast<const char*>(archive), size));
+        } catch (const std::runtime_error& error) {
+            failure = error.what();
         }
     }
     mz_zip_writer_end(&zip);

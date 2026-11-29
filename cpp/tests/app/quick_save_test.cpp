@@ -77,7 +77,7 @@ TEST(QuickSave, WritesOnTheFileWriterThenSaysHowItWent) {
     std::thread::id written_on;
     files.push_back({"last.txt", [&written_on](const QString& path) {
                          written_on = std::this_thread::get_id();
-                         return write_text_file(path, "x");
+                         return write_export_file(path, "x");
                      }});
 
     FileWrites writes(test_session().writes());

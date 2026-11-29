@@ -123,9 +123,6 @@ std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const st
 // `name` (export_files'): its results and its weak segments report.
 std::vector<std::string> shared_stems(const QString& name);
 
-// CSV text as the command line writes it: CR LF on Windows.
-std::string text_lines(const std::string& text);
-
 // A video's files of its frames in an export, made only as they are written
 // (made_files), on the file-write queue: a 2-hour video's per-frame scores
 // take most of a second, and its worst frames a tenth, which the window's

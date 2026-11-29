@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <exception>
-#include <fstream>
 #include <set>
 #include <stdexcept>
 #include <utility>
@@ -38,6 +37,7 @@
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/segment_profiles.h"
+#include "vml/temp_files.h"
 #include "vml/weak_frames.h"
 #include "vml/zip_archive.h"
 #include "widgets.h"
@@ -48,16 +48,6 @@ namespace vml::app {
 namespace {
 
 const app_log::Logger logger("vml.graph_export");
-
-// Writes `bytes` to `out` whole, or throws.
-void write_bytes(const std::filesystem::path& out, const std::string& bytes) {
-    std::ofstream file(out, std::ios::binary | std::ios::trunc);
-    file << bytes;
-    file.close();
-    if (!file) {
-        throw std::runtime_error(platform::path_text(out) + " could not be written");
-    }
-}
 
 // An export that cannot be made: said on the indicator, as one that failed,
 // not in a window.
@@ -385,7 +375,8 @@ void MainWindow::quick_save_results(nlohmann::ordered_json document, const QStri
         const bool csv = format == "csv";
         files.push_back({file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
                          [shared, csv](const QString& path) {
-                             return write_text_file(path, csv ? results_csv(*shared) : python_json_dumps(*shared) + "\n");
+                             return write_export_file(path,
+                                                      csv ? results_csv(*shared) : python_json_dumps(*shared) + "\n");
                          }});
     }
     window_quick_saves().save(dialogs_.export_folder(), std::move(files),
@@ -581,7 +572,7 @@ void MainWindow::save_score_summary(std::vector<ScoreSummaryEntry> entries, cons
                             : python_json_dumps(score_summary_json(entries, columns)) + "\n";
     submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
                   [bytes = std::move(bytes), out = path_of(path)] {
-                      write_bytes(out, bytes);
+                      write_file_whole(out, bytes);
                       return QStringList{text_of(out)};
                   });
 }
@@ -595,9 +586,9 @@ void MainWindow::quick_save_score_summary(std::vector<ScoreSummaryEntry> entries
         const bool csv = format == "csv";
         files.push_back({file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
                          [shared, columns, csv](const QString& path) {
-                             return write_text_file(path, csv ? score_summary_csv(*shared, columns)
-                                                              : python_json_dumps(score_summary_json(*shared, columns)) +
-                                                                    "\n");
+                             return write_export_file(
+                                 path, csv ? score_summary_csv(*shared, columns)
+                                           : python_json_dumps(score_summary_json(*shared, columns)) + "\n");
                          }});
     }
     window_quick_saves().save(dialogs_.export_folder(), std::move(files),
@@ -614,7 +605,7 @@ void MainWindow::save_results_document(const nlohmann::ordered_json& document, c
     std::string bytes = csv ? results_csv(document) : python_json_dumps(document) + "\n";
     submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
                   [bytes = std::move(bytes), out = path_of(path)] {
-                      write_bytes(out, bytes);
+                      write_file_whole(out, bytes);
                       return QStringList{text_of(out)};
                   });
 }
@@ -854,11 +845,11 @@ void MainWindow::save_segments_report(const std::vector<SegmentsReportVideo>& re
     }
     // Made now, while the results are the window's; written on the worker.
     const bool csv = path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive);
-    std::string bytes = csv ? text_lines(segments_report_csv(report, rules))
-                            : python_json_dumps(segments_report_json(report, rules)) + "\n";
+    std::string bytes =
+        csv ? segments_report_csv(report, rules) : python_json_dumps(segments_report_json(report, rules)) + "\n";
     submit_export(app::tr("export {name}", {{"name", name_of(path_of(path))}}),
                   [bytes = std::move(bytes), out = path_of(path)] {
-                      write_bytes(out, bytes);
+                      write_file_whole(out, bytes);
                       return QStringList{text_of(out)};
                   });
 }

@@ -509,7 +509,7 @@ std::string segments_csv(const std::vector<WeakSegment>& segments, const Segment
     for (const std::string& key : condition_keys(rules)) {
         text += "," + key + "_min," + key + "_max," + key + "_mean";
     }
-    text += "\n";
+    text += "\r\n";
     for (const WeakSegment& segment : segments) {
         text += std::to_string(segment.first_frame) + "," + std::to_string(segment.last_frame) + "," +
                 python_repr(segment.start_time) + "," + python_repr(segment.end_time) + "," +
@@ -517,7 +517,7 @@ std::string segments_csv(const std::vector<WeakSegment>& segments, const Segment
         for (const SegmentMetric& metric : segment.metrics) {
             text += "," + csv_number(metric.min) + "," + csv_number(metric.max) + "," + csv_number(metric.mean);
         }
-        text += "\n";
+        text += "\r\n";
     }
     return text;
 }
@@ -567,13 +567,13 @@ std::string worst_frames_csv(const MetricResultSet& results, const std::vector<W
     for (const auto& [metric, samples] : scored) {
         text += "," + metric;
     }
-    text += "\n";
+    text += "\r\n";
     for (std::size_t i = 0; i < worst.size(); ++i) {
         text += std::to_string(i + 1) + "," + std::to_string(worst[i].frame) + "," + python_repr(worst[i].time);
         for (const auto& [metric, samples] : scored) {
             text += "," + csv_number(score_at(samples, worst[i].frame));
         }
-        text += "\n";
+        text += "\r\n";
     }
     return text;
 }

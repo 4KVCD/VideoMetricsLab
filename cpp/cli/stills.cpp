@@ -4,7 +4,6 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <set>
@@ -22,6 +21,7 @@
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
+#include "vml/temp_files.h"
 
 namespace vml::cli {
 
@@ -57,15 +57,6 @@ std::optional<WorstFrame> segment_worst(const ScoreSamples& samples, const WeakC
         }
     }
     return worst;
-}
-
-void write_file(const std::filesystem::path& path, const std::string& bytes) {
-    std::ofstream out(path, std::ios::binary);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    out.close();
-    if (!out) {
-        throw std::runtime_error("could not write " + platform::path_text(path));
-    }
 }
 
 // The two pictures side by side, the reference on the left, made by FFmpeg
@@ -188,8 +179,8 @@ bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, c
                     folder, label, {".reference.png", ".test.png", ".side-by-side.png"}, reserved);
                 for (const auto& [side, path] :
                      {std::pair{FrameSide::source, paths[0]}, std::pair{FrameSide::distorted, paths[1]}}) {
-                    write_file(path, extract_frame_png(ffmpeg, comparison, side, frame.frame, CancelToken(), colors,
-                                                       PngEncoding::compressed));
+                    write_file_whole(path, extract_frame_png(ffmpeg, comparison, side, frame.frame, CancelToken(),
+                                                             colors, PngEncoding::compressed));
                 }
                 write_side_by_side(ffmpeg, paths[0], paths[1], paths[2]);
                 video.stills.push_back(VideoStill{frame, paths[0], paths[1], paths[2]});

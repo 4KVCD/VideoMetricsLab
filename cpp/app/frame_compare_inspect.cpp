@@ -14,12 +14,12 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
-#include <fstream>
 
 #include "frame_compare_panel.h"
 #include "i18n.h"
 #include "theme.h"
 #include "video_compare_view.h"
+#include "vml/temp_files.h"
 #include "widgets.h"
 #include "window_helpers.h"
 
@@ -142,15 +142,10 @@ void StillSaveWorker::run() {
         return;
     }
     QStringList written;
-    std::error_code no_folder;  // a folder that cannot be made fails at the write below
-    for (const std::filesystem::path& file : files_) {
-        std::filesystem::create_directories(file.parent_path(), no_folder);
-    }
     for (std::size_t index = 0; index < files_.size(); ++index) {
-        std::ofstream out(files_[index], std::ios::binary);
-        out.write(pictures[index].data(), static_cast<std::streamsize>(pictures[index].size()));
-        out.close();
-        if (!out) {
+        try {
+            write_file_whole(files_[index], pictures[index]);
+        } catch (const std::runtime_error&) {
             std::error_code ignored;
             for (std::size_t made = 0; made <= index; ++made) {
                 std::filesystem::remove(files_[made], ignored);

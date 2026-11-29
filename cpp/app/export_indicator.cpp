@@ -1,14 +1,17 @@
 #include "export_indicator.h"
 
 #include <QAccessible>
+#include <QBuffer>
+#include <QByteArray>
 #include <QSizePolicy>
 #include <QDesktopServices>
 #include <QEvent>
+#include <QFileInfo>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QPropertyAnimation>
-#include <QSaveFile>
 #include <QTextDocumentFragment>
 #include <QTimer>
 #include <QToolTip>
@@ -18,6 +21,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "window_helpers.h"
+#include "vml/temp_files.h"
 
 namespace vml::app {
 
@@ -39,14 +43,29 @@ void report_to(const ExportReport& report, const ExportOutcome& outcome) {
 
 QString could_not_write(const QString& path) { return app::tr("Could not write {path}", {{"path", path}}); }
 
-QString write_text_file(const QString& path, const std::string& text) {
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(text.data(), static_cast<qint64>(text.size())) != static_cast<qint64>(text.size()) ||
-        !file.commit()) {
+QString write_export_file(const QString& path, std::string_view bytes) {
+    try {
+        write_file_whole(path_of(path), bytes);
+    } catch (const std::runtime_error&) {
         return could_not_write(path);
     }
     return {};
+}
+
+std::string image_bytes(const QImage& image, const char* format) {
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer, format)) {
+        return {};
+    }
+    return bytes.toStdString();
+}
+
+QString write_image_file(const QString& path, const QImage& image) {
+    const QByteArray suffix = QFileInfo(path).suffix().toLatin1();
+    const std::string bytes = image_bytes(image, suffix.isEmpty() ? "PNG" : suffix.constData());
+    return bytes.empty() ? could_not_write(path) : write_export_file(path, bytes);
 }
 
 ExportOutcome save_as(const QString& path, const std::function<QString(const QString&)>& write) {

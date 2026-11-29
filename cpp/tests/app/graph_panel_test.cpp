@@ -1062,7 +1062,9 @@ TEST_F(GraphPanelTest, TheExportedPngIsTheGraphWithItsKeyedTable) {
     EXPECT_EQ(suggested.toStdString(), "source_vmaf.png");
 
     // A file that cannot be written says so, on the indicator: no window.
-    const QString unwritable = QString::fromStdString(platform::path_text(folder / "no such folder" / "graph.png"));
+    // (Its folder's name is a file's: a missing folder would be made.)
+    std::ofstream(folder / "a file", std::ios::binary) << "x";
+    const QString unwritable = QString::fromStdString(platform::path_text(folder / "a file" / "graph.png"));
     panel.dialogs.save_file = [&unwritable](const QString&, const QString&, const QString&) { return unwritable; };
     std::vector<ExportOutcome> told;
     panel.export_report = [&told](const ExportOutcome& outcome) { told.push_back(outcome); };

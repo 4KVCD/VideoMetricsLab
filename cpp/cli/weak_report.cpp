@@ -70,10 +70,6 @@ std::string joined(const std::vector<std::string>& lines) {
     return text;
 }
 
-void write_text(const std::filesystem::path& path, const std::string& text) {
-    write_file_whole(path, [&text](std::ostream& out) { out << text; });
-}
-
 }  // namespace
 
 SegmentRules segment_rules(const CompareArguments& arguments) {
@@ -357,7 +353,7 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
                     write_json_file(paths[0], segments_file_json(*video.result, segments, used, left_out))) {
                 throw std::runtime_error(*wrong);
             }
-            write_text(paths[1], text_file(segments_csv(segments, used)));
+            write_file_whole(paths[1], segments_csv(segments, used));
         } catch (const std::exception& failure) {
             failed(video.name() + ": the segment files could not be written (" + failure.what() + ")");
             written = false;
@@ -381,7 +377,7 @@ std::optional<std::string> write_segments_report(
     }
     if (ascii_lower(platform::path_text(file.extension())) == ".csv") {
         try {
-            write_text(file, text_file(segments_report_csv(report, rules)));
+            write_file_whole(file, segments_report_csv(report, rules));
         } catch (const std::exception& failure) {
             return failure.what();
         }
