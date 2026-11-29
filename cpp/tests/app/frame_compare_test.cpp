@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "key_bindings.h"
+#include "test_names.h"
 #include "test_videos.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
@@ -303,7 +304,9 @@ TEST_F(FramePanelTest, ThePairsAreListedOnTheirCommonFramesAndStepTogether) {
 // that does not fit either. Neither sets the window's minimum width.
 TEST_F(FramePanelTest, WholeNamesWhereTheyFit) {
     const auto panel = make_panel();
-    const std::string shared = "Example Show - S01E03 - A Long Episode Title - 2160p HDR x265 10-bit smart slower ";
+    // Two film-length names that differ only in their last character (test_names.h).
+    std::string shared = test_names::stem(test_names::twins[0]).toStdString();
+    shared.resize(shared.size() - 2);  // "... - Encode by Arden "
     panel->set_runs({scored(shared + "v1"), scored(shared + "v2")});
     EXPECT_EQ(panel->video_combo->itemText(0).toStdString(), shared + "v1");
     EXPECT_EQ(panel->video_combo->itemText(1).toStdString(), shared + "v2");
@@ -323,7 +326,7 @@ TEST_F(FramePanelTest, WholeNamesWhereTheyFit) {
     EXPECT_TRUE(panel->showing_label->toolTip().isEmpty());
 
     const QFontMetrics metrics = panel->showing_label->fontMetrics();
-    const QString shortened = QString::fromUtf8("TEST 1 of 2 \xE2\x80\x94 \xE2\x80\xA6slower v1");
+    const QString shortened = QString::fromUtf8("TEST 1 of 2 \xE2\x80\x94 \xE2\x80\xA6" "Arden v1");
     panel->showing_label->resize(metrics.horizontalAdvance(shortened) + 40, panel->showing_label->height());
     EXPECT_EQ(panel->showing_label->text(), shortened);
     EXPECT_EQ(panel->showing_label->toolTip(), whole);  // the whole name, on hover

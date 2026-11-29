@@ -60,6 +60,7 @@
 #include "metric_list.h"
 #include "reference.h"
 #include "series_colors.h"
+#include "test_names.h"
 #include "test_videos.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -1129,6 +1130,21 @@ std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const
     result.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, current_ffmpeg_provenance("vmaf", "9.0.1"),
                                                    {0, 3, 6}, {0.0, 0.1, 0.2}, {8.5F, 9.0F, 8.0F}});
     return std::make_shared<const ComparisonResult>(std::move(result));
+}
+
+// A film-length name (test_names.h) in the stats table, held to a few rows:
+// its row is shown whole, not under a sideways scroll bar.
+TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
+    VideoColors colors;
+    GraphPanel panel(&colors, test_session().writes());
+    panel.resize(1280, 800);
+    panel.show();
+    panel.add_run({shared(vmaf_result(test_names::text(test_names::film), std::vector<float>(10, 90.0F))),
+                   test_names::stem(test_names::film), "row film"});
+    QCoreApplication::processEvents();
+    const QTableWidget& stats = table(panel);
+    ASSERT_GE(stats.rowCount(), 1);
+    EXPECT_TRUE(test_names::row_shown_whole(stats, 0));
 }
 
 // Times reach every line, not only the first: the frame boxes reach the

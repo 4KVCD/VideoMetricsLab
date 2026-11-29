@@ -30,6 +30,7 @@
 #include "graph_legend.h"
 #include "in_place_name.h"
 #include "keyboard.h"
+#include "test_names.h"
 #include "worst_frames_tab.h"
 
 #include "quick_save.h"
@@ -316,6 +317,26 @@ TEST(WorstFramesTab, AQuickSecondClickOnAHeadingSortsAgain) {
     send(QEvent::MouseButtonPress);  // a third, slower
     send(QEvent::MouseButtonRelease);
     EXPECT_EQ(frames(), (QStringList{"10", "120", "70"}));  // the list's own order
+}
+
+// A film-length name (test_names.h) in the videos list, sized to its rows:
+// the row is shown whole, not under a sideways scroll bar; the name is cut
+// in its middle, whole in the tooltip.
+TEST(WorstFramesTab, AFilmLengthNameShowsItsRowWhole) {
+    std::vector<float> values(30, 95.0F);
+    values[10] = 40.0F;
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.resize(1280, 800);
+    tab.show();
+    tab.set_videos(
+        {{"row:a", test_names::stem(test_names::film), vmaf_result(test_names::text(test_names::film), values)}});
+    QCoreApplication::processEvents();
+    const QTableWidget& videos = *tab.videos_table();
+    ASSERT_EQ(videos.rowCount(), 1);
+    EXPECT_TRUE(test_names::row_shown_whole(videos, 0));
+    EXPECT_EQ(videos.item(0, 0)->toolTip(), test_names::stem(test_names::film));
 }
 
 // A click on a heading sorts the list where it is: no column moves or
