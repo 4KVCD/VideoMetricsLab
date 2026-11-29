@@ -267,7 +267,7 @@ MainWindow::MainWindow(Settings settings, Session& session) : settings_(std::mov
     // Saved scores are written off the window's thread. A failure is said on
     // the status line, not in a dialog: a dialog taking the focus minutes
     // later would be worse than the failure it announces.
-    file_writes_ = new FileWrites(this);
+    file_writes_ = new FileWrites(session_.writes(), this);
     update_offer_ = new UpdateOffer({this, settings_, [this] { save_settings(); }, [this] { return title_buttons_; },
                                      [this] { return cache_folder(); }});
     stream_records_ = std::make_shared<StreamRecords>();
@@ -472,10 +472,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
     }
     // Nor during a write of saved scores or a saved run, which closing would
-    // lose, or of a graph's export, which it would cut short: the graph has
-    // writes of its own.
-    const bool written = file_writes_->wait_until_idle(std::chrono::milliseconds(500)) &&
-                         graph_panel_->wait_until_file_writes_idle(std::chrono::milliseconds(500));
+    // lose, or of a graph's export, which it would cut short: every one of
+    // them is on the Session's queue.
+    const bool written = session_.writes().wait_until_idle(std::chrono::milliseconds(500));
     // Nor, for a few seconds, while a run-end notification is being sent:
     // the run a close cancels ends with one, and quitting would cut it off.
     // Only with notifications set up is one ever sent. The run is busy until
@@ -774,7 +773,7 @@ void MainWindow::build_ui() {
     tabs_->addTab(new ScrollingPage(videos_page), app::tr("Videos"));
 
     video_colors_ = new VideoColors(this);
-    graph_panel_ = new GraphPanel(video_colors_);
+    graph_panel_ = new GraphPanel(video_colors_, session_.writes());
     graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir);
     graph_panel_->set_preferred_metric(settings_.graph_metric);
     graph_panel_->set_video_name_rule(video_name_rule(settings_));

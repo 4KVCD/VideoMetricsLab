@@ -854,8 +854,9 @@ void say_timed_out_videos(const std::vector<TestVideo*>& targets, const RunWatch
 // Runs the jobs (job_runner.h), keeping each video's result, or why it or
 // some of its metrics failed, in its TestVideo (`targets` holds each job's),
 // saving it in the saved scores under `cache_folder` (none: nothing is saved,
-// --no-save) unless the video's save_scores is false, and showing the run's
-// progress (Progress). A video
+// --no-save) unless the video's save_scores is false, on `writes`, and
+// showing the run's progress (Progress). It returns once the saves are
+// written. A video
 // whose run scored fewer frame pairs than its length holds has both videos'
 // frames counted (frame_pairing.h): where they state them, and with
 // `read_whole_files` by reading those that do not. A port of the Python
@@ -863,7 +864,7 @@ void say_timed_out_videos(const std::vector<TestVideo*>& targets, const RunWatch
 void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targets, const std::vector<VmafJob>& jobs,
          bool gpu_metrics_together, bool read_whole_files,
          const std::optional<std::filesystem::path>& cache_folder, Progress& progress, const CancelToken& cancel,
-         RunWatch& watch) {
+         RunWatch& watch, WriteQueue& writes) {
     // The line being redrawn is drawn with new figures once a second while
     // the run lasts, and ends with the run, however the run ends.
     progress.start();
@@ -871,11 +872,18 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
         Progress& progress;
         ~EndsTheLine() { progress.done(); }
     } const ends_the_line{progress};
+    // The saves queued are written before the run ends, however it ends (a
+    // throw too), and before its line does: the results written next, and
+    // the run's time, follow them.
+    struct WritesTheSaves {
+        WriteQueue& writes;
+        ~WritesTheSaves() { writes.wait_until_idle(); }
+    } const writes_the_saves{writes};
     const auto video = [&targets](std::size_t index) -> TestVideo& { return *targets[index]; };
-    // A video's CVVDP on other displays is saved in the same comparison
-    // folder, and two jobs replacing its context.json at once can fail on
-    // Windows, losing a score: one save at a time.
-    std::mutex saving;
+    // Saved on the queue, one at a time (a video's CVVDP on other displays
+    // shares its comparison folder's context.json), so that a video's next
+    // task does not wait for its save. The save owns copies of what it
+    // writes: the video's result changes as its tasks end.
     const auto keep = [&](std::size_t index, const ComparisonResult& result) {
         TestVideo& target = video(index);
         target.result = result;
@@ -884,14 +892,17 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
         if (!target.save_scores || !cache_folder) {
             return;
         }
-        try {
-            const std::lock_guard lock(saving);
-            store_result(*cache_folder, result.source, target.saved_path(), target.request.recipe, result,
-                         platform::path_text(target.path.stem()), target.saved_metrics);
-        } catch (const std::exception& error) {
-            // With -q too: the run looks right, and nothing would say they are not kept.
-            progress.problem(target.label() + ": the scores could not be saved (" + error.what() + ")");
-        }
+        writes.submit(
+            [folder = *cache_folder, saved = target.saved_path(), recipe = target.request.recipe, result,
+             name = platform::path_text(target.path.stem()), metrics = target.saved_metrics] {
+                store_result(folder, result.source, saved, recipe, result, name, metrics);
+            },
+            [&progress, label = target.label()](const std::string& error) {
+                if (!error.empty()) {
+                    // With -q too: the run looks right, and nothing would say they are not kept.
+                    progress.problem(label + ": the scores could not be saved (" + error + ")");
+                }
+            });
     };
     // A metric that fell back from the GPU, to the CPU or to stock Vship
     // 5.1.2, as its task's status says: a note, so that the results (and the
@@ -2973,7 +2984,8 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             run(run_environment(tools, jobs), targets, jobs,
                 arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together,
                 arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts,
-                scores.save ? std::optional(cache_folder) : std::nullopt, *progress, cancel, watch);
+                scores.save ? std::optional(cache_folder) : std::nullopt, *progress, cancel, watch,
+                session.writes());
         }
         cancelled = cancel.cancelled();
         say_timed_out_videos(targets, watch);
@@ -3000,13 +3012,13 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         frames_short = count_frames_short(*frames_short, video.result->source_info, video.result->distorted_info,
                                           count_saved_frames);
         if (video.save_scores && scores.save && frames_short->counted()) {
-            try {
-                store_result(cache_folder, video.result->source, video.saved_path(), video.request.recipe,
-                             *video.result,
-                             platform::path_text(video.path.stem()), video.request.metrics);
-            } catch (const std::exception&) {
-                // the counts are still this run's; the next counts again
-            }
+            // Saved while the next video is counted; a failure is not said:
+            // the counts are still this run's, and the next run counts again.
+            session.writes().submit([folder = cache_folder, saved = video.saved_path(), recipe = video.request.recipe,
+                                     result = *video.result, name = platform::path_text(video.path.stem()),
+                                     metrics = video.request.metrics] {
+                store_result(folder, result.source, saved, recipe, result, name, metrics);
+            });
         }
     };
     bool every_ok = true;
@@ -3039,6 +3051,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             every_ok = every_ok && video_status(video, false) == "ok";
         }
     }
+    session.writes().wait_until_idle();  // count_saved's saves, before the results say they are kept
     watch.run_ended();
     cancelled = cancelled || cancel.cancelled();  // as the frames were counted, or right after
     // The command line cannot pause: no paused time

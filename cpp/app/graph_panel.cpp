@@ -1393,7 +1393,8 @@ std::pair<int, int> MetricPage::frame_range() const {
 
 // ================================================================ the tab
 
-GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), colors_(colors) {
+GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, QWidget* parent)
+    : QWidget(parent), colors_(colors) {
     dialogs = standard_dialogs(this);
     // The tabs and the statistics' means in the metrics' new order.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
@@ -1419,7 +1420,7 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
         }});
     // Exports of a feature-length run take seconds each: written off the
     // window's thread, so that the window does not freeze.
-    file_writes_ = new FileWrites(this);
+    file_writes_ = new FileWrites(writes, this);
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
@@ -2272,10 +2273,6 @@ void GraphPanel::set_visible(int series_id, bool visible) {
 }
 
 void GraphPanel::refresh_theme() { view_changed(); }
-
-bool GraphPanel::wait_until_file_writes_idle(std::chrono::milliseconds timeout) {
-    return file_writes_->wait_until_idle(timeout);
-}
 
 void GraphPanel::refresh_stats_table() {
     // A row per line (shown or not: the table is the list of lines, and a

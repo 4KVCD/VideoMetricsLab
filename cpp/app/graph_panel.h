@@ -49,6 +49,10 @@ class QTableWidget;
 class QTableWidgetItem;
 class QTabWidget;
 
+namespace vml {
+class WriteQueue;
+}  // namespace vml
+
 namespace vml::app {
 
 class ChartWidget;
@@ -309,7 +313,8 @@ class GraphPanel : public QWidget {
 
 public:
     // `colors` are shared with the Bitrate tab, so a video has one colour.
-    explicit GraphPanel(VideoColors* colors, QWidget* parent = nullptr);
+    // Its exports are written on `writes` (the Session's).
+    GraphPanel(VideoColors* colors, WriteQueue& writes, QWidget* parent = nullptr);
     // Waits for the exports left: one cut short would leave half a file.
     ~GraphPanel() override;
 
@@ -357,8 +362,6 @@ public:
 
     // The window's theme changed: the table's colours are set per cell.
     void refresh_theme();
-    // Waits until the exports queued are written, for at most `timeout`.
-    bool wait_until_file_writes_idle(std::chrono::milliseconds timeout);
 
     // The chart of the metric shown, with a title, a legend keyed by the
     // lines' colours and the statistics: what an exported PNG holds. Titled

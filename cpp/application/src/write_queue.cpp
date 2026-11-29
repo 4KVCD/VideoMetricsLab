@@ -1,0 +1,74 @@
+#include "vml/write_queue.h"
+
+#include <exception>
+
+namespace vml {
+
+WriteQueue::~WriteQueue() {
+    wait_until_idle();
+    if (thread_.joinable()) {
+        thread_.join();  // it ends once the queue is empty
+    }
+}
+
+void WriteQueue::submit(std::function<void()> write, Done done) {
+    const std::lock_guard lock(mutex_);
+    writes_.emplace_back(std::move(write), std::move(done));
+    ++pending_;
+    if (writing_) {
+        return;  // the thread takes it after those before it
+    }
+    writing_ = true;
+    if (thread_.joinable()) {
+        thread_.join();  // the last thread, which has run out of writes
+    }
+    thread_ = std::thread([this] { write_all(); });
+}
+
+bool WriteQueue::wait_until_idle(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    return idle_.wait_for(lock, timeout, [this] { return pending_ == 0; });
+}
+
+void WriteQueue::wait_until_idle() {
+    std::unique_lock lock(mutex_);
+    idle_.wait(lock, [this] { return pending_ == 0; });
+}
+
+bool WriteQueue::idle() {
+    const std::lock_guard lock(mutex_);
+    return pending_ == 0;
+}
+
+void WriteQueue::write_all() {
+    while (true) {
+        std::pair<std::function<void()>, Done> next;
+        {
+            const std::lock_guard lock(mutex_);
+            if (writes_.empty()) {
+                writing_ = false;
+                return;
+            }
+            next = std::move(writes_.front());
+            writes_.pop_front();
+        }
+        auto& [write, done] = next;
+        std::string failure;
+        try {
+            write();
+        } catch (const std::exception& error) {
+            failure = *error.what() != 0 ? error.what() : "an unknown error";
+        } catch (...) {
+            failure = "an unknown error";
+        }
+        if (done) {
+            done(failure);
+        }
+        const std::lock_guard lock(mutex_);
+        if (--pending_ == 0) {
+            idle_.notify_all();
+        }
+    }
+}
+
+}  // namespace vml

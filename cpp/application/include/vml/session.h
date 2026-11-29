@@ -11,6 +11,7 @@
 #include <string>
 
 #include "vml/metric_cache.h"
+#include "vml/write_queue.h"
 
 namespace vml {
 
@@ -50,6 +51,10 @@ public:
     // The setting as last given, for any thread.
     bool recognises_test_remuxes() const { return recognise_test_remuxes_.load(); }
 
+    // The process's file writes (write_queue.h): saved scores, a saved run,
+    // exports. Any thread.
+    WriteQueue& writes() { return writes_; }
+
 private:
     // use_tools and recognise_test_remuxes are called on one thread (the
     // window's, or the command line's main); only the flag is read on others.
@@ -57,6 +62,7 @@ private:
 
     StreamFingerprinter stream_reader_;  // with the tools of use_tools; none before
     std::atomic<bool> recognise_test_remuxes_ = false;
+    WriteQueue writes_;  // last, so ended first: its writes read the services above
 };
 
 }  // namespace vml

@@ -41,6 +41,7 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/segment_presets.h"
+#include "test_session.h"
 
 namespace vml::app {
 namespace {
@@ -76,7 +77,7 @@ TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {
 
     Dialogs dialogs = standard_dialogs(nullptr);
     dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };  // Delete saved results
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list_saved_comparisons(folder / "cache"));
     QTableWidget& table = *panel.table();
@@ -289,7 +290,7 @@ TEST(SavedResultsPanel, ScoresTheVideosTabRefusesAreMarkedAndLeftOut) {
     store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
 
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list_saved_comparisons(folder / "cache"));
     ASSERT_EQ(panel.table()->rowCount(), 1);
@@ -327,7 +328,7 @@ TEST(SavedResultsPanel, ScoresAreReadOffTheWindowsThreadAndKept) {
     const std::filesystem::path saved =
         store_result(folder / "cache", result.source, result.distorted, request.recipe, result, "t", request.metrics);
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list_saved_comparisons(folder / "cache"));
     const auto texts = [&panel] {
@@ -376,7 +377,7 @@ TEST(SavedResultsPanel, ARowTheFilterHidesIsNoLongerSelected) {
                      request.metrics);
     }
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list_saved_comparisons(folder / "cache"));
     QTableWidget& table = *panel.table();
@@ -462,7 +463,7 @@ TEST(SavedResultsPanel, DeleteDeletesWhatWasSelectedWhenTheListChangesUnderItsQu
         shown->show_list({list[1], list[0]});  // the listing done while asked
         return MessageAnswer{0, false};
     };
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     shown = &panel;
     panel.show_list({list[0]});
@@ -499,7 +500,7 @@ TEST(SavedResultsPanel, ReferencesAreMarkedAfterTheListIsShown) {
         asked = message.text;
         return MessageAnswer{1, false};  // not deleted
     };
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     QSignalSpy checked(&panel, &SavedResultsPanel::references_checked);
     panel.show_list(list);
@@ -540,7 +541,7 @@ TEST(SavedResultsPanel, DeleteWaitsForTheSavesQueuedBeforeIt) {
     std::ofstream(saved.folder / "context.json") << "{}";
     Dialogs dialogs = standard_dialogs(nullptr);
     dialogs.message = [](const Message&) { return MessageAnswer{0, false}; };
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list({saved});
     panel.table()->selectRow(0);
@@ -577,7 +578,7 @@ TEST(SavedResultsPanel, ClickingARowKeepsTheListWhereItWas) {
     }
     Settings settings;
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list);
     panel.resize(900, 700);
@@ -612,7 +613,7 @@ TEST(SavedResultsPanel, AQuickSecondClickOnAHeadingSortsAgain) {
     }
     Settings settings;
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list(list);
     panel.resize(900, 500);
@@ -708,7 +709,7 @@ struct TwoOfVmaf {
 TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     TwoOfVmaf saved;
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(saved.settings, dialogs, writes);
     panel.show_list(list_saved_comparisons(saved.folder / "cache"));
     panel.resize(1200, 800);
@@ -776,7 +777,7 @@ TEST(SavedResultsPanel, TheScoresColumnHoldsEveryScoreThreeCardsARow) {
     }
     Settings settings;
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     panel.show_list({many});
     panel.resize(1200, 700);
@@ -812,7 +813,7 @@ TEST(SavedResultsPanel, TheScoresColumnHoldsEveryScoreThreeCardsARow) {
 TEST(SavedResultsPanel, TheHeaderMenuHidesAndShowsColumns) {
     Settings settings;
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(settings, dialogs, writes);
     QSignalSpy changed(&panel, &SavedResultsPanel::columns_changed);
     QTableWidget& table = *panel.table();
@@ -856,7 +857,7 @@ TEST(SavedResultsPanel, TheColumnsAreKeptInSettings) {
     ASSERT_EQ(settings.save_to(folder / "settings.json"), std::nullopt);
     const Settings loaded = Settings::load_from(folder / "settings.json");
     const Dialogs dialogs = standard_dialogs(nullptr);
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     SavedResultsPanel panel(loaded, dialogs, writes);
     QTableWidget& table = *panel.table();
     EXPECT_FALSE(table.isColumnHidden(0));

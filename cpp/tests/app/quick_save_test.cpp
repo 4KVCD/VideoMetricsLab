@@ -24,6 +24,7 @@
 #include "test_videos.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
+#include "test_session.h"
 
 namespace vml::app {
 namespace {
@@ -79,7 +80,7 @@ TEST(QuickSave, WritesOnTheFileWriterThenSaysHowItWent) {
                          return write_text_file(path, "x");
                      }});
 
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     QuickSaves saves;
     saves.background = written_by(writes);
     const test::Folder folder;
