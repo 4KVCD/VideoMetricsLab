@@ -416,6 +416,10 @@ private:
     Scheduler& scheduler_;
     const std::size_t index_;
     const VmafJob& job_;
+    // What its tasks run on: a child of the run's token (Scheduler::job_cancels),
+    // stopped with the run or alone (JobScheduler::cancel_job). Its own
+    // decisions (cancelled or failed, its facts) are the run's token's.
+    const CancelToken& cancel_;
     VmafOptions options_;  // the job's, with its share of the cores (set by begin)
     // Guards what follows. The tasks report from their own threads, and the
     // events are sent with it held: a snapshot built first but sent last
@@ -444,6 +448,16 @@ public:
     void report_stopped();
 };
 
+// `count` children of `cancel`, one for each job.
+std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_t count) {
+    std::vector<CancelToken> tokens;
+    tokens.reserve(count);
+    for (std::size_t index = 0; index < count; ++index) {
+        tokens.push_back(cancel.child());
+    }
+    return tokens;
+}
+
 // Runs a list of videos' tasks in the CPU's and the GPU's queues (the
 // Python app's JobScheduler).
 class Scheduler {
@@ -455,6 +469,7 @@ public:
           perceptual_runner(perceptual),
           gpu_metrics_together(gpu_metrics_together),
           cancel(cancel),
+          job_cancels(job_tokens(cancel, jobs.size())),
           jobs_(jobs) {}
 
     void run();
@@ -478,6 +493,9 @@ public:
     const PerceptualRunner& perceptual_runner;
     const bool gpu_metrics_together;
     const CancelToken& cancel;
+    // Each job's token, a child of `cancel`, made before the run so that a
+    // job can be stopped alone at any time (JobScheduler::cancel_job).
+    const std::vector<CancelToken> job_cancels;
 
 private:
     using Picked = std::pair<JobRun*, std::size_t>;  // a video, and one of its tasks
@@ -511,6 +529,7 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
       scheduler_(scheduler),
       index_(index),
       job_(job),
+      cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
       tasks_(job.tasks.size()) {
     // Vship's passes come from the plan, and are updated as each starts
@@ -683,7 +702,7 @@ ComparisonResult JobRun::execute_task(std::size_t task) {
     ComparisonResult result = scheduler_.runner(
         job_, options,
         [this, task](long long current, long long total, double fps) { report_progress(task, current, total, fps); },
-        [this, task](const RunStatus& status) { report_status(task, status); }, scheduler_.cancel);
+        [this, task](const RunStatus& status) { report_status(task, status); }, cancel_);
     conform(result, job_);
     return result;
 }
@@ -703,7 +722,7 @@ PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
     };
     hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
     return scheduler_.perceptual_runner(job_, job_.tasks[task].metric_keys, scheduler_.gpu_metrics_together, hooks,
-                                        scheduler_.cancel);
+                                        cancel_);
 }
 
 void JobRun::report_pass(const PerceptualTaskOutput& output) {
@@ -1031,6 +1050,15 @@ void JobRun::finish() {
     }
     pass_outputs_.clear();
     if (!result) {
+        if (!cancelled && cancel_.cancelled_itself()) {
+            // Stopped alone (JobScheduler::cancel_job): a failure of this
+            // video, not the run's cancel, which goes on.
+            logger.info(name() + ": stopped");
+            if (events.job_failed) {
+                events.job_failed(index_, "Stopped", "");
+            }
+            return;
+        }
         if (cancelled || (!failed.empty() && is_cancel(tasks_[failed.front()].error))) {
             logger.info(name() + ": cancelled");
             scheduler_.report_cancelled_once();
@@ -2079,6 +2107,13 @@ JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunn
 JobScheduler::~JobScheduler() = default;
 
 void JobScheduler::run() { parts_->scheduler.run(); }
+
+void JobScheduler::cancel_job(std::size_t index) {
+    CancelToken job = parts_->scheduler.job_cancels.at(index);  // a handle on the job's own state
+    job.cancel();
+}
+
+const std::vector<VmafJob>& JobScheduler::jobs() const { return parts_->jobs; }
 
 void JobScheduler::calculate_saved_scores_of_other_bars(const std::string& ffmpeg) {
     vml::calculate_saved_scores_of_other_bars(parts_->jobs, ffmpeg, parts_->cancel);

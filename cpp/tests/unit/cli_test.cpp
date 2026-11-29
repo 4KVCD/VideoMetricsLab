@@ -29,6 +29,7 @@
 #include "test_videos.h"
 #include "vml/metric_cache.h"
 #include "watch.h"
+#include "vml/deadlines.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
@@ -1178,9 +1179,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
 
 // --timeout and --video-timeout, on a clock of the test's own: the run is due
 // once, from the command's start; each video from its own start, until it
-// ends; and each video runs on a cancel token of its own, so stopping one
-// leaves the others running (a regression: one token copied into each place
-// stopped every video).
+// ends (a video stopped alone, on a child token of its own: cancel_test).
 TEST(CommandLine, TimeoutsStopTheRunOrOneVideo) {
     const CompareArguments parsed = parse_arguments({"compare", "r.mkv", "a.mkv", "--timeout", "1:00",
                                                      "--video-timeout", "10", "--progress", "jsonl",
@@ -1209,12 +1208,6 @@ TEST(CommandLine, TimeoutsStopTheRunOrOneVideo) {
     const Deadlines::Due never = none.due(1e9);
     EXPECT_FALSE(never.run);
     EXPECT_TRUE(never.jobs.empty());
-
-    std::vector<CancelToken> tokens = separate_tokens(3);
-    tokens[1].cancel();
-    EXPECT_FALSE(tokens[0].cancelled());
-    EXPECT_TRUE(tokens[1].cancelled());
-    EXPECT_FALSE(tokens[2].cancelled());
 }
 
 // --timeout ends the command at once outside the run, cancels the run, and

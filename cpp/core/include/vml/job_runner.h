@@ -309,7 +309,8 @@ using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, 
 // cancelled: the CPU's tasks on one lane, one at a time (each already uses
 // every core), the GPU's on a lane of its own, each queue in list order,
 // with at most max_videos_in_flight videos in progress at once. A failed
-// task leaves the video's other tasks to finish. `runner`
+// task leaves the video's other tasks to finish. Each video's tasks run on a
+// child of `cancel` (CancelToken::child), given to `runner` and `perceptual`. `runner`
 // calculates FFmpeg's and VMAF's tasks, `perceptual` the perceptual ones,
 // the GPU's in one pass when `gpu_metrics_together` (Settings > GPU
 // metrics), and otherwise one at a time.
@@ -334,8 +335,16 @@ public:
     // Runs every job's tasks, as run_jobs does, once.
     void run();
 
+    // Stops job `index` alone, its tasks ended at once, from any thread at
+    // any time: the run goes on. Without a result it fails ("Stopped"); with
+    // one, its finished metrics are kept, those stopped failed.
+    void cancel_job(std::size_t index);
+
     // calculate_saved_scores_of_other_bars for its jobs, under its cancel: before run.
     void calculate_saved_scores_of_other_bars(const std::string& ffmpeg);
+
+    // Its jobs, as planned anew: they change no more once run has begun.
+    const std::vector<VmafJob>& jobs() const;
 
 private:
     struct Parts;

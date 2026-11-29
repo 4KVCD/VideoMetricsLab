@@ -897,54 +897,6 @@ ParsedScores score_plan_unwatched(const RunFrames& run, const VmafOptions& optio
     }
 }
 
-// A token of its own for a part of the run that may be stopped alone, which
-// follows the run's Cancel and Pause (`cancel`) for as long as it lives,
-// looking every 50 ms. (With only a Cancel passed on, and only once the
-// run's own scoring had ended, a part beside it went on scoring through a
-// Pause; the Python app hands it the run's own process handle.)
-class FollowingToken {
-public:
-    explicit FollowingToken(const CancelToken& cancel) : cancel_(cancel), relay_([this] { relay(); }) {}
-    ~FollowingToken() {
-        {
-            const std::lock_guard lock(mutex_);
-            ended_ = true;
-        }
-        wake_.notify_all();
-        relay_.join();
-    }
-    FollowingToken(const FollowingToken&) = delete;
-    FollowingToken& operator=(const FollowingToken&) = delete;
-
-    const CancelToken& token() const { return stop_; }
-    // Stops the part alone.
-    void stop() { stop_.cancel(); }
-
-private:
-    void relay() {
-        std::unique_lock lock(mutex_);
-        while (!wake_.wait_for(lock, std::chrono::milliseconds(50), [this] { return ended_; })) {
-            lock.unlock();
-            if (cancel_.cancelled()) {
-                stop_.cancel();
-            }
-            if (cancel_.paused() && !stop_.paused()) {
-                stop_.pause();
-            } else if (!cancel_.paused() && stop_.paused()) {
-                stop_.resume();
-            }
-            lock.lock();
-        }
-    }
-
-    const CancelToken& cancel_;
-    CancelToken stop_;
-    std::mutex mutex_;
-    std::condition_variable wake_;
-    bool ended_ = false;
-    std::thread relay_;  // last: it starts once the others are made
-};
-
 // The metrics a pass scores: its plan's own and those beside them.
 std::vector<std::string> pass_keys(const GpuPlan& plan) {
     std::vector<std::string> keys = plan_keys(plan);
@@ -973,8 +925,8 @@ MemoryWatch::GpuReader pass_gpu_memory(const GpuPlan& plan) {
 // callback to score it with), watched for memory (memory_fit.h) where its
 // metrics could be split: a pass found not to fit as it starts is stopped,
 // and it and one refused memory throw MemoryShort, for the run to score its
-// metrics in halves (score_fitting). Its own token, which follows the run's
-// Cancel and Pause, stops it alone. `gpu_memory`: the pass's GPU's, if any.
+// metrics in halves (score_fitting). Its own token, a child of the run's
+// (CancelToken::child), stops it alone. `gpu_memory`: the pass's GPU's, if any.
 ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>& keys,
                            MemoryWatch::GpuReader gpu_memory, const ProgressCallback& on_progress,
                            const std::function<ParsedScores(const RunFrames&, const ProgressCallback&)>& score) {
@@ -982,12 +934,12 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
     if (!watch.active()) {
         return score(run, on_progress);
     }
-    FollowingToken pass(run.cancel);
+    CancelToken pass = run.cancel.child();
     const ProgressCallback progress = [&](long long done, long long whole, double fps) {
         // FFmpeg's reader threads report progress, which must not throw: a check that fails is no shortage.
         try {
             if (watch.check(done)) {
-                pass.stop();
+                pass.cancel();
             }
         } catch (const std::exception&) {
         }
@@ -996,7 +948,7 @@ ParsedScores score_watched(const RunFrames& run, const std::vector<std::string>&
         }
     };
     try {
-        return score(run.with_cancel(pass.token()), progress);
+        return score(run.with_cancel(pass), progress);
     } catch (const std::exception& error) {
         if (run.cancel.cancelled() || dynamic_cast<const MemoryShort*>(&error) != nullptr) {
             throw;
@@ -1457,15 +1409,16 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
 
 // Scores made on a thread beside the run's own (`run`: XPSNR by an FFmpeg of
 // its own beside the app's PSNR and SSIM, or the app's CPU metrics beside the
-// GPU's), with the run's Cancel and Pause passed on to it for as long as it
-// runs. Its token is its own (FollowingToken), so that it can be stopped
-// alone when the run's own scoring fails. Stopped and waited for when it goes.
+// GPU's), cancelled and paused with the run. Its token is its own (a child
+// of the run's), so that it can be stopped alone when the run's own scoring
+// fails. Stopped and waited for when it goes.
 class ScoresBeside {
 public:
-    ScoresBeside(std::function<ParsedScores(const CancelToken&)> run, const CancelToken& cancel) : stop_(cancel) {
+    ScoresBeside(std::function<ParsedScores(const CancelToken&)> run, const CancelToken& cancel)
+        : stop_(cancel.child()) {
         run_ = std::thread([this, run = std::move(run)] {
             try {
-                ParsedScores found = run(stop_.token());
+                ParsedScores found = run(stop_);
                 const std::lock_guard lock(mutex_);
                 scores_ = std::move(found);
             } catch (...) {
@@ -1481,7 +1434,7 @@ public:
     ScoresBeside(const ScoresBeside&) = delete;
     ScoresBeside& operator=(const ScoresBeside&) = delete;
 
-    void stop() { stop_.stop(); }
+    void stop() { stop_.cancel(); }
     // Waits for its run to end.
     void join() {
         if (run_.joinable()) {
@@ -1510,7 +1463,7 @@ public:
     }
 
 private:
-    FollowingToken stop_;
+    CancelToken stop_;
     std::mutex mutex_;
     std::optional<ParsedScores> scores_;
     std::exception_ptr error_;
