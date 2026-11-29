@@ -18,11 +18,14 @@
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QToolButton>
+#include <QTimer>
 #include <QToolTip>
 #include <QWindow>
 
 #ifdef _WIN32
 #include <windows.h>
+
+#include <dwmapi.h>
 #endif
 
 #include <algorithm>
@@ -352,6 +355,24 @@ const QString close_glyph = QStringLiteral("\uE8BB");
 // would make it, inside the messages of its making.
 HWND hwnd_of(const QWidget* window) { return reinterpret_cast<HWND>(window->internalWinId()); }
 
+// The window kept off the screen by the desktop compositor, or given back to
+// it; Windows treats it as shown all the while (DWMWA_CLOAK).
+void set_cloaked(HWND hwnd, bool cloaked) {
+    const BOOL value = cloaked ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &value, sizeof(value));
+}
+
+// What the window's frame adds to its client area on each side, in physical
+// pixels.
+RECT frame_margins(HWND hwnd) {
+    RECT outer{};
+    RECT client{};
+    GetWindowRect(hwnd, &outer);
+    GetClientRect(hwnd, &client);
+    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&client), 2);
+    return {client.left - outer.left, client.top - outer.top, outer.right - client.right, outer.bottom - client.bottom};
+}
+
 // The window's icon at 16 pixels: its own, or else the program's (IDI_ICON1,
 // VideoMetricsLab.rc), which Qt gives Windows but not the window.
 QPixmap icon_pixmap(const QWidget* window) {
@@ -431,11 +452,23 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
     show_window_state();
 }
 
+// The hints that give the window the app's own bar in place of Windows'.
+constexpr Qt::WindowFlags bar_hints = Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
+
 void TitleBar::prepare() {
     // No title, icon or buttons of Qt's own: the bar is the app's. Asked for
     // before the native window is made, which these choose the kind of.
-    window_->setWindowFlags((dialog_ ? Qt::Dialog : Qt::Window) | Qt::CustomizeWindowHint |
-                            Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
+    // The main window takes the bar's hints only once it is shown (attach):
+    // with Qt::ExpandedClientAreaHint, Qt shows a helper window of its own as
+    // the native window is made, and that first ShowWindow used up the one
+    // right Windows gives a program started from Explorer to come to the
+    // front. The window then opened behind Explorer, which kept the keys.
+    // A dialog opens from a window already in front: it takes them at once.
+    // The main window's hints are set on its QWindow alone: its
+    // QWidget::windowFlags() does not hold them, and a later setWindowFlags()
+    // call on it would drop them.
+    window_->setWindowFlags(dialog_ ? Qt::Dialog | Qt::CustomizeWindowHint | bar_hints
+                                    : Qt::Window | Qt::CustomizeWindowHint);
     // The bar goes where Qt's own would have been: the window's contents
     // are not kept below it (Qt's safe area, for a bar of its own).
     window_->setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
@@ -447,6 +480,67 @@ void TitleBar::attach() {
     }
     attached_ = true;
     window_->winId();  // made by now (the first showEvent); made here if not
+    give_back_styles();
+    if (!dialog_) {
+        // The bar's hints once the window is on screen and in front (prepare):
+        // after show() returns, then the window made active again, as the
+        // helper window Qt shows for them takes the front. Qt sets the native
+        // styles again for new flags, so they are given back once more.
+        // Qt keeps the window's outer rect as its frame shrinks by Windows'
+        // caption, so the client area grew by it (31 px at 100 %) at every
+        // start, the saved size with it; and the new styles drop
+        // WS_MAXIMIZE, so a window closed maximized came back as a
+        // screen-sized normal one. The window's placement from before is
+        // set again instead, its normal rect fitted to the new frame: the
+        // same client area, maximized if it was.
+        // Until it has drawn itself with them the window is cloaked: shown and
+        // in front, but not on screen. Uncloaked, it opened with Windows' own
+        // caption over an empty client area, then moved up by the caption.
+        set_cloaked(hwnd_of(window_), true);
+        cloaked_ = true;
+        QTimer::singleShot(0, window_, [this] {
+            const HWND hwnd = hwnd_of(window_);
+            QWindow* handle = window_->windowHandle();
+            if (handle == nullptr) {
+                uncloak();
+                return;
+            }
+            WINDOWPLACEMENT place{};
+            place.length = sizeof(place);
+            GetWindowPlacement(hwnd, &place);
+            const RECT before = frame_margins(hwnd);
+            handle->setFlags(handle->flags() | bar_hints);
+            give_back_styles();
+            const RECT after = frame_margins(hwnd);
+            place.rcNormalPosition.left += before.left - after.left;
+            place.rcNormalPosition.top += before.top - after.top;
+            place.rcNormalPosition.right -= before.right - after.right;
+            place.rcNormalPosition.bottom -= before.bottom - after.bottom;
+            place.flags = 0;
+            SetWindowPlacement(hwnd, &place);
+            window_->activateWindow();
+            // Shown once its next expose is drawn (eventFilter): uncloaked
+            // now, its first frame on screen was an empty white one. At the
+            // latest after half a second, should no expose come.
+            handle->installEventFilter(this);
+            QTimer::singleShot(500, this, [this] { uncloak(); });
+        });
+    }
+}
+
+void TitleBar::uncloak() {
+    if (!cloaked_) {
+        return;
+    }
+    cloaked_ = false;
+    if (QWindow* handle = window_->windowHandle()) {
+        handle->removeEventFilter(this);
+    }
+    DwmFlush();  // what was drawn reaches the compositor first
+    set_cloaked(hwnd_of(window_), false);
+}
+
+void TitleBar::give_back_styles() {
     // Without a title or buttons asked for, Qt makes the window without the
     // styles Windows' own behaviours look for: given back, double-clicking
     // the bar maximizes, the window snaps and the taskbar minimizes it. Qt
@@ -639,6 +733,9 @@ bool TitleBar::eventFilter(QObject* watched, QEvent* event) {
         default:
             break;
         }
+    } else if (cloaked_ && watched == window_->windowHandle() && event->type() == QEvent::Expose) {
+        // Uncloaked once Qt has drawn this expose: the next turn of the loop.
+        QTimer::singleShot(0, this, [this] { uncloak(); });
     } else if (watched == icon_ && event->type() == QEvent::MouseButtonPress) {
         const double ratio = window_->devicePixelRatioF();
         const QPoint corner = mapTo(window_, QPoint(0, height()));
