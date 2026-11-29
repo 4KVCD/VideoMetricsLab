@@ -255,6 +255,23 @@ std::optional<NearMissCrop> near_miss_crop(const VideoInfo& source, const VideoI
     return NearMissCrop{source_scaled, source_scaled ? reference : test, source_scaled ? test : reference};
 }
 
+UnrunSizes unrun_sizes(const VideoInfo& source, const VideoInfo& distorted, const std::optional<CropBox>& source_crop,
+                       const std::optional<CropBox>& distorted_crop, bool finds_bars) {
+    if (!finds_bars) {
+        return shape_problem(source, distorted, source_crop, distorted_crop) ? UnrunSizes::refused
+                                                                             : UnrunSizes::scaled;
+    }
+    // Bars still to be found: the uncropped pictures, as they are now. A few
+    // lines apart (near_miss_crop's 2 %), the same shape or not, is as
+    // likely a thin bar the run cuts as a scaling.
+    const Size reference = content_size(source, std::nullopt);
+    const Size test = content_size(distorted, std::nullopt);
+    const auto within = [](int a, int b) { return std::abs(a - b) <= 0.02 * std::max(a, b); };
+    const bool few_lines = within(reference.first, test.first) && within(reference.second, test.second);
+    return few_lines || shape_problem(source, distorted, std::nullopt, std::nullopt) ? UnrunSizes::bars_decide
+                                                                                     : UnrunSizes::scaled;
+}
+
 std::optional<std::string> untimed_pair_problem(const VideoInfo& source, const VideoInfo& distorted) {
     if (!source.is_raw_stream() && !distorted.is_raw_stream()) {
         return std::nullopt;

@@ -108,6 +108,23 @@ std::optional<NearMissCrop> near_miss_crop(const VideoInfo& source, const VideoI
                                            const std::optional<CropBox>& source_crop,
                                            const std::optional<CropBox>& distorted_crop, ScaleDirection direction);
 
+// What a comparison not yet run does with two videos of different sizes,
+// as far as can be told before it runs. `finds_bars`: it looks for black
+// bars (Auto, Source only), whose crops only the run knows; otherwise
+// `source_crop` and `distorted_crop` are what it cuts (Manual's, or none).
+// - scaled: their pictures are the same shape as displayed (shape_problem's
+//   1 %) and more than a few lines apart, so one is scaled to the other: a
+//   real resize, as of an anamorphic 1440x1080 (4:3 pixels) against a
+//   1920x1080, though their heights match.
+// - bars_decide: with bars to find, different shapes, or a few lines apart
+//   (near_miss_crop's 2 %), which may be one picture once the bars are cut:
+//   a letterboxed 1920x1080 and a 1918x958 encode cropped of its bars,
+//   whose sizes differ both ways. The run's crops decide it.
+// - refused: different shapes with no bars to find: the run refuses them.
+enum class UnrunSizes { scaled, bars_decide, refused };
+UnrunSizes unrun_sizes(const VideoInfo& source, const VideoInfo& distorted, const std::optional<CropBox>& source_crop,
+                       const std::optional<CropBox>& distorted_crop, bool finds_bars);
+
 // Why two videos cannot be compared over seconds [range_start, range_end)
 // (range_end 0: to the end; their timelines do not match there), or nothing.
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
