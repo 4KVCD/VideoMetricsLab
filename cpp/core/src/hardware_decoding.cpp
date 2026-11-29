@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <future>
 #include <map>
 #include <mutex>
@@ -313,21 +314,47 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
     return capabilities;
 }
 
+namespace {
+
+// remembered's answers. Two locks, so that forget_remembered, called on the
+// window's thread, never waits for FFmpeg: `asking` is held while FFmpeg and
+// the system are asked, `kept_mutex` only while `kept` is read or changed.
+// `forgotten` counts the forgets, so that an answer asked across one is not
+// kept.
+std::mutex asking;
+std::mutex kept_mutex;
+std::map<std::string, DecodingCapabilities> kept;
+std::uint64_t forgotten = 0;
+
+}  // namespace
+
 DecodingCapabilities DecodingCapabilities::remembered(const std::string& ffmpeg) {
-    static std::mutex mutex;
-    static std::map<std::string, DecodingCapabilities> known;
     // Asked under the lock: a thread that asks while another does waits for
     // its answer rather than starting the same processes again (the command
     // line asks ahead, start_gpu_checks, while its videos are read).
-    const std::lock_guard lock(mutex);
-    if (const auto found = known.find(ffmpeg); found != known.end()) {
-        return found->second;
+    const std::lock_guard ask(asking);
+    std::uint64_t asked_after = 0;
+    {
+        const std::lock_guard lock(kept_mutex);
+        if (const auto found = kept.find(ffmpeg); found != kept.end()) {
+            return found->second;
+        }
+        asked_after = forgotten;
     }
     DecodingCapabilities capabilities = detect(ffmpeg);
-    if (!capabilities.hwaccels_said) {
-        return capabilities;  // asked again next time
+    if (capabilities.hwaccels_said) {  // else asked again next time
+        const std::lock_guard lock(kept_mutex);
+        if (forgotten == asked_after) {
+            kept.try_emplace(ffmpeg, capabilities);
+        }
     }
-    return known.try_emplace(ffmpeg, std::move(capabilities)).first->second;
+    return capabilities;
+}
+
+void DecodingCapabilities::forget_remembered() {
+    const std::lock_guard lock(kept_mutex);
+    kept.clear();
+    ++forgotten;
 }
 
 std::vector<GpuVendor> detected_gpu_vendors() {

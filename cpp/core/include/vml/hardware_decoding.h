@@ -72,9 +72,14 @@ struct DecodingCapabilities {
     // Asks `ffmpeg` (-hwaccels) and the system.
     static DecodingCapabilities detect(const std::string& ffmpeg);
     // The same, asked once per FFmpeg in this process (another FFmpeg chosen
-    // in Settings is asked again): playback plans each video it starts, and
-    // asking at each seek would start a process each time. Any thread.
+    // in Settings is asked again) until forget_remembered: playback plans
+    // each video it starts, and asking at each seek would start a process
+    // each time. Any thread.
     static DecodingCapabilities remembered(const std::string& ffmpeg);
+    // Forgets what remembered keeps: the tools were found again, maybe a new
+    // FFmpeg at the same path (Session::use_tools). It never waits for an
+    // asking in progress, whose answer goes to its caller but is not kept.
+    static void forget_remembered();
 };
 
 // The makers of the GPUs DirectX lists (none on other systems so far): NVIDIA

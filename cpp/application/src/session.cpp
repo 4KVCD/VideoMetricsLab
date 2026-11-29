@@ -2,6 +2,7 @@
 
 #include "vml/crop_detect.h"
 #include "vml/file_fingerprint.h"
+#include "vml/hardware_decoding.h"
 
 namespace vml {
 
@@ -26,6 +27,7 @@ void Session::use_tools(const std::string& ffmpeg, const std::string& ffprobe) {
     set_video_fingerprinter(fingerprinter_using(ffmpeg, ffprobe));
     stream_reader_ = stream_fingerprinter_using(ffmpeg, ffprobe);
     install_stream_fingerprinter();
+    DecodingCapabilities::forget_remembered();  // asked again of these tools, even at the same path
 }
 
 void Session::recognise_test_remuxes(bool on) {

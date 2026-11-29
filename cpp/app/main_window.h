@@ -448,6 +448,10 @@ private:
 
     // ------------------------------------------------------ FFmpeg's presence
     bool check_ffmpeg(bool prompt);
+    // The tools found (tools_status_), for the Session's services, and
+    // where new videos decode on the GPU, its decoders asked in the
+    // background, so that a run's plan does not wait for them.
+    void use_tools(const ToolsStatus& status);
     bool on_locate_ffmpeg();
     // Downloads FFmpeg into the app's own folder and uses it (Windows).
     void on_download_ffmpeg();
