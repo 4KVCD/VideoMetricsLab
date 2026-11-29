@@ -1420,12 +1420,17 @@ std::pair<long long, long long> time_range_ms(const std::string& text) {
 // A resolution test's width and scaling algorithm (--resolution-test): "1280" or "1280:lanczos";
 // none written: empty, for --scaler's (with_scalers).
 std::pair<int, std::string> resolution_test(const std::string& text) {
-    static const std::regex form(R"(\s*(\d{1,5})\s*(?::\s*(bicubic|lanczos|bilinear|spline)\s*)?)");
+    static const std::regex form(R"(\s*(\d{1,5})\s*(?::\s*([a-z]+)\s*)?)");
     std::smatch parts;
-    if (!std::regex_match(text, parts, form) || std::stoi(parts[1].str()) == 0) {
+    if (!std::regex_match(text, parts, form) || std::stoi(parts[1].str()) == 0 ||
+        (parts[2].matched && !is_scaler(parts[2].str()))) {
+        // The scalers as a sentence: "bicubic, lanczos, bilinear or spline".
+        std::string names;
+        for (std::size_t index = 0; index < scalers.size(); ++index) {
+            names += (index == 0 ? "" : index + 1 == scalers.size() ? " or " : ", ") + std::string(scalers[index]);
+        }
         throw ArgumentError{"invalid resolution test: " + python_string_repr(text) +
-                            " (WIDTH or WIDTH:SCALER, such as 1280 or 1280:lanczos; SCALER bicubic, lanczos, "
-                            "bilinear or spline)"};
+                            " (WIDTH or WIDTH:SCALER, such as 1280 or 1280:lanczos; SCALER " + names + ")"};
     }
     return {std::stoi(parts[1].str()), parts[2].str()};
 }

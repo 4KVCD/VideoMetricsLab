@@ -14,6 +14,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include "watch.h"
 #include "vml/deadlines.h"
 #include "vml/model_select.h"
+#include "vml/option_values.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
 #include "weak_report.h"
@@ -192,6 +194,45 @@ TEST(CommandLine, TakesTheValuesTheWindowTakes) {
                   .resolution_tests,
               (Tests{{1280, "lanczos"}}));
     EXPECT_EQ(compare({"--resolution-test", "1280"}).resolution_tests, (Tests{{1280, "bicubic"}}));
+    for (const std::string_view scaler : scalers) {
+        EXPECT_EQ(compare({"--resolution-test", "640:" + std::string(scaler)}).resolution_tests,
+                  (Tests{{640, std::string(scaler)}}));
+    }
+    EXPECT_THROW(compare({"--resolution-test", "640:nearest"}), UsageError);
+}
+
+// The choices --help lists are the table's (option_values.h), which the
+// parser takes: written by hand in the help, so checked here.
+TEST(CommandLine, HelpListsTheTablesChoices) {
+    const std::string help = *parse_arguments({"compare", "--help"}).print_and_exit;
+    const auto listed = [&help](std::string option, std::vector<std::string> words) {
+        std::string text = option + " {";
+        for (std::size_t index = 0; index < words.size(); ++index) {
+            text += (index == 0 ? "" : ",") + words[index];
+        }
+        text += "}";
+        EXPECT_NE(help.find(text), std::string::npos) << text;
+    };
+    listed("--scaler", std::vector<std::string>(scalers.begin(), scalers.end()));
+    std::vector<std::string> crop_words;
+    for (const auto& choice : crop_mode_choices) {
+        if (choice.value != CropMode::manual) {  // made by a typed crop, not given
+            crop_words.emplace_back(choice.word);
+        }
+    }
+    listed("--black-bars", crop_words);
+    std::vector<std::string> scale_words;
+    for (const auto& choice : scale_direction_choices) {
+        scale_words.emplace_back(choice.word);
+    }
+    scale_words.emplace_back(scale_both_word);
+    listed("--scale-to", scale_words);
+    std::vector<std::string> grain_words;
+    for (const auto& choice : film_grain_choices) {
+        grain_words.emplace_back(choice.word);
+    }
+    grain_words.emplace_back(film_grain_both_word);
+    listed("--film-grain", grain_words);
 }
 
 // --worst and --segments (issue #24, which the Python app never had): the
