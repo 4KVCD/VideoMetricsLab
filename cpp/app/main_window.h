@@ -55,6 +55,7 @@
 #include "vml/score_summary.h"
 #include "vml/analysis_request.h"
 #include "vml/comparison_list.h"
+#include "vml/comparison_run.h"
 #include "vml/cvvdp.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/job_runner.h"
@@ -102,8 +103,6 @@ class WorstFramesTab;
 class Notifier;
 class OptionsPanel;
 class QuietTabWidget;
-class RunWorker;
-enum class FakeRun : int;  // run_worker.h
 namespace dev {
 enum class Command;  // dev_tools.h
 class Overlay;
@@ -385,7 +384,7 @@ private:
     bool restart_on_close_ = false;  // Restart now chosen: started again as the window closes
     dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
     int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
-    // The next run started is faked (dev_tools.h): taken by start_run_worker.
+    // The next run started is faked (dev_tools.h): taken by start_run.
     FakeRun fake_run_{};                // none
     bool dev_fake_run_active_ = false;  // the run under way is a faked one
     // A failure, kept until clicked; `details`, where set, the whole reason
@@ -891,7 +890,15 @@ private:
     std::variant<VmafJob, QString> job_for(const RowData& row_data) const;
     void begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                    long long already_scored);
-    void start_run_worker(std::vector<VmafJob> jobs);
+    void start_run(std::vector<VmafJob> jobs);
+    // Where job_rows_'s `row_data` saves its scores, as the run starts: none
+    // for a raw stream's reference or a raw YUV file, which the saved scores
+    // cannot know again.
+    std::optional<SaveTarget> save_target_of(const RowData& row_data) const;
+    // Each event of the run, on the window's thread, to its handler.
+    void on_run_event(const RunEvent& event);
+    void on_job_scores(const run_events::JobScores& scores);
+    void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
     bool confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows);
     // Starts waiting for the GPU checks the run needs, unless they are done:
@@ -947,9 +954,7 @@ private:
     void complete_run_record();
     // This machine, with the FFmpeg the window found.
     MachineFacts current_machine() const;
-    // on_job_finished's parts.
-    void save_job_result(std::size_t job, const RowData& row_data, const ComparisonResult& result,
-                         const QString& label);
+    // on_job_finished's part.
     std::shared_ptr<CompletedRun> make_completed_run(const RowData& row_data, const ComparisonResult& result,
                                                      const QString& label, bool final);
     void on_job_partially_failed(int index, const ComparisonResult& result, const QString& message,
@@ -959,7 +964,9 @@ private:
     // Sends the run's notification, where Settings > Notifications asks for
     // one (on_all_finished), and says how it went in the status bar and log.
     void notify_run_end();
-    void on_run_thread_finished(RunWorker* worker);
+    // The run has ended, its saves written: on_all_finished, then the run is
+    // let go, and with it its jobs and the results they carry.
+    void on_run_ended();
 
     Settings settings_;
     // The process's (session.h): the saved scores' services, set up from
@@ -1060,13 +1067,15 @@ private:
     // The run under way, or the last one, by its jobs' indexes. Its jobs'
     // rows are held as rows, not positions, so that a row moved or removed
     // during the run never takes another's result; with the options and
-    // display each job started with.
-    RunWorker* worker_ = nullptr;
+    // display each job started with, and where it saves its scores. The run
+    // is under way until it is let go (on_run_ended).
+    std::unique_ptr<ComparisonRun> run_;
     std::vector<std::shared_ptr<RowData>> job_rows_;
     // Rows whose after-run export waits for their CVVDP display rows (export_when_whole).
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
     std::vector<VmafOptions> job_options_;
     std::vector<CvvdpSettings> job_cvvdp_;
+    std::vector<std::optional<SaveTarget>> job_saves_;
     int run_failed_count_ = 0;
     Notifier* notifier_ = nullptr;  // made at the first run-end notification
     int run_partial_count_ = 0;  // videos with some metrics failed, the rest scored
@@ -1077,7 +1086,7 @@ private:
     double paused_total_ = 0;
     std::optional<double> paused_since_;
     // The run's record, completed as it ends, and each job's facts
-    // (RunWorker::job_facts), for the CompletedRuns it makes.
+    // (run_events::JobFacts), for the CompletedRuns it makes.
     std::shared_ptr<RunRecord> run_record_;
     std::vector<std::shared_ptr<const RunFacts>> job_facts_;
     RunHold run_hold_ = RunHold::none;
