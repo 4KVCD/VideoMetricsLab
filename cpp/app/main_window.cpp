@@ -261,7 +261,8 @@ MainWindow::MainWindow(Settings settings, Session& session)
     // the status line, not in a dialog: a dialog taking the focus minutes
     // later would be worse than the failure it announces.
     file_writes_ = new FileWrites(session_.writes(), this);
-    // How exports went, said beside the tabs (build_tab_corner lays it out).
+    // What an action did, said at the right of the window's status line
+    // (build_ui lays it out).
     export_indicator_ = new ExportIndicator;  // Details: a tooltip beside it, no window
     exports_ = std::make_unique<Exports>(Exports::Parts{
         .settings = settings_,
@@ -653,8 +654,7 @@ void MainWindow::reopen_videos(const QString& reference, const QStringList& test
 }
 
 void MainWindow::show_status(const QString& text) {
-    status_label_->setText(text);
-    status_label_->setToolTip(QString());  // a tooltip of the line before (Cannot be compared's) goes with it
+    status_label_->set_text(text);  // the tooltip: all of it where it is cut, else none
 }
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
@@ -757,6 +757,18 @@ void MainWindow::build_ui() {
     // window is too small for it (ScrollingPage).
     tabs_ = new QuietTabWidget;
     root->addWidget(tabs_, 1);
+
+    // The window's one status line, under the tabs and seen from every one
+    // (issue #262): what is going on at the left (show_status), what an
+    // action did at the right (the indicator). A line too long for it is cut
+    // short, all of it in its tooltip, rather than widen the window.
+    auto* status_row = new QHBoxLayout;
+    status_row->setContentsMargins(6, 0, 0, 0);  // the text in line with the indicator's
+    status_label_ = new ElidedLabel;
+    status_label_->setObjectName("statusLine");
+    status_row->addWidget(status_label_, 1);
+    status_row->addWidget(export_indicator_);
+    root->addLayout(status_row);
 #ifdef VML_NATIVE_PLAYBACK
     // The pointer on Video Compare's tab starts making what its playback
     // first needs (FrameComparePanel::prepare_playback, about 130 ms) in the
@@ -1112,9 +1124,8 @@ void MainWindow::make_title_buttons() {
 #endif
     if (title_buttons_ == nullptr) {
         // No bar of the app's own (another system, or a contrast theme): at
-        // the tab bar's right end, before the export indicator and Export,
-        // so that Export is last as it is under the app's bar
-        // (build_tab_corner).
+        // the tab bar's right end, before Export, so that Export is last as
+        // it is under the app's bar (build_tab_corner).
         title_buttons_ = new TitleButtons;
         static_cast<QBoxLayout*>(tab_corner_->layout())->insertWidget(0, title_buttons_);
         tab_corner_->layout()->setAlignment(title_buttons_, Qt::AlignBottom);  // as the corner alone: on the tab pane
@@ -1632,8 +1643,6 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_notice_, 1);
     layout->addLayout(run_row);
 
-    status_label_ = new QLabel;
-    layout->addWidget(status_label_);
     // One line of text per running video (job_runner.h's
     // max_videos_in_flight), built once and hidden: lines appearing and
     // disappearing mid-run would shift everything below them.

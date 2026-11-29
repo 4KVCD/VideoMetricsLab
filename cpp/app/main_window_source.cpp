@@ -393,7 +393,7 @@ void MainWindow::show_ready() {
     // Only in place of the "Reading..." message: anything else on the status
     // line is a message for the user, which a reader finishing a moment
     // later must not overwrite.
-    const QString text = status_label_->text();
+    const QString text = status_label_->full_text();
     if (text.isEmpty() || text == reading_text_) {
         show_status(app::tr("Ready."));
     }

@@ -1,6 +1,6 @@
 // How the window says what an action did (issue #224, then every outcome:
 // docs/ARCHITECTURE.md, "Asking and telling the user"): the indicator at the
-// tab bar's right end (ExportIndicator), in place of the windows that said
+// right of the window's status line (ExportIndicator), in place of the windows that said
 // "Export complete" or "Export failed" and of the status lines and footers
 // that said what a click had done. No export opens a window to say it
 // worked.
@@ -63,7 +63,7 @@ QString saved_text(const QStringList& files);
 // The folder the files were saved in, for Open folder: the first file's.
 QString saved_folder(const QStringList& files);
 
-// At the tab bar's right end: "Saving..." while an export is written,
+// At the right of the status line: "Saving..." while an export is written,
 // "Saved 2 files · Open folder" once it is (fading after a few seconds, with
 // no window, sound or focus taken), and "Not saved: {why} · Details" in the
 // error color where it failed, kept until clicked.

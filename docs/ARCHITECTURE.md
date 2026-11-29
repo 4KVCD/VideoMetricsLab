@@ -308,8 +308,7 @@ window is built, and not in a contrast theme, where the system's colours
 belong. Its three buttons
 (`TitleButtons`: a run's progress, the theme, an update) are there on
 every system: in the bar, or at the tab bar's right end where there is none,
-before the export indicator and the Export button, which is the tab bar's
-last. The progress button is
+before the Export button, which is the tab bar's last. The progress button is
 always there; what it shows (Ready, the run's progress, Done or Cancelled
 until the ticks change) is `RunBadge`'s (`app/run_badge.h`).
 
@@ -396,12 +395,14 @@ not the first. Each rule here is one a reviewer can check.
 
 - **What an action did goes up; what is going on stays.** An outcome (a
   setting saved, rows added, a preset deleted, an export written, a write
-  that failed) goes to the tab bar's indicator
-  (`ExportIndicator::show_note`, `MainWindow::notify_done` and
-  `notify_failed`): a line at a tab's foot was missed. Done fades; a
+  that failed) goes to the indicator, at the right of the window's status
+  line under the tabs (`ExportIndicator::show_note`, `MainWindow::notify_done`
+  and `notify_failed`): a line at a tab's foot was missed. Done fades; a
   failure, and what must not be missed (a restart a setting needs), stays
   until clicked. A run's end is the run badge's (its tooltip says how each
-  video ended) and the Videos tab's status line, not the indicator's. A state (a run's progress, "Reading...", a
+  video ended) and the status line's left part (`show_status`), not the
+  indicator's. The status line is the window's one place for status (issue
+  #262), seen from every tab; nothing is said beside Export. A state (a run's progress, "Reading...", a
   count, a preview, a warning about the table) stays on the line beside
   what it describes; so does what a control's own row says of a click on
   it (Delete...'s result, drawn bold, then faded to its muted line; Remove
@@ -410,13 +411,14 @@ not the first. Each rule here is one a reviewer can check.
   once, in the app's own question: Restart now or Later.
   Later, and any change during a run (a restart would stop it), leaves a
   note in the indicator until clicked.
-- **A line in the tab bar's indicator** (`ExportIndicator`: an export's
-  outcome, `show_note`'s line of what a click did) goes through that one
-  widget, never a label of its own beside it. It fades by its opacity and
-  then hides keeping its room (`retainSizeWhenHidden`), so the tab bar's
-  corner is never laid out again as it goes: laid out again, the buttons
-  beside it were drawn over for a frame, a flash where the line had just
-  faded. A failure stays until clicked; a note never replaces one.
+- **A line in the indicator** (`ExportIndicator`: an export's outcome,
+  `show_note`'s line of what a click did) goes through that one widget,
+  never a label of its own beside it. It fades by its opacity and then
+  hides keeping its room (`retainSizeWhenHidden`), so the status line is
+  never laid out again as it goes. A failure stays until clicked; a note
+  never replaces one. Neither part of the status line widens the window: a
+  line too long for it is cut, all of it in its tooltip (`ElidedLabel` on
+  the left, the indicator's own limit on the right).
 - **An action that can't run yet is disabled**, its tooltip saying why, rather
   than enabled and then refusing in a window.
 - **A destructive action that can be redone is clicked twice**
@@ -535,7 +537,7 @@ numbered alike (`unique_output_names`). The user's own choice in a save
 dialog is the exception: they were asked.
 
 **Confirmation is the indicator** (`ExportIndicator`, export_indicator.h)
-beside the Export button: "Saving..." while an export is written, "Saved 2
+at the right of the status line: "Saving..." while an export is written, "Saved 2
 files · Open folder" once it is (it fades), "Not saved: {why} · Details"
 where it failed (kept until clicked). No export opens a window to say it
 worked, or a status line to say where; a refusal is said on the grayed

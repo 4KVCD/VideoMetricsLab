@@ -633,6 +633,29 @@ TEST_F(Appearance, EveryControlInModernHasANameAndARole) {
     EXPECT_TRUE(missing.isEmpty()) << missing.size() << " without:\n" << missing.join('\n').toStdString();
 }
 
+// Issue #262: the window's one status line, under the tabs, never widens the
+// window: a long line on either side (a path, a long translation) is cut,
+// all of it in its tooltip.
+TEST_F(Appearance, ALongStatusLineNeverWidensTheWindow) {
+    auto* status = window_->findChild<ElidedLabel*>("statusLine");
+    auto* indicator = window_->findChild<ExportIndicator*>();
+    ASSERT_NE(status, nullptr);
+    ASSERT_NE(indicator, nullptr);
+    const int widest = window_->minimumSizeHint().width();
+    const QString going_on = QStringLiteral("Reading Y:/") + QString(600, 'x');
+    const QString done = QStringLiteral("Graphs exported to Y:/") + QString(600, 'y');
+    status->set_text(going_on);
+    indicator->show_note(done, ExportIndicator::Note::kept);
+    QApplication::processEvents();
+    EXPECT_LE(window_->minimumSizeHint().width(), widest);
+    EXPECT_EQ(status->toolTip(), going_on);
+    if (const QString folder = qEnvironmentVariable("VML_UI_SNAPSHOTS"); !folder.isEmpty()) {
+        window_->grab().save(QDir(folder).filePath(QStringLiteral("status-line-long.png")));
+    }
+    indicator->dismiss_note(done);
+    status->clear_text();
+}
+
 // No tab has a divider to drag (the Videos tab had two, Worst Frames one):
 // each pane keeps its place and room, and none can be dragged shut.
 TEST_F(Appearance, NoTabHasADividerToDrag) {

@@ -108,6 +108,26 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     EXPECT_FALSE(indicator.isVisible());
 }
 
+// A long line (a path, a long translation) is cut, all of it in the tooltip:
+// the indicator shares the window's status line, which it must never widen
+// (issue #262).
+TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
+    ExportIndicator indicator;
+    indicator.show();
+    auto* line = indicator.findChild<QLabel*>();
+    ASSERT_NE(line, nullptr);
+    const int widest = line->fontMetrics().averageCharWidth() * 130;  // 90 for the text, the rest its words
+    const QString long_note = "Graphs exported to Y:/" + QString(400, 'x');
+    indicator.show_note(long_note, ExportIndicator::Note::kept);
+    EXPECT_LT(indicator.sizeHint().width(), widest);
+    EXPECT_TRUE(line->toolTip().contains(long_note));
+    EXPECT_EQ(indicator.accessibleName(), long_note);  // said whole to a screen reader
+    indicator.show_outcome({{"Y:/" + QString(400, 'y') + ".json"}, {}, {}});
+    EXPECT_LT(indicator.sizeHint().width(), widest);
+    indicator.show_outcome({{}, "Could not write " + QString(400, 'z'), "all of it"});
+    EXPECT_LT(indicator.sizeHint().width(), widest);
+}
+
 // A write queued with what to call when it is done calls it on the window's
 // thread, with the error where it failed, and not write_failed then.
 TEST(ExportIndicator, AWriteSaysHowItWent) {

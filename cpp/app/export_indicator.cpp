@@ -7,6 +7,7 @@
 #include <QDesktopServices>
 #include <QEvent>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QImage>
@@ -30,8 +31,15 @@ namespace {
 // How long "Saved" stays before it fades, and how long the fade takes.
 constexpr int saved_shown_ms = 6000;
 constexpr int fade_ms = 600;
-// The most of a failure's reason the indicator shows.
-constexpr int failure_shown_chars = 90;
+// The widest a line's own text is shown: as wide as this many of the font's
+// average characters (about 600 pixels at 100 %, whatever the script). A
+// longer one (a path, a long translation) is cut, all of it in the tooltip,
+// so that it never widens the window.
+constexpr int shown_chars = 90;
+
+QString fitted(const QFontMetrics& metrics, const QString& text) {
+    return metrics.elidedText(text.simplified(), Qt::ElideRight, metrics.averageCharWidth() * shown_chars);
+}
 
 }  // namespace
 
@@ -118,9 +126,9 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     });
     label_->installEventFilter(this);
     layout->addWidget(label_);
-    // Hidden, it keeps its room: the tab bar's corner then isn't laid out
-    // again as it goes, which drew the buttons beside it a few pixels over
-    // for a frame, a flash where the line had just faded (2026-11-25).
+    // Hidden, it keeps its room: the status line then isn't laid out again
+    // as it goes. (In the tab bar's corner, before issue #262, laying out
+    // again drew the buttons beside it a few pixels over for a frame.)
     QSizePolicy keep = sizePolicy();
     keep.setRetainSizeWhenHidden(true);
     setSizePolicy(keep);
@@ -216,63 +224,81 @@ void ExportIndicator::dismiss_note(const QString& note) {
 QString ExportIndicator::text() const { return label_->text(); }
 
 void ExportIndicator::show_text() {
+    if (state_ == State::idle) {
+        hide();
+        return;
+    }
     const auto link = [](const QString& target, const QString& text) {
         return QStringLiteral("<a href=\"%1\" style=\"color: %2;\">%3</a>")
             .arg(target, theme::color("link").name(), text.toHtmlEscaped());
     };
     const QString dot = QStringLiteral(" &middot; ");
-    QString text;
+    // The line, its own words (a note, a saved file's name, a failure's
+    // reason) passed through `fit`.
+    const auto compose = [&](const std::function<QString(const QString&)>& fit) -> QString {
+        switch (state_) {
+        case State::idle:
+            break;
+        case State::saving:
+            return QStringLiteral("<span style=\"color: %1;\">%2</span>")
+                .arg(theme::color("muted").name(), app::tr("Saving...").toHtmlEscaped());
+        case State::note:
+        case State::kept_note:
+            return state_ == State::note && note_done_
+                       ? QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
+                             .arg(theme::color("good").name(), fit(note_).toHtmlEscaped())
+                       : fit(note_).toHtmlEscaped();
+        case State::saved:
+            return QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
+                       .arg(theme::color("good").name(), fit(saved_text(outcome_.files)).toHtmlEscaped()) +
+                   dot + link(QStringLiteral("open"), app::tr("Open folder"));
+        case State::failed:
+            if (note_failed_) {  // a note's: the cross and the line, all of it in the tooltip
+                return QStringLiteral("<span style=\"color: %1;\">&#x2715; %2</span>")
+                    .arg(theme::color("failed").name(), fit(note_).toHtmlEscaped());
+            }
+            // An export's: all of its reason is in Details and the tooltip.
+            return QStringLiteral("<span style=\"color: %1;\">&#x2715; <b>%2</b> %3</span>")
+                       .arg(theme::color("failed").name(), app::tr("Not saved:").toHtmlEscaped(),
+                            fit(outcome_.error).toHtmlEscaped()) +
+                   dot + link(QStringLiteral("details"), app::tr("Details"));
+        }
+        return QString();
+    };
+    // Shown cut to fit (fitted), so that it never widens the window; said
+    // whole.
+    const QFontMetrics metrics = label_->fontMetrics();
+    const QString text = compose([&metrics](const QString& words) { return fitted(metrics, words); });
+    const QString whole = compose([](const QString& words) { return words.simplified(); });
+    const bool cut = text != whole;
+    label_->setText(text);
+    QString tooltip;
     switch (state_) {
     case State::idle:
-        hide();
-        return;
+        break;
     case State::saving:
-        text = QStringLiteral("<span style=\"color: %1;\">%2</span>")
-                   .arg(theme::color("muted").name(), app::tr("Saving...").toHtmlEscaped());
+        tooltip = saving_why_;
         break;
     case State::note:
+        tooltip = cut ? note_ : QString();
+        break;
     case State::kept_note:
-        text = state_ == State::note && note_done_
-                   ? QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
-                         .arg(theme::color("good").name(), note_.toHtmlEscaped())
-                   : note_.toHtmlEscaped();
+        tooltip = (cut ? note_ + QStringLiteral("\n\n") : QString()) + app::tr("Click to dismiss.");
         break;
     case State::saved:
-        text = QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
-                   .arg(theme::color("good").name(), saved_text(outcome_.files).toHtmlEscaped()) +
-               dot + link(QStringLiteral("open"), app::tr("Open folder"));
+        tooltip = outcome_.files.join(QLatin1Char('\n'));
         break;
-    case State::failed: {
-        if (note_failed_) {  // a note's: the cross and the line, all of it in the tooltip
-            text = QStringLiteral("<span style=\"color: %1;\">&#x2715; %2</span>")
-                       .arg(theme::color("failed").name(), note_.toHtmlEscaped());
-            break;
-        }
-        // A long reason cut short, so that the tabs keep their room: all of
-        // it is in Details and the tooltip.
-        QString why = outcome_.error.simplified();
-        if (why.size() > failure_shown_chars) {
-            why = why.left(failure_shown_chars - 1).trimmed() + QChar(0x2026);
-        }
-        text = QStringLiteral("<span style=\"color: %1;\">&#x2715; <b>%2</b> %3</span>")
-                   .arg(theme::color("failed").name(), app::tr("Not saved:").toHtmlEscaped(), why.toHtmlEscaped()) +
-               dot + link(QStringLiteral("details"), app::tr("Details"));
+    case State::failed:
+        tooltip = note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_) : outcome_.details;
         break;
     }
-    }
-    label_->setText(text);
-    label_->setToolTip(state_ == State::failed && note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_)
-                       : state_ == State::kept_note        ? app::tr("Click to dismiss.")
-                       : state_ == State::failed           ? outcome_.details
-                       : state_ == State::saved ? outcome_.files.join(QLatin1Char('\n'))
-                       : state_ == State::note  ? QString()
-                                                : saving_why_);
+    label_->setToolTip(tooltip);
     const bool appearing = isHidden();
     show();
     // Said to a screen reader as it appears or changes, as Windows' own
     // notices are: the indicator takes no focus, so nothing else would
     // read it. Not again when only restyled (changeEvent).
-    const QString said = QTextDocumentFragment::fromHtml(text).toPlainText().simplified();
+    const QString said = QTextDocumentFragment::fromHtml(whole).toPlainText().simplified();
     if (appearing || said != accessibleName()) {  // the same line again, after it went, is said again
         setAccessibleName(said);
         QAccessibleAnnouncementEvent announcement(this, said);

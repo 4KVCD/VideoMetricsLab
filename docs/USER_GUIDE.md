@@ -196,15 +196,17 @@ boxes and the selection in the accent.
 
 A new language shows when the app is next started: the app offers to
 restart now (**Restart now**, which reopens the videos open if Reopen the
-videos is ticked) or **Later**, which leaves a note in the title bar until
+videos is ticked) or **Later**, which leaves a note on the status line until
 you click it. During a run there's only the note: restarting would stop
 it.
 
-What an action did shows at the right end of the tab bar, beside Export:
-"Settings saved.", rows added, a preset saved, a log exported. A success
-fades after a few seconds; a failure and a restart to make stay until you
-click them. How a run ended shows in the title bar's run status (hover it
-for each video's outcome) and under **Calculate metrics**. **Accent** is the system's
+The window has one status line, along its bottom, seen from every tab.
+At its left, what is going on: a run's progress, "Reading...", how a run
+ended (the title bar's run status says it too; hover it for each video's
+outcome). At its right, what an action did: "Settings saved.", rows added,
+a preset saved, a log exported. A success fades after a few seconds; a
+failure and a restart to make stay until you click them. A line too long
+to fit is cut short; hover it to read all of it. **Accent** is the system's
 (**Same as Windows**), one of six colours, a colour picked with **Custom...**,
 or one typed as `#RRGGBB` in the box beside it; text on it is dark or light,
 whichever reads. **Theme** is the
@@ -1406,7 +1408,7 @@ There are two ways to save, and one place that says how it went:
   include, the weak segment rules, and the folder (**Change...**). Its
   ticks are Settings' **Exports include**, below: a change in either is
   the other's.
-- **How it went:** beside Export, "Saved 2 files · Open folder" once
+- **How it went:** at the right of the status line, "Saved 2 files · Open folder" once
   written (it fades), or "Not saved: ... · Details" where it failed. No
   window opens to say an export worked.
 

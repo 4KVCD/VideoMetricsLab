@@ -965,7 +965,7 @@ private:
     FileWrites* file_writes_ = nullptr;
     // Made with file_writes_ and the indicator, before the panels (their save
     // buttons ask it); destroyed after the members whose ends may export.
-    ExportIndicator* export_indicator_ = nullptr;  // laid out by build_tab_corner
+    ExportIndicator* export_indicator_ = nullptr;  // laid out by build_ui, in the status line
     std::unique_ptr<Exports> exports_;
     // Test streams read after their scores are saved: shared with the writes
     // that queue them, which can outlive the window's other members.
@@ -1085,15 +1085,14 @@ private:
     ToolsStatus tools_status_;
     // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
-    // The tab bar's right end (build_tab_corner), and the indicator there
-    // that says how each export went.
+    // The tab bar's right end (build_tab_corner).
     QWidget* tab_corner_ = nullptr;
     // The Export button there, and its panel.
     QPushButton* tab_export_button_ = nullptr;
     ExportPanel* export_panel_ = nullptr;
     // Graph exports waiting for their bitrate (export_queue.h).
     ExportQueue* export_queue_ = nullptr;
-    QLabel* status_label_ = nullptr;
+    ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)
     JobLines job_lines_;  // one line per running video, under the Run button
     // Last, so that it goes first: no read's or lookup's answer reaches a
     // window being destroyed.

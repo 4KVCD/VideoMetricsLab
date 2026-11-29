@@ -277,7 +277,7 @@ void MainWindow::stop_waiting_for_saved_scores() {
 }
 
 void MainWindow::show_waiting_to_run(const QString& text) {
-    status_before_waiting_ = status_label_->text();
+    status_before_waiting_ = status_label_->full_text();
     show_status(text);
     run_button_->setEnabled(false);
     cancel_button_->setEnabled(true);
@@ -286,7 +286,7 @@ void MainWindow::show_waiting_to_run(const QString& text) {
 void MainWindow::stop_showing_waiting_to_run(const QString& text) {
     run_button_->setEnabled(true);
     cancel_button_->setEnabled(false);
-    if (status_label_->text() == text) {
+    if (status_label_->full_text() == text) {
         show_status(status_before_waiting_);
     }
 }
@@ -460,7 +460,7 @@ void MainWindow::start_count_run(const std::vector<int>& checked) {
     run_book_.start_count(rows_at(checked));
     counting_saved_ = false;
     run_hold_ = RunHold::none;
-    status_before_count_run_ = status_label_->text();
+    status_before_count_run_ = status_label_->full_text();
     set_run_ui_active(true);
     pause_button_->setEnabled(false);
     start_run({});

@@ -28,9 +28,10 @@
 namespace vml::app {
 
 void MainWindow::build_tab_corner() {
-    // The tab bar's right end: the indicator, then the Export button (the
-    // archive's panel), last. The title buttons join them there, before
-    // them, where the window has no title bar of its own (make_title_buttons).
+    // The tab bar's right end: the Export button (the archive's panel), last.
+    // The title buttons join it there, before it, where the window has no
+    // title bar of its own (make_title_buttons). Nothing else: what is going
+    // on and what an action did are the status line's, under the tabs.
     if (tab_corner_ != nullptr) {
         return;
     }
@@ -46,14 +47,6 @@ void MainWindow::build_tab_corner() {
     // below: the corner is a row shorter than the button's 28 (Modern's
     // button), and a margin there cut off its bottom border instead.
     theme::modern_margins(tab_corner_, QMargins(0, 1, 2, 0));
-    // The indicator (made with the window, as exports_ says through it) and
-    // Export, in a row of their own.
-    auto* exports = new QWidget;
-    auto* layout = new QHBoxLayout(exports);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
-    corner->addWidget(exports);
-    layout->addWidget(export_indicator_);
     tab_export_button_ = new QPushButton(app::tr("Export"));
     tab_export_button_->setObjectName("tabExportButton");
     tab_export_button_->setIcon(export_icon(tab_export_button_));
@@ -65,7 +58,7 @@ void MainWindow::build_tab_corner() {
         build_export_panel();
         export_panel_->open_under(tab_export_button_);
     });
-    layout->addWidget(tab_export_button_);
+    corner->addWidget(tab_export_button_);
     tabs_->setCornerWidget(tab_corner_, Qt::TopRightCorner);
     tab_corner_->show();
 }
