@@ -1,17 +1,10 @@
 #include "notifier.h"
 
-#include <QByteArray>
 #include <QDateTime>
 #include <QLocale>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QTimer>
-#include <QUrl>
+#include <QMetaObject>
 
 #include <algorithm>
-#include <cmath>
-#include <optional>
 
 #include "i18n.h"
 #include "row_state.h"
@@ -90,58 +83,35 @@ QStringList notification_problems(const NotificationPlan& plan) {
     return lines;
 }
 
-Notifier::Notifier(QObject* parent) : QObject(parent), network_(new QNetworkAccessManager(this)) {}
+Notifier::Notifier(QObject* parent) : QObject(parent) {}
+
+Notifier::~Notifier() {
+    stopping_ = true;
+    sending_.clear();  // joins each thread; an answer they still post is dropped with this object
+}
 
 void Notifier::send(const std::vector<NotificationRequest>& requests) {
+    sending_.remove_if([](const Sending& one) { return one.done.load(); });
     for (const NotificationRequest& item : requests) {
         ++pending_;
-        post(item, false);
+        Sending& one = sending_.emplace_back();
+        one.thread.emplace([this, item, &one] {
+            const NotificationAnswer answer = send_notification(item, [this] { return stopping_.load(); });
+            if (!answer.stopped) {
+                QMetaObject::invokeMethod(this, [this, item, answer] { finish(item, answer); }, Qt::QueuedConnection);
+            }
+            one.done = true;
+        });
     }
 }
 
-void Notifier::finish(const QString& service, const QString& error) {
+void Notifier::finish(const NotificationRequest& item, const NotificationAnswer& answer) {
     --pending_;
-    emit sent(service, error);
-}
-
-void Notifier::post(const NotificationRequest& item, bool again) {
-    const QUrl url(QString::fromStdString(item.url));
-    const QString service = QString::fromStdString(item.service);
-    if (url.scheme() != "https" && !(item.plain_http && url.scheme() == "http")) {
-        finish(service, item.plain_http ? app::tr("its address isn't an http or https URL")
-                                           : app::tr("its address isn't an https URL"));
-        return;
-    }
-    QNetworkRequest request(url);
-    request.setHeader(QNetworkRequest::ContentTypeHeader, QByteArray::fromStdString(item.content_type));
-    request.setHeader(QNetworkRequest::UserAgentHeader, "VideoMetricsLab/" VML_VERSION);
-    for (const auto& [name, value] : item.headers) {
-        request.setRawHeader(QByteArray::fromStdString(name), QByteArray::fromStdString(value));
-    }
-    // A webhook's URL is its key: never followed elsewhere.
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    request.setTransferTimeout(20000);
-    QNetworkReply* reply = network_->post(request, QByteArray::fromStdString(item.body));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, item, service, again] {
-        reply->deleteLater();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status >= 200 && status < 300) {
-            finish(service, QString());
-            return;
-        }
-        const std::string body = reply->readAll().toStdString();
-        // Discord asks to wait a moment when sent to too often: once, a short wait.
-        if (const std::optional<double> wait = retry_after(status, body); wait && *wait <= 5.0 && !again) {
-            QTimer::singleShot(static_cast<int>(std::lround(*wait * 1000)), this, [this, item] { post(item, true); });
-            return;
-        }
-        // Qt's text can hold the URL, which for a webhook is its key, or its
-        // path alone (the token in it); an answer could repeat a key.
-        const std::string why = status == 0 ? reply->errorString().toStdString()
-                                : body.empty() ? "HTTP " + std::to_string(status)
-                                               : "HTTP " + std::to_string(status) + ": " + service_answer(body);
-        finish(service, QString::fromStdString(without_secrets(why, item)));
-    });
+    const QString error = answer.sent           ? QString()
+                          : !answer.refused_url ? QString::fromStdString(answer.error)
+                          : item.plain_http     ? app::tr("its address isn't an http or https URL")
+                                                : app::tr("its address isn't an https URL");
+    emit sent(QString::fromStdString(item.service), error);
 }
 
 }  // namespace vml::app

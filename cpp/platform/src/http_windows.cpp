@@ -3,7 +3,9 @@
 
 #include <winhttp.h>
 
+#include <algorithm>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -50,24 +52,36 @@ std::string last_error(const char* what) {
 // One deadline for the whole request. WinHttpSetTimeouts gives each step
 // (finding the host, connecting, sending, receiving) the whole timeout, so a
 // host slow at each step could hold the run's end for four times as long,
-// for each service. At the deadline the request's handle is closed, which
-// ends the WinHTTP call waiting on it, as curl's --max-time ends curl.
+// for each service. At the deadline, or once the caller's `stop` says so
+// (asked every 100 ms), the request's handle is closed, which ends the
+// WinHTTP call waiting on it, as curl's --max-time ends curl.
 class Deadline {
 public:
-    Deadline(HINTERNET request, std::chrono::milliseconds timeout)
-        : request_(request), watch_([this, timeout] {
+    Deadline(HINTERNET request, std::chrono::milliseconds timeout, const std::function<bool()>& stop)
+        : request_(request), watch_([this, timeout, &stop] {
+              const auto deadline = std::chrono::steady_clock::now() + timeout;
               std::unique_lock lock(mutex_);
-              if (!woken_.wait_for(lock, timeout, [this] { return stopped_; })) {
-                  WinHttpCloseHandle(request_);
-                  closed_ = true;
+              while (!stopped_) {
+                  if (stop && stop()) {
+                      cancelled_ = true;
+                  }
+                  if (cancelled_ || std::chrono::steady_clock::now() >= deadline) {
+                      WinHttpCloseHandle(request_);
+                      closed_ = true;
+                      return;
+                  }
+                  woken_.wait_until(lock, std::min(deadline, std::chrono::steady_clock::now() + poll));
               }
           }) {}
     Deadline(const Deadline&) = delete;
     Deadline& operator=(const Deadline&) = delete;
     ~Deadline() { stop(); }
 
-    // Stops the watch; true when the deadline passed first, and the request's
-    // handle is closed.
+    // Whether the caller's `stop` closed the request (after stop()).
+    bool cancelled() const { return cancelled_; }
+
+    // Stops the watch; true when the deadline or the caller's `stop` came
+    // first, and the request's handle is closed.
     bool stop() {
         {
             const std::lock_guard lock(mutex_);
@@ -81,11 +95,13 @@ public:
     }
 
 private:
+    static constexpr std::chrono::milliseconds poll{100};
     HINTERNET request_;
     std::mutex mutex_;
     std::condition_variable woken_;
     bool stopped_ = false;
     bool closed_ = false;
+    bool cancelled_ = false;
     std::thread watch_;  // last: started once the rest is ready
 };
 
@@ -127,7 +143,7 @@ void exchange(HINTERNET request, const HttpRequest& asked, HttpResponse& respons
 
 }  // namespace
 
-HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout) {
+HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout, const std::function<bool()>& stop) {
     HttpResponse response;
     const std::wstring wide_url = widen(asked.url);
     URL_COMPONENTS parts{};
@@ -139,13 +155,16 @@ HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout) {
     const bool secure = cracked && parts.nScheme == INTERNET_SCHEME_HTTPS;
     if (!secure && !(cracked && asked.plain_http && parts.nScheme == INTERNET_SCHEME_HTTP)) {
         response.error = asked.plain_http ? "not an http or https URL" : "not an https URL";
+        response.refused_url = true;
         return response;
     }
     const std::wstring host(parts.lpszHostName, parts.dwHostNameLength);
     const std::wstring path = std::wstring(parts.lpszUrlPath, parts.dwUrlPathLength) +
                               std::wstring(parts.lpszExtraInfo, parts.dwExtraInfoLength);
-    const InternetHandle session(WinHttpOpen(L"VideoMetricsLab", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
+    const std::wstring agent = widen(asked.user_agent);
+    const InternetHandle session(WinHttpOpen(agent.empty() ? L"VideoMetricsLab" : agent.c_str(),
+                                             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                             WINHTTP_NO_PROXY_BYPASS, 0));
     if (session.handle == nullptr) {
         response.error = last_error("WinHttpOpen");
         return response;
@@ -166,12 +185,13 @@ HttpResponse http_post(const HttpRequest& asked, std::chrono::seconds timeout) {
     // A webhook's URL is its key: never followed elsewhere.
     DWORD no_redirects = WINHTTP_DISABLE_REDIRECTS;
     WinHttpSetOption(request.handle, WINHTTP_OPTION_DISABLE_FEATURE, &no_redirects, sizeof no_redirects);
-    Deadline deadline(request.handle, timeout);
+    Deadline deadline(request.handle, timeout, stop);
     exchange(request.handle, asked, response);
     if (deadline.stop()) {
-        request.handle = nullptr;  // closed at the deadline
+        request.handle = nullptr;  // closed at the deadline, or as the caller asked
         response = HttpResponse();
-        response.error = "no answer in time";
+        response.stopped = deadline.cancelled();
+        response.error = response.stopped ? "stopped" : "no answer in time";
     }
     return response;
 }

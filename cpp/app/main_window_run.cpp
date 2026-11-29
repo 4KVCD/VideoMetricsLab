@@ -1605,11 +1605,10 @@ void MainWindow::notify_run_end() {
     // The run as its message tells it: how it ended, how long it took, and
     // each test video asked for (rows removed during the run left out), by
     // the row's state, with its scores where it has them.
-    const RunOutcome outcome = run_was_cancelled_                               ? RunOutcome::cancelled
-                               : run_failed_count_ + run_partial_count_ > 0 ? RunOutcome::finished_with_failures
-                                                                               : RunOutcome::finished;
+    const RunOutcome outcome = run_outcome(run_was_cancelled_, run_failed_count_ + run_partial_count_ > 0);
     const double seconds = run_elapsed().value_or(0.0);
-    if (!notification_wanted(settings_, outcome, seconds)) {
+    // A service on without its keys is said below (plan_notification).
+    if (notification_skipped(settings_, outcome, seconds)) {
         return;
     }
     NotifiedRun run;

@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,39 +41,41 @@ std::vector<std::string> texts(const std::vector<NotifyLine>& lines) {
 // with the token in it, never is.
 TEST(CliNotify, SentAsTheSettingsSayAndSaid) {
     Settings settings;
-    std::vector<NotificationRequest> posted;
+    std::vector<platform::HttpRequest> posted;
     platform::HttpResponse answer{200, "{}", ""};
-    const HttpPost post = [&](const NotificationRequest& request) {
+    const NotificationPost post = [&](const platform::HttpRequest& request, const std::function<bool()>&) {
         posted.push_back(request);
         return answer;
     };
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "2026-11-19T20:00:00Z")),
-              std::vector<std::string>{"! No notification sent: no service is on in the app's Settings > Notifications"});
+    EXPECT_EQ(
+        texts(notify_run_end(settings, finished_run(), "2026-11-19T20:00:00Z", post)),
+        std::vector<std::string>{"! No notification sent: no service is on in the app's Settings > Notifications"});
     settings.pushover_enabled = true;
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "", post)),
               std::vector<std::string>{"! No notification sent to Pushover: it has no keys yet; enter them in the "
                                        "app's Settings > Notifications"});
     EXPECT_TRUE(posted.empty());
     settings.pushover_user = "user";
     settings.pushover_token = "token";
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "2026-11-19T20:00:00Z")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "2026-11-19T20:00:00Z", post)),
               std::vector<std::string>{"Notification sent to Pushover"});
     ASSERT_EQ(posted.size(), 1u);
     EXPECT_NE(posted[0].body.find("title=VideoMetricsLab%202.7%3A%20Finished"), std::string::npos);
+    EXPECT_EQ(posted[0].user_agent, "VideoMetricsLab/" VML_VERSION);
 
     settings.notify_finished = false;
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
-              std::vector<std::string>{
-                  "No notification: Settings > Notifications sends none for a run that ends Finished"});
+    EXPECT_EQ(
+        texts(notify_run_end(settings, finished_run(), "", post)),
+        std::vector<std::string>{"No notification: Settings > Notifications sends none for a run that ends Finished"});
     settings.notify_finished = true;
     settings.notify_min_minutes = 15;
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "", post)),
               std::vector<std::string>{
                   "No notification: the run was shorter than the 15 minutes Settings > Notifications asks for"});
     settings.notify_min_minutes = 0;
 
     answer = {400, R"({"errors":["application token is invalid"],"status":0})", ""};
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "", post)),
               std::vector<std::string>{
                   "! The notification to Pushover could not be sent: HTTP 400: application token is invalid"});
 
@@ -80,18 +83,18 @@ TEST(CliNotify, SentAsTheSettingsSayAndSaid) {
     settings.discord_enabled = true;
     settings.discord_webhook = "https://discord.com/api/webhooks/1/secret";
     answer = {0, "", "Could not connect to https://discord.com/api/webhooks/1/secret"};
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
-              std::vector<std::string>{
-                  "! The notification to Discord could not be sent: Could not connect to Discord"});
+    EXPECT_EQ(
+        texts(notify_run_end(settings, finished_run(), "", post)),
+        std::vector<std::string>{"! The notification to Discord could not be sent: Could not connect to Discord"});
     // curl's request line (its --verbose) has the webhook's path, token and all.
     settings.discord_webhook = "https://discord.com/api/webhooks/1/secret?wait=true";
     answer = {0, "", "> POST /api/webhooks/1/secret?wait=true HTTP/2\n[:path: /api/webhooks/1/secret]"};
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "", post)),
               std::vector<std::string>{
                   "! The notification to Discord could not be sent: > POST Discord HTTP/2\n[:path: Discord]"});
 
     settings.discord_webhook = "dpapi:AAAA";  // another user's
-    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), post, "")),
+    EXPECT_EQ(texts(notify_run_end(settings, finished_run(), "", post)),
               std::vector<std::string>{
                   "! No notification sent to Discord: its keys were saved by another Windows user or on another "
                   "PC; enter them again in the app's Settings > Notifications"});
@@ -151,6 +154,18 @@ TEST(CliNotify, CurlReadsTheRequestAsSent) {
     EXPECT_NE(platform::curl_config({"http://gotify.lan/message", "application/json", "{}", {}, true},
                                     std::chrono::seconds(20))
                   .find("proto = \"=https,http\"\n"),
+              std::string::npos);
+    // The User-Agent, and macOS's proxy (or none: directly, whatever the
+    // environment says).
+    const platform::HttpRequest named{"https://a.example/", "application/json", "{}", {}, false, "VideoMetricsLab/2.7"};
+    EXPECT_NE(platform::curl_config(named, std::chrono::seconds(20)).find("user-agent = \"VideoMetricsLab/2.7\"\n"),
+              std::string::npos);
+    EXPECT_EQ(platform::curl_config(named, std::chrono::seconds(20)).find("proxy"), std::string::npos);
+    const std::string proxied = platform::curl_config(named, std::chrono::seconds(20),
+                                                      platform::CurlProxy{"http://proxy.lan:3128", "me", "p\"w"});
+    EXPECT_NE(proxied.find("proxy = \"http://proxy.lan:3128\"\n"), std::string::npos);
+    EXPECT_NE(proxied.find("proxy-user = \"me:p\\\"w\"\n"), std::string::npos);
+    EXPECT_NE(platform::curl_config(named, std::chrono::seconds(20), platform::CurlProxy{}).find("noproxy = \"*\"\n"),
               std::string::npos);
 }
 

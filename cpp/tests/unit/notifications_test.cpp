@@ -5,6 +5,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -85,26 +87,56 @@ TEST(Notifications, TemplatesFillInTheRun) {
     EXPECT_EQ(render_notification("{outcome}{videos}", run, ""), "Finished with failures");
 }
 
-// A message only for the outcomes asked for, for runs at least as long as
-// asked, and only with a service that has its keys.
-TEST(Notifications, WantedOnlyAsAsked) {
+// A message only with a service on, for the outcomes asked for, for runs at
+// least as long as asked; a service on without its keys is no reason to
+// skip it (plan_notification says it).
+TEST(Notifications, SkippedOnlyAsAsked) {
     Settings settings;
-    EXPECT_FALSE(notification_wanted(settings, RunOutcome::finished, 600));  // no service yet
-    settings.discord_enabled = true;
-    settings.discord_webhook = "https://discord.com/api/webhooks/1/abc";
-    EXPECT_TRUE(notification_wanted(settings, RunOutcome::finished, 0));
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::finished, 600), NotificationSkip::no_service);
+    settings.pushover_enabled = true;  // without its keys
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::finished, 0), std::nullopt);
     settings.notify_cancelled = false;
-    EXPECT_FALSE(notification_wanted(settings, RunOutcome::cancelled, 600));
-    EXPECT_TRUE(notification_wanted(settings, RunOutcome::finished_with_failures, 600));
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::cancelled, 600), NotificationSkip::outcome_off);
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::finished_with_failures, 600), std::nullopt);
     settings.notify_min_minutes = 10;
-    EXPECT_FALSE(notification_wanted(settings, RunOutcome::finished, 599));
-    EXPECT_TRUE(notification_wanted(settings, RunOutcome::finished, 600));
-    settings.discord_enabled = false;
-    settings.pushover_enabled = true;
-    settings.pushover_user = "user";
-    EXPECT_FALSE(notification_wanted(settings, RunOutcome::finished, 600));  // no token
-    settings.pushover_token = "token";
-    EXPECT_TRUE(notification_wanted(settings, RunOutcome::finished, 600));
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::finished, 599), NotificationSkip::too_short);
+    EXPECT_EQ(notification_skipped(settings, RunOutcome::finished, 600), std::nullopt);
+    EXPECT_EQ(run_outcome(true, true), RunOutcome::cancelled);
+    EXPECT_EQ(run_outcome(false, true), RunOutcome::finished_with_failures);
+    EXPECT_EQ(run_outcome(false, false), RunOutcome::finished);
+}
+
+// A service that asks to wait before sending again (Discord's 429) gets it
+// once more, after that wait, only once; a stop during the wait ends it
+// without sending again. Its keys never show in what is said.
+TEST(Notifications, SentAgainOnceWhenAskedToWait) {
+    NotificationRequest request;
+    request.service = "Discord";
+    request.url = "https://discord.com/api/webhooks/1/secret";
+    std::vector<platform::HttpResponse> answers;
+    int posts = 0;
+    const NotificationPost post = [&](const platform::HttpRequest& asked, const std::function<bool()>&) {
+        EXPECT_EQ(asked.user_agent, "VideoMetricsLab/" VML_VERSION);
+        return answers.at(static_cast<std::size_t>(posts++));
+    };
+    const platform::HttpResponse wait{429, R"({"retry_after": 0})", ""};
+    answers = {wait, {204, "", ""}};
+    EXPECT_TRUE(send_notification(request, nullptr, post).sent);
+    EXPECT_EQ(posts, 2);
+    posts = 0;
+    answers = {wait, wait};
+    const NotificationAnswer refused = send_notification(request, nullptr, post);
+    EXPECT_EQ(posts, 2);
+    EXPECT_EQ(refused.error, "HTTP 429: {\"retry_after\": 0}");
+    posts = 0;
+    answers = {wait};
+    const NotificationAnswer stopped = send_notification(request, [] { return true; }, post);
+    EXPECT_EQ(posts, 1);
+    EXPECT_TRUE(stopped.stopped);
+    EXPECT_FALSE(stopped.sent);
+    posts = 0;
+    answers = {{0, "", "Could not connect to https://discord.com/api/webhooks/1/secret"}};
+    EXPECT_EQ(send_notification(request, nullptr, post).error, "Could not connect to Discord");
 }
 
 // Pushover's form: encoded, priority kept in range, a title and message cut
@@ -204,7 +236,7 @@ TEST(Notifications, PlanSendsToTheServicesOn) {
     EXPECT_EQ(plan.bad_address, (std::vector<std::string>{"ntfy", "Slack", "Webhook"}));
     others.webhook_header = " : no name";
     EXPECT_EQ(plan_notification(others, run, "", "Webhook").bad_address, std::vector<std::string>{"Webhook"});
-    EXPECT_TRUE(notification_wanted(others, RunOutcome::finished, 0));
+    EXPECT_EQ(notification_skipped(others, RunOutcome::finished, 0), std::nullopt);
 }
 
 // Each service's request: where, its headers, and a body it takes, cut to

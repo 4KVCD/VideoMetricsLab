@@ -33,10 +33,22 @@ std::string curl_quoted(std::string_view text) {
 
 }  // namespace
 
-std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout) {
+std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout,
+                        const std::optional<CurlProxy>& proxy) {
     std::string config;
     config += "url = " + curl_quoted(request.url) + "\n";
     config += request.plain_http ? "proto = \"=https,http\"\n" : "proto = \"=https\"\n";
+    if (!request.user_agent.empty()) {
+        config += "user-agent = " + curl_quoted(request.user_agent) + "\n";
+    }
+    if (proxy && proxy->url.empty()) {
+        config += "noproxy = \"*\"\n";
+    } else if (proxy) {
+        config += "proxy = " + curl_quoted(proxy->url) + "\n";
+        if (!proxy->user.empty()) {
+            config += "proxy-user = " + curl_quoted(proxy->user + ":" + proxy->password) + "\n";
+        }
+    }
     config += "header = " + curl_quoted("Content-Type: " + request.content_type) + "\n";
     for (const auto& [name, value] : request.headers) {
         config += "header = " + curl_quoted(name + ": " + value) + "\n";

@@ -1,6 +1,6 @@
 // The Notifier's count of requests still being sent, which the window's
 // close waits on (MainWindow::closeEvent): a request counts until its answer,
-// and one refused before it is sent never counts.
+// one refused before it is sent too.
 
 #include <QHostAddress>
 #include <QSignalSpy>
@@ -39,10 +39,11 @@ TEST(Notifier, ARequestIsPendingUntilItIsAnswered) {
     ASSERT_TRUE(sent.wait(5000));
     EXPECT_EQ(sent.at(0).at(1).toString(), QString());  // taken
     EXPECT_EQ(notifier.pending(), 0);
-    // An address it won't send to is answered at once, never pending.
+    // An address it won't send to: refused, in the window's words.
     request.plain_http = false;
     notifier.send({request});
-    EXPECT_EQ(sent.size(), 2);
+    ASSERT_TRUE(sent.wait(5000));
+    EXPECT_EQ(sent.at(1).at(1).toString(), QString("its address isn't an https URL"));
     EXPECT_EQ(notifier.pending(), 0);
 }
 
