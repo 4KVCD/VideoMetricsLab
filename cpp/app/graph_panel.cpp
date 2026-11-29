@@ -16,6 +16,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QTabBar>
 #include <QTableWidget>
@@ -36,6 +37,7 @@
 #include "keyboard.h"
 #include "frame_controls.h"
 #include "i18n.h"
+#include "metric_list.h"
 #include "metric_order.h"
 #include "results_export.h"
 #include "series_colors.h"
@@ -387,18 +389,32 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     // The readout, rewritten at each move of the pointer (ReadoutLabel). It
     // is monospaced, so that its columns line up; the hint shown until the
     // first hover keeps the window's font, as the rest of the tab does (in
-    // the readout's, it would look out of place). Its height is fixed and its width
-    // capped (fit_hover_label).
+    // the readout's, it would look out of place). Its width is capped, and it
+    // scrolls in an area of a fixed height (fit_hover_label).
     hover_label_ = new ReadoutLabel(placeholder_);
     readout_font_ = QFont(QString::fromLatin1(number_font_family));
     readout_font_.setStyleHint(QFont::Monospace);
+    auto* hover_box = new QWidget;
+    auto* hover_row = new QHBoxLayout(hover_box);
+    hover_row->setContentsMargins(0, 0, 0, 0);
+    hover_row->addWidget(hover_label_, 0, Qt::AlignTop);
+    hover_row->addStretch(1);
+    readout_area_ = new QScrollArea;
+    readout_area_->setFrameShape(QFrame::NoFrame);
+    readout_area_->setWidgetResizable(true);
+    readout_area_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    readout_area_->setFocusPolicy(Qt::NoFocus);  // no Tab stop of its own: the wheel scrolls it
+    // See-through, on the card's colour as the label is: Modern's sheet
+    // gives a scroll area the window's.
+    hover_box->setObjectName("readoutBox");
+    readout_area_->setStyleSheet(
+        QStringLiteral("QScrollArea { background: transparent; } QWidget#readoutBox { background: transparent; }"));
+    readout_area_->viewport()->setAutoFillBackground(false);
+    hover_box->setAutoFillBackground(false);
+    readout_area_->setWidget(hover_box);
     fit_readout_margins();
     fit_hover_label();
-    auto* hover_row = new QHBoxLayout;
-    hover_row->setContentsMargins(0, 0, 0, 0);
-    hover_row->addWidget(hover_label_);
-    hover_row->addStretch(1);
-    layout->addLayout(hover_row);
+    layout->addWidget(readout_area_);
 
     connect(chart_, &ChartWidget::left, this, [this] { chart_->set_cursor_time(std::nullopt); });
     // GraphPanel takes the chart's hovered: the readout needs its runs.
@@ -707,9 +723,9 @@ void MetricPage::fit_hover_label() {
         lines.append(QStringLiteral("Δ (%1 − %2) = -88.88").arg(labels[0], labels[1]));
     }
     // The label shows the placeholder, in the window's font, until the
-    // pointer first comes over the chart, then the readout, never resized
-    // between them: sized to the readout alone, a short name left the
-    // placeholder cut off.
+    // pointer first comes over the chart, then the readout, as wide for
+    // both: sized to the readout alone, a short name left the placeholder
+    // cut off.
     // Its rows as shown: wrapped where the other metrics do not fit.
     lines = wrapped(lines.join(QLatin1Char('\n'))).split(QLatin1Char('\n'));
     const QStringList placeholder_lines = placeholder_.split('\n');
@@ -722,14 +738,19 @@ void MetricPage::fit_hover_label() {
     for (const QString& line : placeholder_lines) {
         width = std::max(width, hint.horizontalAdvance(line));
     }
-    // The taller of the two texts, not both: they are never shown together.
-    const int height = std::max(static_cast<int>(lines.size()) * metrics.lineSpacing(),
-                                static_cast<int>(placeholder_lines.size()) * hint.lineSpacing()) +
-                       padding;
     // A maximum, not a fixed width: the label takes no more room than its
     // text needs, and can still shrink with the window.
     hover_label_->setMaximumWidth(width + padding);
-    hover_label_->setFixedHeight(height);
+    // The label as tall as the text it shows; the area it scrolls in as tall
+    // as the hint or a readout of two lines (the time and one line), on
+    // every metric's page alike. A taller readout (more lines, or other
+    // metrics' columns wrapped onto rows of their own) scrolls within it, so
+    // that the chart above keeps one height from metric to metric: sized to
+    // each page's own text, the chart grew and shrank at a switch.
+    const int hint_height = static_cast<int>(placeholder_lines.size()) * hint.lineSpacing();
+    hover_label_->setFixedHeight(
+        (showing_readout_ ? static_cast<int>(lines.size()) * metrics.lineSpacing() : hint_height) + padding);
+    readout_area_->setFixedHeight(std::max(hint_height, 2 * metrics.lineSpacing()) + padding);
 }
 
 void MetricPage::fit_readout_margins() {
@@ -829,11 +850,13 @@ MetricPage::ReadoutRows MetricPage::readout_rows() const {
     // columns still line up: every row is laid out from the widest prefix.
     // The room is counted in the font's own advance, not one rounded to
     // whole pixels: Menlo's 7.22 px taken as 7 let rows run 20 px past the
-    // edge on macOS.
+    // edge on macOS. The room for the area's scroll bar is kept, shown or
+    // not: the rows don't change when it comes.
     const qreal char_width = std::max<qreal>(1.0, QFontMetricsF(readout_font_).horizontalAdvance(QLatin1Char('x')));
     const QMargins margins = layout() != nullptr ? layout()->contentsMargins() : QMargins();
+    const int scroll_bar = readout_area_ != nullptr ? readout_area_->verticalScrollBar()->sizeHint().width() : 0;
     const int room = static_cast<int>(
-        std::floor((width() - margins.left() - margins.right() - readout_padding) / char_width));
+        std::floor((width() - margins.left() - margins.right() - scroll_bar - readout_padding) / char_width));
     int start = 0;
     for (const QString& label : visible_labels()) {
         start = std::max(start, length_of(readout_prefix(label, 8'888'888, 0.0)));
@@ -944,6 +967,7 @@ void MetricPage::set_hover_text(const QString& text) {
             showing_readout_ = true;
             hover_label_->setFont(readout_font_);
             fit_readout_margins();
+            fit_hover_label();  // the readout's height, not the hint's
         }
         hover_label_->set_text(wrapped(text));
     }
@@ -1518,7 +1542,8 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     root->addWidget(graph_card, 1);
     root->addWidget(build_action_bar());
 
-    metric_hint_ = new QLabel(app::tr("Calculate metrics or import a run file to view graphs."));
+    metric_hint_ = new ElidedLabel;
+    metric_hint_->set_text(app::tr("Calculate metrics or import a run file to view graphs."));
     root->addWidget(metric_hint_);
 
     setup_stats_table();
@@ -1585,19 +1610,30 @@ void GraphPanel::set_preferred_metric(const std::string& key) {
 }
 
 void GraphPanel::update_metric_hint() {
-    // A note under the page: how to read the metric, or with no line to
-    // show (a tab is shown only for a metric a line has), how to get one.
+    // A note under the page: what the metric measures, as Add/remove metrics
+    // says it (the first part of its tooltip, metric_tip), then how to read
+    // its graph where that needs saying (XPSNR's infinity, CVVDP's seconds);
+    // or with no line to show (a tab is shown only for a metric a line has),
+    // how to get one. Every metric has one, so that the notes read alike.
     const MetricDefinition& metric = current_metric();
-    QString hint;
+    QStringList parts;
     if (scored_metrics().empty()) {
-        hint = app::tr("Calculate metrics or import a run file to view graphs.");
-    } else if (metric.can_be_infinite()) {
-        hint = app::tr(infinity_note, {{"label", qt_text(metric.short_label)}, {"db", infinity_plot_db}});
-    } else if (metric.kind == MetricKind::sequence) {
-        hint = app::tr(cvvdp_note);
+        parts << app::tr("Calculate metrics or import a run file to view graphs.");
+    } else {
+        parts << metric_tip(std::string(metric.key)).section(QStringLiteral("\n\n"), 0, 0);
+        if (metric.can_be_infinite()) {
+            parts << app::tr(infinity_note, {{"label", qt_text(metric.short_label)}, {"db", infinity_plot_db}});
+        } else if (metric.kind == MetricKind::sequence) {
+            parts << app::tr(cvvdp_note);
+        }
     }
-    metric_hint_->setText(hint);
-    metric_hint_->setVisible(!hint.isEmpty());
+    parts.removeAll(QString());
+    // One line on every metric's page, so that the graph keeps its height:
+    // a longer note is cut at the line's end, whole in its tooltip. (Its
+    // line kept when it is empty: the graph grew and shrank by a line at a
+    // switch between metrics with a note and those without.)
+    metric_hint_->setMinimumHeight(metric_hint_->fontMetrics().height());
+    metric_hint_->set_text(parts.join(QLatin1Char(' ')));
 }
 
 bool GraphPanel::select_available_metric() {
@@ -1759,14 +1795,15 @@ void GraphPanel::refresh_page_controls() {
 
 void GraphPanel::cap_panel_heights() {
     // The table held to four rows, measured from its own font and frame, so
-    // that it fits at any text size or display scale.
+    // that it fits at any text size or display scale. The room for the
+    // sideways scroll bar is always kept, shown or not: each metric has its
+    // own columns, so some metrics' tables scroll and others don't, and a
+    // height that followed the bar moved the table and the graph below it
+    // at a metric switch. (It also read the bar before the new columns were
+    // laid out: a switch's height was the metric before's.)
     const int row_height = stats_table_->verticalHeader()->defaultSectionSize();
     const int header_height = stats_table_->horizontalHeader()->sizeHint().height();
-    int chrome = 2 * stats_table_->frameWidth();
-    if (const QScrollBar* scroll_bar = stats_table_->horizontalScrollBar();
-        scroll_bar != nullptr && scroll_bar->isVisible()) {
-        chrome += scroll_bar->height();
-    }
+    const int chrome = 2 * stats_table_->frameWidth() + stats_table_->horizontalScrollBar()->sizeHint().height();
     stats_table_->setMaximumHeight(header_height + visible_series_rows * row_height + chrome + 2);
 }
 
