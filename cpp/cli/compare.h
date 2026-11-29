@@ -90,12 +90,7 @@ CvvdpDisplayChoice display_for(const std::vector<CvvdpDisplayChoice>& displays, 
 // separators and "." parts dropped, no separator at the end.
 std::filesystem::path python_path(const std::string& text);
 
-// `path` made absolute, from the working folder, as the window gives its
-// videos: a video's path is recorded and read again from other folders (the
-// saved scores' context.json, which the window's Saved Results reads). Links
-// are not followed and ".." is kept, as Python's path.absolute() keeps them.
-// `path` as it is where it cannot be made absolute.
-std::filesystem::path absolute_path(const std::filesystem::path& path);
+using platform::absolute_path;
 
 // A path resolved (links followed, made absolute) as text that is equal for
 // two paths of the same file, as Python compares path.resolve() with another:

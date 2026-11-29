@@ -399,6 +399,26 @@ ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
     return entry;
 }
 
+void MainWindow::take_entry(RowData& row_data, const ComparisonEntry& entry) {
+    row_data.media_path = entry.media_path;
+    row_data.options = entry.options;
+    // The entry's metric ticks and CVVDP display. Don't keep the defaults:
+    // where they leave CVVDP out, a video with CVVDP ticked would get a
+    // companion without it. The ticks FFmpeg calculates are in the options.
+    row_data.extra_metric_keys.clear();
+    for (const std::string& key : entry.metrics) {
+        if (!metric_definition(key).ffmpeg_binding) {
+            row_data.extra_metric_keys.insert(key);
+        }
+    }
+    row_data.cvvdp = entry.cvvdp;
+    row_data.cvvdp_preset = entry.cvvdp_preset;
+    row_data.cvvdp_automatic = entry.cvvdp_automatic;
+    row_data.scale_direction_pinned = entry.scale_direction_pinned;
+    row_data.film_grain_twin_of = entry.film_grain_twin_of;
+    row_data.cvvdp_display_of = entry.cvvdp_display_of;
+}
+
 int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     // A row for `entry`, a variant of `row` a builder made (comparison_list.h):
     // a made-up stand-in that compares the same file as `row` with the same
@@ -409,23 +429,7 @@ int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
     // It decodes the same file as the row it came from; what differs, the
     // saved scores tell apart through the options, the display or the film
     // grain.
-    companion.media_path = entry.media_path;
-    companion.options = entry.options;
-    // The entry's metric ticks and CVVDP display. Don't keep the defaults:
-    // where they leave CVVDP out, a video with CVVDP ticked would get a
-    // companion without it. The ticks FFmpeg calculates are in the options.
-    companion.extra_metric_keys.clear();
-    for (const std::string& key : entry.metrics) {
-        if (!metric_definition(key).ffmpeg_binding) {
-            companion.extra_metric_keys.insert(key);
-        }
-    }
-    companion.cvvdp = entry.cvvdp;
-    companion.cvvdp_preset = entry.cvvdp_preset;
-    companion.cvvdp_automatic = entry.cvvdp_automatic;
-    companion.scale_direction_pinned = entry.scale_direction_pinned;
-    companion.film_grain_twin_of = entry.film_grain_twin_of;
-    companion.cvvdp_display_of = entry.cvvdp_display_of;
+    take_entry(companion, entry);
     // A frame rate entered for its file reaches it too (enter_frame_rate):
     // not asked for it on its own as it is added.
     companion.frame_rate_asked = true;

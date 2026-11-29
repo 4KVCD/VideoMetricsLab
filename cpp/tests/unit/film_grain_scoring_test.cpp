@@ -100,6 +100,12 @@ TEST(FilmGrainScoring, EachVideoIsScoredWithOrWithoutItsGrainAsItCanBe) {
     EXPECT_EQ(film_grain_default_choice("without"), false);
     EXPECT_EQ(film_grain_default_choice(""), std::nullopt);  // ask
     EXPECT_EQ(film_grain_default_choice("With"), std::nullopt);
+    // As a video is read: a comparison file's choice first, then the other
+    // of its twin's, then Settings'.
+    EXPECT_EQ(film_grain_choice_on_read(false, true, "with"), false);
+    EXPECT_EQ(film_grain_choice_on_read(std::nullopt, false, "with"), false);
+    EXPECT_EQ(film_grain_choice_on_read(std::nullopt, std::nullopt, "without"), false);
+    EXPECT_EQ(film_grain_choice_on_read(std::nullopt, std::nullopt, ""), std::nullopt);
 }
 
 // The decoders the scores are made with and Video Compare's take one rule

@@ -272,6 +272,13 @@ std::string composed_as_typed(std::string_view name);
 std::string path_text(const std::filesystem::path& path);
 std::filesystem::path path_from_text(std::string_view utf8);
 
+// `path` made absolute, from the working folder, as the window gives its
+// videos: a video's path is recorded and read again from other folders (the
+// saved scores' context.json, which the window's Saved Results reads). Links
+// are not followed and ".." is kept, as Python's path.absolute() keeps them.
+// `path` as it is where it cannot be made absolute.
+std::filesystem::path absolute_path(const std::filesystem::path& path);
+
 // An existing file's path as a library that opens files with fopen() needs
 // it (libvmaf): on Windows in the ANSI code page, or, for a name with
 // letters the code page lacks, as its short 8.3 path, where the drive keeps

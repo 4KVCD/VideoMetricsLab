@@ -112,6 +112,9 @@ struct RowData {
     // row's while the twin is in the table (film_grain_twinned): the two
     // always compare with and without.
     std::optional<std::filesystem::path> film_grain_twin_of;
+    // The film grain choice a comparison file gave it (Open comparison),
+    // taken in place of Settings' default once it is read.
+    std::optional<bool> film_grain_from_list;
     // For a row added to score CVVDP alone on another display
     // (synthetic_cvvdp_display_variant_path): the path of the row it scores
     // the display for, whose entry lists it in Export results.

@@ -825,6 +825,9 @@ void MainWindow::set_run_ui_active(bool active) {
     run_button_->setEnabled(!active);
     pause_button_->setEnabled(active);
     cancel_button_->setEnabled(active);
+    if (!active) {
+        add_listed_variants();  // a comparison being opened, held for the run
+    }
 }
 
 void MainWindow::on_cancel_clicked() {

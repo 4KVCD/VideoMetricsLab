@@ -442,6 +442,10 @@ private:
     void add_test_videos(const std::vector<std::filesystem::path>& paths);
     void on_add_resample_test();
     void add_resample_test(const ResampleTarget& target);
+    // A resolution test's row for `entry` (resolution_test_entry's): with
+    // `whole_entry`, all of its choices (a comparison file's), else only its
+    // target, the rest a new row's.
+    void add_resample_row(const ComparisonEntry& entry, bool whole_entry);
     void set_resample_row_info(int row, const ResampleTarget& target);
     // How the window's videos are read: with the tools Settings find, the
     // first frames as `scan` says, and nothing a file does not record.
@@ -592,6 +596,9 @@ private:
     // `row_data` as a comparison list entry, for the variant builders
     // (comparison_list.h), which the command line's test videos follow too.
     static ComparisonEntry entry_of(const RowData& row_data);
+    // The other way: `entry`'s choices given to `row_data` (its file, options,
+    // metric ticks, CVVDP display, the rows it is a variant of).
+    static void take_entry(RowData& row_data, const ComparisonEntry& entry);
     int add_companion_row(int row, const ComparisonEntry& entry);
     void add_opposite_scale_direction_rows(const std::vector<int>& rows);
     void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
@@ -640,6 +647,12 @@ private:
     // why it cannot show it; with Worst frames' `list` to step through, if
     // opened from it.
     void show_in_video_compare(const std::string& identity, int frame, const WorstFrameList& list);
+
+    // ------------------------ comparison files (main_window_comparison_file.cpp)
+    void on_save_comparison();
+    void on_open_comparison();
+    void open_comparison(const std::filesystem::path& file);
+    void add_listed_variants();
 
     // -------------------------------------- saved runs (main_window_run_files.cpp)
     void on_load_saved_run();
@@ -941,6 +954,15 @@ private:
     std::optional<int> source_read_;  // the reference's last read: a newer choice cancels its rate sample
     int source_probe_generation_ = 0;
     std::optional<std::filesystem::path> source_reading_;  // the reference being read, until it is
+    // A comparison file being opened: its variants and resolution tests wait
+    // until the reference and their videos are read (add_listed_variants),
+    // and what could not be added is said then. Gone with the rows, the
+    // reference, or another reference chosen meanwhile.
+    struct OpeningList {
+        ComparisonList list;
+        std::vector<std::filesystem::path> not_added;
+    };
+    std::optional<OpeningList> opening_list_;
     std::set<int> columns_to_fit_;
     QStringList reference_drop_;  // the files a drag over the reference box carries
     QString reading_text_;        // the status line's "Reading..." while it shows

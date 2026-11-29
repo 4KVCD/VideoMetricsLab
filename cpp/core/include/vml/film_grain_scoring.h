@@ -44,6 +44,12 @@ bool film_grain_choosable(const VideoInfo& info);
 // other text).
 std::optional<bool> film_grain_default_choice(std::string_view setting);
 
+// The film grain choice a video takes as it is read: one held for it (a
+// comparison file's), else the other of its film grain twin's choice
+// (`twin_other`), else Settings' default (`setting`, film_grain_default_choice).
+std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::optional<bool> twin_other,
+                                              std::string_view setting);
+
 // Whether `grain` is H.274's, added: only the app's software decoder adds it
 // as it should (VVC's, by VVdeC, at any bit depth). FFmpeg's own decoder adds
 // it at 8 bits only, rounded down, and GPU decoders add none.

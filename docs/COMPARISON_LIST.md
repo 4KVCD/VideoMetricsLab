@@ -45,6 +45,21 @@ it is refused again. Paths are written absolute; a path in a list that is
 not absolute is taken from the list's folder. `--save-list` is not used
 with `--batch`.
 
+## In the window
+
+The Videos tab's **Comparison file** button saves and opens the same files.
+**Save comparison...** writes the reference and every row of the list, ticked
+or not, each with the options, metrics, film grain choice and CVVDP display
+it has, in the table's order; `compare --list` then compares exactly them,
+and finds the scores the window saved. It waits until the videos are read,
+as a video's film grain choice is only known then. A row the file cannot
+hold is left out and named: one with no metrics ticked, a variant whose video
+was removed, and a row imported from a run file that the command line would
+not compare as it was. **Open comparison...** replaces the reference and the
+rows with a file's (the window's or `--save-list`'s), reads the videos, and
+adds the variants and resolution tests once their videos are read. Where and
+with what it runs is this computer's, as with `--list`.
+
 A list that cannot be read, or says what this version cannot compare,
 ends the command with exit code 4 and the code `list_unreadable` before
 anything is read or run; the message says what is wrong and where.

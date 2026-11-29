@@ -95,4 +95,19 @@ struct ResolutionTest {
 ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInfo& reference, int width,
                                      const std::string& scaler);
 
+// What place_variants_after_entries and prepare_list_for_saving
+// (comparison_list_file.h) left out of a list, by each entry's path.
+struct LeftOutOfList {
+    std::vector<std::filesystem::path> without_metrics;   // nothing to compare
+    std::vector<std::filesystem::path> without_original;  // a variant whose entry is not in the list
+    std::vector<std::filesystem::path> read_otherwise;    // read back from the file as another comparison
+};
+
+// `list`, as the window shows it, made a list its file can hold
+// (comparison_list_json): an entry with no metrics left out, a variant
+// moved to just after the entry it is of where a sort put it before, and
+// left out where that entry is not in the list (removed, or not imported
+// with it).
+LeftOutOfList place_variants_after_entries(ComparisonList& list);
+
 }  // namespace vml

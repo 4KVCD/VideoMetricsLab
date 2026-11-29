@@ -13,6 +13,21 @@
 
 namespace vml::platform {
 
+std::filesystem::path absolute_path(const std::filesystem::path& path) {
+    if (path.is_absolute()) {
+        return path;
+    }
+    // Under the working folder, as Python's path.absolute() puts it: ".."
+    // kept, which std::filesystem::absolute (GetFullPathNameW) drops, though
+    // a link before it can make it another folder. A path with a drive or a
+    // root but not both ("C:name", "\name") takes the working folder's.
+    std::error_code error;
+    std::filesystem::path absolute = path.has_root_name() || path.has_root_directory()
+                                         ? std::filesystem::absolute(path, error)
+                                         : std::filesystem::current_path(error) / path;
+    return error ? path : absolute;
+}
+
 bool cpu_runs_x86_64_v3() {
 #if defined(_MSC_VER) && defined(_M_X64)
     // CPUID's feature bits (Intel's SDM, volume 2A, CPUID): register indices

@@ -1,5 +1,9 @@
 #include "vml/comparison_list.h"
 
+#include <algorithm>
+#include <set>
+#include <utility>
+
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
@@ -86,6 +90,50 @@ ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInf
     entry.options.scale_algorithm = scaler;
     entry.options.resample_test = std::move(target);
     return test;
+}
+
+LeftOutOfList place_variants_after_entries(ComparisonList& list) {
+    LeftOutOfList left_out;
+    std::vector<ComparisonEntry> waiting;  // variants whose entry is not placed yet
+    std::vector<ComparisonEntry> placed;
+    std::set<std::filesystem::path> placed_paths;
+    // Every entry a variant is of placed: a CVVDP display entry of a film
+    // grain twin names both the twin and the twin's video.
+    const auto ready = [&placed_paths](const ComparisonEntry& entry) {
+        for (const std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
+            if (*link && !placed_paths.contains(**link)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto place = [&](ComparisonEntry entry) {
+        placed_paths.insert(entry.path);
+        placed.push_back(std::move(entry));
+    };
+    for (ComparisonEntry& entry : list.entries) {
+        if (entry.metrics.empty()) {
+            left_out.without_metrics.push_back(entry.path);
+            continue;
+        }
+        if (!ready(entry)) {
+            waiting.push_back(std::move(entry));
+            continue;
+        }
+        place(std::move(entry));
+        // The variants it was waiting for, and theirs, in the list's order.
+        for (auto found = std::find_if(waiting.begin(), waiting.end(), ready); found != waiting.end();
+             found = std::find_if(waiting.begin(), waiting.end(), ready)) {
+            ComparisonEntry variant = std::move(*found);
+            waiting.erase(found);
+            place(std::move(variant));
+        }
+    }
+    for (const ComparisonEntry& entry : waiting) {
+        left_out.without_original.push_back(entry.path);
+    }
+    list.entries = std::move(placed);
+    return left_out;
 }
 
 }  // namespace vml

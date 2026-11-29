@@ -1535,9 +1535,18 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     // reference of its own, which would change what the running videos mean.
     load_button_ = new QPushButton(app::tr("Import run file..."));
     connect(load_button_, &QPushButton::clicked, this, [this] { on_load_saved_run(); });
+    // The reference and the rows as a comparison file, the command line's
+    // --save-list and --list format; frozen during a run with the files, as
+    // a comparison opened brings its own reference.
+    auto* comparison_button = new QPushButton(app::tr("Comparison file"));
+    auto* comparison_menu = new QMenu(comparison_button);
+    comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { on_save_comparison(); });
+    comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { on_open_comparison(); });
+    comparison_button->setMenu(comparison_menu);
     buttons->addWidget(add_button);
     buttons->addWidget(add_resample_button);
     buttons->addWidget(load_button_);
+    buttons->addWidget(comparison_button);
     buttons->addWidget(theme::separator());  // adding | removing (Modern's line)
     buttons->addWidget(remove_button);
     buttons->addWidget(remove_all_button_);
@@ -1549,6 +1558,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button}) {
         connect(other, &QPushButton::clicked, click_twice_, &ClickTwice::disarm);
     }
+    connect(comparison_menu, &QMenu::aboutToShow, click_twice_, &ClickTwice::disarm);
     highlight_check_ = new QCheckBox(app::tr("Highlight best/worst scores"));
     highlight_check_->setChecked(settings_.highlight_best_worst);
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
@@ -1581,7 +1591,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     // as the selection changes.
     connect(distorted_table_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { videos_save_->refresh(); });
-    return {add_button, add_resample_button, load_button_, remove_button, remove_all_button_, start_over_button_};
+    return {add_button,    add_resample_button, load_button_,      comparison_button,
+            remove_button, remove_all_button_,  start_over_button_};
 }
 
 QWidget* MainWindow::build_run_panel() {

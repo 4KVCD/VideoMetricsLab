@@ -114,7 +114,61 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     }
 }
 
+// Whether `read` names the same comparison as `written`: the same entry, file
+// and links, and film grain choice. Options the file does not hold come
+// from the reader, so they are not compared.
+bool reads_as_written(const ComparisonEntry& written, const ComparisonEntry& read) {
+    return read.path == written.path && read.media_path == written.media_path &&
+           read.film_grain_twin_of == written.film_grain_twin_of && read.cvvdp_display_of == written.cvvdp_display_of &&
+           read.with_film_grain == written.with_film_grain;
+}
+
 }  // namespace
+
+void make_paths_absolute(ComparisonList& list) {
+    const auto absolute = [](std::filesystem::path& path) { path = platform::absolute_path(path); };
+    absolute(list.reference);
+    for (ComparisonEntry& entry : list.entries) {
+        absolute(entry.path);
+        if (entry.media_path) {
+            absolute(*entry.media_path);
+        }
+        for (std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
+            if (*link) {
+                absolute(**link);
+            }
+        }
+    }
+}
+
+LeftOutOfList prepare_list_for_saving(ComparisonList& list) {
+    LeftOutOfList left_out = place_variants_after_entries(list);
+    while (!list.entries.empty()) {
+        const ComparisonList read = comparison_list_from(nlohmann::json::parse(comparison_list_json(list).dump()),
+                                                         list.reference.parent_path(), VmafOptions{}, {});
+        if (read.entries.size() != list.entries.size()) {
+            throw std::logic_error("a comparison list read back with another number of entries");
+        }
+        std::vector<ComparisonEntry> kept;
+        for (std::size_t index = 0; index < list.entries.size(); ++index) {
+            if (reads_as_written(list.entries[index], read.entries[index])) {
+                kept.push_back(std::move(list.entries[index]));
+            } else {
+                left_out.read_otherwise.push_back(list.entries[index].path);
+            }
+        }
+        const bool all_kept = kept.size() == list.entries.size();
+        list.entries = std::move(kept);
+        if (all_kept) {
+            break;
+        }
+        // The variants of what was left out go with it.
+        const LeftOutOfList variants = place_variants_after_entries(list);
+        left_out.without_original.insert(left_out.without_original.end(), variants.without_original.begin(),
+                                         variants.without_original.end());
+    }
+    return left_out;
+}
 
 Json comparison_list_json(const ComparisonList& list) {
     Json json = document_head(std::string(format_name));

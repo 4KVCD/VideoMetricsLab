@@ -47,7 +47,11 @@ void MainWindow::on_browse_source() {
 
 void MainWindow::choose_source(const std::filesystem::path& path) {
     // Read as the new reference (picked, dropped or typed in); the box shows
-    // it once it is read (apply_source_info).
+    // it once it is read (apply_source_info). A comparison being opened is
+    // of its own reference: another drops what it has still to add.
+    if (opening_list_ && !same_path(path, opening_list_->list.reference)) {
+        opening_list_.reset();
+    }
     source_reading_ = path;
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
@@ -212,9 +216,13 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
     forget_recalculations_unless(path);
     rows_.set_reference(info);
     reference_frame_rate_asked_ = false;
-    // A reference just read (chosen again too) has no film grain choice:
-    // Settings' default, or it is asked about at Calculate metrics.
-    const std::optional<bool> with = film_grain_default_choice(settings_.film_grain_default);
+    // A reference just read (chosen again too) has no film grain choice: a
+    // comparison file's being opened, Settings' default, or it is asked about
+    // at Calculate metrics.
+    const std::optional<bool> held = opening_list_ && same_path(path, opening_list_->list.reference)
+                                         ? opening_list_->list.reference_film_grain
+                                         : std::nullopt;
+    const std::optional<bool> with = film_grain_choice_on_read(held, std::nullopt, settings_.film_grain_default);
     if (with && film_grain_choosable(*rows_.reference()) && !rows_.reference()->with_film_grain) {
         rows_.set_reference_film_grain(*with);
     }
@@ -238,6 +246,7 @@ void MainWindow::clear_reference() {
     cancel_read(source_read_);
     source_reading_.reset();
     rows_.clear_reference();
+    opening_list_.reset();  // a comparison being opened goes with its reference
     reference_frame_rate_asked_ = false;
     source_edit_->clear();
     show_source_label();
@@ -394,6 +403,7 @@ void MainWindow::on_source_lane_probed(int generation) {
     if (generation == source_probe_generation_) {
         source_reading_.reset();  // also when it stopped without a result
         open_videos_changed();    // not saved while it was read (save_open_videos)
+        add_listed_variants();
         if (!run_active_) {
             show_ready();
         }

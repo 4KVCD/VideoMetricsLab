@@ -845,13 +845,21 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
                                 {{"label", QString::fromStdString(target.label + " " + target.scaler)}}));
         return;
     }
+    add_resample_row(entry, false);
+}
+
+void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry) {
     const int row = add_table_row(entry.path);
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     // A resolution test decodes only the reference; its test video is made in
     // the filter graph. So the reference is the file the saved scores follow,
     // and the target is part of the options.
-    row_data.media_path = entry.media_path;
-    row_data.options.resample_test = entry.options.resample_test;
+    if (whole_entry) {
+        take_entry(row_data, entry);
+    } else {
+        row_data.media_path = entry.media_path;
+        row_data.options.resample_test = entry.options.resample_test;
+    }
     row_data.video_info = *rows_.reference();
     set_resample_row_info(row, *row_data.options.resample_test);
     set_row_metrics(row);  // drawn again now it has its video
@@ -966,18 +974,19 @@ void MainWindow::on_probed(const Probed& probed) {
     };
     const std::optional<std::string> asked = rows_.reference() ? std::optional(token()) : std::nullopt;
     std::optional<VideoInfo> info = probed.info;
-    std::optional<bool> with = film_grain_default_choice(settings_.film_grain_default);
     // Added again while the film grain twin made from it stayed: the twin's
     // choice is held, so the video takes the other, as a twin's video always
     // does. Settings' default could give both rows the same, locked.
     const auto twin = std::find_if(rows_.begin(), rows_.end(), [&row_data](const auto& other) {
         return other->film_grain_twin_of && other->video_info && same_path(*other->film_grain_twin_of, row_data.path);
     });
-    if (twin != rows_.end()) {
-        with = effective_film_grain(*(*twin)->video_info).scoring != GrainScoring::with;
-    }
+    const std::optional<bool> twin_other =
+        twin != rows_.end() ? std::optional(effective_film_grain(*(*twin)->video_info).scoring != GrainScoring::with)
+                            : std::nullopt;
+    const std::optional<bool> with =
+        film_grain_choice_on_read(row_data.film_grain_from_list, twin_other, settings_.film_grain_default);
     if (info && with && film_grain_choosable(*info)) {
-        info->with_film_grain = *with;  // Settings' default (or the twin's other), until the video is chosen for
+        info->with_film_grain = *with;  // until the video is chosen for
     }
     set_row_info(*row, info, info ? QString() : probed.error);
     // Video Compare lists a test video only once it has been read, and is
@@ -1000,6 +1009,7 @@ void MainWindow::on_lane_probed() {
     if (reading_videos()) {
         return;  // another read is still reading videos
     }
+    add_listed_variants();
     if (!run_active_) {
         show_ready();
     }
@@ -1518,6 +1528,7 @@ void MainWindow::remove_all_rows() {
     graph_panel_->remove_by_identities(lines);
     distorted_table_->setRowCount(0);
     rows_.clear();
+    opening_list_.reset();  // a comparison being opened goes with its rows
     on_table_selection_changed();
     sync_frame_compare();
     refresh_length_note();

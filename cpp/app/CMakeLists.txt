@@ -53,6 +53,7 @@ add_library(vml_app STATIC
     main_window_run.cpp
     notifier.cpp
     main_window_run_files.cpp
+    main_window_comparison_file.cpp
     main_window_saved_scores.cpp
     main_window_source.cpp
     metric_list.cpp

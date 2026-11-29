@@ -48,6 +48,14 @@ std::optional<bool> film_grain_default_choice(std::string_view setting) {
     return std::nullopt;
 }
 
+std::optional<bool> film_grain_choice_on_read(std::optional<bool> held, std::optional<bool> twin_other,
+                                              std::string_view setting) {
+    if (held) {
+        return held;
+    }
+    return twin_other ? twin_other : film_grain_default_choice(setting);
+}
+
 bool only_the_app_adds(const FilmGrainScoring& grain) {
     return grain.scoring == GrainScoring::with && (grain.kinds & (film_grain_h274 | film_grain_h274_model_1)) != 0;
 }

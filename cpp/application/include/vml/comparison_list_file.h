@@ -32,6 +32,20 @@ nlohmann::ordered_json comparison_list_json(const ComparisonList& list);
 ComparisonList comparison_list_from(const nlohmann::json& json, const std::filesystem::path& folder,
                                     const VmafOptions& run_options, const PerceptualBackends& backends);
 
+// Every path `list` names (the reference, each entry's path and the file it
+// decodes, and the entries its variants are of) made absolute
+// (platform::absolute_path), so that the file runs from any folder.
+void make_paths_absolute(ComparisonList& list);
+
+// `list`, as the window shows it, made what its file can hold and what
+// --list reads back as the same comparison: place_variants_after_entries,
+// then each entry read back from the file form as the reader makes it (a
+// variant's path again from its link), and one that comes back another
+// (made by no builder: an imported run's row) left out with its variants.
+// The caller makes its paths absolute first (make_paths_absolute). Throws
+// ComparisonListError where the reader refuses the list, saying why.
+LeftOutOfList prepare_list_for_saving(ComparisonList& list);
+
 // The list written to `file` whole (write_file_whole), or read from it as
 // comparison_list_from does. Both throw ComparisonListError saying why.
 void write_comparison_list(const std::filesystem::path& file, const ComparisonList& list);

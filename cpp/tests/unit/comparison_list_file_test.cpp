@@ -69,6 +69,31 @@ TEST(ComparisonListFile, EveryKindOfEntryReadsBackAsWritten) {
     EXPECT_EQ(round_trip(list, run), list);
 }
 
+// A window row no builder made (an imported run of CVVDP on another display,
+// named as the run file named it) would be read back by --list as another
+// comparison: it is left out of a list being saved, the rest kept.
+TEST(ComparisonListFile, SavedEntriesReadBackAsTheSameComparison) {
+    const VmafOptions run;
+    const VideoInfo reference = video(folder / "ref.mkv", 3840, 2160);
+    const VideoInfo test = video(folder / "test.mkv", 1920, 1080);
+    ComparisonList list{reference.path, std::nullopt, false, {}};
+    const ComparisonEntry own = entry_for(test, run);
+    list.entries.push_back(own);
+    CvvdpDisplay tv = own.cvvdp.display;
+    tv.diagonal_inches = 65;
+    list.entries.push_back(*cvvdp_display_entry(own, "TV", tv));
+    ComparisonEntry imported = list.entries.back();
+    imported.path = folder / "test (CVVDP on a phone).mkv";
+    imported.cvvdp_preset = "Phone";
+    imported.cvvdp.display.diagonal_inches = 6;
+    list.entries.push_back(imported);
+
+    const LeftOutOfList left_out = prepare_list_for_saving(list);
+    EXPECT_EQ(left_out.read_otherwise, std::vector<std::filesystem::path>{imported.path});
+    ASSERT_EQ(list.entries.size(), 2U);
+    EXPECT_EQ(list.entries[1].cvvdp_preset, "TV");
+}
+
 // Where it runs is the reader's (threads here), not the writer's, and a
 // path not absolute is taken from the list's folder.
 TEST(ComparisonListFile, RunsWhereTheReaderRuns) {

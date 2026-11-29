@@ -1087,21 +1087,6 @@ std::filesystem::path python_path(const std::string& text) {
     return platform::path_from_text(whole.empty() ? "." : whole);
 }
 
-std::filesystem::path absolute_path(const std::filesystem::path& path) {
-    if (path.is_absolute()) {
-        return path;
-    }
-    // Under the working folder, as Python's path.absolute() puts it: ".."
-    // kept, which std::filesystem::absolute (GetFullPathNameW) drops, though
-    // a link before it can make it another folder. A path with a drive or a
-    // root but not both ("C:name", "\name") takes the working folder's.
-    std::error_code error;
-    std::filesystem::path absolute = path.has_root_name() || path.has_root_directory()
-                                         ? std::filesystem::absolute(path, error)
-                                         : std::filesystem::current_path(error) / path;
-    return error ? path : absolute;
-}
-
 std::vector<std::filesystem::path> expand_tests(const std::vector<std::string>& patterns,
                                                 const std::filesystem::path& reference) {
     return expand_videos(patterns, reference);
@@ -2747,19 +2732,7 @@ bool save_list(const std::filesystem::path& file, const Comparison& comparison) 
         return false;
     }
     ComparisonList list = comparison.planner->list;
-    const auto absolute = [](std::filesystem::path& path) { path = absolute_path(path); };
-    absolute(list.reference);
-    for (ComparisonEntry& entry : list.entries) {
-        absolute(entry.path);
-        if (entry.media_path) {
-            absolute(*entry.media_path);
-        }
-        for (std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
-            if (*link) {
-                absolute(**link);
-            }
-        }
-    }
+    make_paths_absolute(list);
     try {
         write_comparison_list(file, list);
         return true;

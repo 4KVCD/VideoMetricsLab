@@ -104,6 +104,39 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     EXPECT_EQ(test_on_tv->cvvdp_display_of, resolution.entry.path);
 }
 
+// The window's rows as a list its file can hold: a table sorted so that a
+// twin, and a CVVDP display entry of that twin, came before the video; a row
+// with nothing ticked; a twin whose video was removed.
+TEST(ComparisonList, SavedFromTheWindowVariantsFollowTheirEntry) {
+    const auto entry = [](const char* path, std::vector<std::string> metrics = {"vmaf"}) {
+        ComparisonEntry made;
+        made.path = path;
+        made.metrics = std::move(metrics);
+        return made;
+    };
+    ComparisonEntry twin = entry("a [grain].mkv");
+    twin.film_grain_twin_of = "a.mkv";
+    ComparisonEntry display = entry("a [grain] [phone].mkv", {"cvvdp"});
+    display.film_grain_twin_of = "a.mkv";
+    display.cvvdp_display_of = "a [grain].mkv";
+    ComparisonEntry orphan = entry("gone [grain].mkv");
+    orphan.film_grain_twin_of = "gone.mkv";
+    ComparisonEntry unticked_twin = entry("unticked [grain].mkv");  // goes with its video
+    unticked_twin.film_grain_twin_of = "unticked.mkv";
+    ComparisonList list;
+    list.entries = {display, twin, entry("b.mkv"), entry("unticked.mkv", {}), unticked_twin, orphan, entry("a.mkv")};
+
+    const LeftOutOfList left_out = place_variants_after_entries(list);
+    std::vector<std::filesystem::path> order;
+    for (const ComparisonEntry& kept : list.entries) {
+        order.push_back(kept.path);
+    }
+    EXPECT_EQ(order, (std::vector<std::filesystem::path>{"b.mkv", "a.mkv", "a [grain].mkv", "a [grain] [phone].mkv"}));
+    EXPECT_EQ(left_out.without_metrics, std::vector<std::filesystem::path>{"unticked.mkv"});
+    EXPECT_EQ(left_out.without_original,
+              (std::vector<std::filesystem::path>{"unticked [grain].mkv", "gone [grain].mkv"}));
+}
+
 // A resolution test decodes the reference, at an even width it can have, by
 // its own scaler; a reference too small for one has none.
 TEST(ComparisonList, AResolutionTestDecodesTheReference) {
