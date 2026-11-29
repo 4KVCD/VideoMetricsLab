@@ -288,8 +288,7 @@ options:
                         other video's tags, if that one has them, and is
                         otherwise taken as SDR, which changes CVVDP,
                         SSIMULACRA2 and Butteraugli. Scores with colours given
-                        or taken are neither read from nor saved to the saved
-                        scores
+                        are neither read from nor saved to the saved scores
   --film-grain {with,without,both}
                         the film grain a video's stream asks the player to
                         add: with, as players show the video, or without, the
