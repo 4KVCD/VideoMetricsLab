@@ -169,7 +169,7 @@ ResampleTarget resample_target_from_dict(const nlohmann::json& data) {
     if (named_scaler) {
         // Into FFmpeg's filters and the test's path: only a scaler there is.
         target.scaler = python_item(data, "scaler").get<std::string>();
-        if (std::find(resample_scalers.begin(), resample_scalers.end(), target.scaler) == resample_scalers.end()) {
+        if (!is_scaler(target.scaler)) {
             throw std::invalid_argument("Unknown scaling algorithm for a resolution test: '" + target.scaler + "'");
         }
     }

@@ -13,6 +13,7 @@
 #include "i18n.h"
 #include "theme.h"
 #include "vml/ffprobe.h"
+#include "vml/option_values.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
 
@@ -34,6 +35,7 @@ QString named_videos(const QStringList& videos) {
 }
 
 std::optional<FilmGrainAnswer> ask_film_grain(QWidget* parent, const QStringList& videos) {
+    static_assert(film_grain_choices[0].value && !film_grain_choices[1].value);
     AppDialog dialog(parent, tr("Film grain"));
     auto* layout = new QVBoxLayout(dialog.body());
     layout->setContentsMargins(20, 18, 20, 16);
@@ -41,8 +43,8 @@ std::optional<FilmGrainAnswer> ask_film_grain(QWidget* parent, const QStringList
     text->setWordWrap(true);
     layout->addWidget(text);
     layout->addWidget(new QLabel(named_videos(videos)));
-    auto* with = new QRadioButton(tr("With film grain (what viewers see)"));
-    auto* without = new QRadioButton(tr("Without film grain (the coded pictures only)"));
+    auto* with = new QRadioButton(tr(film_grain_choices[0].label));  // the choices: with, then without
+    auto* without = new QRadioButton(tr(film_grain_choices[1].label));
     with->setChecked(true);
     layout->addWidget(with);
     layout->addWidget(without);

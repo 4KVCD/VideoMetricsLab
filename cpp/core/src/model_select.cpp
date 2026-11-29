@@ -163,6 +163,23 @@ std::string resolve_builtin(const std::string& choice, std::string_view metric, 
 
 }  // namespace
 
+const std::vector<ModelChoice>& vmaf_model_choices() {
+    static const std::vector<ModelChoice> choices{
+        {N_("Auto (analysis resolution)"), std::string(auto_model_choice), std::string(auto_word)},
+        {N_("VMAF v0.6.1 (standard viewing)"), std::string(default_model), "standard"},
+        {N_("VMAF 4K v0.6.1 (4K / large-screen viewing)"), std::string(uhd_model), "4k"},
+        {N_("Custom model file..."), std::string(custom_model_choice)},
+    };
+    return choices;
+}
+
+const ModelChoice* vmaf_model_named(std::string_view word) {
+    const std::vector<ModelChoice>& choices = vmaf_model_choices();
+    const auto found = std::ranges::find_if(
+        choices, [word](const ModelChoice& choice) { return !choice.word.empty() && choice.word == word; });
+    return found == choices.end() ? nullptr : &*found;
+}
+
 const std::vector<ModelChoice>& v1_model_choices() {
     static const std::vector<ModelChoice> choices = choices_of("vmaf_v1");
     return choices;

@@ -39,6 +39,7 @@
 #include "vml/hevc.h"
 #include "vml/joining_thread.h"
 #include "vml/number_format.h"
+#include "vml/option_values.h"
 #include "vml/picture_placement.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -1808,7 +1809,7 @@ std::optional<CropEdges> parse_crop_edges(std::string_view text) {
     while (true) {
         const std::size_t colon = text.find(':');
         const std::optional<long long> number = python_int(text.substr(0, colon));
-        if (!number || *number < 0 || *number > 1'000'000) {
+        if (!number || *number < crop_edge_range.min || *number > crop_edge_range.max) {
             return std::nullopt;
         }
         lines.push_back(static_cast<int>(*number));

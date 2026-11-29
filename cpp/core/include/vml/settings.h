@@ -106,7 +106,7 @@ struct Settings {
     bool default_ciede2000_on_gpu = true;
     bool default_ms_ssim_on_gpu = true;
     // The Vship build new videos use for SSIMULACRA2, Butteraugli and CVVDP
-    // (vship_build_value: "vship-fast" or "vship").
+    // (vship_build_value: "vship-fast", "vship", "vship-hip" or "vship-cuda").
     std::string default_vship_build = "vship-fast";
     // How a video with film grain it can be scored with or without is scored
     // until its own choice is made: "with", "without", or "" to ask at

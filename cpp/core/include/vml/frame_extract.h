@@ -64,7 +64,7 @@ struct FrameComparison {
     std::optional<CropBox> source_crop;
     std::optional<CropBox> distorted_crop;
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
-    std::string scale_algorithm = "bicubic";
+    std::string scale_algorithm = std::string(default_scaler);
     std::optional<ResampleTarget> resample_target;
     double fps = 0.0;
     long long frame_count = 0;

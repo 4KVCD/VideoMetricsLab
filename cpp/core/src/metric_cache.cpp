@@ -2043,7 +2043,8 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
         return directory;
     }
     std::vector<std::string> algorithms{recipe.scale_algorithm};
-    for (const std::string_view algorithm : scale_algorithms) {
+    // The older identity had a folder per scaling algorithm, a resolution test's too.
+    for (const std::string_view algorithm : scalers) {
         if (algorithm != recipe.scale_algorithm) {
             algorithms.emplace_back(algorithm);
         }

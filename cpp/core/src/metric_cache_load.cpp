@@ -408,7 +408,8 @@ std::vector<OtherRecipeFolder> unscaled_folders(const std::filesystem::path& bas
     const std::string source_identity = file_identity(source);
     const std::string distorted_identity = file_identity(distorted);
     constexpr std::array directions{ScaleDirection::source_to_distorted, ScaleDirection::distorted_to_source};
-    for (const std::string_view algorithm : scale_algorithms) {
+    // The older identity had a folder per scaling algorithm, a resolution test's too.
+    for (const std::string_view algorithm : scalers) {
         for (const ScaleDirection direction : directions) {
             if (algorithm == recipe.scale_algorithm && direction == recipe.scale_direction) {
                 continue;

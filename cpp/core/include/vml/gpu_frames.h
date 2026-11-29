@@ -53,6 +53,7 @@
 #include "vml/frame_sync.h"
 #include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
+#include "vml/option_values.h"
 #include "vml/pair_scorer.h"
 #include "vml/range_seek.h"
 #include "vml/video.h"
@@ -149,7 +150,7 @@ struct DecodePlan {
     std::optional<RangeSeek> seek;
     int out_w = 0;           // the size the crop is scaled to (0: not scaled)
     int out_h = 0;
-    std::string scaler = "bicubic";  // the app's scaling algorithm
+    std::string scaler = std::string(default_scaler);  // the app's scaling algorithm
     // A resolution test's test video: the crop scaled to this size first,
     // then that to the output size, as its two scale filters do (0: one
     // step). NVIDIA's decoder alone does it.
@@ -217,7 +218,7 @@ bool range_seek_turned_off();
 // reason, when FFmpeg must decode it instead.
 DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop, int shift = 0,
                        bool luma_only = false, const std::optional<std::pair<int, int>>& size = std::nullopt,
-                       const std::string& algorithm = "bicubic");
+                       const std::string& algorithm = std::string(default_scaler));
 
 // Whether `backend`'s decoder ("nvidia", "intel", "amd", "software") is used
 // for `codec` (FFmpeg's name): the GPUs' for H.264, HEVC and AV1, the

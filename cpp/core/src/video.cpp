@@ -15,23 +15,16 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
 #include "vml/number_format.h"
+#include "vml/option_values.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 
 namespace vml {
 
 const char* crop_mode_text(CropMode mode) {
-    switch (mode) {
-    case CropMode::automatic:
-        return "auto";
-    case CropMode::source_only:
-        return "source";
-    case CropMode::manual:
-        return "manual";
-    case CropMode::none:
-        break;
-    }
-    return "none";
+    // The words are string literals, so each view's data ends with its text.
+    const Choice<CropMode>* choice = choice_of(crop_mode_choices, mode);
+    return choice == nullptr ? "none" : choice->word.data();
 }
 
 GpuVendor vendor_of_pci_id(unsigned id) {

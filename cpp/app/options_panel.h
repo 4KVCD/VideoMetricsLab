@@ -37,10 +37,6 @@ namespace vml::app {
 
 class ClickTwice;
 
-// The VMAF v0.6.1 column's models, in the dropdown's order. (VMAF v1's,
-// v1_model_choices, are the core's: the command line takes them too.)
-const std::vector<ModelChoice>& model_choices();
-
 // A selected row's video as the Film grain dropdown sees it.
 struct FilmGrainVideo {
     const VideoInfo* info = nullptr;  // nothing: not read yet

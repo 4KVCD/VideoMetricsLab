@@ -157,6 +157,31 @@ TEST(CommandLine, ReadsHdrVmafAndLeavesItOutOfAll) {
     EXPECT_THROW(parse_arguments({"compare", "ref.mkv", "a.mkv", "--model-hdr", "vmaf_v1_3d0h"}), UsageError);
 }
 
+// The values the window's fields take: --threads 0 (Auto), an odd crop edge
+// taken up to even with a note, and a resolution test's scaling algorithm
+// --scaler's when it names none, wherever --scaler is given.
+TEST(CommandLine, TakesTheValuesTheWindowTakes) {
+    const auto compare = [](std::vector<std::string> extra) {
+        extra.insert(extra.begin(), {"compare", "ref.mkv", "a.mkv"});
+        return parse_arguments(extra).compare;
+    };
+    EXPECT_EQ(compare({"--threads", "0"}).threads, 0);
+    EXPECT_THROW(compare({"--threads", "129"}), UsageError);
+    const CompareArguments odd = compare({"--source-crop", "1:0:3:0"});
+    EXPECT_EQ(odd.source_crop, (CropEdges{2, 0, 4, 0}));
+    ASSERT_EQ(odd.notes.size(), 1U);
+    EXPECT_NE(odd.notes.front().find("1:0:3:0 is cut as 2:0:4:0"), std::string::npos) << odd.notes.front();
+    EXPECT_TRUE(compare({"--test-crop", "2:0:4:0"}).notes.empty());
+    EXPECT_THROW(compare({"--source-crop", "16385:0:0:0"}), UsageError);
+    using Tests = std::vector<std::pair<int, std::string>>;
+    EXPECT_EQ(compare({"--resolution-test", "1280", "--scaler", "lanczos"}).resolution_tests,
+              (Tests{{1280, "lanczos"}}));
+    EXPECT_EQ(compare({"--resolution-test", "1280", "--resolution-test", "1280:lanczos", "--scaler", "lanczos"})
+                  .resolution_tests,
+              (Tests{{1280, "lanczos"}}));
+    EXPECT_EQ(compare({"--resolution-test", "1280"}).resolution_tests, (Tests{{1280, "bicubic"}}));
+}
+
 // --worst and --segments (issue #24, which the Python app never had): the
 // conditions read, each named metric checked, and the segments' options
 // refused without --segments.

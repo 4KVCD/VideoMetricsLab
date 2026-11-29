@@ -73,6 +73,7 @@
 #include "vml/gpu_choice.h"
 #include "vml/gpu_frames.h"
 #include "vml/metric_cache.h"
+#include "vml/option_values.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/saved_index.h"
@@ -1009,8 +1010,9 @@ QGroupBox* SettingsPanel::build_defaults_box() {
     film_grain_default = new QComboBox;
     film_grain_default->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     film_grain_default->addItem(app::tr("Ask at Calculate metrics"), QString());
-    film_grain_default->addItem(app::tr("With film grain (what viewers see)"), QStringLiteral("with"));
-    film_grain_default->addItem(app::tr("Without film grain (the coded pictures only)"), QStringLiteral("without"));
+    for (const Choice<bool>& grain : film_grain_choices) {
+        film_grain_default->addItem(app::tr(grain.label), qt_text(grain.word));
+    }
     film_grain_default->setToolTip(app::tr(
         "How a video whose stream asks the player to add film grain is scored: asked when its metrics are "
         "calculated, or with or without the grain. Each video keeps the choice it was given, by you or by this "

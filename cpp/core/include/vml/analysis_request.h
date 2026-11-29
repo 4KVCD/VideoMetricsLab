@@ -20,7 +20,7 @@ namespace vml {
 // The settings that prepare the pictures every metric compares.
 struct ComparisonRecipe {
     CropMode crop_mode = CropMode::automatic;
-    std::string scale_algorithm = "bicubic";
+    std::string scale_algorithm = std::string(default_scaler);
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
     long long range_start = 0;  // VmafOptions' range, in whole seconds, frames or milliseconds
     long long range_end = 0;

@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "gates.h"
+#include "vml/option_values.h"
 #include "vml/video.h"
 #include "vml/weak_frames.h"
 
@@ -59,14 +60,16 @@ struct CompareArguments {
     std::string model = "auto";
     std::string model_v1 = "auto";   // a word of v1_model_choices (model_select.h)
     std::string model_hdr = "auto";  // a word of hdr_model_choices
-    std::string black_bars = "auto";  // "auto", "source" (the source's only) or "none"
+    std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
     bool black_bars_given = false;    // --black-bars was given (refused beside a crop entered)
     // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
     // CropMode::manual.
     std::optional<CropEdges> source_crop;
     std::optional<CropEdges> test_crop;
-    std::string scale_to = "test";  // "test", "reference" or "both" (each direction, a video of its own)
-    std::string scaler = "bicubic";
+    std::vector<std::string> notes;  // said as the run starts: an odd crop edge taken up to even
+    // A word of scale_direction_choices, or scale_both_word (each direction, a video of its own).
+    std::string scale_to = "test";
+    std::string scaler = std::string(default_scaler);
     std::optional<long long> duration_ms;  // milliseconds from the start of the videos
     std::optional<std::pair<long long, long long>> range_ms;  // milliseconds; an end of 0: to the end
     // The first frame and the one past the last (--frames); an end of 0: to the end.
@@ -78,7 +81,8 @@ struct CompareArguments {
     std::optional<std::string> size;      // a raw YUV file's picture size, "1920x1080"
     std::optional<std::string> pix_fmt;   // a raw YUV file's pixel format, as FFmpeg names it
     std::vector<std::string> cvvdp_displays;
-    // --resolution-test: each width and scaling algorithm, in the order given, each once.
+    // --resolution-test: each width and scaling algorithm, in the order given, each once. One given
+    // without an algorithm has --scaler's, wherever --scaler is given (empty until all are read).
     std::vector<std::pair<int, std::string>> resolution_tests;
     bool cvvdp_fill = false;  // CvvdpSettings::resize_to_display
     int subsample = 1;
@@ -88,7 +92,7 @@ struct CompareArguments {
     std::optional<std::string> cambi_on;
     std::optional<std::string> ciede2000_on;
     std::optional<std::string> ms_ssim_on;
-    std::optional<std::string> vship;       // "vship-fast" or "vship" (vship_build_value)
+    std::optional<std::string> vship;       // a build's vship_build_value ("vship-fast", "vship", ...)
     std::optional<std::string> vship_pass;  // "one" or "each" (Settings::gpu_metrics_together)
     bool cpu = false;
     bool no_gpu_decode = false;

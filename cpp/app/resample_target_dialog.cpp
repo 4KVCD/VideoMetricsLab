@@ -46,7 +46,7 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     height_ = size_box(resample_down_height(smallest, reference), resample_down_height(largest, reference),
                        "resample_height");
     scalers_ = new QComboBox;
-    for (const std::string_view name : resample_scalers) {
+    for (const std::string_view name : scalers) {
         scalers_->addItem(QString::fromUtf8(name.data(), static_cast<qsizetype>(name.size())));
     }
     scalers_->setCurrentText(QString::fromStdString(scaler));

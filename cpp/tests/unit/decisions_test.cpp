@@ -20,6 +20,7 @@
 #include "vml/colour.h"
 #include "vml/geometry.h"
 #include "vml/number_format.h"
+#include "vml/option_values.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/model_select.h"
@@ -557,7 +558,10 @@ TEST(Decisions, BlackBarBoxesCoverTheSamePicture) {
 // detected, refused where it cannot be cut, and given back from a detected box to start from.
 TEST(Decisions, ACropEnteredByHandIsCutAsEntered) {
     EXPECT_EQ(parse_crop_edges("22:22:0:0"), (CropEdges{22, 22, 0, 0}));
-    for (const char* wrong : {"22:22:0", "22:22:0:0:0", "a:b:c:d", "-2:0:0:0", ""}) {
+    EXPECT_EQ(parse_crop_edges("16384:0:0:0"), (CropEdges{16384, 0, 0, 0}));      // crop_edge_range's most
+    static_assert(even_crop_edge(21).lines == 22 && even_crop_edge(21).rounded);  // as both programs take it
+    static_assert(even_crop_edge(22).lines == 22 && !even_crop_edge(22).rounded);
+    for (const char* wrong : {"22:22:0", "22:22:0:0:0", "a:b:c:d", "-2:0:0:0", "", "16385:0:0:0"}) {
         EXPECT_EQ(parse_crop_edges(wrong), std::nullopt) << wrong;
     }
     VideoInfo hd;

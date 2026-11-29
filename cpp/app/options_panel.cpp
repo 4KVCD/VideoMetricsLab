@@ -105,9 +105,6 @@ std::optional<ManualCropBox> manual_crop_box_of(const QString& field) {
 
 namespace {
 
-// The scaling algorithms, as FFmpeg's scale filter names them.
-const QStringList scale_algorithms{"bicubic", "lanczos", "bilinear", "spline"};
-
 // The GPU decode dropdown's entries, in its order.
 #ifdef __APPLE__
 // A Mac decodes with its own media engine, whichever maker is asked.
@@ -125,16 +122,6 @@ int index_of(const std::vector<ModelChoice>& choices, const std::string& choice)
 }
 
 }  // namespace
-
-const std::vector<ModelChoice>& model_choices() {
-    static const std::vector<ModelChoice> choices{
-        {N_("Auto (analysis resolution)"), std::string(auto_model_choice)},
-        {N_("VMAF v0.6.1 (standard viewing)"), "version=vmaf_v0.6.1"},
-        {N_("VMAF 4K v0.6.1 (4K / large-screen viewing)"), "version=vmaf_4k_v0.6.1"},
-        {N_("Custom model file..."), std::string(custom_model_choice)},
-    };
-    return choices;
-}
 
 namespace {
 
@@ -276,10 +263,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     // Black bars, range, scaling algorithm and resolution mismatch.
     crop_combo = new QComboBox;
     // The entries' data: the CropMode's number.
-    crop_combo->addItem(app::tr("Auto-detect (recommended)"), static_cast<int>(CropMode::automatic));
-    crop_combo->addItem(app::tr("Source only (test video already cropped)"), static_cast<int>(CropMode::source_only));
-    crop_combo->addItem(app::tr("None (use full frame)"), static_cast<int>(CropMode::none));
-    crop_combo->addItem(app::tr("Manual (enter the crops)"), static_cast<int>(CropMode::manual));
+    for (const Choice<CropMode>& mode : crop_mode_choices) {
+        crop_combo->addItem(app::tr(mode.label), static_cast<int>(mode.value));
+    }
     crop_combo->setItemData(1,
                             app::tr("The source's black bars are detected and cut; the test video is compared at its "
                                     "full frame, for an encode cropped when it was made."),
@@ -350,15 +336,20 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     }
 
     scale_algo_combo = new QComboBox;
-    scale_algo_combo->addItems(scale_algorithms);
+    for (const std::string_view name : scalers) {
+        scale_algo_combo->addItem(qt_text(name));
+    }
     connect(scale_algo_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("scale_algorithm"); });
     form->addRow(app::tr("Scaling algorithm:"), scale_algo_combo);
 
     scale_direction_combo = new QComboBox;
     // "scaled", not up or down: a test video can be larger than its source.
     // The row's Scaling note says which way, from the two sizes.
-    scale_direction_combo->addItems({app::tr("Source scaled to test"), app::tr("Test scaled to source"),
-                                     app::tr("Test both (adds a row)")});
+    // In the order of scale_direction_choices, then both.
+    for (const Choice<ScaleDirection>& direction : scale_direction_choices) {
+        scale_direction_combo->addItem(app::tr(direction.label));
+    }
+    scale_direction_combo->addItem(app::tr(scale_both_label));
     scale_direction_combo->setToolTip(
         app::tr("When the two resolutions differ: either evaluate quality at the resolution actually\n"
                 "delivered (source scaled to match test -- the default), or as if the test\n"
@@ -372,8 +363,9 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     // data is shown in front of them for videos that differ ("Mixed"), and
     // empty where none can be chosen.
     film_grain_combo = new QComboBox;
-    film_grain_combo->addItem(app::tr("With film grain (what viewers see)"), true);
-    film_grain_combo->addItem(app::tr("Without film grain (the coded pictures only)"), false);
+    for (const Choice<bool>& grain : film_grain_choices) {
+        film_grain_combo->addItem(app::tr(grain.label), grain.value);
+    }
     connect(film_grain_combo, &QComboBox::currentIndexChanged, this, [this](int index) {
         if (const QVariant with = film_grain_combo->itemData(index); with.isValid()) {
             emit film_grain_chosen(with.toBool());
@@ -403,7 +395,7 @@ void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
 void OptionsPanel::build_metric_settings(QFormLayout* form) {
     // The VMAF models and the frame subsample (CVVDP's display: build_cvvdp).
     model_combo = new QComboBox;
-    for (const ModelChoice& choice : model_choices()) {
+    for (const ModelChoice& choice : vmaf_model_choices()) {
         model_combo->addItem(app::tr(choice.name));
     }
     connect(model_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::model_chosen);
@@ -432,8 +424,8 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     form->addRow(app::tr("HDR VMAF model:"), model_hdr_combo);
 
     subsample_spin = new QSpinBox;
-    subsample_spin->setRange(1, 60);
-    subsample_spin->setValue(1);
+    subsample_spin->setRange(subsample_range.min, subsample_range.max);
+    subsample_spin->setValue(subsample_range.start);
     subsample_spin->setKeyboardTracking(false);  // as the range: not at every digit typed
     connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("n_subsample"); });
     form->addRow(app::tr("libvmaf frame subsample:"), subsample_spin);
@@ -620,8 +612,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     }
 
     threads_spin = new QSpinBox;
-    threads_spin->setRange(0, 128);
-    threads_spin->setValue(0);
+    threads_spin->setRange(threads_range.min, threads_range.max);
+    threads_spin->setValue(threads_range.start);  // 0: Auto
     threads_spin->setSpecialValueText(app::tr("Auto"));
     threads_spin->setKeyboardTracking(false);
     connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("n_threads"); });
@@ -647,7 +639,7 @@ void OptionsPanel::build_manual_crop(QFormLayout* form) {
             QSpinBox* spin = new QSpinBox;
             // Even lines: 4:2:0 keeps its colour in pairs of lines (an odd
             // one typed is taken up to even, as HandBrake takes it).
-            spin->setRange(0, 8192);
+            spin->setRange(crop_edge_range.min, crop_edge_range.max);
             spin->setSingleStep(2);
             spin->setKeyboardTracking(false);
             connect(spin, &QSpinBox::valueChanged, this,
@@ -691,7 +683,7 @@ void OptionsPanel::commit_typed_values() {
 }
 
 void OptionsPanel::show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected) {
-    model_combo->setCurrentIndex(index_of(model_choices(), options.model_choice));
+    model_combo->setCurrentIndex(index_of(vmaf_model_choices(), options.model_choice));
     custom_model_path = options.custom_model_path;
     model_v1_combo->setCurrentIndex(index_of(v1_model_choices(), options.model_choice_v1));
     model_hdr_combo->setCurrentIndex(index_of(hdr_model_choices(), options.model_choice_hdr));
@@ -726,8 +718,9 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         subsample_spin->setValue(options.n_subsample);
     }
     scale_algo_combo->setCurrentIndex(
-        std::max(0, static_cast<int>(scale_algorithms.indexOf(QString::fromStdString(options.scale_algorithm)))));
-    scale_direction_combo->setCurrentIndex(options.scale_direction == ScaleDirection::distorted_to_source ? 1 : 0);
+        std::max(0, scale_algo_combo->findText(QString::fromStdString(options.scale_algorithm))));
+    scale_direction_combo->setCurrentIndex(
+        static_cast<int>(choice_of(scale_direction_choices, options.scale_direction) - scale_direction_choices.data()));
 
     range_unit_combo->setCurrentIndex(options.range_in_frames ? 1 : 0);
     const long long time_start = options.range_in_frames ? 0 : options.range_time_ms(options.range_start);
@@ -892,15 +885,16 @@ void OptionsPanel::show_cvvdp(const std::vector<CvvdpSettings>& selected, const 
 VmafOptions OptionsPanel::read_options() const {
     VmafOptions options;
     options.model.clear();  // worked out for each video as a run starts (resolve_model), once its size is known
-    options.model_choice = model_choices()[static_cast<std::size_t>(model_combo->currentIndex())].choice;
+    options.model_choice = vmaf_model_choices()[static_cast<std::size_t>(model_combo->currentIndex())].choice;
     options.model_choice_v1 = v1_model_choices()[static_cast<std::size_t>(model_v1_combo->currentIndex())].choice;
     options.model_choice_hdr = hdr_model_choices()[static_cast<std::size_t>(model_hdr_combo->currentIndex())].choice;
     options.custom_model_path = custom_model_path;
     options.n_threads = threads_spin->value();
     options.n_subsample = subsample_spin->value();
     options.scale_algorithm = scale_algo_combo->currentText().toStdString();
-    options.scale_direction = scale_direction_combo->currentIndex() == 1 ? ScaleDirection::distorted_to_source
-                                                                         : ScaleDirection::source_to_distorted;
+    // Both (the entry after the directions) gives this row the first direction.
+    const auto direction = static_cast<std::size_t>(scale_direction_combo->currentIndex());
+    options.scale_direction = scale_direction_choices[direction < scale_direction_choices.size() ? direction : 0].value;
     if (range_unit_combo->currentIndex() == 1) {
         options.range_in_frames = true;
         options.range_in_milliseconds = false;
@@ -911,9 +905,8 @@ VmafOptions OptionsPanel::read_options() const {
                                QTime(0, 0).msecsTo(range_end_edit->time()));
     }
     options.gpu_decode = gpu_checkbox->isChecked();
-    options.gpu_vendor = gpu_checkbox->isChecked()
-                             ? gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]
-                             : GpuVendor::none;
+    options.gpu_vendor = gpu_vendor_for(gpu_checkbox->isChecked(),
+                                        gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]);
     options.vmaf_on_gpu = vmaf_backend_combo->currentIndex() == 0;
     for (std::size_t i = 0; i < metric_gpu_routes.size(); ++i) {
         options.*metric_gpu_routes[i].on_gpu = metric_route_combos[i]->currentIndex() == 0;
@@ -921,7 +914,7 @@ VmafOptions OptionsPanel::read_options() const {
     options.vship_build = shown_vship_choice(*vship_build_combo);
     options.crop_mode = static_cast<CropMode>(crop_combo->currentData().toInt());
     const auto edges = [](const std::array<QSpinBox*, 4>& spins) {
-        const auto even_up = [](const QSpinBox* spin) { return spin->value() + (spin->value() & 1); };
+        const auto even_up = [](const QSpinBox* spin) { return even_crop_edge(spin->value()).lines; };
         return CropEdges{even_up(spins[0]), even_up(spins[1]), even_up(spins[2]), even_up(spins[3])};
     };
     options.manual_source_crop = edges(source_crop_spins);

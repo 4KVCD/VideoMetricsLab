@@ -51,6 +51,13 @@ struct ModelChoice {
 // The command line's word for Auto.
 inline constexpr std::string_view auto_word = "auto";
 
+// The VMAF v0.6.1 column's models, in the window's dropdown order: Auto, the
+// standard and the 4K model (--model's words auto, standard and 4k), and a
+// model file (no word: --model takes its path).
+const std::vector<ModelChoice>& vmaf_model_choices();
+// The model of --model's word; nothing for any other text (a file's path).
+const ModelChoice* vmaf_model_named(std::string_view word);
+
 // The VMAF v1 column's models: Auto, then each bundled model (its word its
 // id), in the window's dropdown order.
 const std::vector<ModelChoice>& v1_model_choices();

@@ -335,9 +335,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         result.scale_algorithm = python_item(data, "scale_algorithm").get<std::string>();
         result.resample_target = resample_target_from(python_item(data, "resample_target"));
         if (result.resample_target && result.resample_target->scaler == default_resample_scaler &&
-            result.scale_algorithm != default_resample_scaler &&
-            std::find(resample_scalers.begin(), resample_scalers.end(), result.scale_algorithm) !=
-                resample_scalers.end()) {
+            result.scale_algorithm != default_resample_scaler && is_scaler(result.scale_algorithm)) {
             // A test saved before tests had a scaling algorithm of their own
             // was made with the run's: the test and its path say so now, as
             // one added with it would.

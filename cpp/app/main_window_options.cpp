@@ -337,7 +337,7 @@ void MainWindow::on_model_changed(int index) {
     if (syncing_panel_) {
         return;
     }
-    if (model_choices()[static_cast<std::size_t>(index)].choice == custom_model_choice) {
+    if (vmaf_model_choices()[static_cast<std::size_t>(index)].choice == custom_model_choice) {
         const QString path = dialogs_.open_file(app::tr("Select VMAF model file (.json)"), QString());
         if (path.isEmpty()) {
             // Cancelled: the model stays the one the rows have, and so do
@@ -345,7 +345,7 @@ void MainWindow::on_model_changed(int index) {
             const VmafOptions& current = panel_target_rows_.empty()
                                              ? default_options_
                                              : rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options;
-            const std::vector<ModelChoice>& choices = model_choices();
+            const std::vector<ModelChoice>& choices = vmaf_model_choices();
             const auto found = std::find_if(choices.begin(), choices.end(), [&current](const ModelChoice& item) {
                 return item.choice == current.model_choice;
             });

@@ -35,7 +35,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--black-bars {auto,source,none}]
                                    [--source-crop T:B:L:R] [--test-crop T:B:L:R]
                                    [--scale-to {test,reference,both}]
-                                   [--scaler {bicubic,bilinear,lanczos,spline}]
+                                   [--scaler {bicubic,lanczos,bilinear,spline}]
                                    [--resolution-test WIDTH[:SCALER]]
                                    [--duration SECONDS | --range START-END |
                                    --frames FIRST-LAST]
@@ -261,14 +261,14 @@ options:
                         differ (default: test); both: a test video of
                         another size is compared both ways, the second
                         named "[upscale-distorted-to-source]"
-  --scaler {bicubic,bilinear,lanczos,spline}
+  --scaler {bicubic,lanczos,bilinear,spline}
                         scaling algorithm (default: bicubic)
   --resolution-test WIDTH[:SCALER]
                         compare the reference with itself scaled down to
                         WIDTH and back up, as the window's resolution test,
                         scaled by SCALER (bicubic, lanczos, bilinear or
-                        spline; default: bicubic). It may be given more than
-                        once; with it, TEST may be left out
+                        spline; default: --scaler's). It may be given more
+                        than once; with it, TEST may be left out
   --duration SECONDS    compare only the first SECONDS of each video, in
                         seconds or H:MM:SS, to the millisecond (90, 1.5,
                         1:30.25)
@@ -1316,8 +1316,17 @@ int int_from_zero(const std::string& text) {
     return static_cast<int>(*value);
 }
 
-// A whole number from 1 to `most`, the range the app's own field takes
-// (options_panel.cpp): --threads and --subsample.
+// A whole number within `range`, the one the window's field takes too
+// (option_values.h): --threads and --subsample.
+int int_in(const std::string& text, IntRange range) {
+    const long long value = range.min > 0 ? positive_int(text) : int_from_zero(text);
+    if (value < range.min || value > range.max) {
+        throw ArgumentError{"must be from " + std::to_string(range.min) + " to " + std::to_string(range.max)};
+    }
+    return static_cast<int>(value);
+}
+
+// A whole number from 1 to `most`.
 int int_up_to(const std::string& text, int most) {
     const long long value = positive_int(text);
     if (value > most) {
@@ -1396,7 +1405,8 @@ std::pair<long long, long long> time_range_ms(const std::string& text) {
 // --frames: FIRST-LAST, whole frame numbers counted from 0, LAST included;
 // no LAST: to the videos' end. As a range: the first frame and the one past
 // the last (0: to the end).
-// A resolution test's width and scaling algorithm (--resolution-test): "1280" or "1280:lanczos".
+// A resolution test's width and scaling algorithm (--resolution-test): "1280" or "1280:lanczos";
+// none written: empty, for --scaler's (with_scalers).
 std::pair<int, std::string> resolution_test(const std::string& text) {
     static const std::regex form(R"(\s*(\d{1,5})\s*(?::\s*(bicubic|lanczos|bilinear|spline)\s*)?)");
     std::smatch parts;
@@ -1405,7 +1415,20 @@ std::pair<int, std::string> resolution_test(const std::string& text) {
                             " (WIDTH or WIDTH:SCALER, such as 1280 or 1280:lanczos; SCALER bicubic, lanczos, "
                             "bilinear or spline)"};
     }
-    return {std::stoi(parts[1].str()), parts[2].matched ? parts[2].str() : std::string(default_resample_scaler)};
+    return {std::stoi(parts[1].str()), parts[2].str()};
+}
+
+// The resolution tests once every argument is read: --scaler's algorithm
+// for one given without its own, and each test once, in the order given.
+void with_scalers(CompareArguments& parsed) {
+    std::vector<std::pair<int, std::string>> tests;
+    for (auto [width, scaler] : parsed.resolution_tests) {
+        std::pair test{width, scaler.empty() ? parsed.scaler : scaler};
+        if (std::ranges::count(tests, test) == 0) {
+            tests.push_back(std::move(test));
+        }
+    }
+    parsed.resolution_tests = std::move(tests);
 }
 
 std::pair<long long, long long> frame_span(const std::string& text) {
@@ -1427,20 +1450,27 @@ std::pair<long long, long long> frame_span(const std::string& text) {
 }
 
 // A crop entered by hand (--source-crop, --test-crop): top:bottom:left:right,
-// even numbers of lines (box_from_edges says why an odd one is refused).
-CropEdges crop_edges(const std::string& text) {
+// each edge's lines taken up to an even number as the window takes them
+// (even_crop_edge), with a note in `notes` when one was odd.
+CropEdges crop_edges(const std::string& option, const std::string& text, std::vector<std::string>& notes) {
     const std::optional<CropEdges> edges = parse_crop_edges(text);
     if (!edges) {
         throw ArgumentError{"invalid crop: " + python_string_repr(text) +
-                            " (TOP:BOTTOM:LEFT:RIGHT, lines cut from each edge, as 22:22:0:0)"};
+                            " (TOP:BOTTOM:LEFT:RIGHT, lines cut from each edge, each 0 to " +
+                            std::to_string(crop_edge_range.max) + ", as 22:22:0:0)"};
     }
-    for (const int lines : {edges->top, edges->bottom, edges->left, edges->right}) {
-        if (lines % 2 != 0) {
-            throw ArgumentError{"invalid crop: " + python_string_repr(text) +
-                                " (each edge an even number of lines: 4:2:0 video keeps its colour in pairs)"};
-        }
+    CropEdges even = *edges;
+    bool rounded = false;
+    for (int* lines : {&even.top, &even.bottom, &even.left, &even.right}) {
+        const EvenCropEdge edge = even_crop_edge(*lines);
+        *lines = edge.lines;
+        rounded = rounded || edge.rounded;
     }
-    return *edges;
+    if (rounded) {
+        notes.push_back("note: " + option + " " + crop_edges_text(*edges) + " is cut as " + crop_edges_text(even) +
+                        ": 4:2:0 video keeps its colour in pairs of lines");
+    }
+    return even;
 }
 
 // A frame rate (--fps): a fraction of whole numbers below 2^53, as many as a
@@ -1507,6 +1537,24 @@ std::string choice(const std::string& value, const std::vector<std::string>& cho
     return value;
 }
 
+// The command line's words of a list of choices, in its order.
+template <class Value, std::size_t count>
+std::vector<std::string> words_of(const std::array<Choice<Value>, count>& choices) {
+    std::vector<std::string> words;
+    for (const Choice<Value>& option : choices) {
+        words.emplace_back(option.word);
+    }
+    return words;
+}
+
+// --black-bars' words: every crop mode's but manual, which a crop given
+// (--source-crop, --test-crop) makes.
+std::vector<std::string> black_bars_words() {
+    std::vector<std::string> words = words_of(crop_mode_choices);
+    std::erase(words, choice_of(crop_mode_choices, CropMode::manual)->word);
+    return words;
+}
+
 // An action that converts its one value with `read`, its message prefixed
 // with the action's name, as argparse reports a type's error.
 Action option(std::vector<std::string> names, std::function<void(const std::string&)> read) {
@@ -1571,41 +1619,50 @@ Parser compare_parser(CompareArguments& parsed) {
                }),
         option({"--black-bars"},
                [&parsed](const std::string& value) {
-                   parsed.black_bars = choice(value, {"auto", "source", "none"});
+                   parsed.black_bars = choice(value, black_bars_words());
                    parsed.black_bars_given = true;
                }),
-        option({"--source-crop"}, [&parsed](const std::string& value) { parsed.source_crop = crop_edges(value); }),
-        option({"--test-crop"}, [&parsed](const std::string& value) { parsed.test_crop = crop_edges(value); }),
+        option({"--source-crop"},
+               [&parsed](const std::string& value) {
+                   parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
+               }),
+        option({"--test-crop"},
+               [&parsed](const std::string& value) {
+                   parsed.test_crop = crop_edges("--test-crop", value, parsed.notes);
+               }),
         option({"--scale-to"},
-               [&parsed](const std::string& value) { parsed.scale_to = choice(value, {"test", "reference", "both"}); }),
+               [&parsed](const std::string& value) {
+                   std::vector<std::string> words = words_of(scale_direction_choices);
+                   words.emplace_back(scale_both_word);
+                   parsed.scale_to = choice(value, words);
+               }),
         option({"--scaler"},
                [&parsed](const std::string& value) {
-                   parsed.scaler = choice(value, {"bicubic", "bilinear", "lanczos", "spline"});
+                   parsed.scaler = choice(value, std::vector<std::string>(scalers.begin(), scalers.end()));
                }),
         option({"--duration"}, [&parsed](const std::string& value) { parsed.duration_ms = duration_ms(value); }),
         option({"--range"}, [&parsed](const std::string& value) { parsed.range_ms = time_range_ms(value); }),
         option({"--frames"}, [&parsed](const std::string& value) { parsed.frames = frame_span(value); }),
         option({"--resolution-test"},
-               [&parsed](const std::string& value) {
-                   std::pair<int, std::string> test = resolution_test(value);
-                   if (std::ranges::count(parsed.resolution_tests, test) == 0) {
-                       parsed.resolution_tests.push_back(std::move(test));
-                   }
-               }),
+               [&parsed](const std::string& value) { parsed.resolution_tests.push_back(resolution_test(value)); }),
         option({"--colour", "--color"},
                [&parsed](const std::string& value) {
                    parsed.colour = choice(value, {"pq-bt2020", "hlg-bt2020", "bt709"});
                }),
         option({"--film-grain"},
-               [&parsed](const std::string& value) { parsed.film_grain = choice(value, {"with", "without", "both"}); }),
+               [&parsed](const std::string& value) {
+                   std::vector<std::string> words = words_of(film_grain_choices);
+                   words.emplace_back(film_grain_both_word);
+                   parsed.film_grain = choice(value, words);
+               }),
         option({"--fps"}, [&parsed](const std::string& value) { parsed.fps = frame_rate(value); }),
         option({"--size"}, [&parsed](const std::string& value) { parsed.size = picture_size(value); }),
         option({"--pix-fmt"}, [&parsed](const std::string& value) { parsed.pix_fmt = pixel_format(value); }),
         option({"--cvvdp-display"}, [&parsed](const std::string& value) { parsed.cvvdp_displays.push_back(value); }),
         flag({"--cvvdp-fill"}, parsed.cvvdp_fill),
         option({"--subsample"},
-               [&parsed](const std::string& value) { parsed.subsample = int_up_to(value, 60); }),
-        option({"--threads"}, [&parsed](const std::string& value) { parsed.threads = int_up_to(value, 128); }),
+               [&parsed](const std::string& value) { parsed.subsample = int_in(value, subsample_range); }),
+        option({"--threads"}, [&parsed](const std::string& value) { parsed.threads = int_in(value, threads_range); }),
         option({"--vmaf-on"}, [&parsed](const std::string& value) { parsed.vmaf_on = choice(value, {"gpu", "cpu"}); }),
         option({"--cambi-on"}, [&parsed](const std::string& value) { parsed.cambi_on = choice(value, {"gpu", "cpu"}); }),
         option({"--ciede2000-on"},
@@ -1614,7 +1671,11 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) { parsed.ms_ssim_on = choice(value, {"gpu", "cpu"}); }),
         option({"--vship"},
                [&parsed](const std::string& value) {
-                   parsed.vship = choice(value, {"vship-fast", "vship", "vship-hip", "vship-cuda"});
+                   std::vector<std::string> words;
+                   for (const VshipBuild build : vship_builds) {
+                       words.emplace_back(vship_build_value(build));
+                   }
+                   parsed.vship = choice(value, words);
                }),
         option({"--vship-pass"},
                [&parsed](const std::string& value) { parsed.vship_pass = choice(value, {"one", "each"}); }),
@@ -2016,6 +2077,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  const Parser parser = compare_parser(parsed.compare);
                  const std::string prog = std::string(program) + " compare";
                  command_extras = parse_command(parser, compare_usage, prog, rest);
+                 with_scalers(parsed.compare);
                  if (const std::optional<std::string> misuse = batch_misuse(parsed.compare)) {
                      throw UsageError(std::string(compare_usage) + prog + ": error: " + *misuse);
                  }

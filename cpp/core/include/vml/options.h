@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "vml/compared_range.h"
+#include "vml/option_values.h"
 #include "vml/range_seek.h"
 #include "vml/video.h"
 
@@ -20,15 +21,11 @@ namespace vml {
 inline constexpr std::string_view auto_model_choice = "__auto__";
 inline constexpr std::string_view custom_model_choice = "__custom__";
 
-// The scaling algorithms a resolution test may have, as FFmpeg's scale
-// filter names them.
-inline constexpr std::array<std::string_view, 4> resample_scalers{"bicubic", "lanczos", "bilinear", "spline"};
-
-// A resolution test's scaling algorithm unless another is chosen, and the
+// A resolution test's scaling algorithm (one of `scalers`) unless another is chosen, and the
 // one written nowhere: a test with it has the identity, path and saved files
 // tests had before they had a choice (the Options scaler, bicubic by default;
 // a test saved with another is told apart by its saved scale_algorithm).
-inline constexpr std::string_view default_resample_scaler = "bicubic";
+inline constexpr std::string_view default_resample_scaler = default_scaler;
 
 // What a resolution test scales the reference down to (and back up from): a
 // width, the height following from the reference's shape, and a label
@@ -95,6 +92,8 @@ std::optional<std::filesystem::path> cvvdp_display_variant_parent(const std::fil
 // (5.1.1, AMD) or CUDA (5.1.2, NVIDIA) build. Vship-fast's scores differ slightly
 // and are saved and reused apart; stock Vship's three share theirs, as one.
 enum class VshipBuild { fast, stock, hip, cuda };
+inline constexpr std::array<VshipBuild, 4> vship_builds{VshipBuild::fast, VshipBuild::stock, VshipBuild::hip,
+                                                        VshipBuild::cuda};
 
 // A build as settings, run files and the command line name it: "vship-fast",
 // "vship", "vship-hip" or "vship-cuda"; and back, any other text being Vship-fast.
@@ -121,7 +120,7 @@ struct VmafOptions {
     std::vector<std::string> extra_features;  // libvmaf features: "name=psnr", "name=float_ssim"
     int n_threads = 0;                        // 0: let the app decide (every core)
     int n_subsample = 1;
-    std::string scale_algorithm = "bicubic";
+    std::string scale_algorithm = std::string(default_scaler);
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
     bool compute_xpsnr = false;
     // PSNR and SSIM of the three planes weighted 6:1:1, as JVET's PSNR and MSU's YUV-SSIM:

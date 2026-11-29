@@ -132,10 +132,6 @@ int scaler_number(std::string_view algorithm) {
     return 1;  // bicubic
 }
 
-bool is_scaler(std::string_view algorithm) {
-    return algorithm == "bilinear" || algorithm == "bicubic" || algorithm == "lanczos" || algorithm == "spline";
-}
-
 // What the decoder libraries answer (native/gpu_frames.h).
 constexpr int nvf_frame = 1, nvf_end = 0, nvf_aborted = -2, nvf_timeout = 2;
 // Packet flags (AV_PKT_FLAG_*), and the reader's own: a packet the decoder
@@ -1324,7 +1320,7 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     }
     plan.shift = depth > 8 ? shift : 0;
     plan.luma_only = luma_only;
-    plan.scaler = is_scaler(algorithm) ? algorithm : "bicubic";
+    plan.scaler = is_scaler(algorithm) ? algorithm : std::string(default_scaler);
     plan.film_grain = decoder_film_grain(grain);
     plan.film_grain_kinds = grain.kinds;
     plan.software_only = software_only;

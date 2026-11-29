@@ -409,7 +409,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     VmafOptions options;
     // --gpu-decode turns GPU decoding on, whatever Settings say.
     options.gpu_decode = arguments.gpu_decode || (settings.default_gpu_decode && !arguments.no_gpu_decode);
-    options.gpu_vendor = gpu_maker(arguments.gpu_decode);
+    options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = arguments.vvc_decoder ? *arguments.vvc_decoder == "gpu" : settings.vvc_decode_on_gpu;
     options.vmaf_on_gpu = vmaf_on ? *vmaf_on == "gpu" : settings.default_vmaf_on_gpu;
     options.cambi_on_gpu = route_on_gpu(arguments.cambi_on, arguments, settings.default_cambi_on_gpu);
@@ -419,24 +419,26 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     options.n_threads = arguments.threads.value_or(0);
     options.n_subsample = arguments.subsample;
     options.scale_algorithm = arguments.scaler;
-    options.scale_direction = arguments.scale_to == "reference" ? ScaleDirection::distorted_to_source
-                                                                : ScaleDirection::source_to_distorted;
+    options.scale_direction = ScaleDirection::source_to_distorted;  // also for both: its first row
+    for (const Choice<ScaleDirection>& direction : scale_direction_choices) {
+        if (direction.word == arguments.scale_to) {
+            options.scale_direction = direction.value;
+        }
+    }
     options.set_compared_range(range_of(arguments));
-    options.crop_mode = arguments.black_bars == "auto"     ? CropMode::automatic
-                        : arguments.black_bars == "source" ? CropMode::source_only
-                                                           : CropMode::none;
+    for (const Choice<CropMode>& mode : crop_mode_choices) {
+        if (mode.word == arguments.black_bars) {
+            options.crop_mode = mode.value;
+        }
+    }
     if (arguments.source_crop || arguments.test_crop) {
         options.crop_mode = CropMode::manual;
         options.manual_source_crop = arguments.source_crop.value_or(CropEdges{});
         options.manual_test_crop = arguments.test_crop.value_or(CropEdges{});
     }
     options.compute_vmaf = false;
-    if (arguments.model == "auto") {
-        options.model_choice = std::string(auto_model_choice);
-    } else if (arguments.model == "standard") {
-        options.model_choice = std::string(default_model);
-    } else if (arguments.model == "4k") {
-        options.model_choice = std::string(uhd_model);
+    if (const ModelChoice* model = vmaf_model_named(arguments.model)) {
+        options.model_choice = model->choice;
     } else {
         options.model_choice = std::string(custom_model_choice);
         options.custom_model_path = platform::path_text(resolved_path(python_path(arguments.model)));
@@ -1958,8 +1960,7 @@ RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<VmafJ
 // Why --model's file cannot be VMAF's model, when VMAF is asked for and it
 // names one that is not there: said before anything is calculated.
 std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked) {
-    if (arguments.model == "auto" || arguments.model == "standard" || arguments.model == "4k" ||
-        std::find(asked.begin(), asked.end(), "vmaf") == asked.end()) {
+    if (vmaf_model_named(arguments.model) != nullptr || std::find(asked.begin(), asked.end(), "vmaf") == asked.end()) {
         return std::nullopt;
     }
     std::error_code error;
@@ -2910,6 +2911,9 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         }
     }
     for (const std::string& note : unused_argument_notes(comparisons)) {
+        progress->message(note);
+    }
+    for (const std::string& note : arguments.notes) {
         progress->message(note);
     }
     if (arguments.parallel) {
