@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/comparison-list.schema.json",
+  "title": "VideoMetricsLab comparison list (comparison-list-1)",
+  "description": "compare --save-list, read by compare --list: what is compared and how each comparison is measured (docs/COMPARISON_LIST.md).",
+  "type": "object",
+  "required": [
+    "app",
+    "version",
+    "commit",
+    "format",
+    "reference",
+    "metrics_named",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "const": "VideoMetricsLab"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "format": {
+      "const": "comparison-list-1"
+    },
+    "reference": {
+      "type": "string"
+    },
+    "reference_film_grain": {
+      "$ref": "#/$defs/film_grain"
+    },
+    "metrics_named": {
+      "type": "boolean"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "film_grain": {
+      "enum": [
+        "with",
+        "without"
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "id",
+        "video",
+        "metrics",
+        "model",
+        "model_v1",
+        "model_hdr",
+        "subsample",
+        "scaler",
+        "scale_to",
+        "range",
+        "black_bars",
+        "source_crop",
+        "test_crop",
+        "cvvdp"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "integer"
+        },
+        "video": {
+          "type": "string"
+        },
+        "other_direction": {
+          "const": true
+        },
+        "film_grain_twin_of": {
+          "type": "integer"
+        },
+        "cvvdp_display_of": {
+          "type": "integer"
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string"
+        },
+        "model_v1": {
+          "type": "string"
+        },
+        "model_hdr": {
+          "type": "string"
+        },
+        "subsample": {
+          "type": "integer"
+        },
+        "scaler": {
+          "enum": [
+            "bicubic",
+            "lanczos",
+            "bilinear",
+            "spline"
+          ]
+        },
+        "scale_to": {
+          "enum": [
+            "test",
+            "reference"
+          ]
+        },
+        "range": {
+          "type": "object",
+          "required": [
+            "start",
+            "end",
+            "unit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "type": "integer"
+            },
+            "end": {
+              "type": "integer"
+            },
+            "unit": {
+              "enum": [
+                "seconds",
+                "frames",
+                "milliseconds"
+              ]
+            }
+          }
+        },
+        "black_bars": {
+          "enum": [
+            "auto",
+            "source",
+            "none",
+            "manual"
+          ]
+        },
+        "source_crop": {
+          "type": "string"
+        },
+        "test_crop": {
+          "type": "string"
+        },
+        "resolution_test": {
+          "type": "object",
+          "required": [
+            "width",
+            "scaler"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "width": {
+              "type": "integer"
+            },
+            "scaler": {
+              "enum": [
+                "bicubic",
+                "lanczos",
+                "bilinear",
+                "spline"
+              ]
+            }
+          }
+        },
+        "cvvdp": {
+          "anyOf": [
+            {
+              "type": "object",
+              "required": [
+                "automatic",
+                "fill"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "automatic": {
+                  "const": true
+                },
+                "fill": {
+                  "type": "boolean"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "preset",
+                "settings"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "preset": {
+                  "type": "string"
+                },
+                "settings": {
+                  "type": "object"
+                }
+              }
+            }
+          ]
+        },
+        "film_grain": {
+          "$ref": "#/$defs/film_grain"
+        }
+      }
+    }
+  }
+}

@@ -157,6 +157,17 @@ TEST(CommandLine, ReadsHdrVmafAndLeavesItOutOfAll) {
     EXPECT_THROW(parse_arguments({"compare", "ref.mkv", "a.mkv", "--model-hdr", "vmaf_v1_3d0h"}), UsageError);
 }
 
+// --list gives the videos and how they are measured: neither is given with
+// it, while where it runs is (--threads). --save-list writes one comparison.
+TEST(CommandLine, AListGivesTheVideosAndHowTheyAreMeasured) {
+    const CompareArguments listed = parse_arguments({"compare", "--list", "a.json", "--threads", "4"}).compare;
+    EXPECT_EQ(listed.list, "a.json");
+    EXPECT_EQ(listed.threads, 4);
+    EXPECT_THROW(parse_arguments({"compare", "--list", "a.json", "-m", "psnr"}), UsageError);
+    EXPECT_THROW(parse_arguments({"compare", "ref.mkv", "a.mkv", "--list", "a.json"}), UsageError);
+    EXPECT_THROW(parse_arguments({"compare", "--batch", "b.csv", "--save-list", "a.json"}), UsageError);
+}
+
 // The values the window's fields take: --threads 0 (Auto), an odd crop edge
 // taken up to even with a note, and a resolution test's scaling algorithm
 // --scaler's when it names none, wherever --scaler is given.

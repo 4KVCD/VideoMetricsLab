@@ -57,6 +57,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--difference] [--test-remuxes {on,off}]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
+                                   [--list FILE] [--save-list FILE]
                                    [--score-summary FOLDER]
                                    [--scores-csv FILE] [--worst N]
                                    [--segments CONDITIONS]
@@ -210,10 +211,10 @@ const char* const compare_sections = R"(
 Calculates metrics for each TEST video against REFERENCE. Options left out take the app's saved settings (or --settings FILE's, or with --no-settings the defaults); scores already saved by the app or an earlier run are not calculated again (--no-cache: they are).
 
 positional arguments:
-  REFERENCE             the reference video (not with --batch)
+  REFERENCE             the reference video (not with --batch or --list)
   TEST                  a test video, or a pattern such as encodes\*.mkv (the
                         reference is left out of what a pattern finds); not
-                        with --batch
+                        with --batch or --list
 
 options:
   -h, --help            show this help message and exit
@@ -416,6 +417,15 @@ R"(  --no-gpu-decode       decode the videos on the CPU
                         CSV file's folder. The tables come per reference;
                         --json writes {"batch": [the results of each
                         reference]}
+  --list FILE           compare what a comparison list (docs/COMPARISON_LIST.md)
+                        holds, in place of REFERENCE and TEST: its videos, and
+                        for each the metrics, models, crops, scaling, range,
+                        film grain and CVVDP display it is measured with, so
+                        those options are not given with it. Where it runs
+                        (threads, GPUs, decoders) is this command's
+  --save-list FILE      write the comparison list of what this command
+                        compares to FILE before it runs, for --list to
+                        compare it again (not with --batch)
   --scores-csv FILE     write each test video's bitrate (kbps) and scores to
                         FILE, a row per video, as bdrate's --anchor and
                         --test read them
@@ -1056,9 +1066,12 @@ void ArgumentReader::take_action(const Action& action, const std::vector<std::st
     seen_.insert(&action);
     action.take(values);
     for (const auto& [a, b] : parser_.exclusive) {
-        const Action* other = &action == parser_.option(a)   ? parser_.option(b)
-                              : &action == parser_.option(b) ? parser_.option(a)
-                                                             : nullptr;
+        const Action* first = parser_.option(a);
+        const Action* second = parser_.option(b);
+        if (first == nullptr || second == nullptr) {  // a pair that would never be refused
+            throw std::logic_error("exclusive options not by their first spelling: " + a + ", " + b);
+        }
+        const Action* other = &action == first ? second : &action == second ? first : nullptr;
         if (other != nullptr && seen_.contains(other)) {
             throw ArgumentError{"argument " + action.name() + ": not allowed with argument " + other->name()};
         }
@@ -1713,6 +1726,8 @@ Parser compare_parser(CompareArguments& parsed) {
         option({"--frames-json"}, [&parsed](const std::string& value) { parsed.frames_json = value; }),
         option({"--score-summary"}, [&parsed](const std::string& value) { parsed.score_summary = value; }),
         option({"--batch"}, [&parsed](const std::string& value) { parsed.batch = value; }),
+        option({"--list"}, [&parsed](const std::string& value) { parsed.list = value; }),
+        option({"--save-list"}, [&parsed](const std::string& value) { parsed.save_list = value; }),
         option({"--scores-csv"}, [&parsed](const std::string& value) { parsed.scores_csv = value; }),
         option({"--worst"}, [&parsed](const std::string& value) { parsed.worst = int_up_to(value, 1000); }),
         option({"--segments"}, [&parsed](const std::string& value) { read_segments(value, parsed); }),
@@ -1757,7 +1772,27 @@ Parser compare_parser(CompareArguments& parsed) {
                         {"--duration", "--frames"},
                         {"--range", "--frames"},
                         {"--no-gpu-decode", "--gpu-decode"},
-                        {"--segments-all", "--segments-any"}};
+                        {"--segments-all", "--segments-any"},
+                        {"--batch", "--save-list"},
+                        {"--list", "-m"},
+                        {"--list", "--model"},
+                        {"--list", "--model-v1"},
+                        {"--list", "--model-hdr"},
+                        {"--list", "--black-bars"},
+                        {"--list", "--source-crop"},
+                        {"--list", "--test-crop"},
+                        {"--list", "--scale-to"},
+                        {"--list", "--scaler"},
+                        {"--list", "--resolution-test"},
+                        {"--list", "--duration"},
+                        {"--list", "--range"},
+                        {"--list", "--frames"},
+                        {"--list", "--film-grain"},
+                        {"--list", "--cvvdp-display"},
+                        {"--list", "--cvvdp-fill"},
+                        {"--list", "--subsample"},
+                        {"--list", "--batch"},
+                        {"--list", "--save-list"}};
     add_profile_options(parser, parsed.profile, true);
     return parser;
 }
@@ -2032,9 +2067,16 @@ std::optional<std::string> stills_misuse(const CompareArguments& arguments) {
     return std::nullopt;
 }
 
-// What is wrong with the videos given: REFERENCE and TEST, or --batch's list
-// in their place (as argparse words a missing argument, or a conflict).
+// What is wrong with the videos given: REFERENCE and TEST, or --batch's or
+// --list's list in their place (as argparse words a missing argument, or a
+// conflict).
 std::optional<std::string> batch_misuse(const CompareArguments& arguments) {
+    if (arguments.list && arguments.reference) {
+        return "argument --list: not allowed with REFERENCE and TEST: its list gives the videos";
+    }
+    if (arguments.list) {
+        return std::nullopt;
+    }
     if (!arguments.batch) {
         // --resolution-test compares the reference with itself: no TEST needed.
         const bool tests = !arguments.tests.empty() || !arguments.resolution_tests.empty();

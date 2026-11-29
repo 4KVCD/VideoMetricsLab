@@ -39,6 +39,8 @@ struct CvvdpDisplay {
     double exposure = 1.0;
     bool hdr = false;
 
+    bool operator==(const CvvdpDisplay&) const = default;
+
     // Throws std::invalid_argument for a display CVVDP cannot model.
     void validate() const;
 
@@ -78,7 +80,20 @@ struct CvvdpSettings {
 
     // Whether two settings give the same scores.
     bool same_as(const CvvdpSettings& other) const { return parameters() == other.parameters(); }
+    // Whether they are the same value by value (same_as: the same scores).
+    bool operator==(const CvvdpSettings&) const = default;
 };
+
+// The settings as the user's presets keep them (Settings' cvvdp_presets) and
+// a comparison list does: every value as it is, not rounded as parameters()
+// rounds them, so that what is read back models exactly the display written.
+nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings);
+// The settings cvvdp_settings_json wrote (the Python app's
+// CvvdpSettings.from_dict): the display properties it names, the defaults
+// for the rest. Throws std::invalid_argument for a display CVVDP cannot
+// model, or one written in a form the app does not write (the Python app
+// also takes a display written as a list of pairs).
+CvvdpSettings cvvdp_settings_from(const nlohmann::json& data);
 
 // The display as Vship 5.1 reads it: the JSON text of a display_models.json
 // entry under vship_model_key (Vship takes text that starts with "{" as the

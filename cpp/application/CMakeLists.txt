@@ -3,6 +3,7 @@
 # same behaviour from one build. Qt-free.
 add_library(vml_application STATIC
     src/comparison_list.cpp
+    src/comparison_list_file.cpp
     src/metric_availability.cpp
     src/pair_job.cpp
     src/session.cpp

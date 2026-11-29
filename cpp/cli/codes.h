@@ -20,6 +20,7 @@ inline constexpr const char* timed_out = "timed_out";          // --video-timeou
 inline constexpr const char* reference_unreadable = "reference_unreadable";
 inline constexpr const char* no_test_video = "no_test_video";  // a --batch reference's rows find only it
 inline constexpr const char* batch_unreadable = "batch_unreadable";  // the --batch list could not be read
+inline constexpr const char* list_unreadable = "list_unreadable";    // the --list file could not be read, or is wrong
 inline constexpr const char* settings_unreadable = "settings_unreadable";  // the --settings file could not be read
 inline constexpr const char* no_packets = "no_packets";        // bitrate: a raw YUV file has no encoded packets
 // bdrate's files: one that cannot be read, or no metric or sequence they share.

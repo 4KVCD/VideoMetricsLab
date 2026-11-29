@@ -44,6 +44,21 @@ struct ComparisonEntry {
     std::optional<std::filesystem::path> cvvdp_display_of;    // the entry it scores CVVDP on another display for
 
     const std::filesystem::path& identity_path() const { return media_path ? *media_path : path; }
+    bool operator==(const ComparisonEntry&) const = default;
+};
+
+// A comparison: the reference and what is compared with it, in the order
+// compared (a variant after the entry it is of), as a .comparison.json file
+// holds it (comparison_list_file.h).
+struct ComparisonList {
+    std::filesystem::path reference;
+    std::optional<bool> reference_film_grain;  // the choice the reference is scored with, where one is held
+    // Whether the metrics were asked for by name (the command line's -m): one
+    // that cannot be calculated is then a failure, else a note.
+    bool metrics_named = false;
+    std::vector<ComparisonEntry> entries;
+
+    bool operator==(const ComparisonList&) const = default;
 };
 
 // "Test both directions": `entry` scaled the other way, named so; nothing for

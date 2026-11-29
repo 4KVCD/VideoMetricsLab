@@ -36,6 +36,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
+#include "vml/comparison_list_file.h"
 #include "vml/metric_availability.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
@@ -545,7 +546,8 @@ namespace {
 std::optional<std::string> sdr_display_note(const CompareArguments& arguments, const VideoInfo& source,
                                             const TestVideo& video, const std::vector<CvvdpDisplayChoice>& displays) {
     const std::optional<VideoColour> colour = colour_of(source);
-    if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end() ||
+    // (a list names its displays: nothing to advise)
+    if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end() || arguments.list ||
         !arguments.cvvdp_displays.empty() || displays.empty() || displays.front().second.display.hdr || !colour ||
         !colour->hdr()) {
         return std::nullopt;
@@ -1317,12 +1319,13 @@ class ComparisonPlanner {
 public:
     ComparisonPlanner(const CompareArguments& arguments, const Settings& settings, const VideoInfo& source,
                       const std::vector<CvvdpDisplayChoice>& displays, std::vector<std::string> asked,
-                      const SavedScoresUse& saved)
+                      bool metrics_named, const SavedScoresUse& saved)
         : arguments_(arguments),
           settings_(settings),
           source_(source),
           displays_(displays),
           asked_(std::move(asked)),
+          metrics_named_(metrics_named),
           backends_(perceptual_backends(arguments)),
           // The saved scores know a video by its file, not by the colours it
           // was read with, so --colour scores are neither read nor saved.
@@ -1332,16 +1335,23 @@ public:
         note_argument_use(source);
     }
 
-    // Plans the comparison of the video at `path` (as `read` gives it: it
-    // throws ProbeError where the video cannot be read), kept in `videos`
-    // with why it is not compared, if it is not. Returns what the command
-    // line cannot do yet of it, or nothing.
+    // The command's videos: plans the comparisons of the video at `path`
+    // (as `read` gives it: it throws ProbeError where the video cannot be
+    // read), each way the command compares it, added to `list`; kept in
+    // `videos` with why it is not compared, if it is not. Returns what the
+    // command line cannot do yet of it, or nothing.
     std::optional<std::string> plan(const std::filesystem::path& path, const std::function<CommandRead()>& read,
                                     const std::string& ffmpeg);
     // Plans each --resolution-test (the reference with itself, scaled down
-    // and back), after the test videos. Returns what the command line
-    // cannot do yet of it, or nothing.
+    // and back), after the test videos, added to `list`. Returns what the
+    // command line cannot do yet of it, or nothing.
     std::optional<std::string> plan_resolution_tests(const std::string& ffmpeg);
+    // --list: plans `given`'s entries as they are, in order, each video
+    // read once: `read(i)` reads `tests[i]`. Returns what the command line
+    // cannot do yet of it, or nothing.
+    std::optional<std::string> plan_list(const ComparisonList& given,
+                                         const std::function<CommandRead(std::size_t)>& read,
+                                         const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
     // Each job's video, once every video is planned (the lists no longer grow).
     std::vector<TestVideo*> job_targets();
     // What the command asked for that no video used (--fps with no raw
@@ -1352,6 +1362,9 @@ public:
 
     std::vector<TestVideo> videos;
     std::vector<VmafJob> jobs;
+    // What is compared, entry by entry (--save-list writes it): the
+    // command's, or --list's.
+    ComparisonList list;
     // Why the command is wrong, once a test video turns out to be a raw
     // stream or raw YUV file that it does not give what it needs for
     // (ComparisonReads).
@@ -1365,10 +1378,25 @@ private:
     // metrics and CVVDP display, for the video at `path`.
     ComparisonEntry entry_for(const std::filesystem::path& path) const;
     std::vector<ComparisonEntry> entries_of(const std::filesystem::path& path, const VideoInfo& info);
+    // The test video at `path` as `read` gives it, the crops given checked
+    // against it; none where it is not compared (kept in `videos` with why).
+    std::optional<VideoInfo> read_test(const std::filesystem::path& path, const std::function<CommandRead()>& read,
+                                       const CropEdges& source_crop, const CropEdges& test_crop);
+    // `entry` added to `list` and planned, and after it CVVDP on each further
+    // display of the command's (the further entries' too).
+    std::optional<std::string> add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
+                                            const std::optional<std::string>& width_note, const std::string& ffmpeg);
+    // Plans `entry` by its kind: a resolution test (`width_note` said first,
+    // where given), CVVDP on another display, or a video read as `info`.
+    std::optional<std::string> plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
+                                           const std::optional<std::string>& width_note, const std::string& ffmpeg);
     std::optional<std::string> plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
                                           const std::string& ffmpeg);
+    std::optional<std::string> plan_resolution_test(const ComparisonEntry& entry,
+                                                    const std::optional<std::string>& width_note,
+                                                    const std::string& ffmpeg);
     std::optional<std::string> queue_jobs(TestVideo& video, const ComparisonEntry& entry, const std::string& ffmpeg);
-    void queue_other_displays(TestVideo& video, const ComparisonEntry& entry);
+    void plan_other_display(const ComparisonEntry& entry);
     // Whether `video`'s scores may be read from the saved scores: those it
     // would save (TestVideo::save_scores).
     bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
@@ -1380,12 +1408,18 @@ private:
     const VideoInfo& source_;
     const std::vector<CvvdpDisplayChoice>& displays_;
     const std::vector<std::string> asked_;
+    // Whether the metrics were asked for by name (-m, or the list's): one
+    // that cannot be calculated is then a failure, else a note.
+    const bool metrics_named_;
     const PerceptualBackends backends_;
     const bool use_saved_;
     const bool save_;  // scores and records saved (not with --no-save or --no-cache)
     const std::filesystem::path cache_folder_;
     // Each job's video: its index, and for CVVDP on a further display, which.
     std::vector<std::pair<std::size_t, std::optional<std::size_t>>> job_videos_;
+    // The entries whose CVVDP is queued, by path: their videos' indexes, which
+    // CVVDP on a further display is planned with.
+    std::map<std::filesystem::path, std::size_t> cvvdp_queued_;
     // Whether the reference or a test video read so far is a raw stream or
     // raw YUV file (--fps), a raw YUV file (--size, --pix-fmt), or has film
     // grain (--film-grain); and whether any test video was read.
@@ -1426,9 +1460,9 @@ std::string different_durations_hint(const VideoInfo& source, const VideoInfo& t
     return " Here: " + to_the_end + " compares to the shorter video's end; --range START-END compares a part of both.";
 }
 
-std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& path,
-                                                   const std::function<CommandRead()>& read,
-                                                   const std::string& ffmpeg) {
+std::optional<VideoInfo> ComparisonPlanner::read_test(const std::filesystem::path& path,
+                                                      const std::function<CommandRead()>& read,
+                                                      const CropEdges& source_crop, const CropEdges& test_crop) {
     TestVideo& video = videos.emplace_back();
     video.path = path;
     if (std::optional<std::string> nothing = found_nothing(path)) {
@@ -1450,18 +1484,103 @@ std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& 
         return std::nullopt;
     }
     try {  // the crops given, refused before anything runs where they cannot be cut
-        box_from_edges(arguments_.source_crop.value_or(CropEdges{}), source_, "the reference");
-        box_from_edges(arguments_.test_crop.value_or(CropEdges{}), *video.info, platform::path_text(path.filename()));
+        box_from_edges(source_crop, source_, "the reference");
+        box_from_edges(test_crop, *video.info, platform::path_text(path.filename()));
     } catch (const CropEntryError& error) {
         video.error = error.what();
         command_wrong = error.what();
         return std::nullopt;
     }
     // Read once: each way it is compared is a video of its own from here.
-    const VideoInfo info = *std::move(video.info);
+    VideoInfo info = *std::move(video.info);
     videos.pop_back();
-    for (const ComparisonEntry& entry : entries_of(path, info)) {
-        if (std::optional<std::string> missing = plan_entry(entry, info, ffmpeg)) {
+    return info;
+}
+
+std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& path,
+                                                   const std::function<CommandRead()>& read,
+                                                   const std::string& ffmpeg) {
+    const std::optional<VideoInfo> info =
+        read_test(path, read, arguments_.source_crop.value_or(CropEdges{}), arguments_.test_crop.value_or(CropEdges{}));
+    if (!info) {
+        list.entries.push_back(entry_for(path));  // compared again, it is refused again
+        return std::nullopt;
+    }
+    for (ComparisonEntry& entry : entries_of(path, *info)) {
+        // The film grain choice it is read with (--film-grain, else Settings'),
+        // held by the entry, so that the list is scored alike on any computer.
+        if (!entry.with_film_grain) {
+            entry.with_film_grain = info->with_film_grain;
+        }
+        if (std::optional<std::string> missing = add_and_plan(entry, &*info, std::nullopt, ffmpeg)) {
+            return missing;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> ComparisonPlanner::add_and_plan(const ComparisonEntry& entry, const VideoInfo* info,
+                                                           const std::optional<std::string>& width_note,
+                                                           const std::string& ffmpeg) {
+    list.entries.push_back(entry);
+    if (std::optional<std::string> missing = plan_listed(entry, info, width_note, ffmpeg)) {
+        return missing;
+    }
+    if (std::ranges::find(entry.metrics, "cvvdp") == entry.metrics.end()) {
+        return std::nullopt;
+    }
+    for (std::size_t display = 1; display < displays_.size(); ++display) {
+        if (std::optional<ComparisonEntry> other =
+                cvvdp_display_entry(entry, displays_[display].first, displays_[display].second.display)) {
+            list.entries.push_back(*other);
+            plan_other_display(*other);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> ComparisonPlanner::plan_listed(const ComparisonEntry& entry, const VideoInfo* info,
+                                                          const std::optional<std::string>& width_note,
+                                                          const std::string& ffmpeg) {
+    // (a resolution test's CVVDP on another display is still a resolution
+    // test: it is the display entry, planned with the test it is for)
+    if (entry.cvvdp_display_of) {
+        plan_other_display(entry);
+        return std::nullopt;
+    }
+    if (entry.options.resample_test) {
+        return plan_resolution_test(entry, width_note, ffmpeg);
+    }
+    return plan_entry(entry, *info, ffmpeg);
+}
+
+std::optional<std::string> ComparisonPlanner::plan_list(const ComparisonList& given,
+                                                        const std::function<CommandRead(std::size_t)>& read,
+                                                        const std::vector<std::filesystem::path>& tests,
+                                                        const std::string& ffmpeg) {
+    list = given;
+    std::map<std::filesystem::path, std::optional<VideoInfo>> infos;  // each video's, as read once
+    for (const ComparisonEntry& entry : given.entries) {
+        const VideoInfo* info = nullptr;
+        if (!entry.options.resample_test && !entry.cvvdp_display_of) {
+            const std::filesystem::path& file = entry.identity_path();
+            auto [found, first] = infos.try_emplace(file);
+            if (first) {
+                const std::size_t test = std::ranges::find(tests, file) - tests.begin();
+                const bool manual = entry.options.crop_mode == CropMode::manual;
+                found->second = read_test(
+                    file, [&read, test] { return read(test); }, manual ? entry.options.manual_source_crop : CropEdges{},
+                    manual ? entry.options.manual_test_crop : CropEdges{});
+                if (command_wrong) {
+                    return std::nullopt;
+                }
+            }
+            if (!found->second) {
+                continue;  // its video is not compared, said once
+            }
+            info = &*found->second;
+        }
+        if (std::optional<std::string> missing = plan_listed(entry, info, std::nullopt, ffmpeg)) {
             return missing;
         }
     }
@@ -1572,7 +1691,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
         video.error = error.what();
         video.error_code = codes::not_comparable;
         if (video.error.starts_with("Durations do not match")) {
-            video.error += different_durations_hint(video.source, *video.info, range_of(arguments_));
+            video.error += different_durations_hint(video.source, *video.info, entry.options.compared_range());
         }
         return std::nullopt;
     }
@@ -1586,50 +1705,61 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::s
         // this reference can have, which may not be the one typed.
         const ResolutionTest test = resolution_test_entry(base, source_, width, scaler);
         const ComparisonEntry& entry = test.entry;
-        if (std::ranges::any_of(videos, [&entry](const TestVideo& video) { return video.path == entry.path; })) {
+        if (std::ranges::any_of(list.entries,
+                                [&entry](const ComparisonEntry& other) { return other.path == entry.path; })) {
             continue;  // another width given that is tested at the same one
         }
-        TestVideo& video = videos.emplace_back();
-        video.path = entry.path;
-        video.media_path = entry.media_path;
-        video.resample_test = entry.options.resample_test;
-        video.info = source_;
-        video.source = source_;
-        if (!resolution_test_possible(source_)) {
-            video.error = "the reference is too small for a resolution test";
-            video.error_code = codes::not_comparable;
-            continue;
-        }
+        std::optional<std::string> width_note;
         if (test.tested != width) {
-            video.note(codes::resolution_test_width,
-                       "--resolution-test " + std::to_string(width) + ": tested at " + std::to_string(test.tested) +
-                           " pixels wide, as a resolution test of this reference is even and from " +
-                           std::to_string(resample_smallest_width(reference)) + " to " +
-                           std::to_string(resample_largest_width(reference)) + " wide");
+            width_note = "--resolution-test " + std::to_string(width) + ": tested at " + std::to_string(test.tested) +
+                         " pixels wide, as a resolution test of this reference is even and from " +
+                         std::to_string(resample_smallest_width(reference)) + " to " +
+                         std::to_string(resample_largest_width(reference)) + " wide";
         }
-        // Saved as the reference's own scores are kept: not those read with
-        // --colour, nor of a raw stream or raw YUV file.
-        video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
-        add_film_grain_notes(video);
-        video.metrics = entry.metrics;
-        leave_out_unavailable(video, entry.options);
-        if (video.metrics.empty()) {
-            video.error = "none of the metrics asked for can be calculated for it";
-            video.error_code = codes::no_metric;
-            continue;
+        if (std::optional<std::string> missing = add_and_plan(entry, nullptr, width_note, ffmpeg)) {
+            return missing;
         }
-        add_colour_notes(video);
-        if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
-            video.note(codes::sdr_display, *note);
-        }
-        try {
-            if (std::optional<std::string> missing = queue_jobs(video, entry, ffmpeg)) {
-                return missing;
-            }
-        } catch (const std::exception& error) {
-            video.error = error.what();
-            video.error_code = codes::not_comparable;
-        }
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> ComparisonPlanner::plan_resolution_test(const ComparisonEntry& entry,
+                                                                   const std::optional<std::string>& width_note,
+                                                                   const std::string& ffmpeg) {
+    TestVideo& video = videos.emplace_back();
+    video.path = entry.path;
+    video.media_path = entry.media_path;
+    video.resample_test = entry.options.resample_test;
+    video.info = source_;
+    video.source = source_;
+    if (!resolution_test_possible(source_)) {
+        video.error = "the reference is too small for a resolution test";
+        video.error_code = codes::not_comparable;
+        return std::nullopt;
+    }
+    if (width_note) {
+        video.note(codes::resolution_test_width, *width_note);
+    }
+    // Saved as the reference's own scores are kept: not those read with
+    // --colour, nor of a raw stream or raw YUV file.
+    video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
+    add_film_grain_notes(video);
+    video.metrics = entry.metrics;
+    leave_out_unavailable(video, entry.options);
+    if (video.metrics.empty()) {
+        video.error = "none of the metrics asked for can be calculated for it";
+        video.error_code = codes::no_metric;
+        return std::nullopt;
+    }
+    add_colour_notes(video);
+    if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
+        video.note(codes::sdr_display, *note);
+    }
+    try {
+        return queue_jobs(video, entry, ffmpeg);
+    } catch (const std::exception& error) {
+        video.error = error.what();
+        video.error_code = codes::not_comparable;
     }
     return std::nullopt;
 }
@@ -1682,7 +1812,7 @@ void ComparisonPlanner::leave_out_unavailable(TestVideo& video, const VmafOption
             video.note(codes::not_applicable, why);
             continue;
         }
-        if (arguments_.metrics) {
+        if (metrics_named_) {
             video.failures.emplace_back(key, why);
             video.failure_codes[key] = code;
         } else {
@@ -1812,40 +1942,39 @@ std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
     }
     if (cvvdp) {
-        queue_other_displays(video, entry);
+        cvvdp_queued_[entry.path] = videos.size() - 1;
     }
     return std::nullopt;
 }
 
-// CVVDP on each further display: a comparison of its own, of CVVDP alone
-// (cvvdp_display_entry), named and saved as `video`, which `entry` planned.
-void ComparisonPlanner::queue_other_displays(TestVideo& video, const ComparisonEntry& entry) {
-    for (std::size_t display = 1; display < displays_.size(); ++display) {
-        const std::optional<ComparisonEntry> on_display =
-            cvvdp_display_entry(entry, displays_[display].first, displays_[display].second.display);
-        if (!on_display) {
-            continue;  // the video's own display
-        }
-        TestVideo& other = video.other_displays.emplace_back();
-        other.path = video.path;
-        other.info = video.info;
-        other.source = video.source;
-        other.colours_taken = video.colours_taken;
-        other.metrics = on_display->metrics;
-        other.display = on_display->cvvdp_preset;
-        other.for_display_only = true;
-        other.save_scores = video.save_scores;
-        other.variant = video.variant;
-        other.resample_test = video.resample_test;
-        other.media_path = video.media_path;
-        other.options = options_for_metrics(on_display->options, other.metrics);
-        const std::size_t before = jobs.size();
-        // CVVDP alone: no model, and nothing decoded for another metric to share.
-        queue(other, other.source, PairSetup{other.options, false}, on_display->backends, on_display->cvvdp,
-              reads_saved(other), save_, cache_folder_, jobs);
-        if (jobs.size() > before) {
-            job_videos_.emplace_back(videos.size() - 1, video.other_displays.size() - 1);
-        }
+// CVVDP on a further display (cvvdp_display_entry): a comparison of its own,
+// of CVVDP alone, named and saved as the video of the entry it is for, where
+// that one's CVVDP is queued (not where it failed or left CVVDP out).
+void ComparisonPlanner::plan_other_display(const ComparisonEntry& entry) {
+    const auto parent = cvvdp_queued_.find(*entry.cvvdp_display_of);
+    if (parent == cvvdp_queued_.end()) {
+        return;
+    }
+    TestVideo& video = videos[parent->second];
+    TestVideo& other = video.other_displays.emplace_back();
+    other.path = video.path;
+    other.info = video.info;
+    other.source = video.source;
+    other.colours_taken = video.colours_taken;
+    other.metrics = entry.metrics;
+    other.display = entry.cvvdp_preset;
+    other.for_display_only = true;
+    other.save_scores = video.save_scores;
+    other.variant = video.variant;
+    other.resample_test = video.resample_test;
+    other.media_path = video.media_path;
+    other.options = options_for_metrics(entry.options, other.metrics);
+    const std::size_t before = jobs.size();
+    // CVVDP alone: no model, and nothing decoded for another metric to share.
+    queue(other, other.source, PairSetup{other.options, false}, entry.backends, entry.cvvdp, reads_saved(other), save_,
+          cache_folder_, jobs);
+    if (jobs.size() > before) {
+        job_videos_.emplace_back(parent->second, video.other_displays.size() - 1);
     }
 }
 
@@ -1934,6 +2063,8 @@ std::optional<std::string> model_file_wrong(const CompareArguments& arguments, c
 struct Comparison {
     std::filesystem::path reference;
     std::vector<std::filesystem::path> tests;
+    // --list's entries, which `tests` are the videos of (each once, in order).
+    std::optional<ComparisonList> list;
     // Each test video's row in the --batch list, by its index in `tests`
     // (and in the planner's videos); empty without --batch.
     std::vector<const BatchRow*> rows;
@@ -2002,7 +2133,8 @@ class ComparisonReads {
 public:
     ComparisonReads(VideoReader& reader, const Comparisons& comparisons, const CompareArguments& arguments,
                     const Settings& settings, const ToolsStatus& tools)
-        : grain_(film_grain_choice(arguments, settings)) {
+        // --list: each entry holds its own choice (and the list the reference's)
+        : grain_(arguments.list ? std::nullopt : film_grain_choice(arguments, settings)) {
         std::vector<std::filesystem::path> paths;
         const auto add = [this, &paths](const std::filesystem::path& path, std::string which) {
             videos_.push_back({paths.size(), path, std::move(which)});
@@ -2100,11 +2232,48 @@ std::unique_ptr<Comparison> batch_comparison(const BatchGroup& group) {
     return comparison;
 }
 
+// The comparison --list's file holds (read_comparison_list): its test
+// videos each once, in the order compared, where and with what it runs as
+// the command and `settings` say. Throws ComparisonListError.
+std::unique_ptr<Comparison> listed_comparison(const CompareArguments& arguments, const Settings& settings) {
+    auto comparison = std::make_unique<Comparison>();
+    const ComparisonList& list = comparison->list.emplace(read_comparison_list(
+        python_path(*arguments.list), row_options(arguments, settings, {}), perceptual_backends(arguments)));
+    comparison->reference = list.reference;
+    for (const ComparisonEntry& entry : list.entries) {
+        const std::filesystem::path& file = entry.identity_path();
+        if (!entry.options.resample_test && !entry.cvvdp_display_of &&
+            std::ranges::find(comparison->tests, file) == comparison->tests.end()) {
+            comparison->tests.push_back(file);
+        }
+    }
+    return comparison;
+}
+
+// The metrics --list's entries compare, each once, in the order first asked.
+std::vector<std::string> listed_metrics(const ComparisonList& list) {
+    std::vector<std::string> keys;
+    for (const ComparisonEntry& entry : list.entries) {
+        for (const std::string& key : entry.metrics) {
+            if (std::ranges::find(keys, key) == keys.end()) {
+                keys.push_back(key);
+            }
+        }
+    }
+    return keys;
+}
+
 // The comparisons the command asks for, their test videos found (which reads
-// only the file system): those of --batch's list (`groups` keeps its rows),
-// or REFERENCE's. Throws std::runtime_error for a list that cannot be read.
-Comparisons comparisons_asked(const CompareArguments& arguments, std::vector<BatchGroup>& groups) {
+// only the file system): --list's, those of --batch's list (`groups` keeps
+// its rows), or REFERENCE's. Throws ComparisonListError for a --list file,
+// and std::runtime_error for a --batch list, that cannot be read.
+Comparisons comparisons_asked(const CompareArguments& arguments, const Settings& settings,
+                              std::vector<BatchGroup>& groups) {
     Comparisons comparisons;
+    if (arguments.list) {
+        comparisons.push_back(listed_comparison(arguments, settings));
+        return comparisons;
+    }
     if (!arguments.batch) {
         auto comparison = std::make_unique<Comparison>();
         comparison->reference = absolute_path(python_path(*arguments.reference));
@@ -2603,28 +2772,50 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
             return exit_usage;
         }
         comparison.source = with_assumed_colour(std::move(*read.info), arguments.colour);
+        if (comparison.list && !is_raw_yuv(comparison.reference)) {
+            comparison.source.with_film_grain = comparison.list->reference_film_grain;
+        }
     } catch (const ProbeError& error) {
         comparison.error = std::string("The reference could not be read: ") + error.what();
         comparison.error_code = codes::reference_unreadable;
         progress.problem(platform::path_text(comparison.reference) + ": not compared: " + comparison.error);
         return std::nullopt;
     }
+    const bool metrics_named = comparison.list ? comparison.list->metrics_named : arguments.metrics.has_value();
     ComparisonPlanner& planner =
-        comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, saved);
-    for (std::size_t test = 0; test < comparison.tests.size(); ++test) {
-        const auto read = [&reads, index, test] { return reads.test(index, test); };
-        if (const std::optional<std::string> missing = planner.plan(comparison.tests[test], read, tools.ffmpeg.path)) {
-            print_error("The C++ command line cannot do this yet: " + *missing + ".");
-            return exit_usage;
+        comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, metrics_named, saved);
+    const auto cannot_yet = [](const std::string& missing) {
+        print_error("The C++ command line cannot do this yet: " + missing + ".");
+        return exit_usage;
+    };
+    if (comparison.list) {
+        const auto read = [&reads, index](std::size_t test) { return reads.test(index, test); };
+        if (const std::optional<std::string> missing =
+                planner.plan_list(*comparison.list, read, comparison.tests, tools.ffmpeg.path)) {
+            return cannot_yet(*missing);
         }
         if (planner.command_wrong) {
             print_error(*planner.command_wrong);
             return exit_usage;
         }
-    }
-    if (const std::optional<std::string> missing = planner.plan_resolution_tests(tools.ffmpeg.path)) {
-        print_error("The C++ command line cannot do this yet: " + *missing + ".");
-        return exit_usage;
+    } else {
+        planner.list.reference = comparison.reference;
+        planner.list.reference_film_grain = comparison.source.with_film_grain;
+        planner.list.metrics_named = metrics_named;
+        for (std::size_t test = 0; test < comparison.tests.size(); ++test) {
+            const auto read = [&reads, index, test] { return reads.test(index, test); };
+            if (const std::optional<std::string> missing =
+                    planner.plan(comparison.tests[test], read, tools.ffmpeg.path)) {
+                return cannot_yet(*missing);
+            }
+            if (planner.command_wrong) {
+                print_error(*planner.command_wrong);
+                return exit_usage;
+            }
+        }
+        if (const std::optional<std::string> missing = planner.plan_resolution_tests(tools.ffmpeg.path)) {
+            return cannot_yet(*missing);
+        }
     }
     if (planner.videos.empty()) {
         if (!arguments.batch) {
@@ -2650,15 +2841,16 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
             taken.emplace_back(option);
         }
     };
-    left_out(arguments.metrics.has_value(), "--metrics");
+    // (--list: the list gives the metrics, film grain choices and displays)
+    left_out(arguments.metrics.has_value() || arguments.list, "--metrics");
     left_out(arguments.vmaf_on || arguments.cpu, "--vmaf-on");
     left_out(arguments.cambi_on || arguments.vmaf_on || arguments.cpu, "--cambi-on");
     left_out(arguments.ciede2000_on || arguments.vmaf_on || arguments.cpu, "--ciede2000-on");
     left_out(arguments.ms_ssim_on || arguments.vmaf_on || arguments.cpu, "--ms-ssim-on");
     left_out(arguments.vship.has_value(), "--vship");
     left_out(arguments.vship_pass.has_value(), "--vship-pass");
-    left_out(arguments.film_grain.has_value(), "--film-grain");
-    left_out(!arguments.cvvdp_displays.empty(), "--cvvdp-display");
+    left_out(arguments.film_grain.has_value() || arguments.list, "--film-grain");
+    left_out(!arguments.cvvdp_displays.empty() || arguments.list, "--cvvdp-display");
     left_out(arguments.gpu_decode || arguments.no_gpu_decode, "--gpu-decode");
     left_out(arguments.vvc_decoder || arguments.no_gpu_decode, "--vvc-decoder");
     left_out(!gpu_from_settings, "--gpu");
@@ -2672,6 +2864,38 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
         taken.emplace_back("--notify");  // its services and message
     }
     return taken;
+}
+
+// --save-list: what `comparison` planned, written to `file` before it runs
+// (a run cancelled still leaves it); its videos' paths absolute, so that it
+// can be run from any folder. False, said, where it was not written: the
+// run goes on, as for every file the command writes.
+bool save_list(const std::filesystem::path& file, const Comparison& comparison) {
+    if (!comparison.planner) {
+        print_error("--save-list: no list was written: " + comparison.error);
+        return false;
+    }
+    ComparisonList list = comparison.planner->list;
+    const auto absolute = [](std::filesystem::path& path) { path = absolute_path(path); };
+    absolute(list.reference);
+    for (ComparisonEntry& entry : list.entries) {
+        absolute(entry.path);
+        if (entry.media_path) {
+            absolute(*entry.media_path);
+        }
+        for (std::optional<std::filesystem::path>* link : {&entry.film_grain_twin_of, &entry.cvvdp_display_of}) {
+            if (*link) {
+                absolute(**link);
+            }
+        }
+    }
+    try {
+        write_comparison_list(file, list);
+        return true;
+    } catch (const ComparisonListError& error) {
+        print_error("--save-list: " + platform::path_text(file) + " could not be written: " + error.what());
+        return false;
+    }
 }
 
 void write_error_json(const CompareArguments& given, const std::string& error, const std::string& code) {
@@ -2731,7 +2955,12 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     std::vector<BatchGroup> groups;  // --batch's rows, which the comparisons point to
     Comparisons comparisons;
     try {
-        comparisons = comparisons_asked(given, groups);
+        comparisons = comparisons_asked(given, chosen.settings, groups);
+    } catch (const ComparisonListError& error) {
+        const std::string why = "--list: " + *given.list + ": " + error.what();
+        print_error(why);
+        write_error_json(given, why, codes::list_unreadable);
+        return exit_input;
     } catch (const std::runtime_error& error) {
         const std::string why = "--batch: " + std::string(error.what());
         print_error(why);
@@ -2799,7 +3028,8 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     }
     // VMAF with VMAF YUV, which is made from its score.
     const std::vector<std::string> asked =
-        with_metric_inputs(arguments.metrics.value_or(default_metric_keys(settings)));
+        with_metric_inputs(comparisons.front()->list ? listed_metrics(*comparisons.front()->list)
+                                                     : arguments.metrics.value_or(default_metric_keys(settings)));
     if (const std::optional<std::string> wrong = model_file_wrong(arguments, asked)) {
         print_error(*wrong);
         return exit_usage;
@@ -2867,6 +3097,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             }
         }
     }
+    const bool list_saved = !arguments.save_list || save_list(python_path(*arguments.save_list), *comparisons.front());
     for (const std::string& note : unused_argument_notes(comparisons)) {
         progress->message(note);
     }
@@ -3026,12 +3257,12 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     if (session.recognises_test_remuxes() && scores.save && !cancelled) {
         record_test_streams(comparisons, cache_folder, *progress, cancel);  // after the results: nothing waits
     }
-    const int exit_code = cancelled               ? (watch.timed_out() ? exit_timeout : exit_cancelled)
-                          : timed_out             ? exit_timeout
-                          : input_unread          ? exit_input
-                          : !every_ok || !written ? exit_failed
-                          : gate_failed           ? exit_gate_failed
-                                                  : exit_ok;
+    const int exit_code = cancelled                              ? (watch.timed_out() ? exit_timeout : exit_cancelled)
+                          : timed_out                            ? exit_timeout
+                          : input_unread                         ? exit_input
+                          : !every_ok || !written || !list_saved ? exit_failed
+                          : gate_failed                          ? exit_gate_failed
+                                                                 : exit_ok;
     app_log::Logger("vml.cli").info("Command line finished: exit code " + std::to_string(exit_code));
     if (progress->jsonl()) {
         progress->event(

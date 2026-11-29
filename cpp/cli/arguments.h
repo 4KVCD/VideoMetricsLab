@@ -49,11 +49,16 @@ struct ProfileArguments {
 struct CompareArguments {
     ProfileArguments profile;
     std::vector<std::string> command_line;  // every word given, for the results' record
-    std::optional<std::string> reference;  // none with --batch
-    std::vector<std::string> tests;  // files, or patterns such as encodes\*.mkv; none with --batch
+    std::optional<std::string> reference;   // none with --batch or --list
+    std::vector<std::string> tests;         // files, or patterns such as encodes\*.mkv; none with --batch or --list
     // --batch: a CSV file listing the references and test videos (batch_file.h), in place of
     // REFERENCE and TEST, so that one process compares them all.
     std::optional<std::string> batch;
+    // --list: a comparison list (comparison_list_file.h) saying what is compared and how it
+    // is measured, in place of REFERENCE, TEST and the measurement options.
+    std::optional<std::string> list;
+    // --save-list: the comparison list the command plans, written to this file before it runs.
+    std::optional<std::string> save_list;
     // --scores-csv: a CSV file of each test video's bitrate and scores, as bdrate reads them.
     std::optional<std::string> scores_csv;
     std::optional<std::vector<std::string>> metrics;  // keys, in the registry's order

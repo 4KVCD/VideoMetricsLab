@@ -56,12 +56,9 @@ std::optional<std::string> name_of(const nlohmann::json& value) {
     }
 }
 
-// The settings a saved preset holds (the Python app's
-// CvvdpSettings.from_dict): the display properties it names, the defaults
-// for the rest. Throws std::invalid_argument for one CVVDP cannot model, or
-// written in a form the app does not write (the Python app also takes a
-// display written as a list of pairs).
-CvvdpSettings saved_settings(const nlohmann::json& data) {
+}  // namespace
+
+CvvdpSettings cvvdp_settings_from(const nlohmann::json& data) {
     if (!data.is_object()) {
         throw std::invalid_argument("A preset's settings must be an object.");
     }
@@ -100,6 +97,29 @@ CvvdpSettings saved_settings(const nlohmann::json& data) {
     }
     return settings;
 }
+
+nlohmann::ordered_json cvvdp_settings_json(const CvvdpSettings& settings) {
+    const CvvdpDisplay& display = settings.display;
+    // As the Python app saved a display (asdict): the resolution as the
+    // whole numbers its editor gives, the rest as numbers with a fraction.
+    const auto resolution = [](double value) {
+        return value == std::floor(value) ? Json(static_cast<long long>(value)) : Json(value);
+    };
+    return {{"display",
+             {{"width", resolution(display.width)},
+              {"height", resolution(display.height)},
+              {"diagonal_inches", display.diagonal_inches},
+              {"viewing_distance_m", display.viewing_distance_m},
+              {"peak_luminance", display.peak_luminance},
+              {"contrast", display.contrast},
+              {"ambient_lux", display.ambient_lux},
+              {"reflectivity", display.reflectivity},
+              {"exposure", display.exposure},
+              {"hdr", display.hdr}}},
+            {"resize_to_display", settings.resize_to_display}};
+}
+
+namespace {
 
 // CVVDP's constants (Vship's and ColorVideoVDP's jod_a, jod_exp and
 // image_int, from Vship 5.1.1's src/HIP/cvvdp/parameters.hpp).
@@ -255,7 +275,7 @@ std::vector<CvvdpPreset> cvvdp_presets(const std::string& user_presets_json) {
             continue;
         }
         try {
-            found.push_back({*name, saved_settings(data.at("settings")), false, {}});
+            found.push_back({*name, cvvdp_settings_from(data.at("settings")), false, {}});
         } catch (const std::invalid_argument&) {
             continue;  // skipped, as the Python app skips it
         }
@@ -298,25 +318,8 @@ std::string with_user_preset(const std::string& user_presets_json, const std::st
     }
     display.validate();
     Json presets = Json::parse(without_user_preset(user_presets_json, kept_name));
-    // As the Python app saved a display (asdict): the resolution as the
-    // whole numbers its editor gives, the rest as numbers with a fraction.
-    const auto resolution = [](double value) {
-        return value == std::floor(value) ? Json(static_cast<long long>(value)) : Json(value);
-    };
-    presets.push_back({{"name", kept_name},
-                       {"settings",
-                        {{"display",
-                          {{"width", resolution(display.width)},
-                           {"height", resolution(display.height)},
-                           {"diagonal_inches", display.diagonal_inches},
-                           {"viewing_distance_m", display.viewing_distance_m},
-                           {"peak_luminance", display.peak_luminance},
-                           {"contrast", display.contrast},
-                           {"ambient_lux", display.ambient_lux},
-                           {"reflectivity", display.reflectivity},
-                           {"exposure", display.exposure},
-                           {"hdr", display.hdr}}},
-                         {"resize_to_display", false}}}});
+    // Only the display is the preset: whether frames fill it is the video's.
+    presets.push_back({{"name", kept_name}, {"settings", cvvdp_settings_json(CvvdpSettings{display, false})}});
     return presets.dump();
 }
 

@@ -36,6 +36,7 @@ tests hold the app's output to.
 | `"bdrate-1"` | BD-rates | `bdrate --json` | `bdrate.schema.json` |
 | `"devices-1"` | Where each metric would be calculated | `devices --json` | `devices.schema.json` |
 | `"saved-list-1"` | The saved comparisons | `saved list --json` | `saved-list.schema.json` |
+| `"comparison-list-1"` | What is compared and how ([Comparison lists](COMPARISON_LIST.md)) | `compare --save-list`, read by `compare --list` | `comparison-list.schema.json` |
 | `"target-1"` | The rate or setting at which encodes reach a score | `target --json` | `target.schema.json` |
 | `"diff-1"` | How a run's scores and weak segments differ from an earlier one's | `diff --json` | `diff.schema.json` |
 
@@ -62,7 +63,7 @@ convention.
 | `log_file` | Command line with `--log-file` only: the log's file, its fields filled in. |
 | `profile` | Command line only: the settings and saved scores the run used (below). |
 | `read_from` | `saved show` and `report` only: `"saved results"` or `"run files"`, where the scores were read without their videos. |
-| `error`, `error_code` | Command line only, when nothing was compared: why, and its [code](#codes). The reference could not be read (`reference_unreadable`): `reference` has only its `path` and `videos` is empty; or the `--batch` list could not be read (`batch_unreadable`): no `reference`, an empty `batch`, and no `run` or `machine`. |
+| `error`, `error_code` | Command line only, when nothing was compared: why, and its [code](#codes). The reference could not be read (`reference_unreadable`): `reference` has only its `path` and `videos` is empty; or the `--batch` list could not be read (`batch_unreadable`): no `reference`, an empty `batch`, and no `run` or `machine`; or the `--list` file could not be read (`list_unreadable`): the same. |
 
 With `--batch`, the command line's `--json` is `{"batch": [...]}`: this document
 for each reference in turn, or `{"reference": path, "error": why, "error_code":
@@ -263,6 +264,7 @@ does not know as the general case (an error, a failure, a note).
 | `reference_unreadable` | `error_code` | The reference could not be read. |
 | `no_test_video` | `error_code` | `--batch`: the reference's rows find only it. |
 | `batch_unreadable` | `error_code` | The `--batch` list could not be read. |
+| `list_unreadable` | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
 | `calculation_failed` | `failed_metric_codes`, `metric_status` | The metric failed while it was calculated. |
 | `needs_every_frame` | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
 | `no_gpu` | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |

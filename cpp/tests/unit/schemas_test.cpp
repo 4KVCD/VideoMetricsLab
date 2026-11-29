@@ -26,6 +26,8 @@
 #include "stills.h"
 #include "weak_report.h"
 #include "vml/bd_rate_report.h"
+#include "vml/comparison_list.h"
+#include "vml/comparison_list_file.h"
 #include "vml/export_csv.h"
 #include "vml/platform/system.h"
 #include "vml/results_summary.h"
@@ -275,7 +277,28 @@ TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // the heading, a row a score
 }
 
-// saved show and delete find a comparison by the first hex digits of its ID// saved show and delete find a comparison by the first hex digits of its ID
+// A comparison list (--save-list) holds to its schema: a video, its CVVDP
+// on a further display, and a resolution test.
+TEST(Schemas, ComparisonListsHoldToTheirSchema) {
+    VideoInfo reference;
+    reference.path = "r.mkv";
+    reference.width = 1920;
+    reference.height = 1080;
+    ComparisonEntry entry;
+    entry.path = "a.mkv";
+    entry.metrics = {"psnr", "cvvdp"};
+    entry.with_film_grain = false;
+    ComparisonList list{reference.path, std::nullopt, true, {entry}};
+    CvvdpDisplay tv;
+    tv.diagonal_inches = 65;
+    list.entries.push_back(*cvvdp_display_entry(entry, "TV", tv));
+    ComparisonEntry base = entry;
+    base.path = reference.path;
+    list.entries.push_back(resolution_test_entry(base, reference, 1280, "lanczos").entry);
+    EXPECT_EQ(schema_errors("comparison-list", comparison_list_json(list)), std::vector<std::string>{});
+}
+
+// saved show and delete find a comparison by the first hex digits of its ID
 // (at least 6 to show, 12 to delete) or, to show, by its test video's path;
 // saved list --json holds to its schema.
 TEST(Schemas, SavedComparisonsAreNamedAndListed) {
