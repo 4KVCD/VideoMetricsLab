@@ -44,6 +44,23 @@ QString left_out_note(const LeftOutOfList& left_out) {
     return parts.join("\n\n");
 }
 
+// Open's question before it replaces what the list holds, naming only what
+// is there: nothing where the list is empty.
+QString replace_question(bool has_reference, long long videos) {
+    if (has_reference && videos == 0) {
+        return app::tr("Replace the reference with the comparison's?");
+    }
+    if (!has_reference && videos > 0) {
+        return ntr("Replace the {count} video with the comparison's?",
+                   "Replace the {count} videos with the comparison's?", videos);
+    }
+    if (has_reference) {
+        return ntr("Replace the reference and the {count} video with the comparison's?",
+                   "Replace the reference and the {count} videos with the comparison's?", videos);
+    }
+    return {};
+}
+
 }  // namespace
 
 void MainWindow::on_save_comparison() {
@@ -98,7 +115,9 @@ void MainWindow::on_save_comparison() {
 }
 
 void MainWindow::on_open_comparison() {
-    const QString chosen = dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter());
+    // All files too: the command line's --save-list writes any name.
+    const QString chosen =
+        dialogs_.open_file(app::tr("Open comparison"), comparison_file_filter() + ";;" + app::tr("All files (*)"));
     if (!chosen.isEmpty()) {
         open_comparison(path_of(chosen));
     }
@@ -117,11 +136,9 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
                       tr_message(QString::fromStdString(error.what())));
         return;
     }
-    if ((!rows_.empty() || rows_.reference() || source_reading_) &&
-        !dialogs_.ask(app::tr("Open comparison"),
-                      ntr("Replace the reference and the {count} video with the comparison's?",
-                          "Replace the reference and the {count} videos with the comparison's?",
-                          static_cast<long long>(rows_.size())))) {
+    if (const QString replaced =
+            replace_question(rows_.reference().has_value() || source_reading_, static_cast<long long>(rows_.size()));
+        !replaced.isEmpty() && !dialogs_.ask(app::tr("Open comparison"), replaced)) {
         return;
     }
     remove_all_rows();
