@@ -2,6 +2,7 @@
 # command line (cli/) share above the engine (core/), so that both get the
 # same behaviour from one build. Qt-free.
 add_library(vml_application STATIC
+    src/pair_job.cpp
     src/session.cpp
     src/task_pool.cpp
     src/video_reader.cpp

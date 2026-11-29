@@ -846,7 +846,7 @@ private:
 
     // ------------------------------------------------------------ the scores
     std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;
-    MetricResultSet reusable_results(const RowData& row_data) const;
+    MetricResultSet kept_saved_scores(const RowData& row_data) const;
     bool has_requested_results(const RowData& row_data) const;
     static bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance);
     static QString other_scale_note();

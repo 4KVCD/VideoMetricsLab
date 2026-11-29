@@ -44,12 +44,11 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_range.h"
-#include "vml/geometry.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
-#include "vml/model_select.h"
+#include "vml/pair_job.h"
 #include "vml/perceptual.h"
 #include "vml/run_line.h"
 #include "vml/time_format.h"
@@ -328,50 +327,16 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     const PerceptualBackends backends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
-    if (std::find(metric_keys.begin(), metric_keys.end(), "vmaf") != metric_keys.end()) {
-        options.compute_vmaf = true;  // asked for with VMAF YUV, the row's VMAF unticked (with_metric_inputs)
-    }
-    for (const MetricDefinition& metric : metrics()) {
-        if (metric.is_plane()) {  // asked for by the window, not by the row's options
-            options.set_metric_enabled(metric.key, std::find(metric_keys.begin(), metric_keys.end(), metric.key) !=
-                                                       metric_keys.end());
-        }
-    }
-    MetricResultSet kept = reusable_results(row_data);
-    if (row_data.completed_run) {
-        keep_exact_lumas(kept, row_data.completed_run->result.metric_results, metric_keys);
-    }
-    std::vector<MetricTask> tasks;
-    bool share_decode = false;
-    GpuAnswers gpu_answers;
     try {
-        if (!options.resample_test) {
-            validate_video_pair(*source_info_, info, options);
-        }
-        // Sized by what the run will compare, not by the test video's own
-        // resolution, because one side is scaled to the other before
-        // libvmaf sees it. The run works this out again after auto crop,
-        // which cannot be known here.
-        const auto [width, height] = options.resample_test
-                                         ? resample_analysis_dimensions(*source_info_, std::nullopt)
-                                         : analysis_dimensions(*source_info_, info, options);
-        options.model = options.compute_vmaf ? resolve_model(options, width, height) : "";
-        // This PC's decoders are asked only when a video may be decoded on
-        // the GPU (once per FFmpeg: Video Compare asks too).
-        const DecodingCapabilities capabilities = options.gpu_decode
-                                                      ? DecodingCapabilities::remembered(tools_status_.ffmpeg.path)
-                                                      : DecodingCapabilities{};
-        share_decode = shares_decode(*source_info_, info, options, capabilities);
+        PairSetup setup = pair_setup(*source_info_, info, options_for_metrics(std::move(options), metric_keys),
+                                     tools_status_.ffmpeg.path);
         // Answered before the run (wait_for_gpu_checks): no probe waited for here.
-        gpu_answers = plan_gpu_answers(options, metric_keys, backends);
-        tasks = plan_tasks(*source_info_, info, options, metric_keys, backends, kept, share_decode, gpu_answers);
+        return pair_job(*source_info_, info, std::move(setup), metric_keys, backends, row_data.cvvdp,
+                        row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
+                        kept_saved_scores(row_data), row_data.path);
     } catch (const std::exception& error) {
         return QString::fromStdString(error.what());
     }
-    return VmafJob{*source_info_, info, std::move(options), row_data.path, metric_keys, std::move(tasks),
-                   backends, row_data.cvvdp,
-                   row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
-                   std::move(kept), platform::path_text(row_data.path.stem()), share_decode, gpu_answers};
 }
 
 // The run's state, made anew for the `checked` rows, of which `job_rows`

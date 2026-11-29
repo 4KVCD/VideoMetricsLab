@@ -18,6 +18,7 @@
 #include "settings_panel.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
+#include "vml/pair_job.h"
 #include "vml/score_identity.h"
 #include "vml/vship.h"
 #include "vship_names.h"
@@ -312,40 +313,55 @@ void MainWindow::on_metric_column_toggled(int column, bool checked) {
 
 // -------------------------------------------------------------- the scores
 
+namespace {
+
+// What the window reads a row's saved scores by (reusable_keys, kept_scores:
+// the command line's rule too): the request the row makes now, a GPU answer
+// for its Vship build as far as it is known (never probed: the window asks
+// at each paint) and the two videos' colour tags.
+struct SavedScoreRule {
+    std::vector<MetricRequestSpec> specs;
+    std::function<bool(const std::string&)> gpu_can_score;
+    std::vector<ColourTags> infos;
+};
+
+SavedScoreRule saved_score_rule(const RowData& row_data, const ComparisonResult& result,
+                                const std::optional<VideoInfo>& source, const std::vector<std::string>& requested) {
+    SavedScoreRule rule{analysis_request(row_data.options, requested, automatic_perceptual_backends, row_data.cvvdp,
+                                         result.source_info, result.distorted_info)
+                            .metrics,
+                        [build = row_data.options.vship_build](const std::string&) { return vship_available(build); },
+                        {}};
+    for (const std::optional<VideoInfo>* info : {&source, &row_data.video_info}) {
+        if (*info) {
+            rule.infos.push_back(colour_tags_of(**info));
+        }
+    }
+    return rule;
+}
+
+}  // namespace
+
 std::vector<std::string> MainWindow::reusable_metric_keys(const RowData& row_data) const {
-    // The requested metrics the row already has and a run can keep
-    // (metric_cache.h's reusable_keys, the command line's rule too).
+    // The requested metrics the row already has and a run can keep.
     if (!row_data.completed_run) {
         return {};
     }
-    std::vector<ColourTags> infos;
-    for (const std::optional<VideoInfo>* info : {&source_info_, &row_data.video_info}) {
-        if (*info) {
-            infos.push_back(colour_tags_of(**info));
-        }
-    }
     const ComparisonResult& result = row_data.completed_run->result;
-    return reusable_keys(result,
-                         analysis_request(row_data.options, requested_metrics(row_data), automatic_perceptual_backends,
-                                          row_data.cvvdp, result.source_info, result.distorted_info)
-                             .metrics,
-                         automatic_perceptual_backends,
-                         [build = row_data.options.vship_build](const std::string&) { return vship_available(build); },
-                         infos);
+    const SavedScoreRule rule = saved_score_rule(row_data, result, source_info_, requested_metrics(row_data));
+    return reusable_keys(result, rule.specs, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
 }
 
-MetricResultSet MainWindow::reusable_results(const RowData& row_data) const {
-    // Those metrics' scores, for a run to keep.
-    MetricResultSet kept;
-    for (const std::string& key : reusable_metric_keys(row_data)) {
-        const MetricResultSet& scores = row_data.completed_run->result.metric_results;
-        if (const SequenceMetricResult* sequence = scores.sequence(key)) {
-            kept.add(*sequence);
-        } else {
-            kept.add(*scores.frame(key));
-        }
+MetricResultSet MainWindow::kept_saved_scores(const RowData& row_data) const {
+    // Those metrics' scores, for a run to keep, with PSNR YUV's and SSIM
+    // YUV's exact Y (keep_exact_lumas).
+    if (!row_data.completed_run) {
+        return {};
     }
-    return kept;
+    const ComparisonResult& result = row_data.completed_run->result;
+    const std::vector<std::string> requested = requested_metrics(row_data);
+    const SavedScoreRule rule = saved_score_rule(row_data, result, source_info_, requested);
+    return kept_scores(result, rule.specs, requested, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
 }
 
 bool MainWindow::has_requested_results(const RowData& row_data) const {

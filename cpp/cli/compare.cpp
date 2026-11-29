@@ -59,6 +59,7 @@
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
+#include "vml/pair_job.h"
 #include "vml/perceptual.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
@@ -436,7 +437,6 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
         options.manual_source_crop = arguments.source_crop.value_or(CropEdges{});
         options.manual_test_crop = arguments.test_crop.value_or(CropEdges{});
     }
-    options.compute_vmaf = false;
     if (const ModelChoice* model = vmaf_model_named(arguments.model)) {
         options.model_choice = model->choice;
     } else {
@@ -453,12 +453,7 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
             options.model_choice_hdr = model.choice;
         }
     }
-    for (const std::string& key : metric_keys) {
-        if (metric_definition(key).ffmpeg_binding) {
-            options.set_metric_enabled(key, true);
-        }
-    }
-    return options;
+    return options_for_metrics(std::move(options), metric_keys);
 }
 
 namespace {
@@ -1012,14 +1007,12 @@ std::string long_cpu_run_note(const LongCpuRun& run) {
 // Adds the job that calculates what `video` asks for, less what is saved
 // under `cache_folder` (when `use_saved`; a saved comparison's files are
 // recorded there when `save`); with everything saved, takes the
-// saved result and adds none (the Python app's cli._queue). `options` are
-// the run's, with VMAF's model resolved; `share_decode` is plan_tasks's.
-// Returns what this version cannot do yet of the job's VMAF on the GPU
-// (gpu_not_yet), or nothing.
-std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, VmafOptions options,
+// saved result and adds none (the Python app's cli._queue). `setup` is
+// pair_setup's (pair_job.h). Returns what this version cannot do yet of the
+// job's VMAF on the GPU (gpu_not_yet), or nothing.
+std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
                                  const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
-                                 bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs,
-                                 bool share_decode = false) {
+                                 bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs) {
     // The request the window makes for a row: what the saved scores are
     // looked up and saved under, so that the window and vml-cli find each other's.
     const std::map<std::string, std::string> chosen(backends.begin(), backends.end());
@@ -1068,10 +1061,10 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Vmaf
         // video's Vship build can use; the probe runs only if a score needs
         // that answer.
         const VshipBuild build = video.options.vship_build;
-        kept = reusable(*saved, video.request.metrics, chosen,
-                        [build](const std::string&) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); },
-                        colour_tags(source, *video.info));
-        keep_exact_lumas(kept, saved->metric_results, video.metrics);
+        kept = kept_scores(
+            *saved, video.request.metrics, video.metrics, chosen,
+            [build](const std::string&) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); },
+            colour_tags(source, *video.info));
     }
     if (std::all_of(video.metrics.begin(), video.metrics.end(), [&kept](const std::string& key) { return kept.has(key); })) {
         // Everything asked for is saved: nothing to run, as the window runs
@@ -1080,7 +1073,7 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Vmaf
         drop_planes_not_in(video.result->metric_results, video.metrics);  // a Y loaded for keep_exact_lumas
         video.from_cache = true;
         RunFacts facts;
-        facts.settings = VideoSettings{source, *video.info, options, video.metrics, backends, cvvdp};
+        facts.settings = VideoSettings{source, *video.info, setup.options, video.metrics, backends, cvvdp};
         for (const std::string& key : video.metrics) {
             facts.metrics.emplace_back(key, MetricOutcome{metric_saved, ""});
         }
@@ -1088,23 +1081,18 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Vmaf
         video.facts = std::move(facts);
         return std::nullopt;
     }
-    const GpuAnswers gpu_answers = plan_gpu_answers(options, video.metrics, backends);
-    std::vector<MetricTask> tasks =
-        plan_tasks(source, *video.info, options, video.metrics, backends, kept, share_decode, gpu_answers);
-    std::optional<std::string> missing = gpu_not_yet(tasks);
     std::vector<std::string> calculated = video.metrics;
     std::erase_if(calculated, [&kept](const std::string& key) { return kept.has(key); });
-    if (const std::optional<LongCpuRun> run = long_cpu_run(calculated, source, *video.info, options);
-        run && !detect_vship_device(options.vship_build, gpu_probes_token()).first.has_value()) {
+    if (const std::optional<LongCpuRun> run = long_cpu_run(calculated, source, *video.info, setup.options);
+        run && !detect_vship_device(setup.options.vship_build, gpu_probes_token()).first.has_value()) {
         video.note(codes::long_cpu_run, long_cpu_run_note(*run));
     }
     if (kept.empty()) {
         saved.reset();
     }
-    jobs.push_back(VmafJob{source, *video.info, std::move(options), video.path, video.metrics, std::move(tasks), backends,
-                           cvvdp, std::move(saved), std::move(kept), platform::path_text(video.path.stem()),
-                           share_decode, gpu_answers});
-    return missing;
+    jobs.push_back(pair_job(source, *video.info, std::move(setup), video.metrics, backends, cvvdp, std::move(saved),
+                            std::move(kept), video.path));
+    return gpu_not_yet(jobs.back().tasks);
 }
 
 std::string ffmpeg_problem(const ToolsStatus& status) {
@@ -1832,19 +1820,9 @@ VmafOptions ComparisonPlanner::options_of(const TestVideo& video) const {
 // job, or nothing; throws when the two videos cannot be compared as asked.
 std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const std::string& ffmpeg) {
     video.options = options_of(video);
-    if (!video.resample_test) {  // a resolution test compares the reference with itself
-        validate_video_pair(video.source, *video.info, video.options);
-    }
-    // Sized as the window sizes it before the run: a resolution test by the
-    // reference, whose black bars are not known yet.
-    const auto [width, height] = video.resample_test
-                                     ? resample_analysis_dimensions(video.source, std::nullopt)
-                                     : analysis_dimensions(video.source, *video.info, video.options);
-    VmafOptions options = video.options;
-    options.model = video.options.compute_vmaf ? resolve_model(video.options, width, height) : "";
-    const DecodingCapabilities capabilities =
-        options.gpu_decode ? DecodingCapabilities::remembered(ffmpeg) : DecodingCapabilities{};
-    const bool share_decode = shares_decode(video.source, *video.info, options, capabilities);
+    // Its options with the model resolved go to the job; video.options
+    // (none) stay what its saved scores are looked up by.
+    PairSetup setup = pair_setup(video.source, *video.info, video.options, ffmpeg);
     const bool cvvdp = std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") != video.metrics.end();
     // By the reference as it is read here: with the test video's tags where
     // it has none, or --colour's.
@@ -1853,9 +1831,8 @@ std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const
         video.display = display.first;
     }
     const std::size_t queued = jobs.size();
-    if (std::optional<std::string> missing = queue(video, video.source, std::move(options), backends_,
-                                                   display.second, reads_saved(video), save_, cache_folder_,
-                                                   jobs, share_decode)) {
+    if (std::optional<std::string> missing = queue(video, video.source, std::move(setup), backends_, display.second,
+                                                   reads_saved(video), save_, cache_folder_, jobs)) {
         return missing;
     }
     if (jobs.size() > queued) {
@@ -1885,8 +1862,9 @@ void ComparisonPlanner::queue_other_displays(TestVideo& video) {
         other.media_path = video.media_path;
         other.options = options_of(other);
         const std::size_t before = jobs.size();
-        queue(other, other.source, other.options, backends_, displays_[display].second, reads_saved(other), save_,
-              cache_folder_, jobs);
+        // CVVDP alone: no model, and nothing decoded for another metric to share.
+        queue(other, other.source, PairSetup{other.options, false}, backends_, displays_[display].second,
+              reads_saved(other), save_, cache_folder_, jobs);
         if (jobs.size() > before) {
             job_videos_.emplace_back(videos.size() - 1, video.other_displays.size() - 1);
         }
