@@ -275,7 +275,7 @@ does not know as the general case (an error, a failure, a note).
 | `gpu_fallback` | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship. |
 | `metric_left_out` | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
 | `not_applicable` | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |
-| `colours_taken` | `note_codes` | A video with no colour tags took the other video's. |
+| `colours_taken` | `note_codes` | A video with no colour tags is read with the other video's. |
 | `colours_guessed` | `note_codes` | A video's colours were guessed (no tags, and none to take). |
 | `film_grain_unknown` | `note_codes` | Whether a video has film grain could not be found out. |
 | `film_grain_left_out` | `note_codes` | A video's film grain was left out of its score. |
