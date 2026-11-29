@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QFocusEvent>
 #include <QFrame>
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QImage>
 #include <QItemSelectionModel>
@@ -50,6 +51,7 @@
 #include <numeric>
 #include <utility>
 
+#include "app_dialog.h"
 #include "i18n.h"
 #include "theme.h"
 
@@ -1030,6 +1032,52 @@ void ElidedLabel::fit() {
     QLabel::setText(shown);
     const bool cut = shown != full_;
     setToolTip(cut ? full_ + (tooltip_.isEmpty() ? QString() : "\n\n" + tooltip_) : tooltip_);
+}
+
+// ----------------------------------------------------------------- WarningNote
+
+WarningGlyph::WarningGlyph(QWidget* parent) : QWidget(parent) {
+    const int side = fontMetrics().height();
+    setFixedSize(side, side);
+    setAttribute(Qt::WA_TransparentForMouseEvents);  // its note's tooltip shows over it too
+}
+
+void WarningGlyph::paintEvent(QPaintEvent* /*event*/) {
+    QPainter painter(this);
+    painter.drawPixmap(0, 0, message_icon(MessageKind::warning, width(), devicePixelRatioF()));
+}
+
+WarningNote::WarningNote(QWidget* parent) : QWidget(parent) {
+    auto* row = new QHBoxLayout(this);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(6);
+    glyph_ = new WarningGlyph(this);
+    text_ = new ElidedLabel(this);
+    text_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // cut, never widening the window
+    // By its name: a label's sheet without a selector is its tooltip's too
+    // (Qt gives a tooltip its widget's sheet), which came out amber and bold.
+    text_->setObjectName("warningNoteText");
+    theme::style(text_, "#warningNoteText { color: {stale}; font-weight: 600; }");
+    row->addWidget(glyph_, 0, Qt::AlignVCenter);
+    row->addWidget(text_, 1, Qt::AlignVCenter);
+    // Empty, it stays in its line, an empty space there: hidden, it left the
+    // line's buttons (Calculate metrics, Pause, Cancel) to stretch across.
+    glyph_->setVisible(false);
+}
+
+void WarningNote::set_text(const QString& text, const QString& tooltip) {
+    if (text.isEmpty()) {
+        clear();
+        return;
+    }
+    text_->set_text(text, tooltip);
+    glyph_->setToolTip(text_->toolTip());
+    glyph_->setVisible(true);
+}
+
+void WarningNote::clear() {
+    text_->clear_text();
+    glyph_->setVisible(false);
 }
 
 // ---------------------------------------------------------------- ReadoutLabel

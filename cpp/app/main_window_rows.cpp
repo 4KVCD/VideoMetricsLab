@@ -27,6 +27,7 @@
 #include <utility>
 #include <variant>
 
+#include "app_dialog.h"
 #include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
@@ -131,9 +132,8 @@ bool sort_less(const SortKey& a, const SortKey& b) {
 // (counted) that it is. Calculate metrics leaves a finished video as it is,
 // so the note names the menu's command that calculates it again.
 QString row_frames_short_note(const FramesShort& short_of) {
-    const QString mark = QString::fromUtf8("\xE2\x9A\xA0 ");
     if (short_of.counted() && short_of.different_lengths()) {
-        return mark + app::tr("This video has {test:,} frames for a length that should have {test_length:,}, and the "
+        return app::tr("This video has {test:,} frames for a length that should have {test_length:,}, and the "
                               "reference has {source:,} for {source_length:,}. The one with fewer frames is missing "
                               "more of its length than the other, so it lacks frames the other has. From the first "
                               "such frame, each frame is compared with the wrong reference frame, so every score "
@@ -146,7 +146,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
                                {"test_length", *short_of.test_length}});
     }
     if (short_of.counted()) {
-        return mark + app::tr("This video has {test:,} frames, but the reference has {source:,}, even though both are "
+        return app::tr("This video has {test:,} frames, but the reference has {source:,}, even though both are "
                               "the same length. From the first point where they differ, each frame is compared with "
                               "the wrong reference frame, so every score after that point is wrong. This usually "
                               "happens when frames are duplicated or dropped during encoding. Encoding with a "
@@ -156,7 +156,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
     // The setting and the command by the names the window shows them under
     const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " +
                             app::tr("Read entire files to check frame counts when needed (can be slow)");
-    return mark + app::tr("This video may be out of sync with the reference. Only {compared:,} frames were "
+    return app::tr("This video may be out of sync with the reference. Only {compared:,} frames were "
                           "compared, but videos of this length should have {length:,}. If the scores drop suddenly "
                           "partway through and stay low, this is the likely cause. To find out for sure, turn on "
                           "{setting}, then right-click this video and choose {recalculate}.",
@@ -431,7 +431,12 @@ void MainWindow::refresh_row_state(int row) {
     if (out_of_step) {
         lines.append(row_frames_short_note(*frames_short));
     }
-    item->setText((out_of_step ? QString::fromUtf8("\xE2\x9A\xA0 ") : QString()) + name_of(row_data.path));
+    // Marked with the app's warning glyph (warning_icon), not the font's
+    // sign; a screen reader still reads the sign ("warning sign") first.
+    item->setText(name_of(row_data.path));
+    item->setIcon(out_of_step ? warning_icon() : QIcon());
+    item->setData(Qt::AccessibleTextRole, out_of_step ? QString::fromUtf8("\xE2\x9A\xA0 ") + name_of(row_data.path)
+                                                      : QVariant());
     // As rich text with the note, which Qt wraps (a plain tooltip is one line
     // however long: the note's would run across the screen).
     item->setToolTip(out_of_step ? Qt::convertFromPlainText(lines.join("\n\n"), Qt::WhiteSpaceNormal)
@@ -546,7 +551,7 @@ void MainWindow::set_row_black_bars(int row, bool probe_failed) {
     show(subject_crop->is_noop(width, height) ? app::tr("No") : app::tr("Yes"), tooltip, false);
 }
 
-std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
+MainWindow::ScalingNote MainWindow::resize_mismatch(int row) const {
     // (short tag, full explanation) saying which of the two videos is
     // resized to match the other, when their sizes differ. The two are
     // compared after their black bars come off, as the run compares them: a
@@ -606,8 +611,7 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
         case UnrunSizes::refused:
             // Said now, as the run refuses them rather than scaling one.
             if (const std::optional<std::string> problem = shape_problem(source, distorted, source_crop, test_crop)) {
-                return {QString::fromUtf8("\xE2\x9A\xA0 ") + app::tr("Different shapes"),
-                        tr_message(QString::fromStdString(*problem))};
+                return {app::tr("Different shapes"), tr_message(QString::fromStdString(*problem)), true};
             }
             break;
         case UnrunSizes::scaled:
@@ -634,7 +638,7 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
     const std::vector<app::NamedValue> sizes = {{"from_size", size_text(from.first, from.second)},
                                                 {"to_size", size_text(to.first, to.second)},
                                                 {"cropped", cropped}};
-    std::pair<QString, QString> scaling;
+    ScalingNote scaling;
     if (test_scaled && grows) {
         scaling = {app::tr("Test upscaled to source"),
                    app::tr("Test video upscaled {from_size} -> {to_size}{cropped} to match the reference.", sizes)};
@@ -651,8 +655,8 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
     if (near_miss_crop(source, distorted, source_crop, test_crop, direction)) {
         // The same picture cropped a few lines apart (geometry.h): said, as
         // the scaling lowers every score and crops entered by hand end it.
-        scaling.first = QString::fromUtf8("\xE2\x9A\xA0 ") + scaling.first;
-        scaling.second += "\n\n" + app::tr("The two pictures differ by only a few lines: the same picture cropped a "
+        scaling.warns = true;
+        scaling.explanation += "\n\n" + app::tr("The two pictures differ by only a few lines: the same picture cropped a "
                                            "little differently, and the scaling lowers every score. If the test video "
                                            "was cropped otherwise than its black bars were found, set Black-bar "
                                            "handling to \"Manual (enter the crops)\" and enter both crops.");
@@ -690,9 +694,14 @@ void MainWindow::set_row_scaling(int row) {
     if (item == nullptr) {
         return;
     }
-    const auto [tag, explanation] = resize_mismatch(row);
-    item->setText(tag);
-    item->setToolTip(explanation);
+    const ScalingNote note = resize_mismatch(row);
+    item->setText(note.tag);
+    item->setToolTip(note.explanation);
+    // The app's warning glyph (warning_icon), not the font's sign; a screen
+    // reader still reads the sign ("warning sign") first.
+    item->setIcon(note.warns ? warning_icon() : QIcon());
+    item->setData(Qt::AccessibleTextRole,
+                  note.warns ? QString::fromUtf8("\xE2\x9A\xA0 ") + note.tag : QVariant());
     fit_columns({col_scaling});
 }
 
@@ -707,6 +716,8 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         distorted_table_->item(row, col_bitrate)->setText(QString());
         scaling_item->setText(QString());
         scaling_item->setToolTip(QString());
+        scaling_item->setIcon(QIcon());
+        scaling_item->setData(Qt::AccessibleTextRole, QVariant());
         set_row_black_bars(row, true);
     } else {
         item->setText(media_info_string(*info));
@@ -1055,7 +1066,10 @@ void MainWindow::refresh_length_note() {
     // was changed first (the reference, or the videos). Rows with scores were
     // compared already; a row with a range end compares only that part; a
     // stand-in row (a resolution test, a "Test both directions" companion) is
-    // its video's again.
+    // its video's again. Calculate metrics' refusal of every ticked video
+    // (refused_note_) goes as they change: it was of the videos as they were.
+    refused_note_.clear();
+    refused_note_tip_.clear();
     QStringList names;
     if (source_info_ && !source_info_->frame_rate_unknown() && source_info_->duration > 0) {
         for (const std::shared_ptr<RowData>& row_data : rows_) {
@@ -1075,8 +1089,7 @@ void MainWindow::refresh_length_note() {
     } else {
         const auto count = static_cast<long long>(names.size());
         const QString length = length_string(*source_info_);
-        length_note_ = QString::fromUtf8("\xE2\x9A\xA0 ") +
-                       ntr("{count} test video does not last as long as the reference ({length}).",
+        length_note_ = ntr("{count} test video does not last as long as the reference ({length}).",
                            "{count} test videos do not last as long as the reference ({length}).", count,
                            {{"length", length}});
         length_note_tip_ =
@@ -1091,7 +1104,14 @@ void MainWindow::refresh_length_note() {
 }
 
 void MainWindow::show_footer_note() {
-    // An armed button's line in the error colour; otherwise the notes, muted.
+    // The length note on Calculate metrics' line, as a warning (run_notice_);
+    // beside Start over, an armed button's line in the error colour, else the
+    // removed resolution tests, muted.
+    if (run_notice_ != nullptr) {
+        // Calculate metrics' refusal first: it answers the click.
+        const bool refused = !refused_note_.isEmpty();
+        run_notice_->set_text(refused ? refused_note_ : length_note_, refused ? refused_note_tip_ : length_note_tip_);
+    }
     if (footer_note_ == nullptr) {
         return;  // the footer is not built yet
     }
@@ -1102,17 +1122,8 @@ void MainWindow::show_footer_note() {
         return;
     }
     ClickTwice::style_as_armed(footer_note_, false);  // its role's: muted (hint)
-    QStringList text;
-    QStringList tip;
-    for (const auto& [note, note_tip] : {std::pair(removed_note_, removed_note_tip_),
-                                         std::pair(length_note_, length_note_tip_)}) {
-        if (!note.isEmpty()) {
-            text.append(note);
-            tip.append(note_tip);
-        }
-    }
-    footer_note_->setText(text.join(QString::fromUtf8(" \xC2\xB7 ")));
-    footer_note_->setToolTip(tip.join(QStringLiteral("\n\n")));
+    footer_note_->setText(removed_note_);
+    footer_note_->setToolTip(removed_note_tip_);
 }
 
 bool MainWindow::settle_frame_rates(const std::vector<int>& checked) {

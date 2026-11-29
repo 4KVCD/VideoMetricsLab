@@ -71,6 +71,7 @@ class QCheckBox;
 class QGroupBox;
 class QBoxLayout;
 class QHBoxLayout;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -84,6 +85,7 @@ namespace vml::app {
 class CheckableHeaderView;
 class ClickTwice;
 class ElidedLabel;
+class WarningNote;
 class CvvdpDisplayDialog;
 class FfmpegDownload;
 class FfmpegSetupDialog;
@@ -501,7 +503,14 @@ private:
     RowState row_state(const RowData& row_data) const;
     void refresh_row_state(int row);
     void set_row_black_bars(int row, bool probe_failed = false);
-    std::pair<QString, QString> resize_mismatch(int row) const;
+    // The Scaling cell: its short tag, the full explanation for its
+    // tooltip, and whether it warns (the app's warning glyph beside it).
+    struct ScalingNote {
+        QString tag;
+        QString explanation;
+        bool warns = false;
+    };
+    ScalingNote resize_mismatch(int row) const;
     void fit_columns(std::initializer_list<int> columns);
     void fit_pending_columns();
     void set_row_scaling(int row);
@@ -1095,6 +1104,7 @@ private:
     // Seconds on a steady clock; a clock of their own in the tests.
     std::function<double()> clock_;
 
+    QFrame* ffmpeg_banner_box_ = nullptr;  // the banner: the warning glyph and ffmpeg_banner_
     QLabel* ffmpeg_banner_ = nullptr;
     QPushButton* locate_ffmpeg_button_ = nullptr;
     QPushButton* download_ffmpeg_button_ = nullptr;  // Windows only
@@ -1119,10 +1129,18 @@ private:
     QPushButton* remove_selected_button_ = nullptr;  // locked during a run, the rows' remove marks with it
     QPushButton* start_over_button_ = nullptr;
     // Beside them: an armed button's line, else the resolution tests a new
-    // reference removed and the length note.
+    // reference removed.
     QLabel* footer_note_ = nullptr;
+    // The test videos that do not last as long as the reference: a warning
+    // on Calculate metrics' line, which it stops (show_footer_note).
+    WarningNote* run_notice_ = nullptr;
     QString length_note_;
     QString length_note_tip_;
+    // Calculate metrics refused every ticked video ("Nothing calculated"):
+    // on that line instead of the length note, until the button is clicked
+    // again or the videos change.
+    QString refused_note_;
+    QString refused_note_tip_;
     // The resolution tests the last reference chosen removed, the old
     // reference's: said until the table next changes.
     QString removed_note_;

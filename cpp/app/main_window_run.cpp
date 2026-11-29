@@ -123,6 +123,11 @@ void MainWindow::on_run_clicked() {
         return;
     }
     options_panel_->commit_typed_values();
+    if (!refused_note_.isEmpty()) {  // asked again: said again if still so (confirm_skipping)
+        refused_note_.clear();
+        refused_note_tip_.clear();
+        show_footer_note();
+    }
     const std::vector<int> checked = checked_rows();
     if (!ready_to_run(checked)) {
         return;
@@ -426,13 +431,15 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
     }
     const QString text = app::tr("Cannot be compared with the reference:") + "\n\n" + listed.join("\n");
     if (!others) {
-        // Nothing to calculate: said on the line under Calculate metrics,
-        // each video's reason in its row and, all at once, the tooltip.
-        show_status(QString::fromUtf8("\xE2\x9A\xA0 ") +
-                    ntr("Nothing calculated: {count} ticked video cannot be compared with the reference.",
-                        "Nothing calculated: {count} ticked videos cannot be compared with the reference.",
-                        static_cast<long long>(skipped.size())));
-        status_label_->setToolTip(text);
+        // Nothing to calculate: a warning on Calculate metrics' own line
+        // (run_notice_), each video's reason in its row and, all at once,
+        // the tooltip.
+        refused_note_ = ntr("Nothing calculated: {count} ticked video cannot be compared with the reference.",
+                            "Nothing calculated: {count} ticked videos cannot be compared with the reference.",
+                            static_cast<long long>(skipped.size()));
+        refused_note_tip_ = text;
+        show_status(QString());
+        show_footer_note();
         return false;
     }
     return dialogs_.ask(app::tr("Cannot compare"), text + "\n\n" + app::tr("Calculate the rest?"));
