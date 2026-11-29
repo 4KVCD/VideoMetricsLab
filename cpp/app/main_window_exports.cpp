@@ -256,8 +256,8 @@ QuickSaves MainWindow::window_quick_saves() {
 
 std::optional<BundleVideo> MainWindow::scored_video(const RowData& row_data) const {
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
-    if (!source_info_ || !run || run->partial || row_data.cvvdp_display_of ||
-        !same_path(run->result.source, source_info_->path)) {
+    if (!rows_.reference() || !run || run->partial || row_data.cvvdp_display_of ||
+        !same_path(run->result.source, rows_.reference()->path)) {
         return std::nullopt;
     }
     // Every ticked metric scored, or failed on the run (settled_for_export).
@@ -298,7 +298,7 @@ std::optional<nlohmann::ordered_json> MainWindow::row_document(const RowData& ro
     const ComparisonResult* own = row_data.completed_run ? &row_data.completed_run->result : nullptr;
     for (const ExportedRun& run : exported_runs()) {
         if (run.result.get() == own) {
-            return export_document(source_info_, {run}, current_machine());
+            return export_document(rows_.reference(), {run}, current_machine());
         }
     }
     return std::nullopt;
@@ -312,8 +312,8 @@ std::optional<BundleVideo> MainWindow::exportable_video(const RowData& row_data)
     // A finished run of the reference's, as scored_video, but whatever its
     // ticked metrics: what it has is exported, as Save selected results did.
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
-    if (!source_info_ || !run || run->partial || row_data.cvvdp_display_of ||
-        !same_path(run->result.source, source_info_->path)) {
+    if (!rows_.reference() || !run || run->partial || row_data.cvvdp_display_of ||
+        !same_path(run->result.source, rows_.reference()->path)) {
         return std::nullopt;
     }
     return BundleVideo{std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
@@ -378,7 +378,7 @@ QString MainWindow::rows_save_text() const {
 void MainWindow::save_rows_results() {
     // As Results as JSON / CSV in the Export menu (export_rows_as), at one click.
     const std::vector<int> rows = export_menu_rows();
-    if (rows.empty() || !source_info_) {
+    if (rows.empty() || !rows_.reference()) {
         return;
     }
     std::set<const ComparisonResult*> chosen;
@@ -392,8 +392,8 @@ void MainWindow::save_rows_results() {
         }
     }
     const QString name = rows.size() == 1 ? rows_[static_cast<std::size_t>(rows.front())]->completed_run->label
-                                          : text_of(source_info_->path.stem());
-    quick_save_results(export_document(source_info_, runs, current_machine()), name);
+                                          : text_of(rows_.reference()->path.stem());
+    quick_save_results(export_document(rows_.reference(), runs, current_machine()), name);
 }
 
 std::map<SavedResultsPanel::Export, QString> MainWindow::videos_refused() const {
@@ -416,7 +416,7 @@ void MainWindow::export_rows_of(std::vector<int> rows, const std::optional<std::
     // Of videos whose ticked metrics are all scored (or failed), as the menu
     // offered it.
     std::erase_if(rows, [this](int row) { return !scored_video(*rows_[static_cast<std::size_t>(row)]); });
-    if (rows.empty() || !source_info_) {
+    if (rows.empty() || !rows_.reference()) {
         return;
     }
     if (rows.size() == 1) {
@@ -436,15 +436,16 @@ void MainWindow::export_rows_of(std::vector<int> rows, const std::optional<std::
             runs.push_back(std::move(run));
         }
     }
-    save_export(export_plan(std::move(videos), source_info_->path,
-                            [this, &runs] { return export_document(source_info_, runs, current_machine()); },
-                            archive_rules(), true, text_of(source_info_->path.stem())),
+    save_export(export_plan(
+                    std::move(videos), rows_.reference()->path,
+                    [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
+                    archive_rules(), true, text_of(rows_.reference()->path.stem())),
                 folder);
 }
 
 void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
     const std::vector<int> rows = export_menu_rows();
-    if (rows.empty() || !source_info_) {
+    if (rows.empty() || !rows_.reference()) {
         return;
     }
     std::set<const ComparisonResult*> chosen;
@@ -454,7 +455,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
         chosen.insert(&row_data.completed_run->result);
         videos.push_back(*exportable_video(row_data));
     }
-    const QString name = videos.size() == 1 ? videos.front().label : text_of(source_info_->path.stem());
+    const QString name = videos.size() == 1 ? videos.front().label : text_of(rows_.reference()->path.stem());
     switch (kind) {
     case SavedResultsPanel::Export::contents:
         export_rows();
@@ -478,7 +479,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
                 runs.push_back(std::move(run));
             }
         }
-        save_results_document(export_document(source_info_, runs, current_machine()), name,
+        save_results_document(export_document(rows_.reference(), runs, current_machine()), name,
                               kind == SavedResultsPanel::Export::results_csv);
         return;
     }
@@ -495,7 +496,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
     case SavedResultsPanel::Export::score_summary_csv: {
         std::vector<ScoreSummaryEntry> entries;
         for (const BundleVideo& video : videos) {
-            entries.push_back({video.label.toStdString(), video.path, source_info_->path,
+            entries.push_back({video.label.toStdString(), video.path, rows_.reference()->path,
                                score_summary(*video.result, settings_.cvvdp_presets_json)});
         }
         save_score_summary(std::move(entries), name, kind == SavedResultsPanel::Export::score_summary_csv);
@@ -508,7 +509,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
                                                 file_safe(name + QStringLiteral(" - graphs")) + ".zip",
                                                 app::tr("Zip archive (*.zip)"));
         if (!path.isEmpty()) {
-            export_queue_->queue({videos, source_info_->path, path_of(path), {}, true, false});
+            export_queue_->queue({videos, rows_.reference()->path, path_of(path), {}, true, false});
         }
         return;
     }
@@ -523,7 +524,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
             report.push_back({video.label.toStdString(), platform::path_text(video.result->distorted),
                               platform::path_text(video.result->source), video.result.get()});
         }
-        save_segments_report(report, rules, source_info_->path);
+        save_segments_report(report, rules, rows_.reference()->path);
         return;
     }
     }
@@ -734,9 +735,10 @@ void MainWindow::export_this_video(int row, const std::optional<std::filesystem:
     if (!video || !document) {
         return;
     }
-    save_export(export_plan({*video}, source_info_->path, [&document] { return *document; }, archive_rules(), false,
-                            video->label),
-                folder);
+    save_export(
+        export_plan(
+            {*video}, rows_.reference()->path, [&document] { return *document; }, archive_rules(), false, video->label),
+        folder);
 }
 
 void MainWindow::export_all_videos(const std::optional<std::filesystem::path>& folder) {
@@ -745,11 +747,12 @@ void MainWindow::export_all_videos(const std::optional<std::filesystem::path>& f
         report_export(refused(nothing_scored_text()));
         return;
     }
-    const std::filesystem::path reference = source_info_ ? source_info_->path : std::filesystem::path();
-    const QString name = source_info_ ? text_of(source_info_->path.stem()) : QStringLiteral("results");
-    save_export(export_plan(scored_videos(), reference,
-                            [this, &runs] { return export_document(source_info_, runs, current_machine()); },
-                            archive_rules(), true, name),
+    const std::filesystem::path reference = rows_.reference() ? rows_.reference()->path : std::filesystem::path();
+    const QString name = rows_.reference() ? text_of(rows_.reference()->path.stem()) : QStringLiteral("results");
+    save_export(export_plan(
+                    scored_videos(), reference,
+                    [this, &runs] { return export_document(rows_.reference(), runs, current_machine()); },
+                    archive_rules(), true, name),
                 folder);
 }
 
@@ -848,8 +851,9 @@ void MainWindow::export_automatically(const RowData& row_data) {
     const std::filesystem::path folder = settings_.after_run_place == "folder" && !settings_.export_dir.empty()
                                              ? platform::path_from_text(settings_.export_dir)
                                              : row_data.path.parent_path();
-    save_export(export_plan({*video}, source_info_->path, [&document] { return *document; }, saved_weak_rules(),
-                            false, video->label),
+    save_export(export_plan(
+                    {*video}, rows_.reference()->path, [&document] { return *document; }, saved_weak_rules(), false,
+                    video->label),
                 folder, true);
 }
 

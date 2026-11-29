@@ -54,7 +54,9 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     start_source_probe(path);
 }
 
-QString MainWindow::shown_source_path() const { return source_info_ ? text_of(source_info_->path) : QString(); }
+QString MainWindow::shown_source_path() const {
+    return rows_.reference() ? text_of(rows_.reference()->path) : QString();
+}
 
 void MainWindow::on_source_path_entered() {
     // A path typed or pasted into the reference box, read when Enter is
@@ -198,7 +200,7 @@ void MainWindow::on_source_probed(int generation, const Probed& probed) {
 void MainWindow::forget_recalculations_unless(const std::filesystem::path& reference) {
     // What a Recalculate forgot (RowData::forgotten_metrics) was the old
     // pair's: kept only when `reference` is the same file again.
-    if (source_info_ && same_file(source_info_->path, reference)) {
+    if (rows_.reference() && same_file(rows_.reference()->path, reference)) {
         return;
     }
     for (const std::shared_ptr<RowData>& row_data : rows_) {
@@ -208,17 +210,17 @@ void MainWindow::forget_recalculations_unless(const std::filesystem::path& refer
 
 void MainWindow::apply_source_info(const std::filesystem::path& path, const VideoInfo& info) {
     forget_recalculations_unless(path);
-    source_info_ = info;
+    rows_.set_reference(info);
     reference_frame_rate_asked_ = false;
     // A reference just read (chosen again too) has no film grain choice:
     // Settings' default, or it is asked about at Calculate metrics.
     const std::optional<bool> with = film_grain_default_choice(settings_.film_grain_default);
-    if (with && film_grain_choosable(*source_info_) && !source_info_->with_film_grain) {
-        source_info_->with_film_grain = *with;
+    if (with && film_grain_choosable(*rows_.reference()) && !rows_.reference()->with_film_grain) {
+        rows_.set_reference_film_grain(*with);
     }
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         if (row_data->options.resample_test && row_data->video_info) {
-            take_film_grain(*row_data->video_info, *source_info_);  // its copy of the reference
+            take_film_grain(*row_data->video_info, *rows_.reference());  // its copy of the reference
         }
     }
     source_edit_->setText(text_of(path));
@@ -235,7 +237,7 @@ void MainWindow::clear_reference() {
     ++source_probe_generation_;
     cancel_read(source_read_);
     source_reading_.reset();
-    source_info_.reset();
+    rows_.clear_reference();
     reference_frame_rate_asked_ = false;
     source_edit_->clear();
     show_source_label();
@@ -248,15 +250,15 @@ void MainWindow::clear_reference() {
 }
 
 void MainWindow::show_source_label() {
-    if (!source_info_) {
+    if (!rows_.reference()) {
         source_info_label_->setText(app::tr("No reference selected."));
         source_info_label_->setToolTip(QString());
         return;
     }
-    const QString length = length_string(*source_info_);
-    source_info_label_->setText(media_info_string(*source_info_) + ", " + bitrate_string(*source_info_) +
+    const QString length = length_string(*rows_.reference());
+    source_info_label_->setText(media_info_string(*rows_.reference()) + ", " + bitrate_string(*rows_.reference()) +
                                 (length.isEmpty() ? QString() : "  (" + length + ")"));
-    source_info_label_->setToolTip(film_grain_note(*source_info_));
+    source_info_label_->setToolTip(film_grain_note(*rows_.reference()));
 }
 
 void MainWindow::check_rows_against_new_source(const std::filesystem::path& path) {
@@ -279,7 +281,7 @@ void MainWindow::check_rows_against_new_source(const std::filesystem::path& path
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         if (!row_data.completed_run || !same_file(row_data.completed_run->result.source, path) ||
             film_grain_route_identity(row_data.completed_run->result.source_info) !=
-                film_grain_route_identity(*source_info_)) {
+                film_grain_route_identity(*rows_.reference())) {
             stale.push_back(row);
         }
     }
@@ -334,7 +336,7 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
         }
         removed.push_back(name_of(rows_[static_cast<std::size_t>(row)]->path));
         distorted_table_->removeRow(row);
-        rows_.erase(rows_.begin() + row);
+        rows_.remove(static_cast<std::size_t>(row));
     }
     graph_panel_->remove_by_identities(lines);
     if (!removed.empty()) {

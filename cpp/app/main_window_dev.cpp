@@ -143,7 +143,7 @@ void MainWindow::next_fake_state() {
             return;
         }
         const std::vector<int> checked = checked_rows();
-        if (!source_info_ || checked.empty()) {
+        if (!rows_.reference() || checked.empty()) {
             show_status(QStringLiteral("VML_DEV: open a reference and tick a test video for a faked run"));
             dev_fake_step_ = 0;
             return;

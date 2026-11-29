@@ -216,7 +216,7 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     row_data->cvvdp.display = preset.settings.display;
     row_data->cvvdp_preset = preset.name;
     row_data->cvvdp_automatic = cvvdp_default_automatic();
-    rows_.push_back(row_data);
+    rows_.append(row_data);
     set_row_metrics(row);
     open_videos_changed();
     return row;
@@ -561,10 +561,10 @@ MainWindow::ScalingNote MainWindow::resize_mismatch(int row) const {
     // edited afterwards; before one, the row's own setting.
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     const CompletedRun* run = row_data.completed_run.get();
-    if (run == nullptr && (!source_info_ || !row_data.video_info)) {
+    if (run == nullptr && (!rows_.reference() || !row_data.video_info)) {
         return {};
     }
-    const VideoInfo& source = run != nullptr ? run->result.source_info : *source_info_;
+    const VideoInfo& source = run != nullptr ? run->result.source_info : *rows_.reference();
     const VideoInfo& distorted = run != nullptr ? run->result.distorted_info : *row_data.video_info;
     // The crops: the run's, or before one the crops entered (Manual), known
     // now; detected ones are known only when it runs.
@@ -813,17 +813,17 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
 
 void MainWindow::on_add_resample_test() {
     // Adds a resolution test for the size the user picks.
-    if (!source_info_) {
+    if (!rows_.reference()) {
         dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
         return;
     }
-    const Size reference(source_info_->width, source_info_->height);
-    if (!resolution_test_possible(*source_info_)) {
+    const Size reference(rows_.reference()->width, rows_.reference()->height);
+    if (!resolution_test_possible(*rows_.reference())) {
         const int smallest = resample_smallest_width(reference);
         dialogs_.inform(app::tr("No smaller resolution available"),
                         app::tr("The smallest resolution test is {smallest} pixels wide, which is not below this "
                                 "reference's {width}-pixel width.",
-                                {{"smallest", smallest}, {"width", source_info_->width}}));
+                                {{"smallest", smallest}, {"width", rows_.reference()->width}}));
         return;
     }
     // The Options' scaling algorithm first, which made every test before tests
@@ -838,7 +838,7 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
     // A row for a resolution test of the reference at `target` (the
     // dialog's: an even width it can have), by the command line's rule.
     const ComparisonEntry entry =
-        resolution_test_entry(ComparisonEntry{}, *source_info_, target.width, target.scaler).entry;
+        resolution_test_entry(ComparisonEntry{}, *rows_.reference(), target.width, target.scaler).entry;
     if (row_index_of_path(entry.path)) {
         dialogs_.inform(app::tr("Already added"),
                         app::tr("A {label} resolution test for this reference is already in the list.",
@@ -852,7 +852,7 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
     // and the target is part of the options.
     row_data.media_path = entry.media_path;
     row_data.options.resample_test = entry.options.resample_test;
-    row_data.video_info = *source_info_;
+    row_data.video_info = *rows_.reference();
     set_resample_row_info(row, *row_data.options.resample_test);
     set_row_metrics(row);  // drawn again now it has its video
     distorted_table_->select_row_if_none_is(row);  // as add_test_videos does
@@ -863,7 +863,7 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
     // Shows what a resolution test scales the reference down to and back up
     // to, and with which scaling algorithm (named as FFmpeg names it, as the
     // Options' list shows it, in every language).
-    const VideoInfo& info = *source_info_;
+    const VideoInfo& info = *rows_.reference();
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     row_data.options.scale_algorithm = target.scaler;  // what the Options panel shows for it
     // With a result, the picture its black bars left, which is what it scaled.
@@ -962,9 +962,9 @@ void MainWindow::on_probed(const Probed& probed) {
     // all its videos.
     const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
     const auto token = [&] {
-        return lookup_token(source_info_->path, row_data.identity_path(), analysis_request_of(row_data));
+        return lookup_token(rows_.reference()->path, row_data.identity_path(), analysis_request_of(row_data));
     };
-    const std::optional<std::string> asked = source_info_ ? std::optional(token()) : std::nullopt;
+    const std::optional<std::string> asked = rows_.reference() ? std::optional(token()) : std::nullopt;
     std::optional<VideoInfo> info = probed.info;
     std::optional<bool> with = film_grain_default_choice(settings_.film_grain_default);
     // Added again while the film grain twin made from it stayed: the twin's
@@ -1009,53 +1009,18 @@ void MainWindow::on_lane_probed() {
 }
 
 void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
-    // Every copy of the file's details takes it: film grain twins and
-    // resolution tests share a file, a reference can also be a test video,
-    // and the results made from them carry their own copies.
-    const VideoInfo& estimate = estimated.estimate;
-    const auto take = [&estimate](VideoInfo& info) {
-        if (same_path(info.path, estimate.path)) {
-            info.take_bit_rate(estimate);
-        }
-    };
-    if (source_info_ && same_path(source_info_->path, estimate.path)) {
-        source_info_->take_bit_rate(estimate);
+    const RowsModel::RateTaken taken = rows_.take_rate(estimated.estimate);
+    if (taken.reference) {
         show_source_label();
     }
     if (run_ != nullptr) {
-        run_->rate_sampled(estimate);  // the run's results, as they are saved
+        run_->rate_sampled(estimated.estimate);  // the run's results, as they are saved
     }
-    for (std::size_t index = 0; index < rows_.size(); ++index) {
-        RowData& row_data = *rows_[index];
-        if (row_data.completed_run) {
-            take(row_data.completed_run->result.source_info);
-            take(row_data.completed_run->result.distorted_info);
-        }
-        if (row_data.video_info && same_path(row_data.video_info->path, estimate.path)) {
-            row_data.video_info->take_bit_rate(estimate);
-            if (!row_data.options.resample_test) {  // a resolution test's Bitrate says N/A
-                set_row_bitrate(static_cast<int>(index), *row_data.video_info);
-            }
+    for (const std::size_t index : taken.rows) {
+        if (!rows_[index]->options.resample_test) {  // a resolution test's Bitrate says N/A
+            set_row_bitrate(static_cast<int>(index), *rows_[index]->video_info);
         }
     }
-}
-
-void MainWindow::take_current_rate(VideoInfo& info) const {
-    if (source_info_ && same_path(source_info_->path, info.path)) {
-        info.take_bit_rate(*source_info_);
-        return;
-    }
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->video_info && same_path(row_data->video_info->path, info.path)) {
-            info.take_bit_rate(*row_data->video_info);
-            return;
-        }
-    }
-}
-
-void MainWindow::take_current_rates(ComparisonResult& result) const {
-    take_current_rate(result.source_info);
-    take_current_rate(result.distorted_info);
 }
 
 void MainWindow::set_row_bitrate(int row, const VideoInfo& info) {
@@ -1071,7 +1036,8 @@ void MainWindow::ask_new_frame_rates() {
         return;
     }
     while (true) {
-        const bool reference = source_info_ && source_info_->frame_rate_unknown() && !reference_frame_rate_asked_;
+        const bool reference =
+            rows_.reference() && rows_.reference()->frame_rate_unknown() && !reference_frame_rate_asked_;
         reference_frame_rate_asked_ = reference_frame_rate_asked_ || reference;
         std::vector<std::filesystem::path> videos;
         for (const std::shared_ptr<RowData>& row_data : rows_) {
@@ -1104,7 +1070,7 @@ void MainWindow::refresh_length_note() {
     // and said "not as long" of a longer one too.
     refused_note_.clear();
     refused_note_tip_.clear();
-    const QString length = source_info_ ? length_string(*source_info_) : QString();
+    const QString length = rows_.reference() ? length_string(*rows_.reference()) : QString();
     QStringList lines;
     std::optional<std::pair<QString, double>> only;  // the one video, while there is one
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
@@ -1149,16 +1115,16 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
     // Rows with scores were compared already; a row with a range end
     // compares only that part; a stand-in row (a resolution test, a "Test
     // both directions" companion) is its video's again.
-    if (!source_info_ || source_info_->frame_rate_unknown() || source_info_->duration <= 0 || row_data.media_path ||
+    if (!rows_.reference() || rows_.reference()->frame_rate_unknown() || rows_.reference()->duration <= 0 || row_data.media_path ||
         !row_data.video_info || row_data.video_info->frame_rate_unknown() || row_data.completed_run ||
         row_data.options.range_end > 0) {
         return std::nullopt;
     }
     const VideoInfo& info = *row_data.video_info;
-    if (info.duration <= 0 || durations_match(*source_info_, info)) {
+    if (info.duration <= 0 || durations_match(*rows_.reference(), info)) {
         return std::nullopt;
     }
-    return info.length_seconds() - source_info_->length_seconds();  // as durations_match compares them
+    return info.length_seconds() - rows_.reference()->length_seconds();  // as durations_match compares them
 }
 
 void MainWindow::mark_row_length(int row) {
@@ -1175,7 +1141,7 @@ void MainWindow::mark_row_length(int row) {
     if (apart) {
         const std::vector<app::NamedValue> values = {{"video_length", length_string(*row_data.video_info)},
                                                      {"difference", length_difference_string(std::abs(*apart))},
-                                                     {"length", length_string(*source_info_)}};
+                                                     {"length", length_string(*rows_.reference())}};
         tip.prepend(*apart < 0
                         ? app::tr("Lasts {video_length}: {difference} shorter than the reference ({length}).", values)
                         : app::tr("Lasts {video_length}: {difference} longer than the reference ({length}).", values));
@@ -1219,7 +1185,7 @@ bool MainWindow::settle_frame_rates(const std::vector<int>& checked) {
             videos.push_back(row_data.path);
         }
     }
-    return ask_frame_rates(source_info_->frame_rate_unknown(), videos);
+    return ask_frame_rates(rows_.reference()->frame_rate_unknown(), videos);
 }
 
 bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos) {
@@ -1227,7 +1193,7 @@ bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesyst
     // still being read can come in: everything is found again after it, by path.
     const QScopedValueRollback asking(asking_frame_rates_, true);
     if (reference) {
-        const std::filesystem::path path = source_info_->path;
+        const std::filesystem::path path = rows_.reference()->path;
         const std::optional<FrameRateAnswer> answer = dialogs_.ask_frame_rate(
             app::tr("{name} (the reference)", {{"name", name_of(path)}}), 0, 0);
         if (!answer) {
@@ -1236,7 +1202,8 @@ bool MainWindow::ask_frame_rates(bool reference, const std::vector<std::filesyst
         enter_reference_frame_rate(path, answer->fps);
     }
     for (std::size_t video = 0; video < videos.size(); ++video) {
-        const double reference_fps = source_info_ && !source_info_->frame_rate_unknown() ? source_info_->fps : 0;
+        const double reference_fps =
+            rows_.reference() && !rows_.reference()->frame_rate_unknown() ? rows_.reference()->fps : 0;
         const std::optional<FrameRateAnswer> answer = dialogs_.ask_frame_rate(
             name_of(videos[video]), reference_fps, static_cast<int>(videos.size() - video - 1));
         if (!answer) {
@@ -1284,14 +1251,14 @@ void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps)
 }
 
 void MainWindow::enter_reference_frame_rate(const std::filesystem::path& path, double fps) {
-    if (!source_info_ || !same_path(source_info_->path, path) || !source_info_->frame_rate_unknown()) {
+    if (!rows_.reference() || !same_path(rows_.reference()->path, path) || !rows_.reference()->frame_rate_unknown()) {
         return;  // another reference was chosen while it was asked about
     }
-    source_info_->set_frame_rate(fps);
+    rows_.set_reference_frame_rate(fps);
     for (std::size_t row = 0; row < rows_.size(); ++row) {
         RowData& row_data = *rows_[row];
         if (row_data.options.resample_test && row_data.video_info) {  // its copy of the reference
-            row_data.video_info = *source_info_;
+            row_data.video_info = *rows_.reference();
             set_resample_row_info(static_cast<int>(row), *row_data.options.resample_test);
         }
     }
@@ -1303,13 +1270,6 @@ void MainWindow::apply_row_order(const std::vector<int>& order) {
     // The table's cells and the rows move together, and the same videos stay
     // selected. Every other piece of state finds its row by identity or by
     // path, never by position.
-    std::vector<int> sorted_order = order;
-    std::sort(sorted_order.begin(), sorted_order.end());
-    std::vector<int> identity(order.size());
-    std::iota(identity.begin(), identity.end(), 0);
-    if (sorted_order != identity || order == identity || order.size() != rows_.size()) {
-        return;
-    }
     QTableWidget* table = distorted_table_;
     std::set<const RowData*> selected;
     for (const QModelIndex& index : table->selectionModel()->selectedRows()) {
@@ -1317,6 +1277,9 @@ void MainWindow::apply_row_order(const std::vector<int>& order) {
     }
     const QModelIndex current = table->currentIndex();
     const RowData* current_row = current.isValid() ? rows_[static_cast<std::size_t>(current.row())].get() : nullptr;
+    if (!rows_.reorder(order)) {
+        return;  // not a new order of every row
+    }
     const int columns = table->columnCount();
     table->blockSignals(true);
     table->selectionModel()->blockSignals(true);
@@ -1327,7 +1290,6 @@ void MainWindow::apply_row_order(const std::vector<int>& order) {
             cells[static_cast<std::size_t>(row)].push_back(table->takeItem(row, column));
         }
     }
-    std::vector<std::shared_ptr<RowData>> reordered;
     for (int position = 0; position < static_cast<int>(order.size()); ++position) {
         const int old = order[static_cast<std::size_t>(position)];
         for (int column = 0; column < columns; ++column) {
@@ -1335,9 +1297,7 @@ void MainWindow::apply_row_order(const std::vector<int>& order) {
                 table->setItem(position, column, item);
             }
         }
-        reordered.push_back(rows_[static_cast<std::size_t>(old)]);
     }
-    rows_ = std::move(reordered);
     table->clearSelection();
     QItemSelection selection;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
@@ -1508,7 +1468,7 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
     graph_panel_->remove_by_identities(lines);
     for (const int row : rows) {
         distorted_table_->removeRow(row);
-        rows_.erase(rows_.begin() + row);
+        rows_.remove(static_cast<std::size_t>(row));
     }
     on_table_selection_changed();
     sync_frame_compare();
@@ -1531,7 +1491,7 @@ void MainWindow::on_remove_all_distorted() {
 }
 
 void MainWindow::on_start_over() {
-    if (rows_.empty() && !source_info_ && !source_reading_) {
+    if (rows_.empty() && !rows_.reference() && !source_reading_) {
         return;
     }
     const QString line =

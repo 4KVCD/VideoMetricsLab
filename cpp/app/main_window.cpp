@@ -622,7 +622,7 @@ void MainWindow::reopen_videos(const QString& reference, const QStringList& test
     open_videos_changed();
     // Added unless the window has gained videos of its own since, or is
     // closing: their reading would hold the close up.
-    if (!rows_.empty() || source_info_ || source_reading_ || run_active_ || closing_) {
+    if (!rows_.empty() || rows_.reference() || source_reading_ || run_active_ || closing_) {
         return;
     }
     const std::size_t remembered = settings_.remembered_tests.size();
@@ -1675,14 +1675,14 @@ CvvdpPreset MainWindow::new_row_cvvdp_preset() const {
             cvvdp_preset_named(settings_.cvvdp_default_preset, settings_.cvvdp_presets_json)) {
         return *chosen;
     }
-    return automatic_cvvdp_preset(source_info_ ? &*source_info_ : nullptr);
+    return automatic_cvvdp_preset(rows_.reference() ? &*rows_.reference() : nullptr);
 }
 
 void MainWindow::follow_reference_cvvdp() {
     // The display only: scaling to fill it is each row's own choice. The
     // preset's name too, so that a user's preset with the same display does
     // not stand for it (in the score's tooltip and the exported results).
-    const CvvdpPreset& preset = automatic_cvvdp_preset(source_info_ ? &*source_info_ : nullptr);
+    const CvvdpPreset& preset = automatic_cvvdp_preset(rows_.reference() ? &*rows_.reference() : nullptr);
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         if (row_data->cvvdp_automatic) {
             row_data->cvvdp.display = preset.settings.display;

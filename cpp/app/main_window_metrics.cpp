@@ -70,7 +70,7 @@ std::optional<QString> MainWindow::metric_unavailable_reason(const RowData& row_
     // GPU not checked yet counts as there (vship_available): the window never
     // waits for the check.
     const std::optional<MetricUnavailable> unavailable =
-        metric_unavailable(key, row_data.options, source_info_ ? &*source_info_ : nullptr,
+        metric_unavailable(key, row_data.options, rows_.reference() ? &*rows_.reference() : nullptr,
                            row_data.video_info ? &*row_data.video_info : nullptr, vship_available);
     if (!unavailable) {
         return std::nullopt;
@@ -330,7 +330,7 @@ std::vector<std::string> MainWindow::reusable_metric_keys(const RowData& row_dat
         return {};
     }
     const ComparisonResult& result = row_data.completed_run->result;
-    const SavedScoreRule rule = saved_score_rule(row_data, result, source_info_, requested_metrics(row_data));
+    const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested_metrics(row_data));
     return reusable_keys(result, rule.specs, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
 }
 
@@ -342,7 +342,7 @@ MetricResultSet MainWindow::kept_saved_scores(const RowData& row_data) const {
     }
     const ComparisonResult& result = row_data.completed_run->result;
     const std::vector<std::string> requested = requested_metrics(row_data);
-    const SavedScoreRule rule = saved_score_rule(row_data, result, source_info_, requested);
+    const SavedScoreRule rule = saved_score_rule(row_data, result, rows_.reference(), requested);
     return kept_scores(result, rule.specs, requested, automatic_perceptual_backends, rule.gpu_can_score, rule.infos);
 }
 

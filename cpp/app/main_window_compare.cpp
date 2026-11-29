@@ -82,7 +82,7 @@ std::optional<FrameComparisonEntry> MainWindow::frame_comparison_entry(const Row
         // A finished run knows the geometry it really used, with the black
         // bars it found.
         FrameComparison comparison = FrameComparison::from_result(run->result);
-        comparison.source_info = source_info_ ? *source_info_ : run->result.source_info;
+        comparison.source_info = rows_.reference() ? *rows_.reference() : run->result.source_info;
         comparison.distorted_info = row_data.video_info ? *row_data.video_info : run->result.distorted_info;
         read_with_shared_colours(comparison);
         comparison.frame_count = std::max(comparison.frame_count, whole_video_frames(comparison, row_data.options));
@@ -90,7 +90,7 @@ std::optional<FrameComparisonEntry> MainWindow::frame_comparison_entry(const Row
                                     std::shared_ptr<const ComparisonResult>(run, &run->result),
                                     row_data.frame_identity};
     }
-    if (!source_info_) {
+    if (!rows_.reference()) {
         return std::nullopt;  // nothing to compare against yet
     }
     const VmafOptions& options = row_data.options;
@@ -102,8 +102,8 @@ std::optional<FrameComparisonEntry> MainWindow::frame_comparison_entry(const Row
     // detection measures the video. None and Manual are known now, so they
     // are exact; auto is previewed uncropped, and says so.
     FrameComparison comparison;
-    comparison.source_info = *source_info_;
-    comparison.distorted_info = resample ? *source_info_ : *row_data.video_info;
+    comparison.source_info = *rows_.reference();
+    comparison.distorted_info = resample ? *rows_.reference() : *row_data.video_info;
     read_with_shared_colours(comparison);
     comparison.scale_direction = options.scale_direction;
     comparison.scale_algorithm = options.scale_algorithm;

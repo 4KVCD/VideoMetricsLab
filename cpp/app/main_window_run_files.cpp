@@ -161,12 +161,12 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
                               {{"name", name_of(result.distorted)}}))) {
         return;
     }
-    if (!source_info_) {
+    if (!rows_.reference()) {
         // Nothing to contradict: the run's own reference is taken, so that
         // the window and the result agree about what was compared.
         adopt_source_from_run(result);
-    } else if (!same_file(source_info_->path, result.source) ? !offer_to_switch_source(result)
-                                                             : !offer_to_take_reference_film_grain(result)) {
+    } else if (!same_file(rows_.reference()->path, result.source) ? !offer_to_switch_source(result)
+                                                                  : !offer_to_take_reference_film_grain(result)) {
         return;
     }
     if (const std::optional<int> existing = row_index_of_path(result.distorted)) {
@@ -175,7 +175,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
             graph_panel_->remove_by_path(replaced.path);
         }
         distorted_table_->removeRow(*existing);
-        rows_.erase(rows_.begin() + *existing);
+        rows_.remove(static_cast<std::size_t>(*existing));
     }
 
     run->label = QString::fromStdString(loaded.second);
@@ -248,8 +248,8 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
             paths.append(text_of(info.path));
         }
     };
-    if (source_info_) {
-        add(*source_info_);
+    if (rows_.reference()) {
+        add(*rows_.reference());
     }
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         if (row_data->video_info) {
@@ -269,23 +269,8 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
 }
 
 void MainWindow::take_read_details_of_file(const Probed& probed) {
-    // A file's details, just read (take_read_details), for the window's details
-    // of that file: the reference's, its rows', and their results'.
-    if (!probed.info) {
-        return;
-    }
-    bool taken = source_info_ && take_read_details(*source_info_, *probed.info);
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        if (row_data->video_info) {
-            taken = take_read_details(*row_data->video_info, *probed.info) || taken;
-        }
-        if (row_data->completed_run) {
-            ComparisonResult& result = row_data->completed_run->result;
-            taken = take_read_details(result.source_info, *probed.info) || taken;
-            taken = take_read_details(result.distorted_info, *probed.info) || taken;
-        }
-    }
-    if (taken) {
+    // A file's details, just read, for every copy the window holds.
+    if (probed.info && rows_.take_read_details(*probed.info)) {
         sync_frame_compare();  // Video Compare's copies of the details
     }
 }
@@ -294,7 +279,7 @@ void MainWindow::adopt_source_from_run(const ComparisonResult& result) {
     // Makes the reference a loaded run was measured against the window's, as
     // choosing it would: the rows are checked against it again.
     forget_recalculations_unless(result.source);
-    source_info_ = result.source_info;
+    rows_.set_reference(result.source_info);
     source_edit_->setText(text_of(result.source));
     const VideoInfo& info = result.source_info;
     source_info_label_->setText(app::tr("{media}, {bitrate}  ({duration})  [from saved run]",
@@ -309,7 +294,7 @@ bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& resu
     // The same reference, but scored with its film grain where the run left
     // it out, or the other way round: asks as for another reference (yes:
     // the reference is scored as the run scored it) before the run is shown.
-    if (film_grain_route_identity(result.source_info) == film_grain_route_identity(*source_info_)) {
+    if (film_grain_route_identity(result.source_info) == film_grain_route_identity(*rows_.reference())) {
         return true;
     }
     const bool run_without = effective_film_grain(result.source_info).scoring == GrainScoring::without;
@@ -335,7 +320,7 @@ bool MainWindow::offer_to_switch_source(const ComparisonResult& result) {
             app::tr("This saved run was measured against:\n    {source}\n\nbut the selected reference is:\n    "
                     "{path}\n\nScores from two different references cannot be compared. Switch the reference to "
                     "the one this run used?",
-                    {{"source", text_of(result.source)}, {"path", text_of(source_info_->path)}}))) {
+                    {{"source", text_of(result.source)}, {"path", text_of(rows_.reference()->path)}}))) {
         return false;
     }
     adopt_source_from_run(result);

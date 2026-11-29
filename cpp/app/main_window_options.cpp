@@ -280,7 +280,7 @@ void MainWindow::on_panel_field_edited(const QString& field) {
     // reference's frame rate, or the range as it was typed where it is
     // switched back with no edit; the panel then shows it.
     const bool unit_switched = field == "range_in_frames";
-    const double reference_fps = source_info_ ? source_info_->fps : 0.0;
+    const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     for (const int row : panel_target_rows_) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         if (unit_switched) {
@@ -452,7 +452,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     // that "scale the source down" and "scale the test video up" can be run
     // and compared side by side, rather than one picked and the other run
     // again later.
-    if (!source_info_) {
+    if (!rows_.reference()) {
         dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
         return;
     }
@@ -470,7 +470,7 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
         // adds a needless third row named "x [upscale-...] [downscale-...]"),
         // or a video of the reference's size (both directions are alike).
         const std::optional<ComparisonEntry> companion =
-            opposite_direction_entry(entry_of(row_data), *row_data.video_info, *source_info_);
+            opposite_direction_entry(entry_of(row_data), *row_data.video_info, *rows_.reference());
         if (!companion || row_index_of_path(companion->path)) {
             continue;  // or already added
         }
@@ -551,7 +551,7 @@ void MainWindow::on_cvvdp_preset_chosen(int index) {
     // the reference again.
     const bool automatic = name.toString().isEmpty();
     const std::optional<CvvdpPreset> preset =
-        automatic ? std::optional(automatic_cvvdp_preset(source_info_ ? &*source_info_ : nullptr))
+        automatic ? std::optional(automatic_cvvdp_preset(rows_.reference() ? &*rows_.reference() : nullptr))
                   : cvvdp_preset_named(name.toString().toStdString(), settings_.cvvdp_presets_json);
     if (preset) {
         apply_cvvdp(
@@ -815,18 +815,19 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
     }
     const auto token = [this](int row) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        return source_info_ ? lookup_token(source_info_->path, row_data.identity_path(), analysis_request_of(row_data))
-                            : std::string();
+        return rows_.reference()
+                   ? lookup_token(rows_.reference()->path, row_data.identity_path(), analysis_request_of(row_data))
+                   : std::string();
     };
     std::vector<std::string> before;
     for (const int row : affected) {
         before.push_back(token(row));
     }
-    if (reference && source_info_) {
-        source_info_->with_film_grain = with;
+    if (reference && rows_.reference()) {
+        rows_.set_reference_film_grain(with);
         for (const std::shared_ptr<RowData>& row_data : rows_) {
             if (row_data->options.resample_test && row_data->video_info) {
-                take_film_grain(*row_data->video_info, *source_info_);  // its copy of the reference
+                take_film_grain(*row_data->video_info, *rows_.reference());  // its copy of the reference
             }
         }
         show_source_label();
@@ -868,7 +869,7 @@ std::vector<std::filesystem::path> MainWindow::apply_film_grain_default() {
             rows.push_back(row);
         }
     }
-    const bool reference = source_info_ && unchosen(*source_info_);
+    const bool reference = rows_.reference() && unchosen(*rows_.reference());
     if (rows.empty() && !reference) {
         return {};
     }

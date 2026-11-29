@@ -193,7 +193,7 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         dialogs_.inform(app::tr("Still reading reference"), app::tr("Wait for the reference video to finish loading."));
         return false;
     }
-    if (!source_info_) {
+    if (!rows_.reference()) {
         dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video."));
         return false;
     }
@@ -239,10 +239,10 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
         }
     }
     const auto unchosen = [](const VideoInfo& info) { return film_grain_choosable(info) && !info.with_film_grain; };
-    const bool reference = !to_calculate.empty() && unchosen(*source_info_);
+    const bool reference = !to_calculate.empty() && unchosen(*rows_.reference());
     QStringList names;
     if (reference) {
-        names.append(app::tr("{name} (the reference)", {{"name", name_of(source_info_->path)}}));
+        names.append(app::tr("{name} (the reference)", {{"name", name_of(rows_.reference()->path)}}));
     }
     std::vector<int> rows;
     for (const int row : to_calculate) {
@@ -355,10 +355,10 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
     try {
-        PairSetup setup = pair_setup(*source_info_, info, options_for_metrics(std::move(options), metric_keys),
+        PairSetup setup = pair_setup(*rows_.reference(), info, options_for_metrics(std::move(options), metric_keys),
                                      tools_status_.ffmpeg.path);
         // Answered before the run (wait_for_gpu_checks): no probe waited for here.
-        return pair_job(*source_info_, info, std::move(setup), metric_keys, backends, row_data.cvvdp,
+        return pair_job(*rows_.reference(), info, std::move(setup), metric_keys, backends, row_data.cvvdp,
                         row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
                         kept_saved_scores(row_data), row_data.path);
     } catch (const std::exception& error) {
@@ -445,8 +445,8 @@ std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) co
     // whose size and time notice a file replaced. The planes calculated with
     // their metrics, shown or not (plan_tasks), saved with them: showing them
     // later needs no run.
-    const VideoInfo& distorted = row_data.options.resample_test ? *source_info_ : *row_data.video_info;
-    if (source_info_->is_raw_stream() || distorted.format_name == "rawvideo") {
+    const VideoInfo& distorted = row_data.options.resample_test ? *rows_.reference() : *row_data.video_info;
+    if (rows_.reference()->is_raw_stream() || distorted.format_name == "rawvideo") {
         // The saved scores know a reference by its file, not by the frame
         // rate it was read at, and a raw YUV file not by its size and format.
         return std::nullopt;
@@ -698,7 +698,7 @@ bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<R
             return contains(reusable, key);
         });
         const std::optional<LongCpuRun> run =
-            long_cpu_run(calculated, *source_info_, *row_data->video_info, row_data->options);
+            long_cpu_run(calculated, *rows_.reference(), *row_data->video_info, row_data->options);
         if (!run || vship_available(row_data->options.vship_build)) {
             continue;  // short, or on the GPU
         }
@@ -754,16 +754,16 @@ void MainWindow::set_run_ui_active(bool active) {
         saving.push_back(saved.row.get());
     }
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> run_pairs;
-    if (active && source_info_) {
+    if (active && rows_.reference()) {
         for (const RowData* row : saving) {
-            run_pairs.emplace_back(source_info_->path, row->path);
+            run_pairs.emplace_back(rows_.reference()->path, row->path);
             if (row->media_path) {
-                run_pairs.emplace_back(source_info_->path, *row->media_path);
+                run_pairs.emplace_back(rows_.reference()->path, *row->media_path);
             }
         }
     }
     saved_results_panel_->set_run_active(active, run_pairs);
-    if (active && source_info_) {
+    if (active && rows_.reference()) {
         // And the folders the run reads and saves them in, found as its saves
         // will find them (recipe_directory): a file moved, renamed or copied
         // since it was scored is found by its content, in a folder whose
@@ -773,7 +773,7 @@ void MainWindow::set_run_ui_active(bool active) {
         // found, until the run ends.
         std::vector<std::tuple<std::filesystem::path, std::filesystem::path, ComparisonRecipe>> wanted;
         for (const RowData* row : saving) {
-            wanted.emplace_back(source_info_->path, row->identity_path(), analysis_request_of(*row).recipe);
+            wanted.emplace_back(rows_.reference()->path, row->identity_path(), analysis_request_of(*row).recipe);
         }
         file_writes_->submit(QStringLiteral("find the run's saved scores"),
                              [this, run = ++run_number_, base = cache_folder(), wanted = std::move(wanted)] {
@@ -1368,18 +1368,18 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
             bitrate_infos.push_back(result.distorted_info);
         }
         for (VideoInfo& info : bitrate_infos) {
-            take_current_rate(info);
+            rows_.take_current_rate(info);
         }
         bitrate_panel_->add_and_analyze(bitrate_infos);
     }
-    if (!source_info_ || !same_path(source_info_->path, result.source)) {
+    if (!rows_.reference() || !same_path(rows_.reference()->path, result.source)) {
         if (final) {
             set_row_status(*row, RowState::for_previous_source);
         }
         return std::nullopt;
     }
     const bool grain_changed =
-        film_grain_route_identity(result.source_info) != film_grain_route_identity(*source_info_) ||
+        film_grain_route_identity(result.source_info) != film_grain_route_identity(*rows_.reference()) ||
         (row_data.video_info &&
          film_grain_route_identity(result.distorted_info) != film_grain_route_identity(*row_data.video_info));
     if (job_options_[job] != row_data.options || !job_cvvdp_[job].same_as(row_data.cvvdp) || grain_changed) {
@@ -1392,7 +1392,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         return std::nullopt;
     }
     const std::shared_ptr<CompletedRun> run = make_completed_run(row_data, result, label, final);
-    take_current_rates(run->result);  // a rate sampled since the video started
+    rows_.take_current_rates(run->result);  // a rate sampled since the video started
     if (final) {
         run->facts = job_facts_[job];  // sent just before the result
         run->record = run_record_;

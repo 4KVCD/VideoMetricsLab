@@ -6,6 +6,7 @@
 // information and its scores. Each row has its own VmafOptions (crop
 // handling, model, GPU decoding and so on), not one setting shared by all.
 //
+// The rows' data and the reference are a RowsModel (rows_model.h).
 // Besides this file's: the Options panel (main_window_options.cpp); runs,
 // the ticked videos' metrics calculated with their progress and the scores
 // shown in the table (main_window_run.cpp); the saved scores, looked up for
@@ -47,6 +48,7 @@
 #include "saved_results_panel.h"
 #include "theme.h"
 #include "row_state.h"
+#include "rows_model.h"
 #include "run_badge.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
@@ -189,112 +191,6 @@ enum Tab : int {
     tab_bd_rate,
     tab_saved_results,
     tab_settings
-};
-
-// A run's own line on Metric Graphs: a name no other run has (the Python
-// app's graph_identity, an object of its own).
-std::string new_graph_identity();
-
-// A row's own entry in Video Compare (the Python app's frame_identity).
-std::string new_frame_identity();
-
-// A run's result on a row (the Python app's CompletedRun).
-struct CompletedRun {
-    ComparisonResult result;
-    // A video's result so far, during its run; its line is updated in place
-    // when the rest arrives.
-    bool partial = false;
-    // Its line on Metric Graphs, kept by a run that replaces it to update
-    // the same line (its colour and whether it is hidden stay).
-    std::string graph_identity = new_graph_identity();
-    // Its name in saved runs and the graphs: the test video's, or the one a
-    // saved run or saved scores were given.
-    QString label;
-    // Each metric column's score, and the frames of its scores that were
-    // identical to the reference with how many it has: worked out once, as
-    // a long video's take a while and its row is drawn again and again.
-    std::map<int, std::optional<double>> scores;
-    std::map<int, std::pair<long long, long long>> identical;
-    // How it was made, for Export results (run_record.h): its run's facts
-    // and the run's record; none for saved scores (whose facts are the
-    // row's request as it is exported: saved_facts) or a saved run loaded.
-    std::shared_ptr<const RunFacts> facts;
-    std::shared_ptr<const RunRecord> record;
-    bool from_saved_scores = false;
-    // With from_saved_scores, the metrics the saved scores held as they were
-    // found, before the row's own were kept beside them: those saved again
-    // with their frames once counted (MainWindow::resave_target_of).
-    std::vector<std::string> saved_keys;
-};
-
-// One row of the test-video table: the video, its options and its results.
-struct RowData {
-    std::filesystem::path path;
-    // The file actually decoded, when `path` is a made-up stand-in (a "Test
-    // both directions" companion row, a resolution test): the saved scores
-    // are looked up under it.
-    std::optional<std::filesystem::path> media_path;
-    std::optional<VideoInfo> video_info;
-    // Whether its frame rate was asked for as it was added (a raw stream that
-    // stores none): after a Cancel, only Calculate metrics asks again.
-    bool frame_rate_asked = false;
-    VmafOptions options;
-    // The range before the Range unit was last switched, restored where the
-    // range is switched back with no edit (switch_range_unit).
-    std::optional<ComparedRange> range_before_unit_switch;
-    // The metrics not run by FFmpeg that the row has ticked.
-    std::set<std::string> extra_metric_keys;
-    // The display CVVDP models for this row: part of what a CVVDP score
-    // means, so part of its saved scores' identity.
-    CvvdpSettings cvvdp;
-    // CVVDP's scores saved for this comparison with other displays, for the
-    // CVVDP cell's tooltip while the row's own display has none.
-    std::vector<std::pair<CvvdpSettings, double>> cvvdp_elsewhere;
-    // The CVVDP preset the row was given, if any: only tells apart presets
-    // with the same display.
-    std::string cvvdp_preset;
-    // Whether the row's display follows the reference, SDR or HDR (the
-    // Automatic default: automatic_cvvdp_preset), until it is given a
-    // display of its own.
-    bool cvvdp_automatic = false;
-    std::optional<RowState> analysis_status;
-    // An FFmpeg error, or how many frames a loaded result holds: shown on
-    // the file name, the one cell about the whole row.
-    QString status_detail;
-    // Why each metric failed on the last run, by key, for its red cell.
-    std::map<std::string, QString> metric_failures;
-    // The scores of the row's last run; nothing before one.
-    std::shared_ptr<CompletedRun> completed_run;
-    // Its entry in Video Compare while it has no run.
-    std::string frame_identity = new_frame_identity();
-    // True only for a "Test both" companion row, whose scale direction was
-    // set on purpose to the direction the row stands for.
-    bool scale_direction_pinned = false;
-    // For a row added to score a test video with the other film grain choice
-    // (synthetic_film_grain_variant_path): the path of the video's own row.
-    // Its choice is held, as its name says it, and so is the video's own
-    // row's while the twin is in the table (film_grain_twinned): the two
-    // always compare with and without.
-    std::optional<std::filesystem::path> film_grain_twin_of;
-    // For a row added to score CVVDP alone on another display
-    // (synthetic_cvvdp_display_variant_path): the path of the row it scores
-    // the display for, whose entry lists it in Export results.
-    std::optional<std::filesystem::path> cvvdp_display_of;
-    // The metrics (keys) a Recalculate forgot, by the recipe they were
-    // forgotten for (its identity's JSON), where another recipe's saved
-    // scores would answer them (load_result): Auto's for Source only, the
-    // whole videos' for a range. Never taken from those for that recipe, even
-    // once the new scores are saved (its own folder answers first then;
-    // emptied at the save, the set would let the others back in while the
-    // save is still being written); another range of the row still takes
-    // them. Cleared when the reference changes (forget_recalculations_unless).
-    // Not kept when the app closes: after a restart the other recipes' scores
-    // answer them again, which are the same scores.
-    std::map<std::string, std::set<std::string>> forgotten_metrics;
-
-    // The file the saved scores are looked up under: the real file when the
-    // row's own path is a made-up stand-in.
-    const std::filesystem::path& identity_path() const { return media_path ? *media_path : path; }
 };
 
 // How the window keeps the PC from sleeping while a run goes on
@@ -569,8 +465,6 @@ private:
     void on_source_lane_probed(int generation);
     // The current rate of `info`'s file, as the reference or a row has it
     // now, into `info`; unchanged when no row or reference is that file.
-    void take_current_rate(VideoInfo& info) const;
-    void take_current_rates(ComparisonResult& result) const;
     void set_row_bitrate(int row, const VideoInfo& info);
     // Asks the frame rate of the videos just added that have none (raw streams
     // that store none), and of the reference.
@@ -1030,11 +924,8 @@ private:
     // settings_ as they change (use_saved_scores, recognise_test_remuxes)
     // and from the FFmpeg found (use_tools).
     Session& session_;
-    std::optional<VideoInfo> source_info_;
-    // The rows, in the table's order. Held by pointer: work that outlives a
-    // reorder (a probe, a run) finds its row by identity or by path, never
-    // by position.
-    std::vector<std::shared_ptr<RowData>> rows_;
+    // The Videos list's rows, in the table's order, and the reference.
+    RowsModel rows_;
     // The reads of videos under way (start_read), by number, each until its
     // last answer; and whether every video of it has been read (its lane
     // taken), after which it only samples rates, which nothing waits for.

@@ -46,7 +46,7 @@ AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool wi
     // resampled reference's test video is the reference itself. With
     // `with_their_planes`, its metrics' planes too, shown or not, as a run
     // saves them (with_planes).
-    const VideoInfo source = source_info_.value_or(VideoInfo{});
+    const VideoInfo source = rows_.reference().value_or(VideoInfo{});
     const VideoInfo distorted = row_data.options.resample_test ? source : row_data.video_info.value_or(VideoInfo{});
     const std::vector<std::string> keys = requested_metrics(row_data);
     return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
@@ -99,7 +99,7 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
     // number): which saved scores apply depends on the reference and on each
     // row's settings, as they are now. None as the window closes: a reading
     // started then would hold up the closing.
-    if (paths.empty() || !source_info_ || !settings_.use_cache || closing_ || source_info_->is_raw_stream()) {
+    if (paths.empty() || !rows_.reference() || !settings_.use_cache || closing_ || rows_.reference()->is_raw_stream()) {
         return false;  // a raw stream's scores are not saved (save_job_result)
     }
     // The rows the replaced lookup had not answered for are asked about
@@ -132,7 +132,7 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
         return false;
     }
     cache_lookup_ = start_lookup(
-        {texts, cache_folder(), source_info_->path, std::move(queries)},
+        {texts, cache_folder(), rows_.reference()->path, std::move(queries)},
         {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
          .other_displays_found =
              [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
@@ -150,7 +150,7 @@ void MainWindow::start_stream_check() {
     // The rows whose test stream began as a saved comparison's: read whole,
     // after the other rows' lookups, by a lookup of its own that nothing
     // waits for (a run cancels it: the row is calculated instead).
-    if (stream_check_paths_.empty() || stream_check_ || !source_info_ || run_active_ || closing_ ||
+    if (stream_check_paths_.empty() || stream_check_ || !rows_.reference() || run_active_ || closing_ ||
         !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;
     }
@@ -176,7 +176,7 @@ void MainWindow::start_stream_check() {
     }
     const int generation = cache_generation_;  // the lookup it completes: refused once another replaces it
     stream_check_ = start_lookup(
-        {texts, cache_folder(), source_info_->path, std::move(queries), true},
+        {texts, cache_folder(), rows_.reference()->path, std::move(queries), true},
         {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
          .other_displays_found =
              [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
@@ -273,7 +273,7 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     // Shows saved scores on their row, if they are still the answer for it:
     // the same lookup, and the token of the row's request as it is now (a
     // file replaced, or the row's settings changed, while they were read).
-    if (generation != cache_generation_ || !source_info_) {
+    if (generation != cache_generation_ || !rows_.reference()) {
         return;
     }
     const std::optional<int> row = row_index_of_path(path_of(found.path));
@@ -285,7 +285,7 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
         return;  // a raw stream not yet given its rate: its saved scores are known by it (test_rate)
     }
     const AnalysisRequest request = analysis_request_of(row_data);
-    if (lookup_token(source_info_->path, row_data.identity_path(), request) != found.token) {
+    if (lookup_token(rows_.reference()->path, row_data.identity_path(), request) != found.token) {
         return;
     }
     // A comparison saved by an older version has its files recorded now, so
@@ -302,15 +302,15 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     if (!(recorded.test_rate > 0.0)) {
         recorded.test_rate = found.result.distorted_info.fps;
     }
-    file_writes_->submit(QStringLiteral("identity %1").arg(text_of(row_data.path.stem())),
-                         [base = cache_folder(), source = source_info_->path, distorted = row_data.identity_path(),
-                          recipe = std::move(recorded), records = stream_records_,
-                          recognise = settings_.recognise_test_remuxes] {
-                             record_saved_files(base, source, distorted, recipe);
-                             if (recognise && test_stream_wanted(base, distorted)) {
-                                 records->add(base, distorted);
-                             }
-                         });
+    file_writes_->submit(
+        QStringLiteral("identity %1").arg(text_of(row_data.path.stem())),
+        [base = cache_folder(), source = rows_.reference()->path, distorted = row_data.identity_path(),
+         recipe = std::move(recorded), records = stream_records_, recognise = settings_.recognise_test_remuxes] {
+            record_saved_files(base, source, distorted, recipe);
+            if (recognise && test_stream_wanted(base, distorted)) {
+                records->add(base, distorted);
+            }
+        });
     const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
     auto run = std::make_shared<CompletedRun>();
     run->result = found.result;
@@ -328,11 +328,11 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     // was known lacks, and their bitrates as read now, which an older
     // version may have taken from the whole file (the BD-rate tab reads
     // them). A resolution test's test video is the reference.
-    take_film_grain(run->result.source_info, *source_info_);
-    run->result.source_info.take_bit_rate(*source_info_);
+    take_film_grain(run->result.source_info, *rows_.reference());
+    run->result.source_info.take_bit_rate(*rows_.reference());
     if (row_data.options.resample_test) {
-        take_film_grain(run->result.distorted_info, *source_info_);
-        run->result.distorted_info.take_bit_rate(*source_info_);
+        take_film_grain(run->result.distorted_info, *rows_.reference());
+        run->result.distorted_info.take_bit_rate(*rows_.reference());
     } else if (row_data.video_info) {
         take_film_grain(run->result.distorted_info, *row_data.video_info);
         run->result.distorted_info.take_bit_rate(*row_data.video_info);
@@ -477,9 +477,9 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
         row_data.analysis_status.reset();
         drop_metric_results(row, requested_metrics(row_data));
         row_data.status_detail.clear();
-        if (forget_saved && source_info_) {
+        if (forget_saved && rows_.reference()) {
             file_writes_->submit(QStringLiteral("clear cached result for %1").arg(name_of(row_data.path)),
-                                 [base, source = source_info_->path, identity = row_data.identity_path(),
+                                 [base, source = rows_.reference()->path, identity = row_data.identity_path(),
                                   request = analysis_request_of(row_data, true)] {
                                      // Their hidden planes too, which the run saves with them.
                                      clear_metrics(base, source, identity, request.recipe, request.metrics);
