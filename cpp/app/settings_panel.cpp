@@ -827,7 +827,6 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
         settings_.weak_segment_profile = weak_profile->currentData().toString().toStdString();
         fill_weak_profiles();
         on_edited();
-        emit weak_segment_rules_changed();  // changed before on_edited looked
     });
     connect(weak_segments, &SegmentRulesEditor::changed, this, [this] { on_edited(); });
     layout->addWidget(weak_segments);
@@ -839,7 +838,31 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     return box;
 }
 
-void SettingsPanel::show_weak_segment_rules() { fill_weak_profiles(); }
+void SettingsPanel::show_settings(const std::set<std::string>& changed) {
+    if (changed_any(changed, export_choice_keys)) {
+        show_export_choices();
+    }
+    if (changed_any(changed, weak_segment_keys)) {
+        fill_weak_profiles();
+    }
+    if (changed_any(changed, cvvdp_preset_keys)) {
+        fill_cvvdp_default_combo();
+    }
+    if (changed.contains("film_grain_default")) {
+        show_film_grain_default();
+    }
+    if (changed.contains("confirm_close_during_run")) {
+        show_confirm_close();
+    }
+    for (const std::string& key : changed) {
+        if (key.starts_with(default_compute_prefix)) {
+            const std::string metric = key.substr(default_compute_prefix.size());
+            if (const bool* ticked = settings_.default_compute(metric)) {
+                default_metrics->set_ticked(metric, *ticked);
+            }
+        }
+    }
+}
 
 void SettingsPanel::fill_weak_profiles() {
     const QScopedValueRollback filling(filling_profiles_, true);
@@ -882,8 +905,6 @@ void SettingsPanel::new_weak_profile() {
             settings_.weak_segment_profile = text;
             fill_weak_profiles();
             on_edited();
-            // The settings changed before on_edited looked: told here.
-            emit weak_segment_rules_changed();
         });
 }
 
@@ -897,8 +918,6 @@ void SettingsPanel::load_weak_preset(std::string_view key) {
     store_segment_profile(settings_, segment_profile_in_use(settings_).name, preset->rules);
     fill_weak_profiles();
     on_edited();
-    // The settings changed before on_edited looked: told here.
-    emit weak_segment_rules_changed();
 }
 
 void SettingsPanel::rename_weak_profile() {
@@ -928,8 +947,6 @@ void SettingsPanel::rename_weak_profile() {
             settings_.weak_segment_profile = name.toStdString();
             fill_weak_profiles();
             on_edited();
-            // The settings changed before on_edited looked: told here.
-            emit weak_segment_rules_changed();
         });
 }
 
@@ -956,8 +973,6 @@ void SettingsPanel::delete_weak_profile() {
     settings_.weak_segment_profile.clear();
     fill_weak_profiles();
     on_edited();
-    // The settings changed before on_edited looked: told here.
-    emit weak_segment_rules_changed();
 }
 
 QGroupBox* SettingsPanel::build_defaults_box() {
@@ -1336,10 +1351,6 @@ void SettingsPanel::fill_cvvdp_default_combo() {
 
 void SettingsPanel::show_ffmpeg_folder(const QString& directory) { ffmpeg_edit->setText(directory); }
 
-void SettingsPanel::show_default_metric(const std::string& key, bool checked) {
-    default_metrics->set_ticked(key, checked);
-}
-
 void SettingsPanel::show_film_grain_default() {
     const QSignalBlocker blocker(film_grain_default);
     const int index = film_grain_default->findData(QString::fromStdString(settings_.film_grain_default));
@@ -1625,25 +1636,8 @@ void SettingsPanel::on_edited() {
     // Only the starting point for new rows; rows already in the table keep
     // what they were given.
     emit defaults_changed();
-    const std::optional<std::string> error = settings_.save();
-    if (settings_.weak_segment_conditions != before.weak_segment_conditions ||
-        settings_.weak_segments_all != before.weak_segments_all ||
-        settings_.weak_segment_min_frames != before.weak_segment_min_frames ||
-        settings_.weak_segment_merge_frames != before.weak_segment_merge_frames ||
-        settings_.weak_segment_profiles_json != before.weak_segment_profiles_json ||
-        settings_.weak_segment_profile != before.weak_segment_profile) {
-        emit weak_segment_rules_changed();
-    }
-    if (settings_.video_names != before.video_names || settings_.video_name_start != before.video_name_start ||
-        settings_.video_name_end != before.video_name_end) {
-        emit video_names_changed();
-    }
-    if (settings_.saved_score_versions != before.saved_score_versions ||
-        settings_.saved_score_pick != before.saved_score_pick ||
-        settings_.saved_score_device != before.saved_score_device ||
-        settings_.saved_score_engine != before.saved_score_engine) {
-        emit saved_scores_changed();
-    }
+    // Saved by the window, which also shows the change in its other views.
+    const std::optional<std::string> error = save ? save() : std::nullopt;
     if (settings_.ffmpeg_dir != before.ffmpeg_dir) {
         emit ffmpeg_folder_changed();  // after the save: the tools are looked for in the folder saved
     }
@@ -1663,9 +1657,7 @@ void SettingsPanel::on_edited() {
     // was easily missed (docs/ARCHITECTURE.md, "Asking and telling the user").
     // After the restart's note is taken away, where a change went back: a
     // done note doesn't replace a kept one.
-    if (error) {
-        say(tr_message(text_of(*error)), ExportIndicator::Note::failed);
-    } else {
+    if (!error) {  // a failure is said by the window
         say(app::tr("Settings saved."));
     }
     if (settings_.ffmpeg_dir != before.ffmpeg_dir || settings_.cache_dir != before.cache_dir) {

@@ -154,8 +154,8 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
     const std::string folder = platform::path_text(path.parent_path());
     if (folder != setting) {
         setting = folder;
-        if (const std::optional<std::string> error = settings_.save()) {
-            logger.warning(*error);
+        if (const std::optional<std::string> error = save_settings_file()) {
+            logger.warning(*error);  // only the folder a picker opens in
         }
     }
 }

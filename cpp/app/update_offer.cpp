@@ -129,7 +129,7 @@ void UpdateOffer::download(const Release& release) const {
 
 void UpdateOffer::skip(const Release& release) {
     window_.settings.skipped_update_version = release.version;
-    window_.save_settings();
+    window_.settings_changed();
     pending_.reset();
     if (TitleButtons* badge = window_.badge()) {
         badge->set_update({});

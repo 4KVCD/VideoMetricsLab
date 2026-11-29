@@ -3,9 +3,11 @@
 // profile it left keeps working.
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -396,5 +398,24 @@ bool metric_listed(std::string_view key, const std::set<std::string>& hidden, bo
 // its ticks (ticked_metrics), less those not shown, in the registry's
 // order.
 std::vector<std::string> default_metric_keys(const Settings& settings);
+// The settings.json keys whose values differ between `before` and `after`:
+// what an edit changed, as it is saved (a key written on one side only, such
+// as key_bindings left out when empty, counts as changed).
+std::set<std::string> changed_settings(const Settings& before, const Settings& after);
+// Whether `changed` (changed_settings') holds any of `keys`.
+bool changed_any(const std::set<std::string>& changed, std::span<const std::string_view> keys);
+// The settings.json keys of what views show together: an edit of any one of
+// a group is shown again by the views that show the group.
+inline constexpr std::array<std::string_view, 6> weak_segment_keys{
+    "weak_segment_conditions",   "weak_segments_all",     "weak_segment_min_frames",
+    "weak_segment_merge_frames", "weak_segment_profiles", "weak_segment_profile"};
+inline constexpr std::array<std::string_view, 3> video_name_keys{"video_names", "video_name_start", "video_name_end"};
+inline constexpr std::array<std::string_view, 4> saved_score_keys{"saved_score_versions", "saved_score_pick",
+                                                                  "saved_score_device", "saved_score_engine"};
+inline constexpr std::array<std::string_view, 4> export_choice_keys{"export_dir", "export_items", "export_formats",
+                                                                    "export_zip"};
+inline constexpr std::array<std::string_view, 2> cvvdp_preset_keys{"cvvdp_presets", "cvvdp_default_preset"};
+// The prefix of each metric's "Default metrics" tick (default_compute_vmaf).
+inline constexpr std::string_view default_compute_prefix = "default_compute_";
 
 }  // namespace vml

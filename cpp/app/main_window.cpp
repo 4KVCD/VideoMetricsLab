@@ -204,7 +204,8 @@ const MetricColumn* metric_column_of(int column) {
 
 // ======================================================================= window
 
-MainWindow::MainWindow(Settings settings, Session& session) : settings_(std::move(settings)), session_(session) {
+MainWindow::MainWindow(Settings settings, Session& session)
+    : settings_(std::move(settings)), saved_settings_(settings_), session_(session) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
@@ -258,7 +259,7 @@ MainWindow::MainWindow(Settings settings, Session& session) : settings_(std::mov
     // the status line, not in a dialog: a dialog taking the focus minutes
     // later would be worse than the failure it announces.
     file_writes_ = new FileWrites(session_.writes(), this);
-    update_offer_ = new UpdateOffer({this, settings_, [this] { save_settings(); }, [this] { return title_buttons_; },
+    update_offer_ = new UpdateOffer({this, settings_, [this] { settings_changed(); }, [this] { return title_buttons_; },
                                      [this] { return cache_folder(); }});
     stream_records_ = std::make_shared<StreamRecords>();
     // What the records read, on the status line: queued to the window's
@@ -428,10 +429,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
         if (answer->dont_ask_again) {
             settings_.confirm_close_during_run = false;
-            save_settings();
-            if (settings_panel_ != nullptr) {
-                settings_panel_->show_confirm_close();
-            }
+            settings_changed();
         }
     }
     // Don't close while background work still writes into the widgets: it
@@ -505,7 +503,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (settings_.remember_window_size || settings_.remember_videos) {
         store_open_videos();
-        settings_.save();
+        save_settings_file();  // a failure goes unsaid: the window is closing
     }
     if (restart_on_close_) {
         // Restart now, asked for (offer_restart): the app again, as it was
@@ -592,7 +590,7 @@ void MainWindow::save_open_videos() {
     const std::vector<std::string> tests = settings_.remembered_tests;
     store_open_videos();
     if (settings_.remembered_reference != reference || settings_.remembered_tests != tests) {
-        save_settings();
+        settings_changed();
     }
 }
 
@@ -674,10 +672,43 @@ void MainWindow::notify_failed(const QString& text, const QString& details) {
     export_indicator_->show_note(text, ExportIndicator::Note::failed, details);
 }
 
-void MainWindow::save_settings() {
-    if (const std::optional<std::string> error = settings_.save()) {
-        notify_failed(tr_message(QString::fromStdString(*error)));
+std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) {
+    const std::set<std::string> changed = changed_settings(saved_settings_, settings_);
+    if (changed.empty()) {
+        return std::nullopt;
     }
+    const std::optional<std::string> error = save_settings_file();
+    if (error) {
+        notify_failed(tr_message(QString::fromStdString(*error)));  // tried again at the next edit
+    }
+    // The views showing what changed, whichever view changed it.
+    if (changed_any(changed, weak_segment_keys)) {
+        worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
+    }
+    if (changed_any(changed, video_name_keys)) {
+        graph_panel_->set_video_name_rule(video_name_rule(settings_));
+        frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
+        if (tabs_->currentWidget() == worst_tab_) {
+            sync_worst_frames();  // else when it is next opened
+        }
+    }
+    if (changed_any(changed, saved_score_keys)) {
+        saved_results_panel_->scores_settings_changed();
+    }
+    // The panel's own edits are shown already: shown again, a control
+    // being typed in would be refilled under the typing.
+    if (settings_panel_ != nullptr && where == SettingsEditedIn::window) {
+        settings_panel_->show_settings(changed);
+    }
+    return error;
+}
+
+std::optional<std::string> MainWindow::save_settings_file() {
+    std::optional<std::string> error = settings_.save();
+    if (!error) {
+        saved_settings_ = settings_;
+    }
+    return error;
 }
 
 // ------------------------------------------------------------- construction
@@ -772,7 +803,7 @@ void MainWindow::build_ui() {
     graph_panel_->set_video_name_rule(video_name_rule(settings_));
     connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
         settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
-        save_settings();
+        settings_changed();
     });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
     // Worst Frames: a video's worst frames and weak segments (issue #24).
@@ -781,15 +812,11 @@ void MainWindow::build_ui() {
     worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
     connect(worst_tab_, &WorstFramesTab::rules_saved, this, [this](const std::string& profile, const SegmentRules& rules) {
         store_segment_profile(settings_, profile, rules);
-        save_settings();
-        worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
-        if (settings_panel_ != nullptr) {
-            settings_panel_->show_weak_segment_rules();
-        }
+        settings_changed();
     });
     connect(worst_tab_, &WorstFramesTab::count_changed, this, [this](int count) {
         settings_.graph_worst_frames = count;
-        save_settings();
+        settings_changed();
     });
     connect(worst_tab_, &WorstFramesTab::open_requested, this,
             [this](const std::string& identity, int frame, const WorstFrameList& list) {
@@ -802,7 +829,7 @@ void MainWindow::build_ui() {
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
         settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
-        save_settings();
+        settings_changed();
     });
     frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
     frame_compare_panel_->set_loop_seconds(settings_.compare_loop_before_ms / 1000.0,
@@ -811,12 +838,12 @@ void MainWindow::build_ui() {
     frame_compare_panel_->set_loop_on(settings_.compare_loop);
     connect(frame_compare_panel_, &FrameComparePanel::loop_changed, this, [this](bool on) {
         settings_.compare_loop = on;
-        save_settings();
+        settings_changed();
     });
     connect(frame_compare_panel_, &FrameComparePanel::loop_seconds_changed, this, [this](double before, double after) {
         settings_.compare_loop_before_ms = static_cast<int>(std::lround(before * 1000));
         settings_.compare_loop_after_ms = static_cast<int>(std::lround(after * 1000));
-        save_settings();
+        settings_changed();
     });
     frame_compare_panel_->export_folder = dialogs_.export_folder;
     frame_compare_panel_->choose_folder = [this] {
@@ -999,7 +1026,7 @@ void MainWindow::build_ui() {
     connect(saved_results_panel_, &SavedResultsPanel::columns_changed, this, [this] {
         settings_.saved_results_column_widths = saved_results_panel_->column_widths();
         settings_.saved_results_hidden_columns = saved_results_panel_->hidden_columns();
-        save_settings();
+        settings_changed();
     });
     tabs_->addTab(new ScrollingPage(saved_results_panel_), app::tr("Saved Results"));
     settings_page_ = new ScrollingPage(new QWidget);  // the panel put in when first wanted (settings_panel())
@@ -1144,6 +1171,7 @@ SettingsPanel& MainWindow::settings_panel() {
         export_indicator_->show_note(text, kind);
     };
     settings_panel_->report_export = [this](const ExportOutcome& outcome) { export_indicator_->show_outcome(outcome); };
+    settings_panel_->save = [this] { return settings_changed(SettingsEditedIn::settings_panel); };
     connect(settings_panel_, &SettingsPanel::restart_needed, this, [this](const QString& what) { offer_restart(what); });
     connect(settings_panel_, &SettingsPanel::defaults_changed, this, [this] { on_default_settings_changed(); });
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
@@ -1152,18 +1180,6 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
-    connect(settings_panel_, &SettingsPanel::video_names_changed, this, [this] {
-        graph_panel_->set_video_name_rule(video_name_rule(settings_));
-        frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
-        if (tabs_->currentWidget() == worst_tab_) {
-            sync_worst_frames();  // else when it is next opened
-        }
-    });
-    connect(settings_panel_, &SettingsPanel::weak_segment_rules_changed, this, [this] {
-        worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
-    });
-    connect(settings_panel_, &SettingsPanel::saved_scores_changed, saved_results_panel_,
-            &SavedResultsPanel::scores_settings_changed);
     // Built from the settings as they are now; a run under way locks what it
     // uses, as set_run_ui_active does for a panel built already.
     settings_panel_->set_run_active(run_active_);
@@ -1578,7 +1594,7 @@ void MainWindow::apply_metric_order(std::vector<std::string> order) {
         return;
     }
     settings_.metric_order = std::move(order);
-    save_settings();
+    settings_changed();
     set_metric_order(settings_.metric_order);  // every list told (metric_order_signal)
 }
 
@@ -1948,7 +1964,7 @@ void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
     use_tools(status);
     log_tools(status, detected_gpu_vendors_);
     ffmpeg_found(status, folder);
-    if (const std::optional<std::string> problem = settings_.save()) {
+    if (const std::optional<std::string> problem = save_settings_file()) {
         show_status(tr_message(QString::fromStdString(*problem)));  // used until the app closes
     }
 }
@@ -2007,7 +2023,7 @@ bool MainWindow::on_locate_ffmpeg() {
     if (settings_panel_ != nullptr) {
         settings_panel_->show_ffmpeg_folder(QString::fromStdString(settings_.ffmpeg_dir));
     }
-    if (const std::optional<std::string> problem = settings_.save()) {
+    if (const std::optional<std::string> problem = save_settings_file()) {
         show_status(tr_message(QString::fromStdString(*problem)));
         return false;
     }

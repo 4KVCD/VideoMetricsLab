@@ -1459,7 +1459,7 @@ void MainWindow::remove_all_rows() {
 
 void MainWindow::on_highlight_toggled(bool on) {
     settings_.highlight_best_worst = on;
-    save_settings();
+    settings_changed();
     apply_best_worst();
 }
 

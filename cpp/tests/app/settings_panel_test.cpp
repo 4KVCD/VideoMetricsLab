@@ -469,7 +469,11 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     Dialogs dialogs = standard_dialogs(nullptr);
     QStringList answers{"Film", "default", "Film, 35mm", "Grain", "Film"};
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
-    QSignalSpy changed(&panel, &SettingsPanel::weak_segment_rules_changed);
+    int saves = 0;  // edits handed to the window to save
+    panel.save = [&saves] {
+        ++saves;
+        return std::optional<std::string>{};
+    };
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
     EXPECT_FALSE(panel.weak_profile_rename->isEnabled());
     EXPECT_FALSE(panel.weak_profile_delete->isEnabled());
@@ -479,12 +483,12 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
 
     panel.weak_segments->add_condition({"psnr", '<', 30.0});
     EXPECT_EQ(settings.weak_segment_conditions, (std::vector<std::string>{"vmaf<90", "butteraugli>2.5", "psnr<30"}));
-    EXPECT_EQ(changed.count(), 1);
+    EXPECT_EQ(saves, 1);
 
     panel.new_weak_profile();  // "Film": Default's rules, in use, told to the window
     type_name(panel.weak_profile_name, answers.takeFirst());
     EXPECT_EQ(settings.weak_segment_profile, "Film");
-    EXPECT_EQ(changed.count(), 2);
+    EXPECT_EQ(saves, 2);
     EXPECT_EQ(panel.weak_profile->currentText(), "Film");
     EXPECT_TRUE(panel.weak_profile_delete->isEnabled());
     panel.weak_segments->set_rules(SegmentRules{{{"ssimulacra2", '<', 60.0}}});
@@ -510,10 +514,10 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(settings.weak_segment_profile, "Grain");
     EXPECT_FALSE(segment_profile_named(settings, "Film"));
 
-    int told = changed.count();
+    int told = saves;
     panel.weak_profile->setCurrentIndex(0);  // Default picked: in use, shown, told
     EXPECT_EQ(settings.weak_segment_profile, "");
-    EXPECT_EQ(changed.count(), told + 1);
+    EXPECT_EQ(saves, told + 1);
     EXPECT_EQ(panel.weak_segments->rules().conditions.size(), 3U);
     panel.weak_profile->setCurrentIndex(1);
     // Delete is clicked twice: the first arms it, its line naming the
@@ -533,7 +537,7 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
 
     // From preset...: the preset's rules into the profile in use, Default
     // here, saved and told as an edit. No profile is added, however often.
-    const int before_preset = changed.count();
+    const int before_preset = saves;
     panel.load_weak_preset("animation");
     panel.load_weak_preset("animation");
     EXPECT_EQ(segment_profiles(settings).size(), 1U);
@@ -546,7 +550,7 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
               condition_texts(animation.conditions));
     EXPECT_EQ(settings.weak_segment_min_frames, animation.min_frames);
     EXPECT_EQ(settings.weak_segment_merge_frames, animation.merge_frames);
-    EXPECT_GT(changed.count(), before_preset);
+    EXPECT_GT(saves, before_preset);
     // Into a named profile: its rules only, Default's left as they are.
     panel.new_weak_profile();  // "Film", from the rules shown
     type_name(panel.weak_profile_name, answers.takeFirst());
@@ -561,12 +565,12 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
 
     // Saved by the window (Default, put back in use): shown, not an edit.
-    const int edits = changed.count();
+    const int edits = saves;
     settings.weak_segment_profile.clear();
     settings.weak_segment_conditions = {"ssimulacra2<70"};
-    panel.show_weak_segment_rules();
+    panel.show_settings({"weak_segment_profile", "weak_segment_conditions"});
     EXPECT_EQ(condition_texts(panel.weak_segments->rules().conditions), std::vector<std::string>{"ssimulacra2<70"});
-    EXPECT_EQ(changed.count(), edits);
+    EXPECT_EQ(saves, edits);
 }
 
 // Building the editor shows no window: its "No condition yet" label was

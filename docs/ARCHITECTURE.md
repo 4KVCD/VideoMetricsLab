@@ -204,6 +204,14 @@ that holds it and from another over the network.
 User data lives under `~/.videometricslab/` (settings, the saved scores by
 default, the log), whatever folder the app runs from.
 
+Every edit of the window's settings, in any tab or in Settings itself, ends
+in `MainWindow::settings_changed`: it saves `settings.json` when the settings
+differ from what the file holds (`changed_settings`, by the file's keys), and
+then shows the change again in each view that shows those keys (the Worst
+Frames tab's profiles, the video names, Saved Results' scores, the Settings
+panel's controls for an edit made elsewhere). A view showing a setting reacts
+to its keys there, not at the place that edited it.
+
 ## Playback and threading
 
 Video Compare plays a pair natively where it can: one decoder per video

@@ -257,10 +257,7 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
         if (answer->dont_ask_again) {
             // The other videos without a choice take it too, unchecked ones included.
             settings_.film_grain_default = answer->with ? "with" : "without";
-            save_settings();
-            if (settings_panel_ != nullptr) {
-                settings_panel_->show_film_grain_default();
-            }
+            settings_changed();
             const std::vector<std::filesystem::path> others = apply_film_grain_default();
             append(changed, others);
         }

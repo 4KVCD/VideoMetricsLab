@@ -393,7 +393,18 @@ private:
     // in its tooltip (a file that would not import, a video that would not
     // read).
     void notify_failed(const QString& text, const QString& details = {});
-    void save_settings();
+    // Where an edit of settings_ was made: the Settings panel shows its own.
+    enum class SettingsEditedIn { window, settings_panel };
+    // Every edit of settings_ ends here: saved when they differ from what
+    // settings.json holds (saved_settings_; nothing written otherwise), a
+    // failure said in the indicator, then each view that shows a changed
+    // setting shown again, once. Returns the save's error.
+    std::optional<std::string> settings_changed(SettingsEditedIn where = SettingsEditedIn::window);
+    // settings_.save() as it stands, for the saves that say a failure their
+    // own way (the FFmpeg folder, the folders last opened) or store state
+    // rather than an edit (closing): settings_changed's record of the file
+    // kept right.
+    std::optional<std::string> save_settings_file();
 
     // ---------------------------------------------------------- the settings
     VmafOptions options_from_settings() const;
@@ -965,6 +976,7 @@ private:
     void on_run_ended();
 
     Settings settings_;
+    Settings saved_settings_;  // as settings.json holds them (settings_changed)
     // The process's (session.h): the saved scores' services, set up from
     // settings_ as they change (use_saved_scores, recognise_test_remuxes)
     // and from the FFmpeg found (use_tools).
