@@ -4,7 +4,10 @@
 // of its score files, so that what lists them (the Saved Results tab,
 // Settings, `vml-cli saved`) reads one file rather than every folder. With
 // 20,000 comparisons, the folders took 1.7 s to list on a RAM drive and
-// about 4.5 s on an SSD at each visit; the index, a few tens of ms.
+// about 4.5 s on an SSD at each visit; the index, a few tens of ms. The
+// lookups for files renamed, moved or remuxed (recipe_directory) take what
+// each folder's identity.json and context.json recorded from it too
+// (records), rather than reading both files of every folder once a session.
 //
 // The folders stay what the scores are: the index is made from them, and
 // can be made again from them at any time (rebuild). Each listing checks it
@@ -55,6 +58,17 @@ struct IndexedComparison {
     std::vector<Score> scores;  // its .npz files, in no order
 };
 
+// What a comparison's context.json and identity.json recorded of its recipe
+// and files, as the index keeps them: for the lookups that find a
+// comparison saved for the same files under other paths (renamed, moved,
+// copied or remuxed: metric_cache.h's recipe_directory). Each is the JSON
+// text; empty where the folder had no such file (or not a JSON object).
+struct IndexedRecord {
+    std::string name;      // its folder's name, under <base>/v2
+    std::string recipe;    // context.json's "recipe"
+    std::string identity;  // identity.json, whole
+};
+
 namespace saved_index {
 
 // The index's file for the saved results in `base`.
@@ -90,6 +104,18 @@ void changed(const std::filesystem::path& folder);
 // many: one each was 25 ms a comparison on a VM runner's disk, most of it
 // opening and committing).
 void changed(const std::vector<std::filesystem::path>& folders);
+
+// The records of the comparisons `names` under `base` (those the index has:
+// in no order), from the index as it is: it is only read, and waits at most
+// 2 s for another process's lock. Left out: a folder with a change begun
+// and not yet told to the index (a save going on or cut short, a file it
+// could not read), whose row may be older than the folder. Nothing where
+// there is no index yet (a lookup does not make one: the first listing
+// does), it cannot be used, or a change it could not take is not yet read
+// in (its marker). Callers read the folders' files themselves for what is
+// not there.
+std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
+                                                  const std::vector<std::string>& names);
 
 // Reads every folder under `base` into the index again, as a first listing
 // does: Settings' Rebuild. How many comparisons it holds then, or nothing

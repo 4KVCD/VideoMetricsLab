@@ -1273,7 +1273,14 @@ The first time a version with the index lists them, it reads every saved
 comparison's folder in, once, which takes as long as a listing took before.
 A folder another program changed (an older version of the app saving into
 it) is read again only after **Settings > Saved Results > Rebuild index**;
-comparisons it saved or deleted are seen at the next listing anyway.
+comparisons it saved or deleted are seen at the next listing anyway. Finding
+the saved scores of a video renamed, moved or remuxed uses the same index,
+so the first file added in a session no longer waits for every saved
+folder to be read. So it too sees what an older version recorded inside a
+folder only after **Rebuild index**: until then, a renamed or remuxed copy
+of a file that version scored is scored again rather than found (never
+taken for another file's scores). If you use an older version on the same
+saved scores, rebuild the index after it has saved.
 
 **Saved scores**, in a column on the list's left, shows the selected
 comparison's scores: each metric's score for the whole video, as Metric

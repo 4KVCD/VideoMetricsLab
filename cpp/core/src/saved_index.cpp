@@ -28,8 +28,10 @@ namespace {
 // The form of the index's tables (PRAGMA user_version): raised with every
 // change to them. An index of an older form is made again from the folders:
 // it holds nothing they do not. 2: each folder's changes counted
-// (folder_state), not only marked.
-constexpr int index_form = 2;
+// (folder_state), not only marked. 3: a recipe kept for every context.json
+// that is a JSON object, as the lookups read it, not only for those the
+// app reads (record).
+constexpr int index_form = 3;
 
 constexpr const char* schema = R"(
 CREATE TABLE comparison(
@@ -86,6 +88,12 @@ constexpr auto stale_mark = std::chrono::hours(24);
 // the retries at opening (index_of) draw on it together; each its own 30 s
 // made one listing under a held lock take 243 s.
 constexpr auto wait_budget = std::chrono::seconds(30);
+
+// The same for a lookup (records), which only reads: a writer's lock does
+// not stop it, only a commit's or a stuck process's exclusive one, and the
+// files can answer instead. Waiting the 30 s held up a row's saved scores
+// that long (the second Fable pass on #285 item 3).
+constexpr auto lookup_wait = std::chrono::seconds(2);
 
 // How many comparisons a first reading writes in one transaction: what was
 // read is kept should it be stopped, and other processes get their turn.
@@ -253,6 +261,10 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         comparison.label = context->second;
         comparison.source = platform::path_text(context->first.source);
         comparison.distorted = platform::path_text(context->first.distorted);
+    }
+    // As the lookups read it (metric_cache.cpp's read_comparison): from any
+    // context.json that is a JSON object, whether or not the app reads it.
+    if (json && json->is_object()) {
         read.recipe = json->value("recipe", nlohmann::json()).dump();
     }
     if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json", unread);
@@ -272,10 +284,11 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
 // folder).
 // What one use of the index has waited for other processes' locks so far.
 struct Waits {
+    std::chrono::steady_clock::duration budget = wait_budget;
     std::chrono::steady_clock::duration waited{};
     // Waits `pause` if the budget allows: whether it did.
     bool wait(std::chrono::milliseconds pause) {
-        if (waited + pause > wait_budget) {
+        if (waited + pause > budget) {
             return false;
         }
         const auto start = std::chrono::steady_clock::now();
@@ -407,7 +420,8 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
 
 // The index of `base` opened; with `create`, made where there is none.
 // Nothing where it cannot be used (said in the log).
-std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) {
+std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
+                                std::chrono::steady_clock::duration budget = wait_budget) {
     std::error_code error;
     const std::filesystem::file_status status = std::filesystem::status(saved_index::file(base), error);
     if (!create && !std::filesystem::exists(status)) {
@@ -422,6 +436,7 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) 
         return nullptr;
     }
     auto index = std::make_unique<Index>();
+    index->waits.budget = budget;
     int busy = 0;
     for (int attempt = 0; attempt < 2 && !index->db; ++attempt) {
         try {
@@ -520,10 +535,15 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     // The folders with a change begun and not yet told (open).
     const std::int64_t stale_before = us_of(std::chrono::system_clock::now() - stale_mark);
     std::unordered_set<std::string> open_marks;
+    std::vector<std::string> stale_marks;  // begun a day ago or more (a crash's), or not read whole
     {
-        Statement rows(db, "SELECT name FROM folder_state WHERE open > 0");
+        Statement rows(db, "SELECT name, since FROM folder_state WHERE open > 0");
         while (rows.step()) {
-            open_marks.insert(rows.text(0));
+            std::string name = rows.text(0);
+            if (rows.number(1) < stale_before) {
+                stale_marks.push_back(name);
+            }
+            open_marks.insert(std::move(name));
         }
     }
     Statement current(db, "SELECT stamp FROM folder_state WHERE name = ?1");
@@ -565,6 +585,14 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             gone.push_back(name);
         }
     }
+    // And a folder marked by no change still going on (a crash's mark, or
+    // one not read whole), removed by hand and not indexed: its mark, which
+    // nothing else would drop.
+    for (const std::string& name : stale_marks) {
+        if (!folders.contains(name) && !indexed.contains(name)) {
+            gone.push_back(name);
+        }
+    }
     // A change the index could not take (stale): every folder read. The
     // marker is taken for this reading, and removed once it is done.
     std::error_code marked;
@@ -582,10 +610,13 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     }
     if (!gone.empty()) {
         Transaction transaction(db);
-        Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0");
+        // A change going on: marked, and begun less than a day ago. A mark
+        // older (a crash's) or not read whole does not keep a folder gone
+        // by hand: its comparison stayed listed for good.
+        Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
         Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
         for (const std::string& name : gone) {
-            const bool going_on = changing.bind(1, name).step();
+            const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
             changing.reset();
             std::error_code unknown;
             // A change of it going on, or saved again meanwhile (its own
@@ -878,6 +909,65 @@ void changed(const std::vector<std::filesystem::path>& folders) {
         if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
             stale(base);
         }
+    }
+}
+
+std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
+                                                  const std::vector<std::string>& names) {
+    // A change the index could not take (its marker): any row may be older
+    // than its folder until a listing has read every folder again.
+    std::error_code unknown;
+    if (std::filesystem::exists(stale_marker(base), unknown) || std::filesystem::exists(stale_reading(base), unknown) ||
+        unknown) {
+        return std::nullopt;
+    }
+    std::unique_ptr<Index> index = index_of(base, false, lookup_wait);
+    if (!index) {
+        return std::nullopt;
+    }
+    try {
+        // Read only, the index as it is: what the app and vml-cli change
+        // they tell it as they change it (changed()), and a folder it does
+        // not have yet (made by another program) the caller reads from its
+        // files. Bringing it in line first (a listing's work) made a lookup
+        // wait behind another process's write. Only rows that stand for
+        // their folder now: not those of a folder with a change begun and
+        // not yet told (a save going on, one cut short, a file that could
+        // not be read), which the caller reads from the files, as the walk
+        // does. One read transaction: the rows and the marks seen as of one
+        // moment.
+        exec(index->db, "BEGIN");
+        struct Done {
+            sqlite3* db;
+            ~Done() { sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr); }
+        } done{index->db};
+        std::vector<IndexedRecord> found;
+        const std::string select =
+            "SELECT comparison.name, record.recipe, record.identity FROM comparison JOIN record ON "
+            "record.comparison = comparison.id LEFT JOIN folder_state ON folder_state.name = comparison.name "
+            "WHERE coalesce(folder_state.open, 0) = 0";
+        if (names.size() > 64) {
+            // Many (a session's first lookup): one pass over them all.
+            const std::set<std::string> wanted(names.begin(), names.end());
+            Statement rows(index->db, select.c_str());
+            while (rows.step()) {
+                if (std::string name = rows.text(0); wanted.contains(name)) {
+                    found.push_back({std::move(name), rows.text(1), rows.text(2)});
+                }
+            }
+        } else {
+            Statement row(index->db, (select + " AND comparison.name = ?1").c_str());
+            for (const std::string& name : names) {
+                if (row.bind(1, name).step()) {
+                    found.push_back({name, row.text(1), row.text(2)});
+                }
+                row.reset();
+            }
+        }
+        return found;
+    } catch (const std::exception& failed) {
+        deleted_as_damaged(failed, base, index);  // made again by the next listing
+        return std::nullopt;
     }
 }
 

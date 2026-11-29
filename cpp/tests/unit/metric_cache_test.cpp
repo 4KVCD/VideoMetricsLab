@@ -12,6 +12,7 @@
 #include "vml/metrics.h"
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -1879,6 +1880,255 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     EXPECT_NE(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
     set_video_fingerprinter(nullptr);
 }
+
+// The lookups for files renamed, moved or remuxed take what each folder
+// recorded from the saved results' index where there is one, not from
+// every folder's identity.json and context.json (once a session: minutes
+// for 20,000 on a disk, cold); where there is none yet (the first listing makes
+// it), from the files as before. Told apart by a change made inside a
+// folder by hand, which only the files show. The index only read: another
+// process holding its write lock (a save, a Delete of many) does not hold
+// the lookup up (it waited the index's 30 s, to bring it in line first,
+// then read the files: the second Fable pass).
+TEST(MetricCache, LookupsByContentReadTheIndex) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "t.mkv", std::string(4000, 't'));
+    std::filesystem::copy_file(folder / "t.mkv", folder / "t renamed.mkv");
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mkv";
+    result.distorted = folder / "t.mkv";
+    const auto saved_in = [&](const std::filesystem::path& cache, bool listed) {
+        const std::filesystem::path saved =
+            store_result(cache, result.source, result.distorted, request.recipe, result, "t", {*request.metric("psnr")});
+        if (listed) {
+            EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
+        }
+        // Its test video's sampled hash changed by hand, the index not told.
+        nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+        identity["distorted"]["sampled"] = "changed by hand";
+        touch(saved / "identity.json", identity.dump());
+        return saved;
+    };
+    const std::filesystem::path indexed = folder / "indexed";
+    const std::filesystem::path in_index = saved_in(indexed, true);
+    // A folder the index does not have yet (made by another program), and
+    // another process writing to the index as the lookup runs.
+    std::filesystem::copy(in_index, indexed / "v2" / "0000 made by another program");
+    sqlite3* writer = nullptr;
+    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(indexed)).c_str(), &writer), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(writer, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+    const std::filesystem::path found_while_written =
+        recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe);
+    sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_close(writer);
+    EXPECT_EQ(found_while_written, in_index);
+
+    const std::filesystem::path unindexed = folder / "unindexed";
+    const std::filesystem::path in_files = saved_in(unindexed, false);
+    EXPECT_FALSE(std::filesystem::exists(saved_index::file(unindexed)));
+    EXPECT_NE(recipe_directory(unindexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe), in_files);
+}
+
+// #285: comparisons saved for files then renamed, moved or copied, a
+// remuxed reference, one test video compared with two references, and a
+// comparison deleted since (by another program: the index not told); the
+// lookups of those files, and the folder each should find (none: "").
+// Made once for the tests that use it (SavedLookups): each save and each
+// copy is time on a disk, and these tests only read what it made.
+class SameFilesSaved {
+public:
+    // As the lookups' tests take videos' streams: the remux holds s.mkv's.
+    static void fingerprint_videos() {
+        set_video_fingerprinter([](const std::filesystem::path& file, const CancelToken&) -> std::optional<std::string> {
+            const std::string name = platform::path_text(file.filename());
+            return name == "remux.mp4" ? std::string("s.mkv") : name;
+        });
+    }
+
+    SameFilesSaved() : request_(request_from(stored_)) {
+        touch(folder / "s.mkv", std::string(5000, 's'));
+        touch(folder / "s2.mkv", std::string(5200, '2'));
+        touch(folder / "t.mkv", std::string(4000, 't'));
+        touch(folder / "g.mkv", std::string(4100, 'g'));
+        fingerprint_videos();
+        a = platform::path_text(store("s.mkv", "t.mkv").filename());
+        const std::string c = platform::path_text(store("s2.mkv", "t.mkv").filename());
+        const std::filesystem::path d = store("s.mkv", "g.mkv");
+        // The index made (no references looked for: quicker).
+        EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 3U);
+        std::filesystem::remove_all(d);
+        std::filesystem::copy_file(folder / "t.mkv", folder / "t renamed.mkv");
+        std::filesystem::create_directories(folder / "moved");
+        std::filesystem::copy_file(folder / "s.mkv", folder / "moved" / "s.mkv");
+        std::filesystem::copy_file(folder / "t.mkv", folder / "moved" / "t.mkv");
+        std::filesystem::copy_file(folder / "s2.mkv", folder / "s2 copy.mkv");
+        std::filesystem::copy_file(folder / "g.mkv", folder / "g renamed.mkv");
+        touch(folder / "remux.mp4", std::string(5100, 'm'));
+        touch(folder / "other.mp4", std::string(5100, 'o'));
+        lookups_ = {
+            {folder / "s.mkv", folder / "t renamed.mkv", a},
+            {folder / "moved" / "s.mkv", folder / "moved" / "t.mkv", a},
+            {folder / "remux.mp4", folder / "t.mkv", a},
+            {folder / "s2 copy.mkv", folder / "t renamed.mkv", c},
+            {folder / "s.mkv", folder / "g renamed.mkv", ""},
+            {folder / "other.mp4", folder / "t.mkv", ""},
+        };
+        files = copy("files", false);
+        held = copy("held", true);
+        set_video_fingerprinter(nullptr);
+    }
+
+    std::vector<std::string> expected() const {
+        std::vector<std::string> found;
+        for (const Lookup& lookup : lookups_) {
+            found.push_back(lookup.found);
+        }
+        return found;
+    }
+    // What the lookups (the first `count` of them) find in `base`.
+    std::vector<std::string> found_in(const std::filesystem::path& base, std::size_t count = 6) const {
+        std::vector<std::string> found;
+        for (std::size_t i = 0; i < count && i < lookups_.size(); ++i) {
+            const Lookup& lookup = lookups_[i];
+            const std::filesystem::path at = recipe_directory(base, lookup.source, lookup.distorted, request_.recipe);
+            found.push_back(std::filesystem::exists(at) ? platform::path_text(at.filename()) : std::string());
+        }
+        return found;
+    }
+    // The cache copied to a base of its own (a process keeps each base's
+    // listing), with or without its index.
+    std::filesystem::path copy(const char* name, bool with_index) const {
+        const std::filesystem::path to = folder / name;
+        std::filesystem::copy(cache, to, std::filesystem::copy_options::recursive);
+        if (!with_index) {
+            std::filesystem::remove(saved_index::file(to));
+        }
+        return to;
+    }
+
+    const nlohmann::json stored_ = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const std::filesystem::path cache = folder / "cache";
+    std::string a;  // s.mkv against t.mkv
+    // Copies of the cache: without its index, and with it (for one test to change).
+    std::filesystem::path files, held;
+
+private:
+    struct Lookup {
+        std::filesystem::path source, distorted;
+        std::string found;
+    };
+    std::filesystem::path store(const char* source, const char* distorted) {
+        ComparisonResult result = test::result_from(stored_.at("result"));
+        result.source = folder / source;
+        result.distorted = folder / distorted;
+        // One metric: the lookups know a comparison by its files and recipe,
+        // and each saved file is time on a disk that a test cannot spare.
+        return store_result(cache, result.source, result.distorted, request_.recipe, result, distorted,
+                            {*request_.metric("psnr")});
+    }
+    const AnalysisRequest request_;
+    std::vector<Lookup> lookups_;
+};
+
+class SavedLookups : public ::testing::Test {
+protected:
+    static void SetUpTestSuite() { saved = new SameFilesSaved(); }
+    static void TearDownTestSuite() {
+        delete saved;
+        saved = nullptr;
+    }
+    void SetUp() override { SameFilesSaved::fingerprint_videos(); }
+    void TearDown() override { set_video_fingerprinter(nullptr); }
+    static SameFilesSaved* saved;
+};
+SameFilesSaved* SavedLookups::saved = nullptr;
+
+// A lookup through the index finds what reading every folder's files finds.
+TEST_F(SavedLookups, ThroughTheIndexFindWhatTheFilesFind) {
+    EXPECT_EQ(saved->found_in(saved->cache), saved->expected());
+    EXPECT_EQ(saved->found_in(saved->files), saved->expected());
+    EXPECT_FALSE(std::filesystem::exists(saved_index::file(saved->files)));  // a lookup makes none
+}
+
+// A folder the index cannot vouch for (a change begun and not yet told,
+// and a file of it held open) is read from its files, not taken from its
+// row. (An index that cannot be used at all, read-only for one, is not
+// opened: AChangeTheIndexCannotTakeIsReadLater.)
+#ifdef _WIN32
+TEST_F(SavedLookups, ReadTheFilesWhereTheIndexCannotSay) {
+    // A save into s.mkv's comparison going on (begun, not yet told), its
+    // test video recorded as another by then, and its identity.json held
+    // open by another program (a scan, a backup) as the lookup reads the
+    // index: the folder cannot be read again, so its row, older than the
+    // file, is not taken; the lookup finds what reading the files finds
+    // (nothing to know it by).
+    const std::filesystem::path a = saved->held / "v2" / saved->a;
+    saved_index::changing(a);
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(a / "identity.json"));
+    identity["distorted"]["path"] = "elsewhere.mkv:1:1";
+    identity["distorted"]["sampled"] = "another";
+    touch(a / "identity.json", identity.dump());
+    int file = -1;
+    ASSERT_EQ(_wsopen_s(&file, (a / "identity.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0),
+              0);
+    const std::string found_held = saved->found_in(saved->held, 1).front();
+    _close(file);
+    EXPECT_EQ(found_held, "");
+}
+#endif
+
+#ifdef _WIN32
+// #287's review: a folder left marked by no change still going on (a file
+// of it could not be read as a change told the index), then removed by
+// hand. Not indexed, nothing dropped its mark; indexed, it was skipped as
+// a change going on, and its comparison stayed listed for good. The next
+// listing drops both, under the write lock.
+TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path indexed =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a", {*request.metric("psnr")});
+    ASSERT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
+    const std::filesystem::path unindexed = cache / "v2" / "0000 made by another program";
+    std::filesystem::copy(indexed, unindexed);
+    std::vector<int> held;
+    for (const std::filesystem::path& saved : {indexed, unindexed}) {
+        int file = -1;
+        ASSERT_EQ(_wsopen_s(&file, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+        held.push_back(file);
+    }
+    saved_index::changed(std::vector<std::filesystem::path>{indexed, unindexed});  // not read whole: marked
+    for (const int file : held) {
+        _close(file);
+    }
+    std::filesystem::remove_all(indexed);
+    std::filesystem::remove_all(unindexed);
+
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_TRUE(listed->empty());
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(cache)).c_str(), &db), SQLITE_OK);
+    sqlite3_stmt* rows = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT count(*) FROM folder_state", -1, &rows, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(rows), SQLITE_ROW);
+    const int marks = sqlite3_column_int(rows, 0);
+    sqlite3_finalize(rows);
+    sqlite3_close(db);
+    EXPECT_EQ(marks, 0);
+}
+#endif
 
 // #205: every process's first save into a comparison (vml-cli adding a
 // metric, the app's first run of the day) decoded the reference again for
