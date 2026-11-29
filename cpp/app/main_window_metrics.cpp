@@ -173,7 +173,7 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
         }
     }
     hidden_metrics_ = std::move(hidden);
-    save_settings();
+    settings_changed();
     apply_metric_visibility();
     check_ticks_soon();  // a hidden metric is not calculated: the ticks a run takes changed
     refresh_shown_metrics(more_shown);
@@ -182,7 +182,7 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
 void MainWindow::on_yuv_planes_toggled(bool shown) {
     // Shows or hides the planes' columns, and saves the choice.
     settings_.show_yuv_planes = shown;
-    save_settings();
+    settings_changed();
     apply_metric_visibility();
     refresh_shown_metrics(shown);
     check_ticks_soon();  // the planes a run asks for changed with them
@@ -238,10 +238,7 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
         // Saved as the default too, the same setting as Settings > Default
         // metrics.
         *settings_.default_compute(key) = checked;
-        if (settings_panel_ != nullptr) {
-            settings_panel_->show_default_metric(key, checked);
-        }
-        save_settings();
+        settings_changed();
     }
     reload_saved_scores(rows);
     on_table_selection_changed();
