@@ -167,10 +167,11 @@ void RunWorker::run() {
             fail_the_rest(why);
         } else {
             // Which decoders this FFmpeg and these GPUs have is only asked
-            // when a video may be decoded on the GPU.
+            // when a video may be decoded on the GPU, once per FFmpeg (the
+            // run's plan asked already, MainWindow::use_tools too).
             environment_ = RunEnvironment{
                 tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffprobe.path,
-                gpu_decode_ ? DecodingCapabilities::detect(tools.ffmpeg.path) : DecodingCapabilities{},
+                gpu_decode_ ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
                 platform::logical_cores()};
             trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
             scheduler_->calculate_saved_scores_of_other_bars(environment_.ffmpeg);

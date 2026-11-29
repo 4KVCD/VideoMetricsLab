@@ -37,7 +37,8 @@ public:
     // The tools the saved scores read videos with, to know a moved or
     // remuxed reference and (while recognise_test_remuxes is on) a remuxed
     // test video by their streams (file_fingerprint.h). Called again when
-    // the tools change.
+    // the tools are found again; the GPU decoders' remembered answers
+    // (DecodingCapabilities::remembered) are then asked again too.
     void use_tools(const std::string& ffmpeg, const std::string& ffprobe);
 
     // Settings' "Recognize test videos remuxed" (the command line's

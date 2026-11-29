@@ -24,6 +24,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <chrono>
@@ -1829,15 +1830,22 @@ void MainWindow::follow_reference_cvvdp() {
 
 // ------------------------------------------------------- FFmpeg's presence
 
+void MainWindow::use_tools(const ToolsStatus& status) {
+    tools_status_ = status;
+    // A remuxed or moved reference, and a remuxed test video, keep their
+    // saved scores (file_fingerprint.h).
+    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
+    if (status.ok() && settings_.default_gpu_decode) {
+        (void)QtConcurrent::run([ffmpeg = status.ffmpeg.path] { DecodingCapabilities::remembered(ffmpeg); });
+    }
+}
+
 bool MainWindow::check_ffmpeg(bool prompt) {
     // Both tools must run, and ffmpeg be new enough. At the start (prompt),
     // a file picker to point at ffmpeg.exe is offered rather than only a
     // banner.
     const ToolsStatus status = check_tools(settings_);
-    tools_status_ = status;
-    // A remuxed or moved reference, and a remuxed test video, keep their
-    // saved scores (file_fingerprint.h).
-    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
+    use_tools(status);
     if (prompt) {
         log_tools(status, detected_gpu_vendors_);
     }
@@ -1963,10 +1971,7 @@ void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
     if (settings_panel_ != nullptr) {
         settings_panel_->show_ffmpeg_folder(QString::fromStdString(settings_.ffmpeg_dir));
     }
-    tools_status_ = status;
-    // A remuxed or moved reference, and a remuxed test video, keep their
-    // saved scores (file_fingerprint.h).
-    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
+    use_tools(status);
     log_tools(status, detected_gpu_vendors_);
     ffmpeg_found(status, folder);
     if (const std::optional<std::string> problem = settings_.save()) {
@@ -2033,10 +2038,7 @@ bool MainWindow::on_locate_ffmpeg() {
         return false;
     }
     const ToolsStatus status = check_tools(settings_);
-    tools_status_ = status;
-    // A remuxed or moved reference, and a remuxed test video, keep their
-    // saved scores (file_fingerprint.h).
-    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
+    use_tools(status);
     if (!status.ok()) {
         check_ffmpeg(false);  // the banner, and the setup's text, as they are now
         open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
