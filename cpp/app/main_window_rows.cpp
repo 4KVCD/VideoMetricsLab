@@ -1041,6 +1041,10 @@ void MainWindow::refresh_length_note() {
     // compared already; a row with a range end compares only that part; a
     // stand-in row (a resolution test, a "Test both directions" companion) is
     // its video's again.
+    // Each length as compared (durations_match): from the video's first frame.
+    const auto length_of = [](const VideoInfo& info) {
+        return QString::fromStdString(format_hms(info.length_seconds(), 1));
+    };
     QStringList names;
     if (source_info_ && !source_info_->frame_rate_unknown() && source_info_->duration > 0) {
         for (const std::shared_ptr<RowData>& row_data : rows_) {
@@ -1050,7 +1054,7 @@ void MainWindow::refresh_length_note() {
             const VideoInfo& info = *row_data->video_info;
             if (!row_data->completed_run && row_data->options.range_end <= 0 && info.duration > 0 &&
                 !durations_match(*source_info_, info)) {
-                names.append("  " + name_of(row_data->path) + " (" + length_string(info) + ")");
+                names.append("  " + name_of(row_data->path) + " (" + length_of(info) + ")");
             }
         }
     }
@@ -1059,7 +1063,7 @@ void MainWindow::refresh_length_note() {
         length_note_tip_.clear();
     } else {
         const auto count = static_cast<long long>(names.size());
-        const QString length = length_string(*source_info_);
+        const QString length = length_of(*source_info_);
         length_note_ = QString::fromUtf8("\xE2\x9A\xA0 ") +
                        ntr("{count} test video does not last as long as the reference ({length}).",
                            "{count} test videos do not last as long as the reference ({length}).", count,
