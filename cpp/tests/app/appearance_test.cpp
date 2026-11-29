@@ -928,5 +928,23 @@ TEST_F(Appearance, ModernLightLooks) {
     EXPECT_NE(theme::accent_shown(), QColor("#903909"));
 }
 
+// The system's accent is left to Qt, which gives Windows' shade for the
+// scheme in use (pale in dark, deep in light): the app sets no accent of its
+// own while none is chosen, even after a look's. Kept from the start, it
+// was the other scheme's after a switch, and the app and Qt set theirs in
+// turn, restyling the window without end (issue #312).
+TEST_F(Appearance, TheSystemsAccentIsLeftToQt) {
+    theme::apply_theme("light", "desert", "dark");
+    theme::apply_appearance(std::nullopt);
+    if (theme::is_dark()) {
+        GTEST_SKIP() << "This platform does not take the app's light.";
+    }
+    EXPECT_TRUE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Accent));  // Desert's own
+    theme::apply_theme("light", "light", "dark");
+    EXPECT_FALSE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Accent));
+    EXPECT_FALSE(QApplication::palette().isBrushSet(QPalette::Active, QPalette::Highlight));
+    EXPECT_EQ(theme::accent_shown(), QApplication::palette().color(QPalette::Accent));
+}
+
 }  // namespace
 }  // namespace vml::app

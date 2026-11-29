@@ -550,8 +550,8 @@ struct Appearance {
     QString sheet;
     std::optional<bool> dark;
     std::optional<QString> looks;  // looks_key()'s, when the palette was set
-    // The system's accent, as the palette had it before the app set one:
-    // put back when a look's own accent is no longer in use.
+    // The system's accent as last seen in the palette while the app set
+    // none there (system_accent()): Qt's, for the colour scheme then.
     std::optional<QColor> system_accent;
     // The contrast theme's colours while one is on, as last read
     // (system_contrast), once the appearance is applied.
@@ -593,6 +593,18 @@ std::optional<QColor> accent_chosen(bool dark) {
         return look->accent;
     }
     return std::nullopt;
+}
+
+// The system's accent: the application palette's while the app sets none
+// there (Qt's, for the colour scheme in use); while it has one of the app's
+// (a look's, just after a switch away from it), as last seen so.
+QColor system_accent() {
+    std::optional<QColor>& system = appearance().system_accent;
+    const QPalette palette = QGuiApplication::palette();
+    if (!palette.isBrushSet(QPalette::Active, QPalette::Accent) || !system) {
+        system = palette.color(QPalette::Accent);
+    }
+    return *system;
 }
 
 // The accent in use: the one chosen, else the palette's (the system's).
@@ -660,14 +672,12 @@ void apply_palette(bool dark) {
             palette.setColor(QPalette::Disabled, role, colour("disabled"));
         }
     }
-    // The accent chosen or the look's; else the system's, set again only
-    // where the palette (copied from the application's) still has another,
-    // such as Mocha's amber after a switch to Dark.
-    std::optional<QColor> accent = accent_chosen(dark);
-    if (!accent && applied.system_accent && palette.color(QPalette::Accent) != *applied.system_accent) {
-        accent = applied.system_accent;
-    }
-    if (accent) {
+    // The accent chosen or the look's. Else none is set: Qt gives the
+    // system's, for the colour scheme in use (Windows' shade differs between
+    // light and dark), in place of a look's left in the copy (Mocha's amber
+    // after a switch to Dark). One set here would be fought by Qt's at each
+    // change of scheme, and the window restyled without end (issue #312).
+    if (const std::optional<QColor> accent = accent_chosen(dark)) {
         palette.setColor(QPalette::Accent, *accent);
         palette.setColor(QPalette::Highlight, *accent);
         palette.setColor(QPalette::HighlightedText, text_on(*accent));
@@ -675,6 +685,7 @@ void apply_palette(bool dark) {
     if (palette != QApplication::palette() || palette.resolveMask() != QApplication::palette().resolveMask()) {
         QApplication::setPalette(palette);
     }
+    system_accent();  // Qt's for this scheme, while the app sets none
 }
 
 // How many SheetHeld are alive.
@@ -871,10 +882,7 @@ QColor accent_shown() {
     if (const std::optional<QColor> chosen = accent_chosen(is_dark())) {
         return *chosen;
     }
-    if (appearance().system_accent) {
-        return *appearance().system_accent;  // not the palette's: it may still have a look's
-    }
-    return QGuiApplication::palette().color(QPalette::Accent);
+    return system_accent();  // not the palette's alone: it may still have a look's
 }
 
 QString look() {
@@ -1090,7 +1098,7 @@ void apply_appearance(std::optional<QColor> accent) {
     if (!applied.applied) {
         qApp->installEventFilter(new FontWatch(qApp));  // the application owns it
         qApp->installEventFilter(new ComboHover(qApp));
-        applied.system_accent = QGuiApplication::palette().color(QPalette::Accent);
+        system_accent();  // seen before the app may set one of its own
         applied.applied = true;
     }
     applied.accent = accent;
