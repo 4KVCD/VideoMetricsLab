@@ -47,6 +47,7 @@
 
 #include "key_bindings.h"
 #include "test_names.h"
+#include "test_session.h"
 #include "test_videos.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
@@ -93,7 +94,7 @@ protected:
     static void cache_frame(FrameComparePanel& panel, FrameSide side, const QImage& image) {
         panel.on_frame_ready(panel.generation_, static_cast<int>(side), image);
     }
-    static bool idle(const FrameComparePanel& panel) { return panel.live_workers().empty(); }
+    static bool idle(const FrameComparePanel& panel) { return !panel.busy(); }
     // The display's HDR state as the panel would find it, and the colour
     // status it then shows.
     static QString colour_status(FrameComparePanel& panel, const platform::DisplayHdrInfo& display) {
@@ -215,7 +216,8 @@ FrameComparisonEntry unscored(const std::string& name, long long count = 120) {
 }
 
 std::unique_ptr<FrameComparePanel> make_panel(std::string ffmpeg = "ffmpeg") {
-    return std::make_unique<FrameComparePanel>([ffmpeg] { return ffmpeg; }, PreviewColorMode::display_aware, 3);
+    return std::make_unique<FrameComparePanel>([ffmpeg] { return ffmpeg; }, PreviewColorMode::display_aware, 3,
+                                               test_session().work());
 }
 
 TEST(FrameCompare, TimestampsAreReadInEveryFormTheUserMayType) {
@@ -311,7 +313,8 @@ TEST_F(FramePanelTest, WholeNamesWhereTheyFit) {
     EXPECT_EQ(panel->video_combo->itemText(0).toStdString(), shared + "v1");
     EXPECT_EQ(panel->video_combo->itemText(1).toStdString(), shared + "v2");
     const int short_names = [] {
-        FrameComparePanel named([] { return std::string("ffmpeg"); }, PreviewColorMode::display_aware, 3);
+        FrameComparePanel named([] { return std::string("ffmpeg"); }, PreviewColorMode::display_aware, 3,
+                                test_session().work());
         named.set_runs({scored("a"), scored("b")});
         return named.minimumSizeHint().width();
     }();
@@ -489,7 +492,7 @@ TEST_F(FramePanelTest, LoopIsKeptAsItWasLeft) {
 TEST_F(FramePanelTest, LoopingAtTheLastFrameStartsTheLoopOnce) {
     // Played with FFmpeg (the unmanaged preview), its decoders stand-ins.
     const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("ffmpeg"); },
-                                                           PreviewColorMode::unmanaged, 3);
+                                                           PreviewColorMode::unmanaged, 3, test_session().work());
     idle_view(*panel);
     const test::Folder folder;
     panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays, frames 0 to 119
@@ -593,7 +596,7 @@ TEST_F(FramePanelTest, TheLoopRowSaysWhatItLoops) {
     // Played with FFmpeg (the Unmanaged preview), its decoders stand-ins:
     // the row alone is looked at.
     const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("no-ffmpeg-here"); },
-                                                           PreviewColorMode::unmanaged, 3);
+                                                           PreviewColorMode::unmanaged, 3, test_session().work());
     idle_view(*panel);
     const test::Folder folder;
     panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays, 24 fps, frames 0 to 119
@@ -650,7 +653,7 @@ TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
         GTEST_SKIP() << "no font with digits of different widths found";
     }
     const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("no-ffmpeg-here"); },
-                                                           PreviewColorMode::unmanaged, 3);
+                                                           PreviewColorMode::unmanaged, 3, test_session().work());
     idle_view(*panel);
     // Unhinted, as macOS draws text: the digits' advances are fractions of
     // a pixel, so a width summed from separately rounded measurements comes

@@ -189,7 +189,7 @@ void MainWindow::on_run_clicked() {
 // (else they are waited for, and the run starts by itself once they are).
 // Says why not, where it cannot.
 bool MainWindow::ready_to_run(const std::vector<int>& checked) {
-    if (source_probe_worker_ != nullptr && !source_probe_worker_->lane_taken()) {  // until its answer has been taken
+    if (reading_videos(source_read_)) {  // until its answer has been taken
         dialogs_.inform(app::tr("Still reading reference"), app::tr("Wait for the reference video to finish loading."));
         return false;
     }
@@ -217,7 +217,7 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
 bool MainWindow::wait_for_saved_scores() {
     // Rows with saved scores on their way are not calculated again: the run
     // starts by itself once they are in (on_cache_lookup_finished).
-    if (cache_worker_ == nullptr) {
+    if (!cache_lookup_) {
         return false;
     }
     run_waits_for_saved_scores_ = true;
@@ -322,11 +322,9 @@ std::optional<std::vector<VmafJob>> MainWindow::plan_jobs(const std::vector<int>
     for (const int row : rows) {
         const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
         if (!row_data->video_info) {
-            // Listed until its last answer has been taken. A worker whose thread
-            // has ended can still have its answers on their way here; one whose
-            // lane is taken has given them all, and only samples rates now.
-            if (std::any_of(probe_workers_.begin(), probe_workers_.end(),
-                            [](const ProbeWorker* worker) { return !worker->lane_taken(); })) {
+            // Until every read's videos have been told: a read whose lane is
+            // taken only samples rates now.
+            if (reading_videos()) {
                 dialogs_.inform(app::tr("Still reading videos"),
                                 app::tr("Wait for every checked test video to finish loading before running."));
                 return std::nullopt;

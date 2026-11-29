@@ -168,19 +168,20 @@ QString frames_text(const QStringList& frames) {
 
 }  // namespace
 
-// ------------------------------------------------------------------ the worker
+// -------------------------------------------------------------------- the scan
 
-BitrateWorker::BitrateWorker(std::string ffprobe, std::vector<Job> jobs, std::filesystem::path store,
-                             QObject* parent)
-    : QThread(parent), ffprobe_(std::move(ffprobe)), jobs_(std::move(jobs)), store_(std::move(store)) {}
-
-void BitrateWorker::run() {
-    for (const auto& [path, known] : jobs_) {
-        if (cancel_.cancelled()) {
+void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob>& jobs,
+                        const std::filesystem::path& store, BitratePanel* panel, const BackgroundTasks::Post& post,
+                        const CancelToken& cancel) {
+    const auto tell_analyzed = [&post, panel](BitrateAnalyzed analyzed) {
+        post([panel, analyzed = std::move(analyzed)] { panel->on_analyzed(analyzed); });
+    };
+    for (const auto& [path, known] : jobs) {
+        if (cancel.cancelled()) {
             return;
         }
         const QString name = qt_text(platform::path_text(path));
-        emit file_started(name);
+        post([panel, name] { panel->on_file_started(name); });
         try {
             // Taken first: a file written to during the read counts as changed.
             std::string read_as = file_identity(path);
@@ -188,16 +189,15 @@ void BitrateWorker::run() {
             // again. A raw stream's times are counted from the rate it is
             // given, which can change: it is always read.
             const bool raw = known && known->is_raw_stream();
-            const std::string content =
-                store_.empty() || raw ? std::string() : sampled_file_hash(path).value_or("");
-            std::optional<SavedBitrate> saved = load_saved_bitrate(store_, content, path);
+            const std::string content = store.empty() || raw ? std::string() : sampled_file_hash(path).value_or("");
+            std::optional<SavedBitrate> saved = load_saved_bitrate(store, content, path);
             if (saved && saved->info.is_raw_stream()) {
                 saved.reset();
             }
             if (saved && saved->frame_types) {
                 VideoInfo info = known ? *known : saved->info;
                 info.path = path;
-                emit analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
+                tell_analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
                                std::make_shared<const std::vector<std::uint8_t>>(std::move(*saved->frame_types)),
                                std::move(read_as)});
                 continue;
@@ -205,40 +205,42 @@ void BitrateWorker::run() {
             // Saved without its frame types (their reading did not get to the
             // file's end, or vml-cli saved it): its packets are taken, and
             // only the types read.
-            VideoInfo info = known ? *known : saved ? saved->info : probe_video(path, ffprobe_, cancel_);
+            VideoInfo info = known ? *known : saved ? saved->info : probe_video(path, ffprobe, cancel);
             info.path = path;
             if (!known && !saved && info.is_raw_stream()) {
-                info = raw_stream_as_found(std::move(info), ffprobe_, cancel_);
+                info = raw_stream_as_found(std::move(info), ffprobe, cancel);
             }
-            if (cancel_.cancelled()) {
+            if (cancel.cancelled()) {
                 return;
             }
             // Its seconds and rates cannot be worked out until someone says its rate.
             if (info.frame_rate_unknown()) {
-                emit frame_rate_wanted({name, info, nullptr, nullptr, {}});
+                post([panel, wanted = BitrateAnalyzed{name, info, nullptr, nullptr, {}}] {
+                    panel->on_frame_rate_wanted(wanted);
+                });
                 continue;
             }
-            FrameTypeReader type_reader(info, cancel_);
+            FrameTypeReader type_reader(info, cancel);
             // Here, off the window's thread: the summary walks every packet.
             auto data = saved ? std::make_shared<const BitrateData>(std::move(saved->data))
                               : std::make_shared<const BitrateData>(analyze_video_bitrate(
-                                    ffprobe_, info, cancel_, [this, &name](long long done, long long total) {
-                                        emit progress(name, done, total);
+                                    ffprobe, info, cancel, [&post, panel, &name](long long done, long long total) {
+                                        post([panel, name, done, total] { panel->on_progress(name, done, total); });
                                     }));
             std::optional<std::vector<std::uint8_t>> types = type_reader.types_of(*data);
             // Saved as read: the types only where read to the file's end (a
             // read cut short would leave them out for good), and nothing of a
             // file replaced while it was read, whose hash is the old file's.
-            const bool unchanged = !cancel_.cancelled() && file_identity(path) == read_as;
+            const bool unchanged = !cancel.cancelled() && file_identity(path) == read_as;
             if (!content.empty() && !info.is_raw_stream() && unchanged && (!saved || types)) {
                 try {
-                    save_bitrate(store_, content, {info, *data, types});
+                    save_bitrate(store, content, {info, *data, types});
                 } catch (const std::exception&) {
                     // Not saved: read again next time.
                 }
             }
-            if (!cancel_.cancelled()) {
-                emit analyzed({name, info, std::move(data),
+            if (!cancel.cancelled()) {
+                tell_analyzed({name, info, std::move(data),
                                std::make_shared<const std::vector<std::uint8_t>>(
                                    std::move(types).value_or(std::vector<std::uint8_t>())),
                                std::move(read_as)});
@@ -246,8 +248,8 @@ void BitrateWorker::run() {
         } catch (const Cancelled&) {
             return;
         } catch (const std::exception& error) {
-            if (!cancel_.cancelled()) {
-                emit failed(name, QString::fromUtf8(error.what()));
+            if (!cancel.cancelled()) {
+                post([panel, name, error = QString::fromUtf8(error.what())] { panel->on_failed(name, error); });
             }
         }
     }
@@ -255,9 +257,8 @@ void BitrateWorker::run() {
 
 // ------------------------------------------------------------------- the panel
 
-BitratePanel::BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, QWidget* parent)
-    : QWidget(parent), ffprobe_(std::move(ffprobe)), colors_(colors) {
-    qRegisterMetaType<BitrateAnalyzed>();
+BitratePanel::BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, TaskPool& pool, QWidget* parent)
+    : QWidget(parent), ffprobe_(std::move(ffprobe)), colors_(colors), pool_(pool) {
     dialogs = standard_dialogs(this);
     connect(colors_, &VideoColors::changed, this,
             [this](const QString& key, const QColor& color) { on_video_color_changed(key, color); });
@@ -474,12 +475,7 @@ void BitratePanel::add_status_row(QVBoxLayout* root) {
     root->addLayout(status_row);
 }
 
-BitratePanel::~BitratePanel() {
-    if (worker_ != nullptr) {
-        worker_->cancel();
-        worker_->wait();
-    }
-}
+BitratePanel::~BitratePanel() = default;  // tasks_ goes first: a scan's calls are dropped, and it is cancelled
 
 // ------------------------------------------------------------- for the window
 
@@ -540,13 +536,6 @@ void BitratePanel::add_and_analyze(const std::vector<VideoInfo>& infos) {
     }
 }
 
-std::vector<QThread*> BitratePanel::live_workers() const {
-    if (worker_ != nullptr && worker_->isRunning()) {
-        return {worker_};
-    }
-    return {};
-}
-
 void BitratePanel::cancel() {
     for (const QString& key : pending_) {
         const auto found = std::find_if(entries_.begin(), entries_.end(),
@@ -556,10 +545,10 @@ void BitratePanel::cancel() {
         }
     }
     pending_.clear();
-    if (worker_ != nullptr) {
+    if (scan_) {
         stopping_ = true;
         status_label->setText(app::tr("Stopping bitrate analysis\xE2\x80\xA6"));
-        worker_->cancel();
+        scan_->cancel();
     }
     refresh_table_values();
     update_buttons();
@@ -618,7 +607,7 @@ void BitratePanel::on_remove_selected() {
 }
 
 void BitratePanel::on_calculate_or_stop() {
-    if (worker_ != nullptr) {
+    if (scan_) {
         cancel();
     } else {
         on_analyze_checked();
@@ -627,7 +616,7 @@ void BitratePanel::on_calculate_or_stop() {
 
 void BitratePanel::on_analyze_checked() {
     // The ticked files, asking first whether to read again those read.
-    if (worker_ != nullptr) {
+    if (scan_) {
         return;
     }
     std::vector<QString> keys;
@@ -676,10 +665,10 @@ void BitratePanel::queue_keys(const std::vector<QString>& keys) {
 
 void BitratePanel::start_pending() {
     // One scan at a time, of every file queued so far.
-    if (worker_ != nullptr) {
+    if (scan_) {
         return;
     }
-    std::vector<BitrateWorker::Job> jobs;
+    std::vector<BitrateJob> jobs;
     for (const QString& key : pending_) {
         const auto found = std::find_if(entries_.begin(), entries_.end(),
                                         [&key](const auto& item) { return item.first == key; });
@@ -696,22 +685,19 @@ void BitratePanel::start_pending() {
     for (const auto& [path, info] : jobs) {
         active_keys_.insert(path_key(path));
     }
-    auto* worker = new BitrateWorker(ffprobe_(), std::move(jobs),
-                                     store_folder ? store_folder() : std::filesystem::path(), this);
-    worker_ = worker;
-    connect(worker, &BitrateWorker::file_started, this, [this](const QString& path) { on_file_started(path); });
-    connect(worker, &BitrateWorker::progress, this,
-            [this](const QString& path, long long done, long long total) { on_progress(path, done, total); });
-    connect(worker, &BitrateWorker::analyzed, this, [this](const BitrateAnalyzed& analyzed) { on_analyzed(analyzed); });
-    connect(worker, &BitrateWorker::failed, this,
-            [this](const QString& path, const QString& error) { on_failed(path, error); });
-    connect(worker, &BitrateWorker::frame_rate_wanted, this,
-            [this](const BitrateAnalyzed& wanted) { on_frame_rate_wanted(wanted); });
-    connect(worker, &QThread::finished, this, [this, worker] { on_worker_finished(worker); });
+    // `this` is only handed to the calls posted, which run on the window's
+    // thread while the panel is there (tasks_).
+    scan_ = tasks_.run(
+        pool_, TaskPool::When::later,
+        [this, ffprobe = ffprobe_(), jobs = std::move(jobs),
+         store = store_folder ? store_folder() : std::filesystem::path()](const BackgroundTasks::Post& post,
+                                                                          const CancelToken& cancel) {
+            scan(ffprobe, jobs, store, this, post, cancel);
+        },
+        [this] { on_scan_finished(); });
     update_buttons();
     progress->setValue(0);
     progress->setVisible(true);
-    worker->start();
 }
 
 BitrateEntry* BitratePanel::entry_for(const QString& path_text) {
@@ -838,12 +824,8 @@ void BitratePanel::ask_frame_rates() {
     }
 }
 
-void BitratePanel::on_worker_finished(BitrateWorker* worker) {
+void BitratePanel::on_scan_finished() {
     // Cleans up after a scan, and starts the next if files were queued.
-    if (worker != worker_) {
-        worker->deleteLater();
-        return;
-    }
     const bool stopped = stopping_;
     if (stopped) {
         for (auto& [key, entry] : entries_) {
@@ -859,9 +841,8 @@ void BitratePanel::on_worker_finished(BitrateWorker* worker) {
         return active_keys_.contains(item.first) && item.second.state == BitrateState::failed;
     });
     stopping_ = false;
-    worker_ = nullptr;
+    scan_.reset();
     active_keys_.clear();
-    worker->deleteLater();
     if (stopped) {
         frame_rates_wanted_.clear();
     } else if (!frame_rates_wanted_.empty()) {
@@ -980,7 +961,7 @@ void BitratePanel::on_video_color_changed(const QString& key, const QColor& colo
 }
 
 void BitratePanel::update_buttons() {
-    const bool running = worker_ != nullptr;
+    const bool running = scan_.has_value();
     analyze_button->setText(stopping_ ? app::tr("Stopping\xE2\x80\xA6")
                             : running ? app::tr("Stop")
                                       : app::tr("Calculate bitrate"));

@@ -220,6 +220,10 @@ void VideoReads::settle() {
     }
     done_ = true;
     done_changed_.notify_all();
+    if (listener_.done) {
+        lock.unlock();  // done_ is set: nothing settles the batch again, so the call needs no count
+        tell(listener_.done);
+    }
 }
 
 void VideoReads::tell(const std::function<void()>& call) {

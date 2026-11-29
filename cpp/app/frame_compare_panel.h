@@ -7,16 +7,15 @@
 #pragma once
 
 #include <QImage>
-#include <QMetaType>
 #include <QPixmap>
 #include <QPoint>
 #include <QPointer>
 #include <QString>
-#include <QThread>
 #include <QTimer>
 #include <QWidget>
 
 #include <compare>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -28,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "background_tasks.h"
 #include "quick_save.h"
 #include "display_hdr.h"
 #include "frame_drag.h"
@@ -154,34 +154,15 @@ private:
     FrameDrag drag_;
 };
 
-// Extracts the frame of each side asked for, in turn, on a thread of its
-// own.
-class FrameExtractWorker : public QThread {
-    Q_OBJECT
-
-public:
-    FrameExtractWorker(int generation, std::string ffmpeg, FrameComparison comparison, long long frame,
-                       std::vector<FrameSide> sides, PreviewColorSettings colors, QObject* parent = nullptr);
-    // Stops the extraction, ending FFmpeg.
-    void cancel() { cancel_.cancel(); }
-
-signals:
-    // The frame, decoded here, off the window's thread, which a 4K frame
-    // would hold up for 64-104 ms. A null image if it could not be read.
-    void frame_ready(int generation, int side, const QImage& image);
-    void frame_failed(int generation, int side, const QString& error);
-
-protected:
-    void run() override;
-
-private:
-    int generation_;
-    std::string ffmpeg_;
-    FrameComparison comparison_;
-    long long frame_;
-    std::vector<FrameSide> sides_;
-    PreviewColorSettings colors_;
-    CancelToken cancel_;
+// Frames to extract (FrameComparePanel::extract_frames): each side asked
+// for, in turn.
+struct FrameExtractJob {
+    int generation;
+    std::string ffmpeg;
+    FrameComparison comparison;
+    long long frame;
+    std::vector<FrameSide> sides;
+    PreviewColorSettings colors;
 };
 
 // Black-bar boxes for a pair's two videos; nothing for a side where none
@@ -191,67 +172,31 @@ struct DetectedCrops {
     std::optional<CropBox> distorted;
 };
 
-// Detects the black bars of a pair's two files on a thread of its own, each
-// file's own bars: those not known yet (`known_source`, `known_distorted`),
+// Black bars to detect (FrameComparePanel::detect_crops): each of a pair's
+// two files' own bars not known yet (`known_source`, `known_distorted`),
 // both at once; then the boxes the pair compares (`test_full_frame`: Source
 // only's: crops_of_files), which may need pictures of both videos decoded.
-class CropDetectWorker : public QThread {
-    Q_OBJECT
-
-public:
+struct CropDetectJob {
     using Known = std::optional<std::optional<CropBox>>;  // nothing: not known yet
-    CropDetectWorker(std::string ffmpeg, VideoInfo source, VideoInfo distorted, Known known_source,
-                     Known known_distorted, bool test_full_frame, QObject* parent = nullptr);
-    void cancel() { cancel_.cancel(); }
-
-signals:
-    // Each file's own boxes, and the boxes the pair compares.
-    void ready(const vml::app::DetectedCrops& files, const vml::app::DetectedCrops& compared);
-
-protected:
-    void run() override;
-
-private:
-    std::optional<CropBox> detect(const VideoInfo& info);
-
-    std::string ffmpeg_;
-    VideoInfo source_;
-    VideoInfo distorted_;
-    Known known_source_;
-    Known known_distorted_;
-    bool test_full_frame_;
-    CancelToken cancel_;
+    std::string ffmpeg;
+    VideoInfo source;
+    VideoInfo distorted;
+    Known known_source;
+    Known known_distorted;
+    bool test_full_frame;
 };
 
-// Saves the reference's and the test video's frame as PNGs (Export frame as PNG), on
-// a thread of its own: Video Compare's still decode of that frame, HDR
-// converted to SDR (an 8-bit PNG), cropped and scaled as compared, written
-// as FFmpeg made them. Both files or neither: a test still that fails
-// removes the reference's.
-class StillSaveWorker : public QThread {
-    Q_OBJECT
-
-public:
-    // `files`: the reference's, then the test video's; `mode`: the tab's
-    // colour mode.
-    StillSaveWorker(std::string ffmpeg, FrameComparison comparison, long long frame,
-                    std::vector<std::filesystem::path> files, PreviewColorMode mode, QObject* parent = nullptr);
-    void cancel() { cancel_.cancel(); }
-
-signals:
-    void saved(const QStringList& files);
-    void failed(const QString& error);
-
-protected:
-    void run() override;
-
-private:
-    std::string ffmpeg_;
-    FrameComparison comparison_;
-    long long frame_;
-    std::vector<std::filesystem::path> files_;
-    PreviewColorMode mode_;
-    CancelToken cancel_;
+// The reference's and the test video's frame to save as PNGs (Export frame
+// as PNG; FrameComparePanel::save_stills): Video Compare's still decode of
+// that frame, HDR converted to SDR (an 8-bit PNG), cropped and scaled as
+// compared, written as FFmpeg made them. Both files or neither: a test still
+// that fails removes the reference's.
+struct StillSaveJob {
+    std::string ffmpeg;
+    FrameComparison comparison;
+    long long frame;
+    std::vector<std::filesystem::path> files;  // the reference's, then the test video's
+    PreviewColorMode mode;                     // the tab's colour mode
 };
 
 class FramePanelTest;
@@ -263,10 +208,13 @@ class FrameComparePanel : public QWidget {
 public:
     // `ffmpeg` gives the FFmpeg to run (the Settings tab can change it);
     // `color_mode` and `decoded_videos` are the saved settings.
+    // `pool`: where frames are extracted, black bars detected and stills
+    // saved (the Session's work).
     FrameComparePanel(std::function<std::string()> ffmpeg, PreviewColorMode color_mode, int decoded_videos,
-                      QWidget* parent = nullptr);
-    // Stops its threads and waits for them: a thread must not outlive the
-    // panel it writes into (each ends at once, ending its FFmpeg).
+                      TaskPool& pool, QWidget* parent = nullptr);
+    // Cancels its tasks, whose answers are dropped (tasks_), and waits for
+    // playback's threads, which must not outlive the panel they write into
+    // (each ends at once, ending its FFmpeg).
     ~FrameComparePanel() override;
 
     // The pairs to choose from, keeping the one shown if it is still there.
@@ -304,8 +252,9 @@ public:
     // so that it is mostly ready by the click, and let go of again if the tab
     // is not shown within release_after_ms.
     void prepare_playback();
-    // The threads still running: frame extraction and black-bar detection.
-    std::vector<QThread*> live_workers() const;
+    // Whether work it started is still to end: frames, black bars, stills
+    // and playback's threads.
+    bool busy() const;
     // Stops what is pending or running, as the window closes.
     void cancel();
 
@@ -474,14 +423,21 @@ private:
     void show_chosen_video();
     FrameComparisonEntry apply_auto_crop(const FrameComparisonEntry& entry) const;
     void ensure_auto_crop(const FrameComparisonEntry* entry);
-    // `compared`: the pair's compared boxes as the worker found them; none:
+    // `compared`: the pair's compared boxes as the task found them; none:
     // from the files' boxes alone.
     void on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,
                             const DetectedCrops& files, const std::optional<DetectedCrops>& compared = std::nullopt);
     void on_frame_ready(int generation, int side, const QImage& image);
     void on_frame_failed(int generation, int side, const QString& error);
-    void cancel_workers();
-    void cancel_crop_workers();
+    void cancel_frame_extracts();
+    void cancel_crop_detections();
+    // The tasks' work, on a pool thread: each tells `panel` through `post`.
+    static void extract_frames(const FrameExtractJob& job, FrameComparePanel* panel, const BackgroundTasks::Post& post,
+                               const CancelToken& cancel);
+    static void detect_crops(const PairKey& key, const CropDetectJob& job, FrameComparePanel* panel,
+                             const BackgroundTasks::Post& post, const CancelToken& cancel);
+    static void save_stills(const StillSaveJob& job, FrameComparePanel* panel, const BackgroundTasks::Post& post,
+                            const CancelToken& cancel);
     FrameSide shown_side() const { return showing_source_ ? FrameSide::source : FrameSide::distorted; }
     // Playback (the pairs that can play).
     bool is_video_mode() const;
@@ -498,6 +454,7 @@ private:
     void open_advanced_info();
 
     std::function<std::string()> ffmpeg_;
+    TaskPool& pool_;
     int decoded_videos_;
     std::vector<FrameComparisonEntry> entries_;
     // Each entry's label shortened (video_names.h), in entries_' order: the
@@ -508,11 +465,15 @@ private:
     long long frame_ = 0;
     bool showing_source_ = false;
     int generation_ = 0;
-    std::set<FrameExtractWorker*> workers_;
-    // Black-bar detections under way, by pair; and those cancelled but not
-    // yet ended, which a pair shown again does not wait for: it detects anew.
-    std::map<PairKey, CropDetectWorker*> crop_workers_;
-    std::set<CropDetectWorker*> ending_crop_workers_;
+    CancelToken frame_extract_;  // the frames asked for last: those before were cancelled
+    // Black-bar detections under way, by pair, each with its number: one
+    // cancelled no longer counts, so a pair shown again detects anew.
+    struct CropDetection {
+        CancelToken cancel;
+        std::uint64_t number = 0;
+    };
+    std::map<PairKey, CropDetection> crop_detections_;
+    std::uint64_t next_crop_detection_ = 0;
     // Black bars found. By pair: the boxes compared, the picture both files
     // show. By file (path, size and time): the file's own bars, so that
     // another pair with the same file does not detect them again.
@@ -561,9 +522,9 @@ private:
     // restart_loop_at_end is under way (it is not entered again).
     bool restarting_loop_ = false;
     bool user_paused_ = false;
-    StillSaveWorker* still_worker_ = nullptr;
+    std::optional<CancelToken> still_save_;  // the stills being saved, if any
+    // Last, so that it goes first: no task's call reaches a panel being destroyed.
+    BackgroundTasks tasks_;
 };
 
 }  // namespace vml::app
-
-Q_DECLARE_METATYPE(vml::app::DetectedCrops)

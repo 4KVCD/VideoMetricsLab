@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <future>
 #include <mutex>
 #include <string>
@@ -51,8 +52,42 @@ TEST(TaskPool, TakesNowTasksBeforeLaterOnes) {
     EXPECT_EQ(events.said, (std::vector<std::string>{"first", "now 1", "now 2", "later"}));
 }
 
-// Every video's read is told (a failure too) before all_read, and each rate
-// after it; the results hold the sampled rate and each failure's text.
+// With later tasks limited to fewer threads than the pool has, a task queued
+// `now` runs while the later ones hold theirs, and a later one past the
+// limit waits for one to end.
+TEST(TaskPool, KeepsAThreadForNowTasksWhileLaterOnesRun) {
+    Events events;
+    std::promise<void> now_ran;
+    bool ran = false;
+    std::vector<std::string> said_while_held;
+    {
+        TaskPool pool(2, 1);
+        std::promise<void> release;
+        const std::shared_future<void> released = release.get_future().share();
+        pool.submit([released] { released.wait(); }, TaskPool::When::later);
+        pool.submit([&events] { events.add("later"); }, TaskPool::When::later);
+        pool.submit(
+            [&events, &now_ran] {
+                events.add("now");
+                now_ran.set_value();
+            },
+            TaskPool::When::now);
+        // Only a guard against a hang: a correct pool runs it at once.
+        ran = now_ran.get_future().wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+        {
+            const std::lock_guard lock(events.mutex);
+            said_while_held = events.said;
+        }
+        release.set_value();
+    }
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(said_while_held, std::vector<std::string>{"now"});  // the second later one waited
+    EXPECT_EQ(events.said, (std::vector<std::string>{"now", "later"}));
+}
+
+// Every video's read is told (a failure too) before all_read, each rate
+// after it, and done last; the results hold the sampled rate and each
+// failure's text.
 TEST(VideoReads, TellsEachReadThenAllReadThenTheRates) {
     Events events;
     TaskPool pool(3);
@@ -78,15 +113,21 @@ TEST(VideoReads, TellsEachReadThenAllReadThenTheRates) {
     listener.sampled = [&events](std::size_t index, const VideoInfo& estimate) {
         events.add("sampled " + std::to_string(index) + " at " + std::to_string(estimate.bit_rate));
     };
+    std::promise<void> done;
+    listener.done = [&events, &done] {
+        events.add("done");
+        done.set_value();
+    };
     const std::shared_ptr<VideoReads> reads = VideoReads::start(pool, {"a.mkv", "b.mkv", "c.mkv"}, read, sample, listener);
-    reads->wait();
+    done.get_future().wait();  // told after wait() would return
 
-    ASSERT_EQ(events.said.size(), 5u);
+    ASSERT_EQ(events.said.size(), 6u);
     std::vector<std::string> reads_told(events.said.begin(), events.said.begin() + 3);
     std::sort(reads_told.begin(), reads_told.end());  // in the order they ended
     EXPECT_EQ(reads_told, (std::vector<std::string>{"read 0", "read 1", "read 2"}));
     EXPECT_EQ(events.said[3], "all read");
     EXPECT_EQ(events.said[4], "sampled 2 at 900");
+    EXPECT_EQ(events.said[5], "done");
     EXPECT_EQ(reads->result(0).info->bit_rate, 1000);
     EXPECT_FALSE(reads->result(1).info);
     EXPECT_EQ(reads->result(1).error(), "damaged");

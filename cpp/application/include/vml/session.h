@@ -11,6 +11,7 @@
 #include <string>
 
 #include "vml/metric_cache.h"
+#include "vml/task_pool.h"
 #include "vml/video_reader.h"
 #include "vml/write_queue.h"
 
@@ -59,6 +60,15 @@ public:
     // The process's video reads (video_reader.h). Any thread.
     VideoReader& videos() { return videos_; }
 
+    // The window's other requests, off its thread (app/background_tasks.h):
+    // a frame drawn or saved `now`; black bars, bitrate reads and saved-score
+    // lookups `later`, at most most_later_work of them at once, so a frame
+    // step never waits behind long reads. Its own pool, not the video
+    // reads': a lookup reading a whole stream can take minutes. Any thread.
+    TaskPool& work() { return work_; }
+    static constexpr std::size_t work_threads = 16;  // the tasks mostly wait on ffprobe and FFmpeg
+    static constexpr std::size_t most_later_work = 12;
+
 private:
     // use_tools and recognise_test_remuxes are called on one thread (the
     // window's, or the command line's main); only the flag is read on others.
@@ -67,7 +77,8 @@ private:
     StreamFingerprinter stream_reader_;  // with the tools of use_tools; none before
     std::atomic<bool> recognise_test_remuxes_ = false;
     VideoReader videos_;
-    WriteQueue writes_;  // last, so ended first: its writes read the services above
+    WriteQueue writes_;                             // ended before the services above: its writes read them
+    TaskPool work_{work_threads, most_later_work};  // ended first: its tasks may queue writes
 };
 
 }  // namespace vml

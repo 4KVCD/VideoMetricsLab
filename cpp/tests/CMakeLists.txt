@@ -136,6 +136,7 @@ vml_add_test_shards(vml_tests_gpu vml_tests 1 "${gpu_suites}" RESOURCE_LOCK gpu)
 if(TARGET vml_app)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(vml_app_tests
+        app/background_tasks_test.cpp
         app/bd_rate_panel_test.cpp
         app/bitrate_panel_test.cpp
         app/graph_bundle_test.cpp

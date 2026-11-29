@@ -31,6 +31,7 @@
 #include "chart.h"
 #include "frame_controls.h"
 #include "series_colors.h"
+#include "test_session.h"
 #include "test_videos.h"
 #include "frame_types.h"
 #include "vml/analysis_request.h"
@@ -61,7 +62,7 @@ protected:
         panel.on_failed(QString::fromStdString(platform::path_text(path)), error);
     }
     static void hover(BitratePanel& panel, double time) { panel.on_hovered(time); }
-    static bool idle(const BitratePanel& panel) { return panel.worker_ == nullptr; }
+    static bool idle(const BitratePanel& panel) { return !panel.busy(); }
     static const BitrateEntry& entry(const BitratePanel& panel, std::size_t row) {
         return panel.entries_.at(row).second;
     }
@@ -100,7 +101,7 @@ std::shared_ptr<const BitrateData> two_seconds(const std::filesystem::path& path
 }
 
 std::unique_ptr<BitratePanel> make_panel(VideoColors& colors, std::string ffprobe = "ffprobe") {
-    return std::make_unique<BitratePanel>([ffprobe] { return ffprobe; }, &colors);
+    return std::make_unique<BitratePanel>([ffprobe] { return ffprobe; }, &colors, test_session().work());
 }
 
 }  // namespace

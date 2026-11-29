@@ -261,14 +261,11 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
     }
     // Only those details are taken: H.264's first frames are read only for
     // whether it is monochrome, which runs saved before 2.5 do not say.
-    auto* worker = new ProbeWorker(paths, session_.videos(), read_rules(StreamScan::h264_only), this);
-    probe_workers_.push_back(worker);
-    connect(worker, &ProbeWorker::probed, this, [this](const Probed& probed) { take_read_details_of_file(probed); });
-    connect(worker, &ProbeWorker::lane_probed, this, [this, worker] { on_lane_probed(worker); });
-    // As the rows' readers end: a "Reading..." shown while this one read is
+    // As the rows' reads end: a "Reading..." shown while this one read is
     // then taken down.
-    connect(worker, &ProbeWorker::finished_all, this, [this, worker] { on_probe_finished(worker); });
-    worker->start();
+    start_read(paths, StreamScan::h264_only,
+               {.probed = [this](const Probed& probed) { take_read_details_of_file(probed); },
+                .lane_probed = [this] { on_lane_probed(); }});
 }
 
 void MainWindow::take_read_details_of_file(const Probed& probed) {

@@ -46,7 +46,8 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 ## Metric lifecycle
 
 1. The window reads the reference and the test videos off its thread
-   (`app/probe_worker.cpp`, `ffprobe.cpp`) and checks they can be compared.
+   (`app/window_reads.cpp` on the Session's `video_reader.h`, `ffprobe.cpp`)
+   and checks they can be compared.
 2. A run takes each row's options as they are into a `VmafJob`
    (`job_runner.h`): the two videos, the options, the metrics asked for, and
    the tasks that calculate them (`plan_tasks`). A task is the part of a

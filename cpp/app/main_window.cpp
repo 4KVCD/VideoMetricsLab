@@ -21,7 +21,6 @@
 #include <QScreen>
 #include <QStyleHints>
 #include <QTableWidgetItem>
-#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -324,16 +323,11 @@ MainWindow::~MainWindow() {
     // Hidden first, while the window is whole: hiding moves the focus, and
     // the reference box reads what it holds when the focus leaves it.
     hide();
-    // Each stops, ending the ffprobe reading a video.
-    for (ProbeWorker* worker : probe_workers_) {
-        worker->cancel();
-    }
+    // Not waited for: their answers are dropped (tasks_).
+    stop_background_reads();
     // A run ends every program it started.
     if (run_ != nullptr) {
         run_->cancel();
-    }
-    for (ProbeWorker* worker : probe_workers_) {
-        worker->wait();
     }
     if (run_ != nullptr) {
         run_->wait();
@@ -402,20 +396,8 @@ void MainWindow::close_when_idle() {
     }
 }
 
-std::vector<QThread*> MainWindow::live_workers() const {
-    std::vector<QThread*> workers;
-    for (ProbeWorker* worker : probe_workers_) {
-        if (worker->isRunning()) {
-            workers.push_back(worker);
-        }
-    }
-    for (QThread* worker : frame_compare_panel_->live_workers()) {
-        workers.push_back(worker);
-    }
-    for (QThread* worker : bitrate_panel_->live_workers()) {
-        workers.push_back(worker);
-    }
-    return workers;
+bool MainWindow::working() const {
+    return !read_batches_.empty() || tasks_.busy() || frame_compare_panel_->busy() || bitrate_panel_->busy();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
@@ -456,9 +438,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         stream_records_->set_reporting({}, {});  // nothing more for the window
         stream_records_->stop();                 // a test stream being read is recorded at its next save
         cancel_stream_check();
-        for (ProbeWorker* worker : probe_workers_) {
-            worker->cancel();
-        }
+        stop_background_reads();
         if (run_ != nullptr) {
             run_->cancel();
         }
@@ -474,7 +454,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // notification. The seconds count from the end of the busy
     // time, when the notification is sent: a cancel that took longer than
     // them left none (#221's review).
-    const bool busy = !live_workers().empty() || run_ != nullptr || !written;
+    const bool busy = working() || run_ != nullptr || !written;
     if (busy) {
         close_clock_.restart();
     }
@@ -838,7 +818,7 @@ void MainWindow::build_ui() {
     tabs_->addTab(new ScrollingPage(worst_tab_), app::tr("Worst Frames"));
     frame_compare_panel_ = new FrameComparePanel([this] { return tools_status_.ffmpeg.path; },
                                                  preview_color_mode_from(settings_.frame_preview_color_mode),
-                                                 settings_.compare_decoded_videos);
+                                                 settings_.compare_decoded_videos, session_.work());
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
         settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
@@ -870,7 +850,8 @@ void MainWindow::build_ui() {
     });
     tabs_->addTab(frame_compare_panel_, app::tr("Video Compare"));
     // Its own list of videos: a finished run adds its own (on_job_finished).
-    bitrate_panel_ = new BitratePanel([this] { return find_tool("ffprobe", settings_); }, video_colors_);
+    bitrate_panel_ =
+        new BitratePanel([this] { return find_tool("ffprobe", settings_); }, video_colors_, session_.work());
     bitrate_panel_->dialogs = standard_dialogs(bitrate_panel_, export_dir);
     // Its readings are saved with the saved scores, and found there again.
     bitrate_panel_->store_folder = [this] { return cache_folder(); };

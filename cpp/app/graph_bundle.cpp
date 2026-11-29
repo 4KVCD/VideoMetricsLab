@@ -169,7 +169,7 @@ std::vector<BundleFile> bitrate_graph_files(const BitratePanel& read, const std:
     }
     // Drawn from `paths` (the reference first), in a panel of its own.
     const auto drawn = [&](const std::vector<std::filesystem::path>& paths) -> std::optional<std::string> {
-        BitratePanel panel([] { return std::string(); }, style.colors);
+        BitratePanel panel([] { return std::string(); }, style.colors, read.pool());
         panel.export_colours = [colours = style.colours] { return colours; };
         panel.adopt_read(read, paths, saved);
         if (std::none_of(paths.begin(), paths.end(), is_read)) {

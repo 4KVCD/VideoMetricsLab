@@ -780,9 +780,9 @@ void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
 void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths) {
     // A row for each video not already in the table, in order. The rows
     // appear at once; reading each file and looking up its saved scores
-    // happen on workers, as for a handful of long videos they take a couple
-    // of seconds. A video already listed can be added again with the other
-    // film grain choice, asked once the new rows are in.
+    // happen off the window's thread, as for a handful of long videos they
+    // take a couple of seconds. A video already listed can be added again
+    // with the other film grain choice, asked once the new rows are in.
     std::vector<std::filesystem::path> added;
     std::vector<std::filesystem::path> listed;
     for (const std::filesystem::path& path : paths) {
@@ -888,6 +888,51 @@ ReadRules MainWindow::read_rules(StreamScan scan) const {
     return rules;
 }
 
+int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers) {
+    const int batch = next_read_batch_++;
+    answers.lane_probed = [this, batch, then = std::move(answers.lane_probed)] {
+        if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
+            found->second.lane_taken = true;
+        }
+        if (then) {
+            then();
+        }
+    };
+    answers.finished = [this, batch, then = std::move(answers.finished)] {
+        read_batches_.erase(batch);
+        if (then) {
+            then();
+        }
+    };
+    // Its answers come later, on this thread: the batch is listed by then.
+    read_batches_[batch].reads =
+        read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(), std::move(answers));
+    return batch;
+}
+
+bool MainWindow::reading_videos() const {
+    return std::any_of(read_batches_.begin(), read_batches_.end(),
+                       [](const auto& item) { return !item.second.lane_taken; });
+}
+
+bool MainWindow::reading_videos(std::optional<int> batch) const {
+    const auto found = batch ? read_batches_.find(*batch) : read_batches_.end();
+    return found != read_batches_.end() && !found->second.lane_taken;
+}
+
+void MainWindow::cancel_read(std::optional<int> batch) {
+    if (const auto found = batch ? read_batches_.find(*batch) : read_batches_.end(); found != read_batches_.end()) {
+        found->second.reads->cancel();
+    }
+}
+
+void MainWindow::stop_background_reads() {
+    for (auto& [number, batch] : read_batches_) {
+        batch.reads->cancel();
+    }
+    tasks_.cancel_all();  // the saved scores' lookups
+}
+
 void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& paths) {
     // Cancels nothing, on purpose: a probe answers a question about one file,
     // and the answer stays true whatever the user does next.
@@ -898,15 +943,11 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
     for (const std::filesystem::path& path : paths) {
         texts.append(text_of(path));
     }
-    auto* worker = new ProbeWorker(texts, session_.videos(), read_rules(StreamScan::every_codec), this);
-    probe_workers_.push_back(worker);
-    connect(worker, &ProbeWorker::probed, this, [this](const Probed& probed) { on_probed(probed); });
-    connect(worker, &ProbeWorker::lane_probed, this, [this, worker] { on_lane_probed(worker); });
-    connect(worker, &ProbeWorker::rate_estimated, this,
-            [this](const RateEstimated& estimated) { on_rate_estimated(estimated); });
-    connect(worker, &ProbeWorker::finished_all, this, [this, worker] { on_probe_finished(worker); });
+    start_read(texts, StreamScan::every_codec,
+               {.probed = [this](const Probed& probed) { on_probed(probed); },
+                .lane_probed = [this] { on_lane_probed(); },
+                .rate_estimated = [this](const RateEstimated& estimated) { on_rate_estimated(estimated); }});
     show_reading(ntr("Reading {count} video...", "Reading {count} videos...", static_cast<long long>(paths.size())));
-    worker->start();
 }
 
 void MainWindow::on_probed(const Probed& probed) {
@@ -952,24 +993,12 @@ void MainWindow::on_probed(const Probed& probed) {
     }
 }
 
-void MainWindow::on_probe_finished(ProbeWorker* worker) {
-    const bool lane_taken = worker->lane_taken();
-    retire(worker);
-    if (!lane_taken) {
-        on_lane_probed(nullptr);  // a lookup's lane, which sends no lane_probed, or one cancelled
-    }
-}
-
-void MainWindow::on_lane_probed(ProbeWorker* worker) {
-    if (worker != nullptr) {
-        worker->set_lane_taken();  // only rates are sampled from now on: nothing waits for them
-    }
+void MainWindow::on_lane_probed() {
     if (!probed_lookups_.empty()) {
         start_cache_lookup(std::exchange(probed_lookups_, {}));
     }
-    if (std::any_of(probe_workers_.begin(), probe_workers_.end(),
-                    [](const ProbeWorker* w) { return w->isRunning() && !w->lane_taken(); })) {
-        return;  // another lane is still reading
+    if (reading_videos()) {
+        return;  // another read is still reading videos
     }
     if (!run_active_) {
         show_ready();

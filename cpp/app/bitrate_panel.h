@@ -6,10 +6,8 @@
 #pragma once
 
 #include <QColor>
-#include <QMetaType>
 #include <QPixmap>
 #include <QString>
-#include <QThread>
 #include <QWidget>
 
 #include <cstdint>
@@ -23,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "background_tasks.h"
 #include "export_indicator.h"
 #include "quick_save.h"
 #include "dialogs.h"
@@ -80,7 +79,7 @@ struct BitrateEntry {
     std::optional<BitrateSummary> range_summary;
 };
 
-// One file the worker has read: its details and its packets.
+// One file a scan has read: its details and its packets.
 struct BitrateAnalyzed {
     QString path;
     VideoInfo info;
@@ -89,38 +88,8 @@ struct BitrateAnalyzed {
     std::string read_as;  // BitrateEntry::read_as
 };
 
-// Reads each file's packets in turn, off the window's thread: its details
-// first with ffprobe when not known.
-class BitrateWorker : public QThread {
-    Q_OBJECT
-
-public:
-    using Job = std::pair<std::filesystem::path, std::optional<VideoInfo>>;
-    // `store`: the saved results' folder, where the bitrate read is saved
-    // and found again (bitrate_store.h); empty: none.
-    BitrateWorker(std::string ffprobe, std::vector<Job> jobs, std::filesystem::path store = {},
-                  QObject* parent = nullptr);
-
-    // Stops, ending ffprobe.
-    void cancel() { cancel_.cancel(); }
-
-signals:
-    void file_started(const QString& path);
-    void progress(const QString& path, long long done, long long total);
-    void analyzed(const vml::app::BitrateAnalyzed& analyzed);
-    void failed(const QString& path, const QString& error);
-    // A raw stream that stores no frame rate: its details, and nothing read.
-    void frame_rate_wanted(const vml::app::BitrateAnalyzed& wanted);
-
-protected:
-    void run() override;
-
-private:
-    std::string ffprobe_;
-    std::vector<Job> jobs_;
-    std::filesystem::path store_;
-    CancelToken cancel_;
-};
+// A file a scan reads: its path, and its details when known already.
+using BitrateJob = std::pair<std::filesystem::path, std::optional<VideoInfo>>;
 
 class BitratePanel : public QWidget {
     Q_OBJECT
@@ -128,7 +97,8 @@ class BitratePanel : public QWidget {
 public:
     // `ffprobe`: the program reading the files, asked for each scan.
     // `colors`: the session's video colours, shared with Metric Graphs.
-    BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, QWidget* parent = nullptr);
+    // `pool`: where the files are read (the Session's work).
+    BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, TaskPool& pool, QWidget* parent = nullptr);
     ~BitratePanel() override;
 
     // Adds files to the list, each once. With `analyze`, the new ones and
@@ -138,8 +108,10 @@ public:
     // Adds videos read already, and reads their packets (a finished run's:
     // the first is its reference).
     void add_and_analyze(const std::vector<VideoInfo>& infos);
-    // The scan running now, if any.
-    std::vector<QThread*> live_workers() const;
+    // Whether a scan runs, or one stopped has yet to end.
+    bool busy() const { return tasks_.busy(); }
+    // Where its files are read: a panel drawn apart from it is given it too.
+    TaskPool& pool() const { return pool_; }
     // Stops the analysis, keeping finished results.
     void cancel();
     // What Export graph as PNG saves: the graph with its title (the graph chosen, the
@@ -237,7 +209,14 @@ private:
     void on_failed(const QString& path, const QString& error);
     void on_frame_rate_wanted(const BitrateAnalyzed& wanted);
     void ask_frame_rates();
-    void on_worker_finished(BitrateWorker* worker);
+    void on_scan_finished();
+    // Reads `jobs` in turn on a pool thread, each file's details first with
+    // ffprobe when not known, and tells `panel` through `post`. `store`: the
+    // saved results' folder, where the bitrate read is saved and found again
+    // (bitrate_store.h); empty: none.
+    static void scan(const std::string& ffprobe, const std::vector<BitrateJob>& jobs,
+                     const std::filesystem::path& store, BitratePanel* panel, const BackgroundTasks::Post& post,
+                     const CancelToken& cancel);
     void rebuild_table();
     void refresh_table_values();
     QTableWidgetItem* cell(int row, int column);
@@ -307,9 +286,10 @@ private:
     // one case).
     std::vector<std::pair<QString, BitrateEntry>> entries_;
     std::vector<QString> pending_;  // queued, in order
-    std::set<QString> active_keys_;  // being read by the worker
-    std::vector<QString> frame_rates_wanted_;  // to be asked for once the worker ends
-    BitrateWorker* worker_ = nullptr;
+    std::set<QString> active_keys_;            // being read by the scan
+    std::vector<QString> frame_rates_wanted_;  // to be asked for once the scan ends
+    TaskPool& pool_;
+    std::optional<CancelToken> scan_;  // the scan running, if any
     bool stopping_ = false;
     bool populating_ = false;
     int next_series_ = 0;
@@ -333,8 +313,8 @@ private:
     // while the box is off or the graph does not show exactly two lines.
     std::shared_ptr<const BitratePlot> difference_;
     QString difference_label_;
+    // Last, so that it goes first: no scan's call reaches a panel being destroyed.
+    BackgroundTasks tasks_;
 };
 
 }  // namespace vml::app
-
-Q_DECLARE_METATYPE(vml::app::BitrateAnalyzed)

@@ -20,6 +20,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWheelEvent>
@@ -301,56 +302,14 @@ void FrameView::paintEvent(QPaintEvent* /*event*/) {
     painter.drawRect(rect().adjusted(0, 0, -1, -1));
 }
 
-// --------------------------------------------------------------- the workers
+// ----------------------------------------------------------------- the tasks
 
-FrameExtractWorker::FrameExtractWorker(int generation, std::string ffmpeg, FrameComparison comparison,
-                                       long long frame, std::vector<FrameSide> sides, PreviewColorSettings colors,
-                                       QObject* parent)
-    : QThread(parent),
-      generation_(generation),
-      ffmpeg_(std::move(ffmpeg)),
-      comparison_(std::move(comparison)),
-      frame_(frame),
-      sides_(std::move(sides)),
-      colors_(colors) {}
+namespace {
 
-void FrameExtractWorker::run() {
-    for (const FrameSide side : sides_) {
-        if (cancel_.cancelled()) {
-            return;
-        }
-        std::string png;
-        try {
-            png = extract_frame_png(ffmpeg_, comparison_, side, frame_, cancel_, colors_);
-        } catch (const Cancelled&) {
-            return;
-        } catch (const std::exception& error) {
-            if (!cancel_.cancelled()) {
-                emit frame_failed(generation_, static_cast<int>(side), QString::fromUtf8(error.what()));
-            }
-            continue;
-        }
-        if (!cancel_.cancelled()) {
-            emit frame_ready(generation_, static_cast<int>(side),
-                             QImage::fromData(reinterpret_cast<const uchar*>(png.data()),
-                                              static_cast<int>(png.size()), "PNG"));
-        }
-    }
-}
-
-CropDetectWorker::CropDetectWorker(std::string ffmpeg, VideoInfo source, VideoInfo distorted, Known known_source,
-                                   Known known_distorted, bool test_full_frame, QObject* parent)
-    : QThread(parent),
-      ffmpeg_(std::move(ffmpeg)),
-      source_(std::move(source)),
-      distorted_(std::move(distorted)),
-      known_source_(std::move(known_source)),
-      known_distorted_(std::move(known_distorted)),
-      test_full_frame_(test_full_frame) {}
-
-std::optional<CropBox> CropDetectWorker::detect(const VideoInfo& info) {
+// A file's black bars, or none.
+std::optional<CropBox> detect_bars(const std::string& ffmpeg, const VideoInfo& info, const CancelToken& cancel) {
     try {
-        return detect_crop(ffmpeg_, info, cancel_, std::nullopt, "");  // no scaler: never scaled_to here
+        return detect_crop(ffmpeg, info, cancel, std::nullopt, "");  // no scaler: never scaled_to here
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception&) {
@@ -360,22 +319,56 @@ std::optional<CropBox> CropDetectWorker::detect(const VideoInfo& info) {
     }
 }
 
-void CropDetectWorker::run() {
+}  // namespace
+
+void FrameComparePanel::extract_frames(const FrameExtractJob& job, FrameComparePanel* panel,
+                                       const BackgroundTasks::Post& post, const CancelToken& cancel) {
+    for (const FrameSide side : job.sides) {
+        if (cancel.cancelled()) {
+            return;
+        }
+        std::string png;
+        try {
+            png = extract_frame_png(job.ffmpeg, job.comparison, side, job.frame, cancel, job.colors);
+        } catch (const Cancelled&) {
+            return;
+        } catch (const std::exception& error) {
+            if (!cancel.cancelled()) {
+                post([panel, generation = job.generation, side, error = QString::fromUtf8(error.what())] {
+                    panel->on_frame_failed(generation, static_cast<int>(side), error);
+                });
+            }
+            continue;
+        }
+        if (!cancel.cancelled()) {
+            // Decoded here, off the window's thread, which a 4K frame would
+            // hold up for 64-104 ms. A null image if it could not be read.
+            QImage image =
+                QImage::fromData(reinterpret_cast<const uchar*>(png.data()), static_cast<int>(png.size()), "PNG");
+            post([panel, generation = job.generation, side, image = std::move(image)] {
+                panel->on_frame_ready(generation, static_cast<int>(side), image);
+            });
+        }
+    }
+}
+
+void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& job, FrameComparePanel* panel,
+                                     const BackgroundTasks::Post& post, const CancelToken& cancel) {
     try {
-        const bool same_file = distorted_.path == source_.path;
+        const bool same_file = job.distorted.path == job.source.path;
         DetectedCrops crops;
-        if (!known_source_ && !known_distorted_ && !same_file) {
+        if (!job.known_source && !job.known_distorted && !same_file) {
             // Both at once: two decoders, in about half the time.
             std::exception_ptr failure;
             std::thread other([&] {
                 try {
-                    crops.distorted = detect(distorted_);
+                    crops.distorted = detect_bars(job.ffmpeg, job.distorted, cancel);
                 } catch (...) {
                     failure = std::current_exception();
                 }
             });
             try {
-                crops.source = detect(source_);
+                crops.source = detect_bars(job.ffmpeg, job.source, cancel);
             } catch (...) {
                 other.join();
                 throw;
@@ -385,13 +378,17 @@ void CropDetectWorker::run() {
                 std::rethrow_exception(failure);
             }
         } else {
-            crops.source = known_source_ ? *known_source_ : detect(source_);
-            crops.distorted = same_file ? crops.source : known_distorted_ ? *known_distorted_ : detect(distorted_);
+            crops.source = job.known_source ? *job.known_source : detect_bars(job.ffmpeg, job.source, cancel);
+            crops.distorted = same_file             ? crops.source
+                              : job.known_distorted ? *job.known_distorted
+                                                    : detect_bars(job.ffmpeg, job.distorted, cancel);
         }
-        const DetectedCrops compared =
-            compared_crops(source_, distorted_, crops, test_full_frame_, &ffmpeg_, &cancel_);
-        if (!cancel_.cancelled()) {
-            emit ready(crops, compared);
+        DetectedCrops compared =
+            compared_crops(job.source, job.distorted, crops, job.test_full_frame, &job.ffmpeg, &cancel);
+        if (!cancel.cancelled()) {
+            post([panel, key, source = job.source, distorted = job.distorted, crops, compared = std::move(compared)] {
+                panel->on_auto_crop_ready(key, source, distorted, crops, compared);
+            });
         }
     } catch (const Cancelled&) {
     }
@@ -400,9 +397,12 @@ void CropDetectWorker::run() {
 // ----------------------------------------------------------------- the panel
 
 FrameComparePanel::FrameComparePanel(std::function<std::string()> ffmpeg, PreviewColorMode color_mode,
-                                     int decoded_videos, QWidget* parent)
-    : QWidget(parent), ffmpeg_(std::move(ffmpeg)), decoded_videos_(std::max(1, decoded_videos)), color_mode_(color_mode) {
-    qRegisterMetaType<DetectedCrops>();
+                                     int decoded_videos, TaskPool& pool, QWidget* parent)
+    : QWidget(parent),
+      ffmpeg_(std::move(ffmpeg)),
+      pool_(pool),
+      decoded_videos_(std::max(1, decoded_videos)),
+      color_mode_(color_mode) {
     // The frame line's scores in the metrics' new order (score_text).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { update_frame_line(); });
     // A click on the video, once a double-click can no longer follow it.
@@ -544,9 +544,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
     // this frame of the reference and of the test video, as PNG.
     save_still_button = new SaveButton(app::tr("Save stills"), SaveKind::picture);
     save_still_button->why_not = [this] {
-        return current_entry() == nullptr ? nothing_shown_text()
-               : still_worker_ != nullptr ? app::tr("Saving...")
-                                          : QString();
+        return current_entry() == nullptr ? nothing_shown_text() : still_save_ ? app::tr("Saving...") : QString();
     };
     save_still_button->describe = [] {
         return quick_save_tooltip(app::tr("this frame pair as PNG: the reference's frame and the test video's"), {}) +
@@ -730,8 +728,10 @@ void FrameComparePanel::release_held() {
 
 FrameComparePanel::~FrameComparePanel() {
     cancel();
-    for (QThread* worker : live_workers()) {
-        worker->wait();
+    if (video_view != nullptr) {
+        for (QThread* worker : video_view->live_workers()) {
+            worker->wait();
+        }
     }
 }
 
@@ -754,7 +754,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
         entries_.push_back(apply_auto_crop(entry));
     }
     ++generation_;
-    cancel_workers();
+    cancel_frame_extracts();
     // A file that was missing or unreadable may be back since: tried again.
     errors_.clear();
 
@@ -916,41 +916,17 @@ void FrameComparePanel::prepare_playback() {
 #endif
 }
 
-std::vector<QThread*> FrameComparePanel::live_workers() const {
-    std::vector<QThread*> live;
-    for (FrameExtractWorker* worker : workers_) {
-        if (worker->isRunning()) {
-            live.push_back(worker);
-        }
-    }
-    for (const auto& [identity, worker] : crop_workers_) {
-        if (worker->isRunning()) {
-            live.push_back(worker);
-        }
-    }
-    for (CropDetectWorker* worker : ending_crop_workers_) {
-        if (worker->isRunning()) {
-            live.push_back(worker);
-        }
-    }
-    if (video_view != nullptr) {
-        for (QThread* worker : video_view->live_workers()) {
-            live.push_back(worker);
-        }
-    }
-    if (still_worker_ != nullptr && still_worker_->isRunning()) {
-        live.push_back(still_worker_);
-    }
-    return live;
+bool FrameComparePanel::busy() const {
+    return tasks_.busy() || (video_view != nullptr && !video_view->live_workers().empty());
 }
 
 void FrameComparePanel::cancel() {
     seek_timer_->stop();
     ++generation_;
-    cancel_workers();
-    cancel_crop_workers();
-    if (still_worker_ != nullptr) {
-        still_worker_->cancel();
+    cancel_frame_extracts();
+    cancel_crop_detections();
+    if (still_save_) {
+        still_save_->cancel();
     }
     if (video_view != nullptr) {
         video_view->clear();
@@ -1017,8 +993,8 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     click_from_.reset();
     display_retried_ = false;
     ++generation_;
-    cancel_workers();
-    cancel_crop_workers();
+    cancel_frame_extracts();
+    cancel_crop_detections();
     if (video_view != nullptr) {
         video_view->set_playing(false);
     }
@@ -1336,7 +1312,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
     ensure_auto_crop(entry);
     entry = current_entry();
     seek_timer_->stop();
-    cancel_workers();
+    cancel_frame_extracts();
     content_stack_->setCurrentWidget(&view);
     const bool play = playing.value_or(view.is_playing() || view.playback_requested());
     const double fps = entry->comparison.fps;
@@ -1581,7 +1557,7 @@ void FrameComparePanel::on_color_mode_changed(int index) {
     }
     color_mode_ = mode;
     ++generation_;
-    cancel_workers();
+    cancel_frame_extracts();
     update_labels();
     emit color_mode_changed(qt_text(std::string(preview_color_mode_value(mode))));
     show_or_request();
@@ -1713,7 +1689,7 @@ void FrameComparePanel::update_frame_line() {
         // Said, rather than showing frames that look cropped and are not:
         // auto black bars are measured during a run, and until then these
         // are the raw frames.
-        parts.append(crop_workers_.contains(pair_key(*entry))
+        parts.append(crop_detections_.contains(pair_key(*entry))
                          ? app::tr("detecting black bars\xE2\x80\xA6")
                          : app::tr("black bars not detected yet \xE2\x80\x94 shown uncropped"));
     }
@@ -1772,7 +1748,7 @@ bool FrameComparePanel::refresh_display_hdr() {
     }
     display_hdr_ = current;
     ++generation_;
-    cancel_workers();
+    cancel_frame_extracts();
     update_labels();
     return true;
 }
@@ -2005,19 +1981,14 @@ void FrameComparePanel::request_current_frames() {
         // this frame's label.
         show_kept_frame(*cache_key(preferred));
     }
-    cancel_workers();
-    auto* worker = new FrameExtractWorker(generation_, ffmpeg_(), entry->comparison, frame_, std::move(sides),
-                                          color_settings(), this);
-    connect(worker, &FrameExtractWorker::frame_ready, this,
-            [this](int generation, int side, const QImage& image) { on_frame_ready(generation, side, image); });
-    connect(worker, &FrameExtractWorker::frame_failed, this,
-            [this](int generation, int side, const QString& error) { on_frame_failed(generation, side, error); });
-    connect(worker, &QThread::finished, this, [this, worker] {
-        workers_.erase(worker);
-        worker->deleteLater();
-    });
-    workers_.insert(worker);
-    worker->start();
+    cancel_frame_extracts();
+    // `this` is only handed to the calls posted, which run on the window's
+    // thread while the panel is there (tasks_); so for each task below.
+    frame_extract_ = tasks_.run(
+        pool_, TaskPool::When::now,
+        [this,
+         job = FrameExtractJob{generation_, ffmpeg_(), entry->comparison, frame_, std::move(sides), color_settings()}](
+            const BackgroundTasks::Post& post, const CancelToken& cancel) { extract_frames(job, this, post, cancel); });
 }
 
 // -------------------------------------------------------------- black bars
@@ -2056,7 +2027,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         }
         return;
     }
-    if (crop_workers_.contains(key)) {
+    if (crop_detections_.contains(key)) {
         return;
     }
     const VideoInfo source = entry->comparison.source_info;
@@ -2064,14 +2035,14 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     if (!is_file(source.path) || !is_file(distorted.path)) {
         return;
     }
-    const auto known = [this](const std::string& file) -> CropDetectWorker::Known {
+    const auto known = [this](const std::string& file) -> CropDetectJob::Known {
         const auto found = auto_crop_files_.find(file);
-        return found == auto_crop_files_.end() ? CropDetectWorker::Known() : CropDetectWorker::Known(found->second);
+        return found == auto_crop_files_.end() ? CropDetectJob::Known() : CropDetectJob::Known(found->second);
     };
-    const CropDetectWorker::Known source_crop = known(key.source_file);
-    const CropDetectWorker::Known distorted_crop = known(key.distorted_file);
+    const CropDetectJob::Known source_crop = known(key.source_file);
+    const CropDetectJob::Known distorted_crop = known(key.distorted_file);
     // Both files' boxes known: the compared boxes at once, unless they need
-    // pictures decoded (then on the worker's thread, which detects nothing).
+    // pictures decoded (then in the task, which detects nothing).
     if (source_crop && distorted_crop &&
         !crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
         auto_crops_[key] = compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame);
@@ -2081,25 +2052,22 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
         update_labels();
         return;
     }
-    auto* worker =
-        new CropDetectWorker(ffmpeg_(), source, distorted, source_crop, distorted_crop, key.test_full_frame, this);
-    connect(worker, &CropDetectWorker::ready, this,
-            [this, key, source, distorted](const DetectedCrops& files, const DetectedCrops& compared) {
-                on_auto_crop_ready(key, source, distorted, files, compared);
-            });
-    connect(worker, &QThread::finished, this, [this, worker] {
-        for (auto active = crop_workers_.begin(); active != crop_workers_.end(); ++active) {
-            if (active->second == worker) {
-                crop_workers_.erase(active);
-                break;
+    const std::uint64_t number = next_crop_detection_++;
+    CancelToken cancel = tasks_.run(
+        pool_, TaskPool::When::later,
+        [this, key,
+         job = CropDetectJob{ffmpeg_(), source, distorted, source_crop, distorted_crop, key.test_full_frame}](
+            const BackgroundTasks::Post& post, const CancelToken& cancel) {
+            detect_crops(key, job, this, post, cancel);
+        },
+        [this, key, number] {
+            const auto found = crop_detections_.find(key);
+            if (found != crop_detections_.end() && found->second.number == number) {
+                crop_detections_.erase(found);
             }
-        }
-        ending_crop_workers_.erase(worker);
-        worker->deleteLater();
-    });
-    crop_workers_[key] = worker;
+        });
+    crop_detections_.insert_or_assign(key, CropDetection{std::move(cancel), number});
     update_labels();
-    worker->start();
 }
 
 FrameComparePanel::PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) {
@@ -2141,20 +2109,14 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
     }
 }
 
-void FrameComparePanel::cancel_crop_workers() {
+void FrameComparePanel::cancel_crop_detections() {
     // A cancelled detection ends with no answer: it no longer counts as under
     // way, so the tab shown again starts the pair's detection anew (left
     // under way, it said "detecting black bars" for good and found none).
-    for (auto active = crop_workers_.begin(); active != crop_workers_.end();) {
-        CropDetectWorker* worker = active->second;
-        if (worker->isRunning()) {
-            worker->cancel();
-            ending_crop_workers_.insert(worker);
-            active = crop_workers_.erase(active);
-        } else {
-            ++active;  // not started or already ended: its finished signal removes it
-        }
+    for (auto& [key, detection] : crop_detections_) {
+        detection.cancel.cancel();
     }
+    crop_detections_.clear();
 }
 
 void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& image) {
@@ -2200,12 +2162,6 @@ void FrameComparePanel::on_frame_failed(int generation, int side, const QString&
     }
 }
 
-void FrameComparePanel::cancel_workers() {
-    for (FrameExtractWorker* worker : workers_) {
-        if (worker->isRunning()) {
-            worker->cancel();
-        }
-    }
-}
+void FrameComparePanel::cancel_frame_extracts() { frame_extract_.cancel(); }
 
 }  // namespace vml::app

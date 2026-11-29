@@ -113,16 +113,11 @@ QString still_file_name(const QString& video, long long frame, double seconds, c
 
 // ------------------------------------------------------------ Export frame as PNG
 
-StillSaveWorker::StillSaveWorker(std::string ffmpeg, FrameComparison comparison, long long frame,
-                                 std::vector<std::filesystem::path> files, PreviewColorMode mode, QObject* parent)
-    : QThread(parent),
-      ffmpeg_(std::move(ffmpeg)),
-      comparison_(std::move(comparison)),
-      frame_(frame),
-      files_(std::move(files)),
-      mode_(mode) {}
-
-void StillSaveWorker::run() {
+void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* panel,
+                                    const BackgroundTasks::Post& post, const CancelToken& cancel) {
+    const auto fail = [&post, panel](QString error) {
+        post([panel, error = std::move(error)] { emit panel->still_failed(error); });
+    };
     // Both pictures first, then both files: a picture that cannot be made
     // leaves no file behind.
     std::vector<std::string> pictures;
@@ -130,32 +125,32 @@ void StillSaveWorker::run() {
         // As the tab shows still frames on an SDR display: HDR mapped to SDR
         // white (100 nits), SDR as it is. The display's own HDR state is
         // left out, as the file outlives it.
-        const PreviewColorSettings colors{mode_, std::nullopt, std::nullopt};
+        const PreviewColorSettings colors{job.mode, std::nullopt, std::nullopt};
         for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
-            pictures.push_back(
-                extract_frame_png(ffmpeg_, comparison_, side, frame_, cancel_, colors, PngEncoding::compressed));
+            pictures.push_back(extract_frame_png(job.ffmpeg, job.comparison, side, job.frame, cancel, colors,
+                                                 PngEncoding::compressed));
         }
     } catch (const Cancelled&) {
         return;
     } catch (const std::exception& error) {
-        emit failed(QString::fromUtf8(error.what()));
+        fail(QString::fromUtf8(error.what()));
         return;
     }
     QStringList written;
-    for (std::size_t index = 0; index < files_.size(); ++index) {
+    for (std::size_t index = 0; index < job.files.size(); ++index) {
         try {
-            write_file_whole(files_[index], pictures[index]);
+            write_file_whole(job.files[index], pictures[index]);
         } catch (const std::runtime_error&) {
             std::error_code ignored;
             for (std::size_t made = 0; made <= index; ++made) {
-                std::filesystem::remove(files_[made], ignored);
+                std::filesystem::remove(job.files[made], ignored);
             }
-            emit failed(app::tr("Could not write {path}", {{"path", text_of(files_[index])}}));
+            fail(app::tr("Could not write {path}", {{"path", text_of(job.files[index])}}));
             return;
         }
-        written.append(text_of(files_[index]));
+        written.append(text_of(job.files[index]));
     }
-    emit saved(written);
+    post([panel, written] { emit panel->still_saved(written); });
 }
 
 // ------------------------------------------------------------ the row
@@ -475,7 +470,7 @@ void FrameComparePanel::restart_loop_at_end() {
 
 void FrameComparePanel::save_still(const QString& folder) {
     const FrameComparisonEntry* entry = current_entry();
-    if (entry == nullptr || still_worker_ != nullptr) {
+    if (entry == nullptr || still_save_) {
         return;
     }
     if (folder.isEmpty()) {
@@ -498,19 +493,15 @@ void FrameComparePanel::save_still(const QString& folder) {
         files.push_back(unused_path(path_of(folder) /
                                     path_of(still_file_name(entry->label, frame_, seconds, metric_score, side))));
     }
-    auto* worker = new StillSaveWorker(ffmpeg_(), entry->comparison, frame_, files, color_mode_, this);
-    connect(worker, &StillSaveWorker::saved, this, [this](const QStringList& written) { emit still_saved(written); });
-    connect(worker, &StillSaveWorker::failed, this, [this](const QString& error) { emit still_failed(error); });
-    connect(worker, &QThread::finished, this, [this, worker] {
-        if (still_worker_ == worker) {
-            still_worker_ = nullptr;
-        }
-        worker->deleteLater();
-        update_enabled_state();
-    });
-    still_worker_ = worker;
+    still_save_ = tasks_.run(
+        pool_, TaskPool::When::now,
+        [this, job = StillSaveJob{ffmpeg_(), entry->comparison, frame_, std::move(files), color_mode_}](
+            const BackgroundTasks::Post& post, const CancelToken& cancel) { save_stills(job, this, post, cancel); },
+        [this] {
+            still_save_.reset();
+            update_enabled_state();
+        });
     save_still_button->refresh();
-    worker->start();
 }
 
 }  // namespace vml::app

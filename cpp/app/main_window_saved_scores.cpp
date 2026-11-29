@@ -73,6 +73,26 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
     return facts;
 }
 
+SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
+    const AnalysisRequest request = analysis_request_of(row_data);
+    const auto forgotten = row_data.forgotten_metrics.find(request.recipe.identity().dump());
+    return {row_data.identity_path(), request, displayable_metric_specs(row_data.options, row_data.cvvdp),
+            forgotten == row_data.forgotten_metrics.end() ? std::set<std::string>() : forgotten->second};
+}
+
+MainWindow::Lookup MainWindow::start_lookup(SavedScoresLookup lookup, LookupAnswers answers,
+                                            std::function<void(int number)> finished) {
+    const int number = next_lookup_++;
+    CancelToken cancel = tasks_.run(
+        session_.work(), TaskPool::When::later,
+        [lookup = std::move(lookup), answers = std::move(answers)](const BackgroundTasks::Post& post,
+                                                                   const CancelToken& cancel) {
+            look_up_saved_scores(lookup, answers, post, cancel);
+        },
+        [finished = std::move(finished), number] { finished(number); });
+    return {number, std::move(cancel)};
+}
+
 bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& paths) {
     // Looks for the saved scores of the rows `paths`. A newer lookup replaces
     // one under way, and the window refuses the older one's answers (by its
@@ -105,31 +125,24 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
             continue;  // rows removed meanwhile are not asked about
         }
         texts.append(text);
-        const AnalysisRequest request = analysis_request_of(*row_data);
-        const auto forgotten = row_data->forgotten_metrics.find(request.recipe.identity().dump());
-        queries.emplace(text, SavedScoresQuery{row_data->identity_path(), request,
-                                               displayable_metric_specs(row_data->options, row_data->cvvdp),
-                                               forgotten == row_data->forgotten_metrics.end() ? std::set<std::string>()
-                                                                                              : forgotten->second});
+        queries.emplace(text, saved_scores_query(*row_data));
         cache_lookup_paths_.push_back(row_data->path);
     }
     if (texts.isEmpty()) {
         return false;
     }
-    auto* worker = new ProbeWorker(texts, cache_folder(), source_info_->path, std::move(queries), this);
-    cache_worker_ = worker;
-    probe_workers_.push_back(worker);
-    connect(worker, &ProbeWorker::saved_found, this,
-            [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); });
-    connect(worker, &ProbeWorker::other_displays_found, this,
-            [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); });
-    connect(worker, &ProbeWorker::stream_check_wanted, this, [this, generation](const QString& path) {
-        if (generation == cache_generation_) {
-            stream_check_paths_.push_back(path_of(path));
-        }
-    });
-    connect(worker, &ProbeWorker::finished_all, this, [this, worker] { on_cache_lookup_finished(worker); });
-    worker->start();
+    cache_lookup_ = start_lookup(
+        {texts, cache_folder(), source_info_->path, std::move(queries)},
+        {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
+         .other_displays_found =
+             [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
+         .stream_check_wanted =
+             [this, generation](const QString& path) {
+                 if (generation == cache_generation_) {
+                     stream_check_paths_.push_back(path_of(path));
+                 }
+             }},
+        [this](int number) { on_cache_lookup_finished(number); });
     return true;
 }
 
@@ -137,8 +150,8 @@ void MainWindow::start_stream_check() {
     // The rows whose test stream began as a saved comparison's: read whole,
     // after the other rows' lookups, by a lookup of its own that nothing
     // waits for (a run cancels it: the row is calculated instead).
-    if (stream_check_paths_.empty() || stream_check_worker_ != nullptr || !source_info_ || run_active_ ||
-        closing_ || !settings_.use_cache || !session_.recognises_test_remuxes()) {
+    if (stream_check_paths_.empty() || stream_check_ || !source_info_ || run_active_ || closing_ ||
+        !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;
     }
     QStringList texts;
@@ -154,12 +167,7 @@ void MainWindow::start_stream_check() {
         if (queries.contains(text)) {
             continue;
         }
-        const AnalysisRequest request = analysis_request_of(row_data);
-        const auto forgotten = row_data.forgotten_metrics.find(request.recipe.identity().dump());
-        queries.emplace(text, SavedScoresQuery{row_data.identity_path(), request,
-                                               displayable_metric_specs(row_data.options, row_data.cvvdp),
-                                               forgotten == row_data.forgotten_metrics.end() ? std::set<std::string>()
-                                                                                              : forgotten->second});
+        queries.emplace(text, saved_scores_query(row_data));
         texts.append(text);
         stream_checking_paths_.push_back(row_data.path);
     }
@@ -167,37 +175,35 @@ void MainWindow::start_stream_check() {
         return;
     }
     const int generation = cache_generation_;  // the lookup it completes: refused once another replaces it
-    auto* worker = new ProbeWorker(texts, cache_folder(), source_info_->path, std::move(queries), this,
-                                   ProbeWorker::WholeStreams::yes);
-    stream_check_worker_ = worker;
-    probe_workers_.push_back(worker);
-    connect(worker, &ProbeWorker::saved_found, this,
-            [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); });
-    connect(worker, &ProbeWorker::other_displays_found, this,
-            [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); });
-    connect(worker, &ProbeWorker::stream_check_started, this, [this](const QString& path) {
-        show_stream_status(app::tr("Checking whether {name} is a remux of a video already scored: reading its "
-                                   "stream\xE2\x80\xA6",
-                                   {{"name", name_of(path_of(path))}}));
-    });
-    connect(worker, &ProbeWorker::finished_all, this, [this, worker] { on_stream_check_finished(worker); });
-    worker->start();
+    stream_check_ = start_lookup(
+        {texts, cache_folder(), source_info_->path, std::move(queries), true},
+        {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
+         .other_displays_found =
+             [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
+         .stream_check_started =
+             [this](const QString& path) {
+                 show_stream_status(
+                     app::tr("Checking whether {name} is a remux of a video already scored: "
+                             "reading its stream\xE2\x80\xA6",
+                             {{"name", name_of(path_of(path))}}));
+             }},
+        [this](int number) { on_stream_check_finished(number); });
 }
 
 void MainWindow::cancel_stream_check() {
-    if (stream_check_worker_ != nullptr) {
-        stream_check_worker_->cancel();  // retired as it ends, like every reader
-        stream_check_worker_ = nullptr;
+    if (stream_check_) {
+        stream_check_->cancel.cancel();  // its end still comes, and is then no one's
+        stream_check_.reset();
         end_stream_status();
     }
     stream_check_paths_.clear();
     stream_checking_paths_.clear();
 }
 
-void MainWindow::on_stream_check_finished(ProbeWorker* worker) {
-    on_probe_finished(worker);
-    if (worker == stream_check_worker_) {  // not one cancelled, whose status went with it
-        stream_check_worker_ = nullptr;
+void MainWindow::on_stream_check_finished(int number) {
+    on_lane_probed();
+    if (stream_check_ && stream_check_->number == number) {  // not one cancelled, whose status went with it
+        stream_check_.reset();
         stream_checking_paths_.clear();
         end_stream_status();
     }
@@ -233,32 +239,32 @@ void MainWindow::reload_saved_scores(const std::vector<int>& rows) {
 std::vector<std::filesystem::path> MainWindow::cancel_cache_lookup() {
     // Stops the lookup under way, if any; returns the rows it was asked
     // about, whose answers will now be refused. A lookup is under way until
-    // its last signal has been handled, not until its thread ends: answers it
-    // sent may still wait in the queue.
-    if (cache_worker_ == nullptr) {
+    // its end has come (on_cache_lookup_finished), not until its task stops:
+    // answers it posted may still wait in the queue.
+    if (!cache_lookup_) {
         return {};
     }
-    cache_worker_->cancel();  // retired as it ends, like every reader
-    cache_worker_ = nullptr;
+    cache_lookup_->cancel.cancel();  // its end still comes, and is then no one's
+    cache_lookup_.reset();
     return std::exchange(cache_lookup_paths_, {});
 }
 
-void MainWindow::on_cache_lookup_finished(ProbeWorker* worker) {
+void MainWindow::on_cache_lookup_finished(int number) {
     // A replaced lookup ends too (cancelled). A run waiting for saved scores
     // starts once none is under way: it waits for every lookup that replaced
     // the one it asked for, and not for one a Recalculate cancelled with none
     // after it (each lookup's end comes, cancelled or not).
-    const bool current = worker == cache_worker_;
+    const bool current = cache_lookup_ && cache_lookup_->number == number;
     if (current) {
-        cache_worker_ = nullptr;
+        cache_lookup_.reset();
         cache_lookup_paths_.clear();
     }
-    on_probe_finished(worker);
-    if (run_waits_for_saved_scores_ && cache_worker_ == nullptr) {
+    on_lane_probed();
+    if (run_waits_for_saved_scores_ && !cache_lookup_) {
         stop_waiting_for_saved_scores();
         on_run_clicked();  // the rows' saved scores are in: the run asked for starts
     }
-    if (current && cache_worker_ == nullptr) {
+    if (current && !cache_lookup_) {
         start_stream_check();  // after the others, and not before a run
     }
 }

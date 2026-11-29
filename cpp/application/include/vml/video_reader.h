@@ -69,13 +69,15 @@ public:
     // Told on the pool's threads, each call ended before the next stage
     // starts: every video's read as it ends (none for one cancelled), in any
     // order; then `all_read` once (also after a cancel); then each rate
-    // sampled (none after a cancel).
+    // sampled (none after a cancel); then `done` once (also after a cancel),
+    // the batch's last call, as wait() returns.
     struct Listener {
         std::function<void(std::size_t index, const VideoRead& read)> read;
         std::function<void()> all_read;
         // `estimate`: the video's details with its sampled rate, of which
         // only the rate is to be taken (VideoInfo::take_bit_rate).
         std::function<void(std::size_t index, const VideoInfo& estimate)> sampled;
+        std::function<void()> done;
     };
     // The two stages of one video: its read (it throws why it cannot be read,
     // or Cancelled), and its rate's sample (nothing: no better rate).

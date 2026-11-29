@@ -163,28 +163,21 @@ void MainWindow::remember_video_dir(const QString& kind, const std::filesystem::
 void MainWindow::start_source_probe(const std::filesystem::path& path) {
     // Read without freezing the window. A newer choice replaces one still
     // being read.
-    if (source_probe_worker_ != nullptr && source_probe_worker_->isRunning()) {
-        source_probe_worker_->cancel();
-    }
+    cancel_read(source_read_);
     const int generation = ++source_probe_generation_;
-    auto* worker = new ProbeWorker({text_of(path)}, session_.videos(), read_rules(StreamScan::every_codec), this);
-    source_probe_worker_ = worker;
-    probe_workers_.push_back(worker);
-    connect(worker, &ProbeWorker::probed, this,
-            [this, generation](const Probed& probed) { on_source_probed(generation, probed); });
-    // Its rate comes after its details; a newer choice's reading drops an
-    // older one's.
-    connect(worker, &ProbeWorker::rate_estimated, this, [this, generation](const RateEstimated& estimated) {
-        if (generation == source_probe_generation_) {
-            on_rate_estimated(estimated);
-        }
-    });
-    // Read: what waits for the reference need not wait for its rate.
-    connect(worker, &ProbeWorker::lane_probed, this,
-            [this, generation, worker] { on_source_lane_probed(generation, worker); });
-    connect(worker, &ProbeWorker::finished_all, this,
-            [this, generation, worker] { on_source_probe_finished(generation, worker); });
-    worker->start();
+    source_read_ =
+        start_read({text_of(path)}, StreamScan::every_codec,
+                   {.probed = [this, generation](const Probed& probed) { on_source_probed(generation, probed); },
+                    // Read: what waits for the reference need not wait for its rate.
+                    .lane_probed = [this, generation] { on_source_lane_probed(generation); },
+                    // Its rate comes after its details; a newer choice's reading drops
+                    // an older one's.
+                    .rate_estimated =
+                        [this, generation](const RateEstimated& estimated) {
+                            if (generation == source_probe_generation_) {
+                                on_rate_estimated(estimated);
+                            }
+                        }});
 }
 
 void MainWindow::on_source_probed(int generation, const Probed& probed) {
@@ -240,9 +233,7 @@ void MainWindow::clear_reference() {
     // As the window starts: no reference. A reading under way is dropped as
     // it ends (its generation is no longer the latest).
     ++source_probe_generation_;
-    if (source_probe_worker_ != nullptr && source_probe_worker_->isRunning()) {
-        source_probe_worker_->cancel();
-    }
+    cancel_read(source_read_);
     source_reading_.reset();
     source_info_.reset();
     reference_frame_rate_asked_ = false;
@@ -397,16 +388,7 @@ void MainWindow::show_ready() {
     }
 }
 
-void MainWindow::retire(ProbeWorker* worker) {
-    // Its last signal says it is done, and its thread ends a moment later: a
-    // thread must have ended before it is deleted.
-    worker->wait();
-    std::erase(probe_workers_, worker);
-    worker->deleteLater();
-}
-
-void MainWindow::on_source_lane_probed(int generation, ProbeWorker* worker) {
-    worker->set_lane_taken();  // only its rate is sampled from now on: nothing waits for it
+void MainWindow::on_source_lane_probed(int generation) {
     if (generation == source_probe_generation_) {
         source_reading_.reset();  // also when it stopped without a result
         open_videos_changed();    // not saved while it was read (save_open_videos)
@@ -416,13 +398,6 @@ void MainWindow::on_source_lane_probed(int generation, ProbeWorker* worker) {
         on_table_selection_changed();
         // Not from inside this slot: a dialog's own event loop could end up back here.
         QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
-    }
-}
-
-void MainWindow::on_source_probe_finished(int generation, ProbeWorker* worker) {
-    retire(worker);
-    if (generation == source_probe_generation_) {
-        source_probe_worker_ = nullptr;  // kept until now so that a newer choice cancels its rate sample
     }
 }
 

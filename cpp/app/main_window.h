@@ -42,7 +42,6 @@
 #include "export_panel.h"
 #include "graph_bundle.h"
 #include "job_lines.h"
-#include "probe_worker.h"
 #include "quick_save.h"
 #include "results_export.h"
 #include "saved_results_panel.h"
@@ -51,6 +50,7 @@
 #include "run_badge.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
+#include "window_reads.h"
 #include "worst_frame_list.h"
 #include "vml/score_summary.h"
 #include "vml/analysis_request.h"
@@ -310,8 +310,9 @@ public:
     // they are read once, and the process's Session (session.h), which must
     // outlive the window.
     MainWindow(Settings settings, Session& session);
-    // Waits for the videos still being read, and ends a run: a thread must
-    // not outlive its window.
+    // Stops the videos still being read, whose answers are then dropped
+    // (tasks_), and ends a run, waiting for it: a thread must not outlive
+    // its window.
     ~MainWindow() override;
 
     // Asks GitHub for the latest release, without holding the window, and
@@ -368,7 +369,8 @@ private:
     void theme_changed();
     void apply_theme_colours();
     void close_when_idle();
-    std::vector<QThread*> live_workers() const;
+    // Whether work the window started off its thread is still to end.
+    bool working() const;
     void store_open_videos();
     void open_videos_changed();
     void save_open_videos();
@@ -495,8 +497,6 @@ private:
     void invalidate_completed_results(const std::vector<int>& rows);
     void show_reading(const QString& text);
     void show_ready();
-    void on_source_probe_finished(int generation, ProbeWorker* worker);
-    void retire(ProbeWorker* worker);
     std::vector<QString> remove_rows_owned_by_the_previous_source();
 
     // ----------------------------------------------------- the test videos
@@ -540,13 +540,22 @@ private:
     // first frames as `scan` says, and nothing a file does not record.
     ReadRules read_rules(StreamScan scan) const;
     void start_media_probe(const std::vector<std::filesystem::path>& paths);
+    // Starts reading `paths` as `scan` says (read_batches_), with `answers`;
+    // returns the read's number, by which it is found while it runs.
+    int start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers);
+    // Whether any read, or read `batch`, still reads videos (not only their
+    // rates); and that read cancelled, if it still runs.
+    bool reading_videos() const;
+    bool reading_videos(std::optional<int> batch) const;
+    void cancel_read(std::optional<int> batch);
+    // Every read and lookup stopped, ending the programs reading videos.
+    void stop_background_reads();
     void on_probed(const Probed& probed);
-    void on_probe_finished(ProbeWorker* worker);
-    // `worker` (none: a lane that ended without saying so) has read every
-    // video's details; its rates may still be coming.
-    void on_lane_probed(ProbeWorker* worker);
+    // A read has read every video's details (its rates may still be
+    // coming), or a lookup has ended.
+    void on_lane_probed();
     void on_rate_estimated(const RateEstimated& estimated);
-    void on_source_lane_probed(int generation, ProbeWorker* worker);
+    void on_source_lane_probed(int generation);
     // The current rate of `info`'s file, as the reference or a row has it
     // now, into `info`; unchanged when no row or reference is that file.
     void take_current_rate(VideoInfo& info) const;
@@ -642,14 +651,25 @@ private:
     // remux (stream_check_paths_), after the others; and its end.
     void start_stream_check();
     void cancel_stream_check();
-    void on_stream_check_finished(ProbeWorker* worker);
+    void on_stream_check_finished(int number);
     // A stream being read said on the status line (only while no run uses
     // it), and taken down once done if it is still what the line says.
     void show_stream_status(const QString& text);
     void end_stream_status();
     void reload_saved_scores(const std::vector<int>& rows);
     std::vector<std::filesystem::path> cancel_cache_lookup();
-    void on_cache_lookup_finished(ProbeWorker* worker);
+    void on_cache_lookup_finished(int number);
+    // What to look up for `row_data` in the saved scores.
+    SavedScoresQuery saved_scores_query(const RowData& row_data) const;
+    // A lookup running as a task: its number, by which its end is known, and
+    // its cancel.
+    struct Lookup {
+        int number = 0;
+        CancelToken cancel;
+    };
+    // Starts `lookup` (look_up_saved_scores) with `answers`; `finished` is
+    // given its number once its last answer has come.
+    Lookup start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void(int number)> finished);
     void on_saved_found(int generation, const SavedScoresFound& found);
     void on_other_displays_found(int generation, const OtherDisplaysFound& found);
     void show_table_menu(const QPoint& position);
@@ -1004,11 +1024,19 @@ private:
     // reorder (a probe, a run) finds its row by identity or by path, never
     // by position.
     std::vector<std::shared_ptr<RowData>> rows_;
-    std::vector<ProbeWorker*> probe_workers_;
+    // The reads of videos under way (start_read), by number, each until its
+    // last answer; and whether every video of it has been read (its lane
+    // taken), after which it only samples rates, which nothing waits for.
+    struct ReadBatch {
+        std::shared_ptr<VideoReads> reads;
+        bool lane_taken = false;
+    };
+    std::map<int, ReadBatch> read_batches_;
+    int next_read_batch_ = 0;
     // The videos whose saved scores are looked up again once their probe
     // lane ends: reading them changed what the scores are filed under.
     std::vector<std::filesystem::path> probed_lookups_;
-    ProbeWorker* source_probe_worker_ = nullptr;
+    std::optional<int> source_read_;  // the reference's last read: a newer choice cancels its rate sample
     int source_probe_generation_ = 0;
     std::optional<std::filesystem::path> source_reading_;  // the reference being read, until it is
     std::set<int> columns_to_fit_;
@@ -1072,14 +1100,15 @@ private:
     // The lookup of saved scores under way: the rows it was asked about, and
     // a number each lookup raises, with which the window refuses the answers
     // of one it replaced (they were for the reference and settings then).
-    ProbeWorker* cache_worker_ = nullptr;
+    std::optional<Lookup> cache_lookup_;
+    int next_lookup_ = 0;  // of every lookup
     std::vector<std::filesystem::path> cache_lookup_paths_;
     // Rows the lookup could tell for a remux of a saved encode only by
     // reading their whole test stream, and the lookup that does so once the
     // others are in (start_stream_check): nothing waits for it, and a run
     // cancels it.
     std::vector<std::filesystem::path> stream_check_paths_;
-    ProbeWorker* stream_check_worker_ = nullptr;
+    std::optional<Lookup> stream_check_;
     std::vector<std::filesystem::path> stream_checking_paths_;  // the rows it reads
     // The status line's text about a stream being read, to be taken down
     // when the reading ends if nothing replaced it.
@@ -1257,6 +1286,9 @@ private:
     ExportQueue* export_queue_ = nullptr;
     QLabel* status_label_ = nullptr;
     JobLines job_lines_;  // one line per running video, under the Run button
+    // Last, so that it goes first: no read's or lookup's answer reaches a
+    // window being destroyed.
+    BackgroundTasks tasks_;
 };
 
 }  // namespace vml::app

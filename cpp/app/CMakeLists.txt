@@ -11,6 +11,7 @@ endif()
 
 add_library(vml_app STATIC
     app_dialog.cpp
+    background_tasks.cpp
     bd_rate_panel.cpp
     bitrate_panel.cpp
     chart.cpp
@@ -61,7 +62,6 @@ add_library(vml_app STATIC
     text_panel.cpp
     options_panel.cpp
     playback_worker.cpp
-    probe_worker.cpp
     quick_save.cpp
     rate_curve_chart.cpp
     results_export.cpp
@@ -86,6 +86,7 @@ add_library(vml_app STATIC
     video_compare_view.cpp
     video_names.cpp
     widgets.cpp
+    window_reads.cpp
     worst_frames_tab.cpp
     zoom.cpp
 )
