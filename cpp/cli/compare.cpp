@@ -722,16 +722,28 @@ std::optional<SaveTarget> save_target(const TestVideo& video, const std::optiona
                       video.saved_metrics};
 }
 
+// Where a video answered by its saved scores alone is saved again once its
+// frames are counted: under the metrics its saved scores were found by.
+std::optional<SaveTarget> resave_target(const TestVideo& video, const std::optional<std::filesystem::path>& folder) {
+    if (!folder || !video.save_scores) {
+        return std::nullopt;
+    }
+    return SaveTarget{*folder, video.saved_path(), video.request.recipe, platform::path_text(video.path.stem()),
+                      video.request.metrics};
+}
+
 // What the command line does with each event of the run (run_comparisons):
 // each video's result, or why it or some of its metrics failed, kept in its
-// TestVideo (`targets` holds each job's), and the run's progress shown
-// (Progress). Called from the run's threads at once: each job's events come
-// from one lane at a time, and what jobs share is locked.
+// TestVideo (`targets` holds each job's, `saved` each saved run's), and the
+// run's progress shown (Progress). Called from the run's threads at once:
+// each job's events come from one lane at a time, and what jobs share is
+// locked.
 class RunPrinter {
 public:
-    RunPrinter(const std::vector<TestVideo*>& targets, Progress& progress, const CancelToken& cancel,
-               std::optional<long long> video_timeout)
+    RunPrinter(const std::vector<TestVideo*>& targets, const std::vector<TestVideo*>& saved, Progress& progress,
+               const CancelToken& cancel, std::optional<long long> video_timeout)
         : targets_(targets),
+          saved_(saved),
           progress_(progress),
           cancel_(cancel),
           video_timeout_(video_timeout),
@@ -833,6 +845,8 @@ public:
         progress_.problem(video(event.job).label() + ": the scores could not be saved (" + event.error + ")");
     }
     void operator()(const run_events::RunCancelled&) {}  // said as the run ends
+    void operator()(const run_events::CountingSaved&) {}
+    void operator()(const run_events::SavedCounted& event) { saved_[event.saved]->result->frames_short = event.counts; }
 
 private:
     TestVideo& video(std::size_t index) const { return *targets_[index]; }
@@ -864,6 +878,7 @@ private:
     }
 
     const std::vector<TestVideo*>& targets_;
+    const std::vector<TestVideo*>& saved_;
     Progress& progress_;
     const CancelToken& cancel_;
     const std::optional<long long> video_timeout_;
@@ -871,21 +886,30 @@ private:
     std::vector<bool> timed_out_;
 };
 
-// Runs the jobs (run_comparisons), keeping each video's result, or why it or
-// some of its metrics failed, in its TestVideo (`targets` holds each job's),
-// and showing the run's progress (Progress). It returns once the run's saves
-// are written, with whether --video-timeout stopped each job.
-std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets, Progress& progress,
-                      const CancelToken& cancel, std::optional<long long> video_timeout) {
+// Runs the jobs and counts the saved runs' frames (run_comparisons),
+// keeping each video's result, or why it or some of its metrics failed, in
+// its TestVideo (`targets` holds each job's, `saved` each saved run's), and
+// showing the run's progress (Progress). It returns once the run's saves are
+// written, with whether --video-timeout stopped each job.
+std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets,
+                      const std::vector<TestVideo*>& saved, Progress& progress, const CancelToken& cancel,
+                      std::optional<long long> video_timeout) {
     // The line being redrawn is drawn with new figures once a second while
-    // the run lasts, and ends with the run, however the run ends: after its
-    // saves, which the results written next, and the run's time, follow.
-    progress.start();
+    // the jobs last, and ends with the run, however the run ends: after its
+    // saves, which the results written next, and the run's time, follow. A
+    // run that only counts saved videos' frames draws none.
     struct EndsTheLine {
-        Progress& progress;
-        ~EndsTheLine() { progress.done(); }
-    } const ends_the_line{progress};
-    RunPrinter printer(targets, progress, cancel, video_timeout);
+        Progress* progress;
+        ~EndsTheLine() {
+            if (progress != nullptr) {
+                progress->done();
+            }
+        }
+    } const ends_the_line{request.jobs.empty() ? nullptr : &progress};
+    if (ends_the_line.progress != nullptr) {
+        progress.start();
+    }
+    RunPrinter printer(targets, saved, progress, cancel, video_timeout);
     run_comparisons(
         session, std::move(request), [&printer](const RunEvent& event) { std::visit(printer, event); }, cancel);
     return printer.timed_out();
@@ -2975,6 +2999,25 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         }
     }
 
+    // A video answered by its saved scores alone had no job to count its
+    // frames in (frame_pairing.h): the run counts them after its jobs, and
+    // saves them with its scores (RunRequest::saved).
+    const std::optional<std::filesystem::path> saved_in = scores.save ? std::optional(cache_folder) : std::nullopt;
+    std::vector<SavedRun> saved_runs;
+    std::vector<TestVideo*> saved_targets;
+    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+        if (!comparison->planner) {
+            continue;
+        }
+        for (TestVideo& video : comparison->planner->videos) {
+            if (video.from_cache && video.result && video.result->frames_short &&
+                !video.result->frames_short->counted()) {
+                saved_runs.push_back(
+                    {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in)});
+                saved_targets.push_back(&video);
+            }
+        }
+    }
     if (progress->jsonl()) {
         progress->event({{"event", "run_started"}, {"jobs", jobs.size()}});
     }
@@ -2984,12 +3027,18 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts;
     bool cancelled = false;
     std::vector<bool> jobs_timed_out;  // each job: whether --video-timeout stopped it
-    if (!jobs.empty()) {
+    const bool has_jobs = !jobs.empty();
+    if (!has_jobs) {
+        // Nothing to calculate: the GPU checks started with the command
+        // would only be waited for as it ends.
+        stop_gpu_probes();
+    }
+    if (has_jobs || !saved_runs.empty()) {
         const Clock::time_point started = Clock::now();
         *stage = RunStage::running;
         // What runs ended outright (End task, a crash) left in the temporary
         // folder goes while this one runs; waited for as the block ends.
-        const std::future<void> leftovers = std::async(std::launch::async, [] {
+        const std::future<void> leftovers = !has_jobs ? std::future<void>() : std::async(std::launch::async, [] {
             std::error_code error;
             const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
             if (!error) {
@@ -3003,46 +3052,26 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         if (arguments.video_timeout) {
             request.video_timeout = static_cast<double>(*arguments.video_timeout);
         }
-        const std::optional<std::filesystem::path> saved_in = scores.save ? std::optional(cache_folder) : std::nullopt;
         for (std::size_t index = 0; index < jobs.size(); ++index) {
             request.jobs.push_back({std::move(jobs[index]), save_target(*targets[index], saved_in)});
         }
+        request.saved = std::move(saved_runs);
         request.environment = run_environment(tools, request.jobs);
-        jobs_timed_out = run(session, std::move(request), targets, *progress, cancel, arguments.video_timeout);
+        jobs_timed_out =
+            run(session, std::move(request), targets, saved_targets, *progress, cancel, arguments.video_timeout);
         cancelled = cancel.cancelled();
-        if (arguments.video_timeout) {
-            say_timed_out_videos(targets, jobs_timed_out, *arguments.video_timeout);
+        if (has_jobs) {
+            if (arguments.video_timeout) {
+                say_timed_out_videos(targets, jobs_timed_out, *arguments.video_timeout);
+            }
+            const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+            progress->message(std::string(cancelled ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
         }
-        const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
-        progress->message(std::string(cancelled ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
-    } else {
-        // Nothing to calculate: the GPU checks started with the command
-        // would only be waited for as it ends.
-        stop_gpu_probes();
     }
 
-    // A video answered by its saved scores alone had no job to count its
-    // frames in (frame_pairing.h): counted here, and saved with its scores.
-    // Part of the run: reading whole files can take minutes, and Ctrl+C or
-    // --timeout then cancels the counting, and the results are still given.
+    // Until the results are given, Ctrl+C or --timeout marks the run
+    // cancelled, and the results are still given.
     *stage = RunStage::running;
-    // Each file once: every saved test video's pairing asks for the reference's.
-    const FrameCounter count_saved_frames =
-        counting_each_file_once(container_frame_counter(tools.ffprobe.path, cancel, read_whole_files));
-    const auto count_saved = [&](TestVideo& video) {
-        std::optional<FramesShort>& frames_short = video.result->frames_short;
-        frames_short = count_frames_short(*frames_short, video.result->source_info, video.result->distorted_info,
-                                          count_saved_frames);
-        if (video.save_scores && scores.save && frames_short->counted()) {
-            // Saved while the next video is counted; a failure is not said:
-            // the counts are still this run's, and the next run counts again.
-            session.writes().submit([folder = cache_folder, saved = video.saved_path(), recipe = video.request.recipe,
-                                     result = *video.result, name = platform::path_text(video.path.stem()),
-                                     metrics = video.request.metrics] {
-                store_result(folder, result.source, saved, recipe, result, name, metrics);
-            });
-        }
-    };
     bool every_ok = true;
     bool input_unread = false;  // a reference or a test video could not be read, or a pattern found nothing
     for (const std::unique_ptr<Comparison>& comparison : comparisons) {
@@ -3059,23 +3088,14 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             if (const std::optional<std::string> note = near_miss_note(video)) {
                 video.note(codes::near_miss_crop, *note);
             }
-            if (!cancelled && video.from_cache && video.result && video.result->frames_short &&
-                !video.result->frames_short->counted()) {
-                try {
-                    count_saved(video);
-                } catch (const Cancelled&) {
-                    cancelled = true;
-                }
-            }
             if (video.result && video.result->frames_short && !video.result->frames_short->in_step()) {
                 video.note(codes::frame_counts, frames_short_text(*video.result->frames_short));
             }
             every_ok = every_ok && video_status(video, false) == "ok";
         }
     }
-    session.writes().wait_until_idle();  // count_saved's saves, before the results say they are kept
     watch.run_ended();
-    cancelled = cancelled || cancel.cancelled();  // as the frames were counted, or right after
+    cancelled = cancelled || cancel.cancelled();  // right after the run
     // The command line cannot pause: no paused time
     RunRecord record{"cli",
                      arguments.command_line,

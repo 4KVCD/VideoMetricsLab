@@ -52,6 +52,14 @@ struct RunJob {
     std::optional<SaveTarget> save;
 };
 
+// A result answered by saved scores alone whose frames are not counted
+// (frame_pairing.h: frames_short set, not counted()), and where it is saved
+// again once they are: none for a run that saves nothing.
+struct SavedRun {
+    std::shared_ptr<const ComparisonResult> result;
+    std::optional<SaveTarget> save;
+};
+
 // A run faked for the developers' tools (the window's dev_tools.h): each
 // video's tasks count frames until the run is cancelled (endless) or fail at
 // once (failing), so that the window shows a run's states without one.
@@ -71,6 +79,8 @@ struct RunRequest {
     // counted; then it is stopped alone. None: no limit.
     std::optional<double> video_timeout;
     FakeRun fake = FakeRun::none;
+    // Counted after the jobs, and saved again where counted (SavedCounted).
+    std::vector<SavedRun> saved;
 };
 
 // What a run tells (run_comparisons), each with its job's index in the
@@ -131,12 +141,24 @@ struct SaveFailed {
 };
 // The run was cancelled: once, however many videos it stopped.
 struct RunCancelled {};
+// The frames of `count` of the request's saved runs are counted now, its
+// jobs having ended: once, before any SavedCounted.
+struct CountingSaved {
+    std::size_t count = 0;
+};
+// The frames of the request's saved run `saved` were counted: its
+// frames_short is now `counts`.
+struct SavedCounted {
+    std::size_t saved = 0;
+    FramesShort counts;
+};
 
 }  // namespace run_events
 
-using RunEvent = std::variant<run_events::JobStarted, run_events::JobProgress, run_events::JobScores,
-                              run_events::JobFailed, run_events::JobFacts, run_events::JobTimedOut,
-                              run_events::ScoresSaved, run_events::SaveFailed, run_events::RunCancelled>;
+using RunEvent =
+    std::variant<run_events::JobStarted, run_events::JobProgress, run_events::JobScores, run_events::JobFailed,
+                 run_events::JobFacts, run_events::JobTimedOut, run_events::ScoresSaved, run_events::SaveFailed,
+                 run_events::RunCancelled, run_events::CountingSaved, run_events::SavedCounted>;
 
 // Told each event. Called from several threads at once: the lanes' (one for
 // the CPU's tasks, one for the GPU's), the --video-timeout watch's
@@ -158,6 +180,12 @@ using RunEventSink = std::function<void(RunEvent)>;
 // A job a cancelled run never started tells JobFacts alone. When the run
 // itself fails (a lane's error), every job not ended gets a JobFailed with
 // why, a job never started that alone.
+// Then, from the calling thread, the saved runs: CountingSaved, then a
+// SavedCounted for each whose frames could be counted (one whose files
+// cannot be read stays uncounted), each saved again where it is saved; a
+// failed save is logged, not told (the next run counts again). A pause holds
+// the counting between videos; a cancel ends it (RunCancelled); none is
+// counted after a cancel or a failure of the jobs.
 void run_comparisons(Session& session, RunRequest request, const RunEventSink& on_event, const CancelToken& cancel);
 
 // What the run needs to know about this PC, with the tools `tools` found:

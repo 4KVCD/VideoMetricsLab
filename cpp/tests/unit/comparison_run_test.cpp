@@ -57,6 +57,26 @@ TEST(ComparisonRun, AVideoThatFailsTellsItStartedThenItsFactsThenWhy) {
     EXPECT_EQ(told, expected);
 }
 
+// A run cancelled before it counts a result answered by saved scores alone
+// (RunRequest::saved) tells only that, once: nothing counted, nothing saved.
+TEST(ComparisonRun, ACancelledRunCountsNoSavedResult) {
+    Session session;
+    RunRequest request;
+    request.environment.ffprobe = "C:/no such folder/ffprobe.exe";
+    auto result = std::make_shared<ComparisonResult>();
+    result->source_info.path = "C:/no such folder/reference.mkv";
+    result->distorted_info.path = "C:/no such folder/test.mkv";
+    result->frames_short = FramesShort{.scored_pairs = 700, .length_frames = 712};
+    const std::filesystem::path saved_in = std::filesystem::path(testing::TempDir()) / "cancelled count run";
+    request.saved.push_back({result, SaveTarget{saved_in, result->distorted_info.path, {}, "test", {}}});
+    CancelToken cancel;
+    cancel.cancel();
+    std::vector<std::size_t> told;  // each event's place in RunEvent
+    run_comparisons(session, std::move(request), [&](const RunEvent& event) { told.push_back(event.index()); }, cancel);
+    EXPECT_EQ(told, std::vector<std::size_t>{RunEvent(run_events::RunCancelled{}).index()});
+    EXPECT_FALSE(std::filesystem::exists(saved_in));
+}
+
 // A video to fake a run of: its PSNR to calculate, and its SSIM saved from
 // an earlier run, which a real run would keep in the video's result; saved
 // where a real run would save it.
