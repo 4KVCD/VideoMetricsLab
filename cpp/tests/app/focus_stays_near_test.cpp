@@ -29,6 +29,7 @@
 #include "main_window.h"
 #include "resample_target_dialog.h"
 #include "segment_rules_editor.h"
+#include "test_session.h"
 #include "vml/cvvdp.h"
 
 namespace vml::app {
@@ -134,7 +135,7 @@ std::string listed(const std::vector<std::string>& lines) {
 class FocusStaysNear : public ::testing::TestWithParam<std::tuple<int, bool>> {
 protected:
     static void SetUpTestSuite() {
-        window_ = new MainWindow;
+        window_ = new MainWindow(Settings::load(), test_session());
         window_->resize(1400, 1000);
         window_->show();
         QApplication::processEvents();
