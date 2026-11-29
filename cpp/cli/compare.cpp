@@ -2419,8 +2419,9 @@ void name_files(std::vector<TestVideo>& videos, const Comparison& comparison, co
 // (`written` false where one could not be), its tables added to `tables`
 // and its JSON returned.
 nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Comparison& comparison, bool cancelled,
-                                          const RunRecord& record, const NameFields& fields, std::string& tables,
-                                          bool& written, Progress& progress) {
+                                          const RunRecord& record, const NameFields& fields,
+                                          StillsFfmpeg& stills_ffmpeg, std::string& tables, bool& written,
+                                          Progress& progress) {
     std::vector<TestVideo>& videos = comparison.planner->videos;
     const std::vector<Summaries> summaries = summarize(videos);
     const std::optional<nlohmann::ordered_json> difference =
@@ -2476,7 +2477,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
         }
     }
     if (arguments.stills) {
-        written = write_stills(videos, arguments.stills_from.value_or("worst"),
+        written = write_stills(videos, stills_ffmpeg, arguments.stills_from.value_or("worst"),
                                static_cast<std::size_t>(arguments.stills_count.value_or(5)), rules,
                                python_path(*arguments.stills), message, failed) &&
                   written;
@@ -2512,7 +2513,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
 bool write_results(const CompareArguments& arguments, const Comparisons& comparisons, bool cancelled,
                    const std::optional<bool>& timed_out, const RunRecord& record,
                    const nlohmann::ordered_json& profile, const NameFields& fields,
-                   Progress& progress) {
+                   StillsFfmpeg& stills_ffmpeg, Progress& progress) {
     bool written = true;
     std::string tables;
     nlohmann::ordered_json batch = nlohmann::ordered_json::array();
@@ -2529,7 +2530,8 @@ bool write_results(const CompareArguments& arguments, const Comparisons& compari
             }
             continue;
         }
-        document = comparison_results(arguments, *comparison, cancelled, record, fields, tables, written, progress);
+        document = comparison_results(arguments, *comparison, cancelled, record, fields, stills_ffmpeg, tables,
+                                      written, progress);
         document["profile"] = profile;
         if (timed_out) {
             document["timed_out"] = *timed_out;  // --timeout or --video-timeout given
@@ -3086,12 +3088,13 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                      1,
                      this_machine(tools.ffmpeg.path, format_version(tools.ffmpeg.version))};
     const bool timed_out = watch.timed_out() || watch.any_job_timed_out();
+    StillsFfmpeg stills_ffmpeg(tools.ffmpeg);  // the FFmpeg this run used
     const bool written = write_results(arguments, comparisons, cancelled,
                                        arguments.timeout || arguments.video_timeout ? std::optional(timed_out)
                                                                                     : std::nullopt,
                                        record,
                                        profile_json(chosen, scores, options_from_settings(arguments, gpu_from_settings)),
-                                       fields, *progress);
+                                       fields, stills_ffmpeg, *progress);
     *stage = RunStage::results_given;
     // A video below a --require bar, or with a weak segment (--fail-on-segments): its checks are made as the
     // results are written.

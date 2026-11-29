@@ -465,7 +465,7 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
                 print_error(text);
             }
         };
-        take_saved_segments_of_scores(output, Settings::load(), asked, note);
+        take_saved_segments_of_scores(output, settings, asked, note);
     }
     if (const std::optional<std::string> refused = segments_refusal(output.segments, asked)) {
         throw UsageError(*refused);

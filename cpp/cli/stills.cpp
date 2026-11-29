@@ -84,16 +84,17 @@ void write_side_by_side(const std::string& ffmpeg, const std::filesystem::path& 
     }
 }
 
-// FFmpeg, as compare finds it; checked once.
-const std::string& stills_ffmpeg() {
-    static const ToolStatus tool = check_tool("ffmpeg", Settings::load());
-    if (!tool.runnable) {
-        throw std::runtime_error("FFmpeg is needed for the stills: " + tool.error);
-    }
-    return tool.path;
-}
-
 }  // namespace
+
+const std::string& StillsFfmpeg::path() {
+    if (!tool_) {
+        tool_ = check_tool("ffmpeg", *settings_);
+    }
+    if (!tool_->runnable) {
+        throw std::runtime_error("FFmpeg is needed for the stills: " + tool_->error);
+    }
+    return tool_->path;
+}
 
 std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::string& from, std::size_t count,
                                      const SegmentRules& rules) {
@@ -158,8 +159,8 @@ std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::
     return ordered;
 }
 
-bool write_stills(std::vector<TestVideo>& videos, const std::string& from, std::size_t count,
-                  const SegmentRules& rules, const std::filesystem::path& folder,
+bool write_stills(std::vector<TestVideo>& videos, StillsFfmpeg& stills_ffmpeg, const std::string& from,
+                  std::size_t count, const SegmentRules& rules, const std::filesystem::path& folder,
                   const std::function<void(const std::string&)>& message,
                   const std::function<void(const std::string&)>& failed) {
     bool all = true;
@@ -176,7 +177,7 @@ bool write_stills(std::vector<TestVideo>& videos, const std::string& from, std::
             continue;
         }
         try {
-            const std::string& ffmpeg = stills_ffmpeg();
+            const std::string& ffmpeg = stills_ffmpeg.path();
             const FrameComparison comparison = FrameComparison::from_result(*video.result);
             // As Video Compare's Export frame as PNG: HDR mapped to SDR white
             // (100 nits), SDR as it is; a file outlives the display.

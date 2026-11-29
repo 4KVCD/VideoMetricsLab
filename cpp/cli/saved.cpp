@@ -114,6 +114,7 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
         }
     };
     const auto failed = [](const std::string& text) { print_error(text); };
+    StillsFfmpeg stills_ffmpeg(settings);
     std::vector<std::string> asked;
     for (const Group& group : groups) {
         for (const TestVideo& video : group.videos) {
@@ -157,7 +158,7 @@ bool report_groups(SavedArguments arguments, const Settings& settings, std::vect
                 write_segment_files(videos, rules, python_path(*output.segments_dir), message, failed) && written;
         }
         if (output.stills) {
-            written = write_stills(videos, output.stills_from.value_or("worst"),
+            written = write_stills(videos, stills_ffmpeg, output.stills_from.value_or("worst"),
                                    static_cast<std::size_t>(output.stills_count.value_or(5)), rules,
                                    python_path(*output.stills), message, failed) &&
                       written;
