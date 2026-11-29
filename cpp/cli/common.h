@@ -185,12 +185,16 @@ public:
     }
 
     // Shows `text`, the line of the video of job `index`; `shape` is what it
-    // says apart from its figures (line_shape).
+    // says apart from its figures (line_shape). Not once the video has ended
+    // (finished): a stopped video's tasks may still tell their state.
     void job(std::size_t index, const std::string& text, const LineShape& shape) {
         if (quiet_ || jsonl_) {  // (jsonl: job_event)
             return;
         }
         const std::lock_guard lock(mutex_);
+        if (ended_.contains(index)) {
+            return;
+        }
         if (!redraw_) {
             const Clock::time_point now = Clock::now();
             const auto last = last_written_.find(index);
@@ -219,6 +223,7 @@ public:
     // "partial", "failed", "cancelled", "timed_out") where given, and `text`.
     void finished(std::size_t index, const std::string& text, const char* status = nullptr) {
         const std::lock_guard lock(mutex_);
+        ended_.insert(index);
         if (jsonl_) {
             nlohmann::ordered_json event{{"event", "video_done"}};
             if (status != nullptr) {
@@ -226,7 +231,6 @@ public:
             }
             event["text"] = text;
             last_event_.erase(index);
-            ended_.insert(index);
             write_event(with_job(index, std::move(event)));
             return;
         }
@@ -367,8 +371,8 @@ private:
     const bool redraw_;
     const bool jsonl_;
     const Clock::time_point began_;
-    // --progress jsonl: each job's keys (name_job), when each last had an
-    // event (job_event), and those that ended.
+    // --progress jsonl: each job's keys (name_job) and when each last had an
+    // event (job_event). The jobs that ended (finished), in both forms.
     std::map<std::size_t, nlohmann::ordered_json> jobs_;
     std::map<std::size_t, Clock::time_point> last_event_;
     std::set<std::size_t> ended_;
