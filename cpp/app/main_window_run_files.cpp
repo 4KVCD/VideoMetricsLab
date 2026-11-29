@@ -429,9 +429,15 @@ std::vector<ExportedRun> MainWindow::exported_runs() const {
             continue;
         }
         run_of_row[row_data->path] = runs.size();
-        runs.push_back({std::shared_ptr<const ComparisonResult>(run, &run->result), run->label,
-                        row_data->metric_failures, display_of(run->result, row_data->cvvdp_preset), {},
-                        facts_of(*row_data, *run), run->record, variant_of(*row_data)});
+        runs.push_back({std::shared_ptr<const ComparisonResult>(run, &run->result),
+                        run->label,
+                        row_data->metric_failures,
+                        display_of(run->result, row_data->cvvdp_preset),
+                        {},
+                        facts_of(*row_data, *run),
+                        run->record,
+                        variant_of(*row_data),
+                        run->from_saved_scores});
     }
     // Another display's CVVDP is listed with the video it was scored for: in
     // its row's entry, or as an entry of its own where that row has no
@@ -441,10 +447,18 @@ std::vector<ExportedRun> MainWindow::exported_runs() const {
         std::shared_ptr<const ComparisonResult> result(run, &run->result);
         const std::string display = display_of(run->result, row_data->cvvdp_preset);
         if (const auto parent = run_of_row.find(*row_data->cvvdp_display_of); parent != run_of_row.end()) {
-            runs[parent->second].other_displays.push_back({display, std::move(result), facts_of(*row_data, *run)});
+            runs[parent->second].other_displays.push_back(
+                {display, std::move(result), facts_of(*row_data, *run), run->from_saved_scores});
         } else {
-            runs.push_back({std::move(result), run->label, row_data->metric_failures, display, {},
-                            facts_of(*row_data, *run), run->record, *row_data->cvvdp_display_of});
+            runs.push_back({std::move(result),
+                            run->label,
+                            row_data->metric_failures,
+                            display,
+                            {},
+                            facts_of(*row_data, *run),
+                            run->record,
+                            *row_data->cvvdp_display_of,
+                            run->from_saved_scores});
         }
     }
     for (const GraphPanel::Run& graphed : graph_panel_->runs()) {

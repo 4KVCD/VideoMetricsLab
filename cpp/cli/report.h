@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "test_video.h"
+#include "vml/results_document.h"
 
 namespace vml::cli {
 
@@ -21,7 +22,7 @@ struct CompareArguments;
 // A video's metrics, each as the reports give it: its score, and the
 // statistics the Metric Graphs tab shows (results_summary.h's
 // metric_summary).
-using Summaries = std::map<std::string, nlohmann::ordered_json>;
+using Summaries = MetricSummaries;
 
 // Each video's summaries of the metrics it asked for that were scored:
 // worked out once for the tables and the JSON (the statistics sort every
@@ -47,10 +48,11 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
                           const std::vector<Summaries>& summaries, bool cancelled,
                           const std::optional<nlohmann::ordered_json>& difference = std::nullopt);
 
-// The run as --json writes it, in the shape of results_summary.h, which the
-// window's Export results saves too, with the run's record (`record`,
-// run_record.h) and each video's; with --difference, a "difference"
-// section: the two videos' paths and difference_metrics.
+// The run as --json writes it: each video's entry as the command line knows
+// it, through the builder the window's Export results uses too
+// (results_document.h), with the run's record (`record`, run_record.h); with
+// --difference, a "difference" section: the two videos' paths and
+// difference_metrics.
 nlohmann::ordered_json results_document(const VideoInfo& source, const std::vector<TestVideo>& videos,
                                         const std::vector<Summaries>& summaries, bool cancelled,
                                         const std::optional<nlohmann::ordered_json>& difference = std::nullopt,

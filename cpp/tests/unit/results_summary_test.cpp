@@ -5,6 +5,12 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
+#include <vector>
+
+#include "vml/metrics.h"
+#include "vml/results_document.h"
+
 namespace vml {
 namespace {
 
@@ -39,6 +45,90 @@ TEST(ResultsSummary, HasTheBandsAndSecondsAndCsvColumnsOfEveryVideo) {
               "cvvdp_displays.1.score\r\n"
               "\"a,b.mkv\",82.0,,,,,\r\n"
               "c.mkv,,\"say \"\"hi\"\"\",,\"[\"\"x\"\"]\",9.0,8.0\r\n");
+}
+
+// The results document's builder, which both programs' entries go through:
+// each key where the entry has it, in one order, the metrics in the app's;
+// failure codes only where every one is known (the window knows none).
+TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
+    ComparisonResult result;
+    result.compared_frame_count = 2;
+    result.metric_results.add(FrameMetricResult{"vmaf", {0, 1}, {0.0, 0.1}, {90, 80}, {}});
+    result.metric_results.add(FrameMetricResult{"psnr", {0, 1}, {0.0, 0.1}, {40, 30}, {}});
+    const MetricSummaries summaries{{"psnr", *metric_summary(result, "psnr")},
+                                    {"vmaf", *metric_summary(result, "vmaf")}};
+    ResultsEntry full{"t.mkv", "r.mkv", "t [without film grain]", "partial"};
+    full.notes = {"a note"};
+    full.note_codes = {"a_code"};
+    full.csv = "t.csv";
+    full.failures = {{"cvvdp", "no GPU", "no_gpu"}};
+    full.result = &result;
+    full.from_saved_scores = false;
+    full.summaries = &summaries;
+    full.variant_of = "t.mkv";
+    ResultsDisplay display{"standard_4k"};
+    display.error = "no GPU";
+    display.error_code = "no_gpu";
+    full.displays = {display};
+    full.gate = {{"passed", true}};
+    const nlohmann::ordered_json entry = results_entry(full);
+    std::vector<std::string> keys;
+    for (const auto& item : entry.items()) {
+        keys.push_back(item.key());
+    }
+    const std::vector<std::string> first{"path",
+                                         "reference",
+                                         "label",
+                                         "status",
+                                         "notes",
+                                         "note_codes",
+                                         "csv",
+                                         "failed_metrics",
+                                         "failed_metric_codes",
+                                         "from_saved_scores",
+                                         "compared_frames",
+                                         "frame_sync",
+                                         "vmaf_model",
+                                         "reference_crop",
+                                         "test_crop",
+                                         "metrics",
+                                         "variant_of",
+                                         "cvvdp_displays"};
+    ASSERT_GE(keys.size(), first.size());
+    EXPECT_EQ(std::vector<std::string>(keys.begin(), keys.begin() + first.size()), first);
+    EXPECT_EQ(keys.back(), "gate");
+    std::vector<std::string> in_app_order;
+    for (const MetricDefinition& metric : metrics()) {
+        if (summaries.contains(std::string(metric.key))) {
+            in_app_order.emplace_back(metric.key);
+        }
+    }
+    std::vector<std::string> listed;
+    for (const auto& item : entry.at("metrics").items()) {
+        listed.push_back(item.key());
+    }
+    EXPECT_EQ(listed, in_app_order);
+    EXPECT_EQ(entry.at("variant_of"), "t.mkv");
+    const nlohmann::ordered_json& shown = entry.at("cvvdp_displays").at(0);
+    EXPECT_EQ(shown.at("error_code"), "no_gpu");
+    EXPECT_FALSE(shown.contains("from_saved_scores"));  // no result
+    EXPECT_FALSE(shown.contains("timings"));            // the video's are its
+
+    ResultsEntry bare{"u.mkv", "r.mkv", "u", "failed"};
+    bare.failures = {{"vmaf", "it failed", ""}};
+    const nlohmann::ordered_json plain = results_entry(bare);
+    EXPECT_TRUE(plain.contains("failed_metrics"));
+    for (const char* key :
+         {"failed_metric_codes", "metrics", "from_saved_scores", "cvvdp_displays", "gate", "notes", "csv", "stills"}) {
+        EXPECT_FALSE(plain.contains(key)) << key;
+    }
+    EXPECT_TRUE(plain.at("variant_of").is_null());
+
+    EXPECT_EQ(results_status(true, true, false, false), "ok");
+    EXPECT_EQ(results_status(true, true, true, false), "partial");
+    EXPECT_EQ(results_status(false, false, false, true), "cancelled");
+    EXPECT_EQ(results_status(false, false, true, true), "failed");
+    EXPECT_EQ(results_status(false, true, false, false), "partial");
 }
 
 }  // namespace
