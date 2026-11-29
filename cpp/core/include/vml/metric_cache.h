@@ -172,10 +172,11 @@ bool made_as_chosen(const std::string& key, const std::optional<std::string>& ch
 std::filesystem::path metric_path(const std::filesystem::path& directory, const MetricRequestSpec& spec);
 
 // Whether a run asking for `spec` takes the saved score `file` of the
-// comparison `folder`, made with `made`: the one file the run reads for it
-// (metric_path), answering the request, made where the metric is set to be
-// calculated (`choice`, made_as_chosen). Saved Results' "the one the Videos
-// tab would use".
+// comparison `folder`, made with `made`: a file the run reads for it
+// (metric_path; for SSIMULACRA2 and Butteraugli, the file of the
+// implementation that made it), answering the request, made where the metric
+// is set to be calculated (`choice`, made_as_chosen). Saved Results' "the one
+// the Videos tab would use".
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
                const MetricProvenance& made, const std::optional<std::string>& choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos);

@@ -367,12 +367,6 @@ ComparedRange range_of(const CompareArguments& arguments) {
     return time_range_of(0, arguments.duration_ms.value_or(0));
 }
 
-// The Vship build SSIMULACRA2, Butteraugli and CVVDP run on: --vship's, or
-// the one the window gives new videos.
-VshipBuild vship_build(const CompareArguments& arguments, const Settings& settings) {
-    return arguments.vship ? vship_build_from(*arguments.vship) : default_vship_build(settings.default_vship_build);
-}
-
 // The maker --gpu-decode names: automatic for its "auto", and without it.
 GpuVendor gpu_maker(const std::optional<std::string>& word) {
     return word ? gpu_vendor_named(*word).value_or(GpuVendor::automatic) : GpuVendor::automatic;
@@ -414,15 +408,18 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
                         const std::vector<std::string>& metric_keys) {
     const std::optional<std::string> vmaf_on = vmaf_where(arguments);
     VmafOptions options;
+    settings.take_default_routes(options);  // as the window's new videos; each flag given overrides its route
     // --gpu-decode turns GPU decoding on, whatever Settings say.
-    options.gpu_decode = arguments.gpu_decode || (settings.default_gpu_decode && !arguments.no_gpu_decode);
+    options.gpu_decode = arguments.gpu_decode || (options.gpu_decode && !arguments.no_gpu_decode);
     options.gpu_vendor = gpu_vendor_for(options.gpu_decode, gpu_maker(arguments.gpu_decode));
     options.vvc_on_gpu = arguments.vvc_decoder ? *arguments.vvc_decoder == "gpu" : settings.vvc_decode_on_gpu;
-    options.vmaf_on_gpu = vmaf_on ? *vmaf_on == "gpu" : settings.default_vmaf_on_gpu;
-    options.cambi_on_gpu = route_on_gpu(arguments.cambi_on, arguments, settings.default_cambi_on_gpu);
-    options.ciede2000_on_gpu = route_on_gpu(arguments.ciede2000_on, arguments, settings.default_ciede2000_on_gpu);
-    options.ms_ssim_on_gpu = route_on_gpu(arguments.ms_ssim_on, arguments, settings.default_ms_ssim_on_gpu);
-    options.vship_build = vship_build(arguments, settings);
+    options.vmaf_on_gpu = vmaf_on ? *vmaf_on == "gpu" : options.vmaf_on_gpu;
+    options.cambi_on_gpu = route_on_gpu(arguments.cambi_on, arguments, options.cambi_on_gpu);
+    options.ciede2000_on_gpu = route_on_gpu(arguments.ciede2000_on, arguments, options.ciede2000_on_gpu);
+    options.ms_ssim_on_gpu = route_on_gpu(arguments.ms_ssim_on, arguments, options.ms_ssim_on_gpu);
+    if (arguments.vship) {
+        options.vship_build = vship_build_from(*arguments.vship);
+    }
     options.n_threads = arguments.threads.value_or(0);
     options.n_subsample = arguments.subsample;
     options.scale_algorithm = arguments.scaler;

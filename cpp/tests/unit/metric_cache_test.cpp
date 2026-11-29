@@ -3339,6 +3339,33 @@ TEST(MetricCache, ARunTakesOnlyTheFileItsRequestReads) {
     EXPECT_TRUE(takes(four_k, four_k));
 }
 
+// A SSIMULACRA2 request that leaves the device open reads each
+// implementation's own file: a run with a GPU takes the GPU's score from its
+// file, and the CPU's only where the GPU cannot calculate it (the Saved
+// Results pick took neither, and fell back to the newest).
+TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
+    const MetricRequestSpec asked = analysis_request(VmafOptions{}, {"ssimulacra2"}, automatic_perceptual_backends,
+                                                     CvvdpSettings{}, VideoInfo{}, VideoInfo{})
+                                        .metrics.at(0);
+    const std::filesystem::path folder = "comparison";
+    MetricProvenance gpu;
+    gpu.compute_backend = "gpu";
+    gpu.implementation_compatibility_id = score_identity::vship_gpu("ssimulacra2");
+    MetricProvenance cpu;
+    cpu.compute_backend = "cpu";
+    cpu.implementation_compatibility_id = score_identity::libjxl_cpu("ssimulacra2");
+    const auto takes = [&](const MetricProvenance& made, const MetricProvenance& filed, bool gpu_can) {
+        MetricRequestSpec file = asked;  // as a score made by `filed` is saved
+        file.implementation_compatibility_id = filed.implementation_compatibility_id;
+        return run_takes(folder, asked, metric_path(folder, file), made, std::string("gpu"),
+                         [gpu_can](const std::string&) { return gpu_can; }, {});
+    };
+    EXPECT_TRUE(takes(gpu, gpu, true));
+    EXPECT_FALSE(takes(cpu, cpu, true));
+    EXPECT_TRUE(takes(cpu, cpu, false));
+    EXPECT_FALSE(takes(gpu, cpu, true));  // not the file its implementation is saved in
+}
+
 // Arrays come back from an .npz file as they went in, text past ASCII too,
 // and a file that is not one reads as none.
 TEST(Npz, ReadsWhatItWrites) {

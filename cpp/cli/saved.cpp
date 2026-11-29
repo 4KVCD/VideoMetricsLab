@@ -16,6 +16,7 @@
 #include "test_video.h"
 #include "stills.h"
 #include "weak_report.h"
+#include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/saved_index.h"
 #include "vml/metrics.h"
@@ -28,6 +29,7 @@
 #include "vml/run_file.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
+#include "vml/vship.h"
 
 namespace vml::cli {
 
@@ -274,14 +276,21 @@ std::vector<const SavedComparison*> saved_named(const std::vector<SavedCompariso
 
 namespace {
 
+// The "videos" pick's question for this command, its Vship GPUs checked when first asked (a metric
+// with two or more saved scores, one made on the GPU), as a compare checks them.
+VideosWouldUse videos_would_use(const Settings& settings) {
+    return VideosWouldUse(
+        settings, [](VshipBuild build) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); });
+}
+
 // A saved comparison with each metric's score the one Settings' rule picks, as the window's Saved Results
 // has it (saved_scores_by_rule); each file read once, its first usable read passed to `used`.
 std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
-    const SavedComparison& comparison, const Settings& settings,
+    const SavedComparison& comparison, const Settings& settings, VideosWouldUse& would_use,
     const std::function<void(const std::filesystem::path&)>& used = {}) {
     SavedScoreReads reads;
     const std::map<std::string, std::filesystem::path> chosen =
-        saved_scores_by_rule(comparison, saved_score_rule(settings), reads);
+        saved_scores_by_rule(comparison, saved_score_rule(settings), reads, &would_use);
     const auto read = [&reads, &used](const std::filesystem::path& file) {
         std::optional<SavedScore> score;
         if (const auto kept = reads.find(file); kept != reads.end()) {
@@ -321,7 +330,8 @@ ComparisonResult read_comparison(const std::string& item, const std::filesystem:
     if (found.size() > 1) {
         throw std::runtime_error("more than one saved comparison's ID begins with it; give more of it");
     }
-    std::optional<std::pair<ComparisonResult, std::string>> loaded = load_by_rule(*found.front(), settings);
+    VideosWouldUse would_use = videos_would_use(settings);
+    std::optional<std::pair<ComparisonResult, std::string>> loaded = load_by_rule(*found.front(), settings, would_use);
     if (!loaded) {
         throw std::runtime_error("its saved scores could not be read");
     }
@@ -382,15 +392,9 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
     const std::vector<SavedComparison> all = list_saved_comparisons(folder);
     if (arguments.action == "list") {
         std::vector<const SavedComparison*> shown;
-        // As the Saved Results tab's Filter: surrounding spaces ignored, case
-        // as the file system compares names.
-        const std::string filter =
-            arguments.filter ? platform::name_as_compared(python_strip(*arguments.filter)) : std::string();
+        const SavedFilter filter(arguments.filter.value_or(""));  // the Saved Results tab's
         for (const SavedComparison& comparison : all) {
-            const std::vector<std::string> texts = comparison.filter_texts();
-            if (filter.empty() || std::any_of(texts.begin(), texts.end(), [&filter](const std::string& text) {
-                    return platform::name_as_compared(text).find(filter) != std::string::npos;
-                })) {
+            if (filter.matches(comparison)) {
                 shown.push_back(&comparison);
             }
         }
@@ -449,6 +453,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
         return missing ? exit_input : ok ? exit_ok : exit_failed;
     }
     std::vector<Group> groups;
+    VideosWouldUse would_use = videos_would_use(settings);
     for (const SavedComparison* comparison : named) {
         // Which file each metric's score came from (the first usable, the
         // rule's pick first, as load_saved_comparison takes them): its time
@@ -462,7 +467,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
             }
         };
         std::optional<std::pair<ComparisonResult, std::string>> loaded =
-            load_by_rule(*comparison, settings, used);
+            load_by_rule(*comparison, settings, would_use, used);
         if (!loaded) {
             print_error(saved_id(*comparison).substr(0, 12) + ": its saved scores could not be read");
             ok = false;

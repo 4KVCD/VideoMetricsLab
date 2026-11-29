@@ -263,6 +263,11 @@ std::optional<std::string> read_file(const std::filesystem::path& path);
 // Elsewhere, as it is.
 std::string name_as_compared(std::string_view name);
 
+// A name in the form a person types it: on macOS, whose file systems keep or
+// give names decomposed (NFD: "e" and its accent apart), composed (NFC);
+// elsewhere, as it is. Text that is not UTF-8 is kept as it is.
+std::string composed_as_typed(std::string_view name);
+
 // A path as UTF-8 text, and back; the app keeps paths as UTF-8.
 std::string path_text(const std::filesystem::path& path);
 std::filesystem::path path_from_text(std::string_view utf8);

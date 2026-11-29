@@ -845,6 +845,8 @@ std::filesystem::path executable_path() {
 
 std::string path_text(const std::filesystem::path& path) { return narrow(path.native()); }
 
+std::string composed_as_typed(std::string_view name) { return std::string(name); }
+
 std::string name_as_compared(std::string_view name) {
     std::wstring wide = widen(name);
     CharLowerBuffW(wide.data(), static_cast<DWORD>(wide.size()));

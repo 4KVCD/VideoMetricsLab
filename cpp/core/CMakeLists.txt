@@ -88,6 +88,7 @@ add_library(vml_core
     src/splot_library.cpp
     src/stats.cpp
     src/temp_files.cpp
+    src/text_case.cpp
     src/time_format.cpp
     src/update_check.cpp
     src/video.cpp

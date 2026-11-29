@@ -395,11 +395,10 @@ std::filesystem::path executable_path() {
 
 std::string path_text(const std::filesystem::path& path) { return path.string(); }
 
-std::string name_as_compared(std::string_view name) {
+std::string composed_as_typed(std::string_view name) {
 #ifdef __APPLE__
     // APFS and HFS+ keep or give names decomposed (NFD): "e" and an accent are
-    // two characters there and one in what the user typed. As the file system
-    // compares them, composed.
+    // two characters there and one in what the user typed. Composed (NFC).
     const CFStringRef text = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(name.data()),
                                                      static_cast<CFIndex>(name.size()), kCFStringEncodingUTF8, false);
     if (text == nullptr) {
@@ -420,6 +419,10 @@ std::string name_as_compared(std::string_view name) {
     return std::string(name);
 #endif
 }
+
+// As the file system compares names: macOS's ignore how an accent is
+// written; Linux's compare the bytes.
+std::string name_as_compared(std::string_view name) { return composed_as_typed(name); }
 
 std::filesystem::path path_from_text(std::string_view utf8) { return std::filesystem::path(utf8); }
 
