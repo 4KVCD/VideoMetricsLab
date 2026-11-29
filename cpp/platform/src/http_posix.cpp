@@ -230,7 +230,12 @@ HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout,
         const ProcessOutput output =
             run_program(curl_command(ends[0]), timeout + std::chrono::seconds(5), options, stop);
         // The status is the output's last line (curl_config's write-out).
-        const std::string& text = output.standard_output;
+        // run_program ends every line it read with a newline, this one too:
+        // found after it, the status would be empty.
+        std::string text = output.standard_output;
+        if (!text.empty() && text.back() == '\n') {
+            text.pop_back();
+        }
         const std::size_t line = text.rfind('\n');
         const std::string code = line == std::string::npos ? text : text.substr(line + 1);
         response.status = code.empty() ? 0 : std::atoi(code.c_str());
