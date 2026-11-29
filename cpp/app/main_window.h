@@ -61,6 +61,7 @@
 #include "vml/results.h"
 #include "vml/run_line.h"
 #include "vml/run_record.h"
+#include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/video.h"
 #include "vml/weak_frames.h"
@@ -300,8 +301,9 @@ class MainWindow : public QMainWindow {
 
 public:
     // With the settings the program read as it started (main.cpp), so that
-    // they are read once.
-    explicit MainWindow(Settings settings);
+    // they are read once, and the process's Session (session.h), which must
+    // outlive the window.
+    MainWindow(Settings settings, Session& session);
     // Waits for the videos still being read, and ends a run: a thread must
     // not outlive its window.
     ~MainWindow() override;
@@ -413,8 +415,8 @@ private:
     void sync_frame_compare_soon();
     // A row's entry in Video Compare; nothing while it cannot be shown.
     std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_data) const;
-    // Keeps the black bars found in the saved scores' folder now named.
-    void use_crop_store();
+    // Sets up the saved scores' services as settings_ say now (session_).
+    void use_saved_scores_settings();
 
     // The title buttons (title_bar.h), made with the window: in VML Modern
     // in the app's title bar where the window has one, else at the tab bar's
@@ -603,10 +605,6 @@ private:
     // it), and taken down once done if it is still what the line says.
     void show_stream_status(const QString& text);
     void end_stream_status();
-    // The stream fingerprinter with `ffmpeg` and `ffprobe`, that reads
-    // nothing while Settings' "Recognize test videos remuxed" is off.
-    void use_stream_fingerprinter(const std::string& ffmpeg, const std::string& ffprobe);
-    void sync_remux_setting();
     void reload_saved_scores(const std::vector<int>& rows);
     std::vector<std::filesystem::path> cancel_cache_lookup();
     void on_cache_lookup_finished(ProbeWorker* worker);
@@ -933,6 +931,10 @@ private:
     void on_run_thread_finished(RunWorker* worker);
 
     Settings settings_;
+    // The process's (session.h): the saved scores' services, set up from
+    // settings_ as they change (use_saved_scores, recognise_test_remuxes)
+    // and from the FFmpeg found (use_tools).
+    Session& session_;
     std::optional<VideoInfo> source_info_;
     // The rows, in the table's order. Held by pointer: work that outlives a
     // reorder (a probe, a run) finds its row by identity or by path, never
@@ -1015,12 +1017,6 @@ private:
     std::vector<std::filesystem::path> stream_check_paths_;
     ProbeWorker* stream_check_worker_ = nullptr;
     std::vector<std::filesystem::path> stream_checking_paths_;  // the rows it reads
-    // Settings' "Recognize test videos remuxed", as the lookups' and the
-    // records' threads read it (sync_remux_setting).
-    std::shared_ptr<std::atomic<bool>> recognise_remuxes_ = std::make_shared<std::atomic<bool>>(false);
-    // Reads a test video's stream with the app's FFmpeg: the saved scores'
-    // stream fingerprinter while the setting is on, none while it is off.
-    std::function<std::optional<std::string>(const std::filesystem::path&, int, const CancelToken&)> stream_reader_;
     // The status line's text about a stream being read, to be taken down
     // when the reading ends if nothing replaced it.
     QString stream_status_;

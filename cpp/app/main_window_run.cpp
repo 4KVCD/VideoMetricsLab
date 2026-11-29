@@ -415,7 +415,6 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
 
 // Runs `jobs` on a RunWorker of their own, its signals wired to the window.
 void MainWindow::start_run_worker(std::vector<VmafJob> jobs) {
-    use_crop_store();  // black bars found are kept for the next run, beside the saved scores
     // A faked run (the developers' tools: main_window_dev.cpp) only this once.
     const FakeRun fake = std::exchange(fake_run_, FakeRun::none);
     dev_fake_run_active_ = fake != FakeRun::none;
@@ -1292,7 +1291,6 @@ void MainWindow::save_job_result(std::size_t job, const RowData& row_data, const
                          job_cvvdp_[job], result.source_info, result.distorted_info);
     ComparisonResult saved = result;  // the copy the write needs anyway
     take_current_rates(saved);        // a rate sampled since the video started
-    sync_remux_setting();
     file_writes_->submit(QStringLiteral("cache %1").arg(label),
                          [base = cache_folder(), identity = row_data.identity_path(), result = std::move(saved),
                           label = label.toStdString(), request, records = stream_records_,

@@ -32,6 +32,7 @@
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/process_start.h"
+#include "vml/session.h"
 #include "vml/settings.h"
 
 int main(int argc, char** argv) {
@@ -89,13 +90,14 @@ int main(int argc, char** argv) {
             choose_process_gpu(arguments.command == cli::Command::compare ? arguments.compare.gpu : std::nullopt,
                                scores_or_lists_gpus ? std::optional(chosen.settings.gpu) : std::nullopt);
         const bool gpu_from_settings = gpu_source == GpuChoiceSource::settings;
+        Session session;
         // The app's log on standard error: its failures always, everything
         // with --verbose.
         const bool verbose = arguments.command == cli::Command::compare && arguments.compare.verbose;
         app_log::log_to_console(verbose ? app_log::Level::info : app_log::Level::error);
         switch (arguments.command) {
             case cli::Command::compare:
-                return cli::compare(arguments.compare, chosen, gpu_from_settings);
+                return cli::compare(arguments.compare, chosen, gpu_from_settings, session);
             case cli::Command::bitrate:
                 return cli::bitrate(arguments.bitrate, chosen);
             case cli::Command::bdrate:

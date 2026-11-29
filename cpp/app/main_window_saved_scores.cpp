@@ -31,6 +31,14 @@ std::filesystem::path MainWindow::cache_folder() const {
     return settings_.cache_dir_path().value_or(default_cache_dir());
 }
 
+void MainWindow::use_saved_scores_settings() {
+    // The black bars found are kept with the saved scores, in the folder
+    // Settings names now, and a remuxed test video keeps its scores while
+    // Settings' "Recognize test videos remuxed" is on.
+    session_.use_saved_scores({cache_folder()});
+    session_.recognise_test_remuxes(settings_.recognise_test_remuxes);
+}
+
 AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool with_their_planes) const {
     // The row's request as runs save it and lookups ask for it: one place,
     // so that a lookup never asks with other settings than a run saves under.
@@ -84,7 +92,6 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
     append(asked, stream_check_paths_);
     append(asked, stream_checking_paths_);
     cancel_stream_check();
-    sync_remux_setting();
     const int generation = ++cache_generation_;
     QStringList texts;
     std::map<QString, SavedScoresQuery> queries;
@@ -131,7 +138,7 @@ void MainWindow::start_stream_check() {
     // after the other rows' lookups, by a lookup of its own that nothing
     // waits for (a run cancels it: the row is calculated instead).
     if (stream_check_paths_.empty() || stream_check_worker_ != nullptr || !source_info_ || run_active_ ||
-        closing_ || !settings_.use_cache || !recognise_remuxes_->load()) {
+        closing_ || !settings_.use_cache || !session_.recognises_test_remuxes()) {
         return;
     }
     QStringList texts;
@@ -211,19 +218,6 @@ void MainWindow::end_stream_status() {
     stream_status_.clear();
 }
 
-void MainWindow::use_stream_fingerprinter(const std::string& ffmpeg, const std::string& ffprobe) {
-    stream_reader_ = stream_fingerprinter_using(ffmpeg, ffprobe);
-    sync_remux_setting();
-}
-
-void MainWindow::sync_remux_setting() {
-    recognise_remuxes_->store(settings_.recognise_test_remuxes);
-    // Off: no fingerprinter, so test videos are known by their files only,
-    // and nothing is remembered of a file looked up meanwhile (a reader
-    // that answered nothing would have its nothing kept until a restart).
-    set_stream_fingerprinter(settings_.recognise_test_remuxes ? stream_reader_ : StreamFingerprinter());
-}
-
 void MainWindow::reload_saved_scores(const std::vector<int>& rows) {
     // Looks the rows' saved scores up again after a change to what they ask
     // for (the Python app's _reload_cached_for_rows): scores saved since the
@@ -295,7 +289,6 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     // to keep these scores (with Settings' "Recognize test videos remuxed"):
     // read as after a run's save, apart from the writes; queued only where
     // none is recorded, so a video whose stream is says nothing.
-    sync_remux_setting();
     // Recorded with the test video's rate, which a remux must have to be
     // found: a row is looked up as it is added, before its video is read, and
     // its request has no rate then; the saved comparison has its video's.

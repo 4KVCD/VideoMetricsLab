@@ -26,6 +26,7 @@
 #include <utility>
 
 #include "main_window.h"
+#include "test_session.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "vml/metrics.h"
@@ -248,7 +249,7 @@ TEST(MetricList, PlanesTipsAreTheirMetrics) {
 class MetricsPanelInWindow : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
-        window_ = new MainWindow(Settings::load());
+        window_ = new MainWindow(Settings::load(), test_session());
         window_->show();
         QApplication::processEvents();
     }

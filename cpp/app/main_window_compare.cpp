@@ -127,15 +127,4 @@ std::optional<FrameComparisonEntry> MainWindow::frame_comparison_entry(const Row
                                 nullptr, row_data.frame_identity};
 }
 
-void MainWindow::use_crop_store() {
-    // Black bars found are kept with the saved scores, in the folder
-    // Settings names now. Detection asks for the store on threads of its
-    // own, so the store holds the folder rather than reading the settings.
-    const std::filesystem::path folder = cache_folder();
-    set_crop_store([folder] {
-        std::filesystem::create_directories(folder);
-        return folder / black_bars_file;
-    });
-}
-
 }  // namespace vml::app

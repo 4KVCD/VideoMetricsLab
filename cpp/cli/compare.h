@@ -34,8 +34,8 @@ namespace vml::cli {
 
 // Runs the compare command with `chosen` settings; returns the exit code.
 // `gpu_from_settings`: the GPU scored on is the settings' (no --gpu, and
-// none named in the environment).
-int compare(const CompareArguments& arguments, const ChosenSettings& chosen, bool gpu_from_settings);
+// none named in the environment). `session`: the process's (session.h).
+int compare(const CompareArguments& arguments, const ChosenSettings& chosen, bool gpu_from_settings, Session& session);
 
 // The options left out of the command that the settings fill in, as they are
 // written (--metrics, --vship...): whether or not the run uses them.

@@ -204,7 +204,7 @@ const MetricColumn* metric_column_of(int column) {
 
 // ======================================================================= window
 
-MainWindow::MainWindow(Settings settings) : settings_(std::move(settings)) {
+MainWindow::MainWindow(Settings settings, Session& session) : settings_(std::move(settings)), session_(session) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
@@ -300,7 +300,7 @@ MainWindow::MainWindow(Settings settings) : settings_(std::move(settings)) {
     theme_refresh_due_ = false;
     // Light or dark changed (Settings, or Windows when following it).
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { theme_changed(); });
-    use_crop_store();  // black bars found are kept beside the saved scores
+    use_saved_scores_settings();
     check_ffmpeg(true);  // the start's check: both tools present, ffmpeg new enough
     // The rows say which metrics can be calculated here (CVVDP needs a GPU
     // Vship can use) without waiting for the GPU check that starts with the
@@ -1754,7 +1754,7 @@ std::set<std::string> MainWindow::extra_metrics_from_settings() const {
 }
 
 void MainWindow::on_default_settings_changed() {
-    use_crop_store();  // the saved results' folder may have changed
+    use_saved_scores_settings();  // also during a run: a save then reads them
     default_options_ = options_from_settings();
     default_extra_metric_keys_ = extra_metrics_from_settings();
     // Unlike the other defaults, film grain's is for every video without a
@@ -1819,8 +1819,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     tools_status_ = status;
     // A remuxed or moved reference, and a remuxed test video, keep their
     // saved scores (file_fingerprint.h).
-    set_video_fingerprinter(fingerprinter_using(status.ffmpeg.path, status.ffprobe.path));
-    use_stream_fingerprinter(status.ffmpeg.path, status.ffprobe.path);
+    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
     if (prompt) {
         log_tools(status, detected_gpu_vendors_);
     }
@@ -1949,8 +1948,7 @@ void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
     tools_status_ = status;
     // A remuxed or moved reference, and a remuxed test video, keep their
     // saved scores (file_fingerprint.h).
-    set_video_fingerprinter(fingerprinter_using(status.ffmpeg.path, status.ffprobe.path));
-    use_stream_fingerprinter(status.ffmpeg.path, status.ffprobe.path);
+    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
     log_tools(status, detected_gpu_vendors_);
     ffmpeg_found(status, folder);
     if (const std::optional<std::string> problem = settings_.save()) {
@@ -2020,8 +2018,7 @@ bool MainWindow::on_locate_ffmpeg() {
     tools_status_ = status;
     // A remuxed or moved reference, and a remuxed test video, keep their
     // saved scores (file_fingerprint.h).
-    set_video_fingerprinter(fingerprinter_using(status.ffmpeg.path, status.ffprobe.path));
-    use_stream_fingerprinter(status.ffmpeg.path, status.ffprobe.path);
+    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
     if (!status.ok()) {
         check_ffmpeg(false);  // the banner, and the setup's text, as they are now
         open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
