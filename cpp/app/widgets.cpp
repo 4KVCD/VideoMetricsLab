@@ -4,6 +4,7 @@
 #include <QAbstractSpinBox>
 #include <QHelpEvent>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QTextDocument>
 #include <QApplication>
 #include <QComboBox>
@@ -331,6 +332,8 @@ FillColumnTable::FillColumnTable(int rows, int columns, int fill_column, std::ve
                                  QWidget* parent)
     : QTableWidget(rows, columns, parent), fill_column_(fill_column), other_columns_(std::move(other_columns)) {
     connect(horizontalHeader(), &QHeaderView::sectionResized, this, &FillColumnTable::on_section_resized);
+    // Tab leaves the table for the next control; the arrows move between its cells.
+    setTabKeyNavigation(false);
 }
 
 void FillColumnTable::select_row_if_none_is(int row) {
@@ -1178,6 +1181,88 @@ void ReadoutLabel::remeasure() {
 }
 
 // --------------------------------------------------------------- QuietTabWidget
+
+namespace {
+
+// pass_ctrl_tab_up's: Ctrl+Tab ignored before the tab widget sees it goes on
+// to its parents, as a key it didn't take would; Ctrl+PgDn and Ctrl+PgUp
+// step through its tabs, round from the last to the first, as Ctrl+Tab does.
+class CtrlTabUp : public QObject {
+public:
+    explicit CtrlTabUp(QTabWidget* tabs) : QObject(tabs), tabs_(tabs) {}
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::KeyPress) {
+            auto* key = static_cast<QKeyEvent*>(event);
+            if ((key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) &&
+                key->modifiers().testFlag(Qt::ControlModifier)) {
+                key->ignore();
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QTabWidget* tabs_;
+};
+
+}  // namespace
+
+// Marks the tab widgets Ctrl+PgDn and Ctrl+PgUp step (ctrl_page_tabs_in).
+const char* const ctrl_page_tabs = "vmlCtrlPageTabs";
+
+void pass_ctrl_tab_up(QTabWidget* tabs) {
+    tabs->installEventFilter(new CtrlTabUp(tabs));
+    tabs->setProperty(ctrl_page_tabs, true);
+}
+
+QTabWidget* ctrl_page_tabs_in(QWidget* page) {
+    if (page == nullptr) {
+        return nullptr;
+    }
+    for (QTabWidget* tabs : page->findChildren<QTabWidget*>()) {
+        if (tabs->property(ctrl_page_tabs).toBool() && tabs->isVisible()) {
+            return tabs;
+        }
+    }
+    return nullptr;
+}
+
+void step_tab(QTabWidget* tabs, int step) {
+    const int count = tabs->count();
+    if (count < 2) {
+        return;
+    }
+    const int by = step > 0 ? 1 : count - 1;
+    for (int index = (tabs->currentIndex() + by) % count; index != tabs->currentIndex(); index = (index + by) % count) {
+        if (tabs->isTabEnabled(index) && tabs->isTabVisible(index)) {
+            tabs->setCurrentIndex(index);
+            return;
+        }
+    }
+}
+
+int WheelNotches::add(const QWheelEvent& event) {
+    if (event.phase() == Qt::ScrollBegin) {
+        rest_ = 0;  // a new gesture (its first event has no delta on the Mac)
+    }
+    const int delta = event.angleDelta().y();
+    if (event.phase() == Qt::ScrollMomentum || delta == 0) {
+        return 0;
+    }
+    const bool paused = event.timestamp() > last_ + pause_ms;
+    last_ = event.timestamp();
+    if (paused || event.modifiers() != modifiers_ || (rest_ != 0 && (delta > 0) != (rest_ > 0))) {
+        rest_ = 0;
+        modifiers_ = event.modifiers();
+    }
+    rest_ += delta;
+    const int notches = rest_ / 120;
+    rest_ -= notches * 120;
+    return notches;
+}
 
 void keep_focus_on_tab_click(QTabWidget* tabs) {
     // Before the tab changes (tabBarClicked comes first): a focus in the page

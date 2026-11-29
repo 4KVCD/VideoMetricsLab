@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "chart.h"
+#include "keyboard.h"
 #include "export_indicator.h"
 #include "main_window.h"
 #include "quick_save.h"
@@ -214,6 +215,20 @@ QWidget* Appearance::layouts_ = nullptr;
 QWidget* Appearance::padded_ = nullptr;
 QLabel* Appearance::padded_child_ = nullptr;
 
+QPushButton* window_button(QWidget& window, const QString& text) {
+    for (QPushButton* button : window.findChildren<QPushButton*>()) {
+        if (button->text() == text && button->isVisible()) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+void settle() {
+    QApplication::processEvents();  // the focus's change, then the ring's move queued after it
+    QApplication::processEvents();
+}
+
 // Every widget given a role is given one the style sheet styles: a role
 // misspelt, or one added without its rule, would be drawn as no role at all,
 // and only where the sheet is drawn.
@@ -262,11 +277,11 @@ TEST_F(Appearance, EveryRoleInTheWindowIsOneModernStyles) {
     EXPECT_EQ(graph_card->property("vmlRole").toString(), "card");
 }
 
-// Every table, list or chart on a tab that shows data has a save icon on its
+// Every table, list or chart on a tab that shows data has a save button on its
 // card (docs/ARCHITECTURE.md, "Exports"): the nearest card, framed box or, with
 // neither, the tab's page around it holds a SaveButton. A view that is not data
 // to save (a list of files to read, one to pick from) is marked so
-// (not_exported), with why where it is made. A new card without a save icon
+// (not_exported), with why where it is made. A new card without a save button
 // fails here.
 TEST_F(Appearance, EveryCardThatShowsDataHasASaveIcon) {
     const QTabWidget* tabs = nullptr;
@@ -306,7 +321,7 @@ TEST_F(Appearance, EveryCardThatShowsDataHasASaveIcon) {
             EXPECT_FALSE(holder->findChildren<SaveButton*>().isEmpty())
                 << tabs->tabText(index).toStdString() << ": " << view->metaObject()->className() << " "
                 << view->objectName().toStdString() << " in " << holder->metaObject()->className() << " "
-                << holder->objectName().toStdString() << " has no save icon on its card";
+                << holder->objectName().toStdString() << " has no save button on its card";
         }
     }
     EXPECT_GE(views, 8);  // the tabs' tables, lists and charts were found at all
@@ -334,6 +349,92 @@ TEST_F(Appearance, NoLineAboveTheWindowsTabsInModern) {
         EXPECT_EQ(bar.pixelColor(selected.center().x(), y), ground) << "above the selected tab, row " << y;
         EXPECT_EQ(bar.pixelColor(other.center().x(), y), ground) << "above another tab, row " << y;
     }
+}
+
+// The control the keys moved to has a ring of the accent around it in VML
+// Modern, whose style sheet draws the buttons' own focus too faintly to see
+// (keyboard.h); a click takes the ring away, as on Windows.
+namespace {
+
+// Counts a widget's paints and restacks.
+struct PaintCount : QObject {
+    int count = 0;
+    bool eventFilter(QObject* /*watched*/, QEvent* event) override {
+        count += event->type() == QEvent::Paint || event->type() == QEvent::ZOrderChange ? 1 : 0;
+        return false;
+    }
+};
+
+}  // namespace
+
+TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
+    window_->activateWindow();
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::activeWindow(), window_);
+    QPushButton* add = window_button(*window_, "Add files");
+    ASSERT_NE(add, nullptr);
+    add->clearFocus();  // focused anew
+    add->setFocus(Qt::TabFocusReason);
+    settle();
+    ASSERT_TRUE(keyboard::focus_visible());
+    keyboard::FocusRing* ring = keyboard::ring_in(window_);
+    ASSERT_NE(ring, nullptr);
+    ASSERT_TRUE(ring->isVisible());
+    const QRect button(add->mapTo(window_, QPoint()), add->size());
+    const int out = keyboard::FocusRing::gap + keyboard::FocusRing::width;
+    EXPECT_EQ(ring->geometry(), button.adjusted(-out, -out, out, out));
+    // Drawn in the accent, along the middle of its top edge, over what is under it.
+    const QImage drawn = window_->grab().toImage();
+    EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out), accent);
+    EXPECT_EQ(drawn.pixelColor(button.center().x(), button.top() - out + 1), accent);
+    // Asked again with nothing moved (a parent's layout, a label changed by
+    // Video Compare's playback), it is neither painted nor raised again.
+    settle();
+    PaintCount paints;
+    ring->installEventFilter(&paints);
+    ring->follow(add);
+    settle();
+    EXPECT_EQ(paints.count, 0);
+    ring->removeEventFilter(&paints);
+
+    const QPointF at(4, 4);
+    QMouseEvent press(QEvent::MouseButtonPress, at, add->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton,
+                      Qt::NoModifier);
+    QApplication::sendEvent(add, &press);
+    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(-50, -50), add->mapToGlobal(QPointF(-50, -50)),
+                        Qt::LeftButton, Qt::NoButton, Qt::NoModifier);  // released off it: not a click
+    QApplication::sendEvent(add, &release);
+    settle();
+    EXPECT_FALSE(keyboard::focus_visible());
+    EXPECT_FALSE(ring->isVisible());
+}
+
+// A tab switched to by a key hands the focus to its page's first control (as
+// Qt has it), which is not one the keys moved to: no ring, so Video Compare's
+// Space plays rather than pressing its first button (seen on the test VM:
+// Ctrl+4, then Space, went to the previous test video).
+TEST_F(Appearance, ATabSwitchedToLeavesTheControlItHandsTheFocusToUnringed) {
+    window_->activateWindow();
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::activeWindow(), window_);
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(0);
+    QPushButton* add = window_button(*window_, "Add files");
+    ASSERT_NE(add, nullptr);
+    add->clearFocus();
+    add->setFocus(Qt::TabFocusReason);
+    settle();
+    ASSERT_TRUE(keyboard::focus_visible());
+    tabs->setCurrentIndex(3);  // Video Compare, as Ctrl+4 opens it
+    settle();
+    ASSERT_NE(QApplication::focusWidget(), add);
+    EXPECT_TRUE(tabs->currentWidget()->isAncestorOf(QApplication::focusWidget()));  // handed over, as Qt has it
+    EXPECT_FALSE(keyboard::focus_visible());
+    tabs->tabBar()->setFocus(Qt::BacktabFocusReason);  // Shift+Tab shows it again
+    settle();
+    EXPECT_TRUE(keyboard::focus_visible());
+    tabs->setCurrentIndex(0);
 }
 
 // The names of `widget`'s named parents, nearest first: where a control
@@ -617,6 +718,23 @@ TEST_F(Appearance, MetricHeadingsFitTheirColumns) {
         }
     }
     EXPECT_EQ(long_heading.count(QLatin1Char('\n')), 1) << long_heading.toStdString();
+}
+
+// The gap between the Videos table's heading row and the table follows a
+// live text size change, as the containers' room does (#288's review): set
+// once from theme::scaled when the window was built, it stayed 8 pixels.
+// Its height is its layout's room (theme::modern_margins, which sets it
+// again at each new text size), not a fixed height. A test cannot change
+// the text size live: apply_text_size sets the application font back to
+// Windows' Text size.
+TEST_F(Appearance, TheTablesHeadingGapFollowsTheTextSize) {
+    auto* gap = window_->findChild<QWidget*>("tableHeadingGap");
+    ASSERT_NE(gap, nullptr);
+    ASSERT_NE(gap->layout(), nullptr);
+    EXPECT_EQ(gap->layout()->contentsMargins(), QMargins(0, theme::scaled(8), 0, 0));
+    EXPECT_EQ(gap->maximumHeight(), QWIDGETSIZE_MAX);  // not fixed
+    gap->layout()->activate();
+    EXPECT_EQ(gap->sizeHint().height(), theme::scaled(8));
 }
 
 // Light's looks: Dim's and Desert's colours in place of Light's, Desert's

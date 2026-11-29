@@ -186,7 +186,7 @@ public:
     std::map<std::string, QCheckBox*> export_item_boxes;
     std::map<std::string, QCheckBox*> export_format_boxes;  // by export_format_keys' key
     QComboBox* export_form = nullptr;
-    // Quick saves: a box for each format a save icon writes data in.
+    // Quick saves: a box for each format a save button writes data in.
     std::map<std::string, QCheckBox*> quick_format_boxes;  // by export_format_keys' key
     QCheckBox* after_run_box = nullptr;
     QComboBox* after_run_place = nullptr;
@@ -237,6 +237,8 @@ public:
     QCheckBox* remember_videos = nullptr;
     QCheckBox* check_updates = nullptr;
     QCheckBox* confirm_close = nullptr;
+    QCheckBox* keyboard_shortcuts = nullptr;
+    QPushButton* shortcuts_list_button = nullptr;
     // Notifications (settings_notifications.cpp): when, the services and
     // their keys, how the keys are stored, and the message's templates with
     // their preview.
@@ -309,6 +311,10 @@ signals:
     void restart_needed(const QString& what);
     // How test videos' names are shown changed (Video names).
     void video_names_changed();
+    // Keyboard shortcuts was clicked: the window shows its list.
+    void shortcuts_requested();
+    // Use the keyboard shortcuts was ticked or unticked (saved).
+    void keyboard_shortcuts_changed();
 
 private:
     QGroupBox* build_ffmpeg_box();

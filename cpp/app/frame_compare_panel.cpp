@@ -1,5 +1,6 @@
 #include "frame_compare_panel.h"
 
+#include <QAbstractButton>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
@@ -11,6 +12,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QLineEdit>
+#include <QTabBar>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
@@ -20,14 +22,20 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <stdexcept>
 #include <thread>
 
 #include "i18n.h"
+#include "key_bindings.h"
+#include "shortcuts.h"
+#include "keyboard.h"
 #include "key_guide.h"
 #include "metric_order.h"
 #include "text_panel.h"
@@ -424,6 +432,13 @@ FrameComparePanel::FrameComparePanel(std::function<std::string()> ffmpeg, Previe
     qRegisterMetaType<DetectedCrops>();
     // The frame line's scores in the metrics' new order (score_text).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { update_frame_line(); });
+    // A click on the video, once a double-click can no longer follow it.
+    click_timer_.setSingleShot(true);
+    connect(&click_timer_, &QTimer::timeout, this, [this] {
+        if (const std::string action = action_for_gesture("click"); !action.empty()) {
+            run_compare_action(action);
+        }
+    });
     auto* root = new QVBoxLayout(this);
 
     // The rows above the view, a toolbar of their own in VML Modern; the
@@ -457,7 +472,6 @@ FrameComparePanel::FrameComparePanel(std::function<std::string()> ffmpeg, Previe
 void FrameComparePanel::add_video_row(QBoxLayout* root) {
     auto* top = new QHBoxLayout;
     previous_video_button = new QPushButton(QString::fromUtf8("\xE2\x86\x90"));  // ←
-    previous_video_button->setToolTip(app::tr("Previous test video (Left arrow)"));
     connect(previous_video_button, &QPushButton::clicked, this, [this] { cycle_distorted(-1); });
     video_combo = new QComboBox;
     // The whole names (issue #200), cut to the room the row gives it: as wide
@@ -466,7 +480,6 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
     video_combo->setMinimumContentsLength(30);
     connect(video_combo, &QComboBox::currentIndexChanged, this, [this](int index) { on_video_selected(index); });
     next_video_button = new QPushButton(QString::fromUtf8("\xE2\x86\x92"));  // →
-    next_video_button->setToolTip(app::tr("Next test video (Right arrow)"));
     connect(next_video_button, &QPushButton::clicked, this, [this] { cycle_distorted(1); });
     // One zoom for the still frames and playback alike: switching between
     // them, or between the source and an encode, keeps the same view.
@@ -555,9 +568,9 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                                              "sound. Selectable and copyable."));
     PopupPanel::open_on_press(advanced_info_button, [this] { open_advanced_info(); });
     color_row->addWidget(advanced_info_button);
-    // The frame pair's save icon, at the top card's right end (issue #224):
+    // The frame pair's save button, at the top card's right end (issue #224):
     // this frame of the reference and of the test video, as PNG.
-    save_still_button = new SaveButton;
+    save_still_button = new SaveButton(app::tr("Save stills"), SaveKind::picture);
     save_still_button->why_not = [this] {
         return current_entry() == nullptr ? nothing_shown_text()
                : still_worker_ != nullptr ? app::tr("Saving...")
@@ -666,12 +679,27 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
     detail_label->setAlignment(Qt::AlignCenter);
     detail_label->set_text(app::tr("No frame selected."));
     root->addWidget(detail_label);
-    guide_label = new QLabel(app::tr("Hold S: show source   \xC2\xB7   \xE2\x86\x90/\xE2\x86\x92: switch test video   "
-                                     "\xC2\xB7   Space: play/pause"));
+    guide_label = new QLabel;
     guide_label->setAlignment(Qt::AlignCenter);
     theme::style(guide_label, "color: {muted};");
     guide_label->setWordWrap(true);
     root->addWidget(guide_label);
+    // The keys in that line and in the buttons' tooltips are the ones in use
+    // (Settings > Shortcuts).
+    show_keys();
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] { show_keys(); });
+}
+
+void FrameComparePanel::show_keys() {
+    guide_label->setText(video_compare_hint());
+    set_tip_before_shortcut(previous_video_button, action_text("previous_video"));
+    set_tip_before_shortcut(next_video_button, action_text("next_video"));
+    for (const auto& [button, id] : {std::pair{previous_video_button, "previous_video"}, std::pair{next_video_button, "next_video"}}) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        if (!keys.empty()) {
+            show_shortcut_in_tip(button, keys.front());
+        }
+    }
 }
 
 void FrameComparePanel::make_timers() {
@@ -989,6 +1017,10 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // go of if it stays off screen.
     seek_timer_->stop();
     display_timer_->stop();
+    // A click on the video waiting out the double-click time acts on a tab
+    // no longer seen otherwise.
+    click_timer_.stop();
+    click_from_.reset();
     display_retried_ = false;
     ++generation_;
     cancel_workers();
@@ -1005,8 +1037,9 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
 }
 
 bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
-    // The tab's keys anywhere in the window (S, Space, Left and Right), and
-    // the window's moves between displays.
+    // The tab's keys anywhere in the window (key_bindings.h: S, Space, the
+    // arrows, by default), its mouse on the video, and the window's moves
+    // between displays.
     if (!isVisible()) {
         return QWidget::eventFilter(watched, event);
     }
@@ -1015,41 +1048,15 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
         // Asked once the system has finished the move.
         display_timer_->start();
     }
+    if (on_video_mouse(watched, event)) {
+        return true;
+    }
     const bool key_event = type == QEvent::KeyPress || type == QEvent::KeyRelease;
     const auto* key = key_event ? static_cast<QKeyEvent*>(event) : nullptr;
-    // No modifier the user pressed: macOS's arrow keys come with Qt's keypad
-    // modifier (as the keypad's do elsewhere), and its keys just after one
-    // can too.
-    const bool unmodified = key != nullptr && (key->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier;
-    // A release counts with a modifier held too: it pressed none of its own.
-    if (key != nullptr && key->key() == Qt::Key_S && (unmodified || type == QEvent::KeyRelease)) {
-        if (!key->isAutoRepeat()) {
-            showing_source_ = type == QEvent::KeyPress;
-            update_labels();
-            show_or_request();
+    if (key != nullptr) {
+        if (std::optional<bool> taken = on_compare_key(*key)) {
+            return *taken ? true : QWidget::eventFilter(watched, event);
         }
-        return true;
-    }
-    if (key != nullptr && type == QEvent::KeyPress && key->key() == Qt::Key_Space && unmodified) {
-        QWidget* focus = QApplication::focusWidget();
-        if (qobject_cast<QLineEdit*>(focus) == nullptr && qobject_cast<QAbstractSpinBox*>(focus) == nullptr &&
-            qobject_cast<QComboBox*>(focus) == nullptr) {
-            if (!key->isAutoRepeat()) {
-                on_play_clicked();
-            }
-            return true;
-        }
-    }
-    if (key != nullptr && type == QEvent::KeyPress && (key->key() == Qt::Key_Left || key->key() == Qt::Key_Right)) {
-        QWidget* focus = QApplication::focusWidget();
-        if (qobject_cast<QLineEdit*>(focus) != nullptr || qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-            qobject_cast<QSlider*>(focus) != nullptr || qobject_cast<QComboBox*>(focus) != nullptr) {
-            return QWidget::eventFilter(watched, event);
-        }
-        if (!key->isAutoRepeat() && unmodified) {
-            cycle_distorted(key->key() == Qt::Key_Left ? -1 : 1);
-        }
-        return true;
     }
     // The panel or the window going: the filter also sees its children hide,
     // as the frame's own text does when the frame arrives.
@@ -1060,6 +1067,209 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
         show_or_request();
     }
     return QWidget::eventFilter(watched, event);
+}
+
+std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
+    // The tab's keys are the user's (Settings > Shortcuts), else the defaults
+    // (key_bindings.h). Returns whether the key is taken, or nothing for a
+    // key that is none of the tab's. "Hold to see the source": while its key
+    // is down; its release counts with a modifier held too, as it pressed
+    // none of its own.
+    const QEvent::Type type = key.type();
+    const auto same_key = [&key](std::string_view id) {
+        for (const QKeySequence& keys : keys_for(id)) {
+            if (keys[0].key() == key.key()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // A box being typed in keeps its keys, "hold to see the source"'s too (a
+    // digit given to it stays a digit in the frame box); a release ends a
+    // showing wherever the focus went meanwhile.
+    QWidget* focus = QApplication::focusWidget();
+    const bool typing = qobject_cast<QLineEdit*>(focus) != nullptr ||
+                        qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
+                        qobject_cast<QComboBox*>(focus) != nullptr;
+    if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
+        (type == QEvent::KeyRelease && same_key("show_source") && (showing_source_ || !typing))) {
+        if (!key.isAutoRepeat()) {
+            showing_source_ = type == QEvent::KeyPress;
+            update_labels();
+            show_or_request();
+        }
+        return true;
+    }
+    if (type != QEvent::KeyPress) {
+        return std::nullopt;
+    }
+    // The window's tab bar, where the keys start, keeps the keys it moves
+    // through the tabs with.
+    const bool tab_bar_key = qobject_cast<QTabBar*>(focus) != nullptr &&
+                             (key.modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
+                             (key.key() == Qt::Key_Left || key.key() == Qt::Key_Right || key.key() == Qt::Key_Home ||
+                              key.key() == Qt::Key_End);
+    if (matches(key, "play_pause")) {
+        // A button or check box the keys moved to (its focus ring shown)
+        // takes Space, as on Windows; one clicked last leaves it to play.
+        const bool focus_takes_space = key.key() == Qt::Key_Space && keyboard::focus_visible() &&
+                                       qobject_cast<QAbstractButton*>(focus) != nullptr;
+        if (typing || focus_takes_space) {
+            return false;
+        }
+        if (!key.isAutoRepeat()) {
+            run_compare_action("play_pause");
+        }
+        return true;
+    }
+    for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "zoom_fit", "zoom_100",
+                           "zoom_toggle", "zoom_in", "zoom_out"}) {
+        if (!matches(key, id)) {
+            continue;
+        }
+        if (typing || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
+            return false;
+        }
+        // Switching videos on a held key would race through them; a frame
+        // step repeats, as a held button would.
+        if (!key.isAutoRepeat() || std::string_view(id).ends_with("_frame")) {
+            run_compare_action(id);
+        }
+        return true;
+    }
+    return std::nullopt;
+}
+
+void FrameComparePanel::run_compare_action(std::string_view id) {
+    // What Video Compare's keys and mouse gestures do (key_bindings.h).
+    static constexpr std::array zoom_steps{0.25, 0.5, 1.0, 2.0, 4.0, 8.0};
+    if (id == "play_pause") {
+        on_play_clicked();
+    } else if (id == "show_source") {
+        showing_source_ = !showing_source_;  // a gesture that is not held: on, then off
+        update_labels();
+        show_or_request();
+    } else if (id == "previous_video" || id == "next_video") {
+        cycle_distorted(id == "previous_video" ? -1 : 1);
+    } else if (id == "previous_frame" || id == "next_frame") {
+        set_frame(frame_ + (id == "previous_frame" ? -1 : 1));
+    } else if (id == "zoom_fit") {
+        apply_zoom(std::nullopt);
+    } else if (id == "zoom_100") {
+        apply_zoom(1.0);
+    } else if (id == "zoom_toggle") {
+        apply_zoom(zoom_.factor ? std::nullopt : std::optional(1.0));
+    } else if (id == "zoom_in") {
+        // The next step from the zoom in force; fitted counts as 100%.
+        const double now = zoom_.factor.value_or(1.0);
+        const auto next = std::find_if(zoom_steps.begin(), zoom_steps.end(), [now](double step) { return step > now; });
+        apply_zoom(next != zoom_steps.end() ? *next : zoom_steps.back());
+    } else if (id == "zoom_out") {
+        const double now = zoom_.factor.value_or(1.0);
+        const auto next =
+            std::find_if(zoom_steps.rbegin(), zoom_steps.rend(), [now](double step) { return step < now; });
+        apply_zoom(next != zoom_steps.rend() ? *next : zoom_steps.front());
+    }
+}
+
+bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
+    // The mouse on the video or still frame (Settings > Shortcuts' gestures).
+    // A click is a press and release in one place: a press that moves is
+    // the drag that pans a zoomed frame, as before. It acts once a
+    // double-click can no longer follow, so a double-click is not two
+    // clicks as well. Returns whether the event is taken.
+    // The type first: this sees every event of every widget while the tab
+    // is shown (playback's paints too), and inherits() walks names.
+    const QEvent::Type type = event->type();
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonRelease &&
+        type != QEvent::MouseButtonDblClick && type != QEvent::Wheel) {
+        return false;
+    }
+    if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface")) {
+        return false;
+    }
+    const auto run = [this](const char* gesture) {
+        const std::string action = action_for_gesture(gesture);
+        if (!action.empty()) {
+            run_compare_action(action);
+        }
+        return !action.empty();
+    };
+    const auto show_source_while = [this](bool down) {
+        showing_source_ = down;
+        update_labels();
+        show_or_request();
+    };
+    switch (type) {
+    case QEvent::MouseButtonPress: {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            click_from_ = mouse->globalPosition().toPoint();
+            return false;  // the drag's, too
+        }
+        if (mouse->button() == Qt::MiddleButton) {
+            if (action_for_gesture("middle") == "show_source") {  // held: shown while down
+                show_source_while(true);
+                return true;
+            }
+            return run("middle");
+        }
+        if (mouse->button() == Qt::BackButton || mouse->button() == Qt::ForwardButton) {
+            return run(mouse->button() == Qt::BackButton ? "back" : "forward");
+        }
+        return false;
+    }
+    case QEvent::MouseButtonRelease: {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::MiddleButton && action_for_gesture("middle") == "show_source") {
+            show_source_while(false);
+            return true;
+        }
+        if (mouse->button() == Qt::LeftButton && click_from_ &&
+            (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <= QApplication::startDragDistance()) {
+            // With nothing on the double-click, at once; else once none can
+            // follow, so a double-click is not two clicks as well.
+            if (action_for_gesture("double_click").empty()) {
+                if (const std::string action = action_for_gesture("click"); !action.empty()) {
+                    run_compare_action(action);
+                }
+            } else {
+                click_timer_.start(QApplication::doubleClickInterval());
+            }
+        }
+        click_from_.reset();
+        return false;
+    }
+    case QEvent::MouseButtonDblClick:
+        if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+            click_timer_.stop();  // not a click as well
+            click_from_.reset();
+            return run("double_click");
+        }
+        return false;
+    case QEvent::Wheel: {
+        // A gesture a notch: a touchpad's small deltas add up to one, and
+        // its glide after the fingers lift does nothing.
+        const auto* wheel = static_cast<QWheelEvent*>(event);
+        const int delta = wheel->angleDelta().y();
+        if (delta == 0) {
+            return false;
+        }
+        const bool ctrl = wheel->modifiers().testFlag(Qt::ControlModifier);
+        const char* const up = ctrl ? "ctrl_wheel_up" : "wheel_up";
+        const char* const down = ctrl ? "ctrl_wheel_down" : "wheel_down";
+        if (action_for_gesture(delta > 0 ? up : down).empty()) {
+            return false;
+        }
+        const int notches = wheel_notches_.add(*wheel);
+        for (int notch = 0; notch < std::abs(notches); ++notch) {
+            run(notches > 0 ? up : down);
+        }
+        return true;  // a part of a notch too: the wheel is the gesture's here
+    }
+    default:
+        return false;
+    }
 }
 
 // ------------------------------------------------------------------- playback

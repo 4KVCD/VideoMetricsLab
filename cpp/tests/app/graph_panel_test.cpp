@@ -6,6 +6,7 @@
 // stand-in, CVVDP's seconds at their middles, one line per run, a removed
 // line kept away, an image to export.
 #include "graph_panel.h"
+#include "keyboard.h"
 
 #include <QHeaderView>
 #include <QTest>
@@ -17,7 +18,12 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QContextMenuEvent>
+#include <QKeyEvent>
 #include <QMenu>
+#include <QRegularExpression>
+#include <QTimer>
+#include <QVBoxLayout>
 #include <QMouseEvent>
 #include <QDoubleSpinBox>
 #include <QPushButton>
@@ -585,6 +591,39 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     panel.add_run({shared(vmaf_result("c.mkv", unscored)), "c", {}});
     vmaf.on_hover(5 / 30.0, 60.0, entries(panel));
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
+}
+
+// The graph's keys read out the frame at their cursor
+// (ChartWidget::move_key_cursor's infinite height), with one line or several:
+// the frame itself, not a dip beside it, and not a scored neighbour of a
+// frame without a score.
+TEST_F(GraphPanelTest, TheKeysReadOutTheFrameAtTheirCursor) {
+    constexpr double infinity = std::numeric_limits<double>::infinity();
+    std::vector<float> dip(10, 95.0F);
+    dip[5] = 30.0F;
+    std::vector<float> unscored(10, 90.0F);
+    unscored[4] = std::numeric_limits<float>::quiet_NaN();
+    VideoColors colors;
+    GraphPanel panel(&colors);
+    panel.show();
+    panel.add_runs({{shared(vmaf_result("c.mkv", unscored)), "c", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().resize(800, 400);
+    vmaf.on_hover(4 / 30.0, infinity, entries(panel));  // no score at frame 4
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      4"))) << readout(vmaf).toStdString();
+    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("frame      6"))) << readout(vmaf).toStdString();
+    // Two lines, neither with a score at frame 4 in one case, a dip beside
+    // the cursor in the other: each line's row at the cursor's frame.
+    unscored[5] = 90.0F;
+    std::vector<float> also_unscored = unscored;
+    panel.add_run({shared(vmaf_result("d.mkv", also_unscored)), "d", {}});
+    vmaf.on_hover(4 / 30.0, infinity, entries(panel));
+    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      4")), 2) << readout(vmaf).toStdString();
+    panel.add_run({shared(vmaf_result("a.mkv", dip)), "a", {}});
+    vmaf.on_hover(6 / 30.0, infinity, entries(panel));
+    EXPECT_EQ(readout(vmaf).count(QStringLiteral("frame      6")), 3) << readout(vmaf).toStdString();
+    EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("nan"))) << readout(vmaf).toStdString();
 }
 
 // The graph's right-click offers the frame the readout reports there in
@@ -1436,5 +1475,125 @@ TEST_F(GraphPanelTest, AHiddenPanelShowsWhatAShownOneDoesOnceShown) {
     std::ranges::sort(vmaf_lines);  // a's new result: drawn in place of its first
     EXPECT_EQ(vmaf_lines, (std::vector<std::vector<float>>{{60.0F, 61.0F, 62.0F}, {80.0F, 81.0F, 82.0F}}));
 }
+// The keys' menu names the frame their readout shows, on a video longer than
+// the chart is wide (3,000 frames on 800 px): read back from the menu's
+// pixel, frame 1500 was offered as 1499 and 1501 as 1502. From an
+// independent pass (Fable).
+TEST_F(GraphPanelTest, TheKeysMenuNamesTheFrameAtTheCursor) {
+    std::vector<float> values(3000, 95.0F);
+    values[1503] = 30.0F;  // a dip three frames from where the cursor will be
+    VideoColors colors;
+    GraphPanel panel(&colors);
+    panel.show();
+    panel.add_runs({{shared(vmaf_result("long.mkv", values)), "long", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().resize(800, 400);
+    const auto press = [&vmaf](int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers);
+        QCoreApplication::sendEvent(&vmaf.chart(), &event);
+    };
+    for (const int target : {1500, 1501, 777}) {
+        press(Qt::Key_Home);
+        for (int step = 0; step < target / 10; ++step) {
+            press(Qt::Key_Right, Qt::ShiftModifier);
+        }
+        for (int step = 0; step < target % 10; ++step) {
+            press(Qt::Key_Right);
+        }
+        const QString read = readout(vmaf);
+        QStringList items;
+        QTimer::singleShot(0, [&items] {
+            if (auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget())) {
+                for (const QAction* action : menu->actions()) {
+                    items << action->text();
+                }
+                menu->close();
+            }
+        });
+        QContextMenuEvent keyboard_menu(QContextMenuEvent::Keyboard, vmaf.chart().rect().center(),
+                                        vmaf.chart().mapToGlobal(vmaf.chart().rect().center()));
+        QCoreApplication::sendEvent(&vmaf.chart(), &keyboard_menu);
+        ASSERT_FALSE(items.isEmpty());
+        EXPECT_TRUE(read.contains(QRegularExpression(QStringLiteral("frame +%1 ").arg(target)))) << read.toStdString();
+        EXPECT_EQ(items.front(), QStringLiteral("Show frame %1 in Video Compare").arg(target));
+    }
+}
+
+// Tab goes on from the graph's Save button to the chart and the Go to frame
+// row: the metrics' tab widget, its bar hidden for the pills, was a Tab
+// stop that could not take the focus, and Tab stayed on the Save button.
+// From an independent pass (Fable).
+TEST_F(GraphPanelTest, TabReachesTheChart) {
+    VideoColors colors;
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.resize(1200, 900);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    panel.add_runs({{shared(vmaf_result("a.mkv", {80.0F, 81.0F, 82.0F, 83.0F})), "a", {}}});
+    QApplication::processEvents();
+    MetricPage& vmaf = page(panel, "vmaf");
+    for (const bool chart_takes_focus : {true, false}) {
+        if (!chart_takes_focus) {
+            vmaf.chart().setFocusPolicy(Qt::NoFocus);  // as before the graphs' keys
+        }
+        QWidget* start = nullptr;
+        for (QWidget* widget : panel.findChildren<QWidget*>()) {
+            if (widget->inherits("vml::app::TabPills")) {
+                start = widget;
+            }
+        }
+        ASSERT_NE(start, nullptr);
+        start->setFocus(Qt::TabFocusReason);
+        QApplication::processEvents();
+        std::vector<QWidget*> seen;
+        for (int press = 0; press < 5; ++press) {
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+            QApplication::processEvents();
+            seen.push_back(QApplication::focusWidget());
+        }
+        if (chart_takes_focus) {
+            EXPECT_NE(std::find(seen.begin(), seen.end(), &vmaf.chart()), seen.end()) << "Tab never reached the chart";
+        }
+        EXPECT_NE(seen[1], seen[2]) << "Tab stayed where it was";
+    }
+}
+
+// The chart keeps the focus while the metric tabs are laid out again (a run
+// that brings a metric the graphs didn't have): the page stays, and so does
+// the focus on its chart, ringed if it was, with its keys still working.
+TEST_F(GraphPanelTest, TheChartKeepsTheFocusWhenARunAddsAMetric) {
+    keyboard::install();
+    VideoColors colors;
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.resize(1200, 900);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    panel.add_runs({{shared(vmaf_result("a.mkv", {80.0F, 81.0F, 82.0F, 83.0F})), "a", {}}});
+    QApplication::processEvents();
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    ASSERT_TRUE(keyboard::focus_visible());
+    ComparisonResult with_psnr = vmaf_result("b.mkv", {70.0F, 71.0F, 72.0F, 73.0F});
+    add_frames(with_psnr, "psnr", {0, 1, 2, 3}, {40.0F, 41.0F, 42.0F, 43.0F});
+    panel.add_runs({{shared(with_psnr), "b", {}}});
+    QApplication::processEvents();
+    EXPECT_EQ(&page(panel, "vmaf"), &vmaf);
+    EXPECT_EQ(QApplication::focusWidget(), &vmaf.chart());
+    EXPECT_TRUE(keyboard::focus_visible());
+    keyboard::set_focus_visible(false);
+}
+
 }  // namespace
 }  // namespace vml::app

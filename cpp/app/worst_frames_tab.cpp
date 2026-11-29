@@ -35,6 +35,7 @@
 #include "export_image.h"
 #include "i18n.h"
 #include "in_place_name.h"
+#include "keyboard.h"
 #include "metric_order.h"
 #include "theme.h"
 #include "widgets.h"
@@ -120,6 +121,8 @@ double key_of(const std::optional<double>& value) { return value.value_or(std::n
 // for a long video's segments, on the window's thread.
 QTableWidget* make_table(bool measured = true) {
     auto* table = new QTableWidget;
+    // Tab leaves the table for the next control; the arrows move between its cells.
+    table->setTabKeyNavigation(false);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -332,7 +335,7 @@ QWidget* WorstFramesTab::build_toolbar() {
 }
 
 void WorstFramesTab::offer_menu(QWidget* view, const std::function<void(QMenu*)>& fill) {
-    // A list's or the graph's right-click: its card's save icon's Save as... items.
+    // A list's or the graph's right-click: its card's save button's Save as... items.
     view->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(view, &QWidget::customContextMenuRequested, this, [view, fill](const QPoint& at) {
         QMenu menu;
@@ -835,6 +838,9 @@ void WorstFramesTab::choose_video(int index) {
     editor_->wrap_long_options();
     connect(editor_, &SegmentRulesEditor::changed, this, [this] { refresh(); });
     editor_holder_->layout()->addWidget(editor_);
+    // Tab reaches it where it is shown, after the profile's buttons: a widget
+    // added to a window goes last in its focus chain, after the lists.
+    editor_->follow_in_tab_order(save_new_button_);
     // From preset: those with a condition on this video's metrics.
     QMenu* presets = preset_button_->menu();
     presets->clear();
@@ -988,7 +994,7 @@ void WorstFramesTab::refresh() {
     if (building_) {
         return;
     }
-    // The save icons greyed or not for what is shown now, however this ends.
+    // The save buttons greyed or not for what is shown now, however this ends.
     const auto saves = qScopeGuard([this] {
         for (SaveButton* save : saves_) {
             save->refresh();
@@ -1055,7 +1061,13 @@ void WorstFramesTab::refresh_chart() {
     // The chart is the metric's: its scale (VMAF's top of 100) and, for
     // one where lower is better, upside down, as Metric Graphs draws it.
     const WeakFramesVideo* video = chosen_video();
+    // A chart made anew for another metric takes over the focus the old one
+    // had (Tab reaches it, for its keys), ringed if it was.
+    bool chart_focused = false;
+    bool ringed = false;
     if (chart_ != nullptr && (metric_ == nullptr || chart_->property("metric").toString() != qt_text(metric_->key))) {
+        chart_focused = chart_->hasFocus();
+        ringed = chart_focused && keyboard::focus_visible();
         delete chart_;
         chart_ = nullptr;
         hover_frame_.reset();
@@ -1079,6 +1091,13 @@ void WorstFramesTab::refresh_chart() {
         connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
         connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
         offer_menu(chart_, [this](QMenu* menu) { fill_graph_menu(menu); });
+        if (chart_focused) {
+            chart_->show();  // now: Qt would show it only later, and a hidden widget takes no focus
+            chart_->setFocus(Qt::OtherFocusReason);
+            if (ringed) {
+                keyboard::set_focus_visible(true);
+            }
+        }
     }
     const std::optional<ScoreSamples> samples = score_samples(video->result->metric_results, std::string(metric_->key));
     if (!samples) {
@@ -1780,9 +1799,12 @@ std::vector<QuickFile> WorstFramesTab::quick_texts(const QString& stem,
 }
 
 SaveButton* WorstFramesTab::save_button(Card card) {
-    // A card's save icon (issue #224): what it shows, at one click, in the
-    // export folder; its Export items on a right-click.
-    auto* button = new SaveButton;
+    // A card's save button (issues #224, #261): what it shows, at one
+    // click, in the export folder; its Save as... items on its arrow.
+    auto* button = new SaveButton(card == Card::graph   ? app::tr("Save graph")
+                                  : card == Card::worst ? app::tr("Save frames")
+                                                        : app::tr("Save segments"),
+                                  card == Card::graph ? SaveKind::picture : SaveKind::data);
     saves_.push_back(button);
     switch (card) {
     case Card::graph:

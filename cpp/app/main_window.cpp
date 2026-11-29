@@ -4,6 +4,7 @@
 
 #include <QMenu>
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -42,6 +43,7 @@
 #include "graph_panel.h"
 #include "worst_frames_tab.h"
 #include "i18n.h"
+#include "keyboard.h"
 #include "metric_list.h"
 #include "metric_order.h"
 #include "notifier.h"
@@ -291,6 +293,8 @@ MainWindow::MainWindow() {
     open_videos_timer_->setSingleShot(true);
     open_videos_timer_->setInterval(0);
     connect(open_videos_timer_, &QTimer::timeout, this, [this] { save_open_videos(); });
+    // Where the focus is, shown while it is moved with the keys (VML Modern's ring).
+    keyboard::install();
     build_ui();
     // At least 1050x650, and never smaller than the window's contents need.
     setMinimumSize(QSize(1050, 650).expandedTo(minimumSizeHint()));
@@ -863,7 +867,7 @@ void MainWindow::build_ui() {
     graph_panel_->export_colours = export_colours;
     worst_tab_->export_colours = export_colours;
     // Every tab's exports say how they went on the indicator (build_tab_corner),
-    // and their save icons save in the export folder in Settings' Quick saves
+    // and their save buttons save in the export folder in Settings' Quick saves
     // formats, both read at each save.
     const auto report = [this](const ExportOutcome& outcome) { report_export(outcome); };
     const QuickSaves quick_saves = window_quick_saves();
@@ -1016,6 +1020,128 @@ void MainWindow::build_ui() {
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     build_tab_corner();
     make_title_buttons();
+    // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
+    // once. Left to Qt, the window's first control took it, VML Modern's
+    // title bar progress button, outside the tabs: Ctrl+Tab did nothing
+    // until a Tab or a click moved it. Taken when the window is first shown.
+    tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
+    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
+    add_shortcuts();
+    add_dev_tools();
+}
+
+void MainWindow::add_shortcuts() {
+    // Window-wide, while the window is the active one (not over a dialog),
+    // whatever has the focus: a shortcut presses its button, so it does what
+    // a click would, and nothing while the button is grayed. The keys are
+    // the user's (Settings > Shortcuts), else the defaults (key_bindings.h).
+    use_bindings(parse_key_bindings(settings_.key_bindings_json), parse_mouse_bindings(settings_.mouse_bindings_json));
+    for (const KeyAction& action : key_actions()) {
+        if (action.group == KeyGroup::video_compare || action.group == KeyGroup::graphs) {
+            continue;  // Video Compare's own (frame_compare_panel.cpp), the graphs' (ChartWidget)
+        }
+        const std::string id = action.id;
+        QAction* added = nullptr;
+        if (action.group == KeyGroup::videos) {
+            // Delete in the test videos' table removes the selected rows.
+            added = new QAction(distorted_table_);
+            added->setShortcutContext(Qt::WidgetShortcut);
+            distorted_table_->addAction(added);
+        } else {
+            added = new QAction(this);
+            added->setShortcutContext(Qt::WindowShortcut);
+            addAction(added);
+        }
+        connect(added, &QAction::triggered, this, [this, id] { run_action(id); });
+        shortcut_actions_[id] = added;
+    }
+    // Ctrl+PgDn and Ctrl+PgUp step the shown tab's own tabs (Settings'
+    // sections, Metric Graphs' metrics) wherever the focus is in it: a tab
+    // switched to by a key gives the focus to its page, above those tabs,
+    // where a key of theirs alone never reached them. Fixed, so on with the
+    // shortcuts off too.
+    for (const int step : {1, -1}) {
+        auto* action = new QAction(this);
+        action->setShortcut(QKeySequence(Qt::CTRL | (step > 0 ? Qt::Key_PageDown : Qt::Key_PageUp)));
+        action->setShortcutContext(Qt::WindowShortcut);
+        connect(action, &QAction::triggered, this, [this, step] {
+            if (QTabWidget* inner = ctrl_page_tabs_in(tabs_->currentWidget())) {
+                step_tab(inner, step);
+            }
+        });
+        addAction(action);
+    }
+    connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] { use_keyboard_shortcuts(); });
+    use_keyboard_shortcuts();
+}
+
+void MainWindow::run_action(const std::string& id) {
+    // Most press a button of the window's, so they do what a click would.
+    // Those of the Videos tab go there first; nothing, the tab left as it is,
+    // while the button is grayed (during a run).
+    const auto on_videos = [this](QPushButton* button) {
+        if (button->isEnabled()) {
+            tabs_->setCurrentIndex(tab_videos);
+            button->click();
+        }
+    };
+    if (id == "add_videos") {
+        on_videos(add_files_button_);
+    } else if (id == "choose_reference") {
+        on_videos(source_browse_button_);
+    } else if (id == "import_run") {
+        on_videos(load_button_);
+    } else if (id == "calculate") {
+        run_button_->click();
+    } else if (id == "pause") {
+        pause_button_->click();
+    } else if (id == "cancel") {
+        cancel_button_->click();
+    } else if (id == "export_all") {
+        tab_export_button_->click();  // its panel opens on the press (PopupPanel::open_on_press)
+    } else if (id == "settings") {
+        tabs_->setCurrentIndex(tab_settings);
+    } else if (id == "shortcuts") {
+        show_shortcuts();
+    } else if (id.starts_with("tab_")) {
+        tabs_->setCurrentIndex(std::stoi(id.substr(4)) - 1);
+    } else if (id == "remove_selected") {
+        remove_selected_button_->click();
+    }
+}
+
+void MainWindow::use_keyboard_shortcuts() {
+    // Each action with its keys now; off (Settings), a disabled action lets
+    // its key through to the focused control, as if there were no shortcut.
+    const bool on = settings_.keyboard_shortcuts;
+    for (const auto& [id, action] : shortcut_actions_) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        action->setShortcuts(QList<QKeySequence>(keys.begin(), keys.end()));
+        action->setEnabled(on);
+    }
+    // Each button's first key in its tooltip, while the keys work.
+    const auto tip = [on](QAbstractButton* button, const char* id) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), on && !keys.empty());
+    };
+    tip(add_files_button_, "add_videos");
+    tip(source_browse_button_, "choose_reference");
+    tip(load_button_, "import_run");
+    tip(run_button_, "calculate");
+    tip(pause_button_, "pause");
+    tip(cancel_button_, "cancel");
+    tip(tab_export_button_, "export_all");
+    tip(remove_selected_button_, "remove_selected");
+}
+
+void MainWindow::show_shortcuts() {
+    if (shortcuts_dialog_ == nullptr) {
+        shortcuts_dialog_ = new ShortcutsDialog(this);
+    }
+    shortcuts_dialog_->refresh();  // the keys as they are now
+    shortcuts_dialog_->show();
+    shortcuts_dialog_->raise();
+    shortcuts_dialog_->activateWindow();
 }
 
 SettingsPanel& MainWindow::settings_panel() {
@@ -1032,6 +1158,8 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
             &FrameComparePanel::set_decoded_videos);
     connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
+    connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
+    connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
     connect(settings_panel_, &SettingsPanel::video_names_changed, this, [this] {
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
@@ -1049,6 +1177,29 @@ SettingsPanel& MainWindow::settings_panel() {
     // uses, as set_run_ui_active does for a panel built already.
     settings_panel_->set_run_active(run_active_);
     settings_page_->setWidget(settings_panel_);  // the placeholder deleted
+    // Built after the rest of the window, its controls came last in the Tab
+    // order, after the tab bar's corner (Export, the title bar's buttons),
+    // where every other tab has its own before them: the corner's go back to
+    // the end.
+    // (QWidget::setTabOrder moves only controls that take focus.)
+    std::vector<QWidget*> corner;
+    QWidget* last = nullptr;  // the last control that takes focus, not the corner's
+    for (QWidget* widget = nextInFocusChain(); widget != this; widget = widget->nextInFocusChain()) {
+        if (widget->focusPolicy() == Qt::NoFocus) {
+            continue;
+        }
+        if (tab_corner_->isAncestorOf(widget)) {
+            corner.push_back(widget);
+        } else {
+            last = widget;
+        }
+    }
+    for (QWidget* widget : corner) {
+        if (last != nullptr) {
+            QWidget::setTabOrder(last, widget);
+        }
+        last = widget;
+    }
     settings_panel_->setAutoFillBackground(false);  // the tab's pane behind it, as ScrollingPage makes its page
     return *settings_panel_;
 }
@@ -1136,8 +1287,12 @@ QWidget* MainWindow::build_files_panel() {
     auto* table_block = new QVBoxLayout;
     table_block->setSpacing(0);
     table_block->addLayout(build_table_heading());
+    // Its height is its layout's room, so it follows the text size live.
     auto* heading_gap = new QWidget;
-    heading_gap->setFixedHeight(theme::scaled(8));
+    heading_gap->setObjectName("tableHeadingGap");
+    heading_gap->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    new QVBoxLayout(heading_gap);
+    theme::modern_margins(heading_gap, QMargins(0, 8, 0, 0));
     table_block->addWidget(heading_gap);
     build_test_table();
     table_block->addWidget(distorted_table_, 1);
@@ -1217,9 +1372,9 @@ QHBoxLayout* MainWindow::build_table_heading() {
     metrics_count_label_->setContentsMargins(10, 0, 4, 0);
     table_heading->addWidget(metrics_count_label_, 0, Qt::AlignBottom | Qt::AlignRight);
     table_heading->addWidget(metrics_button_, 0, Qt::AlignBottom);
-    // The card's save icon, at its top right (issue #224): the selected
+    // The card's save button, at its top right (issue #224): the selected
     // videos' results, else every scored video's.
-    videos_save_ = new SaveButton;
+    videos_save_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     videos_save_->why_not = [this] {
         return export_menu_rows().empty()             ? nothing_scored_text()
                : quick_formats(settings_).empty() ? no_format_text()
@@ -1455,6 +1610,7 @@ void MainWindow::fit_table_columns() {
 // buttons a run freezes.
 std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     auto* add_button = new QPushButton(app::tr("Add files"));
+    add_files_button_ = add_button;
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_distorted(); });
     auto* add_resample_button = new QPushButton(app::tr("Add resolution test"));
     add_resample_button->setToolTip(
@@ -1529,7 +1685,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
     connect(model, &QAbstractItemModel::dataChanged, this, [this] { check_ticks_soon(); });
     connect(model, &QAbstractItemModel::modelReset, this, [this] { check_ticks_soon(); });
-    // The card's save icon saves the selected rows' results: grayed or not
+    // The card's save button saves the selected rows' results: grayed or not
     // as the selection changes.
     connect(distorted_table_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { videos_save_->refresh(); });
@@ -1698,7 +1854,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     ffmpeg_banner_->setVisible(true);
     locate_ffmpeg_button_->setVisible(true);
     if (ffmpeg_setup_ != nullptr) {
-        ffmpeg_setup_->set_text(ffmpeg_setup_text());  // looked at again: what it says is wrong now
+        ffmpeg_setup_->set_text(ffmpeg_setup_text(tools_status_));  // looked at again: what it says is wrong now
     }
     // A run with no screen (the tests) has nobody to answer a dialog.
     if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
@@ -1708,8 +1864,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     return false;
 }
 
-QString MainWindow::ffmpeg_setup_text() const {
-    const ToolsStatus& status = tools_status_;
+QString MainWindow::ffmpeg_setup_text(const ToolsStatus& status) const {
     const QStringList problems = tool_problems(status);
     const QString found_where = app::tr("\n\nffmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
                                 app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
@@ -1728,7 +1883,7 @@ void MainWindow::open_ffmpeg_setup(const QString& problem) {
     // Not waited for: a download's progress and the file pickers come over
     // it, and what they find is said on its line.
     if (ffmpeg_setup_ == nullptr) {
-        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text());
+        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text(tools_status_));
         ffmpeg_setup_->setAttribute(Qt::WA_DeleteOnClose);
         connect(ffmpeg_setup_, &FfmpegSetupDialog::download_requested, this, [this] { on_download_ffmpeg(); });
         connect(ffmpeg_setup_, &FfmpegSetupDialog::locate_requested, this, [this] { on_locate_ffmpeg(); });

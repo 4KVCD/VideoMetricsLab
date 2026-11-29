@@ -30,6 +30,7 @@
 #include <d3d9.h>
 #endif
 
+#include "dev_tools.h"
 #include "i18n.h"
 #include "main_window.h"
 #include "self_test.h"
@@ -245,7 +246,11 @@ int main(int argc, char** argv) {
         }
     });
     const Settings settings = Settings::load();
-    apply_language(QString::fromStdString(settings.language));
+    // The developers' long-text language (dev_tools.h) is asked for by the
+    // environment, never saved in the settings.
+    apply_language(vml::app::dev::startup_language(QString::fromStdString(settings.language),
+                                                   qEnvironmentVariable("VML_DEV_LANGUAGE"),
+                                                   vml::app::dev::enabled()));
     // VML Modern's style sheet, set once the window is built (SheetHeld).
     std::optional<app::theme::SheetHeld> sheet_held(std::in_place);
     // Before the window is built, which reads it to colour itself.

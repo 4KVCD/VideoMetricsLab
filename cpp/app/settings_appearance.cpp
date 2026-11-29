@@ -58,22 +58,14 @@ QWidget* SettingsPanel::build_appearance_page() {
     grid->setVerticalSpacing(14);
     grid->setColumnMinimumWidth(0, 180);
     grid->setColumnStretch(1, 1);
-    const auto row_name = [](const QString& name, const QString& note) {
-        auto* names = new QWidget;
-        auto* layout = new QVBoxLayout(names);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(2);
+    const auto row_name = [](const QString& name) {
         auto* title = new QLabel(name);
         QFont bold = title->font();
         bold.setWeight(QFont::DemiBold);
         title->setFont(bold);
-        auto* under = new QLabel(note);
-        theme::style(under, "color: {muted};");
-        layout->addWidget(title);
-        layout->addWidget(under);
-        return names;
+        return title;
     };
-    grid->addWidget(row_name(app::tr("Accent"), QString()), 0, 0);
+    grid->addWidget(row_name(app::tr("Accent")), 0, 0);
     accent_controls = new QWidget;
     auto* accent_row = new QHBoxLayout(accent_controls);
     accent_row->setContentsMargins(0, 0, 0, 0);
@@ -176,7 +168,7 @@ QWidget* SettingsPanel::build_appearance_page() {
         line->addStretch(1);
         return line;
     };
-    grid->addWidget(row_name(app::tr("Theme"), QString()), 1, 0);
+    grid->addWidget(row_name(app::tr("Theme")), 1, 0);
     grid->addLayout(segments("themeModes", theme_buttons,
                              {
 #ifdef __APPLE__
@@ -196,7 +188,7 @@ QWidget* SettingsPanel::build_appearance_page() {
     looks_grid->setVerticalSpacing(14);
     looks_grid->setColumnMinimumWidth(0, 180);
     looks_grid->setColumnStretch(1, 1);
-    looks_grid->addWidget(row_name(app::tr("Light look"), QString()), 0, 0);
+    looks_grid->addWidget(row_name(app::tr("Light look")), 0, 0);
     // Each look's description, for its button's tooltip.
     const auto look_tip = [](const QString& look) {
         return look == "dim"     ? app::tr("Light, a step darker throughout, for less glare.")
@@ -222,7 +214,7 @@ QWidget* SettingsPanel::build_appearance_page() {
     };
     looks_grid->addLayout(segments("lightLooks", light_look_buttons, looks_of(false), settings_.light_look, true), 0,
                           1);
-    looks_grid->addWidget(row_name(app::tr("Dark look"), QString()), 1, 0);
+    looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
     looks_grid->addLayout(segments("darkLooks", dark_look_buttons, looks_of(true), settings_.dark_look, true), 1, 1);
     grid->addWidget(look_controls, 2, 0, 1, 2);
     // The accent's first choice names what no accent gives: the system's,
