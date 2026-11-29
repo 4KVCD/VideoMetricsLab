@@ -309,9 +309,12 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     auto run = std::make_shared<CompletedRun>();
     run->result = found.result;
     // Named after the row, as a run calculated now is: the label saved with
-    // the scores is that of the file they were saved for, which a companion
-    // row (a film grain twin, another display's CVVDP, the other scale
-    // direction) shares with the video's own row.
+    // the scores is that of the file they were saved for, and the result's
+    // path that of the file decoded, which a companion row (a film grain
+    // twin, another display's CVVDP, the other scale direction) shares with
+    // the video's own row. A run file exported from the row is loaded back
+    // as that row, and its graph line is not taken for the video's own.
+    run->result.distorted = row_data.path;
     run->label = text_of(row_data.path.stem());
     // They answer the row's request as it is now (its token): its videos'
     // film grain as read and chosen now, which a result saved before either
