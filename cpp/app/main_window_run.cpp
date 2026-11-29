@@ -104,6 +104,16 @@ bool contains(const std::vector<std::string>& keys, const std::string& key) {
     return std::find(keys.begin(), keys.end(), key) != keys.end();
 }
 
+// Whether a run counts the frames of `row_data`'s result (frame_pairing.h):
+// answered by saved scores alone, whose counts were not taken (their run
+// was cancelled while counting, or an older version saved them), its video
+// read.
+bool frames_to_count(const RowData& row_data) {
+    const CompletedRun* run = row_data.completed_run.get();
+    return run != nullptr && run->from_saved_scores && !run->saved_keys.empty() && run->result.frames_short &&
+           !run->result.frames_short->counted() && (row_data.video_info || row_data.options.resample_test);
+}
+
 }  // namespace
 
 void set_keep_awake(std::function<bool(bool awake)> keep) { keep_awake() = std::move(keep); }
@@ -134,23 +144,40 @@ void MainWindow::on_run_clicked() {
     }
     // A ticked row that already has a score (say it was ticked before more
     // files were added) is not calculated again: rows with every requested
-    // metric are skipped.
+    // metric are skipped, and only their frames counted where their saved
+    // scores could not count them.
     std::vector<int> to_run;
+    std::vector<std::shared_ptr<RowData>> to_count;
     long long already_scored = 0;
     for (const int row : checked) {
-        if (has_requested_results(*rows_[static_cast<std::size_t>(row)])) {
-            ++already_scored;
-        } else {
+        const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
+        if (!has_requested_results(*row_data)) {
             to_run.push_back(row);
+            continue;
+        }
+        ++already_scored;
+        if (frames_to_count(*row_data)) {
+            to_count.push_back(row_data);
         }
     }
-    if (to_run.empty()) {
+    if (to_run.empty() && to_count.empty()) {
         show_already_scored(checked, already_scored);
         return;
     }
     std::vector<std::shared_ptr<RowData>> job_rows;
-    std::optional<std::vector<VmafJob>> jobs = plan_jobs(to_run, job_rows);
-    if (!jobs || jobs->empty() || !confirm_long_cpu_perceptual(job_rows)) {
+    std::optional<std::vector<VmafJob>> jobs;
+    if (!to_run.empty()) {
+        jobs = plan_jobs(to_run, job_rows);
+        if (!jobs || jobs->empty() || !confirm_long_cpu_perceptual(job_rows)) {
+            return;
+        }
+    }
+    saved_rows_.clear();
+    for (const std::shared_ptr<RowData>& row_data : to_count) {
+        saved_rows_.push_back({row_data, row_data->completed_run});
+    }
+    if (!jobs) {
+        start_count_run(checked);
         return;
     }
     begin_run(checked, std::move(job_rows), already_scored);
@@ -375,6 +402,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     run_record_->started_utc = utc_text(std::chrono::system_clock::now());
     job_facts_.assign(job_rows_.size(), nullptr);
     run_hold_ = RunHold::none;
+    counting_saved_ = false;
     run_tick_timer_->start();
     run_badge_.start();
     set_run_ui_active(true);
@@ -396,6 +424,12 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
     for (std::size_t job = 0; job < jobs.size(); ++job) {
         job_saves_.push_back(save_target_of(*job_rows_[job]));
         request.jobs.push_back({std::move(jobs[job]), job_saves_.back()});
+    }
+    for (const SavedRow& saved : saved_rows_) {
+        // A copy: the window updates a row's result in place (a bit rate
+        // sampled, a file read again) while the run's thread reads it.
+        request.saved.push_back({std::make_shared<const ComparisonResult>(saved.counted->result),
+                                 resave_target_of(*saved.row, *saved.counted)});
     }
     request.gpu_metrics_together = settings_.gpu_metrics_together;
     // The counts files state, always; whole files read only when asked.
@@ -427,6 +461,59 @@ std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) co
                       platform::path_text(row_data.path.stem()), std::move(request.metrics)};
 }
 
+std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, const CompletedRun& run) const {
+    // Never the row's own scores kept beside the saved ones (on_cache_result):
+    // they were made under another request, and saving them here would have
+    // them answer this one.
+    std::optional<SaveTarget> target = save_target_of(row_data);
+    if (target) {
+        std::erase_if(target->metrics,
+                      [&run](const MetricRequestSpec& spec) { return !contains(run.saved_keys, spec.key); });
+    }
+    return target;
+}
+
+// A run of the saved rows' frames alone, the `checked` rows all scored: the
+// window set for a run, its rows locked on Saved Results, with no queue,
+// record, badge or notification. Pause stays greyed: Cancel ends it, and
+// what it counted is kept.
+void MainWindow::start_count_run(const std::vector<int>& checked) {
+    counting_only_ = true;
+    counting_saved_ = false;
+    job_rows_.clear();
+    checked_rows_for_run_.clear();
+    for (const int row : checked) {
+        checked_rows_for_run_.push_back(rows_[static_cast<std::size_t>(row)]);
+    }
+    run_was_cancelled_ = false;
+    run_hold_ = RunHold::none;
+    status_before_count_run_ = status_label_->text();
+    set_run_ui_active(true);
+    pause_button_->setEnabled(false);
+    start_run({});
+}
+
+// The count run's end: the window as before it, and, unless it was
+// cancelled, the rows' scores on the graph as when nothing is to run.
+void MainWindow::end_count_run() {
+    counting_only_ = false;
+    run_hold_ = RunHold::none;
+    set_run_ui_active(false);
+    show_status(status_before_count_run_);
+    if (run_was_cancelled_) {
+        return;
+    }
+    std::vector<int> rows;  // those removed during the run left out
+    for (const std::shared_ptr<RowData>& row_data : checked_rows_for_run_) {
+        if (const std::optional<int> row = row_index_of(row_data.get())) {
+            rows.push_back(*row);
+        }
+    }
+    if (!rows.empty()) {
+        show_already_scored(rows, static_cast<long long>(rows.size()));
+    }
+}
+
 void MainWindow::on_run_event(const RunEvent& event) {
     using namespace run_events;
     std::visit(
@@ -451,6 +538,10 @@ void MainWindow::on_run_event(const RunEvent& event) {
                                       {{"description", what}, {"error", QString::fromStdString(told.error)}}));
             } else if constexpr (std::is_same_v<Event, RunCancelled>) {
                 run_was_cancelled_ = true;
+            } else if constexpr (std::is_same_v<Event, CountingSaved>) {
+                on_counting_saved(told.count);
+            } else if constexpr (std::is_same_v<Event, SavedCounted>) {
+                on_saved_counted(told);
             } else {
                 static_assert(std::is_same_v<Event, JobTimedOut>);  // the window sets no --video-timeout
             }
@@ -472,6 +563,41 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
                                 QString::fromStdString(scores.stderr_tail), scores.failures);
         break;
     }
+}
+
+// The run counts saved_rows_'s frames now, its jobs ended: said on the
+// status line until it ends, unless it is being cancelled (or, while it is
+// paused, once it resumes).
+void MainWindow::on_counting_saved(std::size_t count) {
+    counting_saved_ = true;
+    if (run_hold_ == RunHold::message) {
+        return;  // Canceling...
+    }
+    run_hold_message_ =
+        ntr("Counting the frames of the {count} video scored already\xE2\x80\xA6",
+            "Counting the frames of the {count} videos scored already\xE2\x80\xA6", static_cast<long long>(count));
+    if (run_hold_ == RunHold::none) {
+        run_hold_ = RunHold::message;
+        show_status(run_hold_message_);
+    }
+}
+
+// A saved row's frames counted: its result takes the counts, on its row and
+// the graph, unless the row has another result by now or is gone.
+void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
+    const SavedRow& saved = saved_rows_[counted.saved];
+    const std::optional<int> row = row_index_of(saved.row.get());
+    if (!row || saved.row->completed_run != saved.counted) {
+        return;
+    }
+    // A copy, not the result edited: the graph and the run hold this one.
+    auto run = std::make_shared<CompletedRun>(*saved.counted);
+    run->result.frames_short = counted.counts;
+    saved.row->completed_run = run;
+    set_row_metrics(*row);
+    graph_panel_->add_run(
+        {std::shared_ptr<const ComparisonResult>(run, &run->result), run->label, run->graph_identity});
+    sync_frame_compare_soon();
 }
 
 void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& folder) {
@@ -624,10 +750,17 @@ void MainWindow::set_run_ui_active(bool active) {
     }
     // Saved Results' Delete, locked for the run's pairs' comparisons: the
     // run reads and saves their scores. The reference with each test video
-    // run, and with the file it decodes where that is another.
+    // run or counted, and with the file it decodes where that is another.
+    std::vector<const RowData*> saving;
+    for (const std::shared_ptr<RowData>& row : job_rows_) {
+        saving.push_back(row.get());
+    }
+    for (const SavedRow& saved : saved_rows_) {
+        saving.push_back(saved.row.get());
+    }
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> run_pairs;
     if (active && source_info_) {
-        for (const std::shared_ptr<RowData>& row : job_rows_) {
+        for (const RowData* row : saving) {
             run_pairs.emplace_back(source_info_->path, row->path);
             if (row->media_path) {
                 run_pairs.emplace_back(source_info_->path, *row->media_path);
@@ -644,7 +777,7 @@ void MainWindow::set_run_ui_active(bool active) {
         // Every comparison is locked until they are known; if they cannot be
         // found, until the run ends.
         std::vector<std::tuple<std::filesystem::path, std::filesystem::path, ComparisonRecipe>> wanted;
-        for (const std::shared_ptr<RowData>& row : job_rows_) {
+        for (const RowData* row : saving) {
             wanted.emplace_back(source_info_->path, row->identity_path(), analysis_request_of(*row).recipe);
         }
         file_writes_->submit(QStringLiteral("find the run's saved scores"),
@@ -736,7 +869,7 @@ void MainWindow::on_pause_clicked() {
             paused_since_.reset();
         }
         if (run_hold_ == RunHold::paused) {
-            run_hold_ = RunHold::none;
+            run_hold_ = counting_saved_ ? RunHold::message : RunHold::none;  // on_counting_saved's message
         }
     }
     redraw_job_lines();
@@ -1563,7 +1696,13 @@ MachineFacts MainWindow::current_machine() const {
 }
 
 void MainWindow::on_run_ended() {
-    on_all_finished();
+    if (counting_only_) {
+        end_count_run();
+    } else {
+        on_all_finished();
+    }
+    saved_rows_.clear();
+    counting_saved_ = false;
     run_.reset();  // its thread has told its end: joined at once
 }
 
