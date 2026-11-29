@@ -89,8 +89,10 @@ RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& 
             records.insert(run.record.get());
         }
     }
-    RunRecord all{"gui", std::nullopt, "", "", std::nullopt, std::nullopt, static_cast<int>(records.size()),
-                  machine};
+    RunRecord all;
+    all.user_interface = UserInterface::window;
+    all.runs = static_cast<int>(records.size());
+    all.machine = machine;
     if (records.empty()) {
         return all;
     }

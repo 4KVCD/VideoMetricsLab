@@ -3102,7 +3102,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     watch.run_ended();
     cancelled = cancelled || cancel.cancelled();  // right after the run
     // The command line cannot pause: no paused time
-    RunRecord record{"cli",
+    RunRecord record{UserInterface::command_line,
                      arguments.command_line,
                      started_utc,
                      utc_text(std::chrono::system_clock::now()),

@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <numeric>
@@ -174,6 +175,7 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_EQ(document["format"], "bdrate-1");
     EXPECT_EQ(document["anchor"], "fast");
     EXPECT_EQ(document["test"], "slower");
+    EXPECT_EQ(document["test_name"], "slower");
     EXPECT_TRUE(QFile::exists(folder.filePath("slower vs fast - BD-rate.csv")));
     EXPECT_TRUE(QFile::exists(folder.filePath("slower vs fast - BD-rate PSNR.png")));
 
@@ -194,6 +196,10 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_EQ(panel.anchor.sources.back().second.encodes.front().kbps, 2000);
     EXPECT_TRUE(panel.warnings().contains("q37.mkv: its bitrate is the whole file's, soundtrack included"));
     EXPECT_TRUE(panel.warnings().contains("baseball: only in the anchor, left out"));
+    ASSERT_TRUE(panel.report());  // its JSON warns of the whole file's rate too, as the command line's does
+    EXPECT_NE(
+        std::ranges::find(panel.report()->warnings, "q37.mkv: its bitrate is the whole file's, soundtrack included"),
+        panel.report()->warnings.end());
     panel.anchor.add_videos_button->click();  // the same videos again: replaced, not added twice
     EXPECT_EQ(panel.anchor.sources.size(), 3u);
     // The warnings: a panel under their button, as Add/remove metrics'.

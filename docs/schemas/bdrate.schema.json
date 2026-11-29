@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v2.7/docs/schemas/bdrate.schema.json",
   "title": "VideoMetricsLab BD-rates (bdrate-1)",
-  "description": "bdrate --json.",
+  "description": "bdrate --json, and the BD-rate tab's table saved as JSON.",
   "type": "object",
   "required": [
     "app",
@@ -39,6 +39,12 @@
       "type": "string"
     },
     "test": {
+      "type": "string"
+    },
+    "anchor_name": {
+      "type": "string"
+    },
+    "test_name": {
       "type": "string"
     },
     "metrics": {

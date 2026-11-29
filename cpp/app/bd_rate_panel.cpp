@@ -716,6 +716,10 @@ void BdRatePanel::recalculate() {
         for (const auto& [_, video] : side->whole_file_rates) {
             warnings_.append(app::tr("{video}: its bitrate is the whole file's, soundtrack included",
                                      {{"video", video}}));
+            if (report_) {
+                // In the JSON as the command line writes it: in English.
+                report_->warnings.push_back(whole_file_rate_warning(video.toStdString()));
+            }
         }
     }
     if (report_) {
@@ -921,8 +925,9 @@ std::string BdRatePanel::table_text(const std::string& format) const {
     // As the command line's bdrate writes it, the encoders named as the
     // heading names them.
     if (format == "json") {
-        return python_json_dumps(bd_rate_json(*report_, side_name(anchor).toStdString(), side_name(test).toStdString())) +
-               "\n";
+        const std::string anchor_name = side_name(anchor).toStdString();
+        const std::string test_name = side_name(test).toStdString();
+        return python_json_dumps(bd_rate_json(*report_, anchor_name, test_name, anchor_name, test_name)) + "\n";
     }
     return bd_rate_csv(*report_);
 }

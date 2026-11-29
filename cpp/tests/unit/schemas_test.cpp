@@ -232,7 +232,8 @@ TEST(Schemas, HoldEveryDocument) {
 
     const RateTable anchor = read_rate_table("sequence,kbps,vmaf\ns,1000,80\ns,2000,85\ns,4000,90\ns,8000,94\n", "a");
     const RateTable test = read_rate_table("sequence,kbps,vmaf\ns,900,80\ns,1800,85\ns,3600,90\ns,7200,94\n", "t");
-    const nlohmann::ordered_json rates = bd_rate_json(bd_rate_report(anchor, test, BdRateOptions{}), "a", "t");
+    const nlohmann::ordered_json rates =
+        bd_rate_json(bd_rate_report(anchor, test, BdRateOptions{}), "a", "t", "a", "t");
     EXPECT_EQ(schema_errors("bdrate", rates), std::vector<std::string>{});
 
     const DeviceFindings found;  // FFmpeg not found, no GPU checked

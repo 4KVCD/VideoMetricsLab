@@ -74,8 +74,11 @@ std::string rate_table_csv(const RateTable& table);
 // test video's bitrate is not known.
 std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result);
 
-// The warning for each encode of `table` whose bitrate is the whole file's
-// (Encode::whole_file_video), as the command line gives it.
+// The warning for a video whose bitrate is the whole file's, soundtrack
+// included, as both programs write it (the window shows it translated).
+std::string whole_file_rate_warning(const std::string& video);
+// whole_file_rate_warning for each encode of `table` whose bitrate is the
+// whole file's (Encode::whole_file_video).
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 
 // The bits per second that go with `result`'s scores: its test video's bitrate,
@@ -160,10 +163,13 @@ std::string bd_rate_csv(const BdRateReport& report);
 // What bd_rate_json's document is: its own format, not compare's results.
 inline constexpr const char* bd_rate_format = "bdrate-1";
 
-// The report as JSON, its numbers in full, naming the anchor's and the
-// test's files (or encoders): the command line's bdrate --json, and the
-// BD-rate tab's table saved as JSON.
-nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::string& anchor_path,
-                                    const std::string& test_path);
+// The report as JSON, its numbers in full: the command line's bdrate --json,
+// and the BD-rate tab's table saved as JSON. "anchor" and "test" say where
+// each side's encodes are from (the command line's: its file; the window's:
+// the encoder's name, as a side may hold many files and videos), and
+// "anchor_name" and "test_name" what the program names it (the file's name;
+// the encoder's).
+nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::string& anchor, const std::string& test,
+                                    const std::string& anchor_name, const std::string& test_name);
 
 }  // namespace vml
