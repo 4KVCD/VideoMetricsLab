@@ -966,6 +966,9 @@ void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
         source_info_->take_bit_rate(estimate);
         show_source_label();
     }
+    if (run_ != nullptr) {
+        run_->rate_sampled(estimate);  // the run's results, as they are saved
+    }
     for (std::size_t index = 0; index < rows_.size(); ++index) {
         RowData& row_data = *rows_[index];
         if (row_data.completed_run) {

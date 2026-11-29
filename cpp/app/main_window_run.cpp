@@ -1,5 +1,5 @@
 // The window's runs (the Python app's MainWindow, from _on_run_clicked to
-// _on_all_finished): the ticked videos' metrics calculated on a RunWorker,
+// _on_all_finished): the ticked videos' metrics calculated on a ComparisonRun,
 // the status line saying how much is done and for how long, a line for each
 // video in progress, and each video's scores in its row as they arrive.
 #include <QCheckBox>
@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <set>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <variant>
 
@@ -32,7 +33,6 @@
 #include "metric_order.h"
 #include "notifier.h"
 #include "options_panel.h"
-#include "run_worker.h"
 #include "settings_panel.h"
 #include "stream_records.h"
 #include "theme.h"
@@ -119,7 +119,7 @@ std::vector<int> MainWindow::checked_rows() const {
 }
 
 void MainWindow::on_run_clicked() {
-    if (worker_ != nullptr && worker_->isRunning()) {
+    if (run_ != nullptr) {
         return;
     }
     options_panel_->commit_typed_values();
@@ -149,7 +149,7 @@ void MainWindow::on_run_clicked() {
         return;
     }
     begin_run(checked, std::move(job_rows), already_scored);
-    start_run_worker(std::move(*jobs));
+    start_run(std::move(*jobs));
 }
 
 // Whether a run of the `checked` rows can start: the reference read, a row
@@ -378,36 +378,109 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     pause_button_->setText(app::tr("Pause"));
 }
 
-// Runs `jobs` on a RunWorker of their own, its signals wired to the window.
-void MainWindow::start_run_worker(std::vector<VmafJob> jobs) {
+// Runs `jobs`, job_rows_'s in order, on a ComparisonRun (comparison_run.h),
+// the rules the command line runs by. Its events come from its threads, and
+// are posted to the window's, each thread's in the order it told them; its
+// end comes last, once its saves are written.
+void MainWindow::start_run(std::vector<VmafJob> jobs) {
     // A faked run (the developers' tools: main_window_dev.cpp) only this once.
     const FakeRun fake = std::exchange(fake_run_, FakeRun::none);
     dev_fake_run_active_ = fake != FakeRun::none;
-    auto* worker = new RunWorker(std::move(jobs), settings_.gpu_metrics_together, settings_, this, fake);
-    worker_ = worker;
-    connect(worker, &RunWorker::job_started, this, [this](int index) { on_job_started(index); });
-    connect(worker, &RunWorker::task_progress, this,
-            [this](int index, const std::vector<TaskSnapshot>& tasks) { on_task_progress(index, tasks); });
-    connect(worker, &RunWorker::result_updated, this,
-            [this](int index, const ComparisonResult& result) { on_result_updated(index, result); });
-    connect(worker, &RunWorker::job_finished, this,
-            [this](int index, const ComparisonResult& result) { on_job_finished(index, result); });
-    connect(worker, &RunWorker::job_partially_failed, this,
-            [this](int index, const ComparisonResult& result, const QString& message, const QString& stderr_tail,
-                   const MetricFailures& failures) {
-                on_job_partially_failed(index, result, message, stderr_tail, failures);
-            });
-    connect(worker, &RunWorker::job_failed, this,
-            [this](int index, const QString& message, const QString& stderr_tail) {
-                on_job_failed(index, message, stderr_tail);
-            });
-    connect(worker, &RunWorker::job_facts, this, [this](int index, const RunFacts& facts) {
-        job_facts_[static_cast<std::size_t>(index)] = std::make_shared<const RunFacts>(facts);
-    });
-    connect(worker, &RunWorker::cancelled, this, [this] { run_was_cancelled_ = true; });
-    connect(worker, &RunWorker::all_finished, this, [this] { on_all_finished(); });
-    connect(worker, &QThread::finished, this, [this, worker] { on_run_thread_finished(worker); });
-    worker->start();
+    RunRequest request;
+    job_saves_.clear();
+    for (std::size_t job = 0; job < jobs.size(); ++job) {
+        job_saves_.push_back(save_target_of(*job_rows_[job]));
+        request.jobs.push_back({std::move(jobs[job]), job_saves_.back()});
+    }
+    request.gpu_metrics_together = settings_.gpu_metrics_together;
+    // The counts files state, always; whole files read only when asked.
+    request.read_whole_files = settings_.check_frame_counts;
+    request.fake = fake;
+    run_ = std::make_unique<ComparisonRun>(
+        session_, settings_, std::move(request),
+        [this](RunEvent event) {
+            QMetaObject::invokeMethod(
+                this, [this, event = std::move(event)] { on_run_event(event); }, Qt::QueuedConnection);
+        },
+        [this] { QMetaObject::invokeMethod(this, [this] { on_run_ended(); }, Qt::QueuedConnection); });
+}
+
+std::optional<SaveTarget> MainWindow::save_target_of(const RowData& row_data) const {
+    // Saved under the videos and settings the video starts with, never the
+    // reference chosen by the time it ends; and under the row's real file,
+    // whose size and time notice a file replaced. The planes calculated with
+    // their metrics, shown or not (plan_tasks), saved with them: showing them
+    // later needs no run.
+    const VideoInfo& distorted = row_data.options.resample_test ? *source_info_ : *row_data.video_info;
+    if (source_info_->is_raw_stream() || distorted.format_name == "rawvideo") {
+        // The saved scores know a reference by its file, not by the frame
+        // rate it was read at, and a raw YUV file not by its size and format.
+        return std::nullopt;
+    }
+    AnalysisRequest request = analysis_request_of(row_data, true);
+    return SaveTarget{cache_folder(), row_data.identity_path(), std::move(request.recipe),
+                      platform::path_text(row_data.path.stem()), std::move(request.metrics)};
+}
+
+void MainWindow::on_run_event(const RunEvent& event) {
+    using namespace run_events;
+    std::visit(
+        [this]<typename Event>(const Event& told) {
+            if constexpr (std::is_same_v<Event, JobStarted>) {
+                on_job_started(static_cast<int>(told.job));
+            } else if constexpr (std::is_same_v<Event, JobProgress>) {
+                on_task_progress(static_cast<int>(told.job), told.tasks);
+            } else if constexpr (std::is_same_v<Event, JobScores>) {
+                on_job_scores(told);
+            } else if constexpr (std::is_same_v<Event, JobFailed>) {
+                on_job_failed(static_cast<int>(told.job), QString::fromStdString(told.message),
+                              QString::fromStdString(told.stderr_tail));
+            } else if constexpr (std::is_same_v<Event, JobFacts>) {
+                job_facts_[told.job] = told.facts;  // just before its result
+            } else if constexpr (std::is_same_v<Event, ScoresSaved>) {
+                on_scores_saved(told.job, told.folder);
+            } else if constexpr (std::is_same_v<Event, SaveFailed>) {
+                const QString what =
+                    QStringLiteral("cache %1").arg(QString::fromStdString(job_saves_[told.job]->label));
+                notify_failed(app::tr("Could not {description}: {error}",
+                                      {{"description", what}, {"error", QString::fromStdString(told.error)}}));
+            } else if constexpr (std::is_same_v<Event, RunCancelled>) {
+                run_was_cancelled_ = true;
+            } else {
+                static_assert(std::is_same_v<Event, JobTimedOut>);  // the window sets no --video-timeout
+            }
+        },
+        event);
+}
+
+void MainWindow::on_job_scores(const run_events::JobScores& scores) {
+    const auto index = static_cast<int>(scores.job);
+    switch (scores.kind) {
+    case run_events::JobScores::Kind::so_far:
+        on_result_updated(index, *scores.result);
+        break;
+    case run_events::JobScores::Kind::finished:
+        on_job_finished(index, *scores.result);
+        break;
+    case run_events::JobScores::Kind::partly_failed:
+        on_job_partially_failed(index, *scores.result, QString::fromStdString(scores.message),
+                                QString::fromStdString(scores.stderr_tail), scores.failures);
+        break;
+    }
+}
+
+void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& folder) {
+    // Its folder locked on Saved Results for the rest of the run, as its
+    // settings at the end may have found another than those at the start
+    // (set_run_ui_active). The run is on until its saves are written.
+    saved_results_panel_->add_run_folders({folder}, false);
+    // Its test stream, for a remux of it to keep these scores (with
+    // Settings' "Recognize test videos remuxed"): read apart from the
+    // writes, which it would hold up, and after the run.
+    if (settings_.recognise_test_remuxes) {
+        const SaveTarget& save = *job_saves_[job];
+        stream_records_->add(save.folder, save.test);
+    }
 }
 
 bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped,
@@ -624,10 +697,10 @@ void MainWindow::on_cancel_clicked() {
         stop_waiting_for_saved_scores();  // likewise
         return;
     }
-    if (worker_ == nullptr) {
+    if (run_ == nullptr) {
         return;
     }
-    worker_->cancel();
+    run_->cancel();
     if (!closing_) {
         run_hold_ = RunHold::message;
         run_hold_message_ = app::tr("Canceling...");
@@ -636,16 +709,16 @@ void MainWindow::on_cancel_clicked() {
 }
 
 void MainWindow::on_pause_clicked() {
-    if (worker_ == nullptr) {
+    if (run_ == nullptr) {
         return;
     }
     if (pause_button_->isChecked()) {
-        worker_->pause();
+        run_->pause();
         pause_button_->setText(app::tr("Resume"));
         paused_since_ = clock_();
         run_hold_ = RunHold::paused;
     } else {
-        worker_->resume();
+        run_->resume();
         pause_button_->setText(app::tr("Pause"));
         if (paused_since_) {
             paused_total_ += clock_() - *paused_since_;
@@ -1131,10 +1204,10 @@ void MainWindow::on_result_updated(int index, const ComparisonResult& result) {
 
 std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult& result, bool final,
                                                const MetricFailures& failures) {
-    // Saves and shows a finished video's result, or with `final` false its
-    // result so far (on_result_updated). Returns the row it was shown on, or
-    // nothing when it was not: the row was removed, or the reference or the
-    // row's settings changed since the video started.
+    // Shows a finished video's result, or with `final` false its result so
+    // far (on_result_updated); the run saves it. Returns the row it was shown
+    // on, or nothing when it was not: the row was removed, or the reference
+    // or the row's settings changed since the video started.
     const auto job = static_cast<std::size_t>(index);
     RowData& row_data = *job_rows_[job];
     if (final) {
@@ -1146,7 +1219,6 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         return std::nullopt;  // the row was removed during the run: nothing to show the result in
     }
     const QString label = text_of(row_data.path.stem());
-    save_job_result(job, row_data, result, label);
     // The packets' bitrate goes well with the scores, and costs much less
     // than they did: both files go to the Bitrate tab, which reads a file
     // once however many runs finish with it. A resolution test has no
@@ -1215,45 +1287,6 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         export_when_whole(row_data);  // Settings' export, when on: once its bitrate is read
     }
     return row;
-}
-
-// Saves `result`, job `job`'s on `row_data`, in the saved scores.
-// Saved under the videos and settings the video started with, never the
-// reference chosen by the time it ends; and under the row's real file,
-// whose size and time notice a file replaced. Off the window's thread: a
-// long video's scores take seconds to write.
-void MainWindow::save_job_result(std::size_t job, const RowData& row_data, const ComparisonResult& result,
-                                 const QString& label) {
-    if (result.source_info.is_raw_stream() || result.distorted_info.format_name == "rawvideo") {
-        // The saved scores know a reference by its file, not by the frame
-        // rate it was read at, and a raw YUV file not by its size and format.
-        return;
-    }
-    // The planes calculated with their metrics, shown or not (plan_tasks),
-    // saved with them: showing them later needs no run.
-    const AnalysisRequest request =
-        analysis_request(job_options_[job], with_planes(requested_metrics(row_data)), automatic_perceptual_backends,
-                         job_cvvdp_[job], result.source_info, result.distorted_info);
-    ComparisonResult saved = result;  // the copy the write needs anyway
-    take_current_rates(saved);        // a rate sampled since the video started
-    file_writes_->submit(QStringLiteral("cache %1").arg(label),
-                         [base = cache_folder(), identity = row_data.identity_path(), result = std::move(saved),
-                          label = label.toStdString(), request, records = stream_records_,
-                          recognise = settings_.recognise_test_remuxes, this, run = run_number_] {
-                             // Its folder locked on Saved Results for the rest of the run,
-                             // as its settings at the end may have found another than
-                             // those at the start (set_run_ui_active).
-                             add_run_folders(run,
-                                             {store_result(base, result.source, identity, request.recipe, result,
-                                                           label, request.metrics)},
-                                             false);
-                             // Its test stream, for a remux of it to keep these scores (with
-                             // Settings' "Recognize test videos remuxed"): read apart from the
-                             // writes, which it would hold up, and after the run.
-                             if (recognise) {
-                                 records->add(base, identity);
-                             }
-                         });
 }
 
 // Locks `folders` on Saved Results while run `run` is on (`all`: every
@@ -1507,7 +1540,7 @@ void MainWindow::complete_run_record() {
     run_record_->finished_utc = utc_text(std::chrono::system_clock::now());
     run_record_->wall_seconds = now - *run_started_at_;
     run_record_->paused_seconds = paused_total_ + (paused_since_ ? now - *paused_since_ : 0.0);
-    const RunEnvironment* used = worker_ != nullptr ? &worker_->environment() : nullptr;
+    const RunEnvironment* used = run_ != nullptr ? &run_->environment() : nullptr;
     run_record_->machine = used != nullptr && !used->ffmpeg.empty()
                                ? this_machine(used->ffmpeg, used->ffmpeg_version)
                                : current_machine();
@@ -1518,13 +1551,9 @@ MachineFacts MainWindow::current_machine() const {
                         tools_status_.ffmpeg.path.empty() ? "unknown" : format_version(tools_status_.ffmpeg.version));
 }
 
-void MainWindow::on_run_thread_finished(RunWorker* worker) {
-    // Lets a run's thread go once it has ended (after on_all_finished), and
-    // with it the run's jobs and the results they carry.
-    if (worker == worker_) {
-        worker_ = nullptr;
-    }
-    worker->deleteLater();
+void MainWindow::on_run_ended() {
+    on_all_finished();
+    run_.reset();  // its thread has told its end: joined at once
 }
 
 }  // namespace vml::app

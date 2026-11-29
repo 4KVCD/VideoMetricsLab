@@ -2997,7 +2997,6 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             }
         });
         RunRequest request;
-        request.environment = run_environment(tools, jobs);
         request.gpu_metrics_together =
             arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together;
         request.read_whole_files = read_whole_files;
@@ -3008,6 +3007,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         for (std::size_t index = 0; index < jobs.size(); ++index) {
             request.jobs.push_back({std::move(jobs[index]), save_target(*targets[index], saved_in)});
         }
+        request.environment = run_environment(tools, request.jobs);
         jobs_timed_out = run(session, std::move(request), targets, *progress, cancel, arguments.video_timeout);
         cancelled = cancel.cancelled();
         if (arguments.video_timeout) {

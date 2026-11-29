@@ -4,15 +4,19 @@
 // saved reference's fingerprint found ahead while the first videos run, the
 // jobs run (job_runner.h) with each video on a cancel token of its own
 // (stopped alone by --video-timeout), the frames of a run cut short counted,
-// and each result saved as it comes on the Session's write queue.
+// and each result saved as it comes on the Session's write queue. The
+// command line runs it on its own thread (run_comparisons), the window on
+// one of the run's (ComparisonRun).
 #pragma once
 
 #include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -22,6 +26,8 @@
 #include "vml/ffmpeg_tools.h"
 #include "vml/job_runner.h"
 #include "vml/run_record.h"
+#include "vml/settings.h"
+#include "vml/video.h"
 
 namespace vml {
 
@@ -46,6 +52,12 @@ struct RunJob {
     std::optional<SaveTarget> save;
 };
 
+// A run faked for the developers' tools (the window's dev_tools.h): each
+// video's tasks count frames until the run is cancelled (endless) or fail at
+// once (failing), so that the window shows a run's states without one.
+// Nothing is read, scored or saved, and FFmpeg is not asked for.
+enum class FakeRun : int { none, endless, failing };
+
 struct RunRequest {
     std::vector<RunJob> jobs;
     RunEnvironment environment;  // run_environment
@@ -58,6 +70,7 @@ struct RunRequest {
     // --video-timeout: the seconds each video may run, its pauses not
     // counted; then it is stopped alone. None: no limit.
     std::optional<double> video_timeout;
+    FakeRun fake = FakeRun::none;
 };
 
 // What a run tells (run_comparisons), each with its job's index in the
@@ -151,6 +164,62 @@ void run_comparisons(Session& session, RunRequest request, const RunEventSink& o
 // which GPU decoders this FFmpeg and these GPUs have is only asked when a
 // video of `jobs` may be decoded on the GPU (remembered: the plan asked
 // already).
-RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<VmafJob>& jobs);
+RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJob>& jobs);
+
+// The bit rates sampled while a run goes on (a video's packets read after
+// its details were), each file's latest: every result the run tells and
+// saves from then on takes those of its videos (VideoInfo::take_bit_rate),
+// as the window shows them. Thread-safe.
+class SampledRates {
+public:
+    // `estimate`: a video's details, with the rate sampled for its file.
+    void add(const VideoInfo& estimate);
+    void apply(ComparisonResult& result) const;
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<VideoInfo> estimates_;
+};
+
+// run_comparisons on a thread of its own, for a caller that goes on
+// meanwhile (the window). The FFmpeg its settings find is checked first
+// (check_tools), and the run's environment found with it (run_environment;
+// the request's is not read); an FFmpeg that cannot be used fails every
+// job, saying why. A fake run (FakeRun) checks nothing.
+class ComparisonRun {
+public:
+    // Starts the run of `request`. `on_event` is told what run_comparisons
+    // tells, from its threads; then `on_end`, once, from the run's own
+    // thread: the run has ended and its saves are written.
+    ComparisonRun(Session& session, const Settings& settings, RunRequest request, RunEventSink on_event,
+                  std::function<void()> on_end);
+    ComparisonRun(const ComparisonRun&) = delete;
+    ComparisonRun& operator=(const ComparisonRun&) = delete;
+    // Waits for the run (cancel first not to wait for its videos).
+    ~ComparisonRun();
+
+    // From any thread, at any time; each said in the log.
+    void cancel();
+    void pause();
+    void resume();
+    // A bit rate sampled since the run started (SampledRates::add).
+    void rate_sampled(const VideoInfo& estimate);
+    // Waits until the run has ended (after `on_end`).
+    void wait();
+
+    // The FFmpeg the run used and its version, empty where it could not be
+    // used or the run was faked: once `on_end` has been told.
+    const RunEnvironment& environment() const { return environment_; }
+
+private:
+    void run(Session& session, const Settings& settings, RunRequest request);
+
+    const RunEventSink on_event_;
+    const std::function<void()> on_end_;
+    CancelToken cancel_;
+    SampledRates rates_;
+    RunEnvironment environment_;  // set on the run's thread before any job runs
+    std::thread thread_;          // last: started once the rest is made
+};
 
 }  // namespace vml
