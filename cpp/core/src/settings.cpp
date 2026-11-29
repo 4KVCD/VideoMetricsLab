@@ -18,6 +18,7 @@
 #include "vml/options.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/vship.h"
 
 namespace vml {
 
@@ -778,6 +779,15 @@ std::vector<std::string> default_metric_keys(const Settings& settings) {
     std::vector<std::string> keys = ticked_metrics(options, settings.default_extra_metrics());
     std::erase_if(keys, [&](const std::string& key) { return !metric_listed(key, hidden, settings.show_yuv_planes); });
     return keys;
+}
+
+void Settings::take_default_routes(VmafOptions& options) const {
+    options.gpu_decode = default_gpu_decode;
+    options.vmaf_on_gpu = default_vmaf_on_gpu;
+    options.cambi_on_gpu = default_cambi_on_gpu;
+    options.ciede2000_on_gpu = default_ciede2000_on_gpu;
+    options.ms_ssim_on_gpu = default_ms_ssim_on_gpu;
+    options.vship_build = vml::default_vship_build(default_vship_build);
 }
 
 void Settings::take_default_metrics(VmafOptions& options) const {

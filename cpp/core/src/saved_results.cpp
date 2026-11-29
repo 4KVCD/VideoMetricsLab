@@ -10,11 +10,14 @@
 #include <variant>
 
 #include "vml/joining_thread.h"
+#include "vml/analysis_request.h"
+#include "vml/cvvdp.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/saved_index.h"
 #include "vml/settings.h"
+#include "vml/text_case.h"
 
 namespace vml {
 
@@ -83,6 +86,25 @@ std::vector<std::string> SavedComparison::keys() const {
 
 std::vector<std::string> SavedComparison::filter_texts() const {
     return {label, platform::path_text(distorted), platform::path_text(source)};
+}
+
+namespace {
+
+// A text as the Filter compares it: composed as typed (a macOS file name's
+// accents may be apart), then case-folded.
+std::string as_filtered(std::string_view text) { return case_folded(platform::composed_as_typed(text)); }
+
+}  // namespace
+
+SavedFilter::SavedFilter(std::string_view text) : folded_(as_filtered(without_surrounding_space(text))) {}
+
+bool SavedFilter::matches(const SavedComparison& comparison) const {
+    if (folded_.empty()) {
+        return true;
+    }
+    const std::vector<std::string> texts = comparison.filter_texts();
+    return std::ranges::any_of(
+        texts, [this](const std::string& text) { return as_filtered(text).find(folded_) != std::string::npos; });
 }
 
 namespace {
@@ -385,9 +407,51 @@ std::optional<std::filesystem::path> saved_score_by_rule(
     return pick_saved_score(choices, rule, videos_would_use).value_or(choices.front().file);
 }
 
+VideosWouldUse::VideosWouldUse(const Settings& settings, std::function<bool(VshipBuild)> gpu_can_score)
+    : settings_(settings), gpu_can_score_(std::move(gpu_can_score)) {}
+
+bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string& key, const SavedScoreChoice& choice) {
+    auto found = videos_.find(saved.folder);
+    if (found == videos_.end()) {
+        std::optional<std::pair<VideoInfo, VideoInfo>> videos;
+        if (const auto context = saved_comparison(saved.folder)) {
+            videos.emplace(context->first.source_info, context->first.distorted_info);
+        }
+        found = videos_.emplace(saved.folder, std::move(videos)).first;
+    }
+    if (!found->second || !choice.provenance) {
+        return false;
+    }
+    const auto& [source, distorted] = *found->second;
+    VmafOptions options;  // a new video's, as the Videos tab starts one
+    settings_.take_default_routes(options);
+    settings_.take_default_metrics(options);
+    const std::optional<CvvdpPreset> display =
+        cvvdp_preset_named(settings_.cvvdp_default_preset, settings_.cvvdp_presets_json);
+    const CvvdpSettings cvvdp = display ? display->settings : automatic_cvvdp_preset(&source).settings;
+    try {
+        const AnalysisRequest request =
+            analysis_request(options, {key}, automatic_perceptual_backends, cvvdp, source, distorted);
+        for (const MetricRequestSpec& spec : request.metrics) {
+            if (spec.key != key) {
+                continue;
+            }
+            const auto backend = automatic_perceptual_backends.find(key);
+            const VshipBuild build = options.vship_build;
+            return run_takes(
+                saved.folder, spec, choice.file, *choice.provenance,
+                backend == automatic_perceptual_backends.end() ? std::nullopt : std::optional(backend->second),
+                [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted));
+        }
+    } catch (const std::invalid_argument&) {
+        // No way to calculate it with these settings: the Videos tab takes none.
+    }
+    return false;
+}
+
 std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedComparison& comparison,
-                                                                 const SavedScoreRule& rule,
-                                                                 SavedScoreReads& reads) {
+                                                                  const SavedScoreRule& rule, SavedScoreReads& reads,
+                                                                  VideosWouldUse* videos_would_use) {
     const auto score_of = [&reads](const std::filesystem::path& file) -> const SavedScore* {
         const auto [kept, first_read] = reads.try_emplace(file);
         if (first_read) {
@@ -397,7 +461,14 @@ std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedCom
     };
     std::map<std::string, std::filesystem::path> chosen;
     for (const std::string& key : comparison.keys()) {
-        if (const std::optional<std::filesystem::path> file = saved_score_by_rule(comparison, key, rule, score_of)) {
+        std::function<bool(const SavedScoreChoice&)> videos;
+        if (videos_would_use != nullptr) {
+            videos = [videos_would_use, &comparison, &key](const SavedScoreChoice& choice) {
+                return (*videos_would_use)(comparison, key, choice);
+            };
+        }
+        if (const std::optional<std::filesystem::path> file =
+                saved_score_by_rule(comparison, key, rule, score_of, videos)) {
             chosen[key] = *file;
         }
     }

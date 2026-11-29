@@ -2120,7 +2120,11 @@ std::filesystem::path metric_path(const std::filesystem::path& directory, const 
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
                const MetricProvenance& made, const std::optional<std::string>& choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos) {
-    return file.filename() == metric_path(folder, spec).filename() &&
+    // A SSIMULACRA2 or Butteraugli request that leaves the device open reads
+    // each implementation's file (auto_perceptual_candidates): the one this
+    // score's implementation is saved in (stored_spec).
+    const MetricRequestSpec read = is_auto_perceptual(spec) ? stored_spec(spec, made) : spec;
+    return file.filename() == metric_path(folder, read).filename() &&
            made_as_chosen(spec.key, choice, made.compute_backend, gpu_can_score) && answers(spec, made, infos);
 }
 

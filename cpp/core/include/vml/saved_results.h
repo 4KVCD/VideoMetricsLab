@@ -12,6 +12,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -100,6 +101,19 @@ struct SavedScoreChoice {
     std::optional<MetricProvenance> provenance;
 };
 
+// Saved Results' Filter, the window's and `saved list --filter`'s: a
+// comparison is shown when one of its filter_texts holds the text, the white
+// space at its ends and case ignored (text_case.h), and on macOS how an
+// accent is written (composed_as_typed); with no text, every one.
+class SavedFilter {
+public:
+    explicit SavedFilter(std::string_view text);
+    bool matches(const SavedComparison& comparison) const;
+
+private:
+    std::string folded_;  // the text without its surrounding space, case-folded
+};
+
 // The rule that picks one (Settings::saved_score_pick, _device, _engine).
 struct SavedScoreRule {
     std::string pick = "videos";  // "videos", "newest" or "newest_app"
@@ -129,15 +143,37 @@ std::optional<std::filesystem::path> saved_score_by_rule(
     const std::function<const SavedScore*(const std::filesystem::path&)>& score_of,
     const std::function<bool(const SavedScoreChoice&)>& videos_would_use = {});
 
+// The "videos" pick's question (pick_saved_score), as the Videos tab's
+// lookup answers it: whether comparing `saved`'s videos with the Settings'
+// defaults as they are now would take `choice` as `key`'s score: VMAF's
+// model included, made where its metric is calculated now (run_takes).
+// `gpu_can_score` says whether a Vship build has a GPU (the window: taken
+// to be there until its check answers; the command line: checked when first
+// asked). Each comparison's videos are read once, until forget(). One
+// thread at a time.
+class VideosWouldUse {
+public:
+    VideosWouldUse(const Settings& settings, std::function<bool(VshipBuild)> gpu_can_score);
+    bool operator()(const SavedComparison& saved, const std::string& key, const SavedScoreChoice& choice);
+    // The comparisons' videos read again when next asked (the list was read again).
+    void forget() { videos_.clear(); }
+
+private:
+    const Settings& settings_;  // read at each question: the window's change as it is made
+    std::function<bool(VshipBuild)> gpu_can_score_;
+    // Each comparison's two videos, or none where its run file can't be read.
+    std::map<std::filesystem::path, std::optional<std::pair<VideoInfo, VideoInfo>>> videos_;
+};
+
 // Score files read once: a file read to choose among a metric's several
 // scores is not read again to load it (readable or not).
 using SavedScoreReads = std::map<std::filesystem::path, std::optional<SavedScore>>;
 
-// Each metric's file `rule` picks (saved_score_by_rule), the files read to
-// choose kept in `reads`.
+// Each metric's file `rule` picks (saved_score_by_rule, the "videos" pick
+// asking `videos_would_use`), the files read to choose kept in `reads`.
 std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedComparison& comparison,
-                                                                 const SavedScoreRule& rule,
-                                                                 SavedScoreReads& reads);
+                                                                  const SavedScoreRule& rule, SavedScoreReads& reads,
+                                                                  VideosWouldUse* videos_would_use = nullptr);
 
 // Deletes the comparison's folder, which must be one under `base`'s v2
 // folder: whether it is gone. Whole or not at all: where one of its files

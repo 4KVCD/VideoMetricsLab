@@ -368,6 +368,11 @@ struct Settings {
     // on by an option of its own (switched_metrics). Not the perceptual
     // metrics, which are not VmafOptions'.
     void take_default_metrics(VmafOptions& options) const;
+    // Where these defaults calculate and decode, into `options`: GPU
+    // decoding, VMAF, CAMBI, CIEDE2000 and MS-SSIM on the GPU or the CPU, and
+    // the Vship build. The window's new videos start with them; the command
+    // line's flags override them.
+    void take_default_routes(VmafOptions& options) const;
     // The metrics FFmpeg does not calculate (SSIMULACRA2, Butteraugli,
     // CVVDP) that new videos start with ticked.
     std::set<std::string> default_extra_metrics() const;

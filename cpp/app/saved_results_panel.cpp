@@ -591,17 +591,12 @@ void SavedResultsPanel::fill_column_menu(QMenu& menu) {
 }
 
 void SavedResultsPanel::apply_filter() {
-    const QString wanted = filter_->text().trimmed();
+    const SavedFilter filter(filter_->text().toStdString());
     for (int row = 0; row < table_->rowCount(); ++row) {
         // By the files' names and paths, not the cells' tooltips: a reference
         // not found has a sentence there ("Not found there: ...").
         const int place = table_->item(row, col_test)->data(Qt::UserRole).toInt();
-        const SavedComparison& saved = list_[static_cast<std::size_t>(place)];
-        bool shown = wanted.isEmpty();
-        for (const std::string& text : saved.filter_texts()) {
-            shown = shown || qt_text(text).contains(wanted, Qt::CaseInsensitive);
-        }
-        table_->setRowHidden(row, !shown);
+        table_->setRowHidden(row, !filter.matches(list_[static_cast<std::size_t>(place)]));
     }
     // A row hidden is no longer selected: what is chosen is what is seen, and
     // the box and the buttons follow (itemSelectionChanged), as for a click.
