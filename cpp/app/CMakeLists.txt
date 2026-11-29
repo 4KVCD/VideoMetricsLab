@@ -48,6 +48,7 @@ add_library(vml_app STATIC
     main_window_options.cpp
     main_window_rows.cpp
     rows_model.cpp
+    saved_lookups.cpp
     resample_target_dialog.cpp
     main_window_dev.cpp
     main_window_run.cpp

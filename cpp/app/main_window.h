@@ -49,6 +49,7 @@
 #include "theme.h"
 #include "row_state.h"
 #include "rows_model.h"
+#include "saved_lookups.h"
 #include "run_badge.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
@@ -557,30 +558,26 @@ private:
     // the window closing).
     bool start_cache_lookup(const std::vector<std::filesystem::path>& paths);
     // The lookup of the rows only their whole test stream can tell for a
-    // remux (stream_check_paths_), after the others; and its end.
+    // remux (lookups_' due rows), after the others; and its end.
     void start_stream_check();
     void cancel_stream_check();
-    void on_stream_check_finished(int number);
+    void on_stream_check_finished(bool was_current);
     // A stream being read said on the status line (only while no run uses
     // it), and taken down once done if it is still what the line says.
     void show_stream_status(const QString& text);
     void end_stream_status();
     void reload_saved_scores(const std::vector<int>& rows);
-    std::vector<std::filesystem::path> cancel_cache_lookup();
-    void on_cache_lookup_finished(int number);
+    // lookups_.interrupt(), and the stream status taken down with the stream
+    // check it cancels.
+    std::vector<std::filesystem::path> interrupt_lookups();
+    void on_cache_lookup_finished(bool was_current);
     // What to look up for `row_data` in the saved scores.
     SavedScoresQuery saved_scores_query(const RowData& row_data) const;
-    // A lookup running as a task: its number, by which its end is known, and
-    // its cancel.
-    struct Lookup {
-        int number = 0;
-        CancelToken cancel;
-    };
-    // Starts `lookup` (look_up_saved_scores) with `answers`; `finished` is
-    // given its number once its last answer has come.
-    Lookup start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void(int number)> finished);
-    void on_saved_found(int generation, const SavedScoresFound& found);
-    void on_other_displays_found(int generation, const OtherDisplaysFound& found);
+    // Starts `lookup` (look_up_saved_scores) as a task with `answers`;
+    // `finished` runs once its last answer has come (lookups_' Start).
+    CancelToken start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished);
+    void on_saved_found(const SavedScoresFound& found);
+    void on_other_displays_found(const OtherDisplaysFound& found);
     void show_table_menu(const QPoint& position);
     void recompute_rows(const std::vector<int>& rows, bool forget_saved = true);
     void on_saved_results_cleared();
@@ -1021,23 +1018,16 @@ private:
     // the user's place.
     Dialogs dialogs_;
 
-    // The lookup of saved scores under way: the rows it was asked about, and
-    // a number each lookup raises, with which the window refuses the answers
-    // of one it replaced (they were for the reference and settings then).
-    std::optional<Lookup> cache_lookup_;
-    int next_lookup_ = 0;  // of every lookup
-    std::vector<std::filesystem::path> cache_lookup_paths_;
-    // Rows the lookup could tell for a remux of a saved encode only by
-    // reading their whole test stream, and the lookup that does so once the
-    // others are in (start_stream_check): nothing waits for it, and a run
-    // cancels it.
-    std::vector<std::filesystem::path> stream_check_paths_;
-    std::optional<Lookup> stream_check_;
-    std::vector<std::filesystem::path> stream_checking_paths_;  // the rows it reads
+    // The lookups of saved scores under way, and which answers still apply
+    // (they were for the reference and settings when asked). The stream
+    // check runs once the others are in (start_stream_check): nothing waits
+    // for it, and a run cancels it.
+    SavedLookups lookups_{[this](SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {
+        return start_lookup(std::move(lookup), std::move(answers), std::move(finished));
+    }};
     // The status line's text about a stream being read, to be taken down
     // when the reading ends if nothing replaced it.
     QString stream_status_;
-    int cache_generation_ = 0;
     FileWrites* file_writes_ = nullptr;
     // Test streams read after their scores are saved: shared with the writes
     // that queue them, which can outlive the window's other members.

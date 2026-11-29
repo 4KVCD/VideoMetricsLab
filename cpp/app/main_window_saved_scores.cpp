@@ -80,42 +80,36 @@ SavedScoresQuery MainWindow::saved_scores_query(const RowData& row_data) const {
             forgotten == row_data.forgotten_metrics.end() ? std::set<std::string>() : forgotten->second};
 }
 
-MainWindow::Lookup MainWindow::start_lookup(SavedScoresLookup lookup, LookupAnswers answers,
-                                            std::function<void(int number)> finished) {
-    const int number = next_lookup_++;
-    CancelToken cancel = tasks_.run(
+CancelToken MainWindow::start_lookup(SavedScoresLookup lookup, LookupAnswers answers, std::function<void()> finished) {
+    return tasks_.run(
         session_.work(), TaskPool::When::later,
         [lookup = std::move(lookup), answers = std::move(answers)](const BackgroundTasks::Post& post,
                                                                    const CancelToken& cancel) {
             look_up_saved_scores(lookup, answers, post, cancel);
         },
-        [finished = std::move(finished), number] { finished(number); });
-    return {number, std::move(cancel)};
+        std::move(finished));
 }
 
 bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& paths) {
     // Looks for the saved scores of the rows `paths`. A newer lookup replaces
-    // one under way, and the window refuses the older one's answers (by its
-    // number): which saved scores apply depends on the reference and on each
-    // row's settings, as they are now. None as the window closes: a reading
+    // one under way, and the older one's answers are refused (lookups_):
+    // which saved scores apply depends on the reference and on each row's
+    // settings, as they are now. None as the window closes: a reading
     // started then would hold up the closing.
     if (paths.empty() || !rows_.reference() || !settings_.use_cache || closing_ || rows_.reference()->is_raw_stream()) {
         return false;  // a raw stream's scores are not saved (save_job_result)
     }
-    // The rows the replaced lookup had not answered for are asked about
-    // again. Asked only about `paths`, editing one row while the saved scores
-    // load would leave the others empty, and calculated again in full.
-    std::vector<std::filesystem::path> asked = cancel_cache_lookup();
+    // The rows the replaced lookup or remux check had not answered for are
+    // asked about again, and so are those due a remux check (for the lookup
+    // this one replaces). Asked only about `paths`, editing one row while the
+    // saved scores load would leave the others empty, and calculated again in
+    // full.
+    std::vector<std::filesystem::path> asked = interrupt_lookups();
     append(asked, paths);
-    // A remux check under way, or due, is for the lookup this one replaces:
-    // its rows are asked about again.
-    append(asked, stream_check_paths_);
-    append(asked, stream_checking_paths_);
-    cancel_stream_check();
-    const int generation = ++cache_generation_;
+    append(asked, lookups_.take_stream_check_due());
     QStringList texts;
     std::map<QString, SavedScoresQuery> queries;
-    cache_lookup_paths_.clear();
+    std::vector<std::filesystem::path> looked_up;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         const QString text = text_of(row_data->path);
         const bool wanted = std::any_of(asked.begin(), asked.end(), [&](const std::filesystem::path& path) {
@@ -126,23 +120,16 @@ bool MainWindow::start_cache_lookup(const std::vector<std::filesystem::path>& pa
         }
         texts.append(text);
         queries.emplace(text, saved_scores_query(*row_data));
-        cache_lookup_paths_.push_back(row_data->path);
+        looked_up.push_back(row_data->path);
     }
     if (texts.isEmpty()) {
         return false;
     }
-    cache_lookup_ = start_lookup(
-        {texts, cache_folder(), rows_.reference()->path, std::move(queries)},
-        {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
-         .other_displays_found =
-             [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
-         .stream_check_wanted =
-             [this, generation](const QString& path) {
-                 if (generation == cache_generation_) {
-                     stream_check_paths_.push_back(path_of(path));
-                 }
-             }},
-        [this](int number) { on_cache_lookup_finished(number); });
+    lookups_.look_up(
+        {texts, cache_folder(), rows_.reference()->path, std::move(queries)}, std::move(looked_up),
+        {.saved_found = [this](const SavedScoresFound& found) { on_saved_found(found); },
+         .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); }},
+        [this](bool was_current) { on_cache_lookup_finished(was_current); });
     return true;
 }
 
@@ -150,14 +137,14 @@ void MainWindow::start_stream_check() {
     // The rows whose test stream began as a saved comparison's: read whole,
     // after the other rows' lookups, by a lookup of its own that nothing
     // waits for (a run cancels it: the row is calculated instead).
-    if (stream_check_paths_.empty() || stream_check_ || !rows_.reference() || run_active_ || closing_ ||
+    if (!lookups_.stream_check_due() || lookups_.stream_checking() || !rows_.reference() || run_active_ || closing_ ||
         !settings_.use_cache || !session_.recognises_test_remuxes()) {
-        return;
+        return;  // the due rows stay due
     }
     QStringList texts;
     std::map<QString, SavedScoresQuery> queries;
-    stream_checking_paths_.clear();
-    for (const std::filesystem::path& path : std::exchange(stream_check_paths_, {})) {
+    std::vector<std::filesystem::path> checked;
+    for (const std::filesystem::path& path : lookups_.take_stream_check_due()) {
         const std::optional<int> row = row_index_of_path(path);
         if (!row) {
             continue;  // removed meanwhile
@@ -169,17 +156,17 @@ void MainWindow::start_stream_check() {
         }
         queries.emplace(text, saved_scores_query(row_data));
         texts.append(text);
-        stream_checking_paths_.push_back(row_data.path);
+        checked.push_back(row_data.path);
     }
     if (texts.isEmpty()) {
         return;
     }
-    const int generation = cache_generation_;  // the lookup it completes: refused once another replaces it
-    stream_check_ = start_lookup(
-        {texts, cache_folder(), rows_.reference()->path, std::move(queries), true},
-        {.saved_found = [this, generation](const SavedScoresFound& found) { on_saved_found(generation, found); },
-         .other_displays_found =
-             [this, generation](const OtherDisplaysFound& found) { on_other_displays_found(generation, found); },
+    // Its answers are the lookup's it completes: refused once another
+    // replaces it.
+    lookups_.check_streams(
+        {texts, cache_folder(), rows_.reference()->path, std::move(queries), true}, std::move(checked),
+        {.saved_found = [this](const SavedScoresFound& found) { on_saved_found(found); },
+         .other_displays_found = [this](const OtherDisplaysFound& found) { on_other_displays_found(found); },
          .stream_check_started =
              [this](const QString& path) {
                  show_stream_status(
@@ -187,24 +174,19 @@ void MainWindow::start_stream_check() {
                              "reading its stream\xE2\x80\xA6",
                              {{"name", name_of(path_of(path))}}));
              }},
-        [this](int number) { on_stream_check_finished(number); });
+        [this](bool was_current) { on_stream_check_finished(was_current); });
 }
 
 void MainWindow::cancel_stream_check() {
-    if (stream_check_) {
-        stream_check_->cancel.cancel();  // its end still comes, and is then no one's
-        stream_check_.reset();
+    if (lookups_.stream_checking()) {
         end_stream_status();
     }
-    stream_check_paths_.clear();
-    stream_checking_paths_.clear();
+    lookups_.cancel_stream_check();
 }
 
-void MainWindow::on_stream_check_finished(int number) {
+void MainWindow::on_stream_check_finished(bool was_current) {
     on_lane_probed();
-    if (stream_check_ && stream_check_->number == number) {  // not one cancelled, whose status went with it
-        stream_check_.reset();
-        stream_checking_paths_.clear();
+    if (was_current) {  // not one cancelled, whose status went with it
         end_stream_status();
     }
 }
@@ -236,44 +218,39 @@ void MainWindow::reload_saved_scores(const std::vector<int>& rows) {
     start_cache_lookup(paths);
 }
 
-std::vector<std::filesystem::path> MainWindow::cancel_cache_lookup() {
-    // Stops the lookup under way, if any; returns the rows it was asked
-    // about, whose answers will now be refused. A lookup is under way until
-    // its end has come (on_cache_lookup_finished), not until its task stops:
-    // answers it posted may still wait in the queue.
-    if (!cache_lookup_) {
-        return {};
+std::vector<std::filesystem::path> MainWindow::interrupt_lookups() {
+    // A lookup is under way until its end has come (on_cache_lookup_finished),
+    // not until its task stops: answers it posted may still wait in the
+    // queue, and are refused from now on.
+    const bool checking = lookups_.stream_checking();
+    std::vector<std::filesystem::path> interrupted = lookups_.interrupt();
+    if (checking) {
+        end_stream_status();  // the cancelled check's end will be no one's
     }
-    cache_lookup_->cancel.cancel();  // its end still comes, and is then no one's
-    cache_lookup_.reset();
-    return std::exchange(cache_lookup_paths_, {});
+    return interrupted;
 }
 
-void MainWindow::on_cache_lookup_finished(int number) {
+void MainWindow::on_cache_lookup_finished(bool was_current) {
     // A replaced lookup ends too (cancelled). A run waiting for saved scores
     // starts once none is under way: it waits for every lookup that replaced
     // the one it asked for, and not for one a Recalculate cancelled with none
     // after it (each lookup's end comes, cancelled or not).
-    const bool current = cache_lookup_ && cache_lookup_->number == number;
-    if (current) {
-        cache_lookup_.reset();
-        cache_lookup_paths_.clear();
-    }
     on_lane_probed();
-    if (run_waits_for_saved_scores_ && !cache_lookup_) {
+    if (run_waits_for_saved_scores_ && !lookups_.looking_up()) {
         stop_waiting_for_saved_scores();
         on_run_clicked();  // the rows' saved scores are in: the run asked for starts
     }
-    if (current && !cache_lookup_) {
+    if (was_current && !lookups_.looking_up()) {
         start_stream_check();  // after the others, and not before a run
     }
 }
 
-void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
+void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // Shows saved scores on their row, if they are still the answer for it:
-    // the same lookup, and the token of the row's request as it is now (a
-    // file replaced, or the row's settings changed, while they were read).
-    if (generation != cache_generation_ || !rows_.reference()) {
+    // a lookup not replaced (lookups_ refuses the others' answers), and the
+    // token of the row's request as it is now (a file replaced, or the row's
+    // settings changed, while they were read).
+    if (!rows_.reference()) {
         return;
     }
     const std::optional<int> row = row_index_of_path(path_of(found.path));
@@ -389,11 +366,8 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     sync_frame_compare_soon();
 }
 
-void MainWindow::on_other_displays_found(int generation, const OtherDisplaysFound& found) {
+void MainWindow::on_other_displays_found(const OtherDisplaysFound& found) {
     // Keeps CVVDP's scores saved for other displays, for the CVVDP cell.
-    if (generation != cache_generation_) {
-        return;
-    }
     const std::optional<int> row = row_index_of_path(path_of(found.path));
     if (!row) {
         return;
@@ -468,10 +442,10 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     // calculated again nor forgotten, and stay on show. Without
     // `forget_saved` the saved files are left alone: already gone.
     const std::filesystem::path base = cache_folder();  // now, not as each deletion runs
-    // A lookup under way must not bring back the scores just forgotten; the
-    // other rows it was asked about are asked about again below.
-    const std::vector<std::filesystem::path> interrupted = cancel_cache_lookup();
-    ++cache_generation_;
+    // A lookup or remux check under way must not bring back the scores just
+    // forgotten; the other rows it was asked about are asked about again
+    // below.
+    const std::vector<std::filesystem::path> interrupted = interrupt_lookups();
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.analysis_status.reset();

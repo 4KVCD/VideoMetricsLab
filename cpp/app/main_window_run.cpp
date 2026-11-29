@@ -217,7 +217,7 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
 bool MainWindow::wait_for_saved_scores() {
     // Rows with saved scores on their way are not calculated again: the run
     // starts by itself once they are in (on_cache_lookup_finished).
-    if (!cache_lookup_) {
+    if (!lookups_.looking_up()) {
         return false;
     }
     run_waits_for_saved_scores_ = true;
