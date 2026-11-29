@@ -1256,6 +1256,29 @@ TEST_F(GraphPanelTest, GoToTimeAndARangeOfTimes) {
     EXPECT_TRUE(range_controls.range_end_time->text().isEmpty());
 }
 
+// One up-arrow click on each range box, from "—", is frames 0 to 0, and the
+// table's statistics are then frame 0's alone: said only in the hint, it
+// went unseen, and they were taken for the whole video's. The Series heading
+// names the range, and the hint stands out, until it is cleared.
+TEST_F(GraphPanelTest, ARangeIsNamedOnTheTableItself) {
+    VideoColors colors;
+    GraphPanel panel(&colors, test_session().writes());
+    panel.show();
+    panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
+    QLabel& hint = stats_hint_label(panel);
+    const QString plain_style = hint.styleSheet();
+    EXPECT_EQ(table(panel).horizontalHeaderItem(0)->text(), "Series");
+    range_start_spin(panel).stepUp();
+    range_end_spin(panel).stepUp();
+    EXPECT_EQ(table(panel).horizontalHeaderItem(0)->text(), "Series, frames 0 to 0");
+    EXPECT_TRUE(stats_hint(panel).contains("frames 0 to 0")) << stats_hint(panel).toStdString();
+    EXPECT_NE(hint.styleSheet(), plain_style);
+    EXPECT_TRUE(hint.styleSheet().contains("font-weight: 600")) << hint.styleSheet().toStdString();
+    clear_range_button(panel).click();
+    EXPECT_EQ(table(panel).horizontalHeaderItem(0)->text(), "Series");
+    EXPECT_EQ(hint.styleSheet(), plain_style);
+}
+
 TEST_F(GraphPanelTest, AFrameRangesStatisticsAndShading) {
     // Issue #17: frames 7 to 3 (either way round) typed into the range's own
     // boxes give their statistics in the table and are shaded on the graph;

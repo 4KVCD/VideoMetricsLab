@@ -753,6 +753,7 @@
   "{share} High": "Felső {share}",
   "{share} Low": "Alsó {share}",
   "Series": "Sorozat",
+  "Series, frames {first} to {last}": "Sorozat, {first}–{last}. képkocka",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} a teljes videóra (nem a másodpercek átlaga).\n",
   "Mean {axis_label} over all scored frames.\n": "{axis_label} átlaga minden pontozott képkockára.\n",
   "Showing its detailed statistics.": "A részletes statisztikái láthatók.",

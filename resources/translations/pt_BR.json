@@ -753,6 +753,7 @@
   "{share} High": "{share} alta",
   "{share} Low": "{share} baixa",
   "Series": "Série",
+  "Series, frames {first} to {last}": "Série, quadros {first} a {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} do vídeo inteiro (não a média dos segundos).\n",
   "Mean {axis_label} over all scored frames.\n": "{axis_label} médio de todos os quadros pontuados.\n",
   "Showing its detailed statistics.": "Mostrando as estatísticas detalhadas.",

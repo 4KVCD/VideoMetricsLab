@@ -753,6 +753,7 @@
   "{share} High": "Hoogste {share}",
   "{share} Low": "Laagste {share}",
   "Series": "Reeks",
+  "Series, frames {first} to {last}": "Reeks, frames {first} tot en met {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} voor de hele video (niet het gemiddelde van de seconden).\n",
   "Mean {axis_label} over all scored frames.\n": "Gemiddelde {axis_label} over alle beoordeelde frames.\n",
   "Showing its detailed statistics.": "De gedetailleerde statistieken worden getoond.",

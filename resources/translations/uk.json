@@ -753,6 +753,7 @@
   "{share} High": "Верхні {share}",
   "{share} Low": "Нижні {share}",
   "Series": "Ряд",
+  "Series, frames {first} to {last}": "Ряд, кадри {first}–{last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} для всього відео (не середнє його секунд).\n",
   "Mean {axis_label} over all scored frames.\n": "Середнє {axis_label} за всіма оціненими кадрами.\n",
   "Showing its detailed statistics.": "Показано його детальну статистику.",

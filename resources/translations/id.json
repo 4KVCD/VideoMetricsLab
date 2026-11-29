@@ -753,6 +753,7 @@
   "{share} High": "{share} teratas",
   "{share} Low": "{share} terbawah",
   "Series": "Seri",
+  "Series, frames {first} to {last}": "Seri, bingkai {first} sampai {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} untuk seluruh video (bukan rata-rata per detiknya).\n",
   "Mean {axis_label} over all scored frames.\n": "Rata-rata {axis_label} di semua bingkai yang dinilai.\n",
   "Showing its detailed statistics.": "Statistik detailnya ditampilkan.",

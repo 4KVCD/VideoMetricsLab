@@ -753,6 +753,7 @@
   "{share} High": "{share} yüksek",
   "{share} Low": "{share} düşük",
   "Series": "Seri",
+  "Series, frames {first} to {last}": "Seri, {first}–{last}. kareler",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "Videonun tamamının {axis_label} değeri (saniyelerinin ortalaması değil).\n",
   "Mean {axis_label} over all scored frames.\n": "Puanlanan tüm karelerin ortalama {axis_label} değeri.\n",
   "Showing its detailed statistics.": "Ayrıntılı istatistikleri gösteriliyor.",

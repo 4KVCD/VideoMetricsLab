@@ -753,6 +753,7 @@
   "{share} High": "{share} 높음",
   "{share} Low": "{share} 낮음",
   "Series": "계열",
+  "Series, frames {first} to {last}": "계열(프레임 {first}~{last})",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "영상 전체의 {axis_label}(초별 평균이 아님).\n",
   "Mean {axis_label} over all scored frames.\n": "채점한 모든 프레임의 {axis_label} 평균.\n",
   "Showing its detailed statistics.": "자세한 통계를 표시하는 중입니다.",

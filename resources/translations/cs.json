@@ -753,6 +753,7 @@
   "{share} High": "Horních {share}",
   "{share} Low": "Dolních {share}",
   "Series": "Řada",
+  "Series, frames {first} to {last}": "Řada, snímky {first} až {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} pro celé video (ne průměr jeho sekund).\n",
   "Mean {axis_label} over all scored frames.\n": "Průměr {axis_label} přes všechny ohodnocené snímky.\n",
   "Showing its detailed statistics.": "Zobrazují se jeho podrobné statistiky.",

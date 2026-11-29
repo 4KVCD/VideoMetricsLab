@@ -68,6 +68,10 @@ class ChartWidget : public QWidget {
     Q_OBJECT
 
 public:
+    // The fewest columns a shaded range takes (draw_shade), so that a range
+    // of one frame shows on a long run's graph.
+    static constexpr int shade_least_width = 5;
+
     // `fixed_y_max`: the top of a bounded scale (VMAF's 100). `invert_y`:
     // the lowest value at the top, for a metric where lower is better
     // (Butteraugli), so that up is better on every graph.

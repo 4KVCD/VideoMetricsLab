@@ -770,14 +770,28 @@ void ChartWidget::draw_highlight(QPainter& painter, const QRect& rect, const QCo
 
 void ChartWidget::draw_shade(QPainter& painter, const QRect& rect, const QColor& colour,
                              const std::pair<double, double>& seconds) const {
-    // The times' columns of `rect`, at least one pixel wide, so that a
-    // single frame of a long run still shows; nothing out of view.
-    const int left = std::max(rect.left(), pixel_for_time(seconds.first));
-    const int right = std::min(rect.right(), pixel_for_time(seconds.second));
+    // The times' columns of `rect`, nothing out of view, and at least
+    // shade_least_width wide around their middle: a single frame of a
+    // two-hour run is a column a pixel wide, which the lines hide (a range
+    // of frames 0 to 0 set by two clicks of the range boxes' arrows went
+    // unseen, and the table's statistics, of that frame alone, were taken
+    // for the whole video's).
+    int left = std::max(rect.left(), pixel_for_time(seconds.first));
+    int right = std::min(rect.right(), pixel_for_time(seconds.second));
     if (right < rect.left() || left > rect.right()) {
         return;
     }
-    painter.fillRect(QRect(QPoint(left, rect.top()), QPoint(std::max(left, right), rect.bottom())), colour);
+    right = std::max(left, right);
+    if (right - left + 1 < shade_least_width) {
+        // Inside the frame drawn on rect's edges, which would hide a column
+        // of a range at the run's first or last frame (frames 0 to 0).
+        const QRect inside = rect.adjusted(1, 0, -1, 0);
+        const int middle = (left + right) / 2;
+        left = std::max(inside.left(), middle - shade_least_width / 2);
+        right = std::min(inside.right(), left + shade_least_width - 1);
+        left = std::max(inside.left(), right - shade_least_width + 1);
+    }
+    painter.fillRect(QRect(QPoint(left, rect.top()), QPoint(right, rect.bottom())), colour);
 }
 
 void ChartWidget::draw_band(QPainter& painter, const QRect& rect, const theme::ChartColours& colours) const {

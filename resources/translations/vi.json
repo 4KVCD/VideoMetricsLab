@@ -753,6 +753,7 @@
   "{share} High": "{share} cao nhất",
   "{share} Low": "{share} thấp nhất",
   "Series": "Chuỗi",
+  "Series, frames {first} to {last}": "Chuỗi, khung {first} đến {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} cho toàn bộ video (không phải trung bình theo giây).\n",
   "Mean {axis_label} over all scored frames.\n": "Trung bình {axis_label} trên mọi khung hình đã chấm.\n",
   "Showing its detailed statistics.": "Thống kê chi tiết của nó đang hiển thị.",
