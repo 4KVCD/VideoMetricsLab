@@ -75,10 +75,19 @@ struct FrameComparison {
     // test video's full frame is compared, its own bars not looked for.
     bool test_full_frame = false;
 
-    // The geometry a finished run used.
+    // The geometry a finished run used, its videos read as it read them
+    // (read_with_shared_colours).
     static FrameComparison from_result(const ComparisonResult& result);
     bool operator==(const FrameComparison&) const = default;
 };
+
+// Reads `comparison`'s videos as the metrics read them (with_shared_colours):
+// one without colour tags with the other's, both with one colour matrix. Every
+// view of the pair (Video Compare's playback and still frames, their export,
+// the command line's stills) then shows an untagged PQ encode of a PQ
+// source tone-mapped as its source, not as SDR. A video's own tags stay in
+// its scores' records.
+void read_with_shared_colours(FrameComparison& comparison);
 
 // The size of the pictures the metrics would compare.
 Size comparison_dimensions(const FrameComparison& comparison);
