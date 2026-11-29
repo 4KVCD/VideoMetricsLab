@@ -15,6 +15,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/write_queue.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -84,8 +85,9 @@ std::vector<BundleFile> metric_graph_files(const std::vector<BundleVideo>& video
     }
     const std::vector<QString> names = bundle_names(videos);
     // A panel of its own, never shown: a line per video, under an identity
-    // of the export's own.
-    GraphPanel panel(style.colors);
+    // of the export's own. It saves nothing: its queue never starts a thread.
+    WriteQueue no_writes;
+    GraphPanel panel(style.colors, no_writes);
     panel.export_colours = [colours = style.colours] { return colours; };
     std::vector<GraphPanel::Run> runs;
     for (std::size_t i = 0; i < videos.size(); ++i) {

@@ -49,6 +49,7 @@
 #include "vml/notifications.h"
 #include "vml/settings.h"
 #include "widgets.h"
+#include "test_session.h"
 
 namespace vml::app {
 namespace {
@@ -69,7 +70,7 @@ QString refused(const InPlaceName* field) { return field->problem_line()->text()
 // it is as before, the tooltips too.
 TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     Settings settings;
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     auto* ffmpeg = panel.findChild<QLineEdit*>("ffmpegFolder");
@@ -140,7 +141,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
         std::filesystem::last_write_time(entry.path(),
                                          std::filesystem::last_write_time(entry.path()) - std::chrono::days(40));
     }
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     Dialogs dialogs = standard_dialogs(nullptr);
     Message asked;
     dialogs.message = [&asked](const Message& message) {
@@ -189,7 +190,7 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
 // one of them, so it shows whichever is open.
 TEST(SettingsPanel, SubTabsHoldTheSettings) {
     Settings settings;
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     ASSERT_NE(panel.sections, nullptr);
@@ -230,7 +231,7 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
 // a preset sets the three templates, and the preview follows them.
 TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
     Settings settings;
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     // Every key field stores its setting of secret_settings, the one list
@@ -272,7 +273,7 @@ TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
 TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
     Settings settings;
     settings.gotify_url = "http://gotify.lan";
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
@@ -309,7 +310,7 @@ TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
 // the tab's foot; a setting that shows only after a restart asks for one.
 TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
     Settings settings;
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     QStringList said;
@@ -332,7 +333,7 @@ TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
 TEST(SettingsPanel, AppearanceSavesEachChoice) {
     Settings settings;
     settings.accent_colour = "#4f8fe8";
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     ASSERT_NE(panel.accent_buttons->checkedButton(), nullptr);
@@ -427,7 +428,7 @@ TEST(SettingsPanel, ExportsAreChosenOneByOne) {
     Settings settings;
     settings.export_items = {"graphs"};
     settings.export_formats = {"json"};
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
     ASSERT_EQ(panel.export_item_boxes.size(), export_item_keys().size());
@@ -464,7 +465,7 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     Settings settings;
     settings.weak_segment_conditions = {"vmaf<90", "butteraugli>2.5"};
     settings.weak_segment_merge_frames = 4;
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     Dialogs dialogs = standard_dialogs(nullptr);
     QStringList answers{"Film", "default", "Film, 35mm", "Grain", "Film"};
     SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);

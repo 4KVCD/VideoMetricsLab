@@ -3,6 +3,7 @@
 # same behaviour from one build. Qt-free.
 add_library(vml_application STATIC
     src/session.cpp
+    src/write_queue.cpp
 )
 target_include_directories(vml_application PUBLIC include)
 target_link_libraries(vml_application PUBLIC vml_core PRIVATE vml_compile_options)

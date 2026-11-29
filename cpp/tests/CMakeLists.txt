@@ -63,6 +63,7 @@ add_executable(vml_tests
     unit/vmaf_hdr_test.cpp
     unit/vmaf_vulkan_test.cpp
     unit/vship_test.cpp
+    unit/write_queue_test.cpp
     unit/reference.cpp
     unit/test_videos.cpp
 )

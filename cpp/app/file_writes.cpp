@@ -1,15 +1,17 @@
 #include "file_writes.h"
 
-#include <exception>
+#include <string>
+#include <utility>
 
 namespace vml::app {
 
-FileWrites::FileWrites(QObject* parent) : QObject(parent) {}
+FileWrites::FileWrites(WriteQueue& queue, QObject* parent) : QObject(parent), queue_(queue) {}
 
 FileWrites::~FileWrites() {
-    if (thread_.joinable()) {
-        thread_.join();  // it ends once the queue is empty
-    }
+    // The queue's thread still calls into this object until its last write
+    // has ended (submit's done).
+    std::unique_lock lock(mutex_);
+    idle_.wait(lock, [this] { return pending_ == 0; });
 }
 
 void FileWrites::submit(QString description, std::function<void()> write) {
@@ -18,17 +20,32 @@ void FileWrites::submit(QString description, std::function<void()> write) {
 
 void FileWrites::submit(QString description, std::function<void()> write,
                         std::function<void(const QString& error)> done) {
-    std::lock_guard lock(mutex_);
-    writes_.push_back({std::move(description), std::move(write), std::move(done)});
-    ++pending_;
-    if (writing_) {
-        return;  // the thread takes it after those before it
+    {
+        const std::lock_guard lock(mutex_);
+        ++pending_;
     }
-    writing_ = true;
-    if (thread_.joinable()) {
-        thread_.join();  // the last thread, which has run out of writes
-    }
-    thread_ = std::thread([this] { write_all(); });
+    queue_.submit(std::move(write), [this, description = std::move(description),
+                                     done = std::move(done)](const std::string& error) {
+        // Posted to this object's thread, and dropped if it is gone: the
+        // write's end first, then, after its last, became_idle.
+        QMetaObject::invokeMethod(
+            this,
+            [this, description, done, failure = QString::fromStdString(error)] {
+                if (done) {
+                    done(failure);
+                } else if (!failure.isEmpty()) {
+                    emit write_failed(description, failure);
+                }
+            },
+            Qt::QueuedConnection);
+        // Under the lock, the last of this object's use here: the destructor
+        // goes on only once it is released.
+        const std::lock_guard lock(mutex_);
+        if (--pending_ == 0) {
+            QMetaObject::invokeMethod(this, [this] { emit became_idle(); }, Qt::QueuedConnection);
+            idle_.notify_all();
+        }
+    });
 }
 
 bool FileWrites::wait_until_idle(std::chrono::milliseconds timeout) {
@@ -36,47 +53,8 @@ bool FileWrites::wait_until_idle(std::chrono::milliseconds timeout) {
     return idle_.wait_for(lock, timeout, [this] { return pending_ == 0; });
 }
 
-void FileWrites::write_all() {
-    while (true) {
-        Write next;
-        {
-            std::lock_guard lock(mutex_);
-            if (writes_.empty()) {
-                writing_ = false;
-                return;
-            }
-            next = std::move(writes_.front());
-            writes_.pop_front();
-        }
-        auto& [description, write, done] = next;
-        QString failure;
-        try {
-            write();
-        } catch (const std::exception& error) {
-            failure = QString::fromStdString(error.what());
-            if (!done) {
-                emit write_failed(description, failure);
-            }
-        }
-        if (done) {
-            QMetaObject::invokeMethod(this, [done = std::move(done), failure] { done(failure); }, Qt::QueuedConnection);
-        }
-        bool now_idle = false;
-        {
-            std::lock_guard lock(mutex_);
-            now_idle = --pending_ == 0;
-            if (now_idle) {
-                idle_.notify_all();
-            }
-        }
-        if (now_idle) {
-            emit became_idle();
-        }
-    }
-}
-
 bool FileWrites::idle() {
-    std::lock_guard lock(mutex_);
+    const std::lock_guard lock(mutex_);
     return pending_ == 0;
 }
 

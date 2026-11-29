@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 #include "file_writes.h"
+#include "test_session.h"
 
 namespace vml::app {
 namespace {
@@ -110,7 +111,7 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
 // A write queued with what to call when it is done calls it on the window's
 // thread, with the error where it failed, and not write_failed then.
 TEST(ExportIndicator, AWriteSaysHowItWent) {
-    FileWrites writes;
+    FileWrites writes(test_session().writes());
     int failed_signals = 0;
     QObject::connect(&writes, &FileWrites::write_failed, [&failed_signals] { ++failed_signals; });
     std::vector<QString> errors;

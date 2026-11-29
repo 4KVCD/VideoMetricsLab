@@ -1,0 +1,31 @@
+// The process's write queue (vml/write_queue.h).
+
+#include <gtest/gtest.h>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "vml/write_queue.h"
+
+namespace vml {
+namespace {
+
+// The writes run in the order they were queued, each followed by its own
+// `done`; a failing write's error goes to its own `done` and stops nothing
+// after it; the queue is idle once every write and `done` has run.
+TEST(WriteQueue, RunsInOrderAndTellsEachWriteItsOwnFailure) {
+    std::vector<std::string> events;  // changed on the queue's thread only, read once it is idle
+    WriteQueue queue;
+    queue.submit([&events] { events.push_back("write 1"); },
+                 [&events](const std::string& error) { events.push_back("done 1: " + error); });
+    queue.submit([] { throw std::runtime_error("disk full"); },
+                 [&events](const std::string& error) { events.push_back("done 2: " + error); });
+    queue.submit([&events] { events.push_back("write 3"); });
+    queue.wait_until_idle();
+    EXPECT_TRUE(queue.idle());
+    EXPECT_EQ(events, (std::vector<std::string>{"write 1", "done 1: ", "done 2: disk full", "write 3"}));
+}
+
+}  // namespace
+}  // namespace vml
