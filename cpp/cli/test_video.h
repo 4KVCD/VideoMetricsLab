@@ -43,11 +43,10 @@ struct VideoStill {
 struct TestVideo {
     std::filesystem::path path;
     std::optional<VideoInfo> info;
-    // The reference as this video is compared with: the run's, with this
-    // video's colour tags where only this video has them (colours_taken).
+    // The reference as this video is compared with.
     VideoInfo source;
-    // Which of the two took the other's colour tags, having none of its own
-    // ("the reference" or "the test video"), or nothing.
+    // Which of the two is read with the other's colour tags, having none of
+    // its own ("the reference" or "the test video"), or nothing.
     std::string colours_taken;
     VmafOptions options;
     std::vector<std::string> metrics;  // the metric keys it is compared on

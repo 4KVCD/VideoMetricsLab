@@ -321,10 +321,11 @@ std::optional<std::string> near_miss_note(const TestVideo& video) {
            "If the test video was cropped otherwise, give both crops: --source-crop and --test-crop T:B:L:R";
 }
 
-// The note for a video that took the other's colour tags (take_colour_tags).
-std::string taken_colour_note(const VideoInfo& info, const std::string& which, const std::string& other) {
-    return which + " has no colour tags, so it was taken to have " + other + "'s (transfer " + info.color_transfer +
-           ", primaries " + info.color_primaries +
+// The note for a video read with the other's colour tags, `lender`'s
+// (with_shared_colours).
+std::string taken_colour_note(const VideoInfo& lender, const std::string& which, const std::string& other) {
+    return which + " has no colour tags, so it was taken to have " + other + "'s (transfer " + lender.color_transfer +
+           ", primaries " + lender.color_primaries +
            "). CVVDP, SSIMULACRA2 and Butteraugli depend on them: --colour says what they are, if they are not "
            "those.";
 }
@@ -1622,18 +1623,20 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     }
     video.variant = variant_suffix(entry);
     video.source = source_;
+    // Each video keeps its own tags, as the window keeps them: the engine
+    // reads an untagged one with the other's (with_shared_colours), and its
+    // scores are saved under its own.
     if (!arguments_.colour) {
-        if (take_colour_tags(*video.info, source_)) {
+        if (!has_colour_tags(*video.info) && has_colour_tags(source_)) {
             video.colours_taken = "the test video";
-        } else if (take_colour_tags(video.source, *video.info)) {
+        } else if (!has_colour_tags(source_) && has_colour_tags(*video.info)) {
             video.colours_taken = "the reference";
         }
     }
     // A raw test stream's scores are saved under the rate it was read at
     // (ComparisonRecipe::test_rate); a raw reference's are not, nor a raw YUV
     // file's, read at a size and pixel format the saved scores do not know.
-    video.save_scores = !arguments_.colour && video.colours_taken.empty() && !source_.timed_raw &&
-                        video.info->format_name != "rawvideo";
+    video.save_scores = !arguments_.colour && !source_.timed_raw && video.info->format_name != "rawvideo";
     note_argument_use(*video.info);
     test_video_read_ = true;
     add_film_grain_notes(video);
@@ -1796,12 +1799,14 @@ void ComparisonPlanner::add_colour_notes(TestVideo& video) const {
     }
     const struct {
         const VideoInfo* info;
+        const VideoInfo* lender;  // the other video
         const char* which;
         const char* other;
-    } sides[] = {{&video.source, "the reference", "the test video"}, {&*video.info, "the test video", "the reference"}};
+    } sides[] = {{&video.source, &*video.info, "the reference", "the test video"},
+                 {&*video.info, &video.source, "the test video", "the reference"}};
     for (const auto& side : std::span(sides).first(video.resample_test ? 1 : 2)) {
         if (video.colours_taken == side.which) {
-            video.note(codes::colours_taken, taken_colour_note(*side.info, side.which, side.other));
+            video.note(codes::colours_taken, taken_colour_note(*side.lender, side.which, side.other));
         } else if (!has_colour_tags(*side.info)) {
             video.note(codes::colours_guessed, guessed_colour_note(*side.info, side.which, video.source, *video.info));
         }
