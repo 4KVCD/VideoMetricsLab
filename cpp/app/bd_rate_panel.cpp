@@ -19,6 +19,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
@@ -123,10 +124,19 @@ void choose_in_panel(QWidget* anchor, const QStringList& items,
         auto* item = new QListWidgetItem(text, list);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Unchecked);
+        item->setToolTip(text);  // the whole line where it is cut short
     }
-    list->setMinimumWidth(theme::scaled(560));
-    // As tall as its videos, up to a dozen: no empty rows below a few.
+    // As wide as its longest line, within the window; a longer line is cut
+    // in its middle, not scrolled: a scroll bar under a list sized to its
+    // rows covered the last row (with one video, the only one).
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setTextElideMode(Qt::ElideMiddle);
     const int rows = std::clamp(static_cast<int>(items.size()), 1, 12);
+    const int bar = static_cast<int>(items.size()) > rows ? list->style()->pixelMetric(QStyle::PM_ScrollBarExtent) : 0;
+    const int widest = list->sizeHintForColumn(0) + 2 * list->frameWidth() + bar + 4;
+    const int room = anchor->window()->width() - theme::scaled(48);
+    list->setFixedWidth(std::clamp(widest, std::min(theme::scaled(560), room), std::max(room, 1)));
+    // As tall as its videos, up to a dozen: no empty rows below a few.
     list->setFixedHeight(list->sizeHintForRow(0) * rows + 2 * list->frameWidth() + 4);
     layout->addWidget(list);
     auto* buttons = new QHBoxLayout;
