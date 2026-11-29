@@ -153,6 +153,7 @@ if(TARGET vml_app)
         app/rows_model_test.cpp
         app/run_badge_test.cpp
         app/saved_lookups_test.cpp
+        app/window_run_test.cpp
         app/frame_compare_test.cpp
         app/graph_panel_test.cpp
         app/worst_frames_tab_test.cpp

@@ -36,7 +36,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | Metric registry | `metrics.cpp` |
 | Results and persistence | `results.cpp`, `metric_cache.cpp`, `run_file.cpp`, `result_json.cpp`, `export_csv.cpp`, `settings.cpp` |
 | Statistics and graphs | `stats.cpp`; `app/graph_panel.cpp`, `app/chart.cpp`, `app/export_image.cpp` (Graph as PNG) |
-| The window's runs | `app/run_worker.cpp`, `app/main_window_run.cpp`, `run_line.cpp` |
+| The window's runs | `comparison_run.cpp` (the run, as the command line's), `app/window_run.cpp` (its bookkeeping: jobs, counts, clock, progress), `app/main_window_run.cpp` (its events on the rows, graph and status line), `run_line.cpp` |
 | Still comparison | `frame_extract.cpp`, `app/frame_compare_panel.cpp` |
 | Native playback | `native_playback.cpp`, `soundtrack_clock.cpp`; `app/native_pool.cpp`, `native_decoder.cpp`, `native_device.cpp`, `native_presentation.cpp`, `native_soundtrack.cpp`, `native_dav1d.cpp` |
 | FFmpeg playback fallback | `video_playback.cpp`, `app/playback_worker.cpp` |

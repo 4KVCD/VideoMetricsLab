@@ -24,7 +24,6 @@
 #include <QStringList>
 
 #include <atomic>
-#include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -50,6 +49,7 @@
 #include "row_state.h"
 #include "rows_model.h"
 #include "saved_lookups.h"
+#include "window_run.h"
 #include "run_badge.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
@@ -373,10 +373,6 @@ private:
     // Once the window is next idle, Done or Cancelled is Ready again if the
     // ticks have changed since the run ended.
     void check_ticks_soon();
-    // The run's counts on the progress button: how far it has got.
-    RunCounts run_counts() const;
-    // The videos of the run started and not over.
-    int videos_in_progress() const;
 
     // ------------------------------------------------------ FFmpeg's presence
     bool check_ffmpeg(bool prompt);
@@ -779,14 +775,16 @@ private:
     std::optional<std::vector<VmafJob>> plan_jobs(const std::vector<int>& rows,
                                                   std::vector<std::shared_ptr<RowData>>& job_rows);
     std::variant<VmafJob, QString> job_for(const RowData& row_data) const;
+    // The rows at table positions `rows`.
+    std::vector<std::shared_ptr<RowData>> rows_at(const std::vector<int>& rows) const;
     void begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                    long long already_scored);
     void start_run(std::vector<VmafJob> jobs);
-    // A run that only counts saved_rows_'s frames, every checked row having
+    // A run that only counts its saved rows' frames, every checked row having
     // its scores; and its end (on_run_ended).
     void start_count_run(const std::vector<int>& checked);
     void end_count_run();
-    // Where job_rows_'s `row_data` saves its scores, as the run starts: none
+    // Where the run's job `row_data` saves its scores, as the run starts: none
     // for a raw stream's reference or a raw YUV file, which the saved scores
     // cannot know again.
     std::optional<SaveTarget> save_target_of(const RowData& row_data) const;
@@ -829,17 +827,12 @@ private:
     void on_job_started(int index);
     void redraw_job_lines();
     void mark_job_over(int index);
-    QString job_label(int index) const;
     void update_run_status();
     // The queue's line on the status line during a run: its counts and the
     // time it has taken, "Paused" before them while paused.
     QString queue_line() const;
-    std::optional<double> run_elapsed() const;
     QString run_end_message() const;
-    QString run_summary(int running, int total) const;
-    void pause_free_rates(int index, std::vector<TaskSnapshot>& tasks);
     void on_task_progress(int index, std::vector<TaskSnapshot> tasks);
-    void note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks);
     QString with_fallbacks(int index, const QString& detail) const;
     int fallback_count() const;
     void on_run_tick();
@@ -850,7 +843,7 @@ private:
     // partly failed), known to the row before it is exported.
     std::optional<int> on_job_finished(int index, const ComparisonResult& result, bool final = true,
                                        const MetricFailures& failures = {});
-    // The run's record, completed as the run ends (run_record_).
+    // The run's record, completed as the run ends (WindowRun::complete_record).
     void complete_run_record();
     // This machine, with the FFmpeg the window found.
     MachineFacts current_machine() const;
@@ -978,69 +971,28 @@ private:
     // that queue them, which can outlive the window's other members.
     std::shared_ptr<StreamRecords> stream_records_;
 
-    // The run under way, or the last one, by its jobs' indexes. Its jobs'
-    // rows are held as rows, not positions, so that a row moved or removed
-    // during the run never takes another's result; with the options and
-    // display each job started with, and where it saves its scores. The run
-    // is under way until it is let go (on_run_ended).
+    // The run under way, or the last one: under way until it is let go
+    // (on_run_ended). Its bookkeeping (jobs, counts, clock, record, how far
+    // each video has got) is run_book_'s.
     std::unique_ptr<ComparisonRun> run_;
-    std::vector<std::shared_ptr<RowData>> job_rows_;
+    WindowRun run_book_;
     // Rows whose after-run export waits for their CVVDP display rows (export_when_whole).
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
-    std::vector<VmafOptions> job_options_;
-    std::vector<CvvdpSettings> job_cvvdp_;
-    std::vector<std::optional<SaveTarget>> job_saves_;
-    // The checked rows answered by saved scores alone whose frames the run
-    // counts after its jobs (RunRequest::saved), each with the result whose
-    // copy it counts: a row that has another by then keeps that one.
-    struct SavedRow {
-        std::shared_ptr<RowData> row;
-        std::shared_ptr<CompletedRun> counted;
-    };
-    std::vector<SavedRow> saved_rows_;
-    // Whether the run only counts saved_rows_'s frames (start_count_run), and
-    // whether it is counting them now (run_events::CountingSaved).
-    bool counting_only_ = false;
+    // Whether the run counts its saved rows' frames now (run_events::CountingSaved).
     bool counting_saved_ = false;
     QString status_before_count_run_;
-    int run_failed_count_ = 0;
     Notifier* notifier_ = nullptr;  // made at the first run-end notification
-    int run_partial_count_ = 0;  // videos with some metrics failed, the rest scored
-    int run_skipped_ = 0;        // ticked videos left out, as they had every score
-    bool run_was_cancelled_ = false;
-    // The run's clock, in seconds: started, paused in all, paused since.
-    std::optional<double> run_started_at_;
-    double paused_total_ = 0;
-    std::optional<double> paused_since_;
-    // The run's record, completed as it ends, and each job's facts
-    // (run_events::JobFacts), for the CompletedRuns it makes.
-    std::shared_ptr<RunRecord> run_record_;
-    std::vector<std::shared_ptr<const RunFacts>> job_facts_;
     RunHold run_hold_ = RunHold::none;
     QString run_hold_message_;
-    // The run's bookkeeping of its videos, by job index; emptied as a run
-    // starts (reset).
-    struct RunProgress {
-        std::vector<int> running;  // in the order they started
-        std::set<int> finished;
-        // Each video's line: the latest state of its tasks, what it shows
-        // apart from its figures, and whether its figures are due on the next
-        // tick.
-        std::map<int, std::vector<TaskSnapshot>> tasks;
-        std::map<int, QStringList> line_parts;  // its metric groups' parts, for the progress button's tooltip
+    // Each video's line, by job index: what it shows apart from its figures,
+    // its metric groups' parts (for the progress button's tooltip), and
+    // whether its figures are due on the next tick. Emptied as a run starts.
+    struct RunLines {
+        std::map<int, QStringList> line_parts;
         std::map<int, LineShape> line_shape;
         std::set<int> lines_due;
-        // Each video's GPU fallbacks (a GPU route that failed, and where its
-        // metrics went instead), as the engine says them (fallback_note): on
-        // its row once it is over, and counted in the run's end message.
-        std::map<int, std::vector<std::string>> fallbacks;
-        // Each running task's recent progress on the run's clock, by job,
-        // task and pass: (seconds, frames done).
-        std::map<std::tuple<int, std::string, long long>, std::deque<std::pair<double, long long>>> rate_samples;
-
-        void reset() { *this = RunProgress(); }
     };
-    RunProgress run_progress_;
+    RunLines run_lines_;
     QTimer* run_tick_timer_ = nullptr;
     // apply_best_worst once the window is next idle: one pass over the table
     // for every change that lands in one go (a run's results, the saved
@@ -1131,9 +1083,6 @@ private:
     SettingsPanel* settings_panel_ = nullptr;
     ScrollingPage* settings_page_ = nullptr;
     ToolsStatus tools_status_;
-    // The rows ticked when the run started, those already scored too: their
-    // results go to the graph when it ends.
-    std::vector<std::shared_ptr<RowData>> checked_rows_for_run_;
     // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
     // The tab bar's right end (build_tab_corner), and the indicator there

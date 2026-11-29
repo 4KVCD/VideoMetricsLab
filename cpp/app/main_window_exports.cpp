@@ -476,19 +476,18 @@ void MainWindow::export_when_whole(const RowData& row_data) {
     }
     // Its own video run and finished in this run (not a result left from
     // an earlier one): else its own end exports it, or nothing does.
-    const auto owner_job = std::find(job_rows_.begin(), job_rows_.end(), owner);
-    if (!owner || owner_job == job_rows_.end() ||
-        !run_progress_.finished.contains(static_cast<int>(owner_job - job_rows_.begin())) || !owner->completed_run ||
-        owner->completed_run->partial || owner->completed_run->record != run_record_) {
+    const std::optional<std::size_t> owner_job = run_book_.job_of(owner.get());
+    if (!owner || !owner_job || !run_book_.over(static_cast<int>(*owner_job)) || !owner->completed_run ||
+        owner->completed_run->partial || owner->completed_run->record != run_book_.record()) {
         return;
     }
     // Each display row of its in this run, still in the table, over:
     // finished or failed (mark_job_over).
     bool whole = true;
-    for (std::size_t job = 0; job < job_rows_.size(); ++job) {
-        const RowData& job_row = *job_rows_[job];
+    for (std::size_t job = 0; job < run_book_.jobs().size(); ++job) {
+        const RowData& job_row = *run_book_.jobs()[job].row;
         if (job_row.cvvdp_display_of && *job_row.cvvdp_display_of == owner->path && row_index_of(&job_row) &&
-            !run_progress_.finished.contains(static_cast<int>(job))) {
+            !run_book_.over(static_cast<int>(job))) {
             whole = false;
         }
     }

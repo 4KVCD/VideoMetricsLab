@@ -62,12 +62,6 @@ namespace {
 
 const app_log::Logger logger("vml.main_window");
 
-// A task's rate is its frames over the last ten seconds of the run's own
-// clock, once two have passed (the Python app's _RATE_WINDOW_SECONDS and
-// _RATE_MIN_SECONDS).
-constexpr double rate_window_seconds = 10.0;
-constexpr double rate_min_seconds = 2.0;
-
 // "about 3 days", "about 5 hours", "about 40 minutes" (rough_time).
 QString rough_duration(double seconds) {
     const auto [count, unit] = rough_time(seconds);
@@ -172,10 +166,11 @@ void MainWindow::on_run_clicked() {
             return;
         }
     }
-    saved_rows_.clear();
+    std::vector<WindowRun::SavedRow> saved;
     for (const std::shared_ptr<RowData>& row_data : to_count) {
-        saved_rows_.push_back({row_data, row_data->completed_run});
+        saved.push_back({row_data, row_data->completed_run});
     }
+    run_book_.set_saved_rows(std::move(saved));
     if (!jobs) {
         start_count_run(checked);
         return;
@@ -366,36 +361,26 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     }
 }
 
+std::vector<std::shared_ptr<RowData>> MainWindow::rows_at(const std::vector<int>& rows) const {
+    std::vector<std::shared_ptr<RowData>> at;
+    for (const int row : rows) {
+        at.push_back(rows_[static_cast<std::size_t>(row)]);
+    }
+    return at;
+}
+
 // The run's state, made anew for the `checked` rows, of which `job_rows`
 // are run and `already_scored` are skipped; the window set for a run.
 void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                            long long already_scored) {
-    job_rows_ = std::move(job_rows);
+    run_book_.start(std::move(job_rows), rows_at(checked), static_cast<int>(already_scored), clock_(),
+                    utc_text(std::chrono::system_clock::now()));
     auto_export_waiting_.clear();
-    checked_rows_for_run_.clear();
-    for (const int row : checked) {
-        checked_rows_for_run_.push_back(rows_[static_cast<std::size_t>(row)]);
+    for (const WindowRun::Job& job : run_book_.jobs()) {
+        set_row_status(*row_index_of(job.row.get()), RowState::queued);
     }
-    job_options_.clear();
-    job_cvvdp_.clear();
-    for (const std::shared_ptr<RowData>& row_data : job_rows_) {
-        set_row_status(*row_index_of(row_data.get()), RowState::queued);
-        job_options_.push_back(row_data->options);
-        job_cvvdp_.push_back(row_data->cvvdp);
-    }
-    run_progress_.reset();
+    run_lines_ = RunLines();
     job_lines_.clear();
-    run_failed_count_ = 0;
-    run_partial_count_ = 0;
-    run_was_cancelled_ = false;
-    run_skipped_ = static_cast<int>(already_scored);
-    run_started_at_ = clock_();
-    paused_total_ = 0;
-    paused_since_.reset();
-    run_record_ = std::make_shared<RunRecord>();
-    run_record_->user_interface = UserInterface::window;
-    run_record_->started_utc = utc_text(std::chrono::system_clock::now());
-    job_facts_.assign(job_rows_.size(), nullptr);
     run_hold_ = RunHold::none;
     counting_saved_ = false;
     run_tick_timer_->start();
@@ -406,7 +391,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     pause_button_->setText(app::tr("Pause"));
 }
 
-// Runs `jobs`, job_rows_'s in order, on a ComparisonRun (comparison_run.h),
+// Runs `jobs`, run_book_'s in order, on a ComparisonRun (comparison_run.h),
 // the rules the command line runs by. Its events come from its threads, and
 // are posted to the window's, each thread's in the order it told them; its
 // end comes last, once its saves are written.
@@ -415,12 +400,11 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
     const FakeRun fake = std::exchange(fake_run_, FakeRun::none);
     dev_fake_run_active_ = fake != FakeRun::none;
     RunRequest request;
-    job_saves_.clear();
     for (std::size_t job = 0; job < jobs.size(); ++job) {
-        job_saves_.push_back(save_target_of(*job_rows_[job]));
-        request.jobs.push_back({std::move(jobs[job]), job_saves_.back()});
+        run_book_.set_save(job, save_target_of(*run_book_.jobs()[job].row));
+        request.jobs.push_back({std::move(jobs[job]), run_book_.jobs()[job].save});
     }
-    for (const SavedRow& saved : saved_rows_) {
+    for (const WindowRun::SavedRow& saved : run_book_.saved_rows()) {
         // A copy: the window updates a row's result in place (a bit rate
         // sampled, a file read again) while the run's thread reads it.
         request.saved.push_back({std::make_shared<const ComparisonResult>(saved.counted->result),
@@ -473,14 +457,8 @@ std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, 
 // record, badge or notification. Pause stays greyed: Cancel ends it, and
 // what it counted is kept.
 void MainWindow::start_count_run(const std::vector<int>& checked) {
-    counting_only_ = true;
+    run_book_.start_count(rows_at(checked));
     counting_saved_ = false;
-    job_rows_.clear();
-    checked_rows_for_run_.clear();
-    for (const int row : checked) {
-        checked_rows_for_run_.push_back(rows_[static_cast<std::size_t>(row)]);
-    }
-    run_was_cancelled_ = false;
     run_hold_ = RunHold::none;
     status_before_count_run_ = status_label_->text();
     set_run_ui_active(true);
@@ -491,15 +469,15 @@ void MainWindow::start_count_run(const std::vector<int>& checked) {
 // The count run's end: the window as before it, and, unless it was
 // cancelled, the rows' scores on the graph as when nothing is to run.
 void MainWindow::end_count_run() {
-    counting_only_ = false;
+    run_book_.end_count();
     run_hold_ = RunHold::none;
     set_run_ui_active(false);
     show_status(status_before_count_run_);
-    if (run_was_cancelled_) {
+    if (run_book_.cancelled()) {
         return;
     }
     std::vector<int> rows;  // those removed during the run left out
-    for (const std::shared_ptr<RowData>& row_data : checked_rows_for_run_) {
+    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
         if (const std::optional<int> row = row_index_of(row_data.get())) {
             rows.push_back(*row);
         }
@@ -523,16 +501,16 @@ void MainWindow::on_run_event(const RunEvent& event) {
                 on_job_failed(static_cast<int>(told.job), QString::fromStdString(told.message),
                               QString::fromStdString(told.stderr_tail));
             } else if constexpr (std::is_same_v<Event, JobFacts>) {
-                job_facts_[told.job] = told.facts;  // just before its result
+                run_book_.set_facts(told.job, told.facts);  // just before its result
             } else if constexpr (std::is_same_v<Event, ScoresSaved>) {
                 on_scores_saved(told.job, told.folder);
             } else if constexpr (std::is_same_v<Event, SaveFailed>) {
                 const QString what =
-                    QStringLiteral("cache %1").arg(QString::fromStdString(job_saves_[told.job]->label));
+                    QStringLiteral("cache %1").arg(QString::fromStdString(run_book_.jobs()[told.job].save->label));
                 notify_failed(app::tr("Could not {description}: {error}",
                                       {{"description", what}, {"error", QString::fromStdString(told.error)}}));
             } else if constexpr (std::is_same_v<Event, RunCancelled>) {
-                run_was_cancelled_ = true;
+                run_book_.note_cancelled();
             } else if constexpr (std::is_same_v<Event, CountingSaved>) {
                 on_counting_saved(told.count);
             } else if constexpr (std::is_same_v<Event, SavedCounted>) {
@@ -560,7 +538,7 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
     }
 }
 
-// The run counts saved_rows_'s frames now, its jobs ended: said on the
+// The run counts its saved rows' frames now, its jobs ended: said on the
 // status line until it ends, unless it is being cancelled (or, while it is
 // paused, once it resumes).
 void MainWindow::on_counting_saved(std::size_t count) {
@@ -580,7 +558,7 @@ void MainWindow::on_counting_saved(std::size_t count) {
 // A saved row's frames counted: its result takes the counts, on its row and
 // the graph, unless the row has another result by now or is gone.
 void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
-    const SavedRow& saved = saved_rows_[counted.saved];
+    const WindowRun::SavedRow& saved = run_book_.saved_rows()[counted.saved];
     const std::optional<int> row = row_index_of(saved.row.get());
     if (!row || saved.row->completed_run != saved.counted) {
         return;
@@ -604,7 +582,7 @@ void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& f
     // Settings' "Recognize test videos remuxed"): read apart from the
     // writes, which it would hold up, and after the run.
     if (settings_.recognise_test_remuxes) {
-        const SaveTarget& save = *job_saves_[job];
+        const SaveTarget& save = *run_book_.jobs()[job].save;
         stream_records_->add(save.folder, save.test);
     }
 }
@@ -747,10 +725,10 @@ void MainWindow::set_run_ui_active(bool active) {
     // run reads and saves their scores. The reference with each test video
     // run or counted, and with the file it decodes where that is another.
     std::vector<const RowData*> saving;
-    for (const std::shared_ptr<RowData>& row : job_rows_) {
-        saving.push_back(row.get());
+    for (const WindowRun::Job& job : run_book_.jobs()) {
+        saving.push_back(job.row.get());
     }
-    for (const SavedRow& saved : saved_rows_) {
+    for (const WindowRun::SavedRow& saved : run_book_.saved_rows()) {
         saving.push_back(saved.row.get());
     }
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> run_pairs;
@@ -857,15 +835,12 @@ void MainWindow::on_pause_clicked() {
     if (pause_button_->isChecked()) {
         run_->pause();
         pause_button_->setText(app::tr("Resume"));
-        paused_since_ = clock_();
+        run_book_.pause(clock_());
         run_hold_ = RunHold::paused;
     } else {
         run_->resume();
         pause_button_->setText(app::tr("Pause"));
-        if (paused_since_) {
-            paused_total_ += clock_() - *paused_since_;
-            paused_since_.reset();
-        }
+        run_book_.resume(clock_());
         if (run_hold_ == RunHold::paused) {
             run_hold_ = counting_saved_ ? RunHold::message : RunHold::none;  // on_counting_saved's message
         }
@@ -876,20 +851,18 @@ void MainWindow::on_pause_clicked() {
 
 void MainWindow::on_job_started(int index) {
     // Marks the row, and gives the video a line of its own.
-    if (const std::optional<int> row = row_index_of(job_rows_[static_cast<std::size_t>(index)].get())) {
+    if (const std::optional<int> row = row_index_of(run_book_.job_row(index).get())) {
         set_row_status(*row, RowState::calculating);
     }
-    if (std::find(run_progress_.running.begin(), run_progress_.running.end(), index) == run_progress_.running.end()) {
-        run_progress_.running.push_back(index);
-    }
-    job_lines_.open(index, app::tr("{label} — starting…", {{"label", job_label(index)}}));
+    run_book_.job_started(index);
+    job_lines_.open(index, app::tr("{label} — starting…", {{"label", run_book_.job_label(index)}}));
     update_run_status();
 }
 
 void MainWindow::redraw_job_lines() {
     // Every video's line with figures, now: on Pause and Resume.
     for (const int index : job_lines_.indices()) {
-        if (run_progress_.tasks.contains(index)) {
+        if (run_book_.progress().tasks.contains(index)) {
             render_job_progress(index);
         }
     }
@@ -897,21 +870,12 @@ void MainWindow::redraw_job_lines() {
 
 void MainWindow::mark_job_over(int index) {
     // Takes a video out of the live figures and frees its line.
-    run_progress_.finished.insert(index);
-    run_progress_.tasks.erase(index);
-    run_progress_.lines_due.erase(index);
-    run_progress_.line_shape.erase(index);
-    run_progress_.line_parts.erase(index);
+    run_book_.mark_over(index);
+    run_lines_.lines_due.erase(index);
+    run_lines_.line_shape.erase(index);
+    run_lines_.line_parts.erase(index);
     job_lines_.close(index);
     update_run_status();
-}
-
-QString MainWindow::job_label(int index) const {
-    // The name a video is shown with: its file's, without the extension.
-    if (index >= 0 && index < static_cast<int>(job_rows_.size())) {
-        return text_of(job_rows_[static_cast<std::size_t>(index)]->path.stem());
-    }
-    return app::tr("video {number}", {{"number", index + 1}});
 }
 
 void MainWindow::update_run_status() {
@@ -925,55 +889,21 @@ void MainWindow::update_run_status() {
         show_status(run_hold_message_);
         return;
     }
-    const int running = videos_in_progress();
-    if (run_hold_ != RunHold::paused && running == 0 && !(run_active_ && !job_rows_.empty())) {
+    const int running = run_book_.videos_in_progress();
+    if (run_hold_ != RunHold::paused && running == 0 && !(run_active_ && !run_book_.jobs().empty())) {
         return;
     }
     show_status(queue_line());
     show_progress_badge();
 }
 
-int MainWindow::videos_in_progress() const {
-    return static_cast<int>(std::count_if(run_progress_.running.begin(), run_progress_.running.end(),
-                                          [this](int index) { return !run_progress_.finished.contains(index); }));
-}
-
 QString MainWindow::queue_line() const {
-    const int running = videos_in_progress();
-    const std::optional<double> elapsed = run_elapsed();
+    const int running = run_book_.videos_in_progress();
+    const std::optional<double> elapsed = run_book_.elapsed(clock_());
     const QString elapsed_text =
         elapsed ? "   ·   " + app::tr("Elapsed: {time}", {{"time", format_hms(*elapsed)}}) : QString();
-    const QString summary = run_summary(running, static_cast<int>(job_rows_.size())) + elapsed_text;
+    const QString summary = run_book_.summary(running) + elapsed_text;
     return run_hold_ == RunHold::paused ? app::tr("Paused   ·   ") + summary : summary;
-}
-
-RunCounts MainWindow::run_counts() const {
-    // How far the queue has got: each video counts alike, a video in
-    // progress by its tasks' frames counted (a task done counts whole). Only
-    // a rough measure, shown as a thin bar, as the status line explains.
-    RunCounts counts;
-    counts.total = static_cast<int>(job_rows_.size());
-    counts.finished = static_cast<int>(run_progress_.finished.size());
-    counts.failed = run_failed_count_ + run_partial_count_;
-    counts.in_progress = videos_in_progress();
-    if (counts.total == 0) {
-        return counts;
-    }
-    double counted = static_cast<double>(run_progress_.finished.size());
-    for (const auto& [index, tasks] : run_progress_.tasks) {
-        if (run_progress_.finished.contains(index) || tasks.empty()) {
-            continue;
-        }
-        double sum = 0.0;
-        for (const TaskSnapshot& task : tasks) {
-            sum += task.state == "done" ? 1.0
-                   : task.total > 0     ? std::clamp(static_cast<double>(task.current) / static_cast<double>(task.total), 0.0, 1.0)
-                                        : 0.0;
-        }
-        counted += sum / static_cast<double>(tasks.size());
-    }
-    counts.fraction = std::clamp(counted / counts.total, 0.0, 1.0);
-    return counts;
 }
 
 namespace {
@@ -1006,21 +936,22 @@ QString tooltip_video(const QString& name, const QStringList& lines, bool wrap =
 
 QString MainWindow::running_tooltip() const {
     QString html = tooltip_lines({queue_line()});
-    for (const int index : run_progress_.running) {  // in the order they started
-        if (run_progress_.finished.contains(index)) {
+    for (const int index : run_book_.progress().running) {  // in the order they started
+        if (run_book_.over(index)) {
             continue;
         }
-        const auto parts = run_progress_.line_parts.find(index);
-        html +=
-            tooltip_video(job_label(index), parts != run_progress_.line_parts.end() ? parts->second : QStringList());
+        const auto parts = run_lines_.line_parts.find(index);
+        html += tooltip_video(run_book_.job_label(index),
+                              parts != run_lines_.line_parts.end() ? parts->second : QStringList());
     }
     return html;
 }
 
 QString MainWindow::ended_tooltip() const {
     // Made once, as the run ends: its elapsed time would grow after it.
-    QString html = tooltip_lines({run_end_message() + "  " + run_summary(0, static_cast<int>(job_rows_.size()))});
-    for (const std::shared_ptr<RowData>& row_data : job_rows_) {
+    QString html = tooltip_lines({run_end_message() + "  " + run_book_.summary(0)});
+    for (const WindowRun::Job& job : run_book_.jobs()) {
+        const std::shared_ptr<RowData>& row_data = job.row;
         if (!row_index_of(row_data.get())) {
             continue;  // removed during the run
         }
@@ -1096,7 +1027,9 @@ void MainWindow::show_progress_badge() {
     const bool running = phase == RunBadge::Phase::running;
     const bool ended = phase == RunBadge::Phase::done || phase == RunBadge::Phase::cancelled;
     const BadgeLook look = badge_look(phase, run_hold_ == RunHold::paused,
-                                      running ? run_counts() : ended ? run_badge_.ended_counts() : RunCounts{});
+                                      running ? run_book_.counts()
+                                      : ended ? run_badge_.ended_counts()
+                                              : RunCounts{});
     // Ready's tooltip is made here only when asked for (on hover, as the
     // button's tooltip is about to show) or as a run ends: not as ticks change.
     QString tooltip = running ? running_tooltip()
@@ -1115,159 +1048,35 @@ void MainWindow::show_progress_badge() {
     title_buttons_->set_progress({look.text, look.fraction, tooltip, look.state, tone});
 }
 
-std::optional<double> MainWindow::run_elapsed() const {
-    // Seconds the run has been calculating: paused time left out.
-    if (!run_started_at_) {
-        return std::nullopt;
-    }
-    const double now = clock_();
-    const double paused = paused_total_ + (paused_since_ ? now - *paused_since_ : 0.0);
-    return std::max(0.0, now - *run_started_at_ - paused);
-}
-
 QString MainWindow::run_end_message() const {
-    // How the run ended and how long it took, such as "Finished in 2:29:51:
-    // 1 video failed, 1 with some metrics failed (hover over their names for
-    // why)." A video with some metrics failed and the rest scored is counted
-    // apart from a failed video, and one scored whole with a GPU fallback
-    // apart from both.
-    const std::optional<double> elapsed = run_elapsed();
-    const QString took = elapsed ? QString::fromStdString(format_hms(*elapsed)) : QString();
-    if (run_was_cancelled_) {
-        return elapsed ? app::tr("Canceled after {time}.", {{"time", took}}) : app::tr("Canceled.");
-    }
-    QStringList issues;
-    if (run_failed_count_ > 0) {
-        issues.append(ntr("{count} video failed", "{count} videos failed", run_failed_count_));
-    }
-    if (run_partial_count_ > 0) {
-        issues.append(app::tr("{count} with some metrics failed", {{"count", run_partial_count_}}));
-    }
-    const int fallbacks = fallback_count();
-    if (fallbacks > 0) {
-        issues.append(app::tr("{count} with a GPU fallback", {{"count", fallbacks}}));
-    }
-    if (issues.isEmpty()) {
-        return elapsed ? app::tr("Done in {time}.", {{"time", took}}) : app::tr("Done.");
-    }
-    const QString why = run_failed_count_ + run_partial_count_ + fallbacks == 1
-                            ? app::tr("hover over its name for why")
-                            : app::tr("hover over their names for why");
-    const QString listed = issues.join(app::tr(", "));
-    if (!elapsed) {
-        return app::tr("Finished: {issues} ({why}).", {{"issues", listed}, {"why", why}});
-    }
-    return app::tr("Finished in {time}: {issues} ({why}).", {{"time", took}, {"issues", listed}, {"why", why}});
-}
-
-QString MainWindow::run_summary(int running, int total) const {
-    // The queue in counts, such as "3 videos: 1 done, 2 in progress". "In
-    // progress", not "running": a video whose CPU metrics are done while it
-    // waits for the GPU is in progress. Videos skipped because they were
-    // already scored are counted too, because the message saying so at the
-    // start is replaced within a second.
-    const int done = static_cast<int>(run_progress_.finished.size());
-    const int queued = std::max(0, total - done - running);
-    // Failures as they happen: otherwise a video that failed would leave the
-    // lines below and count as done until the run's end message said so.
-    QStringList failures;
-    if (run_failed_count_ > 0) {
-        failures.append(app::tr("{count} failed", {{"count", run_failed_count_}}));
-    }
-    if (run_partial_count_ > 0) {
-        failures.append(app::tr("{count} with failed metrics", {{"count", run_partial_count_}}));
-    }
-    QStringList counts;
-    if (done > 0) {
-        counts.append(app::tr("{count} done", {{"count", done}}) +
-                      (failures.isEmpty() ? QString() : " (" + failures.join(app::tr(", ")) + ")"));
-    }
-    if (running > 0) {
-        counts.append(app::tr("{count} in progress", {{"count", running}}));
-    }
-    if (queued > 0) {
-        counts.append(app::tr("{count} queued", {{"count", queued}}));
-    }
-    QString summary =
-        ntr("{count} video: {counts}", "{count} videos: {counts}", total, {{"counts", counts.join(app::tr(", "))}});
-    if (run_skipped_ > 0) {
-        summary += app::tr(" ({count} already scored, not recalculated)", {{"count", run_skipped_}});
-    }
-    return summary;
-}
-
-void MainWindow::pause_free_rates(int index, std::vector<TaskSnapshot>& tasks) {
-    // Each running task's recent rate: its frames over the run's own clock,
-    // which leaves pauses out (run_elapsed), over the last ten seconds once
-    // there are two. Don't use the rate the tasks report: it is an average
-    // from their start (FFmpeg's own fps, and Vship's passes') that counts
-    // pauses: after a 4-second pause it reads about half the speed, and takes
-    // most of the task to recover. A pass of a GPU task, or a retry that
-    // counts again from the start, is measured afresh.
-    const std::optional<double> now = run_elapsed();
-    if (!now) {
-        return;
-    }
-    for (TaskSnapshot& task : tasks) {
-        if (task.state != "running") {
-            continue;
-        }
-        auto& samples = run_progress_.rate_samples[{index, task.backend, task.phase ? (*task.phase)[0] : 0}];
-        if (!samples.empty() && task.current < samples.back().second) {
-            samples.clear();  // counting again from the start: a retry
-        }
-        samples.emplace_back(*now, task.current);
-        while (samples.size() > 2 && *now - samples[1].first >= rate_window_seconds) {
-            samples.pop_front();
-        }
-        const auto [since, then] = samples.front();
-        if (*now - since >= rate_min_seconds && task.current > then) {
-            task.fps = static_cast<double>(task.current - then) / (*now - since);
-        }
-    }
+    // WindowRun::end_message, with the videos whose rows show a GPU fallback.
+    return run_book_.end_message(fallback_count(), clock_());
 }
 
 void MainWindow::on_task_progress(int index, std::vector<TaskSnapshot> tasks) {
     // Kept; the line is drawn again at once only when what it says apart
     // from its figures changes, and its figures on the next tick.
-    if (run_progress_.finished.contains(index)) {
+    if (run_book_.over(index)) {
         return;  // the video is over; its line is gone
     }
-    note_fallbacks(index, tasks);
-    pause_free_rates(index, tasks);
+    run_book_.note_fallbacks(index, tasks);
+    run_book_.pause_free_rates(index, tasks, clock_());
     LineShape shape = line_shape(tasks);
-    run_progress_.tasks[index] = std::move(tasks);
-    const auto known = run_progress_.line_shape.find(index);
-    if (known == run_progress_.line_shape.end() || known->second != shape) {
-        run_progress_.line_shape[index] = std::move(shape);
+    run_book_.set_tasks(index, std::move(tasks));
+    const auto known = run_lines_.line_shape.find(index);
+    if (known == run_lines_.line_shape.end() || known->second != shape) {
+        run_lines_.line_shape[index] = std::move(shape);
         render_job_progress(index);
-        run_progress_.lines_due.erase(index);
+        run_lines_.lines_due.erase(index);
     } else {
-        run_progress_.lines_due.insert(index);
-    }
-}
-
-void MainWindow::note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks) {
-    // A task's status saying that a GPU route failed and its metrics went
-    // elsewhere, kept for the video's row: its line shows it only until the
-    // next step. Kept as the engine says it, and translated once, for the
-    // row: the same status comes with every progress report until the next.
-    for (const TaskSnapshot& task : tasks) {
-        if (!is_gpu_fallback(task.step.kind)) {
-            continue;
-        }
-        std::string note = fallback_note(task.step.text);
-        std::vector<std::string>& notes = run_progress_.fallbacks[index];
-        if (std::find(notes.begin(), notes.end(), note) == notes.end()) {
-            notes.push_back(std::move(note));
-        }
+        run_lines_.lines_due.insert(index);
     }
 }
 
 QString MainWindow::with_fallbacks(int index, const QString& detail) const {
     // A finished video's row detail, with its GPU fallbacks after it.
-    const auto notes = run_progress_.fallbacks.find(index);
-    if (notes == run_progress_.fallbacks.end()) {
+    const auto notes = run_book_.progress().fallbacks.find(index);
+    if (notes == run_book_.progress().fallbacks.end()) {
         return detail;
     }
     QStringList lines{app::tr("GPU fallbacks:")};
@@ -1281,9 +1090,9 @@ int MainWindow::fallback_count() const {
     // The videos with a GPU fallback and every score, whose rows show it, for
     // the run's end message: one that failed, wholly or partly, is counted as
     // that, and its row names the fallback too.
-    return static_cast<int>(
-        std::count_if(run_progress_.fallbacks.begin(), run_progress_.fallbacks.end(), [this](const auto& notes) {
-            const RowData* row_data = job_rows_[static_cast<std::size_t>(notes.first)].get();
+    return static_cast<int>(std::count_if(
+        run_book_.progress().fallbacks.begin(), run_book_.progress().fallbacks.end(), [this](const auto& notes) {
+            const RowData* row_data = run_book_.job_row(notes.first).get();
             const std::optional<RowState> state = row_data->analysis_status;
             return row_index_of(row_data) && state != RowState::failed && state != RowState::partly_failed &&
                    !(state && finished_not_shown(*state));
@@ -1293,7 +1102,7 @@ int MainWindow::fallback_count() const {
 void MainWindow::on_run_tick() {
     // Once a second during a run: the lines with new figures, then the
     // status line (the time it has taken).
-    for (const int index : std::exchange(run_progress_.lines_due, {})) {
+    for (const int index : std::exchange(run_lines_.lines_due, {})) {
         render_job_progress(index);
     }
     update_run_status();
@@ -1301,8 +1110,8 @@ void MainWindow::on_run_tick() {
 
 void MainWindow::render_job_progress(int index) {
     // Draws a video's line from its tasks' latest state.
-    const auto tasks = run_progress_.tasks.find(index);
-    if (!job_lines_.has(index) || tasks == run_progress_.tasks.end() || tasks->second.empty()) {
+    const auto tasks = run_book_.progress().tasks.find(index);
+    if (!job_lines_.has(index) || tasks == run_book_.progress().tasks.end() || tasks->second.empty()) {
         return;
     }
     const MetricLine line = metric_line(tasks->second, run_hold_ == RunHold::paused, window_wording());
@@ -1310,15 +1119,15 @@ void MainWindow::render_job_progress(int index) {
     for (const std::string& part : line.parts) {
         parts.append(qt_text(part));
     }
-    run_progress_.line_parts[index] = parts;  // the progress button's tooltip: its metric groups, one a line
+    run_lines_.line_parts[index] = parts;  // the progress button's tooltip: its metric groups, one a line
     if (!line.plans.empty()) {
         // A resolution test decodes only its source.
-        const bool source_only = job_rows_[static_cast<std::size_t>(index)]->options.resample_test.has_value();
+        const bool source_only = run_book_.job_row(index)->options.resample_test.has_value();
         parts.append(qt_text(decoder_text(line.plans, source_only, window_wording())));
     }
     // Metric names are not broken at their hyphens (MS-SSIM); the video's
     // name may be, a long one needing it.
-    job_lines_.set(index, job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
+    job_lines_.set(index, run_book_.job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
                    qt_text(line.tooltip));
 }
 
@@ -1338,7 +1147,7 @@ void MainWindow::on_result_updated(int index, const ComparisonResult& result) {
     // finished while the rest runs on. Were it kept only once the whole video
     // was done, a Butteraugli score would wait hours for the video's VMAF,
     // and closing the app or a crash in between would lose it.
-    if (run_progress_.finished.contains(index)) {
+    if (run_book_.over(index)) {
         return;  // the video's own result has arrived: it is the one to show
     }
     on_job_finished(index, result, false);
@@ -1351,7 +1160,8 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     // on, or nothing when it was not: the row was removed, or the reference
     // or the row's settings changed since the video started.
     const auto job = static_cast<std::size_t>(index);
-    RowData& row_data = *job_rows_[job];
+    const WindowRun::Job& started = run_book_.jobs()[job];
+    RowData& row_data = *started.row;
     if (final) {
         mark_job_over(index);
         row_data.metric_failures.clear();
@@ -1385,7 +1195,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         film_grain_route_identity(result.source_info) != film_grain_route_identity(*rows_.reference()) ||
         (row_data.video_info &&
          film_grain_route_identity(result.distorted_info) != film_grain_route_identity(*row_data.video_info));
-    if (job_options_[job] != row_data.options || !job_cvvdp_[job].same_as(row_data.cvvdp) || grain_changed) {
+    if (started.options != row_data.options || !started.cvvdp.same_as(row_data.cvvdp) || grain_changed) {
         // The row's settings changed after the video started, so the result
         // does not match what the row says now: shown, it would be labelled
         // with settings it was not calculated with (its film grain too).
@@ -1397,8 +1207,8 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     const std::shared_ptr<CompletedRun> run = make_completed_run(row_data, result, label, final);
     rows_.take_current_rates(run->result);  // a rate sampled since the video started
     if (final) {
-        run->facts = job_facts_[job];  // sent just before the result
-        run->record = run_record_;
+        run->facts = started.facts;  // sent just before the result
+        run->record = run_book_.record();
     }
     row_data.completed_run = run;
     if (final) {
@@ -1507,7 +1317,7 @@ void MainWindow::on_job_partially_failed(int index, const ComparisonResult& resu
     // Some of a video's metrics failed and the others finished: the finished
     // scores are shown like any result, and the metrics that failed say so,
     // and why, in their own cells.
-    ++run_partial_count_;
+    run_book_.job_partly_failed();
     const std::optional<int> row = on_job_finished(index, result, true, failures);
     if (!row) {
         return;
@@ -1518,12 +1328,12 @@ void MainWindow::on_job_partially_failed(int index, const ComparisonResult& resu
 }
 
 void MainWindow::on_job_failed(int index, const QString& message, const QString& stderr_tail) {
-    ++run_failed_count_;  // first: mark_job_over shows the counts
+    run_book_.job_failed();  // first: mark_job_over shows the counts
     mark_job_over(index);
-    if (job_rows_[static_cast<std::size_t>(index)]->cvvdp_display_of) {
-        export_when_whole(*job_rows_[static_cast<std::size_t>(index)]);  // a display that failed: its video's goes
+    if (run_book_.job_row(index)->cvvdp_display_of) {
+        export_when_whole(*run_book_.job_row(index));  // a display that failed: its video's goes
     }
-    const std::optional<int> row = row_index_of(job_rows_[static_cast<std::size_t>(index)].get());
+    const std::optional<int> row = row_index_of(run_book_.job_row(index).get());
     if (!row) {
         return;  // the row was removed during the run
     }
@@ -1536,14 +1346,15 @@ void MainWindow::on_job_failed(int index, const QString& message, const QString&
 void MainWindow::on_all_finished() {
     // Ends the run: settles the rows it did not finish, says how it ended
     // (in the log too), and shows its results on Metric Graphs.
-    for (const std::shared_ptr<RowData>& row_data : job_rows_) {
+    for (const WindowRun::Job& job : run_book_.jobs()) {
+        const std::shared_ptr<RowData>& row_data = job.row;
         const std::optional<int> row = row_index_of(row_data.get());
         if (!row || (row_data->analysis_status != RowState::calculating &&
                      row_data->analysis_status != RowState::queued)) {
             continue;
         }
         // A video the run never reached is as it was, not cancelled.
-        if (run_was_cancelled_ && row_data->analysis_status == RowState::calculating) {
+        if (run_book_.cancelled() && row_data->analysis_status == RowState::calculating) {
             row_data->analysis_status = RowState::cancelled;
         } else {
             row_data->analysis_status.reset();
@@ -1553,7 +1364,7 @@ void MainWindow::on_all_finished() {
     complete_run_record();
     run_tick_timer_->stop();
     run_hold_ = RunHold::none;
-    run_badge_.end(run_was_cancelled_, run_counts(), ended_tooltip(), run_ticks());
+    run_badge_.end(run_book_.cancelled(), run_book_.counts(), ended_tooltip(), run_ticks());
     set_run_ui_active(false);
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
@@ -1562,7 +1373,7 @@ void MainWindow::on_all_finished() {
     // Also in the title bar, where it is seen from any tab: kept until
     // clicked where videos failed (hover their names for why).
     const QString ended = run_end_message();
-    const bool troubled = run_counts().failed > 0;
+    const bool troubled = run_book_.counts().failed > 0;
     if (troubled) {
         notify_failed(ended);
     } else {
@@ -1576,7 +1387,7 @@ void MainWindow::on_all_finished() {
     // graph shows all that was asked for; rows removed during the run left
     // out.
     std::vector<std::shared_ptr<CompletedRun>> finished;
-    for (const std::shared_ptr<RowData>& row_data : checked_rows_for_run_) {
+    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
         if (row_data->completed_run && row_index_of(row_data.get())) {
             finished.push_back(row_data->completed_run);
         }
@@ -1585,7 +1396,7 @@ void MainWindow::on_all_finished() {
         // A cancelled run stays on the Videos tab, where Cancel was pressed
         // and the unfinished rows are; what it finished is on the graph all
         // the same.
-        open_or_update_graph(finished, !run_was_cancelled_);
+        open_or_update_graph(finished, !run_book_.cancelled());
     }
     if (defaults_changed_in_run_) {
         on_default_settings_changed();  // what Settings' defaults changed to during the run
@@ -1606,8 +1417,8 @@ void MainWindow::notify_run_end() {
     // The run as its message tells it: how it ended, how long it took, and
     // each test video asked for (rows removed during the run left out), by
     // the row's state, with its scores where it has them.
-    const RunOutcome outcome = run_outcome(run_was_cancelled_, run_failed_count_ + run_partial_count_ > 0);
-    const double seconds = run_elapsed().value_or(0.0);
+    const RunOutcome outcome = run_outcome(run_book_.cancelled(), run_book_.failed() + run_book_.partly_failed() > 0);
+    const double seconds = run_book_.elapsed(clock_()).value_or(0.0);
     // A service on without its keys is said below (plan_notification).
     if (notification_skipped(settings_, outcome, seconds)) {
         return;
@@ -1622,7 +1433,7 @@ void MainWindow::notify_run_end() {
     run.reference = QFileInfo(shown_source_path()).fileName().toStdString();
     run.finished_at = QLocale().toString(QDateTime::currentDateTime(), QLocale::ShortFormat).toStdString();
     run.app = "VideoMetricsLab " VML_VERSION;
-    for (const std::shared_ptr<RowData>& row_data : checked_rows_for_run_) {
+    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
         if (!row_index_of(row_data.get())) {
             continue;
         }
@@ -1674,17 +1485,11 @@ void MainWindow::notify_run_end() {
 void MainWindow::complete_run_record() {
     // The run's end, its length and pauses on the window's clock (a pause
     // still open as it ended too), and the machine with the FFmpeg it used.
-    if (!run_record_ || !run_started_at_) {
-        return;
-    }
-    const double now = clock_();
-    run_record_->finished_utc = utc_text(std::chrono::system_clock::now());
-    run_record_->wall_seconds = now - *run_started_at_;
-    run_record_->paused_seconds = paused_total_ + (paused_since_ ? now - *paused_since_ : 0.0);
     const RunEnvironment* used = run_ != nullptr ? &run_->environment() : nullptr;
-    run_record_->machine = used != nullptr && !used->ffmpeg.empty()
-                               ? this_machine(used->ffmpeg, used->ffmpeg_version)
-                               : current_machine();
+    run_book_.complete_record(clock_(), utc_text(std::chrono::system_clock::now()),
+                              used != nullptr && !used->ffmpeg.empty()
+                                  ? this_machine(used->ffmpeg, used->ffmpeg_version)
+                                  : current_machine());
 }
 
 MachineFacts MainWindow::current_machine() const {
@@ -1693,12 +1498,12 @@ MachineFacts MainWindow::current_machine() const {
 }
 
 void MainWindow::on_run_ended() {
-    if (counting_only_) {
+    if (run_book_.counting_only()) {
         end_count_run();
     } else {
         on_all_finished();
     }
-    saved_rows_.clear();
+    run_book_.clear_saved_rows();
     counting_saved_ = false;
     run_.reset();  // its thread has told its end: joined at once
 }
