@@ -404,5 +404,42 @@ TEST(Ffprobe, ASavedRawStreamKeepsItsRateButNotFfmpegsGuess) {
     EXPECT_EQ(known.duration, 2);
 }
 
+// A film with soft 3:2 pulldown (23.976 pictures in a stream that states
+// 29.97) is looked for only where it can be, found by its pictures' repeated
+// fields, and then not a variable frame rate; the finding survives a run file.
+TEST(Ffprobe, SoftPulldownIsFoundByItsRepeatedFields) {
+    VideoInfo dvd;
+    dvd.path = "film.mpg";
+    dvd.format_name = "mpeg";
+    dvd.codec_name = "mpeg2video";
+    dvd.nominal_fps = 60000.0 / 1001;  // its 3:2-spaced times, as ffprobe reads them
+    dvd.average_fps = dvd.fps = 30000.0 / 1001;
+    EXPECT_TRUE(may_have_soft_pulldown(dvd, "progressive"));
+    VideoInfo phone = dvd;
+    phone.codec_name = "h264";
+    phone.nominal_fps = phone.average_fps = 30;
+    EXPECT_FALSE(may_have_soft_pulldown(phone, "progressive"));  // never decoded for it
+    EXPECT_TRUE(may_have_soft_pulldown(phone, "tt"));            // pic_struct pulldown reports a field order
+    VideoInfo film = dvd;
+    film.nominal_fps = film.average_fps = 24000.0 / 1001;
+    EXPECT_FALSE(may_have_soft_pulldown(film, "progressive"));
+    VideoInfo raw = dvd;
+    raw.format_name = "mpegvideo";
+    EXPECT_FALSE(may_have_soft_pulldown(raw, "progressive"));
+
+    EXPECT_TRUE(lists_soft_pulldown("1,\r\n0,\n1\n0\n1,\n0\n1\n0\n"));
+    EXPECT_TRUE(lists_soft_pulldown("0\n1\n0\n1\n0\n0\n1\n0\n1\n"));  // an edit among them
+    EXPECT_FALSE(lists_soft_pulldown("0\n0\n0\n0\n0\n0\n0\n0\n"));    // video, or progressive film
+    EXPECT_FALSE(lists_soft_pulldown("1\n0\n1\n0\n1\n"));             // too few to tell
+    EXPECT_FALSE(lists_soft_pulldown("2\n0\n2\n0\n2\n0\n2\n0\n"));    // frame doubling
+    EXPECT_FALSE(lists_soft_pulldown(""));
+
+    EXPECT_TRUE(dvd.is_variable_frame_rate());
+    dvd.fps = 24000.0 / 1001;
+    dvd.soft_pulldown = true;
+    EXPECT_FALSE(dvd.is_variable_frame_rate());
+    EXPECT_EQ(video_from(video_json(dvd)), dvd);
+}
+
 }  // namespace
 }  // namespace vml

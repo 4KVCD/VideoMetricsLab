@@ -61,6 +61,9 @@ nlohmann::ordered_json video_info_to_dict(const VideoInfo& info) {
     if (info.bit_rate_estimated) {
         dict["bit_rate_estimated"] = true;
     }
+    if (info.soft_pulldown) {
+        dict["soft_pulldown"] = true;
+    }
     if (info.scaled_to) {
         dict["scaled_to"] = {info.scaled_to->first, info.scaled_to->second};
     }
@@ -95,6 +98,8 @@ VideoInfo video_info_from_dict(const nlohmann::json& data) {
     info.color_primaries = data.value("color_primaries", std::string());
     info.chroma_location = data.value("chroma_location", std::string());
     info.profile = data.value("profile", std::string());  // saved from 2.3 on
+    // Saved from 3.0 on.
+    info.soft_pulldown = python_truthy(data.value("soft_pulldown", nlohmann::json(false)));
     if (const auto scaled = data.find("scaled_to"); scaled != data.end() && scaled->is_array() && scaled->size() == 2) {
         info.scaled_to = std::pair(scaled->at(0).get<int>(), scaled->at(1).get<int>());
     }

@@ -38,6 +38,21 @@ std::vector<std::string> no_stream_analysis();
 // another size than this.
 bool listed_sizes_differ(std::string_view listed, int width, int height);
 
+// Whether a video may carry soft 3:2 pulldown flags (VideoInfo::
+// soft_pulldown), so that its first pictures are worth decoding to see: a
+// timed MPEG-2 or VC-1 video, or an H.264 one whose stream reports a field
+// order (`field_order`, ffprobe's: its first picture's pic_struct), that
+// states or is timed at a rate of field pairs or of fields (30, 60 or NTSC's
+// 1000/1001 of them). Ordinary progressive H.264 is never decoded for it:
+// that took 105 ms for a 1080p video, 263 ms for a 4K one.
+bool may_have_soft_pulldown(const VideoInfo& info, std::string_view field_order);
+
+// Whether ffprobe's listing of a video's first pictures (frame=repeat_pict,
+// csv=p=0, one a line) shows soft 3:2 pulldown: at least 6 pictures, each
+// repeating no field or one, and from a third to two thirds of them one
+// (half in an unbroken cadence; an edit among them shifts it).
+bool lists_soft_pulldown(std::string_view listed);
+
 // ffprobe's timestamps (csv=p=0, one a line), in the order listed; nothing
 // when a line has none (N/A) or no number.
 std::optional<std::vector<long long>> listed_timestamps(std::string_view listed);

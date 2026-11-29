@@ -173,7 +173,7 @@ std::vector<std::string> VideoInfo::decode_options() const {
 }
 
 bool VideoInfo::is_variable_frame_rate() const {
-    if (nominal_fps <= 0 || fps <= 0) {
+    if (soft_pulldown || nominal_fps <= 0 || fps <= 0) {
         return false;
     }
     return std::abs(nominal_fps - fps) > std::max(0.01, fps * 0.001);

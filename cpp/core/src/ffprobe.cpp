@@ -703,6 +703,39 @@ bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe
     return listed_sizes_differ(listed, info.width, info.height);
 }
 
+// The video stream's field order in ffprobe's JSON ("progressive", "tt",
+// ...); empty where it gives none.
+std::string field_order_of(std::string_view probe_json) {
+    const Json data = Json::parse(replace_invalid_utf8(probe_json), nullptr, false);
+    const Json* streams = data.is_discarded() ? nullptr : member(data, "streams");
+    const Json* video = streams != nullptr ? video_stream(*streams) : nullptr;
+    return video != nullptr ? string_member(*video, "field_order") : std::string();
+}
+
+// Reads a video with soft pulldown at the rate of its pictures (VideoInfo::
+// soft_pulldown): 24000/1001 where the stream is timed at NTSC's rates, 24
+// where at whole ones. ffprobe decodes its first 12 packets' pictures (65 ms
+// for a 1080 MPEG-2 video); where it cannot, the video stays as read.
+void read_soft_pulldown(VideoInfo& info, std::string_view probe_json, const std::string& ffprobe,
+                        const CancelToken& cancel) {
+    if (!may_have_soft_pulldown(info, field_order_of(probe_json))) {
+        return;
+    }
+    std::string listed;
+    try {
+        listed = run_ffprobe({ffprobe, "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#12",
+                              "-show_entries", "frame=repeat_pict", "-of", "csv=p=0", text(info.path)},
+                             info.path, std::chrono::seconds(30), cancel);
+    } catch (const ProbeError&) {
+        return;
+    }
+    if (lists_soft_pulldown(listed)) {
+        const auto whole = [](double rate) { return rate <= 0 || std::abs(rate - std::round(rate)) < 0.001; };
+        info.fps = whole(info.nominal_fps) && whole(info.average_fps) ? 24.0 : 24000.0 / 1001;
+        info.soft_pulldown = true;
+    }
+}
+
 // The packets and pictures read to judge a file's timestamps: enough to pass
 // a group of reordered pictures several times over.
 constexpr const char* stamps_judged = "%+#32";
@@ -869,7 +902,45 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
         info.lead_in = first_shown_lead_in(info, ffprobe, cancel);
     }
     info.coded_at_another_size = ascii_lower(info.codec_name) == "av1" && av1_coded_at_another_size(info, ffprobe, cancel);
+    read_soft_pulldown(info, probe, ffprobe, cancel);
     return info;
+}
+
+bool may_have_soft_pulldown(const VideoInfo& info, std::string_view field_order) {
+    const std::string codec = ascii_lower(info.codec_name);
+    const bool flagged =
+        codec == "mpeg2video" || codec == "vc1" ||
+        (codec == "h264" && !field_order.empty() && field_order != "progressive" && field_order != "unknown");
+    // A stream with soft pulldown states 29.97 (or 30); its 3:2-spaced times
+    // read as 59.94 (r_frame_rate in MPEG-TS, MPEG-PS and MP4).
+    const auto field_rate = [](double rate) {
+        for (const double field_pairs : {30.0, 30000.0 / 1001}) {
+            if (std::abs(rate - field_pairs) < 0.01 || std::abs(rate - 2 * field_pairs) < 0.01) {
+                return true;
+            }
+        }
+        return false;
+    };
+    return flagged && !info.is_raw_stream() && (field_rate(info.nominal_fps) || field_rate(info.average_fps));
+}
+
+bool lists_soft_pulldown(std::string_view listed) {
+    int pictures = 0;
+    int repeating = 0;
+    for (const std::string_view line : python_splitlines(listed)) {
+        // "1," or "0": a picture's repeat_pict, with a comma for any side data.
+        const std::string_view field = python_strip(line.substr(0, line.find(',')));
+        if (field.empty()) {
+            continue;
+        }
+        const std::optional<long long> repeat = python_int(field);
+        if (!repeat || *repeat < 0 || *repeat > 1) {
+            return false;  // frame doubling or tripling, or no number: not 3:2 pulldown
+        }
+        ++pictures;
+        repeating += static_cast<int>(*repeat);
+    }
+    return pictures >= 6 && 3 * repeating >= pictures && 3 * repeating <= 2 * pictures;
 }
 
 std::optional<long long> stated_frame_count(const std::filesystem::path& path, const std::string& ffprobe,

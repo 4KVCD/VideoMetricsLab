@@ -128,6 +128,12 @@ struct VideoInfo {
     double nominal_fps = 0.0;
     // ffprobe's avg_frame_rate as it gives it: 0 where it gives none.
     double average_fps = 0.0;
+    // Whether its pictures carry soft 3:2 pulldown flags (a film on a 1080i
+    // disc or an NTSC DVD: 23.976 pictures, every other one flagged to repeat
+    // a field, in a stream that states 29.97): fps is then the rate of its
+    // pictures, which FFmpeg decodes once each, while nominal_fps and
+    // average_fps stay what ffprobe says.
+    bool soft_pulldown = false;
     // The stream's colour tags; empty where the file does not say.
     std::string color_range;
     std::string color_space;
@@ -238,7 +244,7 @@ struct VideoInfo {
     // probe_options().
     std::vector<std::string> decode_options() const;
     // Whether the nominal and the average frame rate differ by more than
-    // rounding.
+    // rounding (soft pulldown's differ by design: not variable).
     bool is_variable_frame_rate() const;
     // Every field the same, as the Python app's dataclass compares them.
     bool operator==(const VideoInfo&) const = default;
