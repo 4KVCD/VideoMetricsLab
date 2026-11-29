@@ -2077,11 +2077,10 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
     }
     std::vector<std::filesystem::path> merged = legacy;
     merged.push_back(directory);
-    saved_index::changing(merged);
+    const saved_index::Change change(merged);
     std::filesystem::rename(legacy.front(), directory, error);
     if (error) {
-        saved_index::changed(merged);  // nothing moved: as they are
-        return legacy.front();
+        return legacy.front();  // nothing moved: told as they are
     }
     recorded_changed(legacy.front());
     recorded_changed(directory);
@@ -2089,7 +2088,6 @@ std::filesystem::path recipe_directory(const std::filesystem::path& base, const 
         merge_legacy(legacy[i], directory);
         recorded_changed(legacy[i]);
     }
-    saved_index::changed(merged);
     return directory;
 }
 
@@ -2190,9 +2188,10 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
                                    const ComparisonResult& result, const std::string& label,
                                    const std::vector<MetricRequestSpec>& specs) {
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
-    // Should this end half-way (a crash, a file that cannot be written), the
-    // index reads the folder again at its next listing.
-    saved_index::changing(directory);
+    // Should this end half-way, the index reads the folder as it is: at once
+    // where a file cannot be written (the exception ends `change`), at its
+    // next listing after a crash.
+    const saved_index::Change change(directory);
     const std::string context = python_json_compact(context_json(result, label, recipe));
     forget_scores_of_another_picture(directory, nlohmann::json::parse(context));
     write_atomically(directory / "context.json", context);
@@ -2271,7 +2270,6 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
     }
     // What the files are, to know them by when their paths change.
     record_identity(directory, source, distorted, recipe, false);
-    saved_index::changed(directory);
     return directory;
 }
 
@@ -2279,7 +2277,7 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
                   const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                   const std::vector<MetricRequestSpec>& specs) {
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
-    saved_index::changing(directory);
+    const saved_index::Change change(directory);
     int removed = 0;
     const auto remove = [&removed](const std::filesystem::path& path) {
         std::error_code error;
@@ -2324,7 +2322,6 @@ int clear_metrics(const std::filesystem::path& base, const std::filesystem::path
         std::filesystem::remove_all(directory, error);
         recorded_changed(directory);
     }
-    saved_index::changed(directory);
     return removed;
 }
 
@@ -2402,7 +2399,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
             comparison.bytes += ignored ? 0 : size;
             std::error_code untimed;
             const std::filesystem::file_time_type when = walk->last_write_time(untimed);
-            if (!untimed) {
+            if (!untimed && dates_saved_comparison(platform::path_text(walk->path().filename()))) {
                 // On the system clock, file_time_type's not being it everywhere
                 // (as list_saved_comparisons carries a file's age over).
                 comparison.saved = std::max(

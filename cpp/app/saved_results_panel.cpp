@@ -1304,12 +1304,15 @@ void SavedResultsPanel::delete_selected() {
         QApplication::restoreOverrideCursor();
     }
     show_references();
+    // Looked up by folder: a search of the list per row would be quadratic
+    // on the window's thread with thousands of rows chosen.
+    std::map<std::filesystem::path, bool> found;
+    for (const SavedComparison& listed : list_) {
+        found.emplace(listed.folder, listed.reference_found);
+    }
     for (SavedComparison& saved : chosen) {
-        const auto same = std::find_if(list_.begin(), list_.end(), [&saved](const SavedComparison& listed) {
-            return listed.folder == saved.folder;
-        });
-        if (same != list_.end()) {
-            saved.reference_found = same->reference_found;
+        if (const auto same = found.find(saved.folder); same != found.end()) {
+            saved.reference_found = same->second;
         }
     }
     // The question every deletion of saved results asks (saved_deletion.h),

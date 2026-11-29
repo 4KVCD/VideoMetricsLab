@@ -8,8 +8,10 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <unordered_map>
@@ -30,8 +32,9 @@ namespace {
 // it holds nothing they do not. 2: each folder's changes counted
 // (folder_state), not only marked. 3: a recipe kept for every context.json
 // that is a JSON object, as the lookups read it, not only for those the
-// app reads (record).
-constexpr int index_form = 3;
+// app reads (record). 4: a comparison's saved time leaves identity.json out
+// (dates_saved_comparison).
+constexpr int index_form = 4;
 
 constexpr const char* schema = R"(
 CREATE TABLE comparison(
@@ -245,8 +248,10 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         const std::filesystem::file_time_type written = file->last_write_time(not_known);
         unread = unread || not_known;
         const auto when = not_known ? std::chrono::system_clock::time_point() : system_time(written);
-        comparison.saved = std::max(comparison.saved, when);
         const std::string name = platform::path_text(file->path().filename());
+        if (dates_saved_comparison(name)) {
+            comparison.saved = std::max(comparison.saved, when);
+        }
         const std::size_t hash = name.rfind('_');
         if (name.ends_with(".npz") && hash != std::string::npos && hash > 0) {
             comparison.scores.push_back({name, name.substr(0, hash), when, bytes});
@@ -325,11 +330,50 @@ void remove_files(const std::filesystem::path& file) {
 // The marker beside the index that a change could not be written to it:
 // the next listing that can use the index reads every folder (then removes
 // it). An empty file, which can be made where the index's journal cannot
-// (a disk all but full). While a listing reads them, it is renamed
-// (`.reading`): a change that fails meanwhile makes a new one.
-std::filesystem::path stale_marker(const std::filesystem::path& base) { return base / "saved_results.stale"; }
-std::filesystem::path stale_reading(const std::filesystem::path& base) {
-    return base / "saved_results.stale.reading";
+// (a disk all but full). While a listing reads them, it renames the marker
+// to a reading marker of its own (`.reading.<process>-<random>`): a change
+// that fails meanwhile makes a new marker, which a listing reading at the
+// same time takes under its own name. With one shared name, each listing
+// removed the other's, and one stopped half-way lost the failed change.
+constexpr std::string_view stale_name = "saved_results.stale";
+constexpr std::string_view reading_prefix = "saved_results.stale.reading";  // the fixed name of before too
+
+std::filesystem::path stale_marker(const std::filesystem::path& base) {
+    return base / platform::path_from_text(std::string(stale_name));
+}
+
+std::filesystem::path own_reading_marker(const std::filesystem::path& base) {
+    std::random_device random;
+    return base / platform::path_from_text(std::string(reading_prefix) + "." + std::to_string(platform::process_id()) +
+                                           "-" + std::to_string(random()));
+}
+
+// The reading markers beside the index: of listings going on, or stopped
+// before they read every folder.
+std::vector<std::filesystem::path> reading_markers(const std::filesystem::path& base) {
+    std::vector<std::filesystem::path> found;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(base, error);
+         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        if (platform::path_text(entry->path().filename()).starts_with(reading_prefix)) {
+            found.push_back(entry->path());
+        }
+    }
+    return found;
+}
+
+// Whether a change the index could not take may not be read in yet: its
+// marker, or a listing's reading marker, is there (or `base` can't be read).
+bool marked_stale(const std::filesystem::path& base) {
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(base, error);
+         !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        const std::string name = platform::path_text(entry->path().filename());
+        if (name == stale_name || name.starts_with(reading_prefix)) {
+            return true;
+        }
+    }
+    return static_cast<bool>(error);
 }
 
 // A change of the folders under `base` that the index could not take (it
@@ -594,14 +638,20 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
         }
     }
     // A change the index could not take (stale): every folder read. The
-    // marker is taken for this reading, and removed once it is done.
+    // marker is taken for this reading under its own name; it and the
+    // reading markers there now (other listings', which it reads every
+    // folder after) are removed once it has read them all, none if stopped.
     std::error_code marked;
-    const bool everything = std::filesystem::exists(stale_marker(base), marked) ||
-                            std::filesystem::exists(stale_reading(base), marked);
+    const std::vector<std::filesystem::path> noted = reading_markers(base);
+    std::filesystem::path own;
     if (std::filesystem::exists(stale_marker(base), marked)) {
-        std::filesystem::remove(stale_reading(base), marked);
-        std::filesystem::rename(stale_marker(base), stale_reading(base), marked);
+        own = own_reading_marker(base);
+        std::filesystem::rename(stale_marker(base), own, marked);
+        if (marked) {
+            own.clear();  // left as it is: the next listing takes it
+        }
     }
+    const bool everything = !own.empty() || !noted.empty() || std::filesystem::exists(stale_marker(base), marked);
     std::vector<std::string> to_read;
     for (const std::string& name : folders) {
         if (everything || !indexed.contains(name) || open_marks.contains(name)) {
@@ -708,7 +758,12 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     }
     write_read();
     if (everything) {
-        std::filesystem::remove(stale_reading(base), marked);
+        for (const std::filesystem::path& reading : noted) {
+            std::filesystem::remove(reading, marked);
+        }
+        if (!own.empty()) {
+            std::filesystem::remove(own, marked);
+        }
     }
     if (to_read.size() > batch) {
         app_log::write(app_log::Level::info, "vml.saved_index",
@@ -916,9 +971,7 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
                                                   const std::vector<std::string>& names) {
     // A change the index could not take (its marker): any row may be older
     // than its folder until a listing has read every folder again.
-    std::error_code unknown;
-    if (std::filesystem::exists(stale_marker(base), unknown) || std::filesystem::exists(stale_reading(base), unknown) ||
-        unknown) {
+    if (marked_stale(base)) {
         return std::nullopt;
     }
     std::unique_ptr<Index> index = index_of(base, false, lookup_wait);

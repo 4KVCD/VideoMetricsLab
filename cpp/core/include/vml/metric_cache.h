@@ -18,6 +18,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -239,6 +240,13 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 // comparison not saved, or already recorded.
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
                         const std::filesystem::path& distorted, const ComparisonRecipe& recipe);
+
+// Whether a file of a comparison's folder dates it: a comparison's saved
+// time is its newest file's, but identity.json's. That one is a record of
+// its videos (record_saved_files, record_test_stream) that a later lookup
+// may write or rewrite, which is no save: it would move a comparison saved
+// long ago to the top of the list and into a date range it was not saved in.
+inline bool dates_saved_comparison(std::string_view file_name) { return file_name != "identity.json"; }
 
 // CVVDP's scores saved for a comparison with other displays than the one
 // its request in `specs` or `supplemental` models, each with the CVVDP

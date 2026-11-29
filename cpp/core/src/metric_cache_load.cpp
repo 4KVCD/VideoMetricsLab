@@ -701,11 +701,13 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
                         const std::filesystem::path& distorted, const ComparisonRecipe& recipe) {
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
+    // Only a comparison saved and not yet recorded: the index is told of a
+    // change (two commits, its folder read) only where there will be one.
     std::error_code error;
-    if (std::filesystem::exists(directory / "context.json", error)) {
-        saved_index::changing(directory);
+    if (std::filesystem::exists(directory / "context.json", error) &&
+        !std::filesystem::exists(directory / "identity.json", error)) {
+        const saved_index::Change change(directory);
         record_identity(directory, source, distorted, recipe, true);
-        saved_index::changed(directory);
     }
 }
 

@@ -120,12 +120,13 @@ void sort_scores(std::vector<SavedScoreFile>& scores) {
 
 // The comparisons as the index has them, their references not yet looked
 // for (references_found).
-std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::vector<IndexedComparison> indexed) {
+std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::vector<IndexedComparison> indexed,
+                                        UnreadableSaves unreadable) {
     std::vector<SavedComparison> list;
     list.reserve(indexed.size());
     const std::filesystem::path root = base / "v2";
     for (IndexedComparison& comparison : indexed) {
-        if (!comparison.readable) {
+        if (!comparison.readable && unreadable == UnreadableSaves::left_out) {
             continue;  // as the folders' listing leaves it out
         }
         SavedComparison saved;
@@ -136,6 +137,10 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
         saved.saved = comparison.saved;
         saved.bytes = comparison.bytes;
         saved.reference_checked = false;
+        if (!comparison.readable) {
+            saved.reference_checked = true;  // nothing to score it again from
+            saved.reference_found = false;
+        }
         saved.source_identity = std::move(comparison.source_identity);
         saved.source_sampled = std::move(comparison.source_sampled);
         saved.scores.reserve(comparison.scores.size());
@@ -206,9 +211,10 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list, con
 }
 
 std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path& base,
-                                                    const std::function<bool()>& stopped, ReferenceCheck references) {
+                                                    const std::function<bool()>& stopped, ReferenceCheck references,
+                                                    UnreadableSaves unreadable) {
     if (std::optional<std::vector<IndexedComparison>> indexed = saved_index::comparisons(base, stopped)) {
-        std::vector<SavedComparison> list = from_index(base, std::move(*indexed));
+        std::vector<SavedComparison> list = from_index(base, std::move(*indexed), unreadable);
         if (references == ReferenceCheck::now) {
             const std::vector<bool> found = references_found(list, stopped);
             for (std::size_t i = 0; i < list.size(); ++i) {
@@ -234,23 +240,29 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
             continue;
         }
         const std::optional<std::pair<ComparisonResult, std::string>> context = saved_comparison(folder->path());
-        if (!context) {
-            continue;
-        }
         SavedComparison saved;
         saved.folder = folder->path();
-        saved.label = context->second;
-        saved.source = context->first.source;
-        saved.distorted = context->first.distorted;
-        saved.reference_found = reference_where_saved(folder->path());
+        if (context) {
+            saved.label = context->second;
+            saved.source = context->first.source;
+            saved.distorted = context->first.distorted;
+            saved.reference_found = reference_where_saved(folder->path());
+        } else if (unreadable == UnreadableSaves::listed &&
+                   std::filesystem::is_regular_file(folder->path() / "context.json", ignored)) {
+            saved.reference_found = false;  // nothing to score it again from
+        } else {
+            continue;
+        }
         std::filesystem::directory_iterator file(folder->path(), ignored);
         for (; !ignored && file != std::filesystem::directory_iterator(); file.increment(ignored)) {
             std::error_code unread;
             const std::uintmax_t bytes = file->file_size(unread);
             saved.bytes += unread ? 0 : bytes;
             const auto when = system_time(file->last_write_time(unread));
-            saved.saved = std::max(saved.saved, when);
             const std::string name = platform::path_text(file->path().filename());
+            if (dates_saved_comparison(name)) {
+                saved.saved = std::max(saved.saved, when);
+            }
             const std::size_t hash = name.rfind('_');
             if (name.ends_with(".npz") && hash != std::string::npos && hash > 0) {
                 saved.scores.push_back({file->path(), name.substr(0, hash), when, bytes});
@@ -551,35 +563,12 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
             folders.push_back(folder);
         }
     }
-    saved_index::changing(folders);
+    const saved_index::Change change(std::move(folders));
     std::vector<bool> gone;
     for (const SavedComparison& comparison : comparisons) {
         gone.push_back(delete_one(base, comparison).has_value());
     }
-    saved_index::changed(folders);
     return gone;
-}
-
-ClearedResults delete_saved_between(const std::filesystem::path& base,
-                                    std::optional<std::chrono::system_clock::time_point> from,
-                                    std::optional<std::chrono::system_clock::time_point> to) {
-    // The comparisons Settings counted and said would go (cache_summary): every
-    // folder with a context.json, one this app can't read among them, which
-    // list_saved_comparisons leaves out.
-    std::vector<SavedComparison> chosen;
-    for (const CacheSummary::Comparison& comparison : cache_summary(base).saved) {
-        if ((from && comparison.saved < *from) || (to && comparison.saved >= *to)) {
-            continue;
-        }
-        SavedComparison folder;
-        folder.folder = comparison.folder;
-        chosen.push_back(std::move(folder));
-    }
-    ClearedResults done;
-    for (const bool gone : delete_saved_comparisons(base, chosen)) {
-        done.removed += gone ? 1 : 0;
-    }
-    return done;
 }
 
 }  // namespace vml

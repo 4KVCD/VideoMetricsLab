@@ -884,14 +884,66 @@ TEST(MetricCache, ComparisonsSavedInARangeAreDeletedThoseWithoutTheirReferenceTo
     EXPECT_EQ(summary.saved.front().folder, saved["new"]);  // newest first
     EXPECT_LT(summary.saved.back().saved, std::chrono::system_clock::now() - std::chrono::days(39));
     EXPECT_GT(summary.saved.back().bytes, 0U);
-    // From 50 days ago to 30: the three old ones, whatever their reference or context.
+    // From 50 days ago to 30, as Settings lists and asks: the three old ones,
+    // whatever their reference or context; the unreadable one can't be
+    // scored again.
     const auto now = std::chrono::system_clock::now();
-    const ClearedResults done = delete_saved_between(cache, now - std::chrono::days(50), now - std::chrono::days(30));
-    EXPECT_EQ(done.removed, 3);
+    const std::vector<SavedComparison> listed =
+        list_saved_comparisons(cache, {}, ReferenceCheck::now, UnreadableSaves::listed);
+    ASSERT_EQ(listed.size(), 4U);
+    EXPECT_EQ(list_saved_comparisons(cache).size(), 3U);  // the Saved Results tab leaves it out
+    std::vector<SavedComparison> chosen;
+    for (const SavedComparison& comparison : listed) {
+        if (comparison.saved >= now - std::chrono::days(50) && comparison.saved < now - std::chrono::days(30)) {
+            chosen.push_back(comparison);
+        }
+    }
+    ASSERT_EQ(chosen.size(), 3U);
+    EXPECT_EQ(std::count_if(chosen.begin(), chosen.end(),
+                            [](const SavedComparison& comparison) { return !comparison.reference_found; }),
+              2);
+    EXPECT_EQ(delete_saved_comparisons(cache, chosen), std::vector<bool>(3, true));
     EXPECT_FALSE(std::filesystem::exists(saved["old"]));
     EXPECT_FALSE(std::filesystem::exists(saved["old_gone"]));
     EXPECT_FALSE(std::filesystem::exists(saved["old_unreadable"]));
     EXPECT_TRUE(std::filesystem::exists(saved["new"] / "context.json"));
+}
+
+// identity.json, which a lookup writes into a comparison saved long ago, is
+// no save: the comparison keeps its time (its place in the list, and in
+// Settings' date range).
+TEST(MetricCache, AComparisonsIdentityRecordDoesNotDateIt) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    touch(folder / "u.mp4", "u");
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "t.mp4";
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path newer =
+        store_result(cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", request.metrics);
+    result.distorted = folder / "u.mp4";
+    const std::filesystem::path older =
+        store_result(cache, folder / "s.mp4", folder / "u.mp4", request.recipe, result, "u", request.metrics);
+    for (const auto& entry : std::filesystem::directory_iterator(newer)) {
+        std::filesystem::last_write_time(entry.path(), std::filesystem::last_write_time(entry.path()) +
+                                                           std::chrono::minutes(1));
+    }
+    ASSERT_TRUE(std::filesystem::exists(older / "identity.json"));
+    std::filesystem::last_write_time(older / "identity.json",
+                                     std::filesystem::last_write_time(older / "identity.json") + std::chrono::hours(1));
+    saved_index::changed(older);
+
+    const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+    ASSERT_EQ(list.size(), 2U);
+    EXPECT_EQ(list[0].folder, newer);
+    EXPECT_LT(list[1].saved, list[0].saved);
+    const CacheSummary summary = cache_summary(cache);
+    ASSERT_EQ(summary.saved.size(), 2U);
+    EXPECT_EQ(summary.saved.front().folder, newer);
 }
 
 TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
@@ -1543,6 +1595,36 @@ TEST(MetricCache, AFolderHeldDuringAReadingOfEveryFolderIsReadAgain) {
     EXPECT_EQ(listed->front().source_identity, "Y:/elsewhere/s.mp4");
 }
 #endif
+
+// A listing stopped while it read every folder for a change the index could
+// not take leaves its reading marker: the next listing reads every folder
+// and removes it (and the fixed name of before). Two listings once shared
+// one name, and each removed the marker the other was reading for.
+TEST(MetricCache, AStoppedListingsReadingMarkerIsReadForAndRemoved) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path saved =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    identity["source"]["path"] = "Y:/elsewhere/s.mp4";
+    touch(saved / "identity.json", identity.dump());  // a change the index was not told of
+    touch(cache / "saved_results.stale.reading.1-2", "");
+    touch(cache / "saved_results.stale.reading", "");
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    ASSERT_EQ(listed->size(), 1U);
+    EXPECT_EQ(listed->front().source_identity, "Y:/elsewhere/s.mp4");
+    EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale.reading.1-2"));
+    EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale.reading"));
+}
 
 #ifdef _WIN32
 // An independent pass over the fixes above: a change made while the index

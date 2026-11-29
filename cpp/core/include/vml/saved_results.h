@@ -70,10 +70,17 @@ struct SavedComparison {
 // from sleep), and the list itself does not. Then reference_checked is
 // false and references_found does it. A listing read from the folders, the
 // index unusable, has always looked.
+//
+// With `unreadable` listed, a folder whose context.json this app can't read
+// (broken, or written by a newer version) is listed too, for Settings' date
+// range, which deletes what it counted: no label or videos, its reference
+// counted as gone (nothing to score it again from).
 enum class ReferenceCheck { now, later };
+enum class UnreadableSaves { left_out, listed };
 std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path& base,
                                                     const std::function<bool()>& stopped = {},
-                                                    ReferenceCheck references = ReferenceCheck::now);
+                                                    ReferenceCheck references = ReferenceCheck::now,
+                                                    UnreadableSaves unreadable = UnreadableSaves::left_out);
 
 // Whether each comparison's reference is still where its scores were saved
 // from, in the list's order: each reference once (comparisons share them),
@@ -186,15 +193,5 @@ bool delete_saved_comparison(const std::filesystem::path& base, const SavedCompa
 // date once for them all: whether each is gone, in the list's order.
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons);
-
-// Deletes the comparisons under `base` last saved (their newest file's time)
-// from `from` up to, not including, `to` (none: no bound on that side), each
-// as delete_saved_comparison does: every one cache_summary counts, those
-// whose reference is gone and those whose context.json can't be read too
-// (the question before it said so). `removed` counts those
-// deleted; one that could not be deleted (a file in use) is not counted.
-ClearedResults delete_saved_between(const std::filesystem::path& base,
-                                    std::optional<std::chrono::system_clock::time_point> from,
-                                    std::optional<std::chrono::system_clock::time_point> to);
 
 }  // namespace vml

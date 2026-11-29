@@ -1473,8 +1473,10 @@ void SettingsPanel::delete_saved_results() {
     deletion_folder_ = cache_folder();
     delete_button->setEnabled(false);
     delete_preview->setText(app::tr("Counting the saved results..."));
-    deletion_listing_->setFuture(QtConcurrent::run(
-        [folder = deletion_folder_] { return list_saved_comparisons(folder); }));
+    // Those this app can't read too: the range deletes them with the rest.
+    deletion_listing_->setFuture(QtConcurrent::run([folder = deletion_folder_] {
+        return list_saved_comparisons(folder, {}, ReferenceCheck::now, UnreadableSaves::listed);
+    }));
 }
 
 void SettingsPanel::wait_for_deletion_count() {
@@ -1538,8 +1540,14 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
             *cleared = vml::clear_saved_results(directory, false);
         });
     } else {
-        file_writes_.submit(app::tr("delete saved results"), [directory, from, to, cleared = cleared_] {
-            *cleared = vml::delete_saved_between(directory, from, to);
+        // Exactly those the question counted: not those saved since, nor
+        // any whose time changed meanwhile.
+        file_writes_.submit(app::tr("delete saved results"), [directory, chosen, cleared = cleared_] {
+            ClearedResults done;
+            for (const bool gone : vml::delete_saved_comparisons(directory, chosen)) {
+                done.removed += gone ? 1 : 0;
+            }
+            *cleared = done;
         });
     }
     delete_preview->setText(app::tr("Deleting saved results..."));

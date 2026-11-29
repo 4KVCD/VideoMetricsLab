@@ -32,6 +32,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vml {
@@ -104,6 +105,27 @@ void changed(const std::filesystem::path& folder);
 // many: one each was 25 ms a comparison on a VM runner's disk, most of it
 // opening and committing).
 void changed(const std::vector<std::filesystem::path>& folders);
+
+// changing() when made, changed() when it goes out of scope, also when an
+// exception (a full disk, a locked file) cuts the change short: the folders
+// are then read as they are on disk. A change begun and never told would
+// leave them marked for good, read from their files at every listing.
+class Change {
+public:
+    explicit Change(std::filesystem::path folder) : Change(std::vector<std::filesystem::path>{std::move(folder)}) {}
+    explicit Change(std::vector<std::filesystem::path> folders) : folders_(std::move(folders)) { changing(folders_); }
+    ~Change() {
+        try {
+            changed(folders_);  // it handles the index's own failures (stale marker)
+        } catch (...) {         // out of memory: never out of a destructor
+        }
+    }
+    Change(const Change&) = delete;
+    Change& operator=(const Change&) = delete;
+
+private:
+    std::vector<std::filesystem::path> folders_;
+};
 
 // The records of the comparisons `names` under `base` (those the index has:
 // in no order), from the index as it is: it is only read, and waits at most
