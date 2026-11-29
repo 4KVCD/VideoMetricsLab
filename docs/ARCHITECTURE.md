@@ -395,12 +395,13 @@ A window that stops the user is the last way to tell or ask them anything,
 not the first. Each rule here is one a reviewer can check.
 
 - **What an action did goes up; what is going on stays.** An outcome (a
-  setting saved, rows added, a preset deleted, a run ended, an export
-  written, a write that failed) goes to the tab bar's indicator
+  setting saved, rows added, a preset deleted, an export written, a write
+  that failed) goes to the tab bar's indicator
   (`ExportIndicator::show_note`, `MainWindow::notify_done` and
   `notify_failed`): a line at a tab's foot was missed. Done fades; a
-  failure, and what must not be missed (a restart a setting needs, a run's
-  end), stays until clicked. A state (a run's progress, "Reading...", a
+  failure, and what must not be missed (a restart a setting needs), stays
+  until clicked. A run's end is the run badge's (its tooltip says how each
+  video ended) and the Videos tab's status line, not the indicator's. A state (a run's progress, "Reading...", a
   count, a preview, a warning about the table) stays on the line beside
   what it describes; so does what a control's own row says of a click on
   it (Delete...'s result, drawn bold, then faded to its muted line; Remove

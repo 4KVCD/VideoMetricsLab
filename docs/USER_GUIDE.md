@@ -200,9 +200,10 @@ you click it. During a run there's only the note: restarting would stop
 it.
 
 What an action did shows at the right end of the tab bar, beside Export:
-"Settings saved.", rows added, a preset saved, a run's end, a log exported.
-A success fades after a few seconds; a failure, a run whose videos failed,
-and a restart to make stay until you click them. **Accent** is the system's
+"Settings saved.", rows added, a preset saved, a log exported. A success
+fades after a few seconds; a failure and a restart to make stay until you
+click them. How a run ended shows in the title bar's run status (hover it
+for each video's outcome) and under **Calculate metrics**. **Accent** is the system's
 (**Same as Windows**), one of six colours, a colour picked with **Custom...**,
 or one typed as `#RRGGBB` in the box beside it; text on it is dark or light,
 whichever reads. **Theme** is the

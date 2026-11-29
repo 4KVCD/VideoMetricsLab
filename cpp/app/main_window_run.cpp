@@ -1369,16 +1369,9 @@ void MainWindow::on_all_finished() {
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
     job_lines_.hide_all();
+    // Under Calculate metrics, and on the run badge (its tooltip, seen from
+    // any tab); not beside Export, whose notes are the other tabs' saves.
     show_status(run_end_message());
-    // Also in the title bar, where it is seen from any tab: kept until
-    // clicked where videos failed (hover their names for why).
-    const QString ended = run_end_message();
-    const bool troubled = run_book_.counts().failed > 0;
-    if (troubled) {
-        notify_failed(ended);
-    } else {
-        export_indicator_->show_note(ended, ExportIndicator::Note::kept);
-    }
     {
         const InEnglish english;  // the log is always in English
         logger.info("Run status: " + run_end_message().toStdString());
