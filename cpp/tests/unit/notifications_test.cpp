@@ -62,7 +62,8 @@ TEST(Notifications, AnErrorLosesTheWebhooksURLAndPath) {
 
 // The Standard message, and fields of every kind: the run's, each video's,
 // a metric's statistics, scores in the app's own format and units; a
-// failed video's scores are its result; unknown fields and stray braces
+// failed video's scores are its status, which {result}, its old name in
+// templates saved with it, still fills; unknown fields and stray braces
 // stay as typed; a single-line video line joins videos line by line.
 TEST(Notifications, TemplatesFillInTheRun) {
     const NotifiedRun run = sample_run();
@@ -74,6 +75,8 @@ TEST(Notifications, TemplatesFillInTheRun) {
               "encode-b.mkv\nFailed: the file ends early");
     EXPECT_EQ(render_notification("{videos}", run, "{name}: {vmaf.min} / {vmaf.worst_1} / {ssim} ({frames})"),
               "encode-a.mkv: 80.10 / 88.20 / — (1440)\nencode-b.mkv: — / — / — (0)");
+    EXPECT_EQ(render_notification("{videos}", run, "{name}: {status} / {result}"),
+              "encode-a.mkv: Scored / Scored\nencode-b.mkv: Failed: the file ends early / Failed: the file ends early");
     EXPECT_EQ(render_notification("{scored_count} of {video_count}, {failed_count} failed", run, ""),
               "1 of 2, 1 failed");
     EXPECT_EQ(render_notification("{nope} {vmaf} {a{outcome}} }{", run, ""),

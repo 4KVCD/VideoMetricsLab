@@ -228,7 +228,7 @@ std::optional<std::string> notification_field(std::string_view field, const Noti
         if (field == "name") {
             return video->name;
         }
-        if (field == "status") {
+        if (field == "status" || field == "result") {  // {result}: its old name, in templates saved with it
             return video->result;
         }
         if (field == "frames") {

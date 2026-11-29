@@ -69,8 +69,9 @@ const std::vector<std::string_view>& notification_statistics();
 // Run: outcome, duration (h:mm:ss), reference, finished, app, video_count,
 // scored_count, failed_count, videos (each video's line, `video_line` filled
 // in, one after another; a blank line between lines of several lines).
-// Video: name, result, frames, scores (each metric's mean: "VMAF v0.6.1
-// 95.21 · PSNR 44.10 dB"; for a video not scored, its result),
+// Video: name, status (how it ended; also by its old name, result),
+// frames, scores (each metric's mean: "VMAF v0.6.1 95.21 · PSNR 44.10
+// dB"; for a video not scored, its status),
 // scores.STAT (each metric's STAT), KEY and KEY.STAT (a metric's; a dash
 // where the video has none of it).
 std::optional<std::string> notification_field(std::string_view field, const NotifiedRun& run,
