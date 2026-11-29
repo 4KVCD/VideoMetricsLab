@@ -318,7 +318,7 @@ QString SaveButton::summary() const {
     return text.section(QLatin1Char('\n'), 0, 0);
 }
 
-int SaveButton::arrow_width() const { return fontMetrics().height() + 4; }
+int SaveButton::arrow_width() const { return save_as ? fontMetrics().height() + 4 : 0; }
 
 QRect SaveButton::arrow_rect() const {
     return {isRightToLeft() ? 0 : width() - arrow_width(), 0, arrow_width(), height()};
@@ -329,14 +329,15 @@ QRect SaveButton::label_rect() const {
 }
 
 QSize SaveButton::sizeHint() const {
-    // The words and glyph as a push button sizes them, and the arrow.
+    // The words and glyph as a push button sizes them, and the arrow if it
+    // has one.
     const QSize words = QPushButton::sizeHint();
     return {words.width() + arrow_width(), words.height()};
 }
 
 QSize SaveButton::minimumSizeHint() const {
-    // The glyph with a little room each side, and the arrow: no wider than
-    // the icon-only button it replaces needs, with its arrow.
+    // The glyph with a little room each side, and the arrow if it has one:
+    // no wider than the icon-only button it replaces needs, with its arrow.
     return {glyph_only_width + arrow_width(), sizeHint().height()};
 }
 
@@ -421,6 +422,9 @@ void SaveButton::paintEvent(QPaintEvent* /*event*/) {
         words.rect = label;
     }
     painter.drawControl(QStyle::CE_PushButtonLabel, words);
+    if (!save_as) {
+        return;  // No Save as...: no arrow.
+    }
     const QColor ink = palette().color(isEnabled() ? QPalette::Active : QPalette::Disabled, QPalette::ButtonText);
     painter.setRenderHint(QPainter::Antialiasing);
     const QRect arrow = arrow_rect();

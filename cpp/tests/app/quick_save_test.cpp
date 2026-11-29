@@ -192,5 +192,19 @@ TEST(QuickSave, SaveButtonsWordsSaveItsArrowOpensSaveAsAndItNarrowsToItsGlyph) {
     EXPECT_EQ(saved, 3);
 }
 
+// A save button without Save as... (Metric Graphs' Save graph) has no arrow:
+// it is a plain button, and a click at its end saves too.
+TEST(QuickSave, ASaveButtonWithoutSaveAsHasNoArrow) {
+    SaveButton button(QStringLiteral("Save graph"), SaveKind::picture);
+    int saved = 0;
+    button.save = [&saved] { ++saved; };
+    EXPECT_EQ(button.sizeHint(), button.QPushButton::sizeHint());
+    button.resize(button.sizeHint());
+    button.show();
+    EXPECT_TRUE(button.arrow_rect().isEmpty());
+    QTest::mouseClick(&button, Qt::LeftButton, {}, QPoint(button.width() - 3, button.height() / 2));
+    EXPECT_EQ(saved, 1);
+}
+
 }  // namespace
 }  // namespace vml::app

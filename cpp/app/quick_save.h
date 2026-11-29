@@ -128,9 +128,12 @@ enum class SaveKind { picture, data };
 // right, divided from the words by a line: a split button. A click on the
 // words saves what the card shows at once (`save`); the arrow (on the press,
 // as a menu opens), Alt+Down, the menu key or a right-click opens Save as...
-// (`save_as` fills the menu). Greyed while `why_not` gives a reason, which
-// its tooltip says; else its tooltip is `describe`'s. Looked at again as the
-// pointer comes to it, and on refresh(). Its accessible name is its words.
+// (`save_as` fills the menu). Without `save_as` (a card whose Save as...
+// would only repeat its right-click menu) it has no arrow: set `save_as`
+// before it is first shown, as its size depends on it. Greyed while
+// `why_not` gives a reason, which its tooltip says; else its tooltip is
+// `describe`'s. Looked at again as the pointer comes to it, and on
+// refresh(). Its accessible name is its words.
 // Words when there's room: its minimum width is its glyph and arrow alone,
 // so its row never widens the window; given less than its words need (a
 // narrow window, a long translation), it shows the glyph and arrow only.

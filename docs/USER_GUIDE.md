@@ -60,17 +60,18 @@ calculated in resolution tests.
    card's top right, saves the table as shown (the frame range's when one is
    highlighted) at one click, and **Save graph**, at the right end of the
    metrics' row, the graph as PNG (see [Saving and
-   exporting](#saving-and-exporting)). Their arrows (or a right-click) offer
-   **Statistics as JSON...** or **as CSV...**, or **Graph as PNG...**, with
-   the Save dialog; right-click the statistics for a row's video's export
-   too. **Graph as PNG...** (here, in Worst Frames
+   exporting](#saving-and-exporting)). **Save statistics**' arrow (or a
+   right-click) offers **Statistics as JSON...** or **as CSV...**, and the
+   graph's right-click menu **Graph as PNG...**, with the Save dialog;
+   right-click the statistics for a row's video's export too. **Graph as
+   PNG...** (here, in Worst Frames
    and in the Bitrate Viewer) first asks for the title written on the image,
    starting with the graph's own: type your own where the file names say
    little, such as crf20_01.mkv. **Save graph** keeps the graph's own.
    With two videos shown, **Difference** draws the first minus the second,
    frame by frame, in a band under the graph with its own scale. With it on,
-   **Save graph**'s arrow and the right-click menus offer **Difference as
-   CSV...** (**Save graph** itself saves the PNG alone):
+   the graph's right-click menu offers **Difference as CSV...** (**Save
+   graph** saves the PNG alone):
    every metric's difference, as `<first>_minus_<second>.csv` (the
    videos' labels), in the per-frame scores' columns: a cell is blank where
    either video lacks the frame or the metric.
@@ -1394,9 +1395,11 @@ There are two ways to save, and one place that says how it went:
   folder**, Documents while blank), in the formats **Quick saves** ticks
   (JSON and/or CSV; graphs are always PNG), never over a file already
   there. Its tooltip says what it will save, or, grayed, why it can't.
-  Its arrow (or a right-click) offers the same, and more, one at a time,
-  with the Save dialog. In a narrow window a button shows its glyph and
-  arrow alone; its tooltip still says what it saves.
+  Its arrow, where it has one (or a right-click), offers the same, and
+  more, one at a time, with the Save dialog (Metric Graphs' **Save graph**
+  has none: the graph's right-click menu offers those). In a narrow window
+  a button shows its glyph (and arrow) alone; its tooltip still says what
+  it saves.
 - **Everything for these videos:** **Export**, at the tab bar's right end,
   opens a panel: which videos (the open tab's selection, on Videos, Metric
   Graphs' statistics or Saved Results, or all scored videos), what to

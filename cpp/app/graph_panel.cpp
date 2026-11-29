@@ -1523,18 +1523,14 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     QWidget* graph_card = theme::container("card", false, &graph_layout);
     graph_card->setObjectName("graphCard");
     // The graph's save button, at the right end of the metrics' row: the
-    // graph shown as PNG (issue #261: the difference is Save as...'s).
+    // graph shown as PNG. No arrow: its Save as... would only repeat the
+    // graph's right-click menu (Graph as PNG..., Difference as CSV...).
     graph_save_ = new SaveButton(app::tr("Save graph"), SaveKind::picture);
     graph_save_->why_not = [this] { return shown_graph() ? QString() : nothing_shown_text(); };
     graph_save_->describe = [] {
-        return quick_save_tooltip(app::tr("this graph as PNG"), {});
+        return app::tr("Save {what} in the export folder.", {{"what", app::tr("this graph as PNG")}});
     };
     graph_save_->save = [this] { save_graph(); };
-    graph_save_->save_as = [this](QMenu& menu) {
-        StatsMenu items;
-        add_quick_grabs(menu, items, true, false);
-        connect_menu(items);
-    };
     auto* pills_row = new QHBoxLayout;
     pills_row->setContentsMargins(0, 0, 0, 6);
     pills_row->addWidget(metric_pills_, 1);
