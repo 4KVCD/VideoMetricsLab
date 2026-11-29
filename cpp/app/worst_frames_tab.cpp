@@ -1685,14 +1685,16 @@ void WorstFramesTab::open_selected() {
 }
 
 QString WorstFramesTab::segments_stem() const {
-    // The video's name, then the metrics the rules cover.
-    return chosen_video()->label + "." + qt_text(segments_file_suffix(rules()));
+    // The video's name, then the metrics the rules cover on it.
+    return chosen_video()->label + "." +
+           qt_text(video_segments_file(*chosen_video()->result, rules(), false, false).suffix);
 }
 
 std::string WorstFramesTab::segments_text(const std::string& format) const {
-    const SegmentRules current = rules();
-    return format == "json" ? python_json_dumps(segments_file_json(*chosen_video()->result, segments_, current)) + "\n"
-                            : segments_csv(segments_, current);
+    // As the exports and the command line write it (the segments shown).
+    const bool json = format == "json";
+    const VideoSegmentsFile file = video_segments_file(*chosen_video()->result, rules(), json, !json);
+    return json ? file.json : file.csv;
 }
 
 QString WorstFramesTab::worst_stem() const {

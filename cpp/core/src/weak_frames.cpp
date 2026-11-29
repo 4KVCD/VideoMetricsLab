@@ -7,6 +7,7 @@
 #include <map>
 
 #include "vml/number_format.h"
+#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/stats.h"
@@ -493,6 +494,22 @@ Json segments_file_json(const ComparisonResult& result, const std::vector<WeakSe
                         const SegmentRules& rules, const std::vector<WeakCondition>& left_out) {
     Json file = document_head(segments_format);
     file.update(video_segments_json(result, segments, rules, left_out));
+    return file;
+}
+
+VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv) {
+    std::vector<WeakCondition> left_out;
+    const SegmentRules used = scored_rules(result.metric_results, rules, &left_out);
+    VideoSegmentsFile file{segments_file_suffix(used.conditions.empty() ? rules : used), {}, {}};
+    if (json || csv) {
+        const std::vector<WeakSegment> segments = weak_segments(result, used);
+        if (json) {
+            file.json = python_json_dumps(segments_file_json(result, segments, used, left_out)) + "\n";
+        }
+        if (csv) {
+            file.csv = segments_csv(segments, used);
+        }
+    }
     return file;
 }
 

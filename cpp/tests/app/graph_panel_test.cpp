@@ -491,6 +491,13 @@ TEST_F(GraphPanelTest, TheStatisticsMenuOffersTheVideosExports) {
     const std::string text((std::istreambuf_iterator<char>(json)), std::istreambuf_iterator<char>());
     EXPECT_NE(text.find("\"metric\": \"vmaf\""), std::string::npos) << text;
     EXPECT_NE(text.find("\"frames\": null"), std::string::npos) << text;
+    // Keys and numbers, whatever the window's language: not the table's texts.
+    const nlohmann::json exported = nlohmann::json::parse(text);
+    EXPECT_EQ(exported["columns"][0], "label");
+    EXPECT_EQ(exported["columns"][1], "mean");
+    EXPECT_EQ(exported["columns"][2], "median");
+    EXPECT_EQ(exported["rows"][0][0], "a");
+    EXPECT_DOUBLE_EQ(exported["rows"][0][1].get<double>(), 85.0);
     // The line's video's archive, where the window can export it; every
     // video's is the tab bar's Export panel's.
     std::vector<std::string> items{"results", "graphs", "weak_segments"};

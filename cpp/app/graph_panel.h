@@ -477,13 +477,26 @@ private:
     // Every line's SeriesEntry::shown, from the lines there now (the pages
     // take it in refresh_view).
     void refresh_shown_names();
+    // The lines drawn on the page's chart, each with its statistics (of the
+    // frame range when one is chosen) and, for a per-video metric (CVVDP),
+    // its whole-video score (none for a range): what the statistics table
+    // shows and its exports hold.
+    struct ShownStats {
+        const SeriesEntry* entry;
+        ScoreStats stats;
+        std::optional<double> whole;
+    };
+    std::vector<ShownStats> shown_stats();
+    // shown_stats as the table shows them: its headings, and (label, colour,
+    // cells) a line.
     std::pair<std::vector<QString>, std::vector<std::tuple<QString, QColor, std::vector<QString>>>> export_table();
     void on_add_saved_run();
     void on_export_png();
     // Difference as CSV..., while the band shows one.
     void on_export_difference();
     // Statistics as CSV... / as JSON...: the statistics table as shown (the
-    // page's metric, the lines drawn, the frame range), each cell's text.
+    // page's metric, the lines drawn, the frame range); the CSV each cell's
+    // text, the JSON the numbers under the score summary's keys.
     void export_statistics(bool json);
     // The name the page's exports suggest: the one test video shown, or the
     // reference when the lines are of several.
