@@ -224,5 +224,26 @@ TEST(FrameExtract, ShowsAVideoScoredAtAnotherSizeAsDecoded) {
     EXPECT_TRUE(shown.distorted_crop->is_noop(1280, 720));
 }
 
+// An untagged encode of a PQ source is shown as the metrics read it, with
+// the source's colours (tone-mapped as HDR, not shown as SDR); its scores'
+// record keeps its own tags.
+TEST(FrameExtract, ShowsAnUntaggedVideoWithTheOthersColours) {
+    ComparisonResult result;
+    for (VideoInfo* info : {&result.source_info, &result.distorted_info}) {
+        info->width = 3840;
+        info->height = 2160;
+        info->pix_fmt = "yuv420p10le";
+    }
+    result.source_info.color_space = "bt2020nc";
+    result.source_info.color_transfer = "smpte2084";
+    result.source_info.color_primaries = "bt2020";
+    const FrameComparison shown = FrameComparison::from_result(result);
+    EXPECT_EQ(shown.distorted_info.color_transfer, "smpte2084");
+    EXPECT_EQ(shown.distorted_info.color_primaries, "bt2020");
+    EXPECT_EQ(shown.distorted_info.color_space, "bt2020nc");
+    EXPECT_EQ(shown.source_info.color_transfer, "smpte2084");
+    EXPECT_TRUE(result.distorted_info.color_transfer.empty());
+}
+
 }  // namespace
 }  // namespace vml

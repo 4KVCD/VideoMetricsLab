@@ -113,7 +113,13 @@ FrameComparison FrameComparison::from_result(const ComparisonResult& result) {
     comparison.resample_target = result.resample_target;
     comparison.fps = result.fps;
     comparison.frame_count = result.compared_frame_count;
+    read_with_shared_colours(comparison);
     return comparison;
+}
+
+void read_with_shared_colours(FrameComparison& comparison) {
+    std::tie(comparison.source_info, comparison.distorted_info) =
+        with_shared_colours(std::move(comparison.source_info), std::move(comparison.distorted_info));
 }
 
 Size comparison_dimensions(const FrameComparison& comparison) {
