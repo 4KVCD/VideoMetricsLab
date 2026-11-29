@@ -12,6 +12,7 @@
 #include "vml/metrics.h"
 
 #include <gtest/gtest.h>
+#include <sqlite3.h>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -1885,7 +1886,10 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
 // every folder's identity.json and context.json (once a session: minutes
 // for 20,000 on a disk, cold); where there is none yet (the first listing makes
 // it), from the files as before. Told apart by a change made inside a
-// folder by hand, which only the files show.
+// folder by hand, which only the files show. The index only read: another
+// process holding its write lock (a save, a Delete of many) does not hold
+// the lookup up (it waited the index's 30 s, to bring it in line first,
+// then read the files: the second Fable pass).
 TEST(MetricCache, LookupsByContentReadTheIndex) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
@@ -1910,7 +1914,17 @@ TEST(MetricCache, LookupsByContentReadTheIndex) {
     };
     const std::filesystem::path indexed = folder / "indexed";
     const std::filesystem::path in_index = saved_in(indexed, true);
-    EXPECT_EQ(recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe), in_index);
+    // A folder the index does not have yet (made by another program), and
+    // another process writing to the index as the lookup runs.
+    std::filesystem::copy(in_index, indexed / "v2" / "0000 made by another program");
+    sqlite3* writer = nullptr;
+    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(indexed)).c_str(), &writer), SQLITE_OK);
+    ASSERT_EQ(sqlite3_exec(writer, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+    const std::filesystem::path found_while_written =
+        recipe_directory(indexed, folder / "s.mkv", folder / "t renamed.mkv", request.recipe);
+    sqlite3_exec(writer, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_close(writer);
+    EXPECT_EQ(found_while_written, in_index);
 
     const std::filesystem::path unindexed = folder / "unindexed";
     const std::filesystem::path in_files = saved_in(unindexed, false);

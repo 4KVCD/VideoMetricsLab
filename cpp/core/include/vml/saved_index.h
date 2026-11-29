@@ -106,12 +106,14 @@ void changed(const std::filesystem::path& folder);
 void changed(const std::vector<std::filesystem::path>& folders);
 
 // The records of the comparisons `names` under `base` (those the index has:
-// in no order), the index first brought in line with the folders as a
-// listing does. Left out: a folder with a change begun and not yet told to
-// the index (a save going on or cut short, a file it could not read), whose
-// row may be older than the folder. Nothing where there is no index yet (a
-// lookup does not make one: the first listing does) or it cannot be used.
-// Callers read the folders' files themselves for what is not there.
+// in no order), from the index as it is: it is only read, and waits at most
+// 2 s for another process's lock. Left out: a folder with a change begun
+// and not yet told to the index (a save going on or cut short, a file it
+// could not read), whose row may be older than the folder. Nothing where
+// there is no index yet (a lookup does not make one: the first listing
+// does), it cannot be used, or a change it could not take is not yet read
+// in (its marker). Callers read the folders' files themselves for what is
+// not there.
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
                                                   const std::vector<std::string>& names);
 

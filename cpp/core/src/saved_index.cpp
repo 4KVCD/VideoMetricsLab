@@ -89,6 +89,12 @@ constexpr auto stale_mark = std::chrono::hours(24);
 // made one listing under a held lock take 243 s.
 constexpr auto wait_budget = std::chrono::seconds(30);
 
+// The same for a lookup (records), which only reads: a writer's lock does
+// not stop it, only a commit's or a stuck process's exclusive one, and the
+// files can answer instead. Waiting the 30 s held up a row's saved scores
+// that long (the second Fable pass on #285 item 3).
+constexpr auto lookup_wait = std::chrono::seconds(2);
+
 // How many comparisons a first reading writes in one transaction: what was
 // read is kept should it be stopped, and other processes get their turn.
 constexpr std::size_t batch = 500;
@@ -278,10 +284,11 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
 // folder).
 // What one use of the index has waited for other processes' locks so far.
 struct Waits {
+    std::chrono::steady_clock::duration budget = wait_budget;
     std::chrono::steady_clock::duration waited{};
     // Waits `pause` if the budget allows: whether it did.
     bool wait(std::chrono::milliseconds pause) {
-        if (waited + pause > wait_budget) {
+        if (waited + pause > budget) {
             return false;
         }
         const auto start = std::chrono::steady_clock::now();
@@ -413,7 +420,8 @@ sqlite3* open_database(const std::filesystem::path& base, Waits& waits) {
 
 // The index of `base` opened; with `create`, made where there is none.
 // Nothing where it cannot be used (said in the log).
-std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) {
+std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create,
+                                std::chrono::steady_clock::duration budget = wait_budget) {
     std::error_code error;
     const std::filesystem::file_status status = std::filesystem::status(saved_index::file(base), error);
     if (!create && !std::filesystem::exists(status)) {
@@ -428,6 +436,7 @@ std::unique_ptr<Index> index_of(const std::filesystem::path& base, bool create) 
         return nullptr;
     }
     auto index = std::make_unique<Index>();
+    index->waits.budget = budget;
     int busy = 0;
     for (int attempt = 0; attempt < 2 && !index->db; ++attempt) {
         try {
@@ -889,19 +898,28 @@ void changed(const std::vector<std::filesystem::path>& folders) {
 
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,
                                                   const std::vector<std::string>& names) {
-    std::unique_ptr<Index> index = index_of(base, false);
+    // A change the index could not take (its marker): any row may be older
+    // than its folder until a listing has read every folder again.
+    std::error_code unknown;
+    if (std::filesystem::exists(stale_marker(base), unknown) || std::filesystem::exists(stale_reading(base), unknown) ||
+        unknown) {
+        return std::nullopt;
+    }
+    std::unique_ptr<Index> index = index_of(base, false, lookup_wait);
     if (!index) {
         return std::nullopt;
     }
     try {
-        if (!bring_up_to_date(*index, base, {})) {
-            return std::nullopt;
-        }
-        // Only rows that stand for their folder now: not those of a folder
-        // with a change begun and not yet told (a save going on, one cut
-        // short, a file that could not be read): those the caller reads
-        // from the files, as the walk does. One read transaction: the rows
-        // and the marks seen as of one moment.
+        // Read only, the index as it is: what the app and vml-cli change
+        // they tell it as they change it (changed()), and a folder it does
+        // not have yet (made by another program) the caller reads from its
+        // files. Bringing it in line first (a listing's work) made a lookup
+        // wait behind another process's write. Only rows that stand for
+        // their folder now: not those of a folder with a change begun and
+        // not yet told (a save going on, one cut short, a file that could
+        // not be read), which the caller reads from the files, as the walk
+        // does. One read transaction: the rows and the marks seen as of one
+        // moment.
         exec(index->db, "BEGIN");
         struct Done {
             sqlite3* db;
