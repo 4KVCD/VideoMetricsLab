@@ -568,11 +568,6 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(changed.count(), edits);
 }
 
-// The wheel over a spin box or a combo box of the Settings tab scrolls the
-// tab: their values stay as they were, and the focus stays where it was. A
-// box elsewhere keeps the wheel.
-// A condition is edited as it was written: vmaf>98 (what is better than it
-// need be) stays above, not turned to the metric's usual "below".
 // Building the editor shows no window: its "No condition yet" label was
 // shown before it had a parent, so it opened as a window of its own for a
 // moment as Settings first opened.
@@ -596,6 +591,8 @@ TEST(SegmentRulesEditor, ShowsNoWindowOfItsOwn) {
     EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
 }
 
+// A condition is edited as it was written: vmaf>98 (what is better than it
+// need be) stays above, not turned to the metric's usual "below".
 TEST(SegmentRulesEditor, KeepsEachConditionsDirection) {
     SegmentRulesEditor editor({"vmaf", "butteraugli"}, false);
     editor.set_rules(SegmentRules{{{"vmaf", '>', 98.0}, {"butteraugli", '>', 2.5}, {"vmaf", '<', 80.0}}});
@@ -617,6 +614,9 @@ TEST(SegmentRulesEditor, KeepsAValuesOwnDecimals) {
               (std::vector<std::string>{"vmaf<80.125", "ssim<0.987654", "vmaf<90"}));
 }
 
+// The wheel over a spin box or a combo box of the Settings tab scrolls the
+// tab: their values stay as they were, and the focus stays where it was. A
+// box elsewhere keeps the wheel.
 TEST(SettingsPanel, TheWheelScrollsPastValueBoxes) {
     auto* window = new QWidget;
     auto* window_layout = new QVBoxLayout(window);
