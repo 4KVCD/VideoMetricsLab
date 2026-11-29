@@ -1524,7 +1524,7 @@ GraphPanel::GraphPanel(VideoColors* colors, QWidget* parent) : QWidget(parent), 
     // graph shown as PNG (issue #261: the difference is Save as...'s).
     graph_save_ = new SaveButton(app::tr("Save graph"), SaveKind::picture);
     graph_save_->why_not = [this] { return shown_graph() ? QString() : nothing_shown_text(); };
-    graph_save_->describe = [this] {
+    graph_save_->describe = [] {
         return quick_save_tooltip(app::tr("this graph as PNG"), {});
     };
     graph_save_->save = [this] { save_graph(); };
