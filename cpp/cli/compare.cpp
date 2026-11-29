@@ -514,31 +514,19 @@ PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
     return {{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}};
 }
 
-// Starts the GPU checks a run of `metrics` needs, together and in the
-// background, rather than one after another as the videos are set up: each
-// starts a process of its own (Vship's takes 1.8 s, VMAF's and VMAF v1's
-// 0.5 s each), and where the videos may be decoded on the GPU, which
+// Starts the GPU checks a run of `metrics` needs (gpu_checks_for), in the
+// background while the videos are read, rather than one after another as
+// they are set up, and where the videos may be decoded on the GPU, which
 // decoders `ffmpeg` and the GPUs have. Their answers are kept, and a caller
 // that asks while one runs waits for it. The checks still running when the
 // futures go are waited for.
 std::vector<std::future<void>> start_gpu_checks(const CompareArguments& arguments, const Settings& settings,
                                                 const std::vector<std::string>& metrics, const std::string& ffmpeg) {
-    const auto asked = [&metrics](std::string_view key) {
-        return std::find(metrics.begin(), metrics.end(), key) != metrics.end();
-    };
     const VmafOptions options = row_options(arguments, settings, metrics);
-    const bool vmaf_on_gpu = options.vmaf_on_gpu;
     std::vector<std::future<void>> checks;
-    if (asked("cvvdp") || (!arguments.cpu && (asked("ssimulacra2") || asked("butteraugli")))) {
-        checks.push_back(std::async(std::launch::async,
-                                    [build = vship_build(arguments, settings)] { detect_vship_device(build, gpu_probes_token()); }));
-    }
-    // The Vulkan engine's check is VMAF's: for CAMBI, CIEDE2000 or MS-SSIM on the GPU too (plan_asks_vulkan_engine).
-    if ((vmaf_on_gpu && (asked("vmaf") || asked("vmaf_neg"))) || plan_asks_vulkan_engine(options, metrics)) {
-        checks.push_back(std::async(std::launch::async, [] { gpu_vmaf_backend(gpu_probes_token()); }));
-    }
-    if (vmaf_on_gpu && asked("vmaf_v1")) {
-        checks.push_back(std::async(std::launch::async, [] { v1_available(gpu_probes_token()); }));
+    const GpuChecks gpu = gpu_checks_for(options, metrics, perceptual_backends(arguments));
+    if (!gpu_checks_ready(gpu)) {
+        checks.push_back(std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }));
     }
     if (options.gpu_decode) {
         // The GPUs' decoders and FFmpeg's (0.05 to 0.25 s), asked while the

@@ -474,29 +474,20 @@ bool MainWindow::confirm_skipping(const std::vector<std::pair<std::shared_ptr<Ro
 }
 
 bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
-    // The GPU checks the run's plan reads (which metrics the GPU takes: the
-    // rows' Vship builds', and VMAF's and VMAF v1's when a row has them, or a
-    // metric that follows VMAF's engine (plan_asks_vulkan_engine), on the
-    // GPU), waited for off the window's thread. The app's default build's
-    // and VMAF's start with the app, but take seconds, and waited for on it, a
-    // run asked for before they were done would hold the window still until
-    // they were. A failure of VMAF's check a minute old is checked again
-    // (stale_failure): it may have passed, and kept, the plan would send VMAF
-    // to the CPU for as long as the window stays open.
-    bool vmaf_gpu = false;
-    bool v1 = false;
-    std::set<VshipBuild> builds;
+    // The GPU checks the rows' plans read (gpu_checks_for), waited for off
+    // the window's thread. The app's default build's and VMAF's start with
+    // the app, but take seconds, and waited for on it, a run asked for before
+    // they were done would hold the window still until they were. A failure
+    // of VMAF's check a minute old is checked again (stale_failure): it may
+    // have passed, and kept, the plan would send VMAF to the CPU for as long
+    // as the window stays open.
+    const PerceptualBackends backends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
+    GpuChecks checks;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        const std::vector<std::string> metrics = requested_metrics(row_data);
-        const bool on_gpu = row_data.options.vmaf_on_gpu;
-        vmaf_gpu = vmaf_gpu || (on_gpu && (contains(metrics, "vmaf") || contains(metrics, "vmaf_neg"))) ||
-                   plan_asks_vulkan_engine(row_data.options, metrics);
-        v1 = v1 || (on_gpu && contains(metrics, "vmaf_v1"));
-        builds.insert(row_data.options.vship_build);
+        add(checks, gpu_checks_for(row_data.options, requested_metrics(row_data), backends));
     }
-    if (std::all_of(builds.begin(), builds.end(), vship_probe_ready) && (!vmaf_gpu || gpu_vmaf_probe_ready()) &&
-        (!v1 || v1_probe_ready())) {
+    if (gpu_checks_ready(checks)) {
         return false;
     }
     if (gpu_check_watcher_ == nullptr) {
@@ -507,18 +498,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
             stop_waiting_for_gpu_checks();
             on_run_clicked();
         });
-        gpu_check_watcher_->setFuture(QtConcurrent::run([vmaf_gpu, v1, builds] {
-            for (const VshipBuild build : builds) {
-                detect_vship_device(build, gpu_probes_token());
-            }
-            if (vmaf_gpu) {
-                forget_failed_gpu_vmaf_probe();
-                gpu_vmaf_backend(gpu_probes_token());
-            }
-            if (v1) {
-                v1_available(gpu_probes_token());
-            }
-        }));
+        gpu_check_watcher_->setFuture(QtConcurrent::run([checks] { run_gpu_checks(checks); }));
     }
     return true;
 }

@@ -8,6 +8,7 @@
 #include <condition_variable>
 #include <deque>
 #include <exception>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -36,6 +37,7 @@
 #include "vml/result_json.h"
 #include "vml/size_changes.h"
 #include "vml/time_format.h"
+#include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 
 namespace vml {
@@ -1719,6 +1721,16 @@ HeavySplit split_heavy_units(const std::vector<std::string>& keys, const TaskRou
     return split;
 }
 
+// Whether `metric_keys` has SSIMULACRA2 or Butteraugli set to the GPU ("gpu" where not given), which run on the
+// CPU when their Vship build has none.
+bool perceptual_on_vship(const std::vector<std::string>& metric_keys, const PerceptualBackends& perceptual_backends) {
+    return std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
+        const auto chosen = perceptual_backends.find(key);
+        return (key == "ssimulacra2" || key == "butteraugli") &&
+               (chosen == perceptual_backends.end() || chosen->second != "cpu");
+    });
+}
+
 }  // namespace
 
 bool plan_asks_vulkan_engine(const VmafOptions& options, const std::vector<std::string>& metric_keys) {
@@ -1733,16 +1745,59 @@ GpuAnswers plan_gpu_answers(const VmafOptions& options, const std::vector<std::s
     if (plan_asks_vulkan_engine(options, metric_keys)) {
         answers.engine = engine_place(gpu_probes_token());
     }
-    // SSIMULACRA2 and Butteraugli set to the GPU ("gpu" where not given) run on the CPU without one.
-    const bool vship_asked = std::any_of(metric_keys.begin(), metric_keys.end(), [&](const std::string& key) {
-        const auto chosen = perceptual_backends.find(key);
-        return (key == "ssimulacra2" || key == "butteraugli") &&
-               (chosen == perceptual_backends.end() || chosen->second != "cpu");
-    });
-    if (vship_asked) {
+    if (perceptual_on_vship(metric_keys, perceptual_backends)) {
         answers.vship = detect_vship_device(options.vship_build, gpu_probes_token()).first.has_value();
     }
     return answers;
+}
+
+GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
+                         const PerceptualBackends& perceptual_backends) {
+    GpuChecks checks;
+    if (perceptual_on_vship(metric_keys, perceptual_backends) || contains(metric_keys, "cvvdp")) {
+        checks.vship.insert(options.vship_build);
+    }
+    checks.vmaf = (options.vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
+                  plan_asks_vulkan_engine(options, metric_keys);
+    checks.v1 = options.vmaf_on_gpu && contains(metric_keys, "vmaf_v1");
+    return checks;
+}
+
+void add(GpuChecks& into, const GpuChecks& more) {
+    into.vship.insert(more.vship.begin(), more.vship.end());
+    into.vmaf = into.vmaf || more.vmaf;
+    into.v1 = into.v1 || more.v1;
+}
+
+bool gpu_checks_ready(const GpuChecks& checks) {
+    return std::all_of(checks.vship.begin(), checks.vship.end(), vship_probe_ready) &&
+           (!checks.vmaf || gpu_vmaf_probe_ready()) && (!checks.v1 || v1_probe_ready());
+}
+
+void run_gpu_checks(const GpuChecks& checks) {
+    // One thread per kind of check, so that the run waits for the longest rather than their sum; the futures'
+    // ends wait for every one. The Vship builds share one, in their order: a process that probes without a child
+    // can load only one Vship build, and the first in the order is the one a run uses by default.
+    std::vector<std::future<void>> running;
+    if (!checks.vship.empty()) {
+        running.push_back(std::async(std::launch::async, [builds = checks.vship] {
+            for (const VshipBuild build : builds) {
+                detect_vship_device(build, gpu_probes_token());
+            }
+        }));
+    }
+    if (checks.vmaf) {
+        running.push_back(std::async(std::launch::async, [] {
+            forget_failed_gpu_vmaf_probe();
+            gpu_vmaf_backend(gpu_probes_token());
+        }));
+    }
+    if (checks.v1) {
+        running.push_back(std::async(std::launch::async, [] { v1_available(gpu_probes_token()); }));
+    }
+    for (std::future<void>& check : running) {
+        check.get();
+    }
 }
 
 std::vector<std::string> fallback_notes(const std::vector<std::pair<std::string, std::string>>& failures,
