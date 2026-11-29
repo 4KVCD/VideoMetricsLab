@@ -412,6 +412,32 @@ TEST_F(Appearance, AFocusRingAroundTheControlTheKeysMovedToInModern) {
     EXPECT_FALSE(ring->isVisible());
 }
 
+// A drop-down chosen from with the mouse kept the focus, and with it an
+// accent border, until another control took it: only the keys' ring marks
+// the focus. Its chevron lit only under the pointer: the pointer anywhere on
+// it marks it.
+TEST_F(Appearance, ADropDownIsRingedOnlyByTheKeysAndLitWhereverThePointerIs) {
+    QWidget holder;
+    auto* layout = new QVBoxLayout(&holder);
+    auto* combo = new QComboBox;
+    combo->addItems({"bicubic", "lanczos"});
+    layout->addWidget(combo);
+    holder.resize(240, 80);
+    holder.show();
+    holder.activateWindow();
+    QApplication::processEvents();
+    combo->setFocus(Qt::MouseFocusReason);
+    QApplication::processEvents();
+    ASSERT_TRUE(combo->hasFocus());
+    EXPECT_NE(pixel(*combo, combo->width() / 2, 0), accent);  // its top border, as unfocused
+    QEvent enter(QEvent::Enter);
+    QApplication::sendEvent(combo, &enter);
+    EXPECT_TRUE(combo->property("vmlHover").toBool());
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(combo, &leave);
+    EXPECT_FALSE(combo->property("vmlHover").toBool());
+}
+
 // A tab switched to by a key hands the focus to its page's first control (as
 // Qt has it), which is not one the keys moved to: no ring, so Video Compare's
 // Space plays rather than pressing its first button (seen on the test VM:

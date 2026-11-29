@@ -16,9 +16,9 @@
 
 namespace vml::app {
 
-// The zooms that may be typed in, as factors: 10% to 1600%.
-inline constexpr double minimum_zoom = 0.1;
-inline constexpr double maximum_zoom = 16.0;
+// The zooms there are besides fitted, as factors: the Zoom drop-down's
+// entries and the steps the zoom keys take, 25% to 800%.
+inline constexpr std::array zoom_steps{0.25, 0.5, 1.0, 2.0, 4.0, 8.0};
 
 // Where a frame is drawn in a view: its top-left corner and its size, in
 // the view's logical pixels. Larger than the view when zoomed in.
@@ -55,10 +55,6 @@ public:
     // it moved.
     bool drag(double dx, double dy, Extent view, Extent frame, double ratio);
 };
-
-// A zoom as typed: "150", "150%", "150 %" or "1,5 %"... -> 1.5; nothing when
-// it is not a number. Kept within minimum_zoom and maximum_zoom.
-std::optional<double> parse_percent(const QString& text);
 
 // 1.5 -> "150%"; 0.125 -> "12.5%".
 QString percent_text(double factor);

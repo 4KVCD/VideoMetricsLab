@@ -776,7 +776,7 @@
   "Select a source video and add a test video to compare their frames.": "Sélectionnez une vidéo source et ajoutez une vidéo de test pour comparer leurs images.",
   "Fit to window": "Ajuster à la fenêtre",
   "Zoom:": "Zoom :",
-  "Fit to window, or a zoom you choose or type in: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "Ajuster à la fenêtre, ou un zoom choisi ou saisi : à 100 %, un pixel de la vidéo est un pixel de l'écran. Faites glisser une image zoomée pour la déplacer.",
+  "Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "Ajuster à la fenêtre, ou un zoom choisi : à 100 %, un pixel de la vidéo est un pixel de l'écran. Faites glisser une image zoomée pour la déplacer.",
   "Test video:": "Vidéo de test :",
   "Display-aware (recommended)": "Selon l'écran (recommandé)",
   "HDR → SDR (100 nit; assume PQ if untagged)": "HDR → SDR (100 nits ; PQ supposé si non balisé)",

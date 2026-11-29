@@ -449,7 +449,6 @@ private:
     void release_held();
     void on_video_selected(int index);
     void on_zoom_chosen(int index);
-    void on_zoom_typed();
     void apply_zoom(std::optional<double> factor);
     void show_zoom();
     void on_color_mode_changed(int index);

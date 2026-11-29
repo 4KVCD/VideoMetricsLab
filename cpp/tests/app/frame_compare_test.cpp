@@ -875,31 +875,22 @@ TEST_F(FramePanelTest, TheColourStatusNamesTheSystemsHdr) {
     panel->cancel();
 }
 
-// Fitted by default; a zoom chosen, or typed in any form; what is not a zoom
-// leaves the one in force.
-TEST_F(FramePanelTest, TheZoomFitsByDefaultAndTakesAChosenOrTypedPercentage) {
+// Fitted by default; a zoom chosen. A drop-down only, which took typing (text
+// typed over "Fit to window"): every zoom the zoom keys step to is an entry.
+TEST_F(FramePanelTest, TheZoomFitsByDefaultAndIsChosenFromEveryZoomThereIs) {
     const auto panel = make_panel();
     EXPECT_FALSE(zoom(*panel).factor);
     EXPECT_EQ(panel->zoom_combo->currentText().toStdString(), "Fit to window");
+    EXPECT_FALSE(panel->zoom_combo->isEditable());
+    ASSERT_EQ(panel->zoom_combo->count(), static_cast<int>(zoom_steps.size()) + 1);
+    for (std::size_t step = 0; step < zoom_steps.size(); ++step) {
+        EXPECT_EQ(panel->zoom_combo->itemData(static_cast<int>(step) + 1).toDouble(), zoom_steps[step]);
+    }
     const int index = panel->zoom_combo->findData(1.0);
     panel->zoom_combo->setCurrentIndex(index);
     emit panel->zoom_combo->activated(index);
     EXPECT_EQ(zoom(*panel).factor, 1.0);
     EXPECT_EQ(panel->zoom_combo->currentText().toStdString(), "100%");
-    const auto typed = [&panel](const QString& text) {
-        panel->zoom_combo->setEditText(text);
-        emit panel->zoom_combo->lineEdit()->editingFinished();
-    };
-    typed("150 %");
-    EXPECT_EQ(zoom(*panel).factor, 1.5);
-    EXPECT_EQ(panel->zoom_combo->currentText().toStdString(), "150%");
-    typed("not a zoom");
-    EXPECT_EQ(zoom(*panel).factor, 1.5);
-    EXPECT_EQ(panel->zoom_combo->currentText().toStdString(), "150%");
-    typed("1,25");
-    EXPECT_EQ(zoom(*panel).factor, 0.1);  // 1.25%, kept at the least zoom there is
-    typed("Fit to window");
-    EXPECT_FALSE(zoom(*panel).factor);
     EXPECT_EQ(percent_text(0.125).toStdString(), "12.5%");
 }
 

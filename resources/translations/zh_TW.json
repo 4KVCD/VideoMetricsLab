@@ -776,7 +776,7 @@
   "Select a source video and add a test video to compare their frames.": "選取一部來源影片並新增一部測試影片，以比較它們的畫面。",
   "Fit to window": "符合視窗大小",
   "Zoom:": "縮放：",
-  "Fit to window, or a zoom you choose or type in: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "符合視窗大小，或選擇或輸入的縮放比例：100% 時影片的一個像素就是螢幕上的一個像素。拖曳放大的畫面可移動它。",
+  "Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "符合視窗大小，或選擇的縮放比例：100% 時影片的一個像素就是螢幕上的一個像素。拖曳放大的畫面可移動它。",
   "Test video:": "測試影片：",
   "Display-aware (recommended)": "依顯示器（建議）",
   "HDR → SDR (100 nit; assume PQ if untagged)": "HDR → SDR（100 尼特；未標記時視為 PQ）",
