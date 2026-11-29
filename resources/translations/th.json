@@ -754,6 +754,7 @@
   "{share} High": "สูงสุด {share}",
   "{share} Low": "ต่ำสุด {share}",
   "Series": "ชุดข้อมูล",
+  "Series, frames {first} to {last}": "ชุดข้อมูล เฟรม {first} ถึง {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} ของทั้งวิดีโอ (ไม่ใช่ค่าเฉลี่ยของรายวินาที)\n",
   "Mean {axis_label} over all scored frames.\n": "ค่าเฉลี่ย {axis_label} ของทุกเฟรมที่ให้คะแนน\n",
   "Showing its detailed statistics.": "กำลังแสดงสถิติโดยละเอียด",

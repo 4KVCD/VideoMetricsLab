@@ -754,6 +754,7 @@
   "{share} High": "{share} 高",
   "{share} Low": "{share} 低",
   "Series": "系列",
+  "Series, frames {first} to {last}": "系列（フレーム {first}～{last}）",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "動画全体の {axis_label}（各秒の平均ではありません）。\n",
   "Mean {axis_label} over all scored frames.\n": "採点した全フレームの {axis_label} の平均。\n",
   "Showing its detailed statistics.": "詳細な統計を表示しています。",

@@ -754,6 +754,7 @@
   "{share} High": "{share} الأعلى",
   "{share} Low": "{share} الأدنى",
   "Series": "السلسلة",
+  "Series, frames {first} to {last}": "السلسلة، الإطارات من {first} إلى {last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} للفيديو كاملًا (لا متوسط ثوانيه).\n",
   "Mean {axis_label} over all scored frames.\n": "متوسط {axis_label} على كل الإطارات المقيَّمة.\n",
   "Showing its detailed statistics.": "تُعرض إحصاءاته التفصيلية.",

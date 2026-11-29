@@ -568,6 +568,38 @@ TEST_F(ChartTest, ShadesAHighlightedTimeRangeUnderTheLines) {
     }
 }
 
+// A range of one frame of a two-hour run was a column a pixel wide, hidden
+// by the lines: set by two clicks of the range boxes' arrows, it went unseen,
+// and the table's statistics, of that frame alone, were taken for the whole
+// video's. It is shaded shade_least_width columns wide, at its frame.
+TEST_F(ChartTest, ARangeOfOneFrameIsShadedWideEnoughToSee) {
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(800, 400);
+    chart.set_series(0, line_of({0.0, 3600.0, 7800.0}, {90.0F, 80.0F, 95.0F}));
+    const QImage plain = chart.render_to_pixmap().toImage();
+    const double frame = 1.0 / 24;
+    for (const double start : {0.0, 3600.0}) {
+        chart.set_highlight(std::pair(start, start + frame));
+        const QImage shaded = chart.render_to_pixmap().toImage();
+        std::vector<int> columns;
+        for (int x = 0; x < plain.width(); ++x) {
+            int changed = 0;
+            for (int y = 0; y < plain.height(); ++y) {
+                changed += plain.pixel(x, y) != shaded.pixel(x, y) ? 1 : 0;
+            }
+            if (changed > chart.plot_rect().height() / 2) {
+                columns.push_back(x);
+            }
+        }
+        // Next to each other, at the frame (inside the plot's frame line at
+        // the run's first frame).
+        ASSERT_EQ(std::ssize(columns), ChartWidget::shade_least_width) << "from " << start;
+        EXPECT_EQ(columns.back() - columns.front(), ChartWidget::shade_least_width - 1) << "from " << start;
+        EXPECT_GE(chart.pixel_for_time(start), columns.front() - 1) << "from " << start;
+        EXPECT_LE(chart.pixel_for_time(start), columns.back()) << "from " << start;
+    }
+}
+
 TEST_F(ChartTest, AShiftDragSelectsATimeRangeWhereItIsOnAndPansWhereNot) {
     // Metric Graphs' pages select frames with Shift+drag; a plain drag
     // pans there still, and other charts (the Bitrate tab's) pan either way.

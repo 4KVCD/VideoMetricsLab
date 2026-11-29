@@ -1818,7 +1818,14 @@ void GraphPanel::setup_stats_table() {
     // comparison being made, so always there), then the selected metric's
     // statistics in full.
     const MetricDefinition& metric = current_metric();
-    QStringList headers{app::tr("Series")};
+    // A frame range named on the table itself, as its numbers are the
+    // range's: said only in the hint, frames 0 to 0 set by two clicks of the
+    // range boxes' arrows went unseen, and that frame's statistics were taken
+    // for the whole video's.
+    const std::optional<std::pair<int, int>> range = selected_frames();
+    QStringList headers{range ? app::tr("Series, frames {first} to {last}",
+                                        {{"first", range->first}, {"last", range->second}})
+                              : app::tr("Series")};
     for (const MetricDefinition* each : shown_metrics_) {
         headers.append(qt_text(each->label));
     }
@@ -1877,8 +1884,8 @@ void GraphPanel::setup_stats_table() {
     }
     QString hint = app::tr("Click a metric column for its full statistics — showing {label}.",
                            {{"label", qt_text(metric.label)}});
-    if (const std::optional<std::pair<int, int>> frames = selected_frames()) {
-        hint = app::tr("Statistics of frames {first} to {last}.", {{"first", frames->first}, {"last", frames->second}}) +
+    if (range) {
+        hint = app::tr("Statistics of frames {first} to {last}.", {{"first", range->first}, {"last", range->second}}) +
                " " + hint;
         if (metric.kind == MetricKind::sequence) {
             hint += " " + app::tr("{label}'s statistics are of the whole seconds that contain these frames.",
@@ -1886,6 +1893,13 @@ void GraphPanel::setup_stats_table() {
         }
     }
     stats_hint_->setText(hint);
+    // In the attention colour (stale's amber) and bold while a range is set
+    // (see the Series heading above); the style set only when that changes,
+    // not at every refresh (a run's progress refreshes the table).
+    if (stats_hint_->property("vmlRanged").toBool() != range.has_value()) {
+        stats_hint_->setProperty("vmlRanged", range.has_value());
+        theme::style(stats_hint_, range ? "color: {stale}; font-weight: 600;" : "color: {muted};");
+    }
 }
 
 QTableWidgetItem* GraphPanel::series_name_item(const SeriesEntry& entry) const {

@@ -754,6 +754,7 @@
   "{share} High": "{share} 高",
   "{share} Low": "{share} 低",
   "Series": "系列",
+  "Series, frames {first} to {last}": "系列（第 {first} 至 {last} 帧）",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "整个视频的 {axis_label}（不是各秒的平均值）。\n",
   "Mean {axis_label} over all scored frames.\n": "所有已评分帧的 {axis_label} 平均值。\n",
   "Showing its detailed statistics.": "正在显示其详细统计。",

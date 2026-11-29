@@ -754,6 +754,7 @@
   "{share} High": "{share} wys.",
   "{share} Low": "{share} nis.",
   "Series": "Seria",
+  "Series, frames {first} to {last}": "Seria, klatki {first}–{last}",
   "{axis_label} of the whole video (not the mean of its seconds).\n": "{axis_label} całego wideo (nie średnia jego sekund).\n",
   "Mean {axis_label} over all scored frames.\n": "Średnia {axis_label} ze wszystkich ocenionych klatek.\n",
   "Showing its detailed statistics.": "Pokazano jej szczegółowe statystyki.",
