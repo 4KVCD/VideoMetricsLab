@@ -455,6 +455,10 @@ void FfmpegNativeVideo::seek(int position_ms) {
         const std::lock_guard lock(mutex_);
         wanted_ms_ = std::max(0, position_ms);
         ++seeks_asked_;
+        // An end reached before the seek and not yet polled is no longer so:
+        // taken after it, playback ended where it was sought to, and Play was
+        // undone at every tick until the next seek (issue #220).
+        ended_ = false;
     }
     changed_.notify_all();
 }
@@ -1064,8 +1068,10 @@ void FfmpegNativeVideo::Session::make_seek() {
     if (!sought) {
         video_.error_ = QStringLiteral("FFmpeg could not seek to that frame.");
     }
-    if (at_end_) {
-        video_.ended_ = true;  // sought past the end of a counted stream already decoded to it
+    if (at_end_ && video_.seeks_made_ == video_.seeks_asked_) {
+        // Sought past the end of a counted stream already decoded to it;
+        // not said for a seek asked since, which is still to be made.
+        video_.ended_ = true;
     }
 }
 
@@ -1171,7 +1177,11 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
         if (result == AVERROR_EOF) {
             at_end_ = true;
             const std::lock_guard lock(video_.mutex_);
-            video_.ended_ = true;
+            // The end of what was decoded before a seek asked meanwhile is
+            // not said: the seek starts decoding again elsewhere.
+            if (video_.seeks_made_ == video_.seeks_asked_) {
+                video_.ended_ = true;
+            }
             return true;
         }
         if (result < 0) {

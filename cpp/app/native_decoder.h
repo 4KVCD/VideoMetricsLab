@@ -166,7 +166,7 @@ private:
     std::optional<int> first_frame_ms_;  // set with the first frame: seeks can then be made
     std::optional<QString> status_;
     std::optional<QString> error_;
-    bool ended_ = false;
+    bool ended_ = false;  // the end, reached since the last poll and the last seek asked
 };
 
 }  // namespace vml::app
