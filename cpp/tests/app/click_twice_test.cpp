@@ -4,9 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QPushButton>
 
 #include "click_twice.h"
+#include "theme.h"
 
 namespace vml::app {
 namespace {
@@ -45,6 +48,58 @@ TEST(ClickTwice, ArmingAnotherOrLettingGoStartsAgain) {
 
     guard.disarm();  // another decision (a run starting, another button)
     EXPECT_FALSE(guard.click(&remove, "remove"));
+}
+
+// The armed line's red follows a switch between light and dark while it
+// shows: its colour is a template theme::refresh fills again, not the old
+// theme's colour baked in (#269's review).
+TEST(ClickTwice, TheLineFollowsTheTheme) {
+    ClickTwice guard(nullptr);
+    QPushButton remove("Delete");
+    QLabel line;
+    guard.show_line_in(&line);
+    guard.click(&remove, "Click Delete again");
+    const QString armed = line.styleSheet();
+    ASSERT_TRUE(armed.contains(theme::color("failed").name())) << armed.toStdString();
+    line.setStyleSheet("color: #010203;");  // as a sheet left from the other theme
+    theme::refresh();
+    EXPECT_EQ(line.styleSheet(), armed);
+    ClickTwice::style_as_armed(&line, false);
+    theme::refresh();
+    EXPECT_TRUE(line.styleSheet().isEmpty());
+}
+
+// The line beside a button (Delete profile's, Delete preset's): shown while
+// armed, gone after, and nothing in its row moves or grows as it comes and
+// goes, however long it is.
+TEST(ClickTwice, TheLineBesideMovesNothing) {
+    ClickTwice guard(nullptr);
+    QWidget row;
+    auto* layout = new QHBoxLayout(&row);
+    auto* other = new QPushButton("Rename");
+    auto* remove = new QPushButton("Delete");
+    auto* line = new QLabel;
+    guard.show_line_in(line);
+    layout->addWidget(other);
+    layout->addWidget(remove);
+    layout->addWidget(line, 1);
+    row.resize(300, row.sizeHint().height());
+    row.show();
+    const QRect other_at = other->geometry();
+    const QRect remove_at = remove->geometry();
+    const QSize size = row.size();
+    const QSize hint = row.sizeHint();
+
+    guard.click(remove, QString(200, QLatin1Char('x')));
+    QApplication::processEvents();
+    EXPECT_EQ(line->text(), QString(200, QLatin1Char('x')));
+    EXPECT_EQ(other->geometry(), other_at);
+    EXPECT_EQ(remove->geometry(), remove_at);
+    EXPECT_EQ(row.size(), size);
+    EXPECT_EQ(row.sizeHint(), hint);
+
+    guard.disarm();
+    EXPECT_TRUE(line->text().isEmpty());
 }
 
 }  // namespace

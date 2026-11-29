@@ -1063,18 +1063,17 @@ void MainWindow::refresh_length_note() {
 }
 
 void MainWindow::show_footer_note() {
-    // An armed button's line in the error colour; the length note muted.
+    // An armed button's line in the error colour; otherwise the notes, muted.
     if (footer_note_ == nullptr) {
         return;  // the footer is not built yet
     }
     if (click_twice_->armed() != nullptr) {
-        footer_note_->setStyleSheet(
-            QStringLiteral("QLabel { color: %1; font-weight: 600; }").arg(theme::color("failed").name()));
+        ClickTwice::style_as_armed(footer_note_, true);
         footer_note_->setText(click_twice_->line());
         footer_note_->setToolTip(QString());
         return;
     }
-    footer_note_->setStyleSheet(QString());  // its role's: muted (hint)
+    ClickTwice::style_as_armed(footer_note_, false);  // its role's: muted (hint)
     QStringList text;
     QStringList tip;
     for (const auto& [note, note_tip] : {std::pair(removed_note_, removed_note_tip_),

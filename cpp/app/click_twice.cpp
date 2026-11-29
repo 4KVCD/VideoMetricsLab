@@ -1,6 +1,8 @@
 #include "click_twice.h"
 
+#include <QLabel>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QTimer>
 
 #include "theme.h"
@@ -42,6 +44,21 @@ void ClickTwice::disarm() {
     line_.clear();
     timer_->stop();
     emit changed();
+}
+
+void ClickTwice::show_line_in(QLabel* label) {
+    label->setTextFormat(Qt::PlainText);
+    label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the row
+    label->setMinimumHeight(label->fontMetrics().height());               // its line kept, empty or not
+    label->setText(line_);
+    style_as_armed(label, true);
+    connect(this, &ClickTwice::changed, label, [this, label] { label->setText(line_); });
+}
+
+void ClickTwice::style_as_armed(QLabel* label, bool armed) {
+    // A template, not the colour itself: a switch between light and dark
+    // recolours the line while it shows (theme::refresh fills it again).
+    theme::style(label, armed ? QStringLiteral("color: {failed}; font-weight: 600;") : QString());
 }
 
 }  // namespace vml::app
