@@ -505,6 +505,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "要與參考影片比較的測試影片。勾選列以進行計算；選取列可在下方編輯其設定。指標欄標題的勾選會套用到所有列。",
   "File name": "檔案名稱",
   "Media info": "媒體資訊",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} 比參考影片（{length}）短 {difference}。",
+  "{name} is {difference} longer than the reference ({length}).": "{name} 比參考影片（{length}）長 {difference}。",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "測試影片的長度與參考影片（{length}）不同：每部都已在媒體資訊中標出。",
+  "{name}: {video_length}, {difference} shorter": "{name}：{video_length}，短 {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}：{video_length}，長 {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "長度 {video_length}：比參考影片（{length}）短 {difference}。",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "長度 {video_length}：比參考影片（{length}）長 {difference}。",
+  "Nothing calculated: {name} cannot be compared with the reference.": "未計算任何內容：{name} 無法與參考影片比較。",
   "Black bars": "黑邊",
   "Scaling": "縮放",
   "Video bitrate": "影片位元速率",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["再按一下「全部移除」以移除全部 {count} 部影片。已儲存的結果會保留。"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["再按一下「重新開始」以清除參考影片並移除全部 {count} 部影片。已儲存的結果會保留。"],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} 個測試影片的長度與參考影片（{length}）不同。"],
   "{count} shown": ["已顯示 {count} 個"],
   "{count} ticked": ["已勾選 {count} 個"],
   "{shown} of {count} shown": ["已顯示 {shown}/{count} 個"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} 個解析度測試屬於先前的來源影片，已被移除：\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} 個測試影片的長度與參考影片（{length}）不同：\n\n"
   ],
   "Reading {count} video...": [
    "正在讀取 {count} 部影片..."

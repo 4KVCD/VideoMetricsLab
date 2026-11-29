@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Wideo testowe do porównania z referencją. Zaznacz wiersze do obliczenia; wybierz wiersze, aby edytować ich ustawienia poniżej. Nagłówki metryk dotyczą wszystkich wierszy.",
   "File name": "Nazwa pliku",
   "Media info": "Informacje o pliku",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} jest o {difference} krótsze niż wideo referencyjne ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} jest o {difference} dłuższe niż wideo referencyjne ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Wideo testowe nie mają długości wideo referencyjnego ({length}): każde jest oznaczone w Informacjach o pliku.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, o {difference} krótsze",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, o {difference} dłuższe",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Trwa {video_length}: o {difference} krócej niż wideo referencyjne ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Trwa {video_length}: o {difference} dłużej niż wideo referencyjne ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Nic nie obliczono: {name} nie można porównać ze wzorcem.",
   "Black bars": "Czarne pasy",
   "Scaling": "Skalowanie",
   "Video bitrate": "Bitrate wideo",
@@ -1594,7 +1602,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Kliknij ponownie „Usuń wszystkie”, aby usunąć {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Usuń wszystkie”, aby usunąć wszystkie {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Usuń wszystkie”, aby usunąć wszystkie {count} wideo. Zapisane wyniki zostają."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć wszystkie {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć wszystkie {count} wideo. Zapisane wyniki zostają."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} wideo testowe nie trwa tyle co wideo referencyjne ({length}).", "{count} wideo testowe nie trwają tyle co wideo referencyjne ({length}).", "{count} wideo testowych nie trwa tyle co wideo referencyjne ({length})."],
   "{count} shown": ["{count} pokazana", "{count} pokazane", "{count} pokazanych"],
   "{count} ticked": ["{count} zaznaczona", "{count} zaznaczone", "{count} zaznaczonych"],
   "{shown} of {count} shown": ["Pokazane: {shown} z {count}", "Pokazane: {shown} z {count}", "Pokazane: {shown} z {count}"],
@@ -1632,11 +1639,6 @@
    "{count} test rozdzielczości należał do poprzedniego źródła i został usunięty:\n\n",
    "{count} testy rozdzielczości należały do poprzedniego źródła i zostały usunięte:\n\n",
    "{count} testów rozdzielczości należało do poprzedniego źródła i zostało usuniętych:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} wideo testowe nie trwa tyle co wideo referencyjne ({length}):\n\n",
-   "{count} wideo testowe nie trwają tyle co wideo referencyjne ({length}):\n\n",
-   "{count} wideo testowych nie trwa tyle co wideo referencyjne ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "Wczytywanie {count} wideo...",

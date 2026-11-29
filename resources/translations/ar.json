@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "فيديوهات الاختبار المراد مقارنتها بالمرجع. حدّد الصفوف لحسابها؛ واختر الصفوف لتعديل إعداداتها أدناه. رؤوس أعمدة المقاييس تنطبق على كل الصفوف.",
   "File name": "اسم الملف",
   "Media info": "معلومات الوسائط",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} أقصر من المرجع بمقدار {difference} ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} أطول من المرجع بمقدار {difference} ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "فيديوهات الاختبار ليست بطول المرجع ({length}): كلٌّ منها معلَّم في معلومات الوسائط.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}، أقصر بمقدار {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}، أطول بمقدار {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "المدة {video_length}: أقصر من المرجع بمقدار {difference} ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "المدة {video_length}: أطول من المرجع بمقدار {difference} ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "لم يُحسب شيء: لا يمكن مقارنة {name} بالمرجع.",
   "Black bars": "الأشرطة السوداء",
   "Scaling": "تغيير الحجم",
   "Video bitrate": "معدل بت الفيديو",
@@ -1621,7 +1629,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["انقر «إزالة الكل» مرة أخرى لإزالة {count} فيديو. تبقى النتائج المحفوظة.", "انقر «إزالة الكل» مرة أخرى لإزالة فيديو واحد ({count}). تبقى النتائج المحفوظة.", "انقر «إزالة الكل» مرة أخرى لإزالة فيديوين ({count}). تبقى النتائج المحفوظة.", "انقر «إزالة الكل» مرة أخرى لإزالة {count} فيديوهات. تبقى النتائج المحفوظة.", "انقر «إزالة الكل» مرة أخرى لإزالة {count} فيديو. تبقى النتائج المحفوظة.", "انقر «إزالة الكل» مرة أخرى لإزالة {count} فيديو. تبقى النتائج المحفوظة."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة {count} فيديو. تبقى النتائج المحفوظة.", "انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة فيديو واحد ({count}). تبقى النتائج المحفوظة.", "انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة فيديوين ({count}). تبقى النتائج المحفوظة.", "انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة {count} فيديوهات. تبقى النتائج المحفوظة.", "انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة {count} فيديو. تبقى النتائج المحفوظة.", "انقر «البدء من جديد» مرة أخرى لمسح المرجع وإزالة {count} فيديو. تبقى النتائج المحفوظة."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} فيديو اختبار لا يدوم بطول المرجع ({length}).", "فيديو اختبار واحد ({count}) لا يدوم بطول المرجع ({length}).", "فيديوها اختبار ({count}) لا يدومان بطول المرجع ({length}).", "{count} فيديوهات اختبار لا تدوم بطول المرجع ({length}).", "{count} فيديو اختبار لا تدوم بطول المرجع ({length}).", "{count} فيديو اختبار لا تدوم بطول المرجع ({length})."],
   "{count} shown": ["الظاهرة: {count}", "الظاهرة: {count}", "الظاهرة: {count}", "الظاهرة: {count}", "الظاهرة: {count}", "الظاهرة: {count}"],
   "{count} ticked": ["المحددة: {count}", "المحددة: {count}", "المحددة: {count}", "المحددة: {count}", "المحددة: {count}", "المحددة: {count}"],
   "{shown} of {count} shown": ["الظاهرة: {shown} من {count}", "الظاهرة: {shown} من {count}", "الظاهرة: {shown} من {count}", "الظاهرة: {shown} من {count}", "الظاهرة: {shown} من {count}", "الظاهرة: {shown} من {count}"],
@@ -1677,14 +1684,6 @@
    "{count} اختبارات دقة كانت تخص المصدر السابق وأُزيلت:\n\n",
    "{count} اختبارًا للدقة كانت تخص المصدر السابق وأُزيلت:\n\n",
    "{count} اختبار دقة كانت تخص المصدر السابق وأُزيلت:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} فيديو اختبار لا يدوم بطول المرجع ({length}):\n\n",
-   "فيديو اختبار واحد ({count}) لا يدوم بطول المرجع ({length}):\n\n",
-   "فيديوها اختبار ({count}) لا يدومان بطول المرجع ({length}):\n\n",
-   "{count} فيديوهات اختبار لا تدوم بطول المرجع ({length}):\n\n",
-   "{count} فيديو اختبار لا تدوم بطول المرجع ({length}):\n\n",
-   "{count} فيديو اختبار لا تدوم بطول المرجع ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "جارٍ قراءة {count} فيديو...",

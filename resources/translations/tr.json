@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Referansla karşılaştırılacak test videoları. Hesaplanacak satırları işaretleyin; ayarlarını aşağıda düzenlemek için satırları seçin. Metrik sütun başlıkları tüm satırlara uygulanır.",
   "File name": "Dosya adı",
   "Media info": "Medya bilgisi",
+  "{name} is {difference} shorter than the reference ({length}).": "{name}, referanstan ({length}) {difference} daha kısa.",
+  "{name} is {difference} longer than the reference ({length}).": "{name}, referanstan ({length}) {difference} daha uzun.",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Test videoları referansla aynı uzunlukta değil ({length}): her biri Medya bilgisi'nde işaretli.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, {difference} daha kısa",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, {difference} daha uzun",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Süre {video_length}: referanstan ({length}) {difference} daha kısa.",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Süre {video_length}: referanstan ({length}) {difference} daha uzun.",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Hiçbir şey hesaplanmadı: {name} referansla karşılaştırılamıyor.",
   "Black bars": "Siyah bantlar",
   "Scaling": "Ölçekleme",
   "Video bitrate": "Video bit hızı",
@@ -1585,7 +1593,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["{count} videoyu kaldırmak için \"Tümünü kaldır\"a tekrar tıklayın. Kaydedilen sonuçlar korunur.", "{count} videonun tümünü kaldırmak için \"Tümünü kaldır\"a tekrar tıklayın. Kaydedilen sonuçlar korunur."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Referansı temizleyip {count} videoyu kaldırmak için \"Baştan başla\"ya tekrar tıklayın. Kaydedilen sonuçlar korunur.", "Referansı temizleyip {count} videonun tümünü kaldırmak için \"Baştan başla\"ya tekrar tıklayın. Kaydedilen sonuçlar korunur."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} test videosu referansla aynı uzunlukta değil ({length}).", "{count} test videosu referansla aynı uzunlukta değil ({length})."],
   "{count} shown": ["{count} gösteriliyor", "{count} gösteriliyor"],
   "{count} ticked": ["{count} işaretli", "{count} işaretli"],
   "{shown} of {count} shown": ["{count} içinden {shown} gösteriliyor", "{count} içinden {shown} gösteriliyor"],
@@ -1617,10 +1624,6 @@
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} çözünürlük testi önceki kaynağa aitti ve kaldırıldı:\n\n",
    "{count} çözünürlük testi önceki kaynağa aitti ve kaldırıldı:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} test videosu referansla aynı uzunlukta değil ({length}):\n\n",
-   "{count} test videosu referansla aynı uzunlukta değil ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "{count} video okunuyor...",

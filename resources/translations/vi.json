@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Các video thử để so sánh với video tham chiếu. Đánh dấu hàng để tính; chọn hàng để sửa thiết lập bên dưới. Tiêu đề cột chỉ số áp dụng cho mọi hàng.",
   "File name": "Tên tệp",
   "Media info": "Thông tin media",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} ngắn hơn video tham chiếu ({length}) {difference}.",
+  "{name} is {difference} longer than the reference ({length}).": "{name} dài hơn video tham chiếu ({length}) {difference}.",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Các video thử không dài bằng video tham chiếu ({length}): mỗi video được đánh dấu ở Thông tin media.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, ngắn hơn {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, dài hơn {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Dài {video_length}: ngắn hơn video tham chiếu ({length}) {difference}.",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Dài {video_length}: dài hơn video tham chiếu ({length}) {difference}.",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Chưa tính gì: {name} không thể so sánh với video gốc.",
   "Black bars": "Viền đen",
   "Scaling": "Đổi kích thước",
   "Video bitrate": "Bitrate video",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Nhấp \"Xóa tất cả\" lần nữa để xóa cả {count} video. Kết quả đã lưu vẫn còn."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Nhấp \"Bắt đầu lại\" lần nữa để xóa video tham chiếu và cả {count} video. Kết quả đã lưu vẫn còn."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} video thử không dài bằng video tham chiếu ({length})."],
   "{count} shown": ["Đang hiện {count}"],
   "{count} ticked": ["Đã đánh dấu {count}"],
   "{shown} of {count} shown": ["Đang hiện {shown} trên {count}"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} phép thử độ phân giải thuộc về nguồn trước đã bị xóa:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} video thử không dài bằng video tham chiếu ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "Đang đọc {count} video..."

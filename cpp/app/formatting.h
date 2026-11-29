@@ -21,6 +21,11 @@ QString media_info_string(const VideoInfo& info);
 // How long the video lasts, h:mm:ss; nothing where its frame rate is not known.
 QString length_string(const VideoInfo& info);
 
+// How much two lengths differ (`seconds`, at or above 0), to the
+// millisecond: "0.040 s" under a minute, where a frame's difference and ten
+// seconds' must look different, else "1:59:55.000".
+QString length_difference_string(double seconds);
+
 // The video's film grain for the Media info tooltip: its kinds, and whether
 // it is scored with it, or why it is left out where that is no choice. Empty
 // for a video with none, or not read.

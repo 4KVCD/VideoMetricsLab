@@ -505,6 +505,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "参照動画と比較するテスト動画。行にチェックを入れると計算し、行を選択すると下で設定を編集できます。指標の列見出しはすべての行に適用されます。",
   "File name": "ファイル名",
   "Media info": "メディア情報",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} はリファレンス（{length}）より {difference} 短いです。",
+  "{name} is {difference} longer than the reference ({length}).": "{name} はリファレンス（{length}）より {difference} 長いです。",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "テスト動画の長さがリファレンス（{length}）と異なります。該当する動画はメディア情報に印が付いています。",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}、{difference} 短い",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}、{difference} 長い",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "長さ {video_length}: リファレンス（{length}）より {difference} 短い。",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "長さ {video_length}: リファレンス（{length}）より {difference} 長い。",
+  "Nothing calculated: {name} cannot be compared with the reference.": "何も計算されませんでした: {name} は参照と比較できません。",
   "Black bars": "黒帯",
   "Scaling": "スケーリング",
   "Video bitrate": "動画ビットレート",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["もう一度「すべて削除」をクリックすると {count} 本の動画を削除します。保存済みの結果は残ります。"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["もう一度「最初からやり直す」をクリックすると参照動画をクリアし、{count} 本の動画を削除します。保存済みの結果は残ります。"],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} 本のテスト動画の長さがリファレンス（{length}）と異なります。"],
   "{count} shown": ["{count} 個を表示"],
   "{count} ticked": ["{count} 個にチェック"],
   "{shown} of {count} shown": ["{count} 個中 {shown} 個を表示"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} 件の解像度テストは以前のソースのものだったため、削除しました：\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} 本のテスト動画の長さがリファレンス（{length}）と異なります：\n\n"
   ],
   "Reading {count} video...": [
    "{count} 本の動画を読み込み中..."

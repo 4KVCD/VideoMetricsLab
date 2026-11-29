@@ -541,11 +541,20 @@ private:
     // Asks the frame rate of the videos just added that have none (raw streams
     // that store none), and of the reference.
     void ask_new_frame_rates();
-    // The Videos footer's note of the test videos that do not last as long
-    // as the reference (none: no note), found again from the rows and the
-    // reference as they are now: after videos are added or removed, a new
-    // reference, a range edited, or a run.
+    // The warning on Calculate metrics' line of the test videos whose length
+    // is not the reference's (none: no warning), and each one's Media info
+    // mark, found again from the rows and the reference as they are now:
+    // after videos are added or removed, a new reference, a range edited, or
+    // a run.
     void refresh_length_note();
+    // By how much a row's video is longer (above 0) or shorter than the
+    // reference, where a run of the whole videos needs their lengths to
+    // match and they do not (durations_match); nothing otherwise (no range
+    // end, not scored yet, both lengths known).
+    std::optional<double> length_mismatch(const RowData& row_data) const;
+    // A row's Media info cell: the app's warning glyph and, in its tooltip,
+    // its length against the reference's, where length_mismatch says so.
+    void mark_row_length(int row);
     // The same for the reference (`reference`) and `videos`, and enters the
     // answers. False once one is cancelled.
     bool ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos);
