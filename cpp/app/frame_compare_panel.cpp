@@ -1040,10 +1040,18 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     // The tab's keys anywhere in the window (key_bindings.h: S, Space, the
     // arrows, by default), its mouse on the video, and the window's moves
     // between displays.
+    const QEvent::Type type = event->type();
+    if (type == QEvent::ChildAdded && watched == video_view) {
+        // Native playback's surface, made over the view as each pair starts
+        // to play natively (native_pool.cpp), long after the panel looked at
+        // the view's children: its mouse too.
+        if (QObject* child = static_cast<QChildEvent*>(event)->child(); child->isWidgetType()) {
+            child->installEventFilter(this);
+        }
+    }
     if (!isVisible()) {
         return QWidget::eventFilter(watched, event);
     }
-    const QEvent::Type type = event->type();
     if (watched == window() && (type == QEvent::Move || type == QEvent::ScreenChangeInternal)) {
         // Asked once the system has finished the move.
         display_timer_->start();
@@ -1185,7 +1193,10 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         type != QEvent::MouseButtonDblClick && type != QEvent::Wheel) {
         return false;
     }
-    if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface")) {
+    // A still frame, FFmpeg's playback, or native playback's surface (the
+    // presenter's own window in it takes no mouse).
+    if (!watched->inherits("vml::app::FrameView") && !watched->inherits("vml::app::StreamSurface") &&
+        !watched->inherits("vml::app::PairedFrameWidget")) {
         return false;
     }
     const auto run = [this](const char* gesture) {
