@@ -18,7 +18,6 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
-#include <QSplitter>
 #include <QStyleHints>
 #include <QTableWidgetItem>
 #include <QThread>
@@ -741,11 +740,11 @@ void MainWindow::build_ui() {
     auto* videos_page = new QWidget;
     auto* videos_layout = new QVBoxLayout(videos_page);
     videos_layout->setContentsMargins(0, 0, 0, 0);
-    auto* splitter = new QSplitter(Qt::Vertical);
-    videos_layout->addWidget(splitter, 1);
     // The videos on top and the options below them, so the video table gets
-    // the window's full width.
-    splitter->addWidget(build_files_panel());
+    // the window's full width. No dividers: the table takes the height to
+    // spare, the options keep their own, and the run row stays at the bottom.
+    // (A splitter let Options or the table be dragged shut.)
+    videos_layout->addWidget(build_files_panel(), 1);
     // The GPUs here: the Options panel offers its GPU choices for them.
     detected_gpu_vendors_ = detected_gpu_vendors();
     options_panel_ = new OptionsPanel(detected_gpu_vendors_);
@@ -769,9 +768,8 @@ void MainWindow::build_ui() {
     // Settings' Export folder, read at each export: every save dialog starts there.
     const auto export_dir = [this] { return settings_.export_dir; };
     dialogs_ = standard_dialogs(this, export_dir);
-    splitter->addWidget(options_panel_);
-    splitter->addWidget(build_run_panel());
-    splitter->setSizes({380, 300, 120});
+    videos_layout->addWidget(options_panel_, 0);
+    videos_layout->addWidget(build_run_panel(), 0);
     tabs_->addTab(new ScrollingPage(videos_page), app::tr("Videos"));
 
     video_colors_ = new VideoColors(this);

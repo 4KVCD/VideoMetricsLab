@@ -42,7 +42,6 @@ class QLabel;
 class QMenu;
 class QPushButton;
 class QSpinBox;
-class QSplitter;
 class QTabBar;
 class QTableWidget;
 class QToolButton;
@@ -318,7 +317,7 @@ private:
     QVBoxLayout* chart_layout_ = nullptr;
     ElidedLabel* video_title_ = nullptr;  // the video shown, above its graph
     QWidget* inputs_ = nullptr;  // the left column: the videos, the conditions
-    QSplitter* split_ = nullptr;
+    QWidget* split_ = nullptr;  // the inputs and the work, side by side
     ChartWidget* chart_ = nullptr;
     QBoxLayout* lists_layout_ = nullptr;
     int worst_width_ = 0;     // the Worst frames table's natural width (fit_list)
