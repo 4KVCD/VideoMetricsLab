@@ -493,6 +493,34 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     PictureChecks made_up("the GPU's decoder");
     made_up.fed(1000, false);
     EXPECT_EQ(message([&] { made_up.take(500); }), "the GPU's decoder gave pictures the packets do not have");
+
+    // A damaged file's packets that repeat a timestamp (a stream copy's: a
+    // keyframe at 626, its next pictures all at 627) fail with the reason,
+    // whichever picture comes out first.
+    const std::string reason =
+        ": the video's packets repeat timestamps, so its pictures cannot be matched to "
+        "them. Its file's timestamps are broken, as a stream copy can leave them: cut it "
+        "again from the original";
+    PictureChecks repeated("the software decoder");
+    for (const long long pts : {626, 627, 627, 627, 1960}) {
+        repeated.fed(pts, false);
+    }
+    EXPECT_EQ(message([&] { repeated.take(1960); }), "the software decoder gave 0 pictures for 1 packets" + reason);
+    PictureChecks twice("the software decoder");
+    for (const long long pts : {626, 627, 627}) {
+        twice.fed(pts, false);
+    }
+    twice.take(626);
+    twice.take(627);
+    EXPECT_EQ(message([&] { twice.take(627); }), "the software decoder gave pictures out of order" + reason);
+    EXPECT_EQ(message([&] { twice.check_end(); }), "the software decoder gave 2 pictures for 3 packets" + reason);
+    // A failure before the repeat is reached is the decoder's, as before.
+    PictureChecks later("the software decoder");
+    for (const long long pts : {0, 1000, 2000, 3000, 3000}) {
+        later.fed(pts, false);
+    }
+    later.take(0);
+    EXPECT_EQ(message([&] { later.take(2000); }), "the software decoder gave 1 pictures for 2 packets");
 }
 
 }  // namespace

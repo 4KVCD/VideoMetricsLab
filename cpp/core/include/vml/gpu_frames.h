@@ -40,7 +40,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <queue>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -464,7 +463,11 @@ private:
     std::mutex mutex_;  // fed() comes from another thread than take()
     // The timestamps of the packets fed whose pictures have not come out
     // yet, smallest first.
-    std::priority_queue<long long, std::vector<long long>, std::greater<>> waiting_;
+    std::multiset<long long> waiting_;
+    // The timestamps fed while a packet with the same one was waiting: a
+    // damaged file's. Its pictures cannot be matched to its packets, so such
+    // a stream always fails, and the message then says why.
+    std::set<long long> repeated_;
     long long fed_count_ = 0;
     std::set<long long> discard_;
     long long shown_count_ = 0;

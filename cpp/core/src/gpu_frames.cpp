@@ -1760,9 +1760,29 @@ bool warns_of_changed_timestamps(std::string_view line) {
            line.find("Timestamps are unset in a packet") == std::string_view::npos;
 }
 
+namespace {
+
+// `failure`, with why when the video's packets repeat timestamps
+// (`repeat_involved`: the failure is over one of them).
+std::string failed(const std::string& failure, bool repeat_involved) {
+    if (!repeat_involved) {
+        return failure;
+    }
+    // No timestamp named: these are on the decoder's own timeline (a seek's
+    // start is its zero), which is not the file's.
+    return failure +
+           ": the video's packets repeat timestamps, so its pictures cannot be matched to them. Its file's "
+           "timestamps are broken, as a stream copy can leave them: cut it again from the original";
+}
+
+}  // namespace
+
 void PictureChecks::fed(long long pts, bool discard) {
     const std::lock_guard lock(mutex_);
-    waiting_.push(pts);
+    if (waiting_.contains(pts)) {
+        repeated_.insert(pts);
+    }
+    waiting_.insert(pts);
     ++fed_count_;
     if (discard) {
         discard_.insert(pts);
@@ -1770,23 +1790,29 @@ void PictureChecks::fed(long long pts, bool discard) {
 }
 
 bool PictureChecks::take(long long pts) {
-    if (last_shown_ && pts <= *last_shown_) {
-        throw GpuDecodeFailedError(decoder_ + " gave pictures out of order");
-    }
     bool discarded = false;
     {
         const std::lock_guard lock(mutex_);
+        if (last_shown_ && pts <= *last_shown_) {
+            throw GpuDecodeFailedError(failed(decoder_ + " gave pictures out of order",
+                                              repeated_.contains(pts) || repeated_.contains(*last_shown_)));
+        }
+        // A repeated timestamp at or below this picture's is still waiting
+        // (the second picture of one fails above), so it is why the
+        // pictures and packets part.
+        const bool repeat_involved = !repeated_.empty() && *repeated_.begin() <= pts;
         // An earlier-stamped packet is waiting only if it was fed, so its
         // picture was due before this one. A packet fed after this picture
         // came out would come out of order, which fails above.
-        if (!waiting_.empty() && waiting_.top() < pts) {
-            throw GpuDecodeFailedError(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
-                                       std::to_string(shown_count_ + 1) + " packets");
+        if (!waiting_.empty() && *waiting_.begin() < pts) {
+            throw GpuDecodeFailedError(failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
+                                                  std::to_string(shown_count_ + 1) + " packets",
+                                              repeat_involved));
         }
-        if (waiting_.empty() || waiting_.top() != pts) {
-            throw GpuDecodeFailedError(decoder_ + " gave pictures the packets do not have");
+        if (waiting_.empty() || *waiting_.begin() != pts) {
+            throw GpuDecodeFailedError(failed(decoder_ + " gave pictures the packets do not have", repeat_involved));
         }
-        waiting_.pop();
+        waiting_.erase(waiting_.begin());  // one of them: erase(pts) would take every packet of a repeated one
         discarded = discard_.contains(pts);
     }
     ++shown_count_;
@@ -1796,18 +1822,17 @@ bool PictureChecks::take(long long pts) {
 
 std::optional<long long> PictureChecks::earliest_waiting() {
     const std::lock_guard lock(mutex_);
-    return waiting_.empty() ? std::nullopt : std::optional(waiting_.top());
+    return waiting_.empty() ? std::nullopt : std::optional(*waiting_.begin());
 }
 
 void PictureChecks::check_end() {
-    long long fed = 0;
-    {
-        const std::lock_guard lock(mutex_);
-        fed = fed_count_;
-    }
-    if (shown_count_ != fed) {
-        throw GpuDecodeFailedError(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
-                                   std::to_string(fed) + " packets");
+    const std::lock_guard lock(mutex_);
+    if (shown_count_ != fed_count_) {
+        // A repeated timestamp's packets cannot all have had their pictures
+        // (the second fails take), so one is among those missing.
+        throw GpuDecodeFailedError(failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
+                                              std::to_string(fed_count_) + " packets",
+                                          !repeated_.empty()));
     }
 }
 
