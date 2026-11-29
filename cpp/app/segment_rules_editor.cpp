@@ -41,8 +41,10 @@ SegmentRulesEditor::SegmentRulesEditor(std::vector<std::string> keys, bool at_le
     layout->addLayout(condition_layout_);
     none_ = new QLabel(app::tr("No condition yet: the Worst Frames tab starts from the metric shown."));
     theme::style(none_, "color: {muted};");
-    none_->setVisible(!at_least_one_);
     layout->addWidget(none_);
+    // Shown or hidden once in the layout: shown with no parent, a label is a
+    // window of its own, which flashed on screen as Settings first opened.
+    none_->setVisible(!at_least_one_);
     auto* add_button = new QPushButton(app::tr("Add condition"));
     add_button_ = add_button;
     add_button->setEnabled(!keys_.empty());

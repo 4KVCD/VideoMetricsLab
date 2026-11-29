@@ -2,6 +2,7 @@
 // what a running calculation uses locked, and a note saying so.
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QEvent>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QLabel>
@@ -572,6 +573,29 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
 // box elsewhere keeps the wheel.
 // A condition is edited as it was written: vmaf>98 (what is better than it
 // need be) stays above, not turned to the metric's usual "below".
+// Building the editor shows no window: its "No condition yet" label was
+// shown before it had a parent, so it opened as a window of its own for a
+// moment as Settings first opened.
+TEST(SegmentRulesEditor, ShowsNoWindowOfItsOwn) {
+    struct ShownWindows : QObject {
+        std::vector<QString> shown;
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            if (event->type() == QEvent::Show) {
+                if (auto* widget = qobject_cast<QWidget*>(watched); widget != nullptr && widget->isWindow()) {
+                    shown.push_back(QString::fromLatin1(widget->metaObject()->className()));
+                }
+            }
+            return false;
+        }
+    } watch;
+    qApp->installEventFilter(&watch);
+    {
+        SegmentRulesEditor editor({"vmaf"}, false);  // no condition: the label is shown
+    }
+    qApp->removeEventFilter(&watch);
+    EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
+}
+
 TEST(SegmentRulesEditor, KeepsEachConditionsDirection) {
     SegmentRulesEditor editor({"vmaf", "butteraugli"}, false);
     editor.set_rules(SegmentRules{{{"vmaf", '>', 98.0}, {"butteraugli", '>', 2.5}, {"vmaf", '<', 80.0}}});
