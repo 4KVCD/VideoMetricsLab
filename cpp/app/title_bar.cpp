@@ -18,6 +18,7 @@
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QToolButton>
+#include <QTimer>
 #include <QToolTip>
 #include <QWindow>
 
@@ -431,11 +432,20 @@ TitleBar::TitleBar(QWidget* window, bool dialog) : QWidget(window), window_(wind
     show_window_state();
 }
 
+// The hints that give the window the app's own bar in place of Windows'.
+constexpr Qt::WindowFlags bar_hints = Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint;
+
 void TitleBar::prepare() {
     // No title, icon or buttons of Qt's own: the bar is the app's. Asked for
     // before the native window is made, which these choose the kind of.
-    window_->setWindowFlags((dialog_ ? Qt::Dialog : Qt::Window) | Qt::CustomizeWindowHint |
-                            Qt::ExpandedClientAreaHint | Qt::NoTitleBarBackgroundHint);
+    // The main window takes the bar's hints only once it is shown (attach):
+    // with Qt::ExpandedClientAreaHint, Qt shows a helper window of its own as
+    // the native window is made, and that first ShowWindow used up the one
+    // right Windows gives a program started from Explorer to come to the
+    // front. The window then opened behind Explorer, which kept the keys.
+    // A dialog opens from a window already in front: it takes them at once.
+    window_->setWindowFlags(dialog_ ? Qt::Dialog | Qt::CustomizeWindowHint | bar_hints
+                                    : Qt::Window | Qt::CustomizeWindowHint);
     // The bar goes where Qt's own would have been: the window's contents
     // are not kept below it (Qt's safe area, for a bar of its own).
     window_->setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
@@ -447,6 +457,25 @@ void TitleBar::attach() {
     }
     attached_ = true;
     window_->winId();  // made by now (the first showEvent); made here if not
+    give_back_styles();
+    if (!dialog_) {
+        // The bar's hints once the window is on screen and in front (prepare):
+        // after show() returns, then the window made active again, as the
+        // helper window Qt shows for them takes the front. Qt sets the native
+        // styles again for new flags, so they are given back once more.
+        QTimer::singleShot(0, window_, [this] {
+            QWindow* handle = window_->windowHandle();
+            if (handle == nullptr) {
+                return;
+            }
+            handle->setFlags(handle->flags() | bar_hints);
+            give_back_styles();
+            window_->activateWindow();
+        });
+    }
+}
+
+void TitleBar::give_back_styles() {
     // Without a title or buttons asked for, Qt makes the window without the
     // styles Windows' own behaviours look for: given back, double-clicking
     // the bar maximizes, the window snaps and the taskbar minimizes it. Qt

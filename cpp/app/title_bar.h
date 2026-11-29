@@ -154,6 +154,8 @@ private:
     CaptionButton* minimize_ = nullptr;
     CaptionButton* maximize_ = nullptr;
     CaptionButton* close_ = nullptr;
+    // Windows' styles for the bar's behaviours, set on the native window (attach).
+    void give_back_styles();
     bool attached_ = false;
 };
 
