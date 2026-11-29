@@ -57,6 +57,7 @@
 #include "keyboard.h"
 #include "export_indicator.h"
 #include "main_window.h"
+#include "test_session.h"
 #include "quick_save.h"
 #include "theme.h"
 #include "widgets.h"
@@ -135,7 +136,7 @@ protected:
         column->addWidget(padded_);
         layouts_->resize(400, 300);
         layouts_->show();
-        window_ = new MainWindow(Settings::load());
+        window_ = new MainWindow(Settings::load(), test_session());
         window_->resize(1600, 1000);
         window_->show();
         QApplication::processEvents();

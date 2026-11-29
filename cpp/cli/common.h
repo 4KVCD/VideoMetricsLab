@@ -22,6 +22,7 @@
 #include "vml/platform/console.h"
 #include "vml/python_text.h"
 #include "vml/run_line.h"
+#include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/video.h"
 
@@ -48,14 +49,9 @@ public:
 ChosenSettings choose_settings(const ProfileArguments& profile);
 
 // The saved scores' folder (or the saved bitrate's) and what the command may
-// do with it: --cache-dir, else the settings' folder, else the default; read
-// unless --no-cache (and, for scores, --recalculate or the settings' "use
-// saved results" off), saved unless --no-save or --no-cache.
-struct SavedScoresUse {
-    std::filesystem::path folder;
-    bool read = true;
-    bool save = true;
-};
+// do with it (session.h): --cache-dir, else the settings' folder, else the
+// default; read unless --no-cache (and, for scores, --recalculate or the
+// settings' "use saved results" off), saved unless --no-save or --no-cache.
 SavedScoresUse saved_scores_use(const ProfileArguments& profile, const Settings& settings);
 
 // The JSON's "profile" section: where the settings came from, the app's own

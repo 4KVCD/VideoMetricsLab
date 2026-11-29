@@ -26,6 +26,7 @@
 #include "dev_tools.h"
 #include "keyboard.h"
 #include "main_window.h"
+#include "test_session.h"
 #include "options_panel.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
@@ -39,7 +40,7 @@ namespace {
 class KeyboardInWindow : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
-        window_ = new MainWindow(Settings::load());
+        window_ = new MainWindow(Settings::load(), test_session());
         window_->show();
         QApplication::processEvents();
     }

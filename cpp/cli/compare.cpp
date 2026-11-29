@@ -1396,27 +1396,6 @@ void cancel_at_end_of_input(const std::function<void(const std::string&)>& inter
     }).detach();
 }
 
-// Sets up where the black bars found are stored, as `settings` say. Returns
-// the saved scores' folder.
-// The black bars found, kept with the saved scores as they are used:
-// read and written, read only (--no-save), or neither (--no-cache).
-void use_crop_store(const SavedScoresUse& saved) {
-    if (!saved.read) {
-        set_crop_store({});
-        return;
-    }
-    const std::filesystem::path folder = saved.folder;
-    const bool save = saved.save;
-    set_crop_store(
-        [folder, save] {
-            if (save) {
-                std::filesystem::create_directories(folder);
-            }
-            return folder / black_bars_file;
-        },
-        save);
-}
-
 // Whether looking for `video`'s film grain failed (scan_stream_start).
 bool film_grain_not_known(const VideoInfo& video) {
     const std::string codec = ascii_lower(video.codec_name);
@@ -2781,7 +2760,7 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     }
 }
 
-int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings) {
+int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings, Session& session) {
     // The command's start, for the results' record and the files' names
     const std::chrono::system_clock::time_point start = std::chrono::system_clock::now();
     const std::string started_utc = utc_text(start);
@@ -2864,7 +2843,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     // the settings' "Reuse a saved result when a video is added again" off);
     // the black bars found are still read: they are not scores.
     const bool read_scores = saved.read && !arguments.recalculate && settings.use_cache;
-    use_crop_store(saved);
+    session.use_saved_scores(saved);  // the black bars found, kept with the saved scores as they are used
     SavedScoresUse scores = saved;  // the scores': read as read_scores says
     scores.read = read_scores;
     const std::filesystem::path& cache_folder = saved.folder;
@@ -2873,15 +2852,11 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         print_error(ffmpeg_problem(tools));
         return exit_usage;
     }
-    // A remuxed or moved reference, and a remuxed test video, keep their
-    // saved scores (file_fingerprint.h).
-    set_video_fingerprinter(fingerprinter_using(tools.ffmpeg.path, tools.ffprobe.path));
-    // A remuxed test video, with --test-remuxes on (or Settings'): read
-    // nothing of test streams otherwise.
-    const bool test_remuxes =
-        arguments.test_remuxes ? *arguments.test_remuxes == "on" : settings.recognise_test_remuxes;
-    set_stream_fingerprinter(test_remuxes ? stream_fingerprinter_using(tools.ffmpeg.path, tools.ffprobe.path)
-                                          : StreamFingerprinter());
+    // A remuxed or moved reference, and a remuxed test video with
+    // --test-remuxes on (or Settings'), keep their saved scores.
+    session.recognise_test_remuxes(arguments.test_remuxes ? *arguments.test_remuxes == "on"
+                                                          : settings.recognise_test_remuxes);
+    session.use_tools(tools.ffmpeg.path, tools.ffprobe.path);
     std::vector<CvvdpDisplayChoice> displays;
     try {
         displays = cvvdp_displays(arguments, settings);
@@ -3109,7 +3084,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     if (arguments.notify) {
         notify_of_run(settings, comparisons, cancelled, every_ok, record.wall_seconds.value_or(0.0), *progress);
     }
-    if (test_remuxes && scores.save && !cancelled) {
+    if (session.recognises_test_remuxes() && scores.save && !cancelled) {
         record_test_streams(comparisons, cache_folder, *progress, cancel);  // after the results: nothing waits
     }
     const int exit_code = cancelled               ? (watch.timed_out() ? exit_timeout : exit_cancelled)

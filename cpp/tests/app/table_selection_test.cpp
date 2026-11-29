@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "main_window.h"
+#include "test_session.h"
 #include "test_videos.h"
 #include "widgets.h"
 #include "vml/metrics.h"
@@ -394,7 +395,7 @@ class VideosHeading : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
         folder_ = new test::Folder;
-        window_ = new MainWindow(Settings::load());
+        window_ = new MainWindow(Settings::load(), test_session());
         window_->resize(1600, 700);
         window_->show();
         QApplication::processEvents();

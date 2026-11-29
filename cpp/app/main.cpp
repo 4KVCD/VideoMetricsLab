@@ -43,6 +43,7 @@
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/process_start.h"
+#include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
 #include "vml/vmaf_v1_gpu.h"
@@ -270,7 +271,8 @@ int main(int argc, char** argv) {
         (void)QtConcurrent::run([] { v1_available(gpu_probes_token()); });
     }
 
-    app::MainWindow window(std::move(settings));
+    Session session;
+    app::MainWindow window(std::move(settings), session);
     sheet_held.reset();
     window.fit_to_style();
     window.show();

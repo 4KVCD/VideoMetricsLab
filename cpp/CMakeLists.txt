@@ -107,6 +107,7 @@ set_target_properties(vml_sqlite PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_subdirectory(platform)
 add_subdirectory(core)
+add_subdirectory(application)
 add_subdirectory(cli)
 add_subdirectory(app)
 
