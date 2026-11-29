@@ -37,6 +37,8 @@
 #include "vml/cancel.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
+#include "vml/comparison_run.h"
+#include "vml/deadlines.h"
 #include "vml/metric_availability.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
@@ -595,11 +597,10 @@ std::optional<std::string> gpu_not_yet(const std::vector<MetricTask>& tasks) {
 
 // ------------------------------------------------------------------- the run
 
-// --timeout and --video-timeout, as the run goes: a thread that checks the
-// deadlines (watch.h) ten times a second, and cancels the run, or the video
-// whose run is due, when one is. With --video-timeout each job runs on a
-// cancel token of its own (token), cancelled with its video's deadline or
-// with the run. Nothing runs without either option.
+// --timeout, as the run goes: a thread that checks the run's deadline
+// (Deadlines) ten times a second and cancels the run when it is due, or ends
+// the command outside the run. Nothing runs without the option.
+// (--video-timeout is the run's own: run_comparisons.)
 class RunWatch {
     using Clock = std::chrono::steady_clock;
 
@@ -607,14 +608,13 @@ public:
     RunWatch(const CompareArguments& arguments, CancelToken cancel, std::shared_ptr<Progress> progress,
              std::shared_ptr<std::atomic<RunStage>> stage)
         : timeout_(arguments.timeout),
-          video_timeout_(arguments.video_timeout),
           cancel_(std::move(cancel)),
           progress_(std::move(progress)),
           stage_(std::move(stage)),
           began_(Clock::now()),
           deadlines_(0.0, timeout_ ? std::optional<double>(static_cast<double>(*timeout_)) : std::nullopt,
-                     video_timeout_ ? std::optional<double>(static_cast<double>(*video_timeout_)) : std::nullopt) {
-        if (timeout_ || video_timeout_) {
+                     std::nullopt) {
+        if (timeout_) {
             thread_ = std::thread([this] { watch(); });
         }
     }
@@ -631,31 +631,6 @@ public:
     RunWatch(const RunWatch&) = delete;
     RunWatch& operator=(const RunWatch&) = delete;
 
-    // Before the run: a token for each of its `count` jobs, with --video-timeout.
-    void jobs(std::size_t count) {
-        const std::lock_guard lock(mutex_);
-        if (video_timeout_) {
-            tokens_ = separate_tokens(count);
-            timed_out_jobs_.assign(count, false);
-        }
-    }
-
-    // What job `index` runs on: its own token, else the run's.
-    const CancelToken& token(std::size_t index, const CancelToken& run) const {
-        const std::lock_guard lock(mutex_);
-        return index < tokens_.size() ? tokens_[index] : run;
-    }
-
-    void started(std::size_t index, const std::string& label) {
-        const std::lock_guard lock(mutex_);
-        labels_[index] = label;
-        deadlines_.started(index, seconds());
-    }
-    void ended(std::size_t index) {
-        const std::lock_guard lock(mutex_);
-        deadlines_.ended(index);
-    }
-
     // The run is over: the stage is outside it from now, set under the lock
     // the watch decides under, so that a --timeout due as the run ends has
     // either cancelled it already or ends the command.
@@ -664,28 +639,17 @@ public:
         *stage_ = RunStage::outside;
     }
 
-    // Whether --timeout cancelled the run; whether --video-timeout stopped job `index`.
+    // Whether --timeout cancelled the run.
     bool timed_out() const { return timed_out_; }
-    bool timed_out(std::size_t index) const {
-        const std::lock_guard lock(mutex_);
-        return index < timed_out_jobs_.size() && timed_out_jobs_[index];
-    }
-    bool any_job_timed_out() const {
-        const std::lock_guard lock(mutex_);
-        return std::find(timed_out_jobs_.begin(), timed_out_jobs_.end(), true) != timed_out_jobs_.end();
-    }
-    std::optional<long long> video_timeout() const { return video_timeout_; }
 
 private:
     double seconds() const { return std::chrono::duration<double>(Clock::now() - began_).count(); }
 
     void watch() {
         std::unique_lock lock(mutex_);
-        bool run_cancel_passed_on = false;
         while (!woken_.wait_for(lock, std::chrono::milliseconds(100), [this] { return stopping_; })) {
-            const Deadlines::Due due = deadlines_.due(seconds());
             const TimeoutAction action =
-                due.run ? on_run_timeout(*stage_, cancel_.cancelled()) : TimeoutAction::nothing;
+                deadlines_.due(seconds()).run ? on_run_timeout(*stage_, cancel_.cancelled()) : TimeoutAction::nothing;
             if (action == TimeoutAction::end_command) {
                 // Before the run, or while the results are written, as Ctrl+C then: the command ends at once.
                 progress_->problem("Timed out after --timeout's " + std::to_string(*timeout_) + " s");
@@ -698,51 +662,31 @@ private:
                 cancel_.cancel();
                 stop_gpu_probes();
             }
-            for (const std::size_t index : due.jobs) {
-                timed_out_jobs_[index] = true;
-                progress_->finished(index,
-                                    labels_[index] + ": timed out after --video-timeout's " +
-                                        std::to_string(*video_timeout_) + " s, stopped",
-                                    "timed_out");
-                tokens_[index].cancel();
-            }
-            if (!run_cancel_passed_on && cancel_.cancelled()) {
-                run_cancel_passed_on = true;  // Ctrl+C or --timeout: every job's token too
-                for (CancelToken& token : tokens_) {
-                    token.cancel();
-                }
-            }
         }
     }
 
     const std::optional<long long> timeout_;
-    const std::optional<long long> video_timeout_;
     CancelToken cancel_;
     const std::shared_ptr<Progress> progress_;
     const std::shared_ptr<std::atomic<RunStage>> stage_;
     const Clock::time_point began_;
-    mutable std::mutex mutex_;
+    std::mutex mutex_;
     std::condition_variable woken_;
     bool stopping_ = false;
     Deadlines deadlines_;
-    std::vector<CancelToken> tokens_;
-    std::vector<bool> timed_out_jobs_;
-    std::map<std::size_t, std::string> labels_;
     std::atomic<bool> timed_out_ = false;
     std::thread thread_;  // last: it starts once the rest is made
 };
 
-// Each video that --video-timeout stopped, as the results say it: what it
-// had not finished failed with the code timed_out, where the run would say
-// only that it was cancelled.
-void say_timed_out_videos(const std::vector<TestVideo*>& targets, const RunWatch& watch) {
-    if (!watch.video_timeout()) {
-        return;
-    }
+// Each video that --video-timeout stopped (`timed_out`: each job's), as the
+// results say it: what it had not finished failed with the code timed_out,
+// where the run would say only that it was cancelled.
+void say_timed_out_videos(const std::vector<TestVideo*>& targets, const std::vector<bool>& timed_out,
+                          long long video_timeout) {
     const std::string why =
-        "its run took more than --video-timeout's " + std::to_string(*watch.video_timeout()) + " s, and was stopped";
-    for (std::size_t index = 0; index < targets.size(); ++index) {
-        if (!watch.timed_out(index)) {
+        "its run took more than --video-timeout's " + std::to_string(video_timeout) + " s, and was stopped";
+    for (std::size_t index = 0; index < targets.size() && index < timed_out.size(); ++index) {
+        if (!timed_out[index]) {
             continue;
         }
         TestVideo& video = *targets[index];
@@ -768,65 +712,135 @@ void say_timed_out_videos(const std::vector<TestVideo*>& targets, const RunWatch
     }
 }
 
-// Runs the jobs (job_runner.h), keeping each video's result, or why it or
-// some of its metrics failed, in its TestVideo (`targets` holds each job's),
-// saving it in the saved scores under `cache_folder` (none: nothing is saved,
-// --no-save) unless the video's save_scores is false, on `writes`, and
-// showing the run's progress (Progress). It returns once the saves are
-// written. A video
-// whose run scored fewer frame pairs than its length holds has both videos'
-// frames counted (frame_pairing.h): where they state them, and with
-// `read_whole_files` by reading those that do not. A port of the Python
-// app's command line's cli.run.
-void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targets, const std::vector<VmafJob>& jobs,
-         bool gpu_metrics_together, bool read_whole_files,
-         const std::optional<std::filesystem::path>& cache_folder, Progress& progress, const CancelToken& cancel,
-         RunWatch& watch, WriteQueue& writes) {
-    // The line being redrawn is drawn with new figures once a second while
-    // the run lasts, and ends with the run, however the run ends.
-    progress.start();
-    struct EndsTheLine {
-        Progress& progress;
-        ~EndsTheLine() { progress.done(); }
-    } const ends_the_line{progress};
-    // The saves queued are written before the run ends, however it ends (a
-    // throw too), and before its line does: the results written next, and
-    // the run's time, follow them.
-    struct WritesTheSaves {
-        WriteQueue& writes;
-        ~WritesTheSaves() { writes.wait_until_idle(); }
-    } const writes_the_saves{writes};
-    const auto video = [&targets](std::size_t index) -> TestVideo& { return *targets[index]; };
-    // Saved on the queue, one at a time (a video's CVVDP on other displays
-    // shares its comparison folder's context.json), so that a video's next
-    // task does not wait for its save. The save owns copies of what it
-    // writes: the video's result changes as its tasks end.
-    const auto keep = [&](std::size_t index, const ComparisonResult& result) {
-        TestVideo& target = video(index);
-        target.result = result;
-        // Every plane calculated is saved; the outputs have those asked for.
-        drop_planes_not_in(target.result->metric_results, target.metrics);
-        if (!target.save_scores || !cache_folder) {
+// Where job `index`'s scores are saved (`folder`: the saved scores; none,
+// --no-save, saves nothing), or none: a video whose save_scores is false.
+std::optional<SaveTarget> save_target(const TestVideo& video, const std::optional<std::filesystem::path>& folder) {
+    if (!folder || !video.save_scores) {
+        return std::nullopt;
+    }
+    return SaveTarget{*folder, video.saved_path(), video.request.recipe, platform::path_text(video.path.stem()),
+                      video.saved_metrics};
+}
+
+// What the command line does with each event of the run (run_comparisons):
+// each video's result, or why it or some of its metrics failed, kept in its
+// TestVideo (`targets` holds each job's), and the run's progress shown
+// (Progress). Called from the run's threads at once: each job's events come
+// from one lane at a time, and what jobs share is locked.
+class RunPrinter {
+public:
+    RunPrinter(const std::vector<TestVideo*>& targets, Progress& progress, const CancelToken& cancel,
+               std::optional<long long> video_timeout)
+        : targets_(targets),
+          progress_(progress),
+          cancel_(cancel),
+          video_timeout_(video_timeout),
+          timed_out_(targets.size(), false) {}
+
+    // Each job: whether --video-timeout stopped it.
+    std::vector<bool> timed_out() const {
+        const std::lock_guard lock(mutex_);
+        return timed_out_;
+    }
+
+    void operator()(const run_events::JobStarted& event) {
+        TestVideo& target = video(event.job);
+        if (progress_.jsonl()) {
+            nlohmann::ordered_json who{{"path", platform::path_text(target.path)}};
+            if (target.for_display_only) {
+                who["cvvdp_display"] = target.display;
+            }
+            progress_.name_job(event.job, who);
+            nlohmann::ordered_json started{{"event", "video_started"}, {"job", event.job}};
+            started.update(who);  // its path, and its display (a further one)
+            progress_.event(std::move(started));
             return;
         }
-        writes.submit(
-            [folder = *cache_folder, saved = target.saved_path(), recipe = target.request.recipe, result,
-             name = platform::path_text(target.path.stem()), metrics = target.saved_metrics] {
-                store_result(folder, result.source, saved, recipe, result, name, metrics);
-            },
-            [&progress, label = target.label()](const std::string& error) {
-                if (!error.empty()) {
-                    // With -q too: the run looks right, and nothing would say they are not kept.
-                    progress.problem(label + ": the scores could not be saved (" + error + ")");
-                }
-            });
-    };
+        progress_.message(target.label() + ": started");
+    }
+    void operator()(const run_events::JobProgress& event) {
+        for (const TaskSnapshot& task : event.tasks) {
+            note_fallback(event.job, task.step);
+        }
+        if (progress_.jsonl()) {
+            nlohmann::ordered_json listed = nlohmann::ordered_json::array();
+            for (const TaskSnapshot& task : event.tasks) {
+                listed.push_back({{"metrics", task.metric_keys},
+                                  {"state", task.state},
+                                  {"done", task.current},
+                                  {"total", task.total},
+                                  {"fps", task.fps}});
+            }
+            progress_.job_event(event.job, {{"event", "progress"}, {"tasks", std::move(listed)}});
+            return;
+        }
+        std::string line;
+        for (const std::string& part : metric_line(event.tasks, false).parts) {
+            line += (line.empty() ? "" : "; ") + part;
+        }
+        if (!line.empty()) {
+            progress_.job(event.job, video(event.job).label() + ": " + line, line_shape(event.tasks));
+        }
+    }
+    void operator()(const run_events::JobScores& event) {
+        TestVideo& target = video(event.job);
+        target.result = *event.result;
+        // Every plane calculated is saved; the outputs have those asked for.
+        drop_planes_not_in(target.result->metric_results, target.metrics);
+        using Kind = run_events::JobScores::Kind;
+        if (event.kind == Kind::so_far || event.timed_out) {
+            return;  // a timed-out video was said as it was stopped
+        }
+        if (event.kind == Kind::partly_failed) {
+            append(target.failures, event.failures.empty() ? MetricFailures{{"", event.message}} : event.failures);
+            progress_.finished(event.job, target.label() + ": some metrics FAILED: " + event.message, "partial");
+            return;
+        }
+        // A cancelled run also sends what a video had finished, which the
+        // tables and the JSON call cancelled. Judged by this job's own
+        // result: the jobs of its other displays run on their own threads.
+        const bool whole = std::all_of(target.metrics.begin(), target.metrics.end(),
+                                       [&event](const std::string& key) { return event.result->has_metric(key); });
+        const bool done = whole || !cancel_.cancelled();
+        progress_.finished(event.job, target.label() + (done ? ": done" : ": cancelled"), done ? "done" : "cancelled");
+    }
+    void operator()(const run_events::JobFailed& event) {
+        TestVideo& target = video(event.job);
+        target.error = event.message;
+        target.error_code = codes::run_failed;
+        if (!event.timed_out) {
+            progress_.finished(event.job, target.label() + ": FAILED: " + event.message, "failed");
+        }
+    }
+    void operator()(const run_events::JobFacts& event) {
+        TestVideo& target = video(event.job);
+        target.facts = *event.facts;
+        append(target.facts->metrics, target.not_applicable);
+    }
+    void operator()(const run_events::JobTimedOut& event) {
+        {
+            const std::lock_guard lock(mutex_);
+            timed_out_[event.job] = true;
+        }
+        progress_.finished(event.job,
+                           video(event.job).label() + ": timed out after --video-timeout's " +
+                               std::to_string(video_timeout_.value_or(0)) + " s, stopped",
+                           "timed_out");
+    }
+    void operator()(const run_events::ScoresSaved&) {}
+    void operator()(const run_events::SaveFailed& event) {
+        // With -q too: the run looks right, and nothing would say they are not kept.
+        progress_.problem(video(event.job).label() + ": the scores could not be saved (" + event.error + ")");
+    }
+    void operator()(const run_events::RunCancelled&) {}  // said as the run ends
+
+private:
+    TestVideo& video(std::size_t index) const { return *targets_[index]; }
+
     // A metric that fell back from the GPU, to the CPU or to stock Vship
     // 5.1.2, as its task's status says: a note, so that the results (and the
-    // JSON) say where it was calculated and why, not the CPU column alone. A
-    // video's tasks report on their lanes' threads.
-    std::mutex noting;
-    const auto note_fallback = [&](std::size_t index, const RunStatus& step) {
+    // JSON) say where it was calculated and why, not the CPU column alone.
+    void note_fallback(std::size_t index, const RunStatus& step) {
         if (!is_gpu_fallback(step.kind)) {
             return;
         }
@@ -836,120 +850,45 @@ void run(const RunEnvironment& environment, const std::vector<TestVideo*>& targe
         if (note.find(" (") == std::string::npos) {
             note += " (the log, -v, says why)";
         }
-        const std::lock_guard lock(noting);
+        const std::lock_guard lock(mutex_);
         if (video(index).note(codes::gpu_fallback, note)) {
-            if (progress.jsonl()) {
-                progress.event({{"event", "note"},
-                                {"code", codes::gpu_fallback},
-                                {"text", note},
-                                {"videos", {platform::path_text(video(index).path)}}});
+            if (progress_.jsonl()) {
+                progress_.event({{"event", "note"},
+                                 {"code", codes::gpu_fallback},
+                                 {"text", note},
+                                 {"videos", {platform::path_text(video(index).path)}}});
             } else {
-                progress.message(video(index).label() + ": " + note);
+                progress_.message(video(index).label() + ": " + note);
             }
         }
-    };
-    RunEvents events;
-    watch.jobs(jobs.size());
-    events.job_started = [&](std::size_t index) {
-        watch.started(index, video(index).label());
-        if (progress.jsonl()) {
-            nlohmann::ordered_json who{{"path", platform::path_text(video(index).path)}};
-            if (video(index).for_display_only) {
-                who["cvvdp_display"] = video(index).display;
-            }
-            progress.name_job(index, who);
-            nlohmann::ordered_json started{{"event", "video_started"}, {"job", index}};
-            started.update(who);  // its path, and its display (a further one)
-            progress.event(std::move(started));
-            return;
-        }
-        progress.message(video(index).label() + ": started");
-    };
-    events.task_progress = [&](std::size_t index, const std::vector<TaskSnapshot>& tasks) {
-        for (const TaskSnapshot& task : tasks) {
-            note_fallback(index, task.step);
-        }
-        if (progress.jsonl()) {
-            nlohmann::ordered_json listed = nlohmann::ordered_json::array();
-            for (const TaskSnapshot& task : tasks) {
-                listed.push_back({{"metrics", task.metric_keys},
-                                  {"state", task.state},
-                                  {"done", task.current},
-                                  {"total", task.total},
-                                  {"fps", task.fps}});
-            }
-            progress.job_event(index, {{"event", "progress"}, {"tasks", std::move(listed)}});
-            return;
-        }
-        std::string line;
-        for (const std::string& part : metric_line(tasks, false).parts) {
-            line += (line.empty() ? "" : "; ") + part;
-        }
-        if (!line.empty()) {
-            progress.job(index, video(index).label() + ": " + line, line_shape(tasks));
-        }
-    };
-    // A video's result so far is kept, and saved, when one of its tasks
-    // finishes while another still runs: kept if the rest is lost.
-    events.result_updated = keep;
-    events.job_finished = [&](std::size_t index, const ComparisonResult& result) {
-        keep(index, result);
-        // A cancelled run also sends what a video had finished, which the
-        // tables and the JSON call cancelled. Judged by this job's own
-        // result: the jobs of its other displays run on their own threads.
-        const std::vector<std::string>& asked = video(index).metrics;
-        const bool whole = std::all_of(asked.begin(), asked.end(),
-                                       [&result](const std::string& key) { return result.has_metric(key); });
-        watch.ended(index);
-        if (watch.timed_out(index)) {
-            return;  // said as it was stopped
-        }
-        const bool done = whole || !cancel.cancelled();
-        progress.finished(index, video(index).label() + (done ? ": done" : ": cancelled"), done ? "done" : "cancelled");
-    };
-    events.job_facts = [&](std::size_t index, const RunFacts& facts) {
-        video(index).facts = facts;
-        append(video(index).facts->metrics, video(index).not_applicable);
-    };
-    // The counts files state, always (they cost nothing); whole files read only when asked
-    events.count_frames =
-        counting_each_file_once(container_frame_counter(environment.ffprobe, cancel, read_whole_files));
-    events.job_failed = [&](std::size_t index, const std::string& message, const std::string& /*stderr_tail*/) {
-        video(index).error = message;
-        video(index).error_code = codes::run_failed;
-        watch.ended(index);
-        if (!watch.timed_out(index)) {
-            progress.finished(index, video(index).label() + ": FAILED: " + message, "failed");
-        }
-    };
-    events.job_partially_failed = [&](std::size_t index, const ComparisonResult& result, const std::string& message,
-                                      const std::string& /*stderr_tail*/, const MetricFailures& failures) {
-        keep(index, result);
-        TestVideo& target = video(index);
-        append(target.failures, failures.empty() ? MetricFailures{{"", message}} : failures);
-        watch.ended(index);
-        if (!watch.timed_out(index)) {
-            progress.finished(index, target.label() + ": some metrics FAILED: " + message, "partial");
-        }
-    };
-    run_jobs(
-        jobs, events,
-        // Each job on its own token with --video-timeout (RunWatch): the
-        // runner is given the job of `jobs` itself, so its place is its index.
-        [&environment, &jobs, &watch](const VmafJob& job, const VmafOptions& options,
-                                      const ProgressCallback& on_progress, const StatusCallback& on_status,
-                                      const CancelToken& token) {
-            const CancelToken& own = watch.token(static_cast<std::size_t>(&job - jobs.data()), token);
-            return run_job_task(environment, job, options, on_progress, on_status, own);
-        },
-        [&environment, &jobs, &watch](const VmafJob& job, const std::vector<std::string>& keys, bool together,
-                                      const PerceptualHooks& hooks, const CancelToken& token) {
-            const PerceptualRequest request{environment, job.source_info,         job.distorted_info,
-                                            job.options, job.perceptual_backends, job.cvvdp};
-            return run_perceptual_task(request, keys, together, hooks,
-                                       watch.token(static_cast<std::size_t>(&job - jobs.data()), token));
-        },
-        gpu_metrics_together, cancel);
+    }
+
+    const std::vector<TestVideo*>& targets_;
+    Progress& progress_;
+    const CancelToken& cancel_;
+    const std::optional<long long> video_timeout_;
+    mutable std::mutex mutex_;  // guards the notes and timed_out_
+    std::vector<bool> timed_out_;
+};
+
+// Runs the jobs (run_comparisons), keeping each video's result, or why it or
+// some of its metrics failed, in its TestVideo (`targets` holds each job's),
+// and showing the run's progress (Progress). It returns once the run's saves
+// are written, with whether --video-timeout stopped each job.
+std::vector<bool> run(Session& session, RunRequest request, const std::vector<TestVideo*>& targets, Progress& progress,
+                      const CancelToken& cancel, std::optional<long long> video_timeout) {
+    // The line being redrawn is drawn with new figures once a second while
+    // the run lasts, and ends with the run, however the run ends: after its
+    // saves, which the results written next, and the run's time, follow.
+    progress.start();
+    struct EndsTheLine {
+        Progress& progress;
+        ~EndsTheLine() { progress.done(); }
+    } const ends_the_line{progress};
+    RunPrinter printer(targets, progress, cancel, video_timeout);
+    run_comparisons(
+        session, std::move(request), [&printer](const RunEvent& event) { std::visit(printer, event); }, cancel);
+    return printer.timed_out();
 }
 
 // The window's warning before SSIMULACRA2 or Butteraugli on the CPU for a
@@ -2032,16 +1971,6 @@ void report_plans(const std::vector<TestVideo>& videos, Progress& progress) {
     }
 }
 
-// What the jobs run with. Which decoders this FFmpeg and these GPUs have is
-// only asked when a video may be decoded on the GPU (start_gpu_checks asked
-// it already).
-RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<VmafJob>& jobs) {
-    const bool gpu_decode = std::any_of(jobs.begin(), jobs.end(), [](const VmafJob& job) { return job.options.gpu_decode; });
-    return RunEnvironment{tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffprobe.path,
-                          gpu_decode ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
-                          platform::logical_cores()};
-}
-
 // Why --model's file cannot be VMAF's model, when VMAF is asked for and it
 // names one that is not there: said before anything is calculated.
 std::optional<std::string> model_file_wrong(const CompareArguments& arguments, const std::vector<std::string>& asked) {
@@ -2330,88 +2259,6 @@ std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
     }
     return unused.value_or(std::vector<std::string>{});
 }
-
-// Finds each job's black bars ahead of the run, in the run's order, while it
-// runs: a video's detection then goes on while the GPU scores the video
-// before it, rather than hold up its own job. A job whose bars are being
-// found waits for that answer, and takes it (job_crops), so the crops, and
-// the scores, are those it would find itself. What fails is left for the job,
-// which meets it again and says why. Stops, ending a detection under way, as
-// it goes.
-class BlackBarsAhead {
-public:
-    BlackBarsAhead(const std::vector<VmafJob>& jobs, std::string ffmpeg)
-        : thread_([this, &jobs, ffmpeg = std::move(ffmpeg)] {
-              for (const VmafJob& job : jobs) {
-                  if (stop_.cancelled()) {
-                      return;
-                  }
-                  if (!detects_black_bars(job.options.crop_mode)) {
-                      continue;
-                  }
-                  try {
-                      job_crops(job, ffmpeg, stop_);
-                  } catch (const std::exception&) {  // Cancelled too
-                  }
-              }
-          }) {}
-    BlackBarsAhead(const BlackBarsAhead&) = delete;
-    BlackBarsAhead& operator=(const BlackBarsAhead&) = delete;
-    ~BlackBarsAhead() {
-        stop_.cancel();
-        thread_.join();
-    }
-
-private:
-    CancelToken stop_;  // before thread_, which uses it
-    std::thread thread_;
-};
-
-// The references of the videos whose scores the run saves, each once.
-std::vector<std::filesystem::path> references_saved(const std::vector<TestVideo*>& targets,
-                                                    const std::vector<VmafJob>& jobs) {
-    std::vector<std::filesystem::path> references;
-    for (std::size_t index = 0; index < jobs.size() && index < targets.size(); ++index) {
-        const std::filesystem::path& reference = jobs[index].source_info.path;
-        if (targets[index]->save_scores && std::ranges::count(references, reference) == 0) {
-            references.push_back(reference);
-        }
-    }
-    return references;
-}
-
-// Makes the video fingerprint of each reference whose scores the run saves
-// (fingerprint_ahead) as the run starts: a save records it (identity.json),
-// and the command line saves each video's scores as it finishes, so its user
-// would otherwise wait for the reference's five decodes after the first
-// video's scores (the window saves on a queue of its own). A save asking for
-// it meanwhile waits for this one. Stops, ending the decodes under way, as
-// it goes.
-class FingerprintsAhead {
-public:
-    explicit FingerprintsAhead(std::vector<std::filesystem::path> references)
-        : thread_([this, references = std::move(references)] {
-              for (const std::filesystem::path& reference : references) {
-                  if (stop_.cancelled()) {
-                      return;
-                  }
-                  try {
-                      fingerprint_ahead(reference, stop_);
-                  } catch (const std::exception&) {  // left for the save, which meets it again
-                  }
-              }
-          }) {}
-    FingerprintsAhead(const FingerprintsAhead&) = delete;
-    FingerprintsAhead& operator=(const FingerprintsAhead&) = delete;
-    ~FingerprintsAhead() {
-        stop_.cancel();
-        thread_.join();
-    }
-
-private:
-    CancelToken stop_;  // before thread_, which uses it
-    std::thread thread_;
-};
 
 // --scores-csv: a row for each test video with a result, in the columns
 // bdrate reads (rate_encode: its sequence, its rate in kb/s and each metric's
@@ -3131,7 +2978,12 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     if (progress->jsonl()) {
         progress->event({{"event", "run_started"}, {"jobs", jobs.size()}});
     }
+    // A video with fewer frame pairs scored than its length holds has its
+    // files' frames counted (frame_pairing.h); whole files read only when asked.
+    const bool read_whole_files =
+        arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts;
     bool cancelled = false;
+    std::vector<bool> jobs_timed_out;  // each job: whether --video-timeout stopped it
     if (!jobs.empty()) {
         const Clock::time_point started = Clock::now();
         *stage = RunStage::running;
@@ -3144,20 +2996,23 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                 remove_leftovers(folder);
             }
         });
-        trust_gpu_decoding();  // a run of its own (distrust_gpu_decoding)
-        calculate_saved_scores_of_other_bars(jobs, tools.ffmpeg.path, cancel);
-        {
-            const FingerprintsAhead fingerprints_ahead(scores.save ? references_saved(targets, jobs)
-                                                                   : std::vector<std::filesystem::path>{});
-            const BlackBarsAhead bars_ahead(jobs, tools.ffmpeg.path);
-            run(run_environment(tools, jobs), targets, jobs,
-                arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together,
-                arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts,
-                scores.save ? std::optional(cache_folder) : std::nullopt, *progress, cancel, watch,
-                session.writes());
+        RunRequest request;
+        request.environment = run_environment(tools, jobs);
+        request.gpu_metrics_together =
+            arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together;
+        request.read_whole_files = read_whole_files;
+        if (arguments.video_timeout) {
+            request.video_timeout = static_cast<double>(*arguments.video_timeout);
         }
+        const std::optional<std::filesystem::path> saved_in = scores.save ? std::optional(cache_folder) : std::nullopt;
+        for (std::size_t index = 0; index < jobs.size(); ++index) {
+            request.jobs.push_back({std::move(jobs[index]), save_target(*targets[index], saved_in)});
+        }
+        jobs_timed_out = run(session, std::move(request), targets, *progress, cancel, arguments.video_timeout);
         cancelled = cancel.cancelled();
-        say_timed_out_videos(targets, watch);
+        if (arguments.video_timeout) {
+            say_timed_out_videos(targets, jobs_timed_out, *arguments.video_timeout);
+        }
         const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
         progress->message(std::string(cancelled ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
     } else {
@@ -3171,8 +3026,6 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     // Part of the run: reading whole files can take minutes, and Ctrl+C or
     // --timeout then cancels the counting, and the results are still given.
     *stage = RunStage::running;
-    const bool read_whole_files =
-        arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts;
     // Each file once: every saved test video's pairing asks for the reference's.
     const FrameCounter count_saved_frames =
         counting_each_file_once(container_frame_counter(tools.ffprobe.path, cancel, read_whole_files));
@@ -3232,7 +3085,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                      0.0,
                      1,
                      this_machine(tools.ffmpeg.path, format_version(tools.ffmpeg.version))};
-    const bool timed_out = watch.timed_out() || watch.any_job_timed_out();
+    const bool timed_out = watch.timed_out() || std::ranges::count(jobs_timed_out, true) > 0;
     StillsFfmpeg stills_ffmpeg(tools.ffmpeg);  // the FFmpeg this run used
     const bool written = write_results(arguments, comparisons, cancelled,
                                        arguments.timeout || arguments.video_timeout ? std::optional(timed_out)

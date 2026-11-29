@@ -9,6 +9,7 @@
 #include <future>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "vml/platform/process.h"
 
@@ -46,6 +47,72 @@ TEST(CancelToken, CancelEndsEveryProgramOfTheRunEvenPausedAndAnyAttachedAfter) {
         }
     }
     reader.join();
+}
+
+// A child token (a video's, a pass's) stops its own part alone: its programs
+// end, the run and the other parts go on. The run's cancel reaches the
+// child, which says it was not cancelled itself (a video stopped alone
+// fails "Stopped"; one stopped with the run is cancelled). Pause is the
+// run's, asked of a child too.
+TEST(CancelToken, AChildStopsItsPartAloneAndFollowsTheRun) {
+    CancelToken run;
+    CancelToken video = run.child();
+    const CancelToken other = run.child();
+    const CancelToken pass = video.child();
+    platform::ChildProcess program = sleeping();
+    const CancelToken::Attached attached = pass.attach(program);
+    video.pause();
+    EXPECT_TRUE(run.paused());
+    video.resume();
+    EXPECT_FALSE(run.paused());
+
+    video.cancel();
+    EXPECT_TRUE(video.cancelled_itself());
+    EXPECT_TRUE(pass.cancelled());
+    EXPECT_FALSE(pass.cancelled_itself());
+    EXPECT_FALSE(run.cancelled());
+    EXPECT_FALSE(other.cancelled());
+    const bool ended = program.wait_for(std::chrono::seconds(30));
+    EXPECT_TRUE(ended);
+    if (!ended) {
+        program.terminate();
+    }
+
+    run.cancel();
+    EXPECT_TRUE(other.cancelled());
+    EXPECT_FALSE(other.cancelled_itself());
+}
+
+// A program attached to a child while the run is paused is held once, by
+// the run: one Resume lets it go on. Held twice (by the child's level
+// too), it would stay suspended, and the read below wait for good.
+TEST(CancelToken, AProgramAttachedToAChildOfAPausedRunGoesOnWithOneResume) {
+    constexpr std::size_t bytes = 1024 * 1024;
+    CancelToken run;
+    const CancelToken video = run.child();
+    run.pause();
+    platform::ChildProcess program = platform::ChildProcess::start({VML_TEST_CHILD, "data", std::to_string(bytes)});
+    const CancelToken::Attached attached = video.attach(program);
+    run.resume();
+    std::future<std::size_t> read = std::async(std::launch::async, [&program] {
+        std::vector<char> into(bytes);
+        std::size_t got = 0;
+        while (got < bytes) {
+            const std::size_t now = program.read(into.data() + got, bytes - got);
+            if (now == 0) {
+                break;
+            }
+            got += now;
+        }
+        return got;
+    });
+    // Not read within 30 s is a failure; the program is then ended so that
+    // the test ends.
+    if (read.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
+        ADD_FAILURE() << "the program stayed held";
+        program.terminate();
+    }
+    EXPECT_EQ(read.get(), bytes);
 }
 
 // The time a run spent paused, for the results file: every pause in all, the

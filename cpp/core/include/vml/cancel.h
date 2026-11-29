@@ -39,13 +39,26 @@ public:
     // A run timed by `clock` (the times a results file records).
     explicit CancelToken(RunClock clock);
 
-    // Stops the run: sets the flag, and ends every program attached.
+    // A token for a part of this run that may be stopped alone (one video of
+    // it): cancelled with this one, at once, or by itself, which leaves this
+    // one as it is. Its Pause, clock and paused time are this run's: a
+    // program attached to it is held by this run's Pause and ended by either
+    // Cancel.
+    CancelToken child() const;
+
+    // Stops the run (a child: its part): sets the flag, and ends every
+    // program attached.
     void cancel();
+    // Whether this token or the run it is a part of was cancelled.
     bool cancelled() const;
+    // Whether this token itself was cancelled (a child alone: its part was
+    // stopped, whatever the run does).
+    bool cancelled_itself() const;
     // Throws Cancelled once the run has been cancelled.
     void throw_if_cancelled() const;
 
-    // Holds every program attached, and each attached later, until resume().
+    // Holds every program attached, and each attached later, until resume();
+    // on a child, the whole run's.
     void pause();
     void resume();
     bool paused() const;
@@ -69,6 +82,8 @@ public:
     private:
         friend class CancelToken;
         Attached(std::shared_ptr<State> state, platform::ChildProcess* process);
+        // Lets the program go from `state` and each token it is a part of.
+        void detach() noexcept;
 
         std::shared_ptr<State> state_;
         platform::ChildProcess* process_;
@@ -80,6 +95,10 @@ public:
     [[nodiscard]] Attached attach(platform::ChildProcess& process) const;
 
 private:
+    explicit CancelToken(std::shared_ptr<State> state);
+    // The run's own state: this token's, or the first token it is a part of.
+    State& run() const;
+
     std::shared_ptr<State> state_;
 };
 
