@@ -126,7 +126,6 @@ void StreamDecodeWorker::cancel() {
         const std::lock_guard lock(mutex_);
         cancelled_ = true;
     }
-    stopping_ = true;
     changed_.notify_all();
     cancel_.cancel();  // ends FFmpeg
 }
@@ -323,9 +322,9 @@ std::optional<StreamDecodeWorker::Attempt> StreamDecodeWorker::try_decoding(Play
 bool StreamDecodeWorker::read_frames(platform::ChildProcess& process, PlaybackProcessing processing,
                                      long long& next_frame, const std::vector<QString>& errors, Attempt& attempt) {
     while (!cancelled()) {
-        // A few large reads a frame (read_full), straight into its pixels.
+        // Read straight into the frame's pixels (read_full).
         FramePixels pixels = buffer();
-        const std::size_t read = process.read_full(pixels->data(), frame_bytes_, stopping_);
+        const std::size_t read = process.read_full(pixels->data(), frame_bytes_);
         if (read != frame_bytes_) {
             if (read > 0) {
                 attempt.error = QStringLiteral("Decoder returned a truncated frame.");

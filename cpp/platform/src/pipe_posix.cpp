@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -75,8 +76,6 @@ InboundPipe::~InboundPipe() {
 int InboundPipe::take_writer() { return state_->writer.exchange(-1); }
 
 void InboundPipe::connect() {}
-
-void InboundPipe::gather(std::size_t, const std::atomic<bool>&, const std::atomic<bool>&) {}
 
 std::size_t InboundPipe::read(void* into, std::size_t bytes) {
     if (state_->descriptor < 0) {

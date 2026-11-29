@@ -197,10 +197,6 @@ struct ChildProcess::State {
         output_ended = true;
         output_error = error == ERROR_BROKEN_PIPE ? 0 : static_cast<int>(error);
     }
-    // For gather's waits of a millisecond, as Python's time.sleep(0.001)
-    // makes them: a plain Sleep(1) can last a whole 15.6 ms tick.
-    Handle timer;
-    DWORD output_pipe_bytes = 0;  // what the output pipe holds, asked by gather once
     // The processes suspend() has suspended, each once, in that order. The
     // handles keep their ids from going to other processes meanwhile.
     // `holds` counts the suspend() calls not yet let go; `hold_mutex` guards
@@ -374,40 +370,6 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
 }
 
 int ChildProcess::output_error() const { return state_->output_error; }
-
-void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
-    if (!state_->unread.empty() || state_->output_ended) {
-        return;
-    }
-    if (state_->output_pipe_bytes == 0 &&
-        !GetNamedPipeInfo(state_->output.get(), nullptr, nullptr, &state_->output_pipe_bytes, nullptr)) {
-        return;
-    }
-    const std::size_t wanted = std::min<std::size_t>(bytes, state_->output_pipe_bytes / 2);
-    if (!state_->timer) {
-        state_->timer.reset(
-            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS));
-        if (!state_->timer) {  // before Windows 10 1803
-            state_->timer.reset(CreateWaitableTimerExW(nullptr, nullptr, 0, TIMER_ALL_ACCESS));
-        }
-    }
-    while (!stop) {
-        DWORD available = 0;
-        if (!PeekNamedPipe(state_->output.get(), nullptr, 0, nullptr, &available, nullptr)) {
-            return;  // closed and empty: the read says so
-        }
-        if (available >= wanted || WaitForSingleObject(state_->process.get(), 0) == WAIT_OBJECT_0) {
-            return;
-        }
-        LARGE_INTEGER due;
-        due.QuadPart = -10'000;  // a millisecond from now, in 100 ns units
-        if (state_->timer && SetWaitableTimer(state_->timer.get(), &due, 0, nullptr, nullptr, FALSE)) {
-            WaitForSingleObject(state_->timer.get(), INFINITE);
-        } else {
-            Sleep(1);
-        }
-    }
-}
 
 std::string exit_code_text(int exit_code) { return std::to_string(static_cast<std::uint32_t>(exit_code)); }
 

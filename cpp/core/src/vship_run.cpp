@@ -445,7 +445,7 @@ private:
     // `cut` set if FFmpeg ended partway through the line.
     bool y4m_frame(platform::ChildProcess& process, std::optional<std::string>& cut) {
         std::array<std::uint8_t, y4m_frame_marker.size()> marker{};
-        const std::size_t received = process.read_full(marker.data(), marker.size(), stopping_);
+        const std::size_t received = process.read_full(marker.data(), marker.size());
         if (received == 0) {
             return false;
         }
@@ -466,13 +466,13 @@ private:
     std::size_t fill(platform::ChildProcess& process, int slot) {
         std::uint8_t* frame = buffers_[static_cast<std::size_t>(slot)]->data();
         if (!split_) {
-            return process.read_full(frame, frame_bytes_, stopping_);
+            return process.read_full(frame, frame_bytes_);
         }
-        const std::size_t received = process.read_full(frame, split_->luma, stopping_);
+        const std::size_t received = process.read_full(frame, split_->luma);
         if (received < split_->luma) {
             return received;
         }
-        const std::size_t chroma = process.read_full(staging_.data(), staging_.size(), stopping_);
+        const std::size_t chroma = process.read_full(staging_.data(), staging_.size());
         if (chroma == staging_.size()) {
             std::uint8_t* u = frame + split_->luma;
             std::uint8_t* v = u + split_->plane;

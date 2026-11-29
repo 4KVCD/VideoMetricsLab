@@ -522,13 +522,6 @@ std::size_t ChildProcess::read(void* into, std::size_t bytes) {
 
 int ChildProcess::output_error() const { return state_->output_error; }
 
-void ChildProcess::gather(std::size_t bytes, const std::atomic<bool>& stop) {
-    // Each read wakes the reading thread here too, but the Python app
-    // gathers on Windows only, and so does this.
-    static_cast<void>(bytes);
-    static_cast<void>(stop);
-}
-
 std::string exit_code_text(int exit_code) { return std::to_string(exit_code); }
 
 int ChildProcess::wait_untold() {

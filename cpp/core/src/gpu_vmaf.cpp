@@ -55,12 +55,11 @@ public:
     using LibvmafError::LibvmafError;
 };
 
-// Fills `size` bytes at `into` from the pipe, in a few large reads
-// (read_full). False at the stream's end before the first byte; throws
-// FramesCutError when it ends inside them.
-bool read_exactly(platform::InboundPipe& pipe, std::uint8_t* into, std::size_t size, const std::atomic<bool>& stop,
-                  const std::atomic<bool>& writer_gone) {
-    const std::size_t filled = pipe.read_full(into, size, stop, writer_gone);
+// Fills `size` bytes at `into` from the pipe (read_full). False at the
+// stream's end before the first byte; throws FramesCutError when it ends
+// inside them.
+bool read_exactly(platform::InboundPipe& pipe, std::uint8_t* into, std::size_t size) {
+    const std::size_t filled = pipe.read_full(into, size);
     if (filled == size) {
         return true;
     }
@@ -490,7 +489,6 @@ struct StreamReader::State {
     BufferQueue free;    // buffers to read into; nullptr: stop reading frames
     BufferQueue pixels;  // frames read; nullptr: the end
     std::atomic<bool> stopped{false};
-    std::atomic<bool> writer_gone{false};
     std::atomic<bool> connected{false};  // the wait for a writer is over (InboundPipe::connect)
     std::atomic<bool> finished{false};   // the reading thread has ended
     std::atomic<bool> stopped_while_reading{false};
@@ -528,7 +526,7 @@ void StreamReader::read_yuv4mpeg_frames() {
     }
     std::array<std::uint8_t, 6> marker{};
     while (!header.empty() && !s.stopped) {
-        if (!read_exactly(s.pipe, marker.data(), marker.size(), s.stopped, s.writer_gone)) {
+        if (!read_exactly(s.pipe, marker.data(), marker.size())) {
             return;
         }
         if (std::memcmp(marker.data(), "FRAME\n", marker.size()) != 0) {
@@ -538,7 +536,7 @@ void StreamReader::read_yuv4mpeg_frames() {
         if (buffer == nullptr) {
             return;
         }
-        if (!read_exactly(s.pipe, buffer->data(), buffer->size(), s.stopped, s.writer_gone)) {
+        if (!read_exactly(s.pipe, buffer->data(), buffer->size())) {
             throw FramesCutError("FFmpeg's frames ended after a frame's start");
         }
         s.pixels.put(buffer);
@@ -554,7 +552,7 @@ void StreamReader::read_raw_frames() {
         if (buffer == nullptr) {
             return;
         }
-        if (!read_exactly(s.pipe, buffer->data(), buffer->size(), s.stopped, s.writer_gone)) {
+        if (!read_exactly(s.pipe, buffer->data(), buffer->size())) {
             s.free.put(buffer);
             return;
         }
@@ -578,7 +576,7 @@ void StreamReader::read_frames() {
             std::vector<std::uint8_t> spare(4 * 1024 * 1024);
             while (!s.stopped) {
                 try {
-                    if (!read_exactly(s.pipe, spare.data(), spare.size(), s.stopped, s.writer_gone)) {
+                    if (!read_exactly(s.pipe, spare.data(), spare.size())) {
                         break;
                     }
                 } catch (const LibvmafError&) {
@@ -617,7 +615,6 @@ void StreamReader::drop_rest() { state_->free.put(nullptr); }
 
 void StreamReader::ffmpeg_ended() {
     State& s = *state_;
-    s.writer_gone = true;
     s.pipe.no_writer_will_come();
     // Again until the reading thread has gone past waiting for a writer,
     // which it does a moment after it starts: for a named pipe, opened now

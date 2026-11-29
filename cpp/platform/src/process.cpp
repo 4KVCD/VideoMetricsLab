@@ -37,11 +37,10 @@ int ChildProcess::wait() {
     return wait_untold();
 }
 
-std::size_t ChildProcess::read_full(void* into, std::size_t bytes, const std::atomic<bool>& stop) {
+std::size_t ChildProcess::read_full(void* into, std::size_t bytes) {
     auto* const start = static_cast<std::uint8_t*>(into);
     std::size_t filled = 0;
     while (filled < bytes) {
-        gather(bytes - filled, stop);
         const std::size_t got = read(start + filled, bytes - filled);
         if (got == 0) {
             break;

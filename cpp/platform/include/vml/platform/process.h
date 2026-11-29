@@ -8,7 +8,6 @@
 // the app.
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -123,20 +122,11 @@ public:
     // that failed while it was open (Windows' GetLastError, elsewhere errno).
     int output_error() const;
 
-    // Waits until `bytes` of standard output are waiting to be read, the
-    // program has ended, or `stop` is set, so that one read takes them at
-    // once: read as it comes, a 4K frame arrives in some 300 pieces, each
-    // waking the reading thread (6 ms of CPU per frame, against 4). It never
-    // waits for more than half of what the pipe holds, or a program waiting
-    // for room in a full pipe would be waited for in turn. Only on Windows,
-    // as the Python app gathers; elsewhere it returns at once.
-    void gather(std::size_t bytes, const std::atomic<bool>& stop);
-
-    // Fills `bytes` at `into` from standard output, gathering before each
-    // read: a frame comes in a few large reads, however much bigger than the
-    // pipe it is, and straight into `into`. How many were read: fewer only
-    // once the program has closed it.
-    std::size_t read_full(void* into, std::size_t bytes, const std::atomic<bool>& stop);
+    // Fills `bytes` at `into` from standard output, straight into `into`,
+    // each read taking what has come so far, however much bigger than the
+    // pipe they are. How many were read: fewer only once the program has
+    // closed it.
+    std::size_t read_full(void* into, std::size_t bytes);
 
     // Waits for the program to end, and returns its exit code. Told as a
     // blocking call (blocking_calls.h).
