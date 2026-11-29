@@ -655,12 +655,6 @@ TEST(ExportChartColours, ThePaletteAskedForWithTheColoursChosen) {
     EXPECT_TRUE(same(theme::export_chart_colours("dark", "not a colour", ""), theme::chart_colours(true)));
 }
 
-// The keys (with the focus): Left and Right step the cursor through the
-// first line's points, read out as the pointer would be at a height every
-// point is at or below (the frame itself, not a dip near it); Shift steps
-// ten; Home and End go to the ends; + zooms around the cursor and 0 shows
-// all of it again; the menu key opens the right-click menu at the cursor;
-// Esc takes the cursor away (#260's keyboard path to Show frame).
 // The keys' menu opens in the plot, at a frame there is: after the mouse
 // panned the cursor out of view, after a shorter video came in, after its
 // line was hidden; and with no cursor after the graph was emptied.
@@ -757,6 +751,12 @@ TEST_F(ChartTest, TheReadoutFollowsTheKeysCursorWhenTheLinesChange) {
     EXPECT_FALSE(read.has_value());
 }
 
+// The keys (with the focus): Left and Right step the cursor through the
+// first line's points, read out as the pointer would be at a height every
+// point is at or below (the frame itself, not a dip near it); Shift steps
+// ten; Home and End go to the ends; + zooms around the cursor and 0 shows
+// all of it again; the menu key opens the right-click menu at the cursor;
+// Esc takes the cursor away (#260's keyboard path to Show frame).
 TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
     ChartWidget chart(QStringLiteral("VMAF"), 100.0);
     chart.resize(800, 400);
