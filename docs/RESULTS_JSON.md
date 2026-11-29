@@ -52,7 +52,7 @@ convention.
 | `app`, `version`, `commit` | The program that wrote the file, its version and its build's commit (`-dirty`: built with uncommitted changes). |
 | `url` | The program's home, `https://github.com/4KVCD/VideoMetricsLab`. |
 | `format` | `2`. |
-| `cancelled` | Command line only: whether the run was cancelled. A cancelled run's videos hold the scores it finished. |
+| `cancelled` | Whether the run was cancelled (always `false` in the window's exports, which hold finished runs only). A cancelled run's videos hold the scores it finished. |
 | `timed_out` | Command line with `--timeout` or `--video-timeout` only: whether either stopped the run or a video. |
 | `run` | The run the scores come from (below). |
 | `machine` | The machine that scored them (below). |
@@ -120,13 +120,13 @@ the `low` or `high` ones, and its `bands`.
 | Key | Meaning |
 | --- | --- |
 | `path`, `reference` | The test video and the reference it was compared with. |
-| `label` | Window only: the name the window gives it. |
-| `status` | `ok`, `partial` (some metrics failed: `failed_metrics` says why), and on the command line also `failed` (with `error`) or `cancelled`. |
+| `label` | The name the program gives it: the window's row name; on the command line, the file's name, with what the second comparison of a file adds (` [without film grain]`, below at `variant_of`). |
+| `status` | `ok`, `partial` (some metrics failed: `failed_metrics` says why), `failed` (no score: `error` or `failed_metrics` says why) or `cancelled` (the run was stopped first). The window exports finished runs only, `ok` or `partial`. |
 | `error`, `error_code` | Command line only, for a video not compared: why, and its [code](#codes). |
 | `notes`, `note_codes` | Command line only: what the reader should know about how the video was scored (a metric left out, colours guessed, a GPU metric that fell back...), and each note's [code](#codes), in step. |
 | `gate` | Command line with `--require` or `--fail-on-segments` only: the video's quality gate. `passed` (whether no check failed) and `checks`, one for each `--require` rule in order, then `no weak segments`: `rule` (as written back, `vmaf.worst_1_percent>=90`), `metric` and `statistic` (not for the weak segments' check), `value` (the video's figure, or its number of weak segments; `null` where it has none), `passed` (`true`, `false`, or `null` for a metric that does not apply to the video, which does not fail the gate), and `why` where it failed with no value or does not apply. |
-| `failed_metrics`, `failed_metric_codes` | Command line only: each metric that failed, why, and its [code](#codes). |
-| `from_saved_scores` | Command line only: whether the scores came from saved scores. |
+| `failed_metrics`, `failed_metric_codes` | Each metric that failed and why, and (command line only) its [code](#codes). |
+| `from_saved_scores` | Whether the scores came from saved scores; `null` where the window does not know (a saved run). |
 | `stills` | Command line only, with `--stills`: each frame it made stills of, in frame order: `frame`, `time`, `from` (`"worst"` or `"segment"`), the `metrics` that chose it, the first one's `score` there, the weak `segment`'s index (in `weak_segments`' list) for `"segment"`, and the paths of its `reference`, `test` and `side_by_side` PNGs. |
 | `csv`, `frames_json`, `run_file`, `segment_files` | Command line only: where `--csv`, `--frames-json`, `--run-dir` and `--segments-dir` wrote this video's files (the `.<metrics>.segments.json`, then the `.csv`), for a script to find them under the names they were given (`--name`, or a number after a name taken). A further CVVDP display's entry in `cvvdp_displays` has its own `csv` and `run_file`. |
 | `width` ... `encoder_settings` | The test video's details (see [File details](#file-details)). |
@@ -138,8 +138,8 @@ the `low` or `high` ones, and its `bands`.
 | `metrics` | Each metric's score and statistics (below). |
 | `whole_file` | Whether the scores are of the whole videos (`false` for a range), as the scores record it, so known for a saved run loaded into the window too. Only scores of the whole file go with its `bit_rate`. |
 | `resolution_test` | For a resolution test, what the reference was scaled to and back (`label`, `width`, `scaler`); else `null`. Its `bit_rate` is the reference's. |
-| `variant_of` | Window only: for a row that scores another row's file another way (a film grain twin, a "Test both" companion, CVVDP on a further display listed apart), that file; else `null`. |
-| `cvvdp_display`, `cvvdp_displays` | The display CVVDP's score is for, and every display CVVDP was scored on: `display`, `score`, `display_parameters`, `cvvdp` (its full summary), and for a further display its own `timings`. |
+| `variant_of` | For an entry that scores another entry's file another way, that file: the window's film grain twin, "Test both" companion or CVVDP on a further display listed apart; the command line's second comparison of a file with `--scale-to both` or `--film-grain both`. Else `null`. |
+| `cvvdp_display`, `cvvdp_displays` | The display CVVDP's score is for, and every display CVVDP was asked on or scored on: `display`, `score`, `display_parameters`, `cvvdp` (its full summary), `from_saved_scores` (with a score), for a further display its own `timings`, and on the command line `error` and `error_code` where it has no score. |
 | `settings` | Every setting that changes the scores or how to read them (below). |
 | `weak_segments` | Command line with `--segments` only: the video's weak segments by the conditions given, as a [segments file](#the-format-of-each-file) has them but without its head: `conditions` (as written back, `vmaf<90`), `left_out` (conditions on a metric the video was not scored with, where any), `combine` (`any` or `all`), `min_frames`, `merge_frames`, `ranges` (the frames counted, `first_frame` and `last_frame` each; empty: all), and `segments`, each with `first_frame`, `last_frame`, `start_time`, `end_time` (seconds), `frames`, for each condition's metric its `min`, `max` and `mean` there, `weak_by` (the conditions that hold on any of its frames, the Worst Frames tab's Weak by) and `condition_frames` (how many of its frames each holds on); then the video's `segment_count`, `weak_frames`, `weak_seconds`, `weak_percent` (of the frames compared) and `condition_counts` (each condition's `condition`, the frames it `holds` on and how many are `in_segments`). |
 | `black_bars` | How the black bars were found (below). |

@@ -67,6 +67,7 @@ add_library(vml_core
     src/raw_keyframes.cpp
     src/result_json.cpp
     src/results.cpp
+    src/results_document.cpp
     src/results_summary.cpp
     src/row_pool.cpp
     src/run_errors.cpp

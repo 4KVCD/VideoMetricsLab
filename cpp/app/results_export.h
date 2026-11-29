@@ -36,19 +36,23 @@ enum class ResultsFormat { csv, json };
 
 // CVVDP on a further display of a run: the display's preset, and the result
 // of the row that scored CVVDP on it (a display companion's), with how it
-// was made (its run's facts).
+// was made (its run's facts) and whether it came from saved scores (none
+// where unknown).
 struct ExportedDisplay {
     std::string name;
     std::shared_ptr<const ComparisonResult> result;
     std::shared_ptr<const RunFacts> facts{};
+    std::optional<bool> from_saved_scores{};
 };
 
 // A run to export: its result, the name the window gives it, why each
 // metric that failed on its last run did, the preset of the display its
 // CVVDP score is for (none without one), CVVDP on further displays, how
 // it was made: its run's facts and the run's record (none where unknown),
-// and for a row that scores another row's file another way (a film grain
-// twin, a "Test both" companion, a further CVVDP display), that file.
+// for a row that scores another row's file another way (a film grain
+// twin, a "Test both" companion, a further CVVDP display), that file, and
+// whether its scores came from saved scores (none where unknown: a saved
+// run's).
 struct ExportedRun {
     std::shared_ptr<const ComparisonResult> result;
     QString label;
@@ -58,6 +62,7 @@ struct ExportedRun {
     std::shared_ptr<const RunFacts> facts{};
     std::shared_ptr<const RunRecord> record{};
     std::optional<std::filesystem::path> variant_of{};
+    std::optional<bool> from_saved_scores{};
 };
 
 // The runs as one document: the reference the Videos tab compares with

@@ -6,15 +6,14 @@
 #include "arguments.h"
 #include "common.h"
 #include "stills.h"
-#include "vml/build_info.h"
 #include "vml/score_summary.h"
 #include "vml/difference.h"
 #include "vml/export_csv.h"
-#include "vml/frame_pairing.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/results_document.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/time_format.h"
@@ -55,40 +54,33 @@ void add_other_display_rows(const TestVideo& video, std::vector<std::vector<std:
     }
 }
 
-// CVVDP on one display, as --json lists each display's: the display, its
-// parameters and CVVDP's summary (as the window's export writes them), and
-// why there is no score.
-Json display_entry(const TestVideo& target) {
-    Json entry = cvvdp_display_entry(target.display, target.result ? &*target.result : nullptr);
+// CVVDP on one display, as --json lists each display's, with why there is
+// no score.
+ResultsDisplay display_of(const TestVideo& target) {
+    ResultsDisplay display{target.display, target.result ? &*target.result : nullptr};
     if (target.result) {
-        entry["from_saved_scores"] = target.from_cache;
+        display.from_saved_scores = target.from_cache;
     }
+    // A further display's run is CVVDP's alone, so its times, files and notes
+    // are this display's; the first display's are the video's own, on its entry.
     if (target.for_display_only) {
-        // Its own run's times: the first display's are the video's
-        Json record;
-        add_video_record(record, target.facts ? &*target.facts : nullptr, nullptr, target.display);
-        entry["timings"] = record["timings"];
-    }
-    // A further display's run is CVVDP's alone, so its CSV and notes are this
-    // display's; the first display's are the video's own, on its entry.
-    if (target.for_display_only && target.csv_file) {
-        entry["csv"] = platform::path_text(*target.csv_file);
-    }
-    if (target.for_display_only && target.frames_json_file) {
-        entry["frames_json"] = platform::path_text(*target.frames_json_file);
-    }
-    if (target.for_display_only && target.run_file) {
-        entry["run_file"] = platform::path_text(*target.run_file);
-    }
-    if (target.for_display_only && !target.notes.empty()) {
-        entry["notes"] = target.notes;
-        entry["note_codes"] = target.note_codes;
+        display.own_run = true;
+        display.facts = target.facts ? &*target.facts : nullptr;
+        display.csv = target.csv_file;
+        display.frames_json = target.frames_json_file;
+        display.run_file = target.run_file;
+        display.notes = target.notes;
+        display.note_codes = target.note_codes;
     }
     const auto cvvdp = std::find_if(target.failures.begin(), target.failures.end(),
                                     [](const auto& failure) { return failure.first == "cvvdp"; });
     std::string reason = cvvdp != target.failures.end() ? cvvdp->second : "";
     std::string code = cvvdp != target.failures.end() ? target.failure_code("cvvdp") : "";
-    if (reason.empty() && entry.at("score").is_null()) {
+    const auto unscored = [&target] {
+        const std::optional<Json> summary = target.result ? metric_summary(*target.result, "cvvdp") : std::nullopt;
+        return !summary || summary->at("score").is_null();
+    };
+    if (reason.empty() && unscored()) {
         // No score, and CVVDP's own failure does not say why: the run's does.
         if (!target.error.empty()) {
             reason = target.error;
@@ -99,8 +91,50 @@ Json display_entry(const TestVideo& target) {
         }
     }
     if (!reason.empty()) {
-        entry["error"] = reason;
-        entry["error_code"] = code.empty() ? std::string(calculation_failed_code) : code;
+        display.error = reason;
+        display.error_code = code.empty() ? std::string(calculation_failed_code) : code;
+    }
+    return display;
+}
+
+// A video's entry as --json writes it: what the command line knows of it,
+// compared with `reference`.
+ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& reference, const Summaries& summaries,
+                      bool cancelled) {
+    ResultsEntry entry{video.path, reference, video.label(), video_status(video, cancelled)};
+    entry.info = video.info ? &*video.info : nullptr;
+    entry.error = video.error;
+    entry.error_code = video.error_code;
+    entry.notes = video.notes;
+    entry.note_codes = video.note_codes;
+    entry.csv = video.csv_file;
+    entry.frames_json = video.frames_json_file;
+    entry.run_file = video.run_file;
+    entry.segment_files = video.segment_files;
+    if (!video.stills.empty()) {
+        entry.stills = stills_json(video.stills);
+    }
+    for (const auto& [key, reason] : video.failures) {
+        entry.failures.push_back({key, reason, video.failure_code(key)});
+    }
+    entry.result = video.result ? &*video.result : nullptr;
+    entry.from_saved_scores = video.from_cache;
+    entry.summaries = &summaries;
+    // The second of a file compared twice (--scale-to both, --film-grain
+    // both) scores that file another way.
+    if (!video.variant.empty()) {
+        entry.variant_of = video.path;
+    }
+    entry.cvvdp_display = video.display;
+    if (!video.display.empty() || !video.other_displays.empty()) {
+        entry.displays.push_back(display_of(video));
+        for (const TestVideo& other : video.other_displays) {
+            entry.displays.push_back(display_of(other));
+        }
+    }
+    entry.facts = video.facts ? &*video.facts : nullptr;
+    if (!video.checks.empty()) {
+        entry.gate = gate_json(video.checks);
     }
     return entry;
 }
@@ -269,13 +303,8 @@ std::string video_status(const TestVideo& video, bool cancelled) {
         std::all_of(video.other_displays.begin(), video.other_displays.end(), [](const TestVideo& other) {
             return other.result && other.result->has_metric("cvvdp") && other.failures.empty();
         });
-    if (!video.metrics.empty() && have == video.metrics.size() && video.failures.empty() && others_scored) {
-        return "ok";
-    }
-    if (cancelled && video.error.empty() && video.failures.empty()) {
-        return "cancelled";
-    }
-    return have > 0 ? "partial" : "failed";
+    return results_status(!video.metrics.empty() && have == video.metrics.size() && others_scored, have > 0,
+                          !video.failures.empty() || !video.error.empty(), cancelled);
 }
 
 std::string results_table(const VideoInfo& source, const std::vector<TestVideo>& videos,
@@ -354,8 +383,7 @@ std::string results_table(const VideoInfo& source, const std::vector<TestVideo>&
 
 Json error_document(const std::optional<std::string>& reference, const std::string& error, const std::string& code,
                     const RunRecord* record) {
-    Json document{{"app", "VideoMetricsLab"}, {"url", project_url}, {"version", VML_VERSION},
-                  {"commit", build_commit()}, {"format", results_format}, {"cancelled", false}};
+    Json document = results_head(false);
     if (reference) {
         document["reference"] = Json{{"path", *reference}};
     }
@@ -371,94 +399,14 @@ Json error_document(const std::optional<std::string>& reference, const std::stri
 Json results_document(const VideoInfo& source, const std::vector<TestVideo>& videos,
                       const std::vector<Summaries>& summaries, bool cancelled, const std::optional<Json>& difference,
                       const RunRecord* record) {
-    Json reference{{"path", platform::path_text(source.path)}};
-    add_media(reference, source);
-    Json document{{"app", "VideoMetricsLab"}, {"url", project_url}, {"version", VML_VERSION}, {"commit", build_commit()}, {"format", results_format},
-                  {"cancelled", cancelled}, {"reference", reference}, {"videos", Json::array()}};
-    if (record != nullptr) {
-        add_run_record(document, *record);
-    }
+    std::vector<ResultsEntry> entries;
+    entries.reserve(videos.size());
     for (std::size_t v = 0; v < videos.size(); ++v) {
-        const TestVideo& video = videos[v];
         // Each video names its reference too, as the window's export does,
         // whose videos can have different ones.
-        Json entry{{"path", platform::path_text(video.path)},
-                   {"reference", platform::path_text(source.path)},
-                   {"status", video_status(video, cancelled)}};
-        if (video.info) {
-            add_media(entry, *video.info);
-        }
-        if (!video.error.empty()) {
-            entry["error"] = video.error;
-            entry["error_code"] = video.error_code;
-        }
-        if (!video.notes.empty()) {
-            entry["notes"] = video.notes;
-            entry["note_codes"] = video.note_codes;
-        }
-        if (video.csv_file) {
-            entry["csv"] = platform::path_text(*video.csv_file);
-        }
-        if (video.frames_json_file) {
-            entry["frames_json"] = platform::path_text(*video.frames_json_file);
-        }
-        if (video.run_file) {
-            entry["run_file"] = platform::path_text(*video.run_file);
-        }
-        if (!video.segment_files.empty()) {
-            Json files = Json::array();
-            for (const std::filesystem::path& file : video.segment_files) {
-                files.push_back(platform::path_text(file));
-            }
-            entry["segment_files"] = files;
-        }
-        if (!video.stills.empty()) {
-            entry["stills"] = stills_json(video.stills);
-        }
-        if (!video.failures.empty()) {
-            Json failed = Json::object();
-            Json failed_codes = Json::object();
-            for (const auto& [key, reason] : video.failures) {
-                failed[key] = reason;
-                failed_codes[key] = video.failure_code(key);
-            }
-            entry["failed_metrics"] = failed;
-            entry["failed_metric_codes"] = failed_codes;
-        }
-        if (video.result) {
-            const ComparisonResult& result = *video.result;
-            entry["from_saved_scores"] = video.from_cache;
-            entry["compared_frames"] = result.compared_frame_count;
-            entry["frame_sync"] = frame_pairing_json(result);
-            entry["vmaf_model"] = result.model;
-            entry["reference_crop"] = summary_crop_json(result.source_crop);
-            entry["test_crop"] = summary_crop_json(result.distorted_crop);
-            Json scored = Json::object();  // in the order asked for
-            for (const std::string& key : video.metrics) {
-                if (const auto found = summaries[v].find(key); found != summaries[v].end()) {
-                    scored[key] = found->second;
-                }
-            }
-            entry["metrics"] = scored;
-        }
-        if (!video.display.empty()) {
-            entry["cvvdp_display"] = video.display;
-        }
-        if (!video.display.empty() || !video.other_displays.empty()) {
-            // Every display CVVDP was asked on, the first (metrics.cvvdp's) too.
-            Json displays = Json::array({display_entry(video)});
-            for (const TestVideo& other : video.other_displays) {
-                displays.push_back(display_entry(other));
-            }
-            entry["cvvdp_displays"] = displays;
-        }
-        add_video_record(entry, video.facts ? &*video.facts : nullptr, video.result ? &*video.result : nullptr,
-                         video.display);
-        if (!video.checks.empty()) {
-            entry["gate"] = gate_json(video.checks);
-        }
-        document["videos"].push_back(entry);
+        entries.push_back(entry_of(videos[v], source.path, summaries[v], cancelled));
     }
+    Json document = vml::results_document(&source, entries, cancelled, record);
     if (difference) {
         document["difference"] = Json{{"first", platform::path_text(videos[0].path)},
                                       {"second", platform::path_text(videos[1].path)},

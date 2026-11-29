@@ -1297,6 +1297,16 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     EXPECT_EQ(status["vmaf_hdr"]["status"], "not applicable");
     EXPECT_EQ(status["vmaf_hdr"]["code"], "hdr_vmaf_colours");
     EXPECT_EQ(status["cvvdp"]["code"], "not_planned");
+    EXPECT_TRUE(entry["variant_of"].is_null());
+
+    // The second comparison of a file (--film-grain both) is a variant of it,
+    // which BD-rate's import leaves out: the file's own entry is its point.
+    TestVideo twin;
+    twin.path = "Y:/v/a.mkv";
+    twin.variant = " [without film grain]";
+    const nlohmann::ordered_json variant = results_document(VideoInfo{}, {twin}, summarize({twin}), false)["videos"][0];
+    EXPECT_EQ(variant["label"], "a [without film grain].mkv");
+    EXPECT_EQ(variant["variant_of"], platform::path_text(twin.path));
 
     const nlohmann::ordered_json unread =
         error_document(std::string("Y:/v/reference.mkv"), "The reference could not be read", "reference_unreadable");

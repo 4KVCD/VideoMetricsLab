@@ -9,13 +9,12 @@
 #include "dialogs.h"
 #include "i18n.h"
 #include "window_helpers.h"
-#include "vml/build_info.h"
 #include "vml/score_summary.h"
 #include "vml/export_csv.h"
-#include "vml/frame_pairing.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/results_document.h"
 #include "vml/results_summary.h"
 #include "vml/temp_files.h"
 #include "vml/weak_frames.h"
@@ -40,59 +39,43 @@ std::vector<std::string> scored_keys(const std::vector<const ComparisonResult*>&
     return keys;
 }
 
-// A run's entry, as the command line's --json writes a video's.
-Json run_entry(const ExportedRun& run) {
-    const ComparisonResult& result = *run.result;
-    Json entry{{"path", platform::path_text(result.distorted)},
-               {"reference", platform::path_text(result.source)},
-               {"label", run.label.toStdString()},
-               {"status", run.failures.empty() ? "ok" : "partial"}};
-    add_media(entry, result.distorted_info);
-    if (!run.failures.empty()) {
-        Json failed = Json::object();
-        for (const auto& [key, why] : run.failures) {
-            failed[key] = why.toStdString();
-        }
-        entry["failed_metrics"] = failed;
-    }
-    entry["compared_frames"] = result.compared_frame_count;
-    entry["frame_sync"] = frame_pairing_json(result);
-    entry["vmaf_model"] = result.model;
-    entry["reference_crop"] = summary_crop_json(result.source_crop);
-    entry["test_crop"] = summary_crop_json(result.distorted_crop);
-    Json scored = Json::object();  // in the app's order
+// Every metric `result` has, summed up, by key.
+MetricSummaries summaries_of(const ComparisonResult& result) {
+    MetricSummaries summaries;
     for (const MetricDefinition& metric : metrics()) {
         const std::string key(metric.key);
         if (std::optional<Json> summary = metric_summary(result, key)) {
-            scored[key] = std::move(*summary);
+            summaries.emplace(key, std::move(*summary));
         }
     }
-    entry["metrics"] = scored;
-    // Another row's file scored another way: not a point of its own on a
-    // BD-rate curve (read_rate_file), the file's own entry being that.
-    entry["variant_of"] = run.variant_of ? Json(platform::path_text(*run.variant_of)) : Json(nullptr);
-    if (!run.cvvdp_display.empty()) {
-        entry["cvvdp_display"] = run.cvvdp_display;
+    return summaries;
+}
+
+// A run's entry, as the command line's --json writes a video's, with its
+// metrics' `summaries`.
+ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries) {
+    const ComparisonResult& result = *run.result;
+    // Its metrics each have their score or failed (settled_for_export).
+    ResultsEntry entry{result.distorted, result.source, run.label.toStdString(),
+                       results_status(run.failures.empty(), true, !run.failures.empty(), false)};
+    entry.info = &result.distorted_info;
+    for (const auto& [key, why] : run.failures) {
+        entry.failures.push_back({key, why.toStdString(), ""});
     }
-    const bool has_cvvdp = result.metric_results.sequence("cvvdp") != nullptr;
-    if (has_cvvdp || !run.other_displays.empty()) {
-        // Every display CVVDP was scored on, the first (metrics.cvvdp's) too:
-        // a display that is no preset by its parameters alone (name "").
-        Json displays = Json::array();
-        if (has_cvvdp) {
-            displays.push_back(cvvdp_display_entry(run.cvvdp_display, &result));
-        }
-        for (const ExportedDisplay& other : run.other_displays) {
-            Json display = cvvdp_display_entry(other.name, other.result.get());
-            // Its own run's times: the first display's are the video's
-            Json record;
-            add_video_record(record, other.facts.get(), nullptr, other.name);
-            display["timings"] = record["timings"];
-            displays.push_back(std::move(display));
-        }
-        entry["cvvdp_displays"] = displays;
+    entry.result = &result;
+    entry.from_saved_scores = run.from_saved_scores;
+    entry.summaries = &summaries;
+    entry.variant_of = run.variant_of;
+    entry.cvvdp_display = run.cvvdp_display;
+    // Every display CVVDP was scored on, the first (metrics.cvvdp's) too:
+    // a display that is no preset by its parameters alone (name "").
+    if (result.metric_results.sequence("cvvdp") != nullptr) {
+        entry.displays.push_back({run.cvvdp_display, &result, run.from_saved_scores});
     }
-    add_video_record(entry, run.facts.get(), run.result.get(), run.cvvdp_display);
+    for (const ExportedDisplay& other : run.other_displays) {
+        entry.displays.push_back({other.name, other.result.get(), other.from_saved_scores, true, other.facts.get()});
+    }
+    entry.facts = run.facts.get();
     return entry;
 }
 
@@ -140,18 +123,18 @@ RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& 
 
 Json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
                      const MachineFacts& machine) {
-    Json source = nullptr;
-    if (reference) {
-        source = Json{{"path", platform::path_text(reference->path)}};
-        add_media(source, *reference);
-    }
-    Json document{{"app", "VideoMetricsLab"}, {"url", project_url}, {"version", VML_VERSION}, {"commit", build_commit()}, {"format", results_format},
-                  {"reference", source}, {"videos", Json::array()}};
-    add_run_record(document, runs_record(runs, machine));
+    std::vector<MetricSummaries> summaries;  // the entries point into it: made whole first
+    summaries.reserve(runs.size());
     for (const ExportedRun& run : runs) {
-        document["videos"].push_back(run_entry(run));
+        summaries.push_back(summaries_of(*run.result));
     }
-    return document;
+    std::vector<ResultsEntry> entries;
+    entries.reserve(runs.size());
+    for (std::size_t i = 0; i < runs.size(); ++i) {
+        entries.push_back(entry_of(runs[i], summaries[i]));
+    }
+    const RunRecord record = runs_record(runs, machine);
+    return results_document(reference ? &*reference : nullptr, entries, false, &record);
 }
 
 QString export_contents(const std::vector<std::string>& items) {
