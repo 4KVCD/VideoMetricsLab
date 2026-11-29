@@ -27,6 +27,7 @@
 #include "popup_panel.h"
 #include "rate_curve_chart.h"
 #include "text_panel.h"
+#include "test_names.h"
 #include "theme.h"
 #include "vml/platform/system.h"
 
@@ -388,8 +389,10 @@ TEST(BdRatePanel, ImportsEncodesFromJson) {
 // Add videos asks in a panel under the button, as Add/remove metrics does
 // (issue #239), not a dialog: Add adds what is ticked; closed, it adds none.
 TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
-    std::vector<GraphPanel::Run> runs{scored_run("refs/clip.y4m", 2000000, false, "q27"),
-                                      scored_run("refs/clip.y4m", 1000000, false, "q32")};
+    // Two film-length names that differ only at their ends (test_names.h).
+    std::vector<GraphPanel::Run> runs{
+        scored_run("refs/clip.y4m", 2000000, false, test_names::stem(test_names::twins[0]).toStdString()),
+        scored_run("refs/clip.y4m", 1000000, false, test_names::stem(test_names::twins[1]).toStdString())};
     BdRatePanel panel([&runs] { return runs; });
     panel.anchor.add_videos_button->click();
     auto* asked = panel.window()->findChild<PopupPanel*>("addScoredVideos");
@@ -397,6 +400,7 @@ TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
     EXPECT_TRUE(asked->isVisible());
     auto* list = asked->findChild<QListWidget*>();
     ASSERT_EQ(list->count(), 2);
+    EXPECT_NE(list->item(0)->text(), list->item(1)->text());
     QPushButton* add = nullptr;
     for (QPushButton* button : asked->findChildren<QPushButton*>()) {
         if (button->text() == "Add") {

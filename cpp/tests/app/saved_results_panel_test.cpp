@@ -35,11 +35,13 @@
 #include "dialogs.h"
 #include "saved_results_panel.h"
 #include "saved_score_details.h"
+#include "test_names.h"
 #include "test_videos.h"
 #include "widgets.h"
 #include "vml/analysis_request.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
+#include "vml/platform/system.h"
 #include "vml/segment_presets.h"
 #include "test_session.h"
 
@@ -56,6 +58,40 @@ FrameMetricResult frame_metric(const std::string& key, std::vector<float> values
     metric.values = std::move(values);
     metric.provenance = current_ffmpeg_provenance(key, "9.0.2");
     return metric;
+}
+
+// A comparison saved under film-length names (test_names.h), in Japanese
+// and Arabic: listed with its names as they are, its row shown whole, not
+// under a sideways scroll bar.
+TEST(SavedResultsPanel, AFilmLengthNameIsListedWholeInItsRow) {
+    const test::Folder folder;
+    const std::filesystem::path source = folder.path() / platform::path_from_text(test_names::varied[5]);
+    const std::filesystem::path test = folder.path() / platform::path_from_text(test_names::varied[3]);
+    std::ofstream(source) << "s";
+    std::ofstream(test) << "t";
+    Settings settings;
+    settings.cache_dir = (folder / "cache").string();
+    ComparisonResult result;
+    result.source = source;
+    result.distorted = test;
+    result.fps = 24.0;
+    result.metric_results.add(frame_metric("vmaf", {95.0F, 60.0F}));
+    const AnalysisRequest request =
+        analysis_request(VmafOptions{}, {"vmaf"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+    store_result(folder / "cache", result.source, result.distorted, request.recipe, result,
+                 test_names::stem(test_names::varied[3]).toStdString(), request.metrics);
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FileWrites writes(test_session().writes());
+    SavedResultsPanel panel(settings, dialogs, writes);
+    panel.resize(1280, 800);
+    panel.show();
+    panel.show_list(list_saved_comparisons(folder / "cache"));
+    QCoreApplication::processEvents();
+    const QTableWidget& table = *panel.table();
+    ASSERT_EQ(table.rowCount(), 1);
+    EXPECT_EQ(table.item(0, 0)->text(), test_names::stem(test_names::varied[3]));
+    EXPECT_EQ(table.item(0, 1)->text(), test_names::qtext(test_names::varied[5]));
+    EXPECT_TRUE(test_names::row_shown_whole(table, 0));
 }
 
 TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {

@@ -60,6 +60,7 @@
 #include "metric_list.h"
 #include "reference.h"
 #include "series_colors.h"
+#include "test_names.h"
 #include "test_videos.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
@@ -1134,6 +1135,21 @@ std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const
 // Times reach every line, not only the first: the frame boxes reach the
 // longest line's last frame, and so do the time boxes and the range shaded
 // (as issue #140 had it in the Bitrate Viewer).
+// A film-length name (test_names.h) in the stats table, held to a few rows:
+// its row is shown whole, not under a sideways scroll bar.
+TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
+    VideoColors colors;
+    GraphPanel panel(&colors, test_session().writes());
+    panel.resize(1280, 800);
+    panel.show();
+    panel.add_run({shared(vmaf_result(test_names::text(test_names::film), std::vector<float>(10, 90.0F))),
+                   test_names::stem(test_names::film), "row film"});
+    QCoreApplication::processEvents();
+    const QTableWidget& stats = table(panel);
+    ASSERT_GE(stats.rowCount(), 1);
+    EXPECT_TRUE(test_names::row_shown_whole(stats, 0));
+}
+
 TEST_F(GraphPanelTest, TimesAndTheRangeReachTheLongestLine) {
     VideoColors colors;
     GraphPanel panel(&colors, test_session().writes());
