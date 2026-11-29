@@ -505,6 +505,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "참조 영상과 비교할 테스트 영상입니다. 계산할 행을 체크하고, 행을 선택하면 아래에서 설정을 편집할 수 있습니다. 지표 열 머리글은 모든 행에 적용됩니다.",
   "File name": "파일 이름",
   "Media info": "미디어 정보",
+  "{name} is {difference} shorter than the reference ({length}).": "{name}은(는) 참조 동영상({length})보다 {difference} 짧습니다.",
+  "{name} is {difference} longer than the reference ({length}).": "{name}은(는) 참조 동영상({length})보다 {difference} 깁니다.",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "테스트 동영상의 길이가 참조 동영상({length})과 다릅니다. 해당 동영상은 미디어 정보에 표시되어 있습니다.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, {difference} 짧음",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, {difference} 긺",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "길이 {video_length}: 참조 동영상({length})보다 {difference} 짧습니다.",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "길이 {video_length}: 참조 동영상({length})보다 {difference} 깁니다.",
+  "Nothing calculated: {name} cannot be compared with the reference.": "계산된 항목 없음: {name}을(를) 기준 영상과 비교할 수 없습니다.",
   "Black bars": "검은 띠",
   "Scaling": "크기 조정",
   "Video bitrate": "영상 비트레이트",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["'모두 제거'를 한 번 더 클릭하면 영상 {count}개를 제거합니다. 저장된 결과는 유지됩니다."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["'새로 시작'을 한 번 더 클릭하면 참조 영상을 비우고 영상 {count}개를 제거합니다. 저장된 결과는 유지됩니다."],
-  "{count} test video does not last as long as the reference ({length}).": ["테스트 동영상 {count}개의 길이가 참조 동영상({length})과 다릅니다."],
   "{count} shown": ["{count}개 표시"],
   "{count} ticked": ["{count}개 체크됨"],
   "{shown} of {count} shown": ["{count}개 중 {shown}개 표시"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "해상도 테스트 {count}개가 이전 원본에 속해 있어 제거했습니다.\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "테스트 동영상 {count}개의 길이가 참조 동영상({length})과 다릅니다:\n\n"
   ],
   "Reading {count} video...": [
    "영상 {count}개 읽는 중..."

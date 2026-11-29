@@ -60,6 +60,7 @@
 #include "test_session.h"
 #include "quick_save.h"
 #include "app_dialog.h"
+#include "formatting.h"
 #include "theme.h"
 #include "widgets.h"
 
@@ -463,10 +464,10 @@ TEST_F(Appearance, AWarningIsTheAppsGlyphAndTextInTheAttentionColour) {
     const auto* glyph = note->findChild<WarningGlyph*>();
     ASSERT_NE(glyph, nullptr);
     EXPECT_FALSE(glyph->isVisible());
-    note->set_text("1 test video does not last as long as the reference (2:10:04.8).", "names");
+    note->set_text("Encode.mkv is 4.400 s shorter than the reference (2:10:04.8).", "names");
     QApplication::processEvents();
     ASSERT_TRUE(glyph->isVisible());
-    EXPECT_EQ(note->text().toStdString(), "1 test video does not last as long as the reference (2:10:04.8).");
+    EXPECT_EQ(note->text().toStdString(), "Encode.mkv is 4.400 s shorter than the reference (2:10:04.8).");
     // The glyph's ring, in the attention colour, somewhere along its middle row.
     const QImage drawn = note->grab().toImage();
     const QColor attention = theme::color("stale");
@@ -501,6 +502,17 @@ TEST_F(Appearance, AWarningIsTheAppsGlyphAndTextInTheAttentionColour) {
         }
     }
     EXPECT_TRUE(cell_ringed);
+}
+
+// The length warning said "1 test video does not last as long as the
+// reference", not which video nor by how much: it names the video and the
+// difference, to the millisecond under a minute, where a frame's and ten
+// seconds' must look different.
+TEST(LengthWarning, TheDifferenceIsShownToTheMillisecond) {
+    EXPECT_EQ(length_difference_string(1.0 / 24).toStdString(), "0.042 s");
+    EXPECT_EQ(length_difference_string(10.0).toStdString(), "10.000 s");
+    EXPECT_EQ(length_difference_string(59.9996).toStdString(), "0:01:00.000");  // a minute, as shown
+    EXPECT_EQ(length_difference_string(7195.0).toStdString(), "1:59:55.000");
 }
 
 // A tab switched to by a key hands the focus to its page's first control (as

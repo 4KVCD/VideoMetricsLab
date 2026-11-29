@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Тестові відео для порівняння з еталоном. Позначте рядки, щоб обчислити їх; виберіть рядки, щоб змінити їхні параметри нижче. Заголовки стовпців метрик стосуються всіх рядків.",
   "File name": "Ім'я файлу",
   "Media info": "Відомості",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} коротше за еталон ({length}) на {difference}.",
+  "{name} is {difference} longer than the reference ({length}).": "{name} довше за еталон ({length}) на {difference}.",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Тривалість тестових відео відрізняється від еталона ({length}): кожне позначено у стовпці «Відомості».",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, коротше на {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, довше на {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Тривалість {video_length}: коротше за еталон ({length}) на {difference}.",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Тривалість {video_length}: довше за еталон ({length}) на {difference}.",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Нічого не обчислено: {name} не можна порівняти з еталоном.",
   "Black bars": "Чорні смуги",
   "Scaling": "Масштабування",
   "Video bitrate": "Бітрейт відео",
@@ -1594,7 +1602,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Натисніть «Прибрати всі» ще раз, щоб прибрати {count} відео. Збережені результати лишаються.", "Натисніть «Прибрати всі» ще раз, щоб прибрати всі {count} відео. Збережені результати лишаються.", "Натисніть «Прибрати всі» ще раз, щоб прибрати всі {count} відео. Збережені результати лишаються."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Натисніть «Почати знову» ще раз, щоб очистити еталон і прибрати {count} відео. Збережені результати лишаються.", "Натисніть «Почати знову» ще раз, щоб очистити еталон і прибрати всі {count} відео. Збережені результати лишаються.", "Натисніть «Почати знову» ще раз, щоб очистити еталон і прибрати всі {count} відео. Збережені результати лишаються."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} тестове відео відрізняється за тривалістю від еталона ({length}).", "{count} тестові відео відрізняються за тривалістю від еталона ({length}).", "{count} тестових відео відрізняються за тривалістю від еталона ({length})."],
   "{count} shown": ["показано {count}", "показано {count}", "показано {count}"],
   "{count} ticked": ["позначено {count}", "позначено {count}", "позначено {count}"],
   "{shown} of {count} shown": ["показано {shown} з {count}", "показано {shown} з {count}", "показано {shown} з {count}"],
@@ -1632,11 +1639,6 @@
    "{count} тест роздільності належав попередньому вихідному відео й був прибраний:\n\n",
    "{count} тести роздільності належали попередньому вихідному відео й були прибрані:\n\n",
    "{count} тестів роздільності належали попередньому вихідному відео й були прибрані:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} тестове відео відрізняється за тривалістю від еталона ({length}):\n\n",
-   "{count} тестові відео відрізняються за тривалістю від еталона ({length}):\n\n",
-   "{count} тестових відео відрізняються за тривалістю від еталона ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "Читання {count} відео...",

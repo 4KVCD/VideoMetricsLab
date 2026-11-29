@@ -712,6 +712,8 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         set_row_status(row, RowState::failed, error);
         item->setText(app::tr("Probe failed"));
         item->setToolTip(error);
+        item->setIcon(QIcon());  // a length mark of the video as it was read before
+        item->setData(Qt::AccessibleTextRole, QVariant());
         item->setForeground(theme::color("failed"));
         distorted_table_->item(row, col_bitrate)->setText(QString());
         scaling_item->setText(QString());
@@ -720,21 +722,17 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         scaling_item->setData(Qt::AccessibleTextRole, QVariant());
         set_row_black_bars(row, true);
     } else {
-        item->setText(media_info_string(*info));
+        // Its length too, as the reference's line has it: a test video's was
+        // nowhere on the Videos tab.
+        const QString length = length_string(*info);
+        item->setText(media_info_string(*info) + (length.isEmpty() ? QString() : "  (" + length + ")"));
         // Back to normal text: the placeholder shown while probing greys the
         // cell, and leaving it grey makes a probed row look disabled.
         theme::foreground(item, std::nullopt);
-        const QString grain = film_grain_note(*info);
-        QStringList tip;
-        for (const QString& line : {length_string(*info), grain}) {
-            if (!line.isEmpty()) {
-                tip.append(line);
-            }
-        }
-        item->setToolTip(tip.join('\n'));
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
+        mark_row_length(row);  // its tooltip: the film grain, and its length against the reference's
         set_row_scaling(row);
         if (row_data.analysis_status == RowState::reading) {
             row_data.analysis_status.reset();
@@ -1061,46 +1059,100 @@ void MainWindow::ask_new_frame_rates() {
 
 void MainWindow::refresh_length_note() {
     // Told as the videos are added, not only when Calculate metrics refuses
-    // them (pair_problem), in the footer rather than a window: it is found
-    // again from the rows as they are, so it goes once they match, whichever
-    // was changed first (the reference, or the videos). Rows with scores were
-    // compared already; a row with a range end compares only that part; a
-    // stand-in row (a resolution test, a "Test both directions" companion) is
-    // its video's again. Calculate metrics' refusal of every ticked video
-    // (refused_note_) goes as they change: it was of the videos as they were.
+    // them (pair_problem), on Calculate metrics' line rather than in a
+    // window: it is found again from the rows as they are, so it goes once
+    // they match, whichever was changed first (the reference, or the videos).
+    // Calculate metrics' refusal of every ticked video (refused_note_) goes
+    // as they change: it was of the videos as they were.
+    //
+    // It names the video and says by how much, longer or shorter, and each
+    // such video is marked in its Media info cell (mark_row_length): it said
+    // only "1 test video does not last as long as the reference", which did
+    // not say which of several, nor how far apart (a frame, or ten seconds),
+    // and said "not as long" of a longer one too.
     refused_note_.clear();
     refused_note_tip_.clear();
-    QStringList names;
-    if (source_info_ && !source_info_->frame_rate_unknown() && source_info_->duration > 0) {
-        for (const std::shared_ptr<RowData>& row_data : rows_) {
-            if (row_data->media_path || !row_data->video_info || row_data->video_info->frame_rate_unknown()) {
-                continue;
-            }
-            const VideoInfo& info = *row_data->video_info;
-            if (!row_data->completed_run && row_data->options.range_end <= 0 && info.duration > 0 &&
-                !durations_match(*source_info_, info)) {
-                names.append("  " + name_of(row_data->path) + " (" + length_string(info) + ")");
-            }
+    const QString length = source_info_ ? length_string(*source_info_) : QString();
+    QStringList lines;
+    std::optional<std::pair<QString, double>> only;  // the one video, while there is one
+    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
+        mark_row_length(row);
+        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        const std::optional<double> apart = length_mismatch(row_data);
+        if (!apart) {
+            continue;
         }
+        const QString name = name_of(row_data.path);
+        const std::vector<app::NamedValue> values = {{"name", name},
+                                                     {"video_length", length_string(*row_data.video_info)},
+                                                     {"difference", length_difference_string(std::abs(*apart))}};
+        lines.append(*apart < 0 ? app::tr("{name}: {video_length}, {difference} shorter", values)
+                                : app::tr("{name}: {video_length}, {difference} longer", values));
+        only = lines.size() == 1 ? std::optional(std::pair(name, *apart)) : std::nullopt;
     }
-    if (names.isEmpty()) {
+    if (lines.isEmpty()) {
         length_note_.clear();
         length_note_tip_.clear();
     } else {
-        const auto count = static_cast<long long>(names.size());
-        const QString length = length_string(*source_info_);
-        length_note_ = ntr("{count} test video does not last as long as the reference ({length}).",
-                           "{count} test videos do not last as long as the reference ({length}).", count,
-                           {{"length", length}});
-        length_note_tip_ =
-            ntr("{count} test video does not last as long as the reference ({length}):\n\n",
-                "{count} test videos do not last as long as the reference ({length}):\n\n", count,
-                {{"length", length}}) +
-            names.join("\n") +
-            app::tr("\n\nCalculating metrics needs a range within both videos (Range, under Video preparation). "
-                    "Video Compare shows the part they share.");
+        if (only) {
+            const QString difference = length_difference_string(std::abs(only->second));
+            const std::vector<app::NamedValue> values = {
+                {"name", only->first}, {"difference", difference}, {"length", length}};
+            length_note_ = only->second < 0
+                               ? app::tr("{name} is {difference} shorter than the reference ({length}).", values)
+                               : app::tr("{name} is {difference} longer than the reference ({length}).", values);
+        } else {
+            length_note_ = app::tr("Test videos are not the reference's length ({length}): each is marked in Media "
+                                   "info.",
+                                   {{"length", length}});
+        }
+        length_note_tip_ = lines.join("\n") +
+                           app::tr("\n\nCalculating metrics needs a range within both videos (Range, under Video "
+                                   "preparation). Video Compare shows the part they share.");
     }
     show_footer_note();
+}
+
+std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const {
+    // Rows with scores were compared already; a row with a range end
+    // compares only that part; a stand-in row (a resolution test, a "Test
+    // both directions" companion) is its video's again.
+    if (!source_info_ || source_info_->frame_rate_unknown() || source_info_->duration <= 0 || row_data.media_path ||
+        !row_data.video_info || row_data.video_info->frame_rate_unknown() || row_data.completed_run ||
+        row_data.options.range_end > 0) {
+        return std::nullopt;
+    }
+    const VideoInfo& info = *row_data.video_info;
+    if (info.duration <= 0 || durations_match(*source_info_, info)) {
+        return std::nullopt;
+    }
+    return info.duration - source_info_->duration;
+}
+
+void MainWindow::mark_row_length(int row) {
+    QTableWidgetItem* item = distorted_table_->item(row, col_info);
+    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+    if (item == nullptr || !row_data.video_info) {
+        return;  // not read yet, or could not be: its cell says so (set_row_info)
+    }
+    QStringList tip;
+    if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
+        tip.append(grain);
+    }
+    const std::optional<double> apart = length_mismatch(row_data);
+    if (apart) {
+        const std::vector<app::NamedValue> values = {{"video_length", length_string(*row_data.video_info)},
+                                                     {"difference", length_difference_string(std::abs(*apart))},
+                                                     {"length", length_string(*source_info_)}};
+        tip.prepend(*apart < 0
+                        ? app::tr("Lasts {video_length}: {difference} shorter than the reference ({length}).", values)
+                        : app::tr("Lasts {video_length}: {difference} longer than the reference ({length}).", values));
+    }
+    item->setToolTip(tip.join("\n\n"));
+    // The app's warning glyph (warning_icon); a screen reader still reads
+    // the sign ("warning sign") first.
+    item->setIcon(apart ? warning_icon() : QIcon());
+    item->setData(Qt::AccessibleTextRole, apart ? QString::fromUtf8("\xE2\x9A\xA0 ") + item->text() : QVariant());
 }
 
 void MainWindow::show_footer_note() {

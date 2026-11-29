@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Testovací videa k porovnání s referenčním. Zaškrtněte řádky, které chcete spočítat; vyberte řádky a upravte jejich nastavení níže. Záhlaví sloupců metrik platí pro všechny řádky.",
   "File name": "Název souboru",
   "Media info": "Informace o médiu",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} je o {difference} kratší než reference ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} je o {difference} delší než reference ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Testovací videa nemají délku reference ({length}): každé je označeno v Informacích o médiu.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, o {difference} kratší",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, o {difference} delší",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Trvá {video_length}: o {difference} kratší než reference ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Trvá {video_length}: o {difference} delší než reference ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Nic nespočítáno: {name} nelze porovnat s referencí.",
   "Black bars": "Černé pruhy",
   "Scaling": "Změna velikosti",
   "Video bitrate": "Bitrate videa",
@@ -1594,7 +1602,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Dalším kliknutím na „Odebrat vše“ odeberete {count} video. Uložené výsledky zůstanou.", "Dalším kliknutím na „Odebrat vše“ odeberete všechna {count} videa. Uložené výsledky zůstanou.", "Dalším kliknutím na „Odebrat vše“ odeberete všech {count} videí. Uložené výsledky zůstanou."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete {count} video. Uložené výsledky zůstanou.", "Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete všechna {count} videa. Uložené výsledky zůstanou.", "Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete všech {count} videí. Uložené výsledky zůstanou."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} testovací video netrvá stejně dlouho jako reference ({length}).", "{count} testovací videa netrvají stejně dlouho jako reference ({length}).", "{count} testovacích videí netrvá stejně dlouho jako reference ({length})."],
   "{count} shown": ["{count} zobrazena", "{count} zobrazeny", "{count} zobrazeno"],
   "{count} ticked": ["{count} zaškrtnuta", "{count} zaškrtnuty", "{count} zaškrtnuto"],
   "{shown} of {count} shown": ["zobrazeno {shown} z {count}", "zobrazeno {shown} z {count}", "zobrazeno {shown} z {count}"],
@@ -1632,11 +1639,6 @@
    "{count} test rozlišení patřil k předchozímu zdroji a byl odebrán:\n\n",
    "{count} testy rozlišení patřily k předchozímu zdroji a byly odebrány:\n\n",
    "{count} testů rozlišení patřilo k předchozímu zdroji a bylo odebráno:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} testovací video netrvá stejně dlouho jako reference ({length}):\n\n",
-   "{count} testovací videa netrvají stejně dlouho jako reference ({length}):\n\n",
-   "{count} testovacích videí netrvá stejně dlouho jako reference ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "Čte se {count} video...",

@@ -29,6 +29,12 @@ QString length_string(const VideoInfo& info) {
     return info.frame_rate_unknown() ? QString() : QString::fromStdString(format_hms(info.duration, 1));
 }
 
+QString length_difference_string(double seconds) {
+    // Under a minute as it is shown, to the millisecond: 59.9996 s is 1:00.
+    return std::round(seconds * 1000) < 60'000 ? QString::fromStdString(std::format("{:.3f} s", seconds))
+                                                : QString::fromStdString(format_hms(seconds, 3));
+}
+
 QString film_grain_note(const VideoInfo& info) {
     const FilmGrainScoring grain = effective_film_grain(info);
     if (grain.scoring == GrainScoring::none) {

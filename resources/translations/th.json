@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "วิดีโอทดสอบที่จะเปรียบเทียบกับวิดีโออ้างอิง ทำเครื่องหมายแถวเพื่อคำนวณ เลือกแถวเพื่อแก้ไขการตั้งค่าด้านล่าง หัวคอลัมน์เมตริกใช้กับทุกแถว",
   "File name": "ชื่อไฟล์",
   "Media info": "ข้อมูลสื่อ",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} สั้นกว่าต้นฉบับ ({length}) อยู่ {difference}",
+  "{name} is {difference} longer than the reference ({length}).": "{name} ยาวกว่าต้นฉบับ ({length}) อยู่ {difference}",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "วิดีโอทดสอบมีความยาวไม่เท่ากับต้นฉบับ ({length}): แต่ละรายการมีเครื่องหมายในข้อมูลสื่อ",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length} สั้นกว่า {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length} ยาวกว่า {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "ยาว {video_length}: สั้นกว่าต้นฉบับ ({length}) อยู่ {difference}",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "ยาว {video_length}: ยาวกว่าต้นฉบับ ({length}) อยู่ {difference}",
+  "Nothing calculated: {name} cannot be compared with the reference.": "ไม่ได้คำนวณ: {name} เปรียบเทียบกับต้นฉบับไม่ได้",
   "Black bars": "แถบดำ",
   "Scaling": "ปรับขนาด",
   "Video bitrate": "บิตเรตวิดีโอ",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["คลิก \"นำออกทั้งหมด\" อีกครั้งเพื่อนำวิดีโอ {count} รายการออก ผลลัพธ์ที่บันทึกยังคงอยู่"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["คลิก \"เริ่มใหม่\" อีกครั้งเพื่อล้างวิดีโออ้างอิงและนำวิดีโอ {count} รายการออก ผลลัพธ์ที่บันทึกยังคงอยู่"],
-  "{count} test video does not last as long as the reference ({length}).": ["วิดีโอทดสอบ {count} รายการมีความยาวไม่เท่ากับต้นฉบับ ({length})"],
   "{count} shown": ["แสดง {count}"],
   "{count} ticked": ["ทำเครื่องหมาย {count}"],
   "{shown} of {count} shown": ["แสดง {shown} จาก {count}"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "การทดสอบความละเอียด {count} รายการเป็นของต้นฉบับก่อนหน้า และถูกนำออก:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "วิดีโอทดสอบ {count} รายการมีความยาวไม่เท่ากับต้นฉบับ ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "กำลังอ่านวิดีโอ {count} รายการ..."

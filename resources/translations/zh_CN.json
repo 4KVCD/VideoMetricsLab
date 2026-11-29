@@ -505,6 +505,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "要与参考视频对比的测试视频。勾选行以计算；选中行可在下方编辑其设置。指标列标题的勾选适用于所有行。",
   "File name": "文件名",
   "Media info": "媒体信息",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} 比参考视频（{length}）短 {difference}。",
+  "{name} is {difference} longer than the reference ({length}).": "{name} 比参考视频（{length}）长 {difference}。",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "测试视频的长度与参考视频（{length}）不同：每个都已在媒体信息中标出。",
+  "{name}: {video_length}, {difference} shorter": "{name}：{video_length}，短 {difference}",
+  "{name}: {video_length}, {difference} longer": "{name}：{video_length}，长 {difference}",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "时长 {video_length}：比参考视频（{length}）短 {difference}。",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "时长 {video_length}：比参考视频（{length}）长 {difference}。",
+  "Nothing calculated: {name} cannot be compared with the reference.": "未计算任何内容：{name} 无法与参考视频比较。",
   "Black bars": "黑边",
   "Scaling": "缩放",
   "Video bitrate": "视频码率",
@@ -1576,7 +1584,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["再次单击“全部移除”以移除全部 {count} 个视频。已保存的结果会保留。"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["再次单击“重新开始”以清除参考视频并移除全部 {count} 个视频。已保存的结果会保留。"],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} 个测试视频的长度与参考视频（{length}）不同。"],
   "{count} shown": ["已显示 {count} 个"],
   "{count} ticked": ["已勾选 {count} 个"],
   "{shown} of {count} shown": ["已显示 {shown}/{count} 个"],
@@ -1602,9 +1609,6 @@
   ],
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} 个分辨率测试属于之前的源视频，已被移除：\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} 个测试视频的长度与参考视频（{length}）不同：\n\n"
   ],
   "Reading {count} video...": [
    "正在读取 {count} 个视频..."

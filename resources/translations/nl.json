@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Testvideo's om met de referentie te vergelijken. Vink rijen aan om ze te berekenen; selecteer rijen om hun instellingen hieronder aan te passen. Kolomkoppen van metrieken gelden voor elke rij.",
   "File name": "Bestandsnaam",
   "Media info": "Media-info",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} is {difference} korter dan de referentie ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} is {difference} langer dan de referentie ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Testvideo's zijn niet zo lang als de referentie ({length}): elk is gemarkeerd bij Media-info.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, {difference} korter",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, {difference} langer",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Duurt {video_length}: {difference} korter dan de referentie ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Duurt {video_length}: {difference} langer dan de referentie ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Niets berekend: {name} kan niet met de referentie worden vergeleken.",
   "Black bars": "Zwarte balken",
   "Scaling": "Schalen",
   "Video bitrate": "Videobitrate",
@@ -1585,7 +1593,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Klik nogmaals op 'Alles verwijderen' om {count} video te verwijderen. Opgeslagen resultaten blijven bewaard.", "Klik nogmaals op 'Alles verwijderen' om alle {count} video's te verwijderen. Opgeslagen resultaten blijven bewaard."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Klik nogmaals op 'Opnieuw beginnen' om de referentie leeg te maken en {count} video te verwijderen. Opgeslagen resultaten blijven bewaard.", "Klik nogmaals op 'Opnieuw beginnen' om de referentie leeg te maken en alle {count} video's te verwijderen. Opgeslagen resultaten blijven bewaard."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} testvideo duurt niet even lang als de referentie ({length}).", "{count} testvideo's duren niet even lang als de referentie ({length})."],
   "{count} shown": ["{count} getoond", "{count} getoond"],
   "{count} ticked": ["{count} aangevinkt", "{count} aangevinkt"],
   "{shown} of {count} shown": ["{shown} van {count} getoond", "{shown} van {count} getoond"],
@@ -1617,10 +1624,6 @@
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} resolutietest hoorde bij de vorige bron en is verwijderd:\n\n",
    "{count} resolutietests hoorden bij de vorige bron en zijn verwijderd:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} testvideo duurt niet even lang als de referentie ({length}):\n\n",
-   "{count} testvideo's duren niet even lang als de referentie ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "{count} video lezen...",

@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "A referenciával összehasonlítandó tesztvideók. Jelölje be a sorokat a számításhoz; jelölje ki őket a beállításaik lenti szerkesztéséhez. A metrikaoszlopok fejlécei minden sorra érvényesek.",
   "File name": "Fájlnév",
   "Media info": "Médiaadatok",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} {difference} értékkel rövidebb a referenciánál ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} {difference} értékkel hosszabb a referenciánál ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "A tesztvideók hossza eltér a referenciáétól ({length}): mindegyik meg van jelölve a Médiaadatoknál.",
+  "{name}: {video_length}, {difference} shorter": "{name}: {video_length}, {difference} értékkel rövidebb",
+  "{name}: {video_length}, {difference} longer": "{name}: {video_length}, {difference} értékkel hosszabb",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Hossza {video_length}: {difference} értékkel rövidebb a referenciánál ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Hossza {video_length}: {difference} értékkel hosszabb a referenciánál ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Nincs számítás: {name} nem hasonlítható össze a referenciával.",
   "Black bars": "Fekete sávok",
   "Scaling": "Átméretezés",
   "Video bitrate": "Videó bitrátája",
@@ -1585,7 +1593,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Kattintson ismét az „Összes eltávolítása” gombra {count} videó eltávolításához. A mentett eredmények megmaradnak.", "Kattintson ismét az „Összes eltávolítása” gombra mind a(z) {count} videó eltávolításához. A mentett eredmények megmaradnak."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Kattintson ismét az „Újrakezdés” gombra a referencia törléséhez és {count} videó eltávolításához. A mentett eredmények megmaradnak.", "Kattintson ismét az „Újrakezdés” gombra a referencia törléséhez és mind a(z) {count} videó eltávolításához. A mentett eredmények megmaradnak."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} tesztvideó nem olyan hosszú, mint a referencia ({length}).", "{count} tesztvideó nem olyan hosszú, mint a referencia ({length})."],
   "{count} shown": ["{count} látható", "{count} látható"],
   "{count} ticked": ["{count} bejelölve", "{count} bejelölve"],
   "{shown} of {count} shown": ["{shown}/{count} látható", "{shown}/{count} látható"],
@@ -1617,10 +1624,6 @@
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} felbontásteszt az előző forráshoz tartozott, ezért eltávolítva:\n\n",
    "{count} felbontásteszt az előző forráshoz tartozott, ezért eltávolítva:\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} tesztvideó nem olyan hosszú, mint a referencia ({length}):\n\n",
-   "{count} tesztvideó nem olyan hosszú, mint a referencia ({length}):\n\n"
   ],
   "Reading {count} video...": [
    "{count} videó olvasása...",

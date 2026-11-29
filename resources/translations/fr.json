@@ -510,6 +510,14 @@
   "Test videos to compare against the reference. Check rows to calculate; select rows to edit their settings below. Metric header shortcuts apply to all rows.": "Vidéos de test à comparer à la référence. Cochez des lignes pour les calculer ; sélectionnez des lignes pour modifier leurs paramètres ci-dessous. Les en-têtes des métriques s'appliquent à toutes les lignes.",
   "File name": "Nom du fichier",
   "Media info": "Infos média",
+  "{name} is {difference} shorter than the reference ({length}).": "{name} dure {difference} de moins que la référence ({length}).",
+  "{name} is {difference} longer than the reference ({length}).": "{name} dure {difference} de plus que la référence ({length}).",
+  "Test videos are not the reference's length ({length}): each is marked in Media info.": "Les vidéos de test n'ont pas la durée de la référence ({length}) : chacune est signalée dans Infos média.",
+  "{name}: {video_length}, {difference} shorter": "{name} : {video_length}, {difference} de moins",
+  "{name}: {video_length}, {difference} longer": "{name} : {video_length}, {difference} de plus",
+  "Lasts {video_length}: {difference} shorter than the reference ({length}).": "Dure {video_length} : {difference} de moins que la référence ({length}).",
+  "Lasts {video_length}: {difference} longer than the reference ({length}).": "Dure {video_length} : {difference} de plus que la référence ({length}).",
+  "Nothing calculated: {name} cannot be compared with the reference.": "Rien de calculé : {name} ne peut pas être comparée à la référence.",
   "Black bars": "Bandes noires",
   "Scaling": "Mise à l'échelle",
   "Video bitrate": "Débit vidéo",
@@ -1585,7 +1593,6 @@
   ],
   "Click Remove all again to remove {count} video. Saved results are kept.": ["Cliquez de nouveau sur « Tout retirer » pour retirer {count} vidéo. Les résultats enregistrés sont conservés.", "Cliquez de nouveau sur « Tout retirer » pour retirer les {count} vidéos. Les résultats enregistrés sont conservés."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Cliquez de nouveau sur « Recommencer » pour vider la référence et retirer {count} vidéo. Les résultats enregistrés sont conservés.", "Cliquez de nouveau sur « Recommencer » pour vider la référence et retirer les {count} vidéos. Les résultats enregistrés sont conservés."],
-  "{count} test video does not last as long as the reference ({length}).": ["{count} vidéo de test ne dure pas aussi longtemps que la référence ({length}).", "{count} vidéos de test ne durent pas aussi longtemps que la référence ({length})."],
   "{count} shown": ["{count} affichée", "{count} affichées"],
   "{count} ticked": ["{count} cochée", "{count} cochées"],
   "{shown} of {count} shown": ["{shown} sur {count} affichée", "{shown} sur {count} affichées"],
@@ -1617,10 +1624,6 @@
   "{count} resolution test belonged to the previous source and has been removed:\n\n": [
    "{count} test de résolution appartenait à la source précédente et a été retiré :\n\n",
    "{count} tests de résolution appartenaient à la source précédente et ont été retirés :\n\n"
-  ],
-  "{count} test video does not last as long as the reference ({length}):\n\n": [
-   "{count} vidéo de test ne dure pas aussi longtemps que la référence ({length}) :\n\n",
-   "{count} vidéos de test ne durent pas aussi longtemps que la référence ({length}) :\n\n"
   ],
   "Reading {count} video...": [
    "Lecture de {count} vidéo...",
