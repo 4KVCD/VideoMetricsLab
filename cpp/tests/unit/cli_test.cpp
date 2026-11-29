@@ -1195,7 +1195,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
     const std::vector<Summaries> summaries = summarize(videos);
     const SegmentRules segments = segment_rules(parsed.compare);
 
-    const std::vector<GateCheck> checks = gate_checks(scored, summaries[0], rules, &segments);
+    const std::vector<GateCheck> checks = gate_checks(gate_video(scored), summaries[0], rules, &segments);
     ASSERT_EQ(checks.size(), 4u);
     EXPECT_EQ(checks[0].value, 80.0);
     EXPECT_EQ(checks[0].passed, false);  // a mean of 80
@@ -1212,7 +1212,7 @@ TEST(CommandLine, QualityGatesCheckEachVideo) {
     EXPECT_FALSE(gate["checks"][3].contains("metric"));
 
     const std::vector<GateCheck> unscored =
-        gate_checks(failed, summaries[1], read_gate_rules("vmaf_hdr>=50,vmaf>=85"), nullptr);
+        gate_checks(gate_video(failed), summaries[1], read_gate_rules("vmaf_hdr>=50,vmaf>=85"), nullptr);
     EXPECT_FALSE(unscored[0].passed);  // not applicable: left out of the gate
     EXPECT_EQ(unscored[1].passed, false);
     EXPECT_EQ(unscored[1].why, "Vulkan ran out of memory.");

@@ -8,8 +8,12 @@ add_library(vml_application STATIC
     src/deadlines.cpp
     src/metric_availability.cpp
     src/pair_job.cpp
+    src/encoding_loop.cpp
+    src/quality_gates.cpp
     src/session.cpp
+    src/stills.cpp
     src/task_pool.cpp
+    src/text_table.cpp
     src/video_reader.cpp
     src/write_queue.cpp
 )

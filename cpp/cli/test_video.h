@@ -16,29 +16,10 @@
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
+#include "vml/stills.h"
 #include "vml/video.h"
 
 namespace vml::cli {
-
-// A frame to make stills of: where, and why (the metrics whose worst dips
-// it is the worst frame of, or the weak segment it is the worst frame of).
-struct StillFrame {
-    int frame = 0;
-    double time = 0.0;
-    std::string from;                  // "worst" or "segment"
-    std::vector<std::string> metrics;  // the metrics that chose it, in the app's order
-    std::optional<double> score;       // the first of them's score there
-    std::optional<int> segment;        // for "segment": its index in weak_segments' list
-};
-
-// A frame's stills --stills wrote (stills.h): the reference's, the test
-// video's, and the two side by side.
-struct VideoStill {
-    StillFrame frame;
-    std::filesystem::path reference;
-    std::filesystem::path test;
-    std::filesystem::path side_by_side;
-};
 
 struct TestVideo {
     std::filesystem::path path;

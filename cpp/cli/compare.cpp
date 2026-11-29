@@ -2418,7 +2418,8 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
         const bool on_segments = arguments.fail_on_segments && !rules.conditions.empty();
         for (std::size_t v = 0; v < videos.size(); ++v) {
             TestVideo& video = videos[v];
-            video.checks = gate_checks(video, summaries[v], arguments.require, on_segments ? &rules : nullptr);
+            video.checks =
+                gate_checks(gate_video(video), summaries[v], arguments.require, on_segments ? &rules : nullptr);
             if (!gate_passed(video.checks)) {
                 std::string failing;
                 for (const GateCheck& check : video.checks) {

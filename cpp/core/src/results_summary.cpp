@@ -137,6 +137,12 @@ std::optional<double> summary_number(const Json& number) {
     return number.get<double>();
 }
 
+const std::vector<std::string>& summary_statistics() {
+    static const std::vector<std::string> names{
+        "score", "median", "min", "max", "worst_10_percent", "worst_5_percent", "worst_1_percent", "worst_0.1_percent"};
+    return names;
+}
+
 std::optional<Json> metric_summary(const ComparisonResult& result, const std::string& key) {
     const MetricDefinition& definition = metric_definition(key);
     if (const SequenceMetricResult* sequence = result.metric_results.sequence(key)) {
