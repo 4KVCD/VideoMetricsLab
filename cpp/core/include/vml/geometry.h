@@ -118,7 +118,9 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
 
 // Whether two videos last as long, to within a tenth of a second or two
 // frames: compared to their end, neither has frames the other lacks. A run
-// over the whole videos (no range end) needs it.
+// over the whole videos (no range end) needs it. Each from its first frame
+// (VideoInfo::length_seconds), as their frames are paired: a cut whose first
+// frame comes at 0.167 s lasts as long as its re-encode starting at 0.
 bool durations_match(const VideoInfo& source, const VideoInfo& distorted);
 
 // What is wrong with a video whose frame rate is not known
