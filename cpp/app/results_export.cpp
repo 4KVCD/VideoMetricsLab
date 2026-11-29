@@ -418,31 +418,24 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         // By the conditions on the video's metrics, as the Weak segments
         // dialog and the command line take them; the rest are said.
         const BundleVideo& video = videos.front();
-        std::vector<WeakCondition> left_out;
-        SegmentRules used = scored_rules(video.result->metric_results, rules, &left_out);
-        if (used.conditions.empty()) {
+        SegmentRules given = rules;
+        if (scored_rules(video.result->metric_results, rules).conditions.empty()) {
             // None of the profile's on this video's metrics: one on the metric
             // Metric Graphs shows where it is scored, else on its first, as
             // the Worst Frames tab and the command line's --segments saved
-            // start (default_weak_condition).
+            // start (default_weak_condition); the profile's are said left out.
             if (const MetricDefinition* fallback =
                     starting_metric(scored_keys({video.result.get()}), settings.graph_metric)) {
-                used.conditions = {default_weak_condition(*fallback)};
+                given.conditions.push_back(default_weak_condition(*fallback));
             }
         }
-        const std::vector<WeakSegment> segments = weak_segments(*video.result, used);
-        // Named after the metrics used; after the profile's where it has none.
-        const std::string stem =
-            suggested_file_name(video.label,
-                                "." + qt_text(segments_file_suffix(used.conditions.empty() ? rules : used)))
-                .toStdString();
+        const VideoSegmentsFile file = video_segments_file(*video.result, given, json, csv);
+        const std::string stem = suggested_file_name(video.label, "." + qt_text(file.suffix)).toStdString();
         if (json) {
-            files.push_back(
-                {stem + ".json",
-                 python_json_dumps(segments_file_json(*video.result, segments, used, left_out)) + "\n"});
+            files.push_back({stem + ".json", file.json});
         }
         if (csv) {
-            files.push_back({stem + ".csv", segments_csv(segments, used)});
+            files.push_back({stem + ".csv", file.csv});
         }
     }
     return files;

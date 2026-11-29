@@ -36,6 +36,11 @@ const std::vector<std::string>& score_summary_column_keys();
 // A column's heading, in English (the CSV's, and the window's before it is
 // translated).
 std::string score_summary_heading(const std::string& key);
+// The columns of score_summary_column_keys that are statistics of a score's
+// frames ("median" to "worst_0_1"), in their order, and one of them of
+// `stats`.
+const std::vector<std::string>& score_stat_keys();
+double score_stat(const ScoreStats& stats, const std::string& key);
 
 // One metric's score of a comparison.
 struct ScoreSummaryRow {

@@ -339,21 +339,17 @@ bool write_segment_files(std::vector<TestVideo>& videos, const SegmentRules& rul
         if (!video.result) {
             continue;
         }
-        // By the conditions on metrics it has scores for, as the window's
-        // exports: the rest are said in the JSON.
-        std::vector<WeakCondition> left_out;
-        const SegmentRules used = scored_rules(video.result->metric_results, rules, &left_out);
-        const std::vector<WeakSegment> segments = weak_segments(*video.result, used);
-        // Named after the conditions' metrics, as the window names them.
-        const std::string suffix = "." + segments_file_suffix(used.conditions.empty() ? rules : used);
+        // As the window's exports make it: by the conditions on metrics it
+        // has scores for, the rest said in the JSON.
+        const VideoSegmentsFile file = video_segments_file(*video.result, rules, true, true);
+        const std::string suffix = "." + file.suffix;
         const std::vector<std::filesystem::path> paths =
             unique_output_paths(folder, video.file_stem(), {suffix + ".json", suffix + ".csv"}, reserved);
         try {
-            if (const std::optional<std::string> wrong =
-                    write_json_file(paths[0], segments_file_json(*video.result, segments, used, left_out))) {
+            if (const std::optional<std::string> wrong = write_bytes_file(paths[0], file.json)) {
                 throw std::runtime_error(*wrong);
             }
-            write_file_whole(paths[1], segments_csv(segments, used));
+            write_file_whole(paths[1], file.csv);
         } catch (const std::exception& failure) {
             failed(video.name() + ": the segment files could not be written (" + failure.what() + ")");
             written = false;

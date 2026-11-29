@@ -108,6 +108,21 @@ const std::vector<std::string>& score_summary_column_keys() {
     return keys;
 }
 
+const std::vector<std::string>& score_stat_keys() {
+    static const std::vector<std::string> keys = [] {
+        std::vector<std::string> stats;
+        for (const std::string& key : score_summary_column_keys()) {
+            if (stat_of(key)) {
+                stats.push_back(key);
+            }
+        }
+        return stats;
+    }();
+    return keys;
+}
+
+double score_stat(const ScoreStats& stats, const std::string& key) { return stats.*(stat_of(key).value()); }
+
 std::string score_summary_heading(const std::string& key) {
     for (const Tail& tail : tails) {
         if (key == tail.key) {

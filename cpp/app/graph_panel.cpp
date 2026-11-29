@@ -49,7 +49,9 @@
 #include "vml/number_format.h"
 #include "vml/options.h"
 #include "vml/python_json.h"
+#include "vml/results_summary.h"
 #include "vml/run_file.h"
+#include "vml/score_summary.h"
 #include "vml/stats.h"
 #include "vml/time_format.h"
 
@@ -2380,18 +2382,37 @@ void GraphPanel::refresh_stats_table() {
 
 // -------------------------------------------------------------- exports
 
+std::vector<GraphPanel::ShownStats> GraphPanel::shown_stats() {
+    const MetricDefinition& metric = current_metric();
+    const MetricPage* page = pages_.at(std::string(metric.key));
+    // The table's statistics: of a frame range when one is chosen (issue #17).
+    const std::optional<std::pair<int, int>> range = selected_frames();
+    std::vector<ShownStats> shown;
+    for (const auto& [id, curve] : page->curves()) {
+        const auto entry = entries_.find(id);
+        if (!curve.visible || entry == entries_.end()) {
+            continue;
+        }
+        std::optional<double> whole;
+        if (metric.kind == MetricKind::sequence && !range) {
+            // No whole-video score for part of a video.
+            if (const auto overall = entry->second.means.find(std::string(metric.key));
+                overall != entry->second.means.end()) {
+                whole = overall->second;
+            }
+        }
+        shown.push_back(
+            {&entry->second, range ? stats_of(scores_in_range(curve, *range), metric) : curve.stats, whole});
+    }
+    return shown;
+}
+
 std::pair<std::vector<QString>, std::vector<std::tuple<QString, QColor, std::vector<QString>>>>
 GraphPanel::export_table() {
     // The exported image's table: its headings, and (label, colour, cells)
     // for each line drawn on the chart.
     const MetricDefinition& metric = current_metric();
-    const MetricPage* page = pages_.at(std::string(metric.key));
-    std::vector<std::pair<const SeriesEntry*, const MetricCurve*>> shown;
-    for (const auto& [id, curve] : page->curves()) {
-        if (const auto entry = entries_.find(id); curve.visible && entry != entries_.end()) {
-            shown.emplace_back(&entry->second, &curve);
-        }
-    }
+    const std::vector<ShownStats> shown = shown_stats();
     if (shown.empty()) {
         return {};
     }
@@ -2411,19 +2432,13 @@ GraphPanel::export_table() {
         // CVVDP's score: the whole video's JOD takes its place.
         headers[1] = app::tr("Whole video");
     }
-    // The table's statistics: of a frame range when one is chosen (issue #17).
-    const std::optional<std::pair<int, int>> range = selected_frames();
     std::vector<std::tuple<QString, QColor, std::vector<QString>>> rows;
-    for (const auto& [entry, curve] : shown) {
-        std::vector<QString> cells =
-            statistics_cells(range ? stats_of(scores_in_range(*curve, *range), metric) : curve->stats, metric);
+    for (const ShownStats& line : shown) {
+        std::vector<QString> cells = statistics_cells(line.stats, metric);
         if (per_video) {
-            // No whole-video score for part of a video.
-            const auto overall = entry->means.find(std::string(metric.key));
-            cells[0] = qt_text(metric.format_value(range || overall == entry->means.end() ? std::nullopt
-                                                                                          : overall->second));
+            cells[0] = qt_text(metric.format_value(line.whole));
         }
-        rows.emplace_back(entry->label, entry->color, std::move(cells));
+        rows.emplace_back(line.entry->label, line.entry->color, std::move(cells));
     }
     return {std::move(headers), std::move(rows)};
 }
@@ -2540,20 +2555,38 @@ QString GraphPanel::statistics_stem() const {
 }
 
 std::string GraphPanel::statistics_text(bool json) {
-    const auto [headers, rows] = export_table();
-    const std::string key(current_metric().key);
+    const MetricDefinition& metric = current_metric();
+    const std::string key(metric.key);
     std::string text;
     if (json) {
-        // As the per-frame scores' JSON: the columns, then a list a row.
-        nlohmann::ordered_json columns = nlohmann::ordered_json::array();
-        for (const QString& header : headers) {
-            columns.push_back(header.toStdString());
+        // As the per-frame scores' JSON: the columns, then a list a row. The
+        // columns are keys, not the table's translated headings: "label",
+        // "mean" ("score", the whole video's, for a per-video metric), the
+        // score summary's statistics, then the score bands; the cells
+        // numbers (json_number), null where a line has no scored frame.
+        using Json = nlohmann::ordered_json;
+        const bool per_video = metric.kind == MetricKind::sequence;
+        Json columns = Json::array({"label", per_video ? "score" : "mean"});
+        for (const std::string& stat : score_stat_keys()) {
+            columns.push_back(stat);
         }
-        nlohmann::ordered_json list = nlohmann::ordered_json::array();
-        for (const auto& [label, colour, cells] : rows) {
-            nlohmann::ordered_json row = nlohmann::ordered_json::array({label.toStdString()});
-            for (const QString& cell : cells) {
-                row.push_back(cell.toStdString());
+        for (const Threshold& threshold : metric.thresholds) {
+            columns.push_back(threshold_label(threshold).toStdString());
+        }
+        Json list = Json::array();
+        for (const ShownStats& line : shown_stats()) {
+            const bool scored = line.stats.count > 0;
+            const std::optional<double> first = per_video ? line.whole
+                                                : scored  ? std::optional<double>(line.stats.mean)
+                                                          : std::nullopt;
+            Json row = Json::array({line.entry->label.toStdString(), json_number(first)});
+            for (const std::string& stat : score_stat_keys()) {
+                row.push_back(scored ? json_number(score_stat(line.stats, stat)) : Json(nullptr));
+            }
+            for (std::size_t band = 0; band < metric.thresholds.size(); ++band) {
+                row.push_back(scored && band < line.stats.thresholds.size()
+                                  ? json_number(line.stats.thresholds[band].percentage)
+                                  : Json(nullptr));
             }
             list.push_back(std::move(row));
         }
@@ -2566,6 +2599,7 @@ std::string GraphPanel::statistics_text(bool json) {
                    {"metric", key}, {"frames", frames}, {"columns", columns}, {"rows", list}}) +
                "\n";
     } else {
+        const auto [headers, rows] = export_table();
         // A cell with a comma or a quote in quotes, its quotes doubled.
         const auto cell = [](const QString& value) {
             if (!value.contains(QLatin1Char(',')) && !value.contains(QLatin1Char('"'))) {

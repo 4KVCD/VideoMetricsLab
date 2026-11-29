@@ -214,6 +214,18 @@ nlohmann::ordered_json segments_file_json(const ComparisonResult& result, const 
 // of one video by different metrics have names of their own.
 std::string segments_file_suffix(const SegmentRules& rules);
 
+// One video's segments file, as the Worst Frames tab, the window's exports
+// and the command line's --segments-dir write it: by the rules' conditions
+// on the metrics it has scores for (scored_rules), the others given in the
+// JSON's "left_out"; named after the metrics used, after the rules' own
+// where none are. Only the formats asked for are made.
+struct VideoSegmentsFile {
+    std::string suffix;  // "vmaf.segments", before ".json" or ".csv"
+    std::string json;    // segments_file_json as written, with its final line break
+    std::string csv;     // segments_csv
+};
+VideoSegmentsFile video_segments_file(const ComparisonResult& result, const SegmentRules& rules, bool json, bool csv);
+
 // The segments as CSV, a row per segment: first_frame, last_frame,
 // start_time, end_time, frames, then <metric>_min, _max and _mean.
 std::string segments_csv(const std::vector<WeakSegment>& segments, const SegmentRules& rules);
