@@ -219,6 +219,10 @@ struct CompletedRun {
     std::shared_ptr<const RunFacts> facts;
     std::shared_ptr<const RunRecord> record;
     bool from_saved_scores = false;
+    // With from_saved_scores, the metrics the saved scores held as they were
+    // found, before the row's own were kept beside them: those saved again
+    // with their frames once counted (MainWindow::resave_target_of).
+    std::vector<std::string> saved_keys;
 };
 
 // One row of the test-video table: the video, its options and its results.
@@ -873,14 +877,23 @@ private:
     void begin_run(const std::vector<int>& checked, std::vector<std::shared_ptr<RowData>> job_rows,
                    long long already_scored);
     void start_run(std::vector<VmafJob> jobs);
+    // A run that only counts saved_rows_'s frames, every checked row having
+    // its scores; and its end (on_run_ended).
+    void start_count_run(const std::vector<int>& checked);
+    void end_count_run();
     // Where job_rows_'s `row_data` saves its scores, as the run starts: none
     // for a raw stream's reference or a raw YUV file, which the saved scores
     // cannot know again.
     std::optional<SaveTarget> save_target_of(const RowData& row_data) const;
+    // Where a saved row's result `run` is saved again once its frames are
+    // counted: as save_target_of, with only the metrics its saved scores held.
+    std::optional<SaveTarget> resave_target_of(const RowData& row_data, const CompletedRun& run) const;
     // Each event of the run, on the window's thread, to its handler.
     void on_run_event(const RunEvent& event);
     void on_job_scores(const run_events::JobScores& scores);
     void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
+    void on_counting_saved(std::size_t count);
+    void on_saved_counted(const run_events::SavedCounted& counted);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
     bool confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows);
     // Starts waiting for the GPU checks the run needs, unless they are done:
@@ -946,8 +959,9 @@ private:
     // Sends the run's notification, where Settings > Notifications asks for
     // one (on_all_finished), and says how it went in the status bar and log.
     void notify_run_end();
-    // The run has ended, its saves written: on_all_finished, then the run is
-    // let go, and with it its jobs and the results they carry.
+    // The run has ended, its saves written: on_all_finished (end_count_run
+    // for a count run), then the run is let go, and with it its jobs and the
+    // results they carry.
     void on_run_ended();
 
     Settings settings_;
@@ -1058,6 +1072,19 @@ private:
     std::vector<VmafOptions> job_options_;
     std::vector<CvvdpSettings> job_cvvdp_;
     std::vector<std::optional<SaveTarget>> job_saves_;
+    // The checked rows answered by saved scores alone whose frames the run
+    // counts after its jobs (RunRequest::saved), each with the result whose
+    // copy it counts: a row that has another by then keeps that one.
+    struct SavedRow {
+        std::shared_ptr<RowData> row;
+        std::shared_ptr<CompletedRun> counted;
+    };
+    std::vector<SavedRow> saved_rows_;
+    // Whether the run only counts saved_rows_'s frames (start_count_run), and
+    // whether it is counting them now (run_events::CountingSaved).
+    bool counting_only_ = false;
+    bool counting_saved_ = false;
+    QString status_before_count_run_;
     int run_failed_count_ = 0;
     Notifier* notifier_ = nullptr;  // made at the first run-end notification
     int run_partial_count_ = 0;  // videos with some metrics failed, the rest scored

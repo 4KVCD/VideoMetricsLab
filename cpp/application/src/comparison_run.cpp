@@ -188,6 +188,20 @@ public:
         }
     }
 
+    // Saves `result` as `target` says, telling nothing: a failure is logged.
+    void save_quietly(const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
+        {
+            const std::lock_guard lock(mutex_);
+            ++pending_;
+        }
+        try {
+            submit(std::nullopt, target, std::move(result));
+        } catch (...) {
+            done();
+            throw;
+        }
+    }
+
     // Waits until every save asked for has been written and told.
     void wait() {
         std::unique_lock lock(mutex_);
@@ -195,18 +209,24 @@ public:
     }
 
 private:
-    void submit(std::size_t job, const SaveTarget& target, std::shared_ptr<const ComparisonResult> result) {
+    // `job`: whose save it is, told; none for a saved run's, logged.
+    void submit(std::optional<std::size_t> job, const SaveTarget& target,
+                std::shared_ptr<const ComparisonResult> result) {
         auto folder = std::make_shared<std::filesystem::path>();
         writes_.submit(
             [target, result = std::move(result), folder] {
                 *folder = store_result(target.folder, result->source, target.test, target.recipe, *result, target.label,
                                        target.metrics);
             },
-            [this, job, folder](const std::string& error) {
-                if (error.empty()) {
-                    tell_safely(on_event_, ScoresSaved{job, *folder});
+            [this, job, folder, label = target.label](const std::string& error) {
+                if (!job) {
+                    if (!error.empty()) {
+                        logger.warning("Could not save the frame counts of " + label + ": " + error);
+                    }
+                } else if (error.empty()) {
+                    tell_safely(on_event_, ScoresSaved{*job, *folder});
                 } else {
-                    tell_safely(on_event_, SaveFailed{job, error});
+                    tell_safely(on_event_, SaveFailed{*job, error});
                 }
                 done();
             });
@@ -239,6 +259,8 @@ public:
           environment_(std::move(request.environment)),
           read_whole_files_(request.read_whole_files),
           video_timeout_(request.video_timeout),
+          count_frames_(frame_counter()),
+          saved_(request.fake == FakeRun::none ? std::move(request.saved) : std::vector<SavedRun>()),
           saves_(saves_of(request.jobs, request.fake)),
           saving_(session.writes(), on_event),
           ended_(request.jobs.size(), false),
@@ -255,17 +277,10 @@ public:
             scheduler_.run();  // nothing read, not even ahead
             return;
         }
-        trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
-        scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
-        const FingerprintsAhead fingerprints_ahead(saved_references());
-        const BlackBarsAhead bars_ahead(scheduler_.jobs(), environment_.ffmpeg, cancel_);
-        // The run's saves are written while the look-ahead still runs, on
-        // every path (a throw too): a save waits for its reference's
-        // fingerprint, which ending the look-ahead would stop.
-        const SavesWritten saves_written{saving_};
-        start_watch();
-        scheduler_.run();
-        stop_watch();
+        if (!scheduler_.jobs().empty()) {
+            run_the_jobs();
+        }
+        count_saved();
     }
 
     // The run was cancelled: told once, however it was found.
@@ -292,6 +307,77 @@ private:
         RunSaves& saves;
         ~SavesWritten() { saves.wait(); }
     };
+
+    void run_the_jobs() {
+        trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
+        scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
+        const FingerprintsAhead fingerprints_ahead(saved_references());
+        const BlackBarsAhead bars_ahead(scheduler_.jobs(), environment_.ffmpeg, cancel_);
+        // The run's saves are written while the look-ahead still runs, on
+        // every path (a throw too): a save waits for its reference's
+        // fingerprint, which ending the look-ahead would stop.
+        const SavesWritten saves_written{saving_};
+        start_watch();
+        scheduler_.run();
+        stop_watch();
+    }
+
+    // The saved runs' frames, counted with the jobs' counter (each file read
+    // once in the whole run), one after another; each counted told, and
+    // saved again where it is saved. A pause holds it between videos.
+    void count_saved() {
+        if (saved_.empty()) {
+            return;
+        }
+        if (cancel_.cancelled()) {
+            tell_cancelled();  // nothing counted: no CountingSaved
+            return;
+        }
+        on_event_(CountingSaved{saved_.size()});
+        logger.info(std::to_string(saved_.size()) + " videos answered by saved scores: counting their frames");
+        for (std::size_t index = 0; index < saved_.size(); ++index) {
+            while (cancel_.paused() && !cancel_.cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            if (cancel_.cancelled()) {
+                tell_cancelled();
+                return;
+            }
+            const SavedRun& saved = saved_[index];
+            const ComparisonResult& result = *saved.result;
+            if (!result.frames_short || result.frames_short->counted()) {
+                continue;
+            }
+            FramesShort counts;
+            try {
+                counts =
+                    count_frames_short(*result.frames_short, result.source_info, result.distorted_info, count_frames_);
+            } catch (const Cancelled&) {
+                tell_cancelled();
+                return;
+            }
+            if (!counts.counted()) {
+                continue;  // its files could not be read: counted again next time
+            }
+            on_event_(SavedCounted{index, counts});
+            if (saved.save) {
+                auto counted = std::make_shared<ComparisonResult>(result);  // the one copy the save needs
+                counted->frames_short = counts;
+                saving_.save_quietly(*saved.save, std::move(counted));
+            }
+        }
+    }
+
+    // The counts files state, always (they cost nothing); whole files read
+    // only when asked. Each file once: every test video's pairing asks for
+    // the reference's, and a saved run's may be a job's. A fake run reads no
+    // file.
+    FrameCounter frame_counter() const {
+        if (fake_ != FakeRun::none) {
+            return {};
+        }
+        return counting_each_file_once(container_frame_counter(environment_.ffprobe, cancel_, read_whole_files_));
+    }
 
     // Each job's save, and its job made ready to be faked where the run is.
     static std::vector<std::optional<SaveTarget>> saves_of(std::vector<RunJob>& jobs, FakeRun faked) {
@@ -394,13 +480,7 @@ private:
             on_event_(JobFacts{job, std::make_shared<const RunFacts>(facts)});
         };
         events.cancelled = [this] { tell_cancelled(); };
-        // The counts files state, always (they cost nothing); whole files read
-        // only when asked. Each file once: every test video's pairing asks for
-        // the reference's. A fake run reads no file.
-        if (fake_ == FakeRun::none) {
-            events.count_frames =
-                counting_each_file_once(container_frame_counter(environment_.ffprobe, cancel_, read_whole_files_));
-        }
+        events.count_frames = count_frames_;
         return events;
     }
 
@@ -470,6 +550,8 @@ private:
     const RunEnvironment environment_;
     const bool read_whole_files_;
     const std::optional<double> video_timeout_;
+    const FrameCounter count_frames_;                     // before the scheduler, whose events take it
+    const std::vector<SavedRun> saved_;                   // the request's
     const std::vector<std::optional<SaveTarget>> saves_;  // each job's
     RunSaves saving_;  // before the scheduler: its saves are waited for after the scheduler has gone
     // Guards what follows.

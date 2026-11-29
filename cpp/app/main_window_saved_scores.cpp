@@ -308,6 +308,7 @@ void MainWindow::on_saved_found(int generation, const SavedScoresFound& found) {
     const std::shared_ptr<CompletedRun> previous = row_data.completed_run;
     auto run = std::make_shared<CompletedRun>();
     run->result = found.result;
+    run->saved_keys = found.result.metric_results.keys();
     // Named after the row, as a run calculated now is: the label saved with
     // the scores is that of the file they were saved for, and the result's
     // path that of the file decoded, which a companion row (a film grain
@@ -574,6 +575,7 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         rest->facts = run->facts;
         rest->record = run->record;
         rest->from_saved_scores = run->from_saved_scores;
+        rest->saved_keys = run->saved_keys;
         graph_panel_->add_run(
             {std::shared_ptr<const ComparisonResult>(rest, &rest->result), rest->label, rest->graph_identity});
         row_data.completed_run = std::move(rest);
