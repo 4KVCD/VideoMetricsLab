@@ -394,7 +394,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     // the graph alone; the bitrate data is its Save as... menu's.
     graph_save = new SaveButton(app::tr("Save graph"), SaveKind::picture);
     graph_save->why_not = [this] { return chart->has_data() ? QString() : nothing_shown_text(); };
-    graph_save->describe = [this] {
+    graph_save->describe = [] {
         return quick_save_tooltip(app::tr("the graph as PNG"), {});
     };
     graph_save->save = [this] { save_graph(); };
