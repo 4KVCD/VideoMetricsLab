@@ -95,6 +95,34 @@ TEST(TitleButtons, ThemeMenuOffersTheLooks) {
     EXPECT_EQ(chosen->second, "desert");
 }
 
+// The window's place, closed and opened ten times, stays where it was (it
+// moved 3 px down and grew 4 px wider each time with Qt's geometry alone):
+// its client area is what is saved, and the window's rect is made from it
+// with the frame the window has as it opens, Windows' 8, 0, 8, 8 px at
+// 100 % or, before VML Modern's bar takes the caption's place, 8, 31, 8, 8.
+// A screen left of the main one has negative coordinates. Text that is not
+// a place is none.
+TEST(TitleBar, PlaceKeepsTheWindowWhereItWasClosed) {
+    for (const QMargins& frame : {QMargins(8, 0, 8, 8), QMargins(8, 31, 8, 8), QMargins(12, 0, 12, 12)}) {
+        for (const QRect& closed : {QRect(239, 125, 1438, 906), QRect(-1913, -40, 1050, 1151)}) {
+            std::string saved = place_text(WindowPlace{closed, 96});
+            for (int start = 0; start < 10; ++start) {
+                const std::optional<WindowPlace> place = place_from_text(saved);
+                ASSERT_TRUE(place.has_value()) << saved;
+                EXPECT_EQ(place->dpi, 96);
+                const QRect opened = outer_for_client(place->client, frame).marginsRemoved(frame);
+                saved = place_text(WindowPlace{opened, 96});
+            }
+            EXPECT_EQ(place_from_text(saved)->client, closed) << saved;
+        }
+    }
+    EXPECT_EQ(place_text(WindowPlace{QRect(-7, 0, 1066, 1159), 144}), "-7,0,1066,1159@144");
+    for (const std::string& text : {"", "1,2,3,4", "1,2,3,4@", "1,2,0,4@96", "1,2,3,4@0", "1,2,3,4@96 ", "a,2,3,4@96",
+                                    "1;2;3;4@96", "AdnQywADAAAAAAD"}) {
+        EXPECT_FALSE(place_from_text(text).has_value()) << text;
+    }
+}
+
 }  // namespace
 }  // namespace vml::app
 

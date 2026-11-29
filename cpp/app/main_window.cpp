@@ -295,6 +295,12 @@ MainWindow::MainWindow() {
     // Where the focus is, shown while it is moved with the keys (VML Modern's ring).
     keyboard::install();
     build_ui();
+#ifdef _WIN32
+    // Its place exactly, once the native window has its frame (showEvent).
+    if (restored && title_bar_ != nullptr) {
+        title_bar_->restore_place(settings_.window_place);
+    }
+#endif
     // At least 1050x650, and never smaller than the window's contents need.
     setMinimumSize(QSize(1050, 650).expandedTo(minimumSizeHint()));
     theme_refresh_due_ = false;
@@ -505,6 +511,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // older version reopens at.
     if (settings_.remember_window_size) {
         settings_.window_geometry = saveGeometry().toBase64().toStdString();
+#ifdef _WIN32
+        settings_.window_place = title_bar_ != nullptr ? title_bar_->place() : std::string();
+#endif
         const QRect normal = normalGeometry().isValid() ? normalGeometry() : geometry();
         settings_.window_width = normal.width();
         settings_.window_height = normal.height();
@@ -1258,9 +1267,19 @@ void MainWindow::showEvent(QShowEvent* event) {
 #ifdef _WIN32
     if (title_bar_ != nullptr) {
         title_bar_->attach();  // the native window is made now
+        title_bar_->measure_place();
     }
 #endif
     QMainWindow::showEvent(event);
+}
+
+void MainWindow::setVisible(bool visible) {
+    QMainWindow::setVisible(visible);
+#ifdef _WIN32
+    if (visible && title_bar_ != nullptr) {
+        title_bar_->apply_place();
+    }
+#endif
 }
 
 QWidget* MainWindow::build_files_panel() {

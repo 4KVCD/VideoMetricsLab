@@ -25,7 +25,12 @@
 // icon or a right-click on the bar, Minimize and Maximize included.
 #pragma once
 
+#include <QMargins>
+#include <QRect>
 #include <QWidget>
+
+#include <optional>
+#include <string>
 
 class QAbstractButton;
 class QLabel;
@@ -108,6 +113,20 @@ private:
 // within `edge_x` of the sides.
 int resize_edge(QPoint point, QSize client, int edge_x, int edge_y);
 
+// A window's place as settings.json's window_place keeps it (TitleBar::place):
+// its client area on the screen, and the DPI it had there, in physical pixels.
+struct WindowPlace {
+    QRect client;
+    int dpi = 0;
+};
+// "left,top,width,height@dpi".
+std::string place_text(const WindowPlace& place);
+// None for text that is not a place: empty, damaged, or with no area.
+std::optional<WindowPlace> place_from_text(const std::string& text);
+// The window's rect that has `client` for its client area, in a frame that
+// adds `frame` on each side (the window's rect less its client area).
+QRect outer_for_client(const QRect& client, const QMargins& frame);
+
 class TitleBar : public QWidget {
 public:
     // Whether the window can have the app's title bar: Windows, VML Modern
@@ -130,6 +149,21 @@ public:
 
     TitleButtons* buttons() const { return buttons_; }
 
+    // The main window's place from its last close (settings' window_place):
+    // set before it is first shown, then by apply_place.
+    void restore_place(const std::string& saved);
+    // The frame Windows gives the window when not maximized, which
+    // apply_place needs: in its first showEvent, after attach, while it is
+    // still hidden and not maximized.
+    void measure_place();
+    // Puts the window's client area exactly where it was saved, if the
+    // screen it was on is there at the same DPI; Qt's place stands
+    // otherwise. Once it is first shown, maximized or not.
+    void apply_place();
+    // Where the window's client area was when last not maximized, minimized
+    // or full screen, as window_place keeps it; empty if not known.
+    std::string place() const;
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     void changeEvent(QEvent* event) override;
@@ -145,7 +179,14 @@ private:
     int hit_test(QPoint native) const;
     void show_window_state();
     void show_active();
+    // place: the window's client area now, unless maximized, minimized, full
+    // screen, or (unless `hidden`) not shown.
+    void note_place(bool hidden);
 
+    std::string saved_place_;  // restore_place's, until apply_place
+    WindowPlace normal_place_;
+    QMargins frame_;  // measure_place's
+    bool measured_ = false;
     QWidget* window_;
     bool dialog_ = false;
     QLabel* icon_ = nullptr;
