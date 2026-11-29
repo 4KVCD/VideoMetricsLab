@@ -13,7 +13,7 @@ namespace vml {
 
 bool durations_match(const VideoInfo& source, const VideoInfo& distorted) {
     const double frame_duration = 1.0 / std::max({source.fps, distorted.fps, 1.0});
-    return std::abs(source.duration - distorted.duration) <= std::max(0.1, 2 * frame_duration);
+    return std::abs(source.length_seconds() - distorted.length_seconds()) <= std::max(0.1, 2 * frame_duration);
 }
 
 namespace {
@@ -80,8 +80,8 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         }
         if (range_end <= 0) {
             if (!durations_match(source, distorted)) {
-                return "Durations do not match (" + format_fixed(source.duration, 3) + " vs " +
-                       format_fixed(distorted.duration, 3) +
+                return "Durations do not match (" + format_fixed(source.length_seconds(), 3) + " vs " +
+                       format_fixed(distorted.length_seconds(), 3) +
                        " seconds). Set a range within both files if comparing only a part they share.";
             }
         } else if (range_end > last_end) {

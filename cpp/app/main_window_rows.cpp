@@ -874,7 +874,7 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
     item->setText(app::tr("Downscale to {down}, upscale back to {back}",
                           {{"down", size_text(target.width, down_h)}, {"back", size_text(picture.first, picture.second)}}) +
                   " (" + QString::fromStdString(target.scaler) + ")");
-    item->setToolTip(QString::fromStdString(format_hms(info.duration, 1)));
+    item->setToolTip(length_string(info));
     distorted_table_->item(row, col_bitrate)->setText("N/A");
     set_row_black_bars(row);
     fit_columns({col_info, col_bitrate});
@@ -1129,7 +1129,7 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
     if (info.duration <= 0 || durations_match(*source_info_, info)) {
         return std::nullopt;
     }
-    return info.duration - source_info_->duration;
+    return info.length_seconds() - source_info_->length_seconds();  // as durations_match compares them
 }
 
 void MainWindow::mark_row_length(int row) {

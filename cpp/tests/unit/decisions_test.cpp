@@ -434,6 +434,24 @@ TEST(Decisions, ARangeIsRefusedWhereItCannotBeCompared) {
     EXPECT_EQ(pair_problem(no_rate, no_rate, 10, 20), "A range needs the videos' frame rates, which are not known.");
 }
 
+// Lengths count from each video's first frame, as its frames are paired: a
+// Matroska cut whose first frame comes at 0.167 s, 712 frames at 24 fps
+// (29.833 s from the file's zero), lasts as long as its re-encode starting
+// at 0 (29.667 s). Without that lead-in, the same 0.167 s is a difference.
+TEST(Decisions, LengthsCountFromEachVideosFirstFrame) {
+    VideoInfo cut;
+    cut.fps = 24.0;
+    cut.duration = 29.833;
+    cut.lead_in = 0.167;
+    VideoInfo encode = cut;
+    encode.duration = 29.667;
+    encode.lead_in = 0.0;
+    EXPECT_EQ(pair_problem(cut, encode, 0, 0), std::nullopt);
+    VideoInfo longer = encode;
+    longer.duration = 29.833;
+    EXPECT_TRUE(pair_problem(longer, encode, 0, 0)->starts_with("Durations do not match (29.833 vs 29.667"));
+}
+
 // A range of frames: it must end after it starts, start within both videos
 // and end no later than the shorter one's last frame.
 TEST(Decisions, ARangeOfFramesIsRefusedWhereItCannotBeCompared) {

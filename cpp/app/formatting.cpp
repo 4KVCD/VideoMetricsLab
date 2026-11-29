@@ -26,7 +26,9 @@ QString media_info_string(const VideoInfo& info) {
 }
 
 QString length_string(const VideoInfo& info) {
-    return info.frame_rate_unknown() ? QString() : QString::fromStdString(format_hms(info.duration, 1));
+    // From its first frame, as lengths are compared (durations_match): a
+    // Matroska video's duration counts from the file's zero.
+    return info.frame_rate_unknown() ? QString() : QString::fromStdString(format_hms(info.length_seconds(), 1));
 }
 
 QString length_difference_string(double seconds) {
