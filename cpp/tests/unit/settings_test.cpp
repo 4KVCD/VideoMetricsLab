@@ -397,5 +397,45 @@ TEST(Settings, AKeyOfTheWrongTypeLoggedWithoutIt) {
     EXPECT_NE(all.find("weak_segment_min_frames is 'four'"), std::string::npos) << all;
 }
 
+// What a new video calculates: its default ticks in the registry's order,
+// a plane with its metric while planes are shown, less the metrics hidden.
+// Only listed metrics count as hidden, and hiding every one hides none.
+TEST(Settings, TheDefaultMetricsLeaveOutTheHiddenOnes) {
+    Settings settings;
+    for (const MetricDefinition& metric : metrics()) {
+        if (bool* ticked = settings.default_compute(metric.key)) {
+            *ticked = false;
+        }
+    }
+    settings.default_compute_vmaf = true;
+    settings.default_compute_ssim_yuv = true;
+    settings.default_compute_ssimulacra2 = true;
+    settings.show_yuv_planes = true;
+    settings.hidden_metrics.clear();  // the metrics hidden at first
+    const std::vector<std::string> all{"vmaf", "ssimulacra2", "ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"};
+    EXPECT_EQ(default_metric_keys(settings), all);
+
+    settings.hidden_metrics = {"ssim_yuv_u", "no_such_metric"};  // a plane and an unknown key: not hidden
+    EXPECT_TRUE(hidden_metrics_of(settings).empty());
+    EXPECT_EQ(default_metric_keys(settings), all);
+
+    settings.hidden_metrics = {"ssim_yuv"};  // its planes go with it
+    EXPECT_EQ(default_metric_keys(settings), (std::vector<std::string>{"vmaf", "ssimulacra2"}));
+
+    settings.show_yuv_planes = false;
+    settings.hidden_metrics.clear();
+    EXPECT_EQ(default_metric_keys(settings), (std::vector<std::string>{"vmaf", "ssimulacra2", "ssim_yuv"}));
+
+    settings.hidden_metrics.clear();
+    for (const MetricDefinition& metric : metrics()) {
+        if (!metric.is_plane()) {
+            settings.hidden_metrics.emplace_back(metric.key);
+        }
+    }
+    EXPECT_TRUE(hidden_metrics_of(settings).empty());  // every one hidden: none is
+    settings.hidden_metrics.erase(std::find(settings.hidden_metrics.begin(), settings.hidden_metrics.end(), "vmaf"));
+    EXPECT_EQ(default_metric_keys(settings), (std::vector<std::string>{"vmaf"}));  // all but VMAF hidden
+}
+
 }  // namespace
 }  // namespace vml

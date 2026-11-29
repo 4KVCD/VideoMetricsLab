@@ -47,24 +47,8 @@ void MainWindow::set_metric_option(VmafOptions& options, int column, bool checke
 }
 
 std::vector<std::string> MainWindow::selected_metrics(const RowData& row_data) {
-    // The row's tick boxes, metrics whose column is hidden included, in the
-    // registry's order. A plane has no tick box of its own: it comes with
-    // its metric's, which the registry lists before it.
-    const std::vector<std::string> ffmpeg = row_data.options.requested_metrics();
-    std::vector<std::string> selected;
-    const auto has = [&selected](std::string_view key) {
-        return std::find(selected.begin(), selected.end(), key) != selected.end();
-    };
-    for (const MetricDefinition& metric : metrics()) {
-        const std::string key(metric.key);
-        const bool ticked = metric.is_plane() ? has(metric.plane_of)
-                                              : std::find(ffmpeg.begin(), ffmpeg.end(), key) != ffmpeg.end() ||
-                                                    row_data.extra_metric_keys.contains(key);
-        if (ticked) {
-            selected.push_back(key);
-        }
-    }
-    return selected;
+    // The row's tick boxes, metrics whose column is hidden included.
+    return ticked_metrics(row_data.options, row_data.extra_metric_keys);
 }
 
 std::vector<std::string> MainWindow::requested_metrics(const RowData& row_data) const {
@@ -106,16 +90,7 @@ bool MainWindow::row_metric_enabled(const RowData& row_data, int column) {
 }
 
 bool MainWindow::metric_shown(std::string_view key) const {
-    const MetricDefinition& metric = metric_definition(key);
-    if (metric.is_plane()) {
-        return settings_.show_yuv_planes && !hidden_metrics_.contains(std::string(metric.plane_of));
-    }
-    return !hidden_metrics_.contains(std::string(key));
-}
-
-long long MainWindow::listed_metric_count() {
-    return std::count_if(metric_columns().begin(), metric_columns().end(),
-                         [](const MetricColumn& item) { return !metric_definition(item.key).is_plane(); });
+    return metric_listed(key, hidden_metrics_, settings_.show_yuv_planes);
 }
 
 void MainWindow::apply_metric_visibility() {

@@ -554,47 +554,6 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
            " (or another HDR preset, or Automatic in the app's Settings) models an HDR one.";
 }
 
-// What a video added to the window starts with ticked, less the metrics its
-// Metrics... picker hides (they are not calculated there), with the planes
-// of those that have them where the window shows them (show_yuv_planes).
-std::vector<std::string> default_metrics(const Settings& settings) {
-    VmafOptions options;
-    settings.take_default_metrics(options);
-    const std::vector<std::string> requested = options.requested_metrics();
-    std::set<std::string, std::less<>> chosen(requested.begin(), requested.end());
-    const std::pair<const char*, bool> perceptual[] = {{"ssimulacra2", settings.default_compute_ssimulacra2},
-                                                       {"butteraugli", settings.default_compute_butteraugli},
-                                                       {"cvvdp", settings.default_compute_cvvdp}};
-    for (const auto& [key, ticked] : perceptual) {
-        if (ticked) {
-            chosen.insert(key);
-        }
-    }
-    std::set<std::string, std::less<>> hidden;
-    for (const std::string& key : settings.hidden_metrics) {
-        if (find_metric(key) != nullptr) {
-            hidden.insert(key);
-        }
-    }
-    if (hidden.size() < metrics().size()) {  // a settings file that hides everything hides nothing
-        for (const std::string& key : hidden) {
-            chosen.erase(key);
-        }
-    }
-    for (const MetricDefinition& metric : metrics()) {
-        if (settings.show_yuv_planes && metric.is_plane() && chosen.contains(metric.plane_of)) {
-            chosen.emplace(metric.key);
-        }
-    }
-    std::vector<std::string> keys;
-    for (const MetricDefinition& metric : metrics()) {
-        if (chosen.contains(metric.key)) {
-            keys.emplace_back(metric.key);
-        }
-    }
-    return keys;
-}
-
 // What the command asks for that this C++ version cannot do yet, or
 // nothing.
 std::optional<std::string> not_yet(const CompareArguments& arguments, const Settings& settings,
@@ -2820,7 +2779,8 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         return exit_usage;
     }
     // VMAF with VMAF YUV, which is made from its score.
-    const std::vector<std::string> asked = with_metric_inputs(arguments.metrics.value_or(default_metrics(settings)));
+    const std::vector<std::string> asked =
+        with_metric_inputs(arguments.metrics.value_or(default_metric_keys(settings)));
     if (const std::optional<std::string> wrong = model_file_wrong(arguments, asked)) {
         print_error(*wrong);
         return exit_usage;

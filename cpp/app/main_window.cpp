@@ -246,17 +246,8 @@ MainWindow::MainWindow(Settings settings, Session& session) : settings_(std::mov
     // Each video's own settings; the Options panel shows and edits the
     // selected rows' settings, and there is no one global setting.
     default_options_ = options_from_settings();
-    default_extra_metric_keys_ = extra_metrics_from_settings();
-    for (const std::string& key : settings_.hidden_metrics) {
-        if (std::any_of(metric_columns().begin(), metric_columns().end(), [&key](const MetricColumn& item) {
-                return key == item.key && !metric_definition(item.key).is_plane();
-            })) {
-            hidden_metrics_.insert(key);
-        }
-    }
-    if (static_cast<long long>(hidden_metrics_.size()) >= listed_metric_count()) {
-        hidden_metrics_.clear();  // a settings file that hides everything shows everything
-    }
+    default_extra_metric_keys_ = settings_.default_extra_metrics();
+    hidden_metrics_ = hidden_metrics_of(settings_);
 
     // A run's clock, and its tick: once a second, its lines' new figures and
     // the time it has taken.
@@ -1761,20 +1752,10 @@ VmafOptions MainWindow::options_from_settings() const {
     return options;
 }
 
-std::set<std::string> MainWindow::extra_metrics_from_settings() const {
-    std::set<std::string> keys;
-    for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {
-        if (*settings_.default_compute(key)) {
-            keys.insert(key);
-        }
-    }
-    return keys;
-}
-
 void MainWindow::on_default_settings_changed() {
     use_saved_scores_settings();  // also during a run: a save then reads them
     default_options_ = options_from_settings();
-    default_extra_metric_keys_ = extra_metrics_from_settings();
+    default_extra_metric_keys_ = settings_.default_extra_metrics();
     // Unlike the other defaults, film grain's is for every video without a
     // choice of its own, not only new ones: until then it is to be asked.
     // During a run (Settings stays open), the rows and the panel are left as

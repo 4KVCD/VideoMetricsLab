@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -365,6 +366,9 @@ struct Settings {
     // on by an option of its own (switched_metrics). Not the perceptual
     // metrics, which are not VmafOptions'.
     void take_default_metrics(VmafOptions& options) const;
+    // The metrics FFmpeg does not calculate (SSIMULACRA2, Butteraugli,
+    // CVVDP) that new videos start with ticked.
+    std::set<std::string> default_extra_metrics() const;
     // Whether new videos have a metric ("vmaf", "psnr", ...) ticked: its
     // default_compute_<key> setting, or nullptr for a key with none.
     bool* default_compute(std::string_view key);
@@ -376,5 +380,21 @@ struct Settings {
 // log, entered in Settings > Notifications' key fields. Each one's name in
 // settings.json and its member. The one list of them.
 const std::vector<std::pair<std::string_view, std::string Settings::*>>& secret_settings();
+
+// How many metrics Metrics... lists: the registry's, less the planes, which
+// come with their metric.
+long long listed_metric_count();
+// The metrics `settings` hide (Metrics...): the listed ones its
+// hidden_metrics names, or none when it names every one (a settings file
+// that hides everything shows everything).
+std::set<std::string> hidden_metrics_of(const Settings& settings);
+// Whether metric `key` is shown, and so calculated, while `hidden`
+// (hidden_metrics_of's) are hidden: a plane only with `show_yuv_planes`
+// and its metric shown.
+bool metric_listed(std::string_view key, const std::set<std::string>& hidden, bool show_yuv_planes);
+// What `settings` calculate for a video that starts with their defaults:
+// its ticks (ticked_metrics), less those not shown, in the registry's
+// order.
+std::vector<std::string> default_metric_keys(const Settings& settings);
 
 }  // namespace vml

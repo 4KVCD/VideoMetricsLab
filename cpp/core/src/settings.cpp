@@ -735,6 +735,50 @@ std::vector<std::string> Settings::default_extra_features() const {
     return features;
 }
 
+std::set<std::string> Settings::default_extra_metrics() const {
+    std::set<std::string> keys;
+    for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {
+        if (*default_compute(key)) {
+            keys.insert(key);
+        }
+    }
+    return keys;
+}
+
+long long listed_metric_count() {
+    return std::ranges::count_if(metrics(), [](const MetricDefinition& metric) { return !metric.is_plane(); });
+}
+
+std::set<std::string> hidden_metrics_of(const Settings& settings) {
+    std::set<std::string> hidden;
+    for (const std::string& key : settings.hidden_metrics) {
+        if (const MetricDefinition* metric = find_metric(key); metric != nullptr && !metric->is_plane()) {
+            hidden.insert(key);
+        }
+    }
+    if (static_cast<long long>(hidden.size()) >= listed_metric_count()) {
+        hidden.clear();
+    }
+    return hidden;
+}
+
+bool metric_listed(std::string_view key, const std::set<std::string>& hidden, bool show_yuv_planes) {
+    const MetricDefinition& metric = metric_definition(key);
+    if (metric.is_plane()) {
+        return show_yuv_planes && !hidden.contains(std::string(metric.plane_of));
+    }
+    return !hidden.contains(std::string(key));
+}
+
+std::vector<std::string> default_metric_keys(const Settings& settings) {
+    VmafOptions options;
+    settings.take_default_metrics(options);
+    const std::set<std::string> hidden = hidden_metrics_of(settings);
+    std::vector<std::string> keys = ticked_metrics(options, settings.default_extra_metrics());
+    std::erase_if(keys, [&](const std::string& key) { return !metric_listed(key, hidden, settings.show_yuv_planes); });
+    return keys;
+}
+
 void Settings::take_default_metrics(VmafOptions& options) const {
     options.extra_features = default_extra_features();
     for (const std::string_view key : switched_metrics()) {

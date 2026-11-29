@@ -180,6 +180,21 @@ ResampleTarget resample_target_of_width(int width) {
     return {width, std::to_string(width) + "w"};
 }
 
+std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::set<std::string>& extra) {
+    const std::vector<std::string> ffmpeg = options.requested_metrics();
+    std::vector<std::string> ticked;
+    const auto has = [](const std::vector<std::string>& keys, std::string_view key) {
+        return std::find(keys.begin(), keys.end(), key) != keys.end();
+    };
+    for (const MetricDefinition& metric : metrics()) {
+        const std::string key(metric.key);
+        if (metric.is_plane() ? has(ticked, metric.plane_of) : has(ffmpeg, key) || extra.contains(key)) {
+            ticked.push_back(key);
+        }
+    }
+    return ticked;
+}
+
 std::vector<std::string> VmafOptions::requested_metrics() const {
     std::vector<std::string> keys;
     for (const MetricDefinition& metric : metrics()) {

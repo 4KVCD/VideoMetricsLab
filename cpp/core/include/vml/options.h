@@ -5,6 +5,7 @@
 #include <array>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -258,5 +259,10 @@ inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
 // features, in extra_features), and not the planes, which come with their
 // metric's tick (MetricDefinition::plane_of).
 const std::vector<std::string_view>& switched_metrics();
+
+// The metrics `options` and `extra` (the metrics FFmpeg does not calculate)
+// tick, in the registry's order: a plane with its metric, as it has no tick
+// of its own (the registry lists a metric before its planes).
+std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::set<std::string>& extra);
 
 }  // namespace vml

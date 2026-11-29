@@ -393,7 +393,6 @@ private:
 
     // ---------------------------------------------------------- the settings
     VmafOptions options_from_settings() const;
-    std::set<std::string> extra_metrics_from_settings() const;
     // Whether Settings' CVVDP default is Automatic: no preset chosen, or the
     // one chosen gone.
     bool cvvdp_default_automatic() const;
@@ -581,8 +580,6 @@ private:
     // Whether `key`'s column is shown: not hidden with Add/remove metrics,
     // and for a plane, the planes shown and its metric too.
     bool metric_shown(std::string_view key) const;
-    // The metrics Add/remove metrics lists: every metric but the planes.
-    static long long listed_metric_count();
     void apply_metric_visibility();
     void show_metric_route_rows();
     // Add/remove metrics' panel (MetricsPanel), its top left at `top_left`,
