@@ -566,6 +566,7 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
     std::optional<CropBox> source_crop = run != nullptr ? run->result.source_crop : std::nullopt;
     std::optional<CropBox> test_crop = run != nullptr ? run->result.distorted_crop : std::nullopt;
     const bool manual_unrun = run == nullptr && row_data.options.crop_mode == CropMode::manual;
+    bool crops_unusable = false;
     if (manual_unrun && !row_data.options.resample_test) {
         try {
             source_crop = box_from_edges(row_data.options.manual_source_crop, source, "the source");
@@ -573,6 +574,7 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
         } catch (const CropEntryError&) {
             source_crop.reset();  // the run says why the crop cannot be cut
             test_crop.reset();
+            crops_unusable = true;
         }
     }
     const Size reference = run != nullptr || source_crop ? content_size(source, source_crop)
@@ -583,18 +585,34 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
         return {QString(), app::tr("Reference and test video are compared at the same {size} -- no scaling needed.",
                               {{"size", size_text(reference.first, reference.second)}})};
     }
-    if (run == nullptr && detects_black_bars(row_data.options.crop_mode) &&
-        (reference.first == test.first || reference.second == test.second)) {
-        // One dimension already matches and only the other differs: the shape
-        // of black bars, which come off when the row runs, so the cell stays
-        // empty as for equal sizes. The run's crops decide it afterwards.
-        return {QString(),
-                app::tr("The reference is {reference} and the test video {test}, a difference in one dimension only -- "
-                        "the shape of black bars on one of them.\n\nThe bars are detected when this row runs and "
-                        "removed before the two are compared, so normally no scaling is needed. If the sizes still "
-                        "differ then, one video is scaled to match the other.",
-                        {{"reference", size_text(source.width, source.height)},
-                         {"test", size_text(distorted.width, distorted.height)}})};
+    if (run == nullptr && !row_data.options.resample_test && !crops_unusable) {
+        // Before a run, by the shapes of the pictures as displayed, as the run
+        // judges them, and how far apart they are (unrun_sizes), not by which
+        // dimensions match: a letterboxed 1920x1080 and a 1918x958 encode
+        // cropped of its bars differ both ways and are one picture once the
+        // bars are cut; an anamorphic 1440x1080 and a 1920x1080 share a
+        // height and are scaled.
+        const bool finds_bars = detects_black_bars(row_data.options.crop_mode);
+        switch (unrun_sizes(source, distorted, source_crop, test_crop, finds_bars)) {
+        case UnrunSizes::bars_decide:
+            // The cell stays empty, as for equal sizes: the run's crops decide.
+            return {QString(),
+                    app::tr("The reference is {reference} and the test video {test}: black bars on one of them or both "
+                            "may account for the difference.\n\nThe bars are detected when this row runs and "
+                            "removed before the two are compared, so normally no scaling is needed. If the sizes "
+                            "still differ then, one video is scaled to match the other.",
+                            {{"reference", size_text(source.width, source.height)},
+                             {"test", size_text(distorted.width, distorted.height)}})};
+        case UnrunSizes::refused:
+            // Said now, as the run refuses them rather than scaling one.
+            if (const std::optional<std::string> problem = shape_problem(source, distorted, source_crop, test_crop)) {
+                return {QString::fromUtf8("\xE2\x9A\xA0 ") + app::tr("Different shapes"),
+                        tr_message(QString::fromStdString(*problem))};
+            }
+            break;
+        case UnrunSizes::scaled:
+            break;
+        }
     }
     // A "Test both" companion row always goes its own way, set as it is
     // made; a saved result from before results kept the direction says the

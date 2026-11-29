@@ -614,6 +614,34 @@ TEST(Decisions, ACropAFewLinesOffIsSaid) {
     EXPECT_FALSE(near_miss_crop(source, uncropped, std::nullopt, std::nullopt, ScaleDirection::source_to_distorted));
 }
 
+// Before a run, the Videos list said a letterboxed 1920x1080 reference was scaled to a 1918x958 encode cut of its
+// bars (the run cuts them instead), as only a difference in one dimension was taken for bars. Pictures of different
+// shapes, or a few lines apart, may be bars; an anamorphic picture the same shape as the other is scaled; with no
+// bars to find, the run refuses different shapes.
+TEST(Decisions, BeforeARunBarsAreToldByThePicturesShapes) {
+    const auto video = [](int width, int height, const char* sar) {
+        VideoInfo info;
+        info.width = width;
+        info.height = height;
+        info.sar = sar;
+        return info;
+    };
+    const VideoInfo letterboxed = video(1920, 1080, "1:1");
+    const VideoInfo cut_of_its_bars = video(1918, 958, "1:1");
+    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, std::nullopt, std::nullopt, true), UnrunSizes::bars_decide);
+    EXPECT_EQ(unrun_sizes(letterboxed, video(1920, 1036, "1:1"), std::nullopt, std::nullopt, true),
+              UnrunSizes::bars_decide);
+    EXPECT_EQ(unrun_sizes(letterboxed, video(1440, 1080, "4:3"), std::nullopt, std::nullopt, true),
+              UnrunSizes::scaled);  // anamorphic: the same shape, though the heights match
+    EXPECT_EQ(unrun_sizes(letterboxed, video(1280, 720, "1:1"), std::nullopt, std::nullopt, true), UnrunSizes::scaled);
+    EXPECT_EQ(unrun_sizes(letterboxed, video(1920, 1076, "1:1"), std::nullopt, std::nullopt, true),
+              UnrunSizes::bars_decide);  // the same shape, two lines off each edge: a thin bar or a scaling
+    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, std::nullopt, std::nullopt, false), UnrunSizes::refused);
+    // Crops entered by hand that cut the bars: the same shape, scaled by two columns.
+    EXPECT_EQ(unrun_sizes(letterboxed, cut_of_its_bars, CropBox{1920, 958, 0, 62}, std::nullopt, false),
+              UnrunSizes::scaled);
+}
+
 TEST(Decisions, AScaledTestVideosBoxLinesUpWithTheSourcesRowForRow) {
     const auto frame = [](int width, int height) {
         VideoInfo info;
