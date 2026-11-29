@@ -88,11 +88,13 @@ int bdrate(const BdrateArguments& arguments) {
         return refuse_input(arguments, "the anchor and the test have no sequence in common",
                             codes::no_common_sequence);
     }
-    const Json document = bd_rate_json(report, arguments.anchor, arguments.test);
+    // Each file named as the table heads its columns.
+    const auto name_of = [](const std::string& path) { return platform::path_text(python_path(path).filename()); };
+    const Json document =
+        bd_rate_json(report, arguments.anchor, arguments.test, name_of(arguments.anchor), name_of(arguments.test));
     if (arguments.json_path && *arguments.json_path == "-") {
         return print_results(python_json_dumps(document) + "\n") ? exit_ok : exit_failed;
     }
-    const auto name_of = [](const std::string& path) { return platform::path_text(python_path(path).filename()); };
     if (!print_results(bd_rate_table(report, name_of(arguments.anchor), name_of(arguments.test)))) {
         return exit_failed;
     }

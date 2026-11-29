@@ -109,10 +109,10 @@ TEST(ResultsExport, RecordsTheRunsAsOneAndEachVideosFacts) {
     earlier_pc.cpu = "earlier";
     MachineFacts later_pc;
     later_pc.cpu = "later";
-    const auto later = std::make_shared<const RunRecord>(
-        RunRecord{"gui", std::nullopt, "2026-11-14T10:00:00Z", "2026-11-14T10:05:00Z", 300.0, 10.0, 1, later_pc});
-    const auto earlier = std::make_shared<const RunRecord>(
-        RunRecord{"gui", std::nullopt, "2026-11-14T09:00:00Z", "2026-11-14T09:01:00Z", 60.0, 0.0, 1, earlier_pc});
+    const auto later = std::make_shared<const RunRecord>(RunRecord{
+        UserInterface::window, std::nullopt, "2026-11-14T10:00:00Z", "2026-11-14T10:05:00Z", 300.0, 10.0, 1, later_pc});
+    const auto earlier = std::make_shared<const RunRecord>(RunRecord{
+        UserInterface::window, std::nullopt, "2026-11-14T09:00:00Z", "2026-11-14T09:01:00Z", 60.0, 0.0, 1, earlier_pc});
     auto facts = std::make_shared<RunFacts>();
     facts->settings.metrics = {"psnr"};
     facts->settings.options.crop_mode = CropMode::none;
@@ -142,7 +142,7 @@ TEST(ResultsExport, RecordsTheRunsAsOneAndEachVideosFacts) {
 
     // While a run is still going, the runs have no end yet.
     RunRecord unfinished;
-    unfinished.user_interface = "gui";
+    unfinished.user_interface = UserInterface::window;
     unfinished.started_utc = "2026-11-14T11:00:00Z";
     const auto running = std::make_shared<const RunRecord>(unfinished);
     const nlohmann::ordered_json going =

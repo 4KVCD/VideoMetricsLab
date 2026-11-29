@@ -116,9 +116,12 @@ struct MachineFacts {
 // the last Vship probe that answered (none before one has).
 MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version);
 
+// The program that made a run: written "cli" or "gui".
+enum class UserInterface { command_line, window };
+
 // The run a document's scores come from.
 struct RunRecord {
-    std::string user_interface;  // "cli" or "gui" ('interface' is a macro in Windows' headers)
+    UserInterface user_interface = UserInterface::window;  // not 'interface': a macro in Windows' headers
     // The command line as given, for the command line's run.
     std::optional<std::vector<std::string>> command_line;
     // When it started and finished (utc_text), and how long it took, pauses

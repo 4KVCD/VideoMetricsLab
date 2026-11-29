@@ -315,7 +315,7 @@ MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffm
 
 void add_run_record(Json& document, const RunRecord& record) {
     const auto seconds = [](const std::optional<double>& value) { return value ? Json(*value) : Json(nullptr); };
-    document["run"] = Json{{"interface", record.user_interface},
+    document["run"] = Json{{"interface", record.user_interface == UserInterface::command_line ? "cli" : "gui"},
                            {"command_line", record.command_line ? Json(*record.command_line) : Json(nullptr)},
                            {"started_utc", record.started_utc.empty() ? Json(nullptr) : Json(record.started_utc)},
                            {"finished_utc", record.finished_utc.empty() ? Json(nullptr) : Json(record.finished_utc)},

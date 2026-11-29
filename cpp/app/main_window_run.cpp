@@ -395,7 +395,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     paused_total_ = 0;
     paused_since_.reset();
     run_record_ = std::make_shared<RunRecord>();
-    run_record_->user_interface = "gui";
+    run_record_->user_interface = UserInterface::window;
     run_record_->started_utc = utc_text(std::chrono::system_clock::now());
     job_facts_.assign(job_rows_.size(), nullptr);
     run_hold_ = RunHold::none;

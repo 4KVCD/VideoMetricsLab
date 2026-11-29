@@ -803,8 +803,10 @@ TEST(CommandLine, CalculatesBdRatesFromTwoCsvFiles) {
     const std::string csv = bd_rate_csv(report);
     EXPECT_TRUE(csv.starts_with("\xEF\xBB\xBFrow,class,anchor_encodes,test_encodes,vmaf,psnr\r\nmean,,,,")) << csv;
     EXPECT_NE(csv.find("\r\ns2,C,4,4,0.0,\r\n"), std::string::npos) << csv;
-    const nlohmann::ordered_json json = bd_rate_json(report, "a.csv", "b.csv");
+    const nlohmann::ordered_json json = bd_rate_json(report, "x/a.csv", "x/b.csv", "a.csv", "b.csv");
     EXPECT_EQ(json["format"], "bdrate-1");
+    EXPECT_EQ(json["anchor"], "x/a.csv");
+    EXPECT_EQ(json["test_name"], "b.csv");
     EXPECT_NEAR(json["mean"]["bd_rate"]["vmaf"].get<double>(), -25, 1e-9);
     EXPECT_FALSE(json["mean"].contains("W"));
     EXPECT_NEAR(json["sequences"][0]["bd_rate"]["vmaf"].get<double>(), -50, 1e-9);

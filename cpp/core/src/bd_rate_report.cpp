@@ -486,11 +486,15 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
     return encode;
 }
 
+std::string whole_file_rate_warning(const std::string& video) {
+    return video + ": its bitrate is the whole file's, soundtrack included";
+}
+
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table) {
     std::vector<std::string> warnings;
     for (const RateTable::Encode& encode : table.encodes) {
         if (!encode.whole_file_video.empty()) {
-            warnings.push_back(encode.whole_file_video + ": its bitrate is the whole file's, soundtrack included");
+            warnings.push_back(whole_file_rate_warning(encode.whole_file_video));
         }
     }
     return warnings;
@@ -655,7 +659,8 @@ Json row_json(const BdRateRow& row, const BdRateReport& report) {
 
 }  // namespace
 
-nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::string& anchor_path, const std::string& test_path) {
+nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::string& anchor, const std::string& test,
+                                    const std::string& anchor_name, const std::string& test_name) {
     Json groups = Json::array();
     for (const BdRateSummary& group : report.groups) {
         groups.push_back(Json{{"group", group.group},
@@ -681,8 +686,10 @@ nlohmann::ordered_json bd_rate_json(const BdRateReport& report, const std::strin
                 {"commit", build_commit()},
                 {"format", bd_rate_format},
                 {"method", "pchip"},
-                {"anchor", anchor_path},
-                {"test", test_path},
+                {"anchor", anchor},
+                {"test", test},
+                {"anchor_name", anchor_name},
+                {"test_name", test_name},
                 {"metrics", report.metrics},
                 {"group_by", report.group_by ? Json(*report.group_by) : Json(nullptr)},
                 {"mean", row_json(report.all.mean, report)},
