@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "vml/settings.h"
+
 namespace vml::app {
 
 // The self-test's lines, and whether any check failed. Each check records
@@ -34,11 +36,11 @@ private:
     bool failed_ = false;
 };
 
-SelfTestReport self_test(const QApplication& app);
+SelfTestReport self_test(const QApplication& app, const Settings& settings);
 
 // Runs the self-test for main(): prints and saves its report (the user's
 // .videometricslab/self-test.txt), shows it unless `quiet`, and returns the
 // program's exit code (1 when a check failed).
-int run_self_test(const QApplication& app, bool quiet);
+int run_self_test(const QApplication& app, const Settings& settings, bool quiet);
 
 }  // namespace vml::app

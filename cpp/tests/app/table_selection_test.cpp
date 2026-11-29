@@ -394,7 +394,7 @@ class VideosHeading : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
         folder_ = new test::Folder;
-        window_ = new MainWindow;
+        window_ = new MainWindow(Settings::load());
         window_->resize(1600, 700);
         window_->show();
         QApplication::processEvents();

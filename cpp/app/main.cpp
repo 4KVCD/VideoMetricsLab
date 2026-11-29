@@ -17,6 +17,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -37,12 +38,11 @@
 #include "theme.h"
 #include "widgets.h"
 #include "vml/app_log.h"
-#include "vml/gpu_choice.h"
 #include "vml/gpu_vmaf.h"
-#include "vml/hardware_decoding.h"
-#include "vml/isolated.h"
+#include "vml/isolated.h"  // the GPU probes' cancel
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
+#include "vml/process_start.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
 #include "vml/vmaf_v1_gpu.h"
@@ -180,26 +180,21 @@ private:
 int main(int argc, char** argv) {
     using namespace vml;
     const std::vector<std::string> words = platform::utf8_arguments(argc, argv);
-    // The GPU to score on (Settings' GPU, unless the environment names one),
-    // which the processes this one starts inherit; and FFmpeg's D3D11VA
-    // decoding on the AMD GPU, not D3D11's default adapter (another maker's
-    // on a PC with two), here and in the isolated tasks. An isolated task
-    // takes the window's choice as it started, never Settings' file: with
-    // Automatic (nothing inherited), a GPU chosen in Settings during a run
-    // would otherwise move the run's later passes to it.
-    const bool isolated_task = words.size() == 3 && words[0] == isolated_argument;
-    if (!isolated_task && !chosen_gpu()) {
-        const Settings settings = Settings::load();
-        choose_gpu(settings.gpu.empty() ? std::nullopt : std::optional(settings.gpu));
+    // This program again, as the process of its own that native GPU code
+    // runs in (isolated.h): a task and its request, not the window.
+    if (const std::optional<int> code = run_if_isolated_task(words)) {
+        return *code;
     }
-    if (!isolated_task) {
-        resolve_chosen_gpu();  // the tasks inherit the whole name
+    // The log first, so that what reading the settings has to say (a value
+    // of the wrong kind) reaches it; the self-test writes a report instead.
+    const bool self_test = std::find(words.begin(), words.end(), "--self-test") != words.end();
+    if (!self_test) {
+        start_session_log();
     }
-    use_d3d11va_adapter(d3d11va_adapter());
-    if (isolated_task) {
-        return run_isolated_task(words[1], platform::path_from_text(words[2]));
-    }
-    set_isolation_program(platform::executable_path());
+    // The settings, read once: the GPU to score on (Settings' GPU, unless the
+    // environment names one), the self-test's and the window's.
+    Settings settings = Settings::load();
+    choose_process_gpu(std::nullopt, settings.gpu);
 #ifdef _WIN32
     auto direct3d_warmup = std::make_unique<Direct3DWarmup>();
 #endif
@@ -231,10 +226,9 @@ int main(int argc, char** argv) {
         std::filesystem::current_path(platform::home_directory(), error);
     }
 #endif
-    if (std::find(words.begin(), words.end(), "--self-test") != words.end()) {
-        return app::run_self_test(app, std::find(words.begin(), words.end(), "--quiet") != words.end());
+    if (self_test) {
+        return app::run_self_test(app, settings, std::find(words.begin(), words.end(), "--quiet") != words.end());
     }
-    start_session_log();
     // What runs ended outright (End task, a crash) left in the temporary
     // folder, removed on a thread of its own so that a large folder does not
     // hold up the start. Qt waits for it as the program ends.
@@ -245,7 +239,6 @@ int main(int argc, char** argv) {
             remove_leftovers(folder);
         }
     });
-    const Settings settings = Settings::load();
     // The developers' long-text language (dev_tools.h) is asked for by the
     // environment, never saved in the settings.
     apply_language(vml::app::dev::startup_language(QString::fromStdString(settings.language),
@@ -277,7 +270,7 @@ int main(int argc, char** argv) {
         (void)QtConcurrent::run([] { v1_available(gpu_probes_token()); });
     }
 
-    app::MainWindow window;
+    app::MainWindow window(std::move(settings));
     sheet_held.reset();
     window.fit_to_style();
     window.show();

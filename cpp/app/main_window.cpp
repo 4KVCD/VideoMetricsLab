@@ -30,6 +30,7 @@
 #include <cmath>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 #include "bd_rate_panel.h"
 #include "bitrate_panel.h"
@@ -203,12 +204,11 @@ const MetricColumn* metric_column_of(int column) {
 
 // ======================================================================= window
 
-MainWindow::MainWindow() {
+MainWindow::MainWindow(Settings settings) : settings_(std::move(settings)) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
     // row is added.
-    settings_ = Settings::load();
     set_metric_order(settings_.metric_order);  // before any list of metrics is made
     logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
                 ", VVC decoded on the " +

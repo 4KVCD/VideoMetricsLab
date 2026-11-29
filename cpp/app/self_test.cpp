@@ -232,10 +232,9 @@ void check_gpu_metrics(SelfTestReport& report) {
 
 }  // namespace
 
-SelfTestReport self_test(const QApplication& app) {
+SelfTestReport self_test(const QApplication& app, const Settings& settings) {
     SelfTestReport report(std::string("VideoMetricsLab ") + VML_VERSION + " self-test (C++, Qt " + qVersion() + ")");
     report.note(std::string("packaged build: ") + (packaged() ? "yes" : "no, running from the build folder"));
-    const Settings settings = Settings::load();
 
     check_ffmpeg(report, settings);
     check_native_playback(report);
@@ -246,8 +245,8 @@ SelfTestReport self_test(const QApplication& app) {
     return report;
 }
 
-int run_self_test(const QApplication& app, bool quiet) {
-    const SelfTestReport report = self_test(app);
+int run_self_test(const QApplication& app, const Settings& settings, bool quiet) {
+    const SelfTestReport report = self_test(app, settings);
     // Both printed and saved: a packaged build has no console to print to,
     // and an automated check has no one to close a dialog.
     std::fputs((report.text() + "\n").c_str(), stdout);

@@ -135,7 +135,7 @@ protected:
         column->addWidget(padded_);
         layouts_->resize(400, 300);
         layouts_->show();
-        window_ = new MainWindow;
+        window_ = new MainWindow(Settings::load());
         window_->resize(1600, 1000);
         window_->show();
         QApplication::processEvents();

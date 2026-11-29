@@ -299,7 +299,9 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 
 public:
-    MainWindow();
+    // With the settings the program read as it started (main.cpp), so that
+    // they are read once.
+    explicit MainWindow(Settings settings);
     // Waits for the videos still being read, and ends a run: a thread must
     // not outlive its window.
     ~MainWindow() override;

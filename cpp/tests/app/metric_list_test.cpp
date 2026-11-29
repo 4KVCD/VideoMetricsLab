@@ -248,7 +248,7 @@ TEST(MetricList, PlanesTipsAreTheirMetrics) {
 class MetricsPanelInWindow : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
-        window_ = new MainWindow;
+        window_ = new MainWindow(Settings::load());
         window_->show();
         QApplication::processEvents();
     }

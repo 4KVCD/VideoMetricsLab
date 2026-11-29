@@ -15,6 +15,7 @@
 // could not be read, 130 when cancelled with Ctrl+C.
 #include <csignal>
 #include <exception>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,13 +28,11 @@
 #include "devices.h"
 #include "loop.h"
 #include "saved.h"
-#include "vml/gpu_choice.h"
-#include "vml/hardware_decoding.h"
-#include "vml/settings.h"
 #include "vml/app_log.h"
-#include "vml/isolated.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
+#include "vml/process_start.h"
+#include "vml/settings.h"
 
 int main(int argc, char** argv) {
     using namespace vml;
@@ -44,15 +43,11 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
 #endif
     const std::vector<std::string> words = platform::utf8_arguments(argc, argv);
-    // FFmpeg's D3D11VA decoding on the AMD GPU, not D3D11's default adapter
-    // (another maker's on a PC with two), here and in the isolated tasks.
-    use_d3d11va_adapter(d3d11va_adapter());
     // This program again, as the process of its own that native GPU code
     // runs in (isolated.h): a task and its request, not a command.
-    if (words.size() == 3 && words[0] == isolated_argument) {
-        return run_isolated_task(words[1], platform::path_from_text(words[2]));
+    if (const std::optional<int> code = run_if_isolated_task(words)) {
+        return *code;
     }
-    set_isolation_program(platform::executable_path());
     try {
         const cli::Arguments arguments = cli::parse_arguments(words);
         if (arguments.print_and_exit) {
@@ -85,22 +80,15 @@ int main(int argc, char** argv) {
                 return cli::exit_input;
             }
         }
-        // The GPU to score on: --gpu, else one named in the environment,
-        // else the settings' (Settings::gpu); the processes this one starts
-        // inherit it.
-        bool gpu_from_settings = false;
-        if (arguments.command == cli::Command::compare && arguments.compare.gpu) {
-            const std::string& gpu = *arguments.compare.gpu;
-            choose_gpu(gpu == "auto" ? std::nullopt : std::optional(gpu));
-        } else if (arguments.command == cli::Command::compare || arguments.command == cli::Command::devices) {
-            if (!chosen_gpu()) {
-                const std::string& gpu = chosen.settings.gpu;
-                choose_gpu(gpu.empty() ? std::nullopt : std::optional(gpu));
-                gpu_from_settings = true;
-            }
-        }
-        resolve_chosen_gpu();
-        use_d3d11va_adapter(d3d11va_adapter());
+        // The GPU to score on: compare's --gpu, else one named in the
+        // environment, else the settings' for the commands that score or list
+        // GPUs.
+        const bool scores_or_lists_gpus =
+            arguments.command == cli::Command::compare || arguments.command == cli::Command::devices;
+        const GpuChoiceSource gpu_source =
+            choose_process_gpu(arguments.command == cli::Command::compare ? arguments.compare.gpu : std::nullopt,
+                               scores_or_lists_gpus ? std::optional(chosen.settings.gpu) : std::nullopt);
+        const bool gpu_from_settings = gpu_source == GpuChoiceSource::settings;
         // The app's log on standard error: its failures always, everything
         // with --verbose.
         const bool verbose = arguments.command == cli::Command::compare && arguments.compare.verbose;
