@@ -1185,11 +1185,12 @@ void ReadoutLabel::remeasure() {
 namespace {
 
 // pass_ctrl_tab_up's: Ctrl+Tab ignored before the tab widget sees it goes on
-// to its parents, as a key it didn't take would; Ctrl+PgDn and Ctrl+PgUp
-// step through its tabs, round from the last to the first, as Ctrl+Tab does.
+// to its parents, as a key it didn't take would. (Ctrl+PgDn and Ctrl+PgUp,
+// which step a marked tab widget's tabs, are the window's own shortcuts:
+// ctrl_page_tabs below.)
 class CtrlTabUp : public QObject {
 public:
-    explicit CtrlTabUp(QTabWidget* tabs) : QObject(tabs), tabs_(tabs) {}
+    explicit CtrlTabUp(QTabWidget* tabs) : QObject(tabs) {}
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override {
@@ -1203,9 +1204,6 @@ protected:
         }
         return QObject::eventFilter(watched, event);
     }
-
-private:
-    QTabWidget* tabs_;
 };
 
 }  // namespace
