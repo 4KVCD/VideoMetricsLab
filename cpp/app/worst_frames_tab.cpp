@@ -24,7 +24,6 @@
 #include <set>
 #include <cmath>
 #include <limits>
-#include <fstream>
 #include <iterator>
 #include <span>
 
@@ -1779,21 +1778,15 @@ void WorstFramesTab::export_graph() {
         return;
     }
     const QPixmap image = graph_image(*title);
-    report_to(export_report, save_as(path, [&image](const QString& out) {
-                  return image.save(out) ? QString() : could_not_write(out);
-              }));
+    report_to(export_report,
+              save_as(path, [&image](const QString& out) { return write_image_file(out, image.toImage()); }));
 }
 
 std::vector<QuickFile> WorstFramesTab::quick_texts(const QString& stem,
                                                    std::string (WorstFramesTab::*text)(const std::string&) const) const {
-    // Written as the command line writes text files (write_text), each made now
-    // from what the card shows.
-    std::vector<QuickFile> files;
-    for (const std::string& format : quick_saves.data_formats()) {
-        files.push_back({suggested_file_name(stem, "." + QString::fromStdString(format)),
-                         [made = (this->*text)(format)](const QString& path) { return write_text(path, made); }});
-    }
-    return files;
+    // Each made now from what the card shows.
+    return data_files(stem, quick_saves.data_formats(),
+                      [this, text](const std::string& format) { return (this->*text)(format); });
 }
 
 SaveButton* WorstFramesTab::save_button(Card card) {
@@ -1849,15 +1842,7 @@ SaveButton* WorstFramesTab::save_button(Card card) {
 }
 
 void WorstFramesTab::write_export(const QString& path, const std::string& text) {
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_text(out, text); }));
-}
-
-QString WorstFramesTab::write_text(const QString& path, const std::string& text) {
-    // A text file, as the command line writes them: CR LF on Windows.
-    std::ofstream file(path_of(path));
-    file << text;
-    file.close();
-    return file ? QString() : could_not_write(path);
+    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 // ------------------------------------------------------------------ layout

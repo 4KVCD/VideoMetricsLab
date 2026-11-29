@@ -43,7 +43,17 @@ inline constexpr std::array<std::string_view, 9> temp_prefixes{
 // is tried again for about 3 seconds (Windows refuses it until then). One
 // refused for another reason (read-only, or no leave to change it) fails at
 // once.
+// Folders missing on the way to `path` are made. A `path` a rename would not
+// replace as it is (a symbolic link, a file with other hard links, a device
+// such as NUL, a pipe) is written in place instead, as an ordinary write: a
+// failure there can leave part of the file.
+// The files the app and the command line write (results, exports, saved
+// scores, stills) go through here; settings.json has its own (Settings::save_to,
+// made private before anything is in it), the log is written as it goes.
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write);
+
+// write_file_whole of `bytes` as they are.
+void write_file_whole(const std::filesystem::path& path, std::string_view bytes);
 
 // `name`, one of temp_prefixes, followed by this process's id and a dash:
 // the start of a temporary file or folder name whose owner remove_leftovers

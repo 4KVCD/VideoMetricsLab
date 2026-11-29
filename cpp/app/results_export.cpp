@@ -4,7 +4,6 @@
 #include <QMenu>
 
 #include <algorithm>
-#include <fstream>
 #include <set>
 
 #include "dialogs.h"
@@ -261,8 +260,7 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
     std::set<std::filesystem::path> reserved;
     const std::vector<std::filesystem::path> paths = unique_output_names(folder, names, reserved);
     for (std::size_t i = 0; i < files.size(); ++i) {
-        std::filesystem::create_directories(paths[i].parent_path());
-        write_file_whole(paths[i], [&bytes = files[i].second](std::ostream& out) { out << bytes; });
+        write_file_whole(paths[i], files[i].second);
     }
     return paths;
 }
@@ -295,19 +293,6 @@ std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const st
     return files;
 }
 
-std::string text_lines(const std::string& text) {
-#ifdef _WIN32
-    std::string crlf;
-    crlf.reserve(text.size() + text.size() / 32);
-    for (const char c : text) {
-        crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
-    }
-    return crlf;
-#else
-    return text;
-#endif
-}
-
 std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vector<FrameFiles>& frames) {
     for (const FrameFiles& video : frames) {
         if (video.worst_dips > 0) {
@@ -317,7 +302,7 @@ std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vec
                 files.at(video.json_at).second = python_json_dumps(reports.json) + "\n";
             }
             if (video.csv) {
-                files.at(video.csv_at).second = text_lines(reports.csv);
+                files.at(video.csv_at).second = std::move(reports.csv);
             }
             continue;
         }
@@ -436,7 +421,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             files.push_back({stem + ".json", python_json_dumps(segments_report_json(report, used)) + "\n"});
         }
         if (csv) {
-            files.push_back({stem + ".csv", text_lines(segments_report_csv(report, used))});
+            files.push_back({stem + ".csv", segments_report_csv(report, used)});
         }
     } else {
         // By the conditions on the video's metrics, as the Weak segments
@@ -466,7 +451,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                  python_json_dumps(segments_file_json(*video.result, segments, used, left_out)) + "\n"});
         }
         if (csv) {
-            files.push_back({stem + ".csv", text_lines(segments_csv(segments, used))});
+            files.push_back({stem + ".csv", segments_csv(segments, used)});
         }
     }
     return files;

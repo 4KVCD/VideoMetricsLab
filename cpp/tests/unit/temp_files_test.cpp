@@ -11,6 +11,8 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "test_videos.h"
@@ -126,6 +128,29 @@ TEST(TempFiles, AFileBeingReadIsReplacedOnceItIsClosed) {
 #endif
     std::filesystem::permissions(locked, std::filesystem::perms::owner_write, std::filesystem::perm_options::add);
     EXPECT_EQ(leftovers(), 0);
+}
+
+// Every file the app and the command line write goes through write_file_whole
+// (step 8b): the command line's --json into a folder not made yet, and NUL, a
+// link or a pipe, which a rename over them would break or replace.
+TEST(TempFiles, AFileIsReplacedByARenameOnlyWhereThatKeepsWhatItIs) {
+    using std::filesystem::file_type;
+    const std::error_code none;
+    const std::error_code failed = std::make_error_code(std::errc::invalid_argument);
+    EXPECT_FALSE(written_in_place(file_type::not_found, none, 0));
+    EXPECT_FALSE(written_in_place(file_type::not_found, std::make_error_code(std::errc::no_such_file_or_directory), 0));
+    EXPECT_FALSE(written_in_place(file_type::regular, none, 1));
+    EXPECT_TRUE(written_in_place(file_type::regular, none, 2));  // a hard link would be cut
+    EXPECT_TRUE(written_in_place(file_type::symlink, none, 1));
+    EXPECT_TRUE(written_in_place(file_type::character, none, 1));  // /dev/null
+    EXPECT_TRUE(written_in_place(file_type::fifo, none, 1));
+    EXPECT_TRUE(written_in_place(file_type::none, failed, 1));  // MSVC's answer for NUL
+
+    const test::Folder folder;
+    const std::filesystem::path deep = folder / "new" / "folders" / "a.json";
+    write_file_whole(deep, std::string_view("{}\n"));
+    std::ifstream file(deep, std::ios::binary);
+    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(file), {}), "{}\n");
 }
 
 }  // namespace

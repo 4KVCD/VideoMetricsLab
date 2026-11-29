@@ -75,13 +75,10 @@ void print_errors_to(std::function<void(const std::string&)> problem);
 // all be written there.
 bool print_results(const std::string& text);
 
-// `text` with its lines ended as Python writes a text file on this system:
-// CR LF on Windows.
-std::string text_file(std::string text);
-
-// Writes `document` to `path`, its folder made first, as the Python app
-// writes it. Why it could not be written, as the Python app's OSError says
-// it (the path alone left a user guessing), or nothing.
+// Writes `document` to `path` (write_file_whole: its folder made first), as
+// the Python app writes it, its lines ended LF as the window's. Why it could
+// not be written, as the Python app's OSError says it (the path alone left a
+// user guessing), or nothing.
 std::optional<std::string> write_json_file(const std::filesystem::path& path, const nlohmann::ordered_json& document);
 // write_json_file for any file: `bytes` as they are.
 std::optional<std::string> write_bytes_file(const std::filesystem::path& path, const std::string& bytes);

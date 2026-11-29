@@ -14,6 +14,7 @@
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/temp_files.h"
 
 namespace vml::cli {
 
@@ -112,42 +113,15 @@ bool print_results(const std::string& text) {
     return false;
 }
 
-std::string text_file(std::string text) {
-#ifdef _WIN32
-    std::string crlf;
-    crlf.reserve(text.size() + text.size() / 16);
-    for (const char c : text) {
-        if (c == '\n') {
-            crlf += '\r';
-        }
-        crlf += c;
-    }
-    return crlf;
-#else
-    return text;
-#endif
-}
-
 std::optional<std::string> write_json_file(const std::filesystem::path& path, const nlohmann::ordered_json& document) {
-    return write_bytes_file(path, text_file(python_json_dumps(document) + "\n"));
+    return write_bytes_file(path, python_json_dumps(document) + "\n");
 }
 
 std::optional<std::string> write_bytes_file(const std::filesystem::path& path, const std::string& bytes) {
-    if (path.has_parent_path()) {
-        std::error_code error;
-        std::filesystem::create_directories(path.parent_path(), error);
-        if (error) {
-            return python_os_error(error, path.parent_path());
-        }
-    }
-    errno = 0;
-    std::ofstream file(path, std::ios::binary);
-    const int opened = errno;
-    file << bytes;
-    file.close();
-    if (!file) {
-        const int code = opened != 0 ? opened : (errno != 0 ? errno : EIO);
-        return python_os_error(std::error_code(code, std::generic_category()), path);
+    try {
+        write_file_whole(path, bytes);
+    } catch (const std::runtime_error& error) {
+        return error.what();
     }
     return std::nullopt;
 }

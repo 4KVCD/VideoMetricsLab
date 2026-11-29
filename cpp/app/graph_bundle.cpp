@@ -1,7 +1,6 @@
 #include "graph_bundle.h"
 
-#include <QBuffer>
-#include <QByteArray>
+#include <QImage>
 #include <QPixmap>
 
 #include <algorithm>
@@ -10,6 +9,7 @@
 #include <string>
 
 #include "bitrate_panel.h"
+#include "export_indicator.h"
 #include "graph_panel.h"
 #include "i18n.h"
 #include "vml/metrics.h"
@@ -23,13 +23,7 @@ namespace vml::app {
 namespace {
 
 // A pixmap as a PNG file's bytes.
-std::string png_bytes(const QPixmap& image) {
-    QByteArray bytes;
-    QBuffer buffer(&bytes);
-    buffer.open(QIODevice::WriteOnly);
-    image.save(&buffer, "PNG");
-    return bytes.toStdString();
-}
+std::string png_bytes(const QPixmap& image) { return image_bytes(image.toImage(), "PNG"); }
 
 // A file name in the archive: `stem` and " - `what`.png", as UTF-8.
 std::string png_name(const QString& stem, const QString& what) {

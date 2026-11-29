@@ -16,7 +16,6 @@
 #include <QListWidget>
 #include <QPoint>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStyle>
@@ -941,7 +940,7 @@ void BdRatePanel::on_export(const std::string& format) {
                                            suggested_file_name(table_stem(), json ? ".json" : ".csv"),
                                            json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
     const std::string text = path.isEmpty() ? std::string() : table_text(format);
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_text_file(out, text); }));
+    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 void BdRatePanel::on_export_chart() {
@@ -949,9 +948,8 @@ void BdRatePanel::on_export_chart() {
         return;
     }
     const QString path = dialogs.save_file(app::tr("Export graph"), chart_name(), app::tr("PNG image (*.png)"));
-    report_to(export_report, save_as(path, [this](const QString& out) {
-                  return chart->grab().save(out) ? QString() : could_not_write(out);
-              }));
+    report_to(export_report,
+              save_as(path, [this](const QString& out) { return write_image_file(out, chart->grab().toImage()); }));
 }
 
 void BdRatePanel::save_table() {

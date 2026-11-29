@@ -1552,7 +1552,7 @@ void BitratePanel::on_export_png() {
     }
     const QString path = dialogs.save_file(app::tr("Export bitrate plot"), png_name(), app::tr("PNG image (*.png)"));
     report_to(export_report, save_as(path, [this, &title](const QString& out) {
-                  return render_export_image(*title).save(out) ? QString() : could_not_write(out);
+                  return write_image_file(out, render_export_image(*title).toImage());
               }));
 }
 
@@ -1581,7 +1581,7 @@ std::vector<QuickFile> BitratePanel::data_files_of(const std::vector<std::string
                                      }
                                      document["adjust_start"] = adjust_start;
                                      document.update(figures_json(*figures, adjust_start));
-                                     return write_text_file(out, python_json_dumps(document) + "\n");
+                                     return write_export_file(out, python_json_dumps(document) + "\n");
                                  }});
                 continue;
             }
@@ -1590,7 +1590,7 @@ std::vector<QuickFile> BitratePanel::data_files_of(const std::vector<std::string
             for (const auto& [suffix, write_table] : tables) {
                 files.push_back({suggested_file_name(stem + QString::fromUtf8(suffix), ".csv"),
                                  [figures, adjust_start, write_table](const QString& out) {
-                                     return write_text_file(out, write_table(*figures, adjust_start));
+                                     return write_export_file(out, write_table(*figures, adjust_start));
                                  }});
             }
         }

@@ -46,6 +46,7 @@
 #include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/size_changes.h"
+#include "vml/temp_files.h"
 #include "vml/time_format.h"
 
 namespace vml {
@@ -318,22 +319,11 @@ private:
         }
         // The keys in the Python app's order (crop_detect._write_store).
         const nlohmann::ordered_json data{{"version", store_version}, {"boxes", boxes}};
-        std::filesystem::path partial = *path;
-        partial += ".partial";
-        {
-            std::ofstream file(partial, std::ios::binary);
-            file << data.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace);  // Linux's names
-            if (!file) {
-                logger.warning("Could not keep black-bar answers in " + platform::path_text(*path) + ": " +
-                               platform::path_text(partial) + " could not be written");
-                return;
-            }
-        }
-        std::error_code error;
-        std::filesystem::rename(partial, *path, error);
-        if (error) {
-            logger.warning("Could not keep black-bar answers in " + platform::path_text(*path) + ": " +
-                           error.message());
+        try {
+            // replace: Linux's file names need not be UTF-8.
+            write_file_whole(*path, data.dump(-1, ' ', false, nlohmann::ordered_json::error_handler_t::replace));
+        } catch (const std::runtime_error& error) {
+            logger.warning("Could not keep black-bar answers in " + platform::path_text(*path) + ": " + error.what());
         }
     }
 

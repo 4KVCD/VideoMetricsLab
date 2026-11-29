@@ -125,12 +125,78 @@ int remove_leftovers(const std::filesystem::path& folder) {
     return removed;
 }
 
+bool written_in_place(std::filesystem::file_type type, const std::error_code& error, std::uintmax_t links) {
+    if (type == std::filesystem::file_type::not_found) {
+        return false;  // a new file (libstdc++ also sets `error` for it)
+    }
+    if (type == std::filesystem::file_type::regular && !error) {
+        return links > 1;
+    }
+    return true;
+}
+
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write) {
     write_file_whole(path, write, sleep_to_replace);
 }
 
+void write_file_whole(const std::filesystem::path& path, std::string_view bytes) {
+    write_file_whole(
+        path, [bytes](std::ostream& out) { out.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); });
+}
+
+namespace {
+
+// Makes the folders missing on the way to `path`, or throws saying why.
+void make_parent_folders(const std::filesystem::path& path) {
+    if (!path.has_parent_path()) {
+        return;
+    }
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) {
+        throw std::runtime_error(python_os_error(error, path.parent_path()));
+    }
+}
+
+// Whether `path` is written in place (written_in_place, from what is there).
+bool in_place(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::filesystem::file_type type = std::filesystem::symlink_status(path, error).type();
+    std::uintmax_t links = 1;
+    if (type == std::filesystem::file_type::regular && !error) {
+        std::error_code uncounted;  // read as one link
+        const std::uintmax_t counted = std::filesystem::hard_link_count(path, uncounted);
+        links = uncounted ? 1 : counted;
+    }
+    return written_in_place(type, error, links);
+}
+
+// Writes `write`'s bytes straight into `path`: why it could not, none when written.
+std::error_code write_to(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write) {
+    errno = 0;
+    std::ofstream file(path, std::ios::binary);
+    const int opened = errno;
+    if (file) {
+        write(file);
+    }
+    file.close();  // the last of it may fail only now
+    if (file) {
+        return {};
+    }
+    return {opened != 0 ? opened : (errno != 0 ? errno : EIO), std::generic_category()};
+}
+
+}  // namespace
+
 void write_file_whole(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write,
                       const std::function<void(int attempt)>& wait) {
+    make_parent_folders(path);
+    if (in_place(path)) {
+        if (const std::error_code unwritten = write_to(path, write)) {
+            throw std::runtime_error(python_os_error(unwritten, path));
+        }
+        return;
+    }
     std::random_device random;
     const std::filesystem::path temp =
         path.parent_path() /
@@ -140,16 +206,8 @@ void write_file_whole(const std::filesystem::path& path, const std::function<voi
         std::filesystem::remove(temp, ignored);
         return std::runtime_error(python_os_error(why, path));
     };
-    errno = 0;
-    std::ofstream file(temp, std::ios::binary);
-    const int opened = errno;
-    if (file) {
-        write(file);
-    }
-    file.close();
-    if (!file) {
-        const int code = opened != 0 ? opened : (errno != 0 ? errno : EIO);
-        throw failed(std::error_code(code, std::generic_category()));
+    if (const std::error_code unwritten = write_to(temp, write)) {
+        throw failed(unwritten);
     }
     std::error_code renamed;
     for (int attempt = 0;; ++attempt) {
