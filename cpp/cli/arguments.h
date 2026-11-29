@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "gates.h"
+#include "vml/encoding_loop.h"
 #include "vml/option_values.h"
 #include "vml/video.h"
 #include "vml/weak_frames.h"
@@ -24,7 +25,7 @@ inline constexpr int exit_ok = 0;
 inline constexpr int exit_failed = 1;  // a video or a metric failed, or a file could not be written
 inline constexpr int exit_usage = 2;   // a wrong command: nothing was read or run
 // Every score asked for is there, but a quality gate (--require,
-// --fail-on-segments: gates.h) is not met.
+// --fail-on-segments: quality_gates.h) is not met.
 inline constexpr int exit_gate_failed = 3;
 // An input could not be read: the reference, a test video, a pattern that
 // finds no file, the --batch list, bdrate's files; the others are still done.
@@ -142,7 +143,7 @@ struct CompareArguments {
     std::optional<std::string> segments_dir;  // the folder for each video's segment files
     // --segments-report: one file of every test video's segments (JSON, or CSV for a .csv name).
     std::optional<std::string> segments_report;
-    // --require: the bars each test video's scores must reach (gates.h), from every --require given.
+    // --require: the bars each test video's scores must reach (quality_gates.h), from every --require given.
     std::vector<GateRule> require;
     // --fail-on-segments: a test video with a weak segment (by --segments) fails the quality gate.
     bool fail_on_segments = false;
@@ -213,14 +214,9 @@ struct SavedArguments {
     ProfileArguments profile;  // --settings, --no-settings; saved's --cache-dir
 };
 
-// The target command's arguments: where encodes reach a score.
-struct TargetArguments {
-    std::vector<std::string> scores;  // files, or patterns: CSV, results JSON or run files
-    std::string metric;               // a key
-    double value = 0;                 // the score to reach
-    std::string by = "kbps";          // or a column of the CSV files', in lower case (crf)
-    std::string stat = "score";       // a metric summary's statistic (loop.h's summary_stats)
-    std::optional<std::string> sequence;
+// The target command's arguments: where encodes reach a score (its
+// question), and what to write.
+struct TargetArguments : TargetQuestion {
     std::optional<std::string> json_path;  // "-" prints the JSON instead of the table
     bool quiet = false;
 };

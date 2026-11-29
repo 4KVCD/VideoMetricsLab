@@ -10,7 +10,6 @@
 #include <set>
 
 #include "file_names.h"
-#include "loop.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
@@ -18,6 +17,7 @@
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/python_text.h"
+#include "vml/results_summary.h"
 
 namespace vml::cli {
 
@@ -1949,7 +1949,7 @@ Parser target_parser(TargetArguments& parsed) {
         std::move(metric),
         std::move(target),
         option({"--by"}, [&parsed](const std::string& value) { parsed.by = ascii_lower(python_strip(value)); }),
-        option({"--stat"}, [&parsed](const std::string& value) { parsed.stat = choice(value, summary_stats()); }),
+        option({"--stat"}, [&parsed](const std::string& value) { parsed.stat = choice(value, summary_statistics()); }),
         option({"--sequence"}, [&parsed](const std::string& value) { parsed.sequence = value; }),
         option({"--json"}, [&parsed](const std::string& value) { parsed.json_path = value; }),
         flag({"-q", "--quiet"}, parsed.quiet),

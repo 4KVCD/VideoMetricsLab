@@ -24,6 +24,7 @@
 #include "vml/run_line.h"
 #include "vml/session.h"
 #include "vml/settings.h"
+#include "vml/text_table.h"
 #include "vml/video.h"
 
 namespace vml::cli {
@@ -89,11 +90,6 @@ std::string read_whole_file(const std::filesystem::path& path);
 
 // A whole number with commas between thousands ("28,800").
 std::string with_thousands(long long number);
-
-// Table rows as lines: the first column left-justified, the others right,
-// the last as it is, two spaces between, trailing spaces cut.
-void add_table(std::vector<std::string>& lines, const std::vector<std::vector<std::string>>& rows,
-               bool last_column_free);
 
 // Why a raw stream (VideoInfo::is_raw_stream: a .266, .265, .264 or .obu file) that stores no frame rate cannot be
 // read without --fps: FFmpeg and ffprobe would read it at 25 frames a second. `which` names the video, from its first

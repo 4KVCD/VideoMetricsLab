@@ -9,6 +9,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "vml/cvvdp.h"
 #include "vml/results.h"
@@ -55,6 +56,11 @@ std::optional<double> summary_number(const nlohmann::ordered_json& number);
 // "per_second". Statistics of no frames (every score NaN) are null. Nothing
 // if the result has none of the metric.
 std::optional<nlohmann::ordered_json> metric_summary(const ComparisonResult& result, const std::string& key);
+
+// The statistics of a metric summary that a command line option names (target's
+// --stat, the quality gates', those diff compares): the score, then those of
+// the frames.
+const std::vector<std::string>& summary_statistics();
 
 // The display a CVVDP score was made for, as its provenance records it;
 // nothing for a record CVVDP cannot read (an old or hand-edited one).
