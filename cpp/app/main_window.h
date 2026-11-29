@@ -330,6 +330,11 @@ protected:
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
     void showEvent(QShowEvent* event) override;
 
+public:
+    // Shown: on Windows, its place from the last close set exactly
+    // (TitleBar::apply_place).
+    void setVisible(bool visible) override;
+
 private:
     // ------------------------------------------------------------ the window
     void build_ui();

@@ -29,8 +29,10 @@
 #endif
 
 #include <algorithm>
+#include <charconv>
 #include <functional>
 #include <optional>
+#include <string>
 
 namespace vml::app {
 
@@ -704,6 +706,10 @@ bool TitleBar::native_event(void* message, qintptr* result) {
             return true;
         }
         return false;
+    case WM_WINDOWPOSCHANGED:
+        // Moved or resized: where its area is now, if not maximized (place).
+        note_place(false);
+        return false;
     default:
         return false;
     }
@@ -765,6 +771,132 @@ void TitleBar::show_active() {
     title_->setPalette(colours);
     update();
 }
+
+// ----------------------------------------------------------- the window's place
+
+std::string place_text(const WindowPlace& place) {
+    const QRect& area = place.client;
+    return std::to_string(area.left()) + ',' + std::to_string(area.top()) + ',' + std::to_string(area.width()) + ',' +
+           std::to_string(area.height()) + '@' + std::to_string(place.dpi);
+}
+
+std::optional<WindowPlace> place_from_text(const std::string& text) {
+    // Five whole numbers, separated as place_text separates them, and nothing else.
+    int numbers[5]{};
+    const char* at = text.data();
+    const char* const end = text.data() + text.size();
+    for (int i = 0; i < 5; ++i) {
+        const auto [next, error] = std::from_chars(at, end, numbers[i]);
+        if (error != std::errc()) {
+            return std::nullopt;
+        }
+        at = next;
+        if (i < 4) {
+            if (at == end || *at != (i == 3 ? '@' : ',')) {
+                return std::nullopt;
+            }
+            ++at;
+        }
+    }
+    if (at != end || numbers[2] <= 0 || numbers[3] <= 0 || numbers[4] <= 0) {
+        return std::nullopt;
+    }
+    return WindowPlace{QRect(numbers[0], numbers[1], numbers[2], numbers[3]), numbers[4]};
+}
+
+QRect outer_for_client(const QRect& client, const QMargins& frame) { return client.marginsAdded(frame); }
+
+namespace {
+
+// The window's client area on the screen, in physical pixels.
+QRect client_on_screen(HWND hwnd) {
+    RECT client{};
+    GetClientRect(hwnd, &client);
+    POINT corner{0, 0};
+    ClientToScreen(hwnd, &corner);
+    return QRect(corner.x, corner.y, client.right, client.bottom);
+}
+
+}  // namespace
+
+void TitleBar::restore_place(const std::string& saved) { saved_place_ = saved; }
+
+void TitleBar::measure_place() {
+    const HWND hwnd = hwnd_of(window_);
+    if (measured_ || dialog_ || hwnd == nullptr || IsZoomed(hwnd) || IsIconic(hwnd)) {
+        return;
+    }
+    measured_ = true;
+    RECT outer{};
+    GetWindowRect(hwnd, &outer);
+    const QRect client = client_on_screen(hwnd);
+    frame_ = QMargins(client.left() - outer.left, client.top() - outer.top,
+                      outer.right - (client.left() + client.width()), outer.bottom - (client.top() + client.height()));
+    // Not yet shown: where Qt opens it, maximized or not, if not set again.
+    note_place(true);
+}
+
+void TitleBar::apply_place() {
+    const HWND hwnd = hwnd_of(window_);
+    const std::optional<WindowPlace> saved = place_from_text(saved_place_);
+    saved_place_.clear();
+    if (!measured_ || !saved || hwnd == nullptr) {
+        return;
+    }
+    // Qt's own place (restoreGeometry) is a few pixels off. For a window
+    // with Qt::ExpandedClientAreaHint, Qt (6.12) reckons the frame from the
+    // window's styles at each move or resize: 2 px less than their frame at
+    // the sides and bottom, the rest of the height at the top, so 5, 3, 5
+    // and 5 px at 100 %, where the frame Windows gives the window adds 8, 0,
+    // 8 and 8 px. So the area Qt saves is not the window's; and the window
+    // it makes from it is reckoned with yet another frame, the styles' 7 px
+    // a side. Closed and opened again, the window moved 3 px down and grew
+    // 4 px wider each time; closed maximized, its normal place moved 10 px
+    // down and lost 8 px of height. Set here once shown, with the frame Windows gave
+    // it, its area is the one it was closed with: on the screen it was on,
+    // at the DPI it had there; Qt's place otherwise. (Set before it is
+    // shown, Qt puts its own place back as it shows the window.)
+    const QRect& area = saved->client;
+    const RECT wanted{area.left(), area.top(), area.left() + area.width(), area.top() + area.height()};
+    const HMONITOR monitor = MonitorFromRect(&wanted, MONITOR_DEFAULTTONULL);
+    if (monitor == nullptr || monitor != MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) ||
+        static_cast<int>(GetDpiForWindow(hwnd)) != saved->dpi) {
+        return;
+    }
+    const QRect place = outer_for_client(area, frame_);
+    if (IsZoomed(hwnd)) {
+        // Maximized: the place it is restored to, in the work area's
+        // coordinates, as Windows keeps it.
+        MONITORINFO screen{};
+        screen.cbSize = sizeof(screen);
+        GetMonitorInfoW(monitor, &screen);
+        const QPoint work(screen.rcWork.left - screen.rcMonitor.left, screen.rcWork.top - screen.rcMonitor.top);
+        const QRect normal = place.translated(-work);
+        WINDOWPLACEMENT placement{};
+        placement.length = sizeof(placement);
+        GetWindowPlacement(hwnd, &placement);
+        placement.rcNormalPosition = {normal.left(), normal.top(), normal.left() + normal.width(),
+                                      normal.top() + normal.height()};
+        placement.showCmd = SW_SHOWMAXIMIZED;
+        placement.flags = 0;
+        SetWindowPlacement(hwnd, &placement);
+        normal_place_ = *saved;
+    } else if (!IsIconic(hwnd)) {
+        SetWindowPos(hwnd, nullptr, place.x(), place.y(), place.width(), place.height(),
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
+void TitleBar::note_place(bool hidden) {
+    const HWND hwnd = hwnd_of(window_);
+    if (dialog_ || hwnd == nullptr || IsZoomed(hwnd) || IsIconic(hwnd) || window_->isFullScreen() ||
+        (!hidden && !IsWindowVisible(hwnd))) {
+        return;
+    }
+    normal_place_ = WindowPlace{client_on_screen(hwnd), static_cast<int>(GetDpiForWindow(hwnd))};
+}
+
+std::string TitleBar::place() const { return normal_place_.dpi > 0 ? place_text(normal_place_) : std::string(); }
 
 void TitleBar::paintEvent(QPaintEvent*) {
     QPainter painter(this);

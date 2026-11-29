@@ -98,6 +98,7 @@ const std::unordered_map<std::string, Field>& fields() {
         {"window_width", &Settings::window_width},
         {"window_height", &Settings::window_height},
         {"window_geometry", &Settings::window_geometry},
+        {"window_place", &Settings::window_place},
         {"last_reference_dir", &Settings::last_reference_dir},
         {"last_test_dir", &Settings::last_test_dir},
         {"remember_videos", &Settings::remember_videos},
@@ -614,6 +615,7 @@ std::string Settings::text() const {
     data["window_width"] = window_width;
     data["window_height"] = window_height;
     data["window_geometry"] = window_geometry;
+    data["window_place"] = window_place;
     data["last_reference_dir"] = last_reference_dir;
     data["last_test_dir"] = last_test_dir;
     data["remember_videos"] = remember_videos;

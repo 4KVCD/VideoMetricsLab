@@ -196,6 +196,12 @@ struct Settings {
     // base64): its screen, place, size and whether maximized. Empty until
     // first saved; the size above is then used, as it was before 2.6.
     std::string window_geometry;
+    // Where the window's area was when last not maximized, as Windows has it
+    // (VML Modern's own title bar, on Windows): "left,top,width,height@dpi",
+    // in physical pixels (TitleBar::place). Set once the window has its own
+    // bar, it keeps the place exactly, where Qt's geometry above moved the
+    // window a few pixels at each start. Empty: none; the geometry alone.
+    std::string window_place;
     std::string last_reference_dir;
     std::string last_test_dir;
     bool remember_videos = false;
