@@ -92,7 +92,8 @@ const std::vector<KeyAction>& key_actions() {
     // Windows' usual keys where there is one (Ctrl+O to open, F1 for help,
     // Ctrl+, for settings), F5 to start as Visual Studio and many encoders
     // do, with Shift+F5 to stop it and F6 beside it to pause. Video Compare:
-    // a player's (Space, the arrows); frame steps on , and . as mpv's.
+    // a player's (Space, the arrows); frame steps on , and . as mpv's; the
+    // worst frames on Page Up and Page Down, as a player's chapters.
     static const std::vector<KeyAction> all{
         {"add_videos", KeyGroup::window, {key(Qt::CTRL | Qt::Key_O)}},
         {"choose_reference", KeyGroup::window, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_O)}},
@@ -129,6 +130,8 @@ const std::vector<KeyAction>& key_actions() {
         {"next_video", KeyGroup::video_compare, {key(Qt::Key_Right)}},
         {"previous_frame", KeyGroup::video_compare, {key(Qt::Key_Comma)}},
         {"next_frame", KeyGroup::video_compare, {key(Qt::Key_Period)}},
+        {"previous_worst", KeyGroup::video_compare, {key(Qt::Key_PageUp)}},
+        {"next_worst", KeyGroup::video_compare, {key(Qt::Key_PageDown)}},
         {"zoom_fit", KeyGroup::video_compare, {key(Qt::CTRL | Qt::Key_0)}},
         {"zoom_100", KeyGroup::video_compare, {}},
         {"zoom_toggle", KeyGroup::video_compare, {}},
@@ -173,6 +176,8 @@ QString action_text(std::string_view id) {
         {"next_video", N_("Next test video")},
         {"previous_frame", N_("Previous frame")},
         {"next_frame", N_("Next frame")},
+        {"previous_worst", N_("Previous worst")},  // the buttons' text
+        {"next_worst", N_("Next worst")},
         {"zoom_fit", N_("Fit to window")},
         {"zoom_toggle", N_("Fit to window or 100%")},
         {"zoom_in", N_("Zoom in")},
@@ -303,9 +308,11 @@ QString gesture_text(std::string_view id) {
 }
 
 const std::vector<std::string>& mouse_actions() {
-    static const std::vector<std::string> all{"",          "play_pause",  "show_source",    "previous_video",
-                                              "next_video", "previous_frame", "next_frame", "zoom_fit",
-                                              "zoom_100",  "zoom_toggle", "zoom_in",        "zoom_out"};
+    // The worst frames' are given to no gesture by default.
+    static const std::vector<std::string> all{"",           "play_pause",     "show_source",    "previous_video",
+                                              "next_video", "previous_frame", "next_frame",     "previous_worst",
+                                              "next_worst", "zoom_fit",       "zoom_100",       "zoom_toggle",
+                                              "zoom_in",    "zoom_out"};
     return all;
 }
 

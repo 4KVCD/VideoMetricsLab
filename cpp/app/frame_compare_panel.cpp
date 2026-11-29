@@ -700,6 +700,12 @@ void FrameComparePanel::show_keys() {
             show_shortcut_in_tip(button, keys.front());
         }
     }
+    // The worst frames' buttons keep their tooltip, with the key under it.
+    for (const auto& [button, id] :
+         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"}}) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
+    }
 }
 
 void FrameComparePanel::make_timers() {
@@ -1153,16 +1159,27 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         }
         return true;
     }
-    for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "zoom_fit", "zoom_100",
-                           "zoom_toggle", "zoom_in", "zoom_out"}) {
+    for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "previous_worst",
+                           "next_worst", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in", "zoom_out"}) {
         if (!matches(key, id)) {
             continue;
         }
-        if (typing || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
+        // The worst frames' keys while their buttons are shown (a Worst
+        // Frames list's video); else the key is left to whatever has the focus.
+        const bool worst = std::string_view(id).ends_with("_worst");
+        if (worst && worst_row_->isHidden()) {
+            return std::nullopt;
+        }
+        // A closed drop-down's Page Up and Down pick its previous and next
+        // item: with the focus on the test video's (where a jump from Worst
+        // Frames can leave it), the default keys would switch the video, not
+        // the worst frame. Text and spin boxes keep them.
+        const bool kept_by_focus = worst ? typing && qobject_cast<QComboBox*>(focus) == nullptr : typing;
+        if (kept_by_focus || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
             return false;
         }
-        // Switching videos on a held key would race through them; a frame
-        // step repeats, as a held button would.
+        // Switching videos or worst frames on a held key would race through
+        // them; a frame step repeats, as a held button would.
         if (!key.isAutoRepeat() || std::string_view(id).ends_with("_frame")) {
             run_compare_action(id);
         }
@@ -1184,6 +1201,10 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
         cycle_distorted(id == "previous_video" ? -1 : 1);
     } else if (id == "previous_frame" || id == "next_frame") {
         set_frame(frame_ + (id == "previous_frame" ? -1 : 1));
+    } else if (id == "previous_worst" || id == "next_worst") {
+        if (!worst_row_->isHidden()) {  // as the buttons: only on the list's video
+            step_worst(id == "previous_worst" ? -1 : 1);
+        }
     } else if (id == "zoom_fit") {
         apply_zoom(std::nullopt);
     } else if (id == "zoom_100") {

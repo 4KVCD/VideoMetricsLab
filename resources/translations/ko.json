@@ -1095,6 +1095,7 @@
   "Hold to see the source": "누르고 있으면 원본 보기",
   "Switch test video": "테스트 영상 전환",
   "Play / pause": "재생 / 일시 중지",
+  "Previous / next worst frame": "이전 / 다음 가장 나쁜 프레임",
   "Space": "스페이스",
   "\n\nCalculated on the CPU, which gives different numbers from the GPU, so the next run calculates it again on this PC's GPU.": "\n\nCPU에서 계산했으며, CPU는 GPU와 결과가 다르므로 다음 실행에서 이 PC의 GPU로 다시 계산합니다.",
   "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the GPU where it can (else on the CPU).": "GPU를 선택하면 VMAF v0.6.1, VMAF NEG, VMAF v1이 Vulkan으로 GPU에서 계산됩니다(Vulkan으로 계산할 수 없는 NVIDIA GPU에서는 VMAF v0.6.1 및 NEG를 CUDA로 계산). VMAF v1: GPU 코드가 옵션을 지원하지 않는 모델에서는 밴딩 및 색상 특징(CAMBI, SpEED)을 CPU에서 계산합니다. PSNR, SSIM, XPSNR은 어느 쪽이든 CPU에서 계산됩니다. GPU의 점수는 모든 프레임에서 CPU의 점수와 1000분의 1점 이내로 일치하므로, 어느 쪽을 선택하든 저장된 점수가 유지됩니다. GPU 계산이 실패하면 대신 CPU에서 계산됩니다. HDR VMAF도 이 선택을 따릅니다. 특징은 GPU에서, 이미지 변환도 가능하면 GPU에서 합니다(불가능하면 CPU에서).",

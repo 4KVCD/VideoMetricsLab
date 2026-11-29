@@ -48,6 +48,11 @@ std::vector<KeyRow> video_compare_keys() {
     if (const std::vector<QKeySequence> play = keys_for("play_pause"); !play.empty()) {
         rows.push_back({{cap(play.front())}, app::tr("Play / pause")});
     }
+    const std::vector<QKeySequence> previous_worst = keys_for("previous_worst");
+    const std::vector<QKeySequence> next_worst = keys_for("next_worst");
+    if (!previous_worst.empty() && !next_worst.empty()) {
+        rows.push_back({{cap(previous_worst.front()), cap(next_worst.front())}, app::tr("Previous / next worst frame")});
+    }
     return rows;
 }
 

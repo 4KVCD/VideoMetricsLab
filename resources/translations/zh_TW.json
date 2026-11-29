@@ -1095,6 +1095,7 @@
   "Hold to see the source": "按住可顯示來源",
   "Switch test video": "切換測試影片",
   "Play / pause": "播放 / 暫停",
+  "Previous / next worst frame": "上一個 / 下一個最差影格",
   "Space": "空白鍵",
   "\n\nCalculated on the CPU, which gives different numbers from the GPU, so the next run calculates it again on this PC's GPU.": "\n\n在 CPU 上計算，CPU 得出的數值與 GPU 不同，因此下次執行會在本機的 GPU 上重新計算。",
   "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the GPU where it can (else on the CPU).": "選擇 GPU 時，VMAF v0.6.1、VMAF NEG 和 VMAF v1 透過 Vulkan 在 GPU 上計算（在 Vulkan 無法計算它們的 NVIDIA GPU 上，VMAF v0.6.1 和 NEG 使用 CUDA）。VMAF v1：對於 GPU 程式碼不支援其選項的模型，色帶和色彩特徵（CAMBI、SpEED）在 CPU 上計算。PSNR、SSIM 和 XPSNR 無論如何都在 CPU 上計算。GPU 的分數在每一幀都與 CPU 的結果相差不超過千分之一分，因此無論選擇哪一項，已儲存的分數都會保留。如果 GPU 計算失敗，則改在 CPU 上計算。HDR VMAF 也遵循此選擇：其特徵在 GPU 上計算，其畫面盡可能在 GPU 上轉換（否則在 CPU 上）。",

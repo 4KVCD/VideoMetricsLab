@@ -396,6 +396,65 @@ TEST_F(FramePanelTest, TheWorstFramesListIsSteppedThroughOnItsVideo) {
     EXPECT_TRUE(idle(*panel));
 }
 
+// Previous worst and Next worst have keys (Page Up and Page Down unless
+// changed), named in their tooltips, and can be given to a mouse gesture,
+// though none is by default. Each steps as its button does, only on the
+// list's video, and once for a held key; the test video's drop-down with
+// the focus doesn't keep the key.
+TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
+    const auto panel = make_panel();
+    panel->set_runs({scored("first"), scored("second")});
+    panel->show();
+    ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
+    panel->set_worst_list({"run:first", "VMAF", {{10, "40.00"}, {40, "45.00"}, {70, "50.00"}}}, 0);
+    panel->viewer->setFocus();
+    QTest::keyClick(panel->viewer, Qt::Key_PageDown);
+    EXPECT_EQ(panel->frame_spin->value(), 40);
+    QKeyEvent held(QEvent::KeyPress, Qt::Key_PageDown, Qt::NoModifier, QString(), true);
+    QApplication::sendEvent(panel->viewer, &held);
+    EXPECT_EQ(panel->frame_spin->value(), 40);
+    // With the focus on the test video's drop-down, the key steps the list,
+    // not the drop-down to the other video.
+    panel->video_combo->setFocus();
+    QTest::keyClick(panel->video_combo, Qt::Key_PageUp);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "first");
+    EXPECT_EQ(panel->frame_spin->value(), 10);
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 1 of 3: VMAF 40.00");
+    panel->viewer->setFocus();
+    const QString page_down = QKeySequence(Qt::Key_PageDown).toString(QKeySequence::NativeText);
+    EXPECT_TRUE(panel->next_worst_button->toolTip().endsWith("Shortcut: " + page_down))
+        << panel->next_worst_button->toolTip().toStdString();
+    EXPECT_TRUE(panel->next_worst_button->toolTip().startsWith("Steps through the worst frames"));
+
+    for (const MouseGesture& gesture : mouse_gestures()) {
+        EXPECT_NE(std::string_view(gesture.default_action), "previous_worst") << gesture.id;
+        EXPECT_NE(std::string_view(gesture.default_action), "next_worst") << gesture.id;
+    }
+    ASSERT_EQ(parse_mouse_bindings(R"({"forward": "next_worst", "back": "previous_worst"})").size(), 2U);
+    use_bindings({}, parse_mouse_bindings(R"({"forward": "next_worst", "back": "previous_worst"})"));
+    const auto press = [&panel](Qt::MouseButton button) {
+        const QPointF at = panel->viewer->rect().center();
+        QMouseEvent event(QEvent::MouseButtonPress, at, panel->viewer->mapToGlobal(at), button, button,
+                          Qt::NoModifier);
+        QApplication::sendEvent(panel->viewer, &event);
+    };
+    press(Qt::ForwardButton);
+    press(Qt::ForwardButton);
+    EXPECT_EQ(panel->frame_spin->value(), 70);
+    press(Qt::BackButton);
+    EXPECT_EQ(panel->frame_spin->value(), 40);
+    // On another video the list's buttons are hidden, and so its keys and
+    // gestures do nothing: no going back to the list's video.
+    panel->cycle_distorted(1);
+    const int frame = panel->frame_spin->value();
+    press(Qt::ForwardButton);
+    QTest::keyClick(panel->viewer, Qt::Key_PageDown);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    EXPECT_EQ(panel->frame_spin->value(), frame);
+    use_bindings({}, {});
+    panel->cancel();
+}
+
 // Loop stays as it was left: the window gives it back (set_loop_on, without
 // saying it changed), and a tick or untick is said, to save. It was
 // forgotten at every start, though its seconds were kept.
