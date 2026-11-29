@@ -382,6 +382,8 @@ protected:
     bool on_video_mouse(QObject* watched, QEvent* event);
     // The tab's keys as they are now in its hint line and its buttons' tooltips.
     void show_keys();
+    // The focus on the controls under the video as the tab is arrived at.
+    void focus_controls();
     std::optional<QPoint> click_from_;  // where a left press began, until released
     WheelNotches wheel_notches_;        // the wheel's gestures, a notch each
     QTimer click_timer_;                // a click, once no double-click can follow
