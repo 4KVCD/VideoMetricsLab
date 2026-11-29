@@ -11,6 +11,15 @@
 //
 // While the ring shows, Enter presses the focused button as Space does (the
 // default button of a dialog keeps Enter there).
+//
+// The focus stays near a control that can no longer have it. Qt moves the
+// focus from a control disabled or hidden while focused (a Clear button with
+// nothing left to clear) to the next control in the window's Tab order,
+// often in another card, and from one deleted (a row's button) to none.
+// The focus goes instead to the nearest control in the same card or section,
+// the one before it in the Tab order, ringed if the control was. Not when
+// the focus has moved on since (a tab switch, a panel giving it back to the
+// row it rebuilt), nor for a window closing.
 #pragma once
 
 #include <QPointer>

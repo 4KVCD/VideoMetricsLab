@@ -7,10 +7,13 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
 
+#include <cstddef>
+#include <optional>
 #include <vector>
 
 
@@ -48,6 +51,79 @@ bool moves_focus(const QKeyEvent& key) {
 bool ringed(const QWidget& widget) {
     const QWidget* window = widget.window();
     return qobject_cast<const QMenu*>(window) == nullptr && !window->inherits("QComboBoxPrivateContainer");
+}
+
+// Whether Tab could stop at `widget`, as QWidget::focusNextPrevChild has it.
+bool takes_tab(const QWidget& widget) {
+    return (widget.focusPolicy() & Qt::TabFocus) == Qt::TabFocus && widget.focusProxy() == nullptr &&
+           widget.isEnabled() && widget.isVisible() && qobject_cast<const FocusRing*>(&widget) == nullptr;
+}
+
+// A focus Qt moved on by itself, from a control disabled, hidden or deleted
+// while focused (a Clear button with nothing left to clear): to the next
+// control in the window's Tab order, wherever that is (BD-rate's Anchor
+// Clear sent it to the Test card's Name, the Test's to Group by), or to none.
+struct Forced {
+    QPointer<QWidget> from;
+    std::vector<QPointer<QWidget>> ancestors;  // the control's parent up to its window
+    std::vector<QPointer<QWidget>> chain;      // the window's Tab order then
+    std::ptrdiff_t at = -1;                    // the control's place in it, if there
+    // The controls before it in the Tab order, the nearest first, as they
+    // were when it took the focus: one deleted has left the order already.
+    std::vector<QPointer<QWidget>> before;
+    QPointer<QWidget> to;                      // where Qt moved it
+    bool to_none = false;
+    bool ringed = false;  // the control had the ring
+};
+
+// Where the focus goes instead: the nearest control in the same card or
+// section (the innermost of the control's containers with one Tab stops
+// at), the one before it in the Tab order, or after it if it was the first;
+// a container that takes the focus itself (a table whose cell's button was
+// deleted) when the control is gone. Never out of its tab's page, and none
+// when the page itself went (a tab switch, which places the focus itself).
+QWidget* nearest(const Forced& forced) {
+    bool first = true;
+    for (const QPointer<QWidget>& container : forced.ancestors) {
+        if (container.isNull() || !container->isVisible()) {
+            continue;
+        }
+        if (first && qobject_cast<QStackedWidget*>(container.data()) != nullptr) {
+            return nullptr;  // the page holding it was switched away
+        }
+        first = false;
+        QWidget* before = nullptr;
+        QWidget* after = nullptr;
+        for (std::ptrdiff_t index = 0; index < std::ssize(forced.chain); ++index) {
+            QWidget* widget = forced.chain[static_cast<std::size_t>(index)];
+            if (widget == nullptr || widget == forced.from || widget == container || !container->isAncestorOf(widget) ||
+                widget->window() != container->window() || !takes_tab(*widget)) {
+                continue;
+            }
+            if (forced.at >= 0 && index < forced.at) {
+                before = widget;
+            } else if (after == nullptr) {
+                after = widget;
+            }
+        }
+        if (forced.at < 0) {
+            for (const QPointer<QWidget>& widget : forced.before) {
+                if (!widget.isNull() && container->isAncestorOf(widget) && takes_tab(*widget)) {
+                    return widget;
+                }
+            }
+            if (takes_tab(*container)) {
+                return container;
+            }
+        }
+        if (before != nullptr || after != nullptr) {
+            return before != nullptr ? before : after;
+        }
+        if (container->isWindow() || qobject_cast<QStackedWidget*>(container->parentWidget()) != nullptr) {
+            return nullptr;  // nothing left on the page: Qt's choice stands
+        }
+    }
+    return nullptr;
 }
 
 class FocusFollower : public QObject {
@@ -155,16 +231,25 @@ protected:
                 queue();
             }
             break;
+        case QEvent::FocusOut:
+            note_forced(watched, static_cast<QFocusEvent*>(event)->reason());
+            break;
         case QEvent::FocusIn: {
             const Qt::FocusReason reason = static_cast<QFocusEvent*>(event)->reason();
             // Moved to by Tab, Shift+Tab or a mnemonic: the control the keys
             // chose. Any other move (Qt handing the focus to a page a tab
-            // switch shows, or on from a control hidden) is not.
-            if (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason) {
+            // switch shows, or on from a control disabled or hidden, which
+            // Qt does as a Tab) is not.
+            const bool forced = forced_.has_value() && forced_->to == watched;
+            if (!forced &&
+                (reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason || reason == Qt::ShortcutFocusReason)) {
                 visible = true;
                 if (watched->isWidgetType()) {
                     chosen_ = static_cast<QWidget*>(watched);
                 }
+            }
+            if (watched->isWidgetType() && watched == QApplication::focusWidget()) {
+                note_before(static_cast<QWidget*>(watched));
             }
             queue();
             break;
@@ -191,6 +276,106 @@ protected:
     }
 
 private:
+    // The focus leaving `watched`: if Qt moved it on because the control can
+    // no longer have it, noted, and settled once the event that did it is
+    // handled (settle_forced). Qt sends it as Tab (disabled, hidden) or as
+    // none (deleted, or a container of it disabled): the focus then on the
+    // next control in the window's Tab order, or on none.
+    void note_forced(QObject* watched, Qt::FocusReason reason) {
+        if (!watched->isWidgetType() ||
+            (reason != Qt::TabFocusReason && reason != Qt::BacktabFocusReason && reason != Qt::OtherFocusReason)) {
+            return;
+        }
+        auto* from = static_cast<QWidget*>(watched);
+        QWidget* now = QApplication::focusWidget();
+        QWidget* window = from->window();
+        const bool lost = !from->isEnabled() || !from->isVisible() || (reason == Qt::OtherFocusReason && now == nullptr);
+        // Not a window closing (a dialog, a popup): the focus goes back to
+        // the window under it, as it should.
+        if (!lost || !window->isVisible() || (now != nullptr && now->window() != window)) {
+            return;
+        }
+        if (forced_.has_value() && !forced_->to_none && forced_->to == from) {
+            // On again from where Qt had just put it (that one disabled too).
+            forced_->to = now;
+            forced_->to_none = now == nullptr;
+            return;
+        }
+        Forced forced;
+        forced.from = from;
+        for (QWidget* parent = from->parentWidget(); parent != nullptr; parent = parent->parentWidget()) {
+            forced.ancestors.emplace_back(parent);
+            if (parent->isWindow()) {
+                break;
+            }
+        }
+        QWidget* widget = window;
+        do {
+            if (widget == from) {
+                forced.at = std::ssize(forced.chain);
+            }
+            forced.chain.emplace_back(widget);
+            widget = widget->nextInFocusChain();
+        } while (widget != nullptr && widget != window);
+        if (focus_ == from) {
+            forced.before = before_focus_;
+        }
+        forced.to = now;
+        forced.to_none = now == nullptr;
+        forced.ringed = visible && chosen_ == from;
+        const bool queued = forced_.has_value();
+        forced_ = std::move(forced);
+        if (!queued) {
+            QTimer::singleShot(0, this, [this] { settle_forced(); });
+        }
+    }
+
+    // The controls before `focus` in the Tab order, for when it is deleted:
+    // a row's, past the row's other controls deleted with it.
+    void note_before(QWidget* focus) {
+        constexpr int kept = 16;
+        focus_ = focus;
+        before_focus_.clear();
+        QWidget* widget = focus->previousInFocusChain();
+        while (widget != nullptr && widget != focus && std::ssize(before_focus_) < kept) {
+            before_focus_.emplace_back(widget);
+            if (widget->isWindow()) {
+                break;
+            }
+            widget = widget->previousInFocusChain();
+        }
+    }
+
+    // The focus Qt moved on by itself given to the nearest control in the
+    // same card instead (nearest), ringed if the control it left was. Not if
+    // it has moved since (a tab switch, a panel rebuilt giving it back to
+    // the same row, the user), or the control it left can have it again.
+    void settle_forced() {
+        if (!forced_.has_value()) {
+            return;
+        }
+        const Forced forced = std::move(*forced_);
+        forced_.reset();
+        QWidget* now = QApplication::focusWidget();
+        if (forced.to_none ? now != nullptr : (forced.to.isNull() || now != forced.to)) {
+            return;
+        }
+        if (!forced.from.isNull() && forced.from->isEnabled() && forced.from->isVisible()) {
+            return;
+        }
+        QWidget* place = nearest(forced);
+        if (place == nullptr) {
+            place = now;  // Qt's choice stands
+        } else if (place != now) {
+            place->setFocus(Qt::OtherFocusReason);
+        }
+        if (forced.ringed && place != nullptr) {
+            visible = true;
+            chosen_ = place;
+        }
+        update_rings();
+    }
+
     // Enter on a focused button presses it, as Space does. Not in a dialog,
     // where Enter is its default button's (Qt's own, as on Windows).
     static bool press_with_enter(const QKeyEvent& key) {
@@ -216,6 +401,9 @@ private:
     // itself, as to the first control of a page a tab switch shows (Video
     // Compare's previous-video button, after Ctrl+4).
     QPointer<QWidget> chosen_;
+    std::optional<Forced> forced_;  // a move Qt made by itself, until settled
+    QPointer<QWidget> focus_;       // the focus, and the controls before it (note_before)
+    std::vector<QPointer<QWidget>> before_focus_;
 };
 
 FocusFollower* follower = nullptr;
