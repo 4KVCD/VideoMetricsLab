@@ -535,10 +535,15 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     // The folders with a change begun and not yet told (open).
     const std::int64_t stale_before = us_of(std::chrono::system_clock::now() - stale_mark);
     std::unordered_set<std::string> open_marks;
+    std::vector<std::string> stale_marks;  // begun a day ago or more (a crash's), or not read whole
     {
-        Statement rows(db, "SELECT name FROM folder_state WHERE open > 0");
+        Statement rows(db, "SELECT name, since FROM folder_state WHERE open > 0");
         while (rows.step()) {
-            open_marks.insert(rows.text(0));
+            std::string name = rows.text(0);
+            if (rows.number(1) < stale_before) {
+                stale_marks.push_back(name);
+            }
+            open_marks.insert(std::move(name));
         }
     }
     Statement current(db, "SELECT stamp FROM folder_state WHERE name = ?1");
@@ -580,6 +585,14 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             gone.push_back(name);
         }
     }
+    // And a folder marked by no change still going on (a crash's mark, or
+    // one not read whole), removed by hand and not indexed: its mark, which
+    // nothing else would drop.
+    for (const std::string& name : stale_marks) {
+        if (!folders.contains(name) && !indexed.contains(name)) {
+            gone.push_back(name);
+        }
+    }
     // A change the index could not take (stale): every folder read. The
     // marker is taken for this reading, and removed once it is done.
     std::error_code marked;
@@ -597,10 +610,13 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
     }
     if (!gone.empty()) {
         Transaction transaction(db);
-        Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0");
+        // A change going on: marked, and begun less than a day ago. A mark
+        // older (a crash's) or not read whole does not keep a folder gone
+        // by hand: its comparison stayed listed for good.
+        Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
         Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
         for (const std::string& name : gone) {
-            const bool going_on = changing.bind(1, name).step();
+            const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
             changing.reset();
             std::error_code unknown;
             // A change of it going on, or saved again meanwhile (its own

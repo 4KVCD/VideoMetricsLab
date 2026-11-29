@@ -2081,6 +2081,55 @@ TEST_F(SavedLookups, ReadTheFilesWhereTheIndexCannotSay) {
 }
 #endif
 
+#ifdef _WIN32
+// #287's review: a folder left marked by no change still going on (a file
+// of it could not be read as a change told the index), then removed by
+// hand. Not indexed, nothing dropped its mark; indexed, it was skipped as
+// a change going on, and its comparison stayed listed for good. The next
+// listing drops both, under the write lock.
+TEST(MetricCache, ALeftoverMarkOfAFolderRemovedByHandIsDropped) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    const std::filesystem::path indexed =
+        store_result(cache, result.source, result.distorted, request.recipe, result, "a", {*request.metric("psnr")});
+    ASSERT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 1U);
+    const std::filesystem::path unindexed = cache / "v2" / "0000 made by another program";
+    std::filesystem::copy(indexed, unindexed);
+    std::vector<int> held;
+    for (const std::filesystem::path& saved : {indexed, unindexed}) {
+        int file = -1;
+        ASSERT_EQ(_wsopen_s(&file, (saved / "context.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+        held.push_back(file);
+    }
+    saved_index::changed(std::vector<std::filesystem::path>{indexed, unindexed});  // not read whole: marked
+    for (const int file : held) {
+        _close(file);
+    }
+    std::filesystem::remove_all(indexed);
+    std::filesystem::remove_all(unindexed);
+
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    ASSERT_TRUE(listed.has_value());
+    EXPECT_TRUE(listed->empty());
+    sqlite3* db = nullptr;
+    ASSERT_EQ(sqlite3_open(platform::path_text(saved_index::file(cache)).c_str(), &db), SQLITE_OK);
+    sqlite3_stmt* rows = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(db, "SELECT count(*) FROM folder_state", -1, &rows, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(rows), SQLITE_ROW);
+    const int marks = sqlite3_column_int(rows, 0);
+    sqlite3_finalize(rows);
+    sqlite3_close(db);
+    EXPECT_EQ(marks, 0);
+}
+#endif
+
 // #205: every process's first save into a comparison (vml-cli adding a
 // metric, the app's first run of the day) decoded the reference again for
 // its picture fingerprint (five decodes, which a 2-hour film on a share takes
