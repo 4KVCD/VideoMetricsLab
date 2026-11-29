@@ -70,22 +70,29 @@ class SettingsPanel : public QWidget {
     Q_OBJECT
 
 public:
-    // Where the panel says what an action did (the window's tab bar
-    // indicator, ExportIndicator::show_note), and how an export of the log
-    // went (its show_outcome). Unset: nothing said (tests may set them).
-    std::function<void(const QString& text, ExportIndicator::Note kind)> notify;
-    ExportReport report_export;
-    // Saves an edit made here (the window's settings_changed, which says a
-    // failure and returns it). Unset: nothing saved (tests).
-    std::function<std::optional<std::string>()> save;
+    // What the panel asks of the window.
+    class Host {
+    public:
+        virtual ~Host() = default;
+        // The window's latest check of FFmpeg: each check starts two
+        // programs, so the panel does not check again itself.
+        virtual ToolsStatus tools() const = 0;
+        // Says what an action did, on the window's tab bar indicator
+        // (ExportIndicator::show_note).
+        virtual void notify(const QString& text, ExportIndicator::Note kind) = 0;
+        // Says how an export of the log went, there (its show_outcome).
+        virtual void report_export(const ExportOutcome& outcome) = 0;
+        // Saves an edit made here: the window's settings_changed, which says
+        // a failure and returns it.
+        virtual std::optional<std::string> save() = 0;
+    };
+
     // `settings` are the window's own, which this panel edits and saves;
     // `file_writes` the window's queue of writes, which clearing the saved
-    // results goes through; `tools` gives the window's latest check of
-    // FFmpeg (each check starts two programs, so the panel does not check
-    // again itself); `dialogs` the window's, which outlive the panel (its
-    // tests answer them).
-    SettingsPanel(Settings& settings, FileWrites& file_writes, std::function<ToolsStatus()> tools,
-                  const Dialogs& dialogs, QWidget* parent = nullptr);
+    // results goes through; `dialogs` the window's, which outlive the panel
+    // (its tests answer them).
+    SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
+                  QWidget* parent = nullptr);
     ~SettingsPanel() override;
 
     // Shows the tools and the saved results as they are now. Called when the
@@ -378,8 +385,8 @@ private:
 
     Settings& settings_;
     FileWrites& file_writes_;
-    std::function<ToolsStatus()> tools_;
     const Dialogs& dialogs_;
+    Host& host_;
     // The saved results being counted (refresh_status), and the folder; a
     // newer count replaces an older one before it is shown. The count's
     // stop: set when a newer one replaces it or the panel goes, so that a

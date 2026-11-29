@@ -94,26 +94,33 @@ public:
     static void add_quick_grabs(QMenu& menu, bool enabled, const std::function<void(Export)>& chosen,
                                 const std::map<Export, QString>& refused = {});
 
+    // What the panel asks of the window.
+    class Host {
+    public:
+        virtual ~Host() = default;
+        // The list's save button (issue #224): the selected comparisons'
+        // results, saved at one click by the window in Settings' Quick saves
+        // formats (quick_formats); Save as... on a right-click is the Export
+        // menu's.
+        virtual void save_results(const std::vector<LoadedSavedResult>& results) = 0;
+        virtual std::vector<std::string> quick_formats() const = 0;
+        // The details panel's save button: the selected comparison's score
+        // details, saved at one click in the quick saves' formats.
+        virtual void save_score_summary(const std::vector<LoadedSavedResult>& results) = 0;
+        // Whether the Videos tab, with the settings as they are, would use
+        // the saved score `choice` of `key` for `saved`'s videos (the run's
+        // own check: metric_cache.h's run_takes): Settings > Saved Results'
+        // "the one the Videos tab would use". None it would: the newest.
+        virtual bool videos_would_use(const SavedComparison& saved, const std::string& key,
+                                      const SavedScoreChoice& choice) = 0;
+    };
+
     // `settings` are the window's (the saved results' folder, the weak
     // segment profiles); `dialogs` the window's, which outlive the panel;
     // `file_writes` the window's queue of writes, which Delete goes through.
-    SavedResultsPanel(const Settings& settings, const Dialogs& dialogs, FileWrites& file_writes,
+    SavedResultsPanel(const Settings& settings, const Dialogs& dialogs, FileWrites& file_writes, Host& host,
                       QWidget* parent = nullptr);
 
-    // The list's save button (issue #224): the selected comparisons' results,
-    // saved at one click by the window (`save_results`, in Settings' Quick
-    // saves `formats`); Save as... on a right-click is the Export menu's.
-    std::function<void(const std::vector<LoadedSavedResult>& results)> save_results;
-    std::function<std::vector<std::string>()> quick_formats;
-    // Whether the Videos tab, with the settings as they are, would use the
-    // saved score `choice` of `key` for `saved`'s videos (the run's own
-    // check: metric_cache.h's run_takes): Settings > Saved Results' "the one
-    // the Videos tab would use". Unset: the newest.
-    std::function<bool(const SavedComparison& saved, const std::string& key, const SavedScoreChoice& choice)>
-        videos_would_use;
-    // The details panel's save button: the selected comparison's score
-    // details, saved at one click in the quick saves' formats.
-    std::function<void(const std::vector<LoadedSavedResult>& results)> save_score_summary;
     SaveButton* save_button() const { return save_button_; }
     ~SavedResultsPanel() override;
 
@@ -279,6 +286,7 @@ private:
     const Settings& settings_;
     const Dialogs& dialogs_;
     FileWrites& file_writes_;
+    Host& host_;
     std::vector<SavedComparison> list_;
     // The score picked for a metric of a comparison (its folder): else its newest.
     std::map<std::filesystem::path, std::map<std::string, std::filesystem::path>> picked_;

@@ -188,8 +188,8 @@ QString video_source_key(const GraphPanel::Run& run) {
            (run.identity.empty() ? qt_text(platform::path_text(run.result->distorted)) : qt_text(run.identity));
 }
 
-BdRatePanel::BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, QWidget* parent)
-    : QWidget(parent), runs_(std::move(runs)) {
+BdRatePanel::BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, PanelExports& exports, QWidget* parent)
+    : QWidget(parent), runs_(std::move(runs)), exports_(exports) {
     dialogs = standard_dialogs(this);
     choose_videos = choose_in_panel;
     copy_text = [](const QString& text) { QGuiApplication::clipboard()->setText(text); };
@@ -313,12 +313,12 @@ void BdRatePanel::add_results(QVBoxLayout* root) {
     // table as shown, in Settings' Quick saves formats.
     table_save = new SaveButton(app::tr("Save table"), SaveKind::data);
     table_save->why_not = [this] {
-        return !report_                               ? nothing_shown_text()
-               : quick_saves.data_formats().empty() ? no_format_text()
-                                                      : QString();
+        return !report_                                        ? nothing_shown_text()
+               : exports_.quick_saves().data_formats().empty() ? no_format_text()
+                                                               : QString();
     };
     table_save->describe = [this] {
-        return quick_save_tooltip(app::tr("the BD-rate table"), quick_saves.data_formats());
+        return quick_save_tooltip(app::tr("the BD-rate table"), exports_.quick_saves().data_formats());
     };
     table_save->save = [this] { save_table(); };
     table_save->save_as = [this](QMenu& menu) { fill_table_menu(menu); };
@@ -565,9 +565,7 @@ void BdRatePanel::import_file(Side& side, const QString& path) {
     QFile file(path);
     const QString failed_line = app::tr("Not imported: {file}", {{"file", QFileInfo(path).fileName()}});
     if (!file.open(QIODevice::ReadOnly)) {
-        if (notify_failed) {
-            notify_failed(failed_line, app::tr("Could not read {path}", {{"path", path}}));
-        }
+        exports_.notify_failed(failed_line, app::tr("Could not read {path}", {{"path", path}}));
         return;
     }
     const QByteArray bytes = file.readAll();
@@ -576,9 +574,7 @@ void BdRatePanel::import_file(Side& side, const QString& path) {
         table = read_rate_file(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
                                QFileInfo(path).fileName().toStdString());
     } catch (const std::exception& error) {
-        if (notify_failed) {
-            notify_failed(failed_line, qt_text(error.what()));
-        }
+        exports_.notify_failed(failed_line, qt_text(error.what()));
         return;
     }
     const QString key = QStringLiteral("file:") + QFileInfo(path).absoluteFilePath();
@@ -945,7 +941,7 @@ void BdRatePanel::on_export(const std::string& format) {
                                            suggested_file_name(table_stem(), json ? ".json" : ".csv"),
                                            json ? app::tr("JSON file (*.json)") : app::tr("CSV file (*.csv)"));
     const std::string text = path.isEmpty() ? std::string() : table_text(format);
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
+    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 void BdRatePanel::on_export_chart() {
@@ -953,23 +949,23 @@ void BdRatePanel::on_export_chart() {
         return;
     }
     const QString path = dialogs.save_file(app::tr("Export graph"), chart_name(), app::tr("PNG image (*.png)"));
-    report_to(export_report,
+    report_to(exports_.reporter(),
               save_as(path, [this](const QString& out) { return write_image_file(out, chart->grab().toImage()); }));
 }
 
 void BdRatePanel::save_table() {
     if (report_) {
-        quick_saves.save(quick_saves.export_folder(),
-                         data_files(table_stem(), quick_saves.data_formats(),
-                                    [this](const std::string& format) { return table_text(format); }),
-                         export_report);
+        exports_.quick_saves().save_in_export_folder(
+            data_files(table_stem(), exports_.quick_saves().data_formats(),
+                       [this](const std::string& format) { return table_text(format); }),
+            exports_.reporter());
     }
 }
 
 void BdRatePanel::save_chart() {
     if (chart->plot()) {
-        quick_saves.save(quick_saves.export_folder(), {image_file(chart_name(), [this] { return chart->grab(); })},
-                         export_report);
+        exports_.quick_saves().save_in_export_folder({image_file(chart_name(), [this] { return chart->grab(); })},
+                                                     exports_.reporter());
     }
 }
 

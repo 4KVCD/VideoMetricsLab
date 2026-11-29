@@ -6,6 +6,7 @@
 // each run: an export made before it is read waits for it, and says so
 // (export_queue.h).
 #include "main_window.h"
+#include "main_window_hosts.h"
 
 #include <QHBoxLayout>
 #include <QMenu>
@@ -102,27 +103,7 @@ void MainWindow::build_export_panel() {
     if (export_panel_ != nullptr) {
         return;
     }
-    export_panel_ = new ExportPanel(settings_, this);
-    export_panel_->videos = [this] { return export_panel_videos(); };
-    export_panel_->rule_choices = [this] { return saved_results_panel_->segment_rule_choices(); };
-    export_panel_->rule_choice = [this] { return saved_results_panel_->segment_rule_choice(); };
-    export_panel_->pick_rules = [this](const QString& choice) { saved_results_panel_->pick_segment_rules(choice); };
-    export_panel_->folder = [this] { return dialogs_.export_folder(); };
-    export_panel_->change_folder = [this] {
-        // A dialog closes the panel (a popup): open again once it is answered.
-        export_panel_->hide();
-        const QString chosen = dialogs_.choose_folder(app::tr("Export to"), dialogs_.export_folder());
-        if (!chosen.isEmpty()) {
-            settings_.export_dir = platform::path_text(path_of(chosen));
-            settings_changed();
-        }
-        export_panel_->open_under(tab_export_button_);
-    };
-    export_panel_->choices_changed = [this] {
-        // The panel's ticks are Settings' Exports include itself.
-        settings_changed();
-    };
-    export_panel_->export_videos = [this](bool selection) { export_from_panel(selection); };
+    export_panel_ = new ExportPanel(settings_, hosts_->export_panel, this);
 }
 
 ExportPanel::Videos MainWindow::export_panel_videos() const {

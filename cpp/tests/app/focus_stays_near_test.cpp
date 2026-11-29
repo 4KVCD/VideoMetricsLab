@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "bd_rate_panel.h"
+#include "fake_hosts.h"
 #include "cvvdp_display_dialog.h"
 #include "keyboard.h"
 #include "main_window.h"
@@ -248,12 +249,11 @@ TEST(FocusStaysNearInBdRate, ClearLeavesTheFocusInItsCard) {
         ASSERT_TRUE(file.open(QIODevice::WriteOnly));
         file.write("sequence,kbps,vmaf\ns1,1000,30\ns1,2000,33\ns1,4000,36\ns1,8000,39\n");
     }
+    FakeExports exports;  // made before the window, which deletes the panel
+    exports.failures_unexpected = true;
     QWidget window;
     auto* layout = new QVBoxLayout(&window);
-    auto* panel = new BdRatePanel([] { return std::vector<GraphPanel::Run>{}; });
-    panel->notify_failed = [](const QString& title, const QString& text) {
-        ADD_FAILURE() << title.toStdString() << text.toStdString();
-    };
+    auto* panel = new BdRatePanel([] { return std::vector<GraphPanel::Run>{}; }, exports);
     layout->addWidget(panel);
     window.resize(1200, 900);
     window.show();

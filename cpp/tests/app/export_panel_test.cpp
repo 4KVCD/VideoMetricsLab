@@ -2,6 +2,7 @@
 // Settings' Exports include itself, it offers the open tab's selection
 // before every video, and it says why it cannot export before the click.
 #include "export_panel.h"
+#include "fake_hosts.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -27,13 +28,12 @@ TEST(ExportPanel, ItsTicksAreSettingsExportsInclude) {
     settings.export_items = {"results", "graphs"};
     settings.export_formats = {"json"};
     settings.export_zip = true;
-    ExportPanel panel(settings);
-    int changed = 0;
-    std::optional<bool> exported;
-    ExportPanel::Videos videos{"The selected video on Videos: a", {}, "All scored videos (3)", {}};
-    panel.videos = [&videos] { return videos; };
-    panel.choices_changed = [&changed] { ++changed; };
-    panel.export_videos = [&exported](bool selection) { exported = selection; };
+    FakeExportPanelHost host;
+    ExportPanel::Videos& videos = host.shown;
+    videos = {"The selected video on Videos: a", {}, "All scored videos (3)", {}};
+    const int& changed = host.changes;
+    const std::optional<bool>& exported = host.exported;
+    ExportPanel panel(settings, host);
     panel.refresh();
 
     EXPECT_TRUE(panel.item_box("results")->isChecked());
@@ -90,8 +90,9 @@ TEST(ExportPanel, ASecondClickOnExportClosesThePanel) {
     window.show();
     QApplication::processEvents();
     Settings settings;
-    ExportPanel panel(settings, &window);
-    panel.videos = [] { return ExportPanel::Videos{{}, {}, "All scored videos (1)", {}}; };
+    FakeExportPanelHost host;
+    host.shown = {{}, {}, "All scored videos (1)", {}};
+    ExportPanel panel(settings, host, &window);
     // The panel's answer to a press on `target`: whether it closed, and
     // whether the press may be replayed.
     const auto press_on = [&](QWidget* target) {

@@ -43,6 +43,7 @@ add_library(vml_app STATIC
     main_window_compare.cpp
     main_window_exports.cpp
     main_window_graph.cpp
+    main_window_hosts.cpp
     main_window_metrics.cpp
     main_window_options.cpp
     main_window_rows.cpp

@@ -42,7 +42,8 @@ class BdRatePanel : public QWidget {
 public:
     // `runs`: the session's scored comparisons, asked for when videos are
     // added.
-    explicit BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, QWidget* parent = nullptr);
+    // `exports`: what its exports ask of the window (panel_exports.h).
+    BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, PanelExports& exports, QWidget* parent = nullptr);
 
     // The results table's colours again, for the theme now in use.
     void refresh_theme();
@@ -57,11 +58,6 @@ public:
 
     // Its questions and messages; the tests answer them.
     Dialogs dialogs;
-    // Where its exports say how they went: the window's indicator
-    // (export_indicator.h). Not set: nowhere.
-    ExportReport export_report;
-    // The export folder and formats its save buttons save in (quick_save.h).
-    QuickSaves quick_saves;
     // Asks which of `items` (the scored videos) to add, in a panel under
     // `anchor` (the side's Add videos), as Add/remove metrics asks: `add` is
     // given their places in the list once they are chosen, and is not called
@@ -71,10 +67,6 @@ public:
     ChooseVideos choose_videos;
     // Puts text on the clipboard.
     std::function<void(const QString& text)> copy_text;
-    // Says a failure where the window says what an action did (the tab
-    // bar's indicator, export_indicator.h): its line, and the whole reason
-    // shown on asking. Not set: nowhere.
-    std::function<void(const QString& line, const QString& details)> notify_failed;
 
     // One encoder: the anchor or the test.
     struct Side {
@@ -175,6 +167,7 @@ private:
     static RateTable merged(const Side& side);
 
     std::function<std::vector<GraphPanel::Run>()> runs_;
+    PanelExports& exports_;
     std::optional<BdRateReport> report_;
     QStringList warnings_;
     TextPanel* warnings_panel_ = nullptr;  // the warnings button's, made when first opened

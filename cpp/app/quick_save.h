@@ -51,6 +51,8 @@ struct QuickSaves {
     // hundred ms to make and write, more on a slow export folder: the window
     // answers meanwhile.
     void save(const QString& into, std::vector<QuickFile> files, const ExportReport& done) const;
+    // The same in the export folder, as a card's save button saves.
+    void save_in_export_folder(std::vector<QuickFile> files, const ExportReport& done) const;
 };
 
 // QuickSaves' background on `writes` (the window's file writer), after the

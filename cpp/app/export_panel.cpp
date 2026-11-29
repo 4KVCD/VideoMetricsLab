@@ -35,7 +35,8 @@ bool has(const std::vector<std::string>& keys, const std::string& key) {
 
 }  // namespace
 
-ExportPanel::ExportPanel(Settings& settings, QWidget* parent) : PopupPanel(parent), settings_(settings) {
+ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
+    : PopupPanel(parent), settings_(settings), host_(host) {
     setObjectName("exportPanel");
     theme::set_role(this, "card");
     setFrameShape(QFrame::StyledPanel);
@@ -107,8 +108,8 @@ ExportPanel::ExportPanel(Settings& settings, QWidget* parent) : PopupPanel(paren
     rules_->setToolTip(app::tr("The rules the weak segments are found by: they are not saved with the scores, but "
                                "found from them now."));
     connect(rules_, &QComboBox::currentIndexChanged, this, [this](int index) {
-        if (!filling_ && index >= 0 && pick_rules) {
-            pick_rules(rules_->itemData(index).toString());
+        if (!filling_ && index >= 0) {
+            host_.pick_rules(rules_->itemData(index).toString());
         }
     });
     rules_row->addWidget(rules_, 1);
@@ -122,11 +123,7 @@ ExportPanel::ExportPanel(Settings& settings, QWidget* parent) : PopupPanel(paren
     folder_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     folder_row->addWidget(folder_label_, 1);
     auto* change = new QPushButton(app::tr("Change..."));
-    connect(change, &QPushButton::clicked, this, [this] {
-        if (change_folder) {
-            change_folder();
-        }
-    });
+    connect(change, &QPushButton::clicked, this, [this] { host_.change_folder(); });
     folder_row->addWidget(change);
     layout->addLayout(folder_row);
 
@@ -141,9 +138,7 @@ ExportPanel::ExportPanel(Settings& settings, QWidget* parent) : PopupPanel(paren
     connect(export_, &QPushButton::clicked, this, [this] {
         const bool selection = selection_->isChecked();
         hide();
-        if (export_videos) {
-            export_videos(selection);
-        }
+        host_.export_videos(selection);
     });
     buttons->addWidget(export_);
     layout->addLayout(buttons);
@@ -152,7 +147,7 @@ ExportPanel::ExportPanel(Settings& settings, QWidget* parent) : PopupPanel(paren
 
 void ExportPanel::refresh() {
     filling_ = true;
-    const Videos shown = videos ? videos() : Videos{};
+    const Videos shown = host_.videos();
     selection_->setVisible(!shown.selection.isEmpty());
     selection_->setText(shown.selection);
     selection_->setEnabled(shown.selection_refused.isEmpty());
@@ -175,14 +170,14 @@ void ExportPanel::refresh() {
     }
     form_->setCurrentIndex(settings_.export_zip ? 0 : 1);
     rules_->clear();
-    const QString picked = rule_choice ? rule_choice() : QString();
-    for (const auto& [choice, text] : rule_choices ? rule_choices() : std::vector<std::pair<QString, QString>>{}) {
+    const QString picked = host_.rule_choice();
+    for (const auto& [choice, text] : host_.rule_choices()) {
         rules_->addItem(text, choice);
         if (choice == picked) {
             rules_->setCurrentIndex(rules_->count() - 1);
         }
     }
-    folder_label_->setText(folder ? folder() : QString());
+    folder_label_->setText(host_.folder());
     filling_ = false;
     refresh_export_button();
 }
@@ -217,9 +212,7 @@ void ExportPanel::store_choices() {
         }
     }
     settings_.export_zip = form_->currentData().toBool();
-    if (choices_changed) {
-        choices_changed();
-    }
+    host_.choices_changed();
     refresh_export_button();
 }
 

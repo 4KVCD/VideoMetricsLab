@@ -1394,8 +1394,8 @@ std::pair<int, int> MetricPage::frame_range() const {
 
 // ================================================================ the tab
 
-GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, QWidget* parent)
-    : QWidget(parent), colors_(colors) {
+GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& exports, Host& host, QWidget* parent)
+    : QWidget(parent), exports_(exports), host_(host), colors_(colors) {
     dialogs = standard_dialogs(this);
     // The tabs and the statistics' means in the metrics' new order.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
@@ -1449,12 +1449,12 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, QWidget* parent)
     // shown, in Settings' Quick saves formats.
     stats_save_ = new SaveButton(app::tr("Save statistics"), SaveKind::data);
     stats_save_->why_not = [this] {
-        return export_table().second.empty()          ? nothing_shown_text()
-               : quick_saves.data_formats().empty() ? no_format_text()
-                                                      : QString();
+        return export_table().second.empty()                   ? nothing_shown_text()
+               : exports_.quick_saves().data_formats().empty() ? no_format_text()
+                                                               : QString();
     };
     stats_save_->describe = [this] {
-        return quick_save_tooltip(app::tr("the statistics shown"), quick_saves.data_formats());
+        return quick_save_tooltip(app::tr("the statistics shown"), exports_.quick_saves().data_formats());
     };
     stats_save_->save = [this] { save_statistics(); };
     stats_save_->save_as = [this](QMenu& menu) {
@@ -1973,10 +1973,7 @@ void GraphPanel::on_stats_cell_clicked(int row, int column) {
 }
 
 bool GraphPanel::removable(const std::string& identity) const {
-    if (!row_identities) {
-        return true;
-    }
-    const std::vector<std::string> rows = row_identities();
+    const std::vector<std::string> rows = host_.row_identities();
     return std::find(rows.begin(), rows.end(), identity) == rows.end();
 }
 
@@ -2309,10 +2306,8 @@ void GraphPanel::refresh_stats_table() {
     const std::optional<std::pair<int, int>> range = selected_frames();
     stats_table_->setRowCount(static_cast<int>(entries_.size()));
     std::set<std::string> with_rows;  // the lines of Videos rows, which have no remove mark
-    if (row_identities) {
-        for (std::string& identity : row_identities()) {
-            with_rows.insert(std::move(identity));
-        }
+    for (std::string& identity : host_.row_identities()) {
+        with_rows.insert(std::move(identity));
     }
     int row = 0;
     for (const auto& [id, entry] : entries_) {
@@ -2472,9 +2467,8 @@ QString GraphPanel::export_title() const {
 QPixmap GraphPanel::render_export_image(const QString& title) {
     // The chart with its title, and the lines' statistics keyed by colour.
     refresh_view();  // drawn while the tab is hidden too (the tab bar's Export panel)
-    return export_image(pages_.at(std::string(current_metric().key))->chart(),
-                        title.isEmpty() ? export_title() : title, export_table(), font(),
-                        export_colours ? export_colours() : theme::chart_colours(false));
+    return export_image(pages_.at(std::string(current_metric().key))->chart(), title.isEmpty() ? export_title() : title,
+                        export_table(), font(), exports_.export_colours());
 }
 
 QPixmap GraphPanel::render_export_image(const std::string& key, const std::vector<std::string>& identities,
@@ -2542,10 +2536,8 @@ void GraphPanel::on_add_saved_run() {
         add_run({std::make_shared<const ComparisonResult>(std::move(result)), QString::fromStdString(label),
                  saved_run_identity(path)});
     } catch (const RunFileError& error) {
-        if (notify_failed) {
-            notify_failed(app::tr("Not imported: {file}", {{"file", QFileInfo(chosen).fileName()}}),
-                          tr_message(QString::fromStdString(error.what())));
-        }
+        exports_.notify_failed(app::tr("Not imported: {file}", {{"file", QFileInfo(chosen).fileName()}}),
+                               tr_message(QString::fromStdString(error.what())));
     }
 }
 
@@ -2651,17 +2643,18 @@ void GraphPanel::export_statistics(bool json) {
         return;
     }
     const std::string text = statistics_text(json);
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
+    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 void GraphPanel::save_statistics() {
     if (export_table().second.empty()) {
         return;
     }
-    quick_saves.save(quick_saves.export_folder(),
-                     data_files(statistics_stem(), quick_saves.data_formats(),
-                                [this](const std::string& format) { return statistics_text(format == "json"); }),
-                     export_report);
+    const QuickSaves saves = exports_.quick_saves();
+    saves.save_in_export_folder(
+        data_files(statistics_stem(), saves.data_formats(),
+                   [this](const std::string& format) { return statistics_text(format == "json"); }),
+        exports_.reporter());
 }
 
 bool GraphPanel::shown_graph() const {
@@ -2679,8 +2672,8 @@ void GraphPanel::save_graph() {
     if (!shown_graph()) {
         return;
     }
-    quick_saves.save(quick_saves.export_folder(),
-                     {image_file(png_name(), [this] { return render_export_image(); })}, export_report);
+    exports_.quick_saves().save_in_export_folder({image_file(png_name(), [this] { return render_export_image(); })},
+                                                 exports_.reporter());
 }
 
 void GraphPanel::on_export_png() {
@@ -2689,7 +2682,7 @@ void GraphPanel::on_export_png() {
         return;
     }
     const QString path = dialogs.save_file(app::tr("Export graph"), png_name(), app::tr("PNG image (*.png)"));
-    report_to(export_report, save_as(path, [this, &title](const QString& out) {
+    report_to(exports_.reporter(), save_as(path, [this, &title](const QString& out) {
                   return write_image_file(out, render_export_image(*title).toImage());
               }));
 }
@@ -2734,12 +2727,13 @@ void GraphPanel::write_difference(const std::pair<int, int>& pair, const QString
             export_difference_csv(*first, *second, out);
         },
         [this, path, description](const QString& error) {
-            report_to(export_report,
-                      error.isEmpty() ? ExportOutcome{QStringList{path}, {}, {}}
-                                      : ExportOutcome{{},
-                                                      tr_message(error),
-                                                      app::tr("Could not {description}: {error}",
-                                                              {{"description", description}, {"error", tr_message(error)}})});
+            report_to(exports_.reporter(),
+                      error.isEmpty()
+                          ? ExportOutcome{QStringList{path}, {}, {}}
+                          : ExportOutcome{{},
+                                          tr_message(error),
+                                          app::tr("Could not {description}: {error}",
+                                                  {{"description", description}, {"error", tr_message(error)}})});
         });
 }
 
@@ -2778,9 +2772,9 @@ void GraphPanel::fill_stats_menu(QMenu& menu, int row, StatsMenu& items, bool gr
             items.identity = entry->second.identity;
         }
     }
-    const std::vector<std::string> chosen = export_items ? export_items() : std::vector<std::string>{};
+    const std::vector<std::string> chosen = host_.export_items();
     const bool anything = !export_contents(chosen).isEmpty();
-    if (!items.identity.empty() && video_exportable && video_exportable(items.identity)) {
+    if (!items.identity.empty() && host_.video_exportable(items.identity)) {
         items.this_video = menu.addAction(export_action_text(ExportScope::this_video, chosen));
         items.this_video->setEnabled(anything);
     }

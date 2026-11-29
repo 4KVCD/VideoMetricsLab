@@ -27,6 +27,7 @@
 #include "export_indicator.h"
 #include "quick_save.h"
 #include "dialogs.h"
+#include "panel_exports.h"
 #include "segment_rules_editor.h"
 #include "theme.h"
 #include "worst_frame_list.h"
@@ -73,16 +74,9 @@ class WorstFramesTab : public QWidget {
 
 public:
     // `dialogs` asks where to export and a new profile's name.
-    explicit WorstFramesTab(Dialogs dialogs, QWidget* parent = nullptr);
+    // `exports`: what its exports ask of the window (panel_exports.h).
+    WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* parent = nullptr);
 
-    // Settings' Exported graphs, read at each export of the graph (light
-    // where not set).
-    std::function<theme::ChartColours()> export_colours;
-    // Where its exports say how they went: the window's indicator
-    // (export_indicator.h). Not set: nowhere.
-    ExportReport export_report;
-    // The export folder and formats its save buttons save in (quick_save.h).
-    QuickSaves quick_saves;
     // The worst frames list's save button, the tab's own one-click save.
     SaveButton* worst_save() const { return saves_.size() > 1 ? saves_[1] : nullptr; }
 
@@ -260,6 +254,7 @@ private:
     // the way back.
     void select_kept();
 
+    PanelExports& exports_;
     Dialogs dialogs_;
     std::vector<WeakFramesVideo> videos_;
     std::string chosen_identity_;  // the video shown

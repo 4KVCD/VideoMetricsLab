@@ -26,6 +26,7 @@
 #include "quick_save.h"
 #include "dialogs.h"
 #include "export_image.h"
+#include "panel_exports.h"
 #include "theme.h"
 #include "vml/bitrate.h"
 #include "vml/bitrate_store.h"
@@ -95,10 +96,22 @@ class BitratePanel : public QWidget {
     Q_OBJECT
 
 public:
-    // `ffprobe`: the program reading the files, asked for each scan.
+    // What the panel asks of the window besides its exports (PanelExports),
+    // each asked for each scan.
+    class Host {
+    public:
+        virtual ~Host() = default;
+        // The program reading the files.
+        virtual std::string ffprobe() const = 0;
+        // The saved results' folder, whose saved bitrate (bitrate_store.h) a
+        // file's reading looks in first and is saved to; empty: none.
+        virtual std::filesystem::path store_folder() const = 0;
+    };
+
     // `colors`: the session's video colours, shared with Metric Graphs.
     // `pool`: where the files are read (the Session's work).
-    BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, TaskPool& pool, QWidget* parent = nullptr);
+    // `exports`: what its exports ask of the window (panel_exports.h).
+    BitratePanel(VideoColors* colors, TaskPool& pool, PanelExports& exports, Host& host, QWidget* parent = nullptr);
     ~BitratePanel() override;
 
     // Adds files to the list, each once. With `analyze`, the new ones and
@@ -142,17 +155,6 @@ public:
 
     // Its questions and messages; the tests answer them.
     Dialogs dialogs;
-    // Where its exports say how they went: the window's indicator
-    // (export_indicator.h). Not set: nowhere.
-    ExportReport export_report;
-    // The export folder and formats its save button saves in (quick_save.h).
-    QuickSaves quick_saves;
-    // The saved results' folder, whose saved bitrate (bitrate_store.h) a
-    // file's reading looks in first and is saved to; none set: not used.
-    std::function<std::filesystem::path()> store_folder;
-    // The colours Export graph as PNG draws in (Settings' Exported graphs), asked at
-    // each export; the light chart colours when not set.
-    std::function<theme::ChartColours()> export_colours;
 
     QPushButton* add_button = nullptr;
     QPushButton* remove_button = nullptr;
@@ -280,8 +282,9 @@ private:
     // The data files of the files drawn, in `formats`.
     std::vector<QuickFile> data_files_of(const std::vector<std::string>& formats) const;
 
-    std::function<std::string()> ffprobe_;
     VideoColors* colors_;
+    PanelExports& exports_;
+    Host& host_;
     // The files, in the order added, each with its key (its full path, in
     // one case).
     std::vector<std::pair<QString, BitrateEntry>> entries_;

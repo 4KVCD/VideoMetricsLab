@@ -31,36 +31,41 @@ class ExportPanel : public PopupPanel {
     Q_OBJECT
 
 public:
-    // `settings` are the window's: the panel's ticks are its export_items,
-    // export_formats and export_zip.
-    explicit ExportPanel(Settings& settings, QWidget* parent = nullptr);
-
-    // Which videos the archive can be of, asked as the panel opens: the open
-    // tab's selection where that tab lists videos ("The selected video on
-    // Videos: <name>"; empty: none), and every scored video ("All scored
-    // videos (3)", with how many). Why the selection or all cannot be
-    // exported, where they cannot (their radio greyed, the reason its
-    // tooltip).
+    // Which videos the archive can be of: the open tab's selection where
+    // that tab lists videos ("The selected video on Videos: <name>"; empty:
+    // none), and every scored video ("All scored videos (3)", with how
+    // many). Why the selection or all cannot be exported, where they cannot
+    // (their radio greyed, the reason its tooltip).
     struct Videos {
         QString selection;
         QString selection_refused;
         QString all;
         QString all_refused;
     };
-    std::function<Videos()> videos;
-    // The weak segment rules the archive finds weak segments by: the choices
-    // (choice, text), the one picked, and picking one.
-    std::function<std::vector<std::pair<QString, QString>>()> rule_choices;
-    std::function<QString()> rule_choice;
-    std::function<void(const QString& choice)> pick_rules;
-    // The folder it is written to, and Change... (which may change it).
-    std::function<QString()> folder;
-    std::function<void()> change_folder;
-    // The ticks changed (settings' export choices): saved, and shown on
-    // the Settings tab.
-    std::function<void()> choices_changed;
-    // Export: of the selection (`selection`) or of every scored video.
-    std::function<void(bool selection)> export_videos;
+
+    // What the panel asks of the window; what it shows is asked as it opens.
+    class Host {
+    public:
+        virtual ~Host() = default;
+        virtual Videos videos() const = 0;
+        // The weak segment rules the archive finds weak segments by: the
+        // choices (choice, text), the one picked, and picking one.
+        virtual std::vector<std::pair<QString, QString>> rule_choices() const = 0;
+        virtual QString rule_choice() const = 0;
+        virtual void pick_rules(const QString& choice) = 0;
+        // The folder it is written to, and Change... (which may change it).
+        virtual QString folder() const = 0;
+        virtual void change_folder() = 0;
+        // The ticks changed (settings' export choices): saved, and shown on
+        // the Settings tab.
+        virtual void choices_changed() = 0;
+        // Export: of the selection (`selection`) or of every scored video.
+        virtual void export_videos(bool selection) = 0;
+    };
+
+    // `settings` are the window's: the panel's ticks are its export_items,
+    // export_formats and export_zip.
+    ExportPanel(Settings& settings, Host& host, QWidget* parent = nullptr);
 
     // Shows the panel under `anchor`, its right edge at the anchor's, with
     // what it offers made again from the settings and the window as they are.
@@ -86,6 +91,7 @@ private:
     void refresh_export_button();
 
     Settings& settings_;
+    Host& host_;
     QRadioButton* selection_ = nullptr;
     QRadioButton* all_ = nullptr;
     std::map<std::string, QCheckBox*> items_;    // by export_item_keys' key

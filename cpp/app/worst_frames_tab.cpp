@@ -217,7 +217,8 @@ std::optional<double> worst_score(const ScoreSamples& samples, MetricDirection d
 
 // ------------------------------------------------------------------ building
 
-WorstFramesTab::WorstFramesTab(Dialogs dialogs, QWidget* parent) : QWidget(parent), dialogs_(std::move(dialogs)) {
+WorstFramesTab::WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* parent)
+    : QWidget(parent), exports_(exports), dialogs_(std::move(dialogs)) {
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { reorder_metrics(); });
     auto* root = new QHBoxLayout(this);
 
@@ -1734,7 +1735,7 @@ QString WorstFramesTab::graph_title() const {
 QPixmap WorstFramesTab::graph_image(const QString& title) {
     // The graph as shown: the weak segments shaded, the worst frames dotted.
     return export_image(*chart_, title.isEmpty() ? graph_title() : title, ExportTable{}, font(),
-                        export_colours ? export_colours() : theme::chart_colours(false));
+                        exports_.export_colours());
 }
 
 bool WorstFramesTab::graph_shown() const {
@@ -1780,14 +1781,14 @@ void WorstFramesTab::export_graph() {
         return;
     }
     const QPixmap image = graph_image(*title);
-    report_to(export_report,
+    report_to(exports_.reporter(),
               save_as(path, [&image](const QString& out) { return write_image_file(out, image.toImage()); }));
 }
 
 std::vector<QuickFile> WorstFramesTab::quick_texts(const QString& stem,
                                                    std::string (WorstFramesTab::*text)(const std::string&) const) const {
     // Each made now from what the card shows.
-    return data_files(stem, quick_saves.data_formats(),
+    return data_files(stem, exports_.quick_saves().data_formats(),
                       [this, text](const std::string& format) { return (this->*text)(format); });
 }
 
@@ -1804,38 +1805,38 @@ SaveButton* WorstFramesTab::save_button(Card card) {
         button->why_not = [this] { return graph_shown() ? QString() : nothing_shown_text(); };
         button->describe = [] { return quick_save_tooltip(app::tr("this graph as PNG"), {}); };
         button->save = [this] {
-            quick_saves.save(quick_saves.export_folder(), {image_file(graph_name(), [this] { return graph_image(); })},
-                             export_report);
+            exports_.quick_saves().save_in_export_folder({image_file(graph_name(), [this] { return graph_image(); })},
+                                                         exports_.reporter());
         };
         button->save_as = [this](QMenu& menu) { fill_graph_menu(&menu); };
         break;
     case Card::worst:
         button->why_not = [this] {
-            return !worst_shown()                         ? nothing_shown_text()
-                   : quick_saves.data_formats().empty() ? no_format_text()
-                                                          : QString();
+            return !worst_shown()                                  ? nothing_shown_text()
+                   : exports_.quick_saves().data_formats().empty() ? no_format_text()
+                                                                   : QString();
         };
         button->describe = [this] {
-            return quick_save_tooltip(app::tr("the worst frames listed"), quick_saves.data_formats());
+            return quick_save_tooltip(app::tr("the worst frames listed"), exports_.quick_saves().data_formats());
         };
         button->save = [this] {
-            quick_saves.save(quick_saves.export_folder(), quick_texts(worst_stem(), &WorstFramesTab::worst_text),
-                             export_report);
+            exports_.quick_saves().save_in_export_folder(quick_texts(worst_stem(), &WorstFramesTab::worst_text),
+                                                         exports_.reporter());
         };
         button->save_as = [this](QMenu& menu) { fill_worst_menu(&menu); };
         break;
     case Card::segments:
         button->why_not = [this] {
-            return !segments_shown()                      ? nothing_shown_text()
-                   : quick_saves.data_formats().empty() ? no_format_text()
-                                                          : QString();
+            return !segments_shown()                               ? nothing_shown_text()
+                   : exports_.quick_saves().data_formats().empty() ? no_format_text()
+                                                                   : QString();
         };
         button->describe = [this] {
-            return quick_save_tooltip(app::tr("the weak segments listed"), quick_saves.data_formats());
+            return quick_save_tooltip(app::tr("the weak segments listed"), exports_.quick_saves().data_formats());
         };
         button->save = [this] {
-            quick_saves.save(quick_saves.export_folder(), quick_texts(segments_stem(), &WorstFramesTab::segments_text),
-                             export_report);
+            exports_.quick_saves().save_in_export_folder(quick_texts(segments_stem(), &WorstFramesTab::segments_text),
+                                                         exports_.reporter());
         };
         button->save_as = [this](QMenu& menu) { fill_segments_menu(&menu); };
         break;
@@ -1844,7 +1845,7 @@ SaveButton* WorstFramesTab::save_button(Card card) {
 }
 
 void WorstFramesTab::write_export(const QString& path, const std::string& text) {
-    report_to(export_report, save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
+    report_to(exports_.reporter(), save_as(path, [&text](const QString& out) { return write_export_file(out, text); }));
 }
 
 // ------------------------------------------------------------------ layout

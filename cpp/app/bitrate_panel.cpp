@@ -257,8 +257,8 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
 
 // ------------------------------------------------------------------- the panel
 
-BitratePanel::BitratePanel(std::function<std::string()> ffprobe, VideoColors* colors, TaskPool& pool, QWidget* parent)
-    : QWidget(parent), ffprobe_(std::move(ffprobe)), colors_(colors), pool_(pool) {
+BitratePanel::BitratePanel(VideoColors* colors, TaskPool& pool, PanelExports& exports, Host& host, QWidget* parent)
+    : QWidget(parent), colors_(colors), exports_(exports), host_(host), pool_(pool) {
     dialogs = standard_dialogs(this);
     connect(colors_, &VideoColors::changed, this,
             [this](const QString& key, const QColor& color) { on_video_color_changed(key, color); });
@@ -689,9 +689,8 @@ void BitratePanel::start_pending() {
     // thread while the panel is there (tasks_).
     scan_ = tasks_.run(
         pool_, TaskPool::When::later,
-        [this, ffprobe = ffprobe_(), jobs = std::move(jobs),
-         store = store_folder ? store_folder() : std::filesystem::path()](const BackgroundTasks::Post& post,
-                                                                          const CancelToken& cancel) {
+        [this, ffprobe = host_.ffprobe(), jobs = std::move(jobs), store = host_.store_folder()](
+            const BackgroundTasks::Post& post, const CancelToken& cancel) {
             scan(ffprobe, jobs, store, this, post, cancel);
         },
         [this] { on_scan_finished(); });
@@ -1410,7 +1409,7 @@ QPixmap BitratePanel::render_export_image(const QString& title) {
                 {QStringLiteral("B"), colors[frame_type_b]}};
     }
     return export_image(*chart, title.isEmpty() ? export_title() : title, export_table(), font(),
-                        export_colours ? export_colours() : theme::chart_colours(false), keys);
+                        exports_.export_colours(), keys);
 }
 
 QPixmap BitratePanel::render_export_image(QSize size) {
@@ -1532,7 +1531,7 @@ void BitratePanel::on_export_png() {
         return;
     }
     const QString path = dialogs.save_file(app::tr("Export bitrate plot"), png_name(), app::tr("PNG image (*.png)"));
-    report_to(export_report, save_as(path, [this, &title](const QString& out) {
+    report_to(exports_.reporter(), save_as(path, [this, &title](const QString& out) {
                   return write_image_file(out, render_export_image(*title).toImage());
               }));
 }
@@ -1584,13 +1583,14 @@ void BitratePanel::save_graph() {
         return;
     }
     std::vector<QuickFile> files{image_file(png_name(), [this] { return render_export_image(); })};
-    quick_saves.save(quick_saves.export_folder(), std::move(files), export_report);
+    exports_.quick_saves().save_in_export_folder(std::move(files), exports_.reporter());
 }
 
 void BitratePanel::on_export_data(const std::string& format) {
-    const QString folder = dialogs.choose_folder(app::tr("Export bitrate data to"), quick_saves.export_folder());
+    const QString folder =
+        dialogs.choose_folder(app::tr("Export bitrate data to"), exports_.quick_saves().export_folder());
     if (!folder.isEmpty()) {
-        quick_saves.save(folder, data_files_of({format}), export_report);
+        exports_.quick_saves().save(folder, data_files_of({format}), exports_.reporter());
     }
 }
 

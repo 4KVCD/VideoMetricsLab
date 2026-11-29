@@ -495,7 +495,7 @@ void FrameComparePanel::save_still(const QString& folder) {
     }
     still_save_ = tasks_.run(
         pool_, TaskPool::When::now,
-        [this, job = StillSaveJob{ffmpeg_(), entry->comparison, frame_, std::move(files), color_mode_}](
+        [this, job = StillSaveJob{host_.ffmpeg(), entry->comparison, frame_, std::move(files), color_mode_}](
             const BackgroundTasks::Post& post, const CancelToken& cancel) { save_stills(job, this, post, cancel); },
         [this] {
             still_save_.reset();

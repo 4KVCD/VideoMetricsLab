@@ -206,12 +206,23 @@ class FrameComparePanel : public QWidget {
     Q_OBJECT
 
 public:
-    // `ffmpeg` gives the FFmpeg to run (the Settings tab can change it);
+    // What the panel asks of the window.
+    class Host {
+    public:
+        virtual ~Host() = default;
+        // The FFmpeg to run (the Settings tab can change it).
+        virtual std::string ffmpeg() const = 0;
+        // Where the frame pair's save button writes: Settings' Export folder.
+        virtual QString export_folder() const = 0;
+        // The folder its Save as... writes in, asked for (empty: Cancel).
+        virtual QString choose_folder() = 0;
+    };
+
     // `color_mode` and `decoded_videos` are the saved settings.
     // `pool`: where frames are extracted, black bars detected and stills
     // saved (the Session's work).
-    FrameComparePanel(std::function<std::string()> ffmpeg, PreviewColorMode color_mode, int decoded_videos,
-                      TaskPool& pool, QWidget* parent = nullptr);
+    FrameComparePanel(PreviewColorMode color_mode, int decoded_videos, TaskPool& pool, Host& host,
+                      QWidget* parent = nullptr);
     // Cancels its tasks, whose answers are dropped (tasks_), and waits for
     // playback's threads, which must not outlive the panel they write into
     // (each ends at once, ending its FFmpeg).
@@ -240,10 +251,6 @@ public:
     void set_loop_seconds(double before, double after);
     // Loop ticked or not, as last left (the saved settings).
     void set_loop_on(bool on);
-    // Where the frame pair's save button writes: Settings' Export folder; and
-    // the folder its Save as... asks for (nothing: Cancel).
-    std::function<QString()> export_folder;
-    std::function<QString()> choose_folder;
     // Shows the next (1) or previous (-1) test video.
     void cycle_distorted(int direction);
     // How many test videos playback keeps decoding (the Settings tab).
@@ -453,8 +460,8 @@ private:
     // while it is open.
     void open_advanced_info();
 
-    std::function<std::string()> ffmpeg_;
     TaskPool& pool_;
+    Host& host_;
     int decoded_videos_;
     std::vector<FrameComparisonEntry> entries_;
     // Each entry's label shortened (video_names.h), in entries_' order: the

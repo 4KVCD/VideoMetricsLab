@@ -45,6 +45,7 @@
 #include <string>
 #include <vector>
 
+#include "fake_hosts.h"
 #include "key_bindings.h"
 #include "test_names.h"
 #include "test_session.h"
@@ -215,9 +216,22 @@ FrameComparisonEntry unscored(const std::string& name, long long count = 120) {
     return {"row:" + name, QString::fromStdString(name), comparison, nullptr, "row:" + name};
 }
 
-std::unique_ptr<FrameComparePanel> make_panel(std::string ffmpeg = "ffmpeg") {
-    return std::make_unique<FrameComparePanel>([ffmpeg] { return ffmpeg; }, PreviewColorMode::display_aware, 3,
-                                               test_session().work());
+// A tab with its stand-in for the window, used as the tab itself.
+struct Rig {
+    Rig(std::string ffmpeg, PreviewColorMode mode) {
+        host.ffmpeg_path = std::move(ffmpeg);
+        panel = std::make_unique<FrameComparePanel>(mode, 3, test_session().work(), host);
+    }
+    FrameComparePanel* operator->() const { return panel.get(); }
+    FrameComparePanel& operator*() const { return *panel; }
+    FrameComparePanel* get() const { return panel.get(); }
+
+    FakeFrameCompareHost host;
+    std::unique_ptr<FrameComparePanel> panel;
+};
+
+Rig make_panel(std::string ffmpeg = "ffmpeg", PreviewColorMode mode = PreviewColorMode::display_aware) {
+    return Rig(std::move(ffmpeg), mode);
 }
 
 TEST(FrameCompare, TimestampsAreReadInEveryFormTheUserMayType) {
@@ -313,10 +327,9 @@ TEST_F(FramePanelTest, WholeNamesWhereTheyFit) {
     EXPECT_EQ(panel->video_combo->itemText(0).toStdString(), shared + "v1");
     EXPECT_EQ(panel->video_combo->itemText(1).toStdString(), shared + "v2");
     const int short_names = [] {
-        FrameComparePanel named([] { return std::string("ffmpeg"); }, PreviewColorMode::display_aware, 3,
-                                test_session().work());
-        named.set_runs({scored("a"), scored("b")});
-        return named.minimumSizeHint().width();
+        const auto named = make_panel();
+        named->set_runs({scored("a"), scored("b")});
+        return named->minimumSizeHint().width();
     }();
     EXPECT_EQ(panel->minimumSizeHint().width(), short_names);
 
@@ -396,8 +409,7 @@ TEST_F(FramePanelTest, TheWorstFramesListIsSteppedThroughOnItsVideo) {
 
     QString failure;
     QObject::connect(panel.get(), &FrameComparePanel::still_failed, [&failure](const QString& error) { failure = error; });
-    panel->export_folder = [] { return QString(); };
-    panel->save_still_button->click();  // the frame pair's save button
+    panel->save_still_button->click();  // the frame pair's; no export folder is set
     EXPECT_EQ(failure.toStdString(), "No export folder: choose one in Settings.");
     EXPECT_TRUE(idle(*panel));
 }
@@ -491,8 +503,7 @@ TEST_F(FramePanelTest, LoopIsKeptAsItWasLeft) {
 // loop starts again once.
 TEST_F(FramePanelTest, LoopingAtTheLastFrameStartsTheLoopOnce) {
     // Played with FFmpeg (the unmanaged preview), its decoders stand-ins.
-    const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("ffmpeg"); },
-                                                           PreviewColorMode::unmanaged, 3, test_session().work());
+    const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
     idle_view(*panel);
     const test::Folder folder;
     panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays, frames 0 to 119
@@ -595,8 +606,7 @@ TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
 TEST_F(FramePanelTest, TheLoopRowSaysWhatItLoops) {
     // Played with FFmpeg (the Unmanaged preview), its decoders stand-ins:
     // the row alone is looked at.
-    const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("no-ffmpeg-here"); },
-                                                           PreviewColorMode::unmanaged, 3, test_session().work());
+    const auto panel = make_panel("no-ffmpeg-here", PreviewColorMode::unmanaged);
     idle_view(*panel);
     const test::Folder folder;
     panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays, 24 fps, frames 0 to 119
@@ -652,8 +662,7 @@ TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
     if (family.isEmpty()) {
         GTEST_SKIP() << "no font with digits of different widths found";
     }
-    const auto panel = std::make_unique<FrameComparePanel>([] { return std::string("no-ffmpeg-here"); },
-                                                           PreviewColorMode::unmanaged, 3, test_session().work());
+    const auto panel = make_panel("no-ffmpeg-here", PreviewColorMode::unmanaged);
     idle_view(*panel);
     // Unhinted, as macOS draws text: the digits' advances are fractions of
     // a pixel, so a width summed from separately rounded measurements comes
@@ -727,13 +736,14 @@ TEST_F(FramePanelTest, HoldingSShowsTheSource) {
 // the focus it had when it was left: the video, once clicked. The tab bar
 // keeps the focus its arrows moved.
 TEST_F(FramePanelTest, ArrivingFocusesTheControlsNotTheVideo) {
+    auto rig = make_panel();  // made before the window, which deletes the tab
     QWidget window;
     auto* layout = new QVBoxLayout(&window);
     auto* tabs = new QuietTabWidget;
     layout->addWidget(tabs);
     auto* list = new QLineEdit;  // Worst Frames' list, in its place
     tabs->addTab(list, "Worst Frames");
-    FrameComparePanel* panel = make_panel().release();
+    FrameComparePanel* panel = rig.panel.release();
     VideoCompareView& view = idle_view(*panel);
     const test::Folder folder;
     panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays

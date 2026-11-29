@@ -2,6 +2,7 @@
 // videos, its table, chart and exports. The numbers themselves are the
 // command line's, tested there (cli_test.cpp, bd_rate_test.cpp).
 #include "bd_rate_panel.h"
+#include "fake_hosts.h"
 
 #include <QComboBox>
 #include <QCoreApplication>
@@ -71,7 +72,8 @@ GraphPanel::Run scored_run(const std::string& reference, long long bits_per_seco
 // VML Modern's roles: the options a toolbar, the results and the chart each
 // a card, the heading the results' title, each side's Clear quiet.
 TEST(BdRatePanel, ItsPartsHaveTheirRoles) {
-    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; });
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
     const auto role = [](const QWidget* widget) { return widget->property("vmlRole").toString(); };
     EXPECT_EQ(role(panel.group_combo->parentWidget()), "toolbar");
     EXPECT_EQ(role(panel.results->parentWidget()), "card");
@@ -88,10 +90,11 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     std::vector<GraphPanel::Run> runs{scored_run("refs/baseball.y4m", 6551340, false, "q27"),
                                       scored_run("refs/baseball.y4m", 0, false, "q32"),
                                       scored_run("refs/baseball.y4m", 2000000, true, "q37")};
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     QStringList informed;
     panel.dialogs.inform = [&informed](const QString& title, const QString&) { informed.append(title); };
-    panel.notify_failed = [](const QString& title, const QString& text) { ADD_FAILURE() << title.toStdString() << text.toStdString(); };
+    exports.failures_unexpected = true;
     QString copied;
     panel.copy_text = [&copied](const QString& text) { copied = text; };
     EXPECT_FALSE(panel.report());
@@ -159,10 +162,10 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     // At one click, in the export folder: the table as JSON (the command
     // line's bdrate --json, the encoders named) and CSV; the chart as PNG.
     // No background runner: the files are written at once.
-    panel.quick_saves = {[&folder] { return folder.path(); }, [] { return std::vector<std::string>{"json", "csv"}; },
-                         QuickSaveRunner{}};
-    std::vector<ExportOutcome> told;
-    panel.export_report = [&told](const ExportOutcome& outcome) { told.push_back(outcome); };
+    exports.saves = {[&folder] { return folder.path(); }, [] { return std::vector<std::string>{"json", "csv"}; },
+                     QuickSaveRunner{}};
+    exports.told.clear();  // the reports from here on
+    const std::vector<ExportOutcome>& told = exports.told;
     panel.table_save->refresh();  // as the pointer coming to it does
     panel.table_save->click();
     panel.chart_save->click();
@@ -226,7 +229,8 @@ TEST(BdRatePanel, ScoredVideosFollowTheirLines) {
     ASSERT_TRUE(folder.isValid());
     std::vector<GraphPanel::Run> runs{scored_run("refs/clip.y4m", 2000000, false, "q27"),
                                       scored_run("refs/clip.y4m", 1000000, false, "q32")};
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     panel.choose_videos = answer([](const QStringList& items) {
         std::vector<int> all(static_cast<std::size_t>(items.size()));
         std::iota(all.begin(), all.end(), 0);
@@ -260,20 +264,17 @@ TEST(BdRatePanel, ScoredVideosFollowTheirLines) {
 TEST(BdRatePanel, AFileThatWontImportIsToldNotShownInAWindow) {
     QTemporaryDir folder;
     ASSERT_TRUE(folder.isValid());
-    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; });
-    QStringList told;
-    panel.notify_failed = [&told](const QString& line, const QString& details) {
-        told.append(line);
-        told.append(details);
-    };
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
+    std::vector<std::pair<QString, QString>>& told = exports.failures;  // (line, details)
     panel.import_file(panel.anchor, folder.filePath("none.csv"));
-    ASSERT_EQ(told.size(), 2);
-    EXPECT_EQ(told[0], "Not imported: none.csv");
-    EXPECT_TRUE(told[1].startsWith("Could not read"));
+    ASSERT_EQ(told.size(), 1U);
+    EXPECT_EQ(told[0].first, "Not imported: none.csv");
+    EXPECT_TRUE(told[0].second.startsWith("Could not read"));
     told.clear();
     panel.import_file(panel.anchor, write_csv(folder, "bad.csv", "no,such,columns\n1,2,3\n"));
-    ASSERT_EQ(told.size(), 2);
-    EXPECT_EQ(told[0], "Not imported: bad.csv");
+    ASSERT_EQ(told.size(), 1U);
+    EXPECT_EQ(told[0].first, "Not imported: bad.csv");
     EXPECT_TRUE(panel.anchor.sources.empty());
 }
 
@@ -288,7 +289,8 @@ TEST(BdRatePanel, AVideoScoredAgainKeepsItsPlace) {
         return run;
     };
     std::vector<GraphPanel::Run> runs{run_of("run:1", 2000000)};
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     panel.choose_videos = answer([](const QStringList& items) {
         std::vector<int> all(static_cast<std::size_t>(items.size()));
         std::iota(all.begin(), all.end(), 0);
@@ -317,7 +319,8 @@ TEST(BdRatePanel, WarnsOfTwoReferencesOfOneName) {
     std::vector<GraphPanel::Run> runs{scored_run("one/clip.y4m", 2000000, false, "a"),
                                       scored_run("two/clip.y4m", 1000000, false, "b")};
     int asked = 0;
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     panel.choose_videos = answer([&asked](const QStringList&) { return std::vector<int>{asked++}; });
     panel.anchor.add_videos_button->click();
     panel.test.add_videos_button->click();
@@ -334,10 +337,9 @@ TEST(BdRatePanel, WarnsOfTwoReferencesOfOneName) {
 TEST(BdRatePanel, DrawsOnlyWhatTheBdRateUsed) {
     QTemporaryDir folder;
     ASSERT_TRUE(folder.isValid());
-    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; });
-    panel.notify_failed = [](const QString& title, const QString& text) {
-        ADD_FAILURE() << title.toStdString() << text.toStdString();
-    };
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
+    exports.failures_unexpected = true;
     panel.import_file(panel.anchor, write_csv(folder, "a.csv",
                                              "sequence,kbps,vmaf,psnr\ns1,1000,30,30\ns1,2000,33,\ns1,0,36,36\n"
                                              "s1,8000,39,39\n"));
@@ -370,10 +372,9 @@ TEST(BdRatePanel, DrawsOnlyWhatTheBdRateUsed) {
 TEST(BdRatePanel, ImportsEncodesFromJson) {
     QTemporaryDir folder;
     ASSERT_TRUE(folder.isValid());
-    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; });
-    panel.notify_failed = [](const QString& title, const QString& text) {
-        ADD_FAILURE() << title.toStdString() << text.toStdString();
-    };
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
+    exports.failures_unexpected = true;
     EXPECT_EQ(panel.anchor.import_button->text().toStdString(), "Import CSV/JSON\xE2\x80\xA6");
     QString filter;
     panel.dialogs.open_file = [&filter](const QString&, const QString& asked) {
@@ -399,7 +400,8 @@ TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
     std::vector<GraphPanel::Run> runs{
         scored_run("refs/clip.y4m", 2000000, false, test_names::stem(test_names::twins[0]).toStdString()),
         scored_run("refs/clip.y4m", 1000000, false, test_names::stem(test_names::twins[1]).toStdString())};
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     panel.anchor.add_videos_button->click();
     auto* asked = panel.window()->findChild<PopupPanel*>("addScoredVideos");
     ASSERT_NE(asked, nullptr);
@@ -435,7 +437,8 @@ TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
 TEST(BdRatePanel, AddVideosShowsALongNamesRowWhole) {
     std::vector<GraphPanel::Run> runs{
         scored_run("refs/clip.y4m", 2000000, false, std::string(300, 'x'))};
-    BdRatePanel panel([&runs] { return runs; });
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
     panel.window()->resize(800, 600);
     panel.anchor.add_videos_button->click();
     auto* asked = panel.window()->findChild<PopupPanel*>("addScoredVideos");

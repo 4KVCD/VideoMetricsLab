@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "chart.h"
+#include "fake_hosts.h"
 #include "graph_legend.h"
 #include "in_place_name.h"
 #include "keyboard.h"
@@ -104,7 +105,8 @@ struct Bench {
 
     Settings& settings;
     Dialogs dialogs;
-    WorstFramesTab tab{dialogs};
+    FakeExports exports;
+    WorstFramesTab tab{dialogs, exports};
     std::vector<std::pair<std::string, SegmentRules>> saved;
 };
 
@@ -617,7 +619,8 @@ TEST(WorstFramesTab, TakesProfilesChangedInSettings) {
     settings.weak_segment_conditions = {"vmaf<70"};
     settings.weak_segment_profiles_json = R"([{"name": "Strict", "conditions": ["vmaf<92"]}])";
     Dialogs dialogs;
-    WorstFramesTab tab(dialogs);
+    FakeExports exports;
+    WorstFramesTab tab(dialogs, exports);
     const auto hand_back = [&] {
         tab.set_segment_profiles(segment_profiles(settings), segment_profile_in_use(settings).name);
     };

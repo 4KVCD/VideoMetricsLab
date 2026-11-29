@@ -12,6 +12,7 @@
 #include "export_indicator.h"
 #include "graph_panel.h"
 #include "i18n.h"
+#include "panel_exports.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -32,6 +33,28 @@ std::string png_name(const QString& stem, const QString& what) {
 
 // The name every video's files share in an archive of several.
 QString all_videos() { return app::tr("All test videos"); }
+
+// The window, as a panel drawn apart from its tab sees it: exports drawn in
+// the export's colours; nothing else asked, said, saved or read.
+class OffScreenWindow final : public PanelExports, public GraphPanel::Host, public BitratePanel::Host {
+public:
+    explicit OffScreenWindow(theme::ChartColours colours) : colours_(std::move(colours)) {}
+
+    theme::ChartColours export_colours() const override { return colours_; }
+    void report_export(const ExportOutcome& /*outcome*/) override {}
+    QuickSaves quick_saves() const override { return {}; }
+    void notify_failed(const QString& /*line*/, const QString& /*details*/) override {}
+
+    std::vector<std::string> export_items() const override { return {}; }
+    bool video_exportable(const std::string& /*identity*/) const override { return false; }
+    std::vector<std::string> row_identities() const override { return {}; }
+
+    std::string ffprobe() const override { return {}; }
+    std::filesystem::path store_folder() const override { return {}; }
+
+private:
+    theme::ChartColours colours_;
+};
 
 }  // namespace
 
@@ -73,8 +96,8 @@ std::vector<BundleFile> metric_graph_files(const std::vector<BundleVideo>& video
     // A panel of its own, never shown: a line per video, under an identity
     // of the export's own. It saves nothing: its queue never starts a thread.
     WriteQueue no_writes;
-    GraphPanel panel(style.colors, no_writes);
-    panel.export_colours = [colours = style.colours] { return colours; };
+    OffScreenWindow window(style.colours);
+    GraphPanel panel(style.colors, no_writes, window, window);
     std::vector<GraphPanel::Run> runs;
     for (std::size_t i = 0; i < videos.size(); ++i) {
         runs.push_back({videos[i].result, names[i], "bundle:" + std::to_string(i)});
@@ -169,8 +192,8 @@ std::vector<BundleFile> bitrate_graph_files(const BitratePanel& read, const std:
     }
     // Drawn from `paths` (the reference first), in a panel of its own.
     const auto drawn = [&](const std::vector<std::filesystem::path>& paths) -> std::optional<std::string> {
-        BitratePanel panel([] { return std::string(); }, style.colors, read.pool());
-        panel.export_colours = [colours = style.colours] { return colours; };
+        OffScreenWindow window(style.colours);
+        BitratePanel panel(style.colors, read.pool(), window, window);
         panel.adopt_read(read, paths, saved);
         if (std::none_of(paths.begin(), paths.end(), is_read)) {
             return std::nullopt;

@@ -31,6 +31,7 @@
 #include "export_indicator.h"
 #include "quick_save.h"
 #include "dialogs.h"
+#include "panel_exports.h"
 #include "results_export.h"
 #include "theme.h"
 #include "video_names.h"
@@ -301,20 +302,37 @@ private:
     QScrollArea* readout_area_ = nullptr;  // hover_label_'s, of one height on every page
 };
 
-// The tab: one page per metric a line has, and the table of lines and
-// statistics.
 // The line of a run file on Metric Graphs, by the file it was read from:
 // one line for it however it is imported, on Metric Graphs or the Videos
 // tab, and however often.
 std::string saved_run_identity(const std::filesystem::path& file);
 
+// The tab: one page per metric a line has, and the table of lines and
+// statistics.
 class GraphPanel : public QWidget {
     Q_OBJECT
 
 public:
+    // What the tab asks of the window besides its exports (PanelExports).
+    class Host {
+    public:
+        virtual ~Host() = default;
+        // The statistics' right-click archive, as the Videos table's: what it
+        // includes (exported_items of the Settings), and whether a line's
+        // video (its identity) can be exported on its own, asked as the menu
+        // opens.
+        virtual std::vector<std::string> export_items() const = 0;
+        virtual bool video_exportable(const std::string& identity) const = 0;
+        // The identities of the Videos tab's rows' lines. A line with a row
+        // is hidden with its tick box and goes with its row; only a line of
+        // none (Import run file... here, Saved Results' Open) has a remove
+        // mark in the statistics table (issue #257).
+        virtual std::vector<std::string> row_identities() const = 0;
+    };
+
     // `colors` are shared with the Bitrate tab, so a video has one colour.
     // Its exports are written on `writes` (the Session's).
-    GraphPanel(VideoColors* colors, WriteQueue& writes, QWidget* parent = nullptr);
+    GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& exports, Host& host, QWidget* parent = nullptr);
     // Waits for the exports left: one cut short would leave half a file.
     ~GraphPanel() override;
 
@@ -379,34 +397,11 @@ public:
 
     // The dialogs that wait for the user, which the tests answer.
     Dialogs dialogs;
-    // Where its exports say how they went: the window's indicator
-    // (export_indicator.h). Not set: nowhere.
-    ExportReport export_report;
-    // Says a failure where the window says what an action did (the tab
-    // bar's indicator): its line, and the whole reason shown on asking.
-    // Not set: nowhere.
-    std::function<void(const QString& line, const QString& details)> notify_failed;
-    // The export folder and formats its save buttons save in (quick_save.h).
-    QuickSaves quick_saves;
-    // The colours Export graph as PNG draws in (Settings' Exported graphs), asked at
-    // each export; the light chart colours when not set.
-    std::function<theme::ChartColours()> export_colours;
-    // The statistics' right-click archive, as the Videos table's: what it
-    // includes (exported_items of the Settings), and whether a line's video
-    // (its identity) can be exported on its own: the window's, asked as the
-    // menu opens. Not set: no such export offered.
-    std::function<std::vector<std::string>()> export_items;
-    std::function<bool(const std::string& identity)> video_exportable;
     // The identities of the lines selected in the statistics table, in its
     // order (the tab bar's Export panel's "the selected videos").
     std::vector<std::string> selected_identities();
     // The statistics' save button, the tab's own one-click save.
     SaveButton* stats_save() const { return stats_save_; }
-    // The identities of the Videos tab's rows' lines. A line with a row is
-    // hidden with its tick box and goes with its row; only a line of none
-    // (Import run file... here, Saved Results' Open) has a remove mark in
-    // the statistics table (issue #257). Not set: no line has a row.
-    std::function<std::vector<std::string>()> row_identities;
 
 signals:
     // The metric the user chose to look at.
@@ -424,6 +419,9 @@ protected:
 
 private:
     friend class GraphPanelTest;  // the graph's tests (tests/app)
+
+    PanelExports& exports_;
+    Host& host_;
 
     MetricPage* build_page(const MetricDefinition& metric);
     void on_tab_changed(int index);
@@ -458,7 +456,7 @@ private:
     std::optional<int> series_id_at_row(int row) const;
     void on_stats_cell_clicked(int row, int column);
     // Whether the line of `identity` can be removed here: one of no Videos
-    // row (row_identities).
+    // row (Host::row_identities).
     bool removable(const std::string& identity) const;
     void on_stats_header_clicked(int column);
     void show_metric_detail(int index);

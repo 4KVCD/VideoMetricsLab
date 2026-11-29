@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "chart.h"
+#include "fake_hosts.h"
 #include "frame_controls.h"
 #include "series_colors.h"
 #include "test_session.h"
@@ -100,9 +101,21 @@ std::shared_ptr<const BitrateData> two_seconds(const std::filesystem::path& path
         bitrate_data(path, {0.0, 0.5, 1.0, 1.5}, {0.5, 0.5, 0.5, 0.5}, {1000, 500, 2000, 500}, {true, false, true, false}));
 }
 
-std::unique_ptr<BitratePanel> make_panel(VideoColors& colors, std::string ffprobe = "ffprobe") {
-    return std::make_unique<BitratePanel>([ffprobe] { return ffprobe; }, &colors, test_session().work());
-}
+// A tab with its stand-ins for the window, used as the tab itself.
+struct Rig {
+    Rig(VideoColors& colors, std::string ffprobe) {
+        host.ffprobe_path = std::move(ffprobe);
+        panel = std::make_unique<BitratePanel>(&colors, test_session().work(), exports, host);
+    }
+    BitratePanel* operator->() const { return panel.get(); }
+    BitratePanel& operator*() const { return *panel; }
+
+    FakeExports exports;
+    FakeBitrateHost host;
+    std::unique_ptr<BitratePanel> panel;
+};
+
+Rig make_panel(VideoColors& colors, std::string ffprobe = "ffprobe") { return Rig(colors, std::move(ffprobe)); }
 
 }  // namespace
 
@@ -112,7 +125,7 @@ std::unique_ptr<BitratePanel> make_panel(VideoColors& colors, std::string ffprob
 // is shown.
 TEST_F(BitratePanelTest, AFileReadFillsItsRowAndEachGraph) {
     VideoColors colors;
-    const auto panel = make_panel(colors);
+    auto panel = make_panel(colors);
     const test::Folder folder;
     const std::filesystem::path path = folder / "encode.mkv";
     panel->add_files({path, folder / "." / "encode.mkv"});
@@ -172,10 +185,10 @@ TEST_F(BitratePanelTest, AFileReadFillsItsRowAndEachGraph) {
     // again, numbered.
     const std::filesystem::path out = folder / "out";
     // No background runner: the files are written at once.
-    panel->quick_saves = {[&out] { return QString::fromStdString(platform::path_text(out)); },
-                          [] { return std::vector<std::string>{"json", "csv"}; }, QuickSaveRunner{}};
-    std::vector<ExportOutcome> told;
-    panel->export_report = [&told](const ExportOutcome& outcome) { told.push_back(outcome); };
+    panel.exports.saves = {[&out] { return QString::fromStdString(platform::path_text(out)); },
+                           [] { return std::vector<std::string>{"json", "csv"}; }, QuickSaveRunner{}};
+    panel.exports.told.clear();  // the reports from here on
+    const std::vector<ExportOutcome>& told = panel.exports.told;
     panel->graph_save->click();
     ASSERT_EQ(told.size(), 1U);
     ASSERT_EQ(told.back().files.size(), 1);
@@ -395,7 +408,7 @@ TEST_F(BitratePanelTest, FrameTypesInTheFrameGraph) {
 // bare chart.
 TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
     VideoColors colors;
-    const auto panel = make_panel(colors);
+    auto panel = make_panel(colors);
     const test::Folder folder;
     const std::filesystem::path source = folder / "source.mkv";
     const std::filesystem::path encode = folder / "encode.mkv";
@@ -424,11 +437,11 @@ TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
     EXPECT_GT(panel->render_export_image().height(), panel->chart->render_to_pixmap().height());
     // In the colours Settings asks for: a chosen background around the
     // chart and in it.
-    panel->export_colours = [] { return theme::export_chart_colours("light", "#203040", "#e0e0e0"); };
+    panel.exports.colours = theme::export_chart_colours("light", "#203040", "#e0e0e0");
     EXPECT_EQ(panel->render_export_image().toImage().pixelColor(1, 1), QColor(0x20, 0x30, 0x40));
-    EXPECT_EQ(panel->chart->render_to_pixmap(panel->export_colours()).toImage().pixelColor(1, 1),
+    EXPECT_EQ(panel->chart->render_to_pixmap(panel.exports.colours).toImage().pixelColor(1, 1),
               QColor(0x20, 0x30, 0x40));
-    panel->export_colours = nullptr;
+    panel.exports.colours = theme::chart_colours(false);
 
     // A frame range: in the title, and the figures are of it; a line not
     // drawn is not listed.

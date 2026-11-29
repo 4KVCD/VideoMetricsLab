@@ -100,6 +100,10 @@ void QuickSaves::save(const QString& into, std::vector<QuickFile> files, const E
     }
 }
 
+void QuickSaves::save_in_export_folder(std::vector<QuickFile> files, const ExportReport& done) const {
+    save(export_folder(), std::move(files), done);
+}
+
 QString quick_save_tooltip(const QString& what, const std::vector<std::string>& formats) {
     const QString saves =
         formats.empty()

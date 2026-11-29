@@ -130,13 +130,13 @@ QString text_of(const std::string& text) { return QString::fromStdString(text); 
 
 }  // namespace
 
-SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, std::function<ToolsStatus()> tools,
-                             const Dialogs& dialogs, QWidget* parent)
+SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
+                             QWidget* parent)
     : QWidget(parent),
       settings_(settings),
       file_writes_(file_writes),
-      tools_(std::move(tools)),
       dialogs_(dialogs),
+      host_(host),
       counting_(new QFutureWatcher<CacheSummary>(this)),
       rebuilding_(new QFutureWatcher<std::optional<int>>(this)),
       deletion_listing_(new QFutureWatcher<std::vector<SavedComparison>>(this)),
@@ -1315,7 +1315,7 @@ QGroupBox* SettingsPanel::build_window_box() {
 // ------------------------------------------------------------- for the window
 
 void SettingsPanel::refresh_status() {
-    const ToolsStatus tools = tools_();
+    const ToolsStatus tools = host_.tools();
     const std::vector<std::string> problems = tools.problems();
     QStringList said;
     for (const std::string& problem : problems) {
@@ -1637,7 +1637,7 @@ void SettingsPanel::on_edited() {
     // what they were given.
     emit defaults_changed();
     // Saved by the window, which also shows the change in its other views.
-    const std::optional<std::string> error = save ? save() : std::nullopt;
+    const std::optional<std::string> error = host_.save();
     if (settings_.ffmpeg_dir != before.ffmpeg_dir) {
         emit ffmpeg_folder_changed();  // after the save: the tools are looked for in the folder saved
     }
@@ -1840,11 +1840,7 @@ void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit) {
     }
 }
 
-void SettingsPanel::say(const QString& text, ExportIndicator::Note kind) const {
-    if (notify) {
-        notify(text, kind);
-    }
-}
+void SettingsPanel::say(const QString& text, ExportIndicator::Note kind) const { host_.notify(text, kind); }
 
 void SettingsPanel::on_copy_log() {
     std::optional<std::pair<std::string, bool>> shared;
@@ -1883,7 +1879,7 @@ void SettingsPanel::on_export_log() {
     try {
         names = app_log::export_logs(platform::path_from_text(path.toStdString()));
     } catch (const std::exception& error) {
-        report_to(report_export, {{}, could_not_write(path), QString::fromUtf8(error.what())});
+        host_.report_export({{}, could_not_write(path), QString::fromUtf8(error.what())});
         return;
     }
     if (names.empty()) {
@@ -1891,7 +1887,7 @@ void SettingsPanel::on_export_log() {
         return;
     }
     logger.info("Log exported to " + path.toStdString());
-    report_to(report_export, {{path}, {}, {}});  // as any export says it: "Saved ..." and Open folder
+    host_.report_export({{path}, {}, {}});  // as any export says it: "Saved ..." and Open folder
 }
 
 }  // namespace vml::app

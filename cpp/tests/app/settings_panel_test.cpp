@@ -39,6 +39,7 @@
 #include "metric_list.h"
 #include "in_place_name.h"
 #include "settings_panel.h"
+#include "fake_hosts.h"
 #include "app_dialog.h"
 #include "test_videos.h"
 #include "vml/analysis_request.h"
@@ -72,7 +73,8 @@ TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     Settings settings;
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     auto* ffmpeg = panel.findChild<QLineEdit*>("ffmpegFolder");
     auto* saved_results = panel.findChild<QLineEdit*>("savedResultsFolder");
     auto* clear = panel.findChild<QPushButton*>("deleteSavedResults");
@@ -148,7 +150,8 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
         asked = message;
         return MessageAnswer{0, false};  // Delete saved results
     };
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     panel.refresh_status();
     panel.wait_for_count();
     auto* summary = panel.findChild<QLabel*>("savedResultsSummary");
@@ -192,7 +195,8 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
     Settings settings;
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     ASSERT_NE(panel.sections, nullptr);
     std::vector<QString> names;
     for (int index = 0; index < panel.sections->count(); ++index) {
@@ -233,7 +237,8 @@ TEST(SettingsPanel, NotificationsStoreKeysAsChosenAndPreviewTheMessage) {
     Settings settings;
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     // Every key field stores its setting of secret_settings, the one list
     // of them (#221's review: the panel kept a list of its own).
     const QList<QLineEdit*> keys = panel.findChildren<QLineEdit*>();
@@ -275,7 +280,8 @@ TEST(SettingsPanel, NotificationServicesAreListedAndTickedEitherWay) {
     settings.gotify_url = "http://gotify.lan";
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     ASSERT_EQ(panel.notify_services->count(), static_cast<int>(notification_services().size()));
     QListWidgetItem* gotify = panel.notify_services->item(2);
     EXPECT_EQ(gotify->text(), "Gotify");
@@ -312,9 +318,9 @@ TEST(SettingsPanel, SaysWhatAnEditDidAndWhenARestartIsNeeded) {
     Settings settings;
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
-    QStringList said;
-    panel.notify = [&said](const QString& text, ExportIndicator::Note) { said << text; };
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const QStringList& said = host.said;
     QSignalSpy restart(&panel, &SettingsPanel::restart_needed);
     panel.use_cache->toggle();
     EXPECT_EQ(said, QStringList{"Settings saved."});
@@ -335,7 +341,8 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     settings.accent_colour = "#4f8fe8";
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     ASSERT_NE(panel.accent_buttons->checkedButton(), nullptr);
     EXPECT_EQ(panel.accent_buttons->checkedButton()->property("hex").toString(), "#4f8fe8");
     EXPECT_EQ(panel.accent_hex->text(), "#4F8FE8");
@@ -430,7 +437,8 @@ TEST(SettingsPanel, ExportsAreChosenOneByOne) {
     settings.export_formats = {"json"};
     FileWrites writes(test_session().writes());
     const Dialogs dialogs = standard_dialogs(nullptr);
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
     ASSERT_EQ(panel.export_item_boxes.size(), export_item_keys().size());
     EXPECT_TRUE(panel.export_item_boxes.at("graphs")->isChecked());
     EXPECT_FALSE(panel.export_item_boxes.at("results")->isChecked());
@@ -468,12 +476,9 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     FileWrites writes(test_session().writes());
     Dialogs dialogs = standard_dialogs(nullptr);
     QStringList answers{"Film", "default", "Film, 35mm", "Grain", "Film"};
-    SettingsPanel panel(settings, writes, [] { return ToolsStatus{}; }, dialogs);
-    int saves = 0;  // edits handed to the window to save
-    panel.save = [&saves] {
-        ++saves;
-        return std::optional<std::string>{};
-    };
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const int& saves = host.saves;  // edits handed to the window to save
     EXPECT_EQ(panel.weak_profile->currentText(), "Default");
     EXPECT_FALSE(panel.weak_profile_rename->isEnabled());
     EXPECT_FALSE(panel.weak_profile_delete->isEnabled());

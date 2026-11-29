@@ -109,11 +109,12 @@ public:
 }  // namespace
 
 SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& dialogs, FileWrites& file_writes,
-                                     QWidget* parent)
+                                     Host& host, QWidget* parent)
     : QWidget(parent),
       settings_(settings),
       dialogs_(dialogs),
       file_writes_(file_writes),
+      host_(host),
       reading_(new QFutureWatcher<std::vector<SavedComparison>>(this)) {
     connect(&file_writes_, &FileWrites::became_idle, this, [this] { on_writes_idle(); });
     details_reading_ = new QFutureWatcher<ReadScores>(this);
@@ -152,9 +153,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     // The list's save button, at its top right (issue #224).
     save_button_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     save_button_->why_not = [this] {
-        return selected().empty()                                   ? app::tr("Select the results to save.")
-               : !quick_formats || quick_formats().empty() ? no_format_text()
-                                                                    : QString();
+        return selected().empty()              ? app::tr("Select the results to save.")
+               : host_.quick_formats().empty() ? no_format_text()
+                                               : QString();
     };
     save_button_->describe = [this] {
         const std::vector<const SavedComparison*> chosen = selected();
@@ -163,13 +164,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
                                            {{"name", text_of(chosen.front()->distorted.filename())}})
                                  : app::tr("the selected results ({count})",
                                            {{"count", static_cast<long long>(chosen.size())}});
-        return quick_save_tooltip(what, quick_formats ? quick_formats() : std::vector<std::string>{});
+        return quick_save_tooltip(what, host_.quick_formats());
     };
-    save_button_->save = [this] {
-        if (save_results) {
-            save_results(selected_results());
-        }
-    };
+    save_button_->save = [this] { host_.save_results(selected_results()); };
     save_button_->save_as = [this](QMenu& menu) { add_quick_items(menu); };
     top->addWidget(save_button_);
     layout->addLayout(top);
@@ -737,10 +734,9 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
         }
         return at->second ? &*at->second : nullptr;
     };
-    std::function<bool(const SavedScoreChoice&)> videos;
-    if (videos_would_use) {
-        videos = [this, &saved, &key](const SavedScoreChoice& choice) { return videos_would_use(saved, key, choice); };
-    }
+    const auto videos = [this, &saved, &key](const SavedScoreChoice& choice) {
+        return host_.videos_would_use(saved, key, choice);
+    };
     return saved_score_by_rule(saved, key, saved_score_rule(settings_), score_of, videos);
 }
 
@@ -834,18 +830,9 @@ SavedScoresPanel* SavedResultsPanel::open_details() {
     // Its save button: this score summary at one click, or as JSON or CSV
     // where asked (Save as...).
     SaveButton* save = panel->save_button();
-    save->why_not = [this] {
-        return !quick_formats || quick_formats().empty() ? no_format_text() : QString();
-    };
-    save->describe = [this] {
-        return quick_save_tooltip(app::tr("this score summary"),
-                                  quick_formats ? quick_formats() : std::vector<std::string>{});
-    };
-    save->save = [this] {
-        if (save_score_summary) {
-            save_score_summary(selected_results());
-        }
-    };
+    save->why_not = [this] { return host_.quick_formats().empty() ? no_format_text() : QString(); };
+    save->describe = [this] { return quick_save_tooltip(app::tr("this score summary"), host_.quick_formats()); };
+    save->save = [this] { host_.save_score_summary(selected_results()); };
     save->save_as = [this](QMenu& menu) {
         for (const auto& [text, kind] : {std::pair(app::tr("Score summary as JSON..."), Export::score_summary_json),
                                          std::pair(app::tr("Score summary as CSV..."), Export::score_summary_csv)}) {

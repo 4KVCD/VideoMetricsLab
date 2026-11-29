@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "main_window_hosts.h"
 
 #include "quick_save.h"
 
@@ -286,6 +287,7 @@ MainWindow::MainWindow(Settings settings, Session& session)
     connect(open_videos_timer_, &QTimer::timeout, this, [this] { save_open_videos(); });
     // Where the focus is, shown while it is moved with the keys (VML Modern's ring).
     keyboard::install();
+    hosts_ = std::make_unique<PanelHosts>(*this);  // before the panels, which ask them
     build_ui();
 #ifdef _WIN32
     // Its place exactly, once the native window has its frame (showEvent).
@@ -790,7 +792,7 @@ void MainWindow::build_ui() {
     tabs_->addTab(new ScrollingPage(videos_page), app::tr("Videos"));
 
     video_colors_ = new VideoColors(this);
-    graph_panel_ = new GraphPanel(video_colors_, session_.writes());
+    graph_panel_ = new GraphPanel(video_colors_, session_.writes(), hosts_->chart_exports, hosts_->graph);
     graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir);
     graph_panel_->set_preferred_metric(settings_.graph_metric);
     graph_panel_->set_video_name_rule(video_name_rule(settings_));
@@ -800,7 +802,7 @@ void MainWindow::build_ui() {
     });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
     // Worst Frames: a video's worst frames and weak segments (issue #24).
-    worst_tab_ = new WorstFramesTab(dialogs_);
+    worst_tab_ = new WorstFramesTab(dialogs_, hosts_->chart_exports);
     worst_tab_->set_worst_count(settings_.graph_worst_frames);
     worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
     connect(worst_tab_, &WorstFramesTab::rules_saved, this, [this](const std::string& profile, const SegmentRules& rules) {
@@ -816,9 +818,9 @@ void MainWindow::build_ui() {
                 show_in_video_compare(identity, frame, list);
             });
     tabs_->addTab(new ScrollingPage(worst_tab_), app::tr("Worst Frames"));
-    frame_compare_panel_ = new FrameComparePanel([this] { return tools_status_.ffmpeg.path; },
-                                                 preview_color_mode_from(settings_.frame_preview_color_mode),
-                                                 settings_.compare_decoded_videos, session_.work());
+    frame_compare_panel_ =
+        new FrameComparePanel(preview_color_mode_from(settings_.frame_preview_color_mode),
+                              settings_.compare_decoded_videos, session_.work(), hosts_->frame_compare);
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
         settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
@@ -838,10 +840,6 @@ void MainWindow::build_ui() {
         settings_.compare_loop_after_ms = static_cast<int>(std::lround(after * 1000));
         settings_changed();
     });
-    frame_compare_panel_->export_folder = dialogs_.export_folder;
-    frame_compare_panel_->choose_folder = [this] {
-        return dialogs_.choose_folder(app::tr("Export the frame pair to"), dialogs_.export_folder());
-    };
     // Said on the indicator, as every export is: no window.
     connect(frame_compare_panel_, &FrameComparePanel::still_saved, this,
             [this](const QStringList& files) { report_export({files, {}, {}}); });
@@ -850,53 +848,19 @@ void MainWindow::build_ui() {
     });
     tabs_->addTab(frame_compare_panel_, app::tr("Video Compare"));
     // Its own list of videos: a finished run adds its own (on_job_finished).
-    bitrate_panel_ =
-        new BitratePanel([this] { return find_tool("ffprobe", settings_); }, video_colors_, session_.work());
+    bitrate_panel_ = new BitratePanel(video_colors_, session_.work(), hosts_->chart_exports, hosts_->bitrate);
     bitrate_panel_->dialogs = standard_dialogs(bitrate_panel_, export_dir);
-    // Its readings are saved with the saved scores, and found there again.
-    bitrate_panel_->store_folder = [this] { return cache_folder(); };
     // The graphs' colours as Settings' Exported graphs say at each write.
     export_queue_ = new ExportQueue({
         .parent = this,
         .bitrate = *bitrate_panel_,
-        .style =
-            [this] {
-                return BundleStyle{video_colors_,
-                                   theme::export_chart_colours(settings_.export_graph_theme,
-                                                               settings_.export_graph_background,
-                                                               settings_.export_graph_text)};
-            },
+        .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
         .submit = [this](const QString& description, std::function<QStringList()> write,
                          bool quiet) { submit_export(description, std::move(write), quiet); },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
         .show_status = [this](const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::kept); },
     });
-    // Settings' Exported graphs, read at each export as the folder is.
-    const auto export_colours = [this] {
-        return theme::export_chart_colours(settings_.export_graph_theme, settings_.export_graph_background,
-                                           settings_.export_graph_text);
-    };
-    graph_panel_->export_colours = export_colours;
-    worst_tab_->export_colours = export_colours;
-    // Every tab's exports say how they went on the indicator (build_tab_corner),
-    // and their save buttons save in the export folder in Settings' Quick saves
-    // formats, both read at each save.
-    const auto report = [this](const ExportOutcome& outcome) { report_export(outcome); };
-    const QuickSaves quick_saves = window_quick_saves();
-    graph_panel_->export_report = report;
-    graph_panel_->notify_failed = [this](const QString& line, const QString& details) {
-        notify_failed(line, details);
-    };
-    graph_panel_->quick_saves = quick_saves;
-    worst_tab_->export_report = report;
-    worst_tab_->quick_saves = quick_saves;
-    bitrate_panel_->export_report = report;
-    bitrate_panel_->quick_saves = quick_saves;
     // Metric Graphs' statistics menu offers the Videos table's exports.
-    graph_panel_->export_items = [this] { return exported_items(settings_); };
-    graph_panel_->video_exportable = [this](const std::string& identity) {
-        return row_of_graph(identity).has_value();
-    };
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
         if (const std::optional<int> row = row_of_graph(identity)) {
             export_this_video(*row);
@@ -904,64 +868,18 @@ void MainWindow::build_ui() {
     });
     connect(graph_panel_, &GraphPanel::video_compare_requested, this,
             [this](const std::string& identity, int frame) { show_in_video_compare(identity, frame, {}); });
-    graph_panel_->row_identities = [this] {
-        std::vector<std::string> identities;
-        for (const std::shared_ptr<RowData>& row_data : rows_) {
-            if (row_data->completed_run) {
-                identities.push_back(row_data->completed_run->graph_identity);
-            }
-        }
-        return identities;
-    };
-    bitrate_panel_->export_colours = export_colours;
     tabs_->addTab(new ScrollingPage(bitrate_panel_), app::tr("Bitrate Viewer"));
     // Its encodes from the runs Metric Graphs lists, brought up to date first.
-    bd_rate_panel_ = new BdRatePanel([this] {
-        sync_graph();
-        return graph_panel_->runs();
-    });
+    bd_rate_panel_ = new BdRatePanel(
+        [this] {
+            sync_graph();
+            return graph_panel_->runs();
+        },
+        hosts_->chart_exports);
     bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir);
-    bd_rate_panel_->export_report = report;
-    bd_rate_panel_->notify_failed = [this](const QString& line, const QString& details) {
-        notify_failed(line, details);
-    };
-    bd_rate_panel_->quick_saves = quick_saves;
     tabs_->addTab(new ScrollingPage(bd_rate_panel_), app::tr("BD-rate"));
-    saved_results_panel_ = new SavedResultsPanel(settings_, dialogs_, *file_writes_);
-    saved_results_panel_->quick_formats = [this] { return quick_formats(settings_); };
-    // The Videos tab's own check of a saved score, with the settings as a new
-    // row has them (metric_cache.h's run_takes): the file its request reads,
-    // VMAF's model included, answering it, made where its metric is
-    // calculated now. Each comparison's videos read once, until the list is
-    // read again (its comparisons deleted, or saved anew).
-    const auto would_use = std::make_shared<VideosWouldUse>(settings_, vship_available);
-    connect(saved_results_panel_, &SavedResultsPanel::listed, this, [would_use] { would_use->forget(); });
-    saved_results_panel_->videos_would_use = [would_use](const SavedComparison& saved, const std::string& key,
-                                                         const SavedScoreChoice& choice) {
-        return (*would_use)(saved, key, choice);
-    };
-    saved_results_panel_->save_score_summary = [this](const std::vector<LoadedSavedResult>& results) {
-        if (!results.empty()) {
-            quick_save_score_summary(saved_score_summary(results), results.front().label);
-        }
-    };
-    saved_results_panel_->save_results = [this](const std::vector<LoadedSavedResult>& results) {
-        if (results.empty()) {
-            return;
-        }
-        std::vector<ExportedRun> runs;
-        for (const LoadedSavedResult& saved : results) {
-            runs.push_back({saved.result, saved.label});
-        }
-        const std::filesystem::path& reference = results.front().result->source;
-        const bool one_reference = std::all_of(results.begin(), results.end(), [&reference](const auto& saved) {
-            return same_path(saved.result->source, reference);
-        });
-        quick_save_results(
-            export_document(one_reference ? std::optional(results.front().result->source_info) : std::nullopt, runs,
-                            current_machine()),
-            results.size() == 1 ? results.front().label : text_of(reference.stem()));
-    };
+    saved_results_panel_ = new SavedResultsPanel(settings_, dialogs_, *file_writes_, hosts_->saved_results);
+    connect(saved_results_panel_, &SavedResultsPanel::listed, this, [this] { hosts_->saved_results.forget_videos(); });
     connect(saved_results_panel_, &SavedResultsPanel::open_requested, this,
             [this](const std::vector<LoadedSavedResult>& results) {
                 // On Metric Graphs as saved runs: lines of their own, beside the
@@ -1126,12 +1044,7 @@ SettingsPanel& MainWindow::settings_panel() {
     if (settings_panel_ != nullptr) {
         return *settings_panel_;
     }
-    settings_panel_ = new SettingsPanel(settings_, *file_writes_, [this] { return tools_status_; }, dialogs_);
-    settings_panel_->notify = [this](const QString& text, ExportIndicator::Note kind) {
-        export_indicator_->show_note(text, kind);
-    };
-    settings_panel_->report_export = [this](const ExportOutcome& outcome) { export_indicator_->show_outcome(outcome); };
-    settings_panel_->save = [this] { return settings_changed(SettingsEditedIn::settings_panel); };
+    settings_panel_ = new SettingsPanel(settings_, *file_writes_, dialogs_, hosts_->settings);
     connect(settings_panel_, &SettingsPanel::restart_needed, this, [this](const QString& what) { offer_restart(what); });
     connect(settings_panel_, &SettingsPanel::defaults_changed, this, [this] { on_default_settings_changed(); });
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,

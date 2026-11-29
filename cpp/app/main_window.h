@@ -343,6 +343,17 @@ public:
     void setVisible(bool visible) override;
 
 private:
+    // What the panels ask of the window (main_window_hosts.h): one adapter
+    // per panel, all made before the panels (hosts_).
+    class ChartExports;
+    class GraphHost;
+    class BitrateHost;
+    class FrameCompareHost;
+    class SavedResultsHost;
+    class SettingsHost;
+    class ExportPanelHost;
+    struct PanelHosts;
+
     // ------------------------------------------------------------ the window
     void build_ui();
     QWidget* build_files_panel();
@@ -1243,6 +1254,8 @@ private:
     std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
     // The list of the window's keys (shortcuts.h), made when first shown.
     ShortcutsDialog* shortcuts_dialog_ = nullptr;
+    // The panels' answers (PanelHosts), made before the panels.
+    std::unique_ptr<PanelHosts> hosts_;
     // The videos' colours, shared by the graphs, and Metric Graphs.
     VideoColors* video_colors_ = nullptr;
     GraphPanel* graph_panel_ = nullptr;

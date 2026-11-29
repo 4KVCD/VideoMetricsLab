@@ -396,13 +396,9 @@ void FrameComparePanel::detect_crops(const PairKey& key, const CropDetectJob& jo
 
 // ----------------------------------------------------------------- the panel
 
-FrameComparePanel::FrameComparePanel(std::function<std::string()> ffmpeg, PreviewColorMode color_mode,
-                                     int decoded_videos, TaskPool& pool, QWidget* parent)
-    : QWidget(parent),
-      ffmpeg_(std::move(ffmpeg)),
-      pool_(pool),
-      decoded_videos_(std::max(1, decoded_videos)),
-      color_mode_(color_mode) {
+FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_videos, TaskPool& pool, Host& host,
+                                     QWidget* parent)
+    : QWidget(parent), pool_(pool), host_(host), decoded_videos_(std::max(1, decoded_videos)), color_mode_(color_mode) {
     // The frame line's scores in the metrics' new order (score_text).
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { update_frame_line(); });
     // A click on the video, once a double-click can no longer follow it.
@@ -552,10 +548,10 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                app::tr("Cropped and scaled as they are compared, HDR mapped to SDR, decoded as Video Compare's still "
                        "frames are.");
     };
-    save_still_button->save = [this] { save_still(export_folder ? export_folder() : QString()); };
+    save_still_button->save = [this] { save_still(host_.export_folder()); };
     save_still_button->save_as = [this](QMenu& menu) {
         connect(menu.addAction(app::tr("Frame pair as PNG...")), &QAction::triggered, this, [this] {
-            const QString folder = choose_folder ? choose_folder() : QString();
+            const QString folder = host_.choose_folder();
             if (!folder.isEmpty()) {
                 save_still(folder);
             }
@@ -1281,7 +1277,7 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
     if (video_view != nullptr) {
         return *video_view;
     }
-    auto* view = new VideoCompareView([this] { return ffmpeg_(); }, zoom_);
+    auto* view = new VideoCompareView([this] { return host_.ffmpeg(); }, zoom_);
     view->set_decoded_videos(decoded_videos_);
     connect(view, &VideoCompareView::position_changed, this, [this](int position) { on_video_position_changed(position); });
     connect(view, &VideoCompareView::playing_changed, this, [this](bool playing) { on_video_playing_changed(playing); });
@@ -1986,9 +1982,10 @@ void FrameComparePanel::request_current_frames() {
     // thread while the panel is there (tasks_); so for each task below.
     frame_extract_ = tasks_.run(
         pool_, TaskPool::When::now,
-        [this,
-         job = FrameExtractJob{generation_, ffmpeg_(), entry->comparison, frame_, std::move(sides), color_settings()}](
-            const BackgroundTasks::Post& post, const CancelToken& cancel) { extract_frames(job, this, post, cancel); });
+        [this, job = FrameExtractJob{generation_, host_.ffmpeg(), entry->comparison, frame_, std::move(sides),
+                                     color_settings()}](const BackgroundTasks::Post& post, const CancelToken& cancel) {
+            extract_frames(job, this, post, cancel);
+        });
 }
 
 // -------------------------------------------------------------- black bars
@@ -2056,7 +2053,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     CancelToken cancel = tasks_.run(
         pool_, TaskPool::When::later,
         [this, key,
-         job = CropDetectJob{ffmpeg_(), source, distorted, source_crop, distorted_crop, key.test_full_frame}](
+         job = CropDetectJob{host_.ffmpeg(), source, distorted, source_crop, distorted_crop, key.test_full_frame}](
             const BackgroundTasks::Post& post, const CancelToken& cancel) {
             detect_crops(key, job, this, post, cancel);
         },
