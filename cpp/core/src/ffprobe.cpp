@@ -933,19 +933,40 @@ std::optional<double> latest_packet_end(std::string_view listed) {
     return latest;
 }
 
-std::optional<double> last_frame_end(const std::filesystem::path& path, double duration, const std::string& ffprobe,
+std::optional<double> last_frame_end(const std::filesystem::path& path, double stated_end, const std::string& ffprobe,
                                      const CancelToken& cancel) {
     // From ten seconds before the end: a seek there, then a few hundred
     // packets read, for a film as for a clip.
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     command.insert(command.end(), {"-select_streams", "v:0", "-read_intervals",
-                                   format_fixed(std::max(0.0, duration - 10.0), 3) + "%", "-show_entries",
+                                   format_fixed(std::max(0.0, stated_end - 10.0), 3) + "%", "-show_entries",
                                    "packet=pts_time,duration_time", "-of", "csv=p=0", text(path)});
     try {
         return latest_packet_end(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
     } catch (const ProbeError&) {
         return std::nullopt;
     }
+}
+
+std::optional<double> video_start_time(const std::filesystem::path& path, const std::string& ffprobe,
+                                       const CancelToken& cancel) {
+    std::vector<std::string> command = ffprobe_command_start(ffprobe);
+    command.insert(command.end(), {"-select_streams", "v:0", "-show_entries", "stream=start_time", "-of",
+                                   "default=noprint_wrappers=1:nokey=1", text(path)});
+    try {
+        const std::optional<double> start =
+            python_float(python_strip(run_ffprobe(command, path, std::chrono::seconds(60), cancel)));
+        return start && std::isfinite(*start) ? start : std::nullopt;
+    } catch (const ProbeError&) {
+        return std::nullopt;
+    }
+}
+
+std::optional<double> length_counts_from(const VideoInfo& video, std::optional<double> start_time) {
+    if (video.format_name.find("matroska") != std::string::npos) {
+        return video.lead_in;
+    }
+    return start_time;
 }
 
 namespace {

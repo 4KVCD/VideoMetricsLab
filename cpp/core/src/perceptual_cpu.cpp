@@ -935,9 +935,8 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     }
     const auto total = static_cast<long long>(by_pair.size());
     if (const std::optional<std::string> short_reason =
-            short_of_its_videos(expected, total * step, range.decode_start, source.fps, step,
-                                range.whole() && !range.decode_end, source, &distorted,
-                                request.environment.ffprobe, cancel)) {
+            short_of_its_videos(expected, total * step, range.decode_start, source.fps, step, range, source,
+                                &distorted, request.environment.ffprobe, cancel)) {
         if (options.range_seeks.source || options.range_seeks.distorted) {
             // A video really cut short, or a seek that gave less than it promised: from the start, to tell
             turn_off_range_seek(*short_reason);

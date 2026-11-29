@@ -206,22 +206,23 @@ std::optional<std::string> short_comparison(long long expected, long long compar
                                             double fps, int step);
 
 // Whether a video whose last frame ends at `last_end` (last_frame_end) runs
-// to its stated `duration`: within half a second, or two frames at `fps`.
-// Not known (no `last_end`, or no duration): no.
-bool runs_to_its_length(std::optional<double> last_end, double duration, double fps);
+// to `stated_end`, where its stated length ends on the same timeline
+// (length_counts_from): within half a second, or two frames at `fps`. Not
+// known (no `last_end`, or no end): no.
+bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps);
 
-// short_comparison, for a run of the whole of `source` and, unless null,
-// `distorted` (`whole`: from the first frame to the end): unless both run
-// to their stated lengths (last_frame_end, read only when the run is
-// short). Then the frames missing are gaps in their timestamps, a variable
+// short_comparison, for a run of `range` of `source` and, unless null,
+// `distorted`: where the range is their whole (from the first frame to the
+// end), unless both run to their stated lengths (last_frame_end, read only
+// when the run is short). Then the frames missing are gaps in their timestamps, a variable
 // frame rate (an encode that dropped frames, or kept a source's gaps), not
 // an end cut off: the run stands, and its frame pairing (frame_pairing.h)
 // says whether its pairs are in step. Estimated from the length, such a
 // video's frames are too many: Matroska states no count.
 std::optional<std::string> short_of_its_videos(long long expected, long long compared, long long first_frame,
-                                               double fps, int step, bool whole, const VideoInfo& source,
-                                               const VideoInfo* distorted, const std::string& ffprobe,
-                                               const CancelToken& cancel);
+                                               double fps, int step, const FrameRange& range,
+                                               const VideoInfo& source, const VideoInfo* distorted,
+                                               const std::string& ffprobe, const CancelToken& cancel);
 
 // Whether an FFmpeg that wrote frames into a pipe of the app's ended because
 // a write into it failed (Windows refuses writes into a full pipe under heavy

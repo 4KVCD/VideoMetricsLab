@@ -296,6 +296,24 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
     EXPECT_FALSE(runs_to_its_length(std::nullopt, 300.0, 24.0));
     EXPECT_FALSE(runs_to_its_length(300.0, 0.0, 24.0));
     EXPECT_TRUE(runs_to_its_length(299.0, 300.0, 1.0));  // two frames at 1 fps
+
+    // Its end is where its length ends on its file's timeline. An MP4 whose
+    // video starts at 5 s, 20 s long, cut 2.8 s short, ends at 22.2 s: past
+    // its length, but 2.8 s before its end at 25 s.
+    VideoInfo mp4;
+    mp4.format_name = "mov,mp4,m4a,3gp,3g2,mj2";
+    mp4.duration = 20.0;
+    ASSERT_EQ(length_counts_from(mp4, 5.0), std::optional<double>(5.0));
+    EXPECT_FALSE(runs_to_its_length(22.2, *length_counts_from(mp4, 5.0) + mp4.length_seconds(), 24.0));
+    EXPECT_EQ(length_counts_from(mp4, std::nullopt), std::nullopt);
+    // A Matroska length counts from the file's zero, whatever its first
+    // frame's time: it ends at its duration.
+    VideoInfo mkv;
+    mkv.format_name = "matroska,webm";
+    mkv.duration = 300.0;
+    mkv.lead_in = 0.125;
+    EXPECT_EQ(length_counts_from(mkv, 0.125), std::optional<double>(0.125));
+    EXPECT_EQ(*length_counts_from(mkv, std::nullopt) + mkv.length_seconds(), 300.0);
 }
 
 // An FFmpeg whose write into the app's frame pipe Windows refused (its lines
