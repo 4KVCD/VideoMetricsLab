@@ -2312,7 +2312,7 @@ public:
             // Vship-fast failed its check on this GPU, where stock Vship
             // 5.1.2 passed: a fallback, slower, said as the GPU's failures are.
             // The window names the builds "GPU" and "Vship Vulkan" (stock).
-            hooks_.on_status({"The app's own Vship could not use the GPU (" + device_->fast_failure +
+            hooks_.on_status({"VideoMetricsLab's own Vship could not use the GPU (" + device_->fast_failure +
                                   "); calculating " + metric_labels(gpu_, " and ") + " with stock Vship\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});
         }
@@ -2474,7 +2474,7 @@ private:
         logger.warning("Vship-fast failed (" + std::string(error.what()) + "); calculating " +
                        metric_labels(keys, ", ") + " with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({"The app's own Vship failed (" + std::string(error.what()) + "); calculating " +
+            hooks_.on_status({"VideoMetricsLab's own Vship failed (" + std::string(error.what()) + "); calculating " +
                                   metric_labels(keys, " and ") + " with stock Vship\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});
         }
@@ -2621,7 +2621,7 @@ private:
         }
         announce_cpu(cpu_keys);
         if (hooks_.on_status && gpu_failed.empty()) {
-            hooks_.on_status({"Calculating selected perceptual metric(s) on CPU\xE2\x80\xA6"});
+            hooks_.on_status({"Calculating the selected perceptual metrics on the CPU\xE2\x80\xA6"});
         } else if (hooks_.on_status) {
             hooks_.on_status({metric_labels(gpu_failed, " and ") + " failed on the GPU; calculating it on the CPU\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});

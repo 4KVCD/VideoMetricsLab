@@ -244,7 +244,7 @@
   "cpu_metrics_in_app": true,
   "libvmaf_fast_version": "v1-4-g994b1814",
   "lines": [
-   "FFmpeg: NOT USABLE: ffmpeg 8.1 is too old -- version 9 or newer is required.",
+   "FFmpeg: NOT USABLE: FFmpeg 8.1 is too old -- version 9 or newer is required.",
    "CVVDP: GPU: NVIDIA GeForce RTX 5090 (Vship-fast 5.1.2, Vulkan)",
    "SSIMULACRA2: GPU: NVIDIA GeForce RTX 5090 (Vship-fast 5.1.2, Vulkan)",
    "Butteraugli: GPU: NVIDIA GeForce RTX 5090 (Vship-fast 5.1.2, Vulkan)",

@@ -71,7 +71,7 @@ const std::map<QString, std::pair<QString, QString>> colours = {
     {"mean_tint", {"#f4f6fa", "#262a31"}},
     {"mean_selected", {"#cfe0fa", "#27406a"}},
     // Behind a metric's best and worst score in the video table
-    // (Highlight best/worst results).
+    // (Highlight best/worst scores).
     {"best", {"#c8e6c9", "#1e4d2b"}},
     {"worst", {"#ffcdd2", "#5c2328"}},
 };

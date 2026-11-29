@@ -291,7 +291,7 @@ TEST(Decisions, MonochromeH264IsDecodedInSoftware) {
     }
     EXPECT_EQ(pick_decode(mac, GpuVendor::automatic, video, MacGpuDecoding::on), std::nullopt);
     EXPECT_EQ(software_decoding_reason(video, true),
-              "it is monochrome H.264: GPU decoders are not known to give its grey chroma (an RTX 5090's leaves it "
+              "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
               "unset)");
 }
 

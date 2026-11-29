@@ -292,15 +292,15 @@ const char* const templates[] = {
     // --- a video's steps on the run line ("distorted" shown as "test video")
     "Detecting black bars in source and test video…",
     "Detecting black bars in source…",
-    "Running ffmpeg (GPU decode: {plan})…",
-    "Running ffmpeg, VMAF on the GPU (GPU decode: {plan})…",
-    "Running ffmpeg, {metrics} in the app (GPU decode: {plan})…",
+    "Running FFmpeg (GPU decode: {plan})…",
+    "Running FFmpeg, VMAF on the GPU (GPU decode: {plan})…",
+    "Running FFmpeg, {metrics} in VideoMetricsLab (GPU decode: {plan})…",
     "Running VMAF on the GPU (GPU decode: {plan})…",
     "Running VMAF on the GPU…",
-    "Running {metrics} in the app (GPU decode: {plan})…",
-    "Running {metrics} in the app…",
-    "{metrics} in the app failed ({error}); calculating them with FFmpeg…",
-    "Decoding in the app failed ({error}); decoding through FFmpeg instead…",
+    "Running {metrics} in VideoMetricsLab (GPU decode: {plan})…",
+    "Running {metrics} in VideoMetricsLab…",
+    "{metrics} in VideoMetricsLab failed ({error}); calculating them with FFmpeg…",
+    "Decoding in VideoMetricsLab failed ({error}); decoding through FFmpeg instead…",
     "GPU decoding failed ({error}); decoding through FFmpeg instead…",
     "GPU decoding failed ({error}); decoding with VVdeC on the CPU instead…",
     "The GPU's video decoding failed ({error}); the videos were decoded on the CPU…",
@@ -318,20 +318,20 @@ const char* const templates[] = {
     "GPU decode failed for the test video, decoding it in software…",
     "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted (GPU decode: off)…",
     "Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted…",
-    "Calculating selected perceptual metric(s) on CPU…",
+    "Calculating the selected perceptual metrics on the CPU…",
     "{metrics} failed in the shared GPU pass; calculating it in a pass of its own…",
     "{metrics} failed in the shared GPU pass; calculating each in a pass of its own…",
     "{metrics} failed on the GPU; calculating it with stock Vship…",
     "{metrics} failed on the GPU; calculating it on the CPU…",
     "Vship GPU unavailable ({reason}); using CPU reference metrics…",
-    "The app's own Vship failed ({error}); calculating {metrics} with stock Vship…",
-    "The app's own Vship could not use the GPU ({reason}); calculating {metrics} with stock Vship…",
+    "VideoMetricsLab's own Vship failed ({error}); calculating {metrics} with stock Vship…",
+    "VideoMetricsLab's own Vship could not use the GPU ({reason}); calculating {metrics} with stock Vship…",
     "Vship GPU compute failed ({error}); using CPU reference metrics…",
     "The GPU check failed ({reason}); calculating {metrics} on the CPU…",
     "Waiting for the GPU: another video's GPU pass is running…",
     // --- why a video or a metric failed
     "{metrics} failed: {error}",
-    "Cancelled by user",
+    "Canceled by user",
     "GPU scoring failed ({error}); the CPU retry failed too: {reason}",
     "{metric} needs a GPU that Vship can use, and could not use one: {reason}",
     "{metric} could not be calculated: {reason}",
@@ -369,12 +369,11 @@ const char* const templates[] = {
     "The range contains no frame of the videos.",
     "The chosen size is not smaller than the video without its black bars.",
     "Its saved score was made with other black bars: it is calculated again on the next run.",
-    "The two videos are different shapes after cropping: source {source} versus distorted {test}. Scoring them "
-    "would stretch one to fit the other and the result would be meaningless. If one is letterboxed, set "
-    "black-bar handling to 'Auto-detect' so the bars are removed before comparison.",
-    "The two videos are stored at different rotations: source {source} degrees versus distorted {test} degrees. "
-    "Compared as stored, one would be sideways or upside down against the other and the result would be "
-    "meaningless.",
+    "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them "
+    "would stretch one to fit the other and the scores would be meaningless. If one is letterboxed, set Black-bar "
+    "handling to \"Auto-detect (recommended)\" so the bars are removed before comparison.",
+    "The two videos are stored at different rotations: reference {source} degrees versus test video {test} degrees. "
+    "Compared as stored, one would be sideways or upside down against the other and the scores would be meaningless.",
     "FFmpeg could not prepare lossless perceptual-metric frames.",
     "FFmpeg produced no frame pairs for perceptual metrics.",
     "{metric} did not produce a numeric score: {value}",
@@ -383,9 +382,9 @@ const char* const templates[] = {
     "{metric} did not finish a frame within {seconds} s.",
     "{metric} failed for a frame.",
     "{tool} is not installed. Install the reference {tool2} executable or set {variable}_PATH.",
-    "ffmpeg exited with code {code}",
-    "ffmpeg finished but no metric log was produced.",
-    "No results for requested metrics: {metrics}",
+    "FFmpeg exited with code {code}",
+    "FFmpeg finished but no metric log was produced.",
+    "No scores for requested metrics: {metrics}",
     "Select at least one metric to calculate.",
     "Crop detection timed out",
     "Could not run crop detection: {error}",
@@ -398,7 +397,7 @@ const char* const templates[] = {
     "Could not auto-detect black bars in {path}: {detail}. Choose 'None (use full frame)' for this video to "
     "continue without cropping.",
     // --- reading files, settings, tools
-    "ffprobe was not found. Make sure ffmpeg is installed and on PATH, or set a custom ffmpeg folder in Settings.",
+    "ffprobe was not found. Make sure FFmpeg is installed and on PATH, or set a custom FFmpeg folder in Settings.",
     "Could not start ffprobe for {path}: {error}",
     "ffprobe timed out while reading {path}",
     "ffprobe failed for {path}:",
@@ -429,14 +428,14 @@ const char* const templates[] = {
     "{tool} could not be run ({error}).",
     "not found",
     "exited with code {code}",
-    "ffmpeg {version} is too old -- version {minimum} or newer is required.",
+    "FFmpeg {version} is too old -- version {minimum} or newer is required.",
     // --- Video Compare's playback, a " · " part at a time
     "Playing",
     "Paused",
     "Playback ended",
     "Video {number} could not play: {error}",
     "Selected video failed: {error}",
-    "Buffering selected comparison; adjacent videos are preparing in the background",
+    "Buffering the selected video; adjacent videos are preparing in the background",
     "Preparing source/current/adjacent videos",
     "GPU tone mapping and RGB",
     "native fallback: {reason}",
@@ -454,7 +453,7 @@ const char* const templates[] = {
     "source soundtrack",
     "audio unavailable",
     // why (native_soundtrack.cpp), after "audio unavailable"
-    "the reference has no audio track the app plays",
+    "the reference has no audio track VideoMetricsLab plays",
     "the reference's audio could not be read: {error}",
     "no sound device",
     "the sound device can't play",
@@ -470,15 +469,15 @@ const char* const templates[] = {
     "H.274 film grain is added to VVC only (by VVdeC), not to {codec}",
     "AFGS1 film grain in H.264 is added by no decoder here",
     "it describes two kinds of film grain, H.274's and AFGS1, which no decoder here adds together",
-    "it is scored with its H.274 film grain, which only the app's own decoder adds as it should (FFmpeg adds it at 8 "
-    "bits only, rounded down), and here FFmpeg would decode it: score it without its film grain, or calculate the "
-    "metric where the app decodes the video itself (VMAF on the GPU)",
+    "it is scored with its H.274 film grain, which only VideoMetricsLab's own decoder adds as it should (FFmpeg adds "
+    "it at 8 bits only, rounded down), and here FFmpeg would decode it: score it without its film grain, or calculate "
+    "the metric where that decoder is used (VMAF on the GPU)",
     // --- the app's pictures fed to FFmpeg (grain_feed.cpp, gpu_frames.cpp)
-    "the app could not decode its pictures: {error}",
-    "the app's decoder does not decode it: {reason}",
-    "the app's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)",
+    "VideoMetricsLab could not decode its pictures: {error}",
+    "VideoMetricsLab's decoder does not decode it: {reason}",
+    "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)",
     "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow",
-    "its pixel format or a colour tag has no rawvideo equivalent for FFmpeg",
+    "its pixel format or a color tag has no rawvideo equivalent for FFmpeg",
 };
 
 // Without a closing "...", "…" or full stop: the run line shows some

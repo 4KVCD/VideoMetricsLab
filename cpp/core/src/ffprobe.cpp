@@ -601,8 +601,8 @@ std::string run_ffprobe(const std::vector<std::string>& command, const std::file
     } catch (const platform::ProcessError& error) {
         if (!platform::find_on_path(ffprobe) && !std::filesystem::exists(platform::path_from_text(ffprobe))) {
             throw ProbeError(
-                "ffprobe was not found. Make sure ffmpeg is installed and on PATH, "
-                "or set a custom ffmpeg folder in Settings.");
+                "ffprobe was not found. Make sure FFmpeg is installed and on PATH, or set a custom FFmpeg folder in "
+                "Settings.");
         }
         throw ProbeError("Could not start ffprobe for " + text(path) + ": " + error.what());
     }

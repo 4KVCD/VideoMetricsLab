@@ -17,7 +17,7 @@ const char* row_state_text(RowState state) {
         case RowState::partly_failed:
             return N_("Partly failed");
         case RowState::cancelled:
-            return N_("Cancelled");
+            return N_("Canceled");
         case RowState::cached:
             return N_("Complete (cached)");
         case RowState::for_previous_source:

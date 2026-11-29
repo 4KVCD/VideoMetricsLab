@@ -123,8 +123,8 @@ CvvdpDisplayDialog::CvvdpDisplayDialog(const CvvdpDisplay& display, QWidget* par
         connect(save, &QPushButton::clicked, this, [this] { finish("save"); });
     }
     QPushButton* save_new = buttons->addButton(app::tr("Save as new preset"), QDialogButtonBox::AcceptRole);
-    save_new->setToolTip(app::tr("Keep this display as a preset of your own under the name above. It becomes the "
-                                 "display newly added videos start with."));
+    save_new->setToolTip(app::tr("Keep this display as a preset of your own under the name above. Newly added videos "
+                                 "then start with this display."));
     connect(save_new, &QPushButton::clicked, this, [this] { finish("save_new"); });
     if (!new_preset) {
         QPushButton* apply = buttons->addButton(app::tr("Apply without saving"), QDialogButtonBox::AcceptRole);

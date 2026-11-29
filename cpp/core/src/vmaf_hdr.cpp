@@ -60,7 +60,7 @@ Value model_colour(ColourNames<Value> names, const nlohmann::json& colourspace, 
     if (const std::optional<Value> value = named(names, name)) {
         return *value;
     }
-    throw LibvmafError(std::string("the model's ") + field + " is not one the app reads: " + name);
+    throw LibvmafError(std::string("the model's ") + field + " is not one VideoMetricsLab reads: " + name);
 }
 
 // A video's tag as HDR VMAF reads it: `untagged` for no tag, its value from
@@ -84,7 +84,7 @@ std::variant<VmafColor, std::string> video_colours(const VideoInfo& video, bool 
     const std::optional<VmafColorMatrixCoefficients> matrix =
         tag_value(matrix_names, video.color_space, VMAF_COLOR_MATRIX_BT2020_NCL);
     if (!matrix || *matrix == VMAF_COLOR_MATRIX_ICTCP) {
-        return std::string("HDR VMAF converts no video with the colour matrix ") + video.color_space + " (" + which +
+        return std::string("HDR VMAF converts no video with the color matrix ") + video.color_space + " (" + which +
                ").";
     }
     const std::optional<VmafColorPrimaries> primaries =

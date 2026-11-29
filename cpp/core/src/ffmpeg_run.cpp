@@ -354,8 +354,8 @@ using CommandBuilder =
 bool ffmpeg_scores_xpsnr(int bit_depth) { return bit_depth <= 8; }
 
 const char* const xpsnr_refusal =
-    "XPSNR of videos of more than 8 bits is calculated by the app alone, which cannot calculate it for this "
-    "comparison (FFmpeg's xpsnr filter reads such pictures wrongly at some widths)";
+    "XPSNR of videos of more than 8 bits is calculated by VideoMetricsLab alone, which cannot calculate it for "
+    "this comparison (FFmpeg's xpsnr filter reads such pictures wrongly at some widths)";
 
 // The CAMBI options of a comparison's test video (CambiInput): its own size
 // once cropped (a resolution test's: the size the source is scaled down to),
@@ -382,9 +382,9 @@ std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, 
                              scored_by(key) == "ssim_yuv";
             refused[std::string(key)] =
                 std::string(metric_definition(key).label) +
-                " is calculated by the app alone, which cannot calculate it for this comparison (" +
-                (yuv ? "the 6:1:1 metrics are the app's own: FFmpeg's filters have no SSIM of the chroma planes)"
-                     : "it is scored by the app's own libvmaf, not by FFmpeg's filters)");
+                " is calculated by VideoMetricsLab alone, which cannot calculate it for this comparison (" +
+                (yuv ? "the 6:1:1 metrics are its own: FFmpeg's filters have no SSIM of the chroma planes)"
+                     : "it is scored by its own libvmaf, not by FFmpeg's filters)");
         }
     }
     return refused;
@@ -470,7 +470,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
                         vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
         const HardwareDecoding plan = feeds.decoding(ladder[attempt]);
         if (on_status && !same_again) {
-            on_status(attempt == 0 ? decoding_status("Running ffmpeg", plan, StatusKind::starting)
+            on_status(attempt == 0 ? decoding_status("Running FFmpeg", plan, StatusKind::starting)
                                    : decoding_status("GPU decode failed, retrying", plan));
         }
         same_again = false;
@@ -498,7 +498,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         remove_logs();
     }
     if (outcome.exit_code != 0) {
-        throw VmafRunError("ffmpeg exited with code " + platform::exit_code_text(outcome.exit_code),
+        throw VmafRunError("FFmpeg exited with code " + platform::exit_code_text(outcome.exit_code),
                            last_lines(outcome.errors, 25));
     }
 
@@ -520,7 +520,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         if (!std::filesystem::exists(log_path, error)) {
             std::string tail = outcome.errors.size() > 2000 ? outcome.errors.substr(outcome.errors.size() - 2000)
                                                             : outcome.errors;
-            throw VmafRunError("ffmpeg finished but no metric log was produced.", tail);
+            throw VmafRunError("FFmpeg finished but no metric log was produced.", tail);
         }
         scores = parse_log(log_path, fps, xpsnr_log_path);
     }
@@ -534,7 +534,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         }
     }
     if (scores.frame.empty() || !missing.empty()) {
-        throw VmafRunError("No results for requested metrics: " +
+        throw VmafRunError("No scores for requested metrics: " +
                            join(missing.empty() ? options.requested_metrics() : missing, ", "));
     }
     return scores;
@@ -610,7 +610,7 @@ ParsedScores gpu_scores(const PairScores& scored, double fps, const VmafOptions&
         }
     }
     if (!missing.empty()) {
-        throw VmafRunError("No results for requested metrics: " + join(missing, ", "));
+        throw VmafRunError("No scores for requested metrics: " + join(missing, ", "));
     }
     return scores;
 }
@@ -631,7 +631,8 @@ std::string metric_names(const GpuPlan& plan) {
 // What a plan's run is doing, for its statuses: "VMAF on the GPU", or
 // "PSNR and SSIM in the app", or "HDR VMAF in the app".
 std::string doing(const GpuPlan& plan) {
-    return plan.backend == "cpu" || plan.backend == "hdr" ? metric_names(plan) + " in the app" : "VMAF on the GPU";
+    return plan.backend == "cpu" || plan.backend == "hdr" ? metric_names(plan) + " in VideoMetricsLab"
+                                                          : "VMAF on the GPU";
 }
 
 // `plan`, with its CPU scorers saying which of their metrics the GPU
@@ -681,7 +682,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
         const HardwareDecoding decode = feeds.decoding(ladder[attempt_number]);
         if (on_status && !same_again) {
             on_status(attempt_number == 0
-                          ? decoding_status("Running ffmpeg, " + doing(plan), decode, StatusKind::starting)
+                          ? decoding_status("Running FFmpeg, " + doing(plan), decode, StatusKind::starting)
                           : decoding_status("GPU decode failed, retrying", decode));
         }
         same_again = false;
@@ -747,7 +748,7 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
         ++attempt_number;
     }
     if (outcome.exit_code != 0) {
-        throw VmafRunError("ffmpeg exited with code " + platform::exit_code_text(outcome.exit_code),
+        throw VmafRunError("FFmpeg exited with code " + platform::exit_code_text(outcome.exit_code),
                            last_lines(outcome.errors, 25));
     }
     if (!scored) {
@@ -1589,7 +1590,8 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
         }
         if (on_status) {
             on_status(
-                {metric_names(plan) + " in the app failed (" + error.what() + "); calculating them with FFmpeg…"});
+                {metric_names(plan) + " in VideoMetricsLab failed (" + error.what() +
+                 "); calculating them with FFmpeg…"});
         }
         return std::nullopt;
     }
@@ -2191,7 +2193,7 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
             if (!scored) {
                 scored.emplace();  // it failed in the app, and FFmpeg cannot score them
                 for (const auto& [key, reason] : refused) {
-                    scored->failed[key] = std::string(metric_definition(key).label) + " in the app failed (" +
+                    scored->failed[key] = std::string(metric_definition(key).label) + " in VideoMetricsLab failed (" +
                                           failure + "). " + reason;
                 }
             }

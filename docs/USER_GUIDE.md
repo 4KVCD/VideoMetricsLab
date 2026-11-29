@@ -151,7 +151,7 @@ calculated in resolution tests.
      in one file (**All videos' weak segments as JSON or CSV...**; see
      [Exporting weak segments](#exporting-weak-segments)).
 
-**Highlight best/worst results**, under the video table, colours each metric's
+**Highlight best/worst scores**, under the video table, colours each metric's
 best score green and its worst red among the test videos that have one; a
 selected row keeps them, with the selection drawn along their edges.
 
@@ -163,7 +163,7 @@ other metrics are not calculated again). Repeat it for more displays.
 `cvvdp_displays` in the JSON, columns `cvvdp_displays.0.score`,
 `cvvdp_displays.1.score`... in the CSV.
 
-**Settings** has five sub-tabs: **General** (the ffmpeg folder, the window,
+**Settings** has five sub-tabs: **General** (the FFmpeg folder, the window,
 and how many test videos Video Compare decodes), **Metrics** (the defaults for
 newly added videos, and the GPU metrics), **Weak segments**, **Storage** and
 **Notifications** (see [Notifications](#notifications)).
@@ -261,7 +261,7 @@ On macOS, and on Windows in a contrast theme, the title bar stays the
 system's and the three buttons sit at the right end of the tab bar, just
 before **Export**: **Export** is always the last button of the tab bar.
 
-While metrics are calculated, Settings stays open, but the ffmpeg folder, the
+While metrics are calculated, Settings stays open, but the FFmpeg folder, the
 saved results' folder and deleting saved results are locked until the run
 ends, as a note at the top of the tab says, above the sub-tabs: the run uses
 them. Everything else can be changed; the GPU metrics' choices apply from the
@@ -458,7 +458,7 @@ settings and where its keys come from.
   of text and fields in braces, filled in when it is sent: `{outcome}`,
   `{duration}`, `{reference}`, `{finished}`, `{app}`, `{video_count}`,
   `{scored_count}`, `{failed_count}` and `{videos}` (each video's line) in the
-  title and message; in a video's line `{name}`, `{result}`, `{frames}`,
+  title and message; in a video's line `{name}`, `{status}`, `{frames}`,
   `{scores}` (each metric's mean), `{scores.min}` (each metric's minimum; also
   `max`, `median`, `worst_10`, `worst_5`, `worst_1`, `worst_0_1`), and a
   metric's own: `{vmaf}`, `{vmaf.min}`, `{ssimulacra2.worst_1}`. **Insert

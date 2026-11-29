@@ -223,7 +223,7 @@ std::vector<std::string> ToolsStatus::problems() const {
         }
     }
     if (ffmpeg.runnable && ffmpeg.version && *ffmpeg.version < minimum_ffmpeg_version) {
-        issues.push_back("ffmpeg " + format_version(ffmpeg.version) + " is too old -- version " +
+        issues.push_back("FFmpeg " + format_version(ffmpeg.version) + " is too old -- version " +
                          format_version(minimum_ffmpeg_version) + " or newer is required.");
     }
     return issues;

@@ -45,12 +45,12 @@ TEST(OptionsPanel, TheGpuDecoderChoiceIsTheSystemsOwn) {
         EXPECT_FALSE(tooltip.contains("NVIDIA")) << tooltip.toStdString();
     }
     EXPECT_TRUE(panel.gpu_checkbox->toolTip().contains("VideoToolbox"));
-    EXPECT_TRUE(shows(panel, QStringLiteral("Detected GPU(s): Apple")));
+    EXPECT_TRUE(shows(panel, QStringLiteral("Detected GPU: Apple")));
 #else
     ASSERT_EQ(panel.gpu_vendor_combo->count(), 4);
     EXPECT_EQ(panel.gpu_vendor_combo->itemText(1), QStringLiteral("NVIDIA"));
     EXPECT_EQ(read.gpu_vendor, GpuVendor::nvidia);
-    EXPECT_FALSE(shows(panel, QStringLiteral("Detected GPU(s)")));  // none found
+    EXPECT_FALSE(shows(panel, QStringLiteral("Detected GPU")));  // none found
 #endif
 }
 

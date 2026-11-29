@@ -30,7 +30,7 @@ constexpr long long mb = 1024 * 1024;
 
 QString manual_ways() {
     return app::tr("\n\nYou can also install FFmpeg yourself (winget install Gyan.FFmpeg) and click \"Locate "
-                   "ffmpeg.exe...\".");
+                   "ffmpeg.exe\".");
 }
 
 }  // namespace

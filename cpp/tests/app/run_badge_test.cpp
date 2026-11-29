@@ -74,7 +74,7 @@ TEST(RunBadge, LookOfEachPhase) {
     EXPECT_EQ(failed.tone, Tone::error);
 
     const BadgeLook cancelled = badge_look(Phase::cancelled, false, {2, 1, 0, 0.62});
-    EXPECT_EQ(cancelled.text, "Cancelled · 1 of 2");
+    EXPECT_EQ(cancelled.text, "Canceled · 1 of 2");
     EXPECT_DOUBLE_EQ(cancelled.fraction, 0.62);  // where it stopped
     EXPECT_EQ(cancelled.tone, Tone::muted);
 }

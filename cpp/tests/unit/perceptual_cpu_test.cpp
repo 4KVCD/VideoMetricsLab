@@ -548,14 +548,14 @@ TEST(PerceptualRouting, AFailedGpuTaskMovesToVship51ThenToTheCpuAtAnyLength) {
         EXPECT_EQ(routed.vship51.empty(), vship51 == "not bundled" || gpu.build != VshipBuild::fast);
         if (vship51 == "found the GPU") {
             // Vship-fast's failed check is said first, as a GPU fallback.
-            EXPECT_EQ(routed.statuses.front(), "The app's own Vship could not use the GPU (a shader failed); "
+            EXPECT_EQ(routed.statuses.front(), "VideoMetricsLab's own Vship could not use the GPU (a shader failed); "
                                                "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
             EXPECT_EQ(routed.kinds.front(), StatusKind::gpu_perceptual_failed);
         }
         if (!routed.vship51.empty()) {
             EXPECT_EQ(routed.vship51, (std::vector<std::string>{"ssimulacra2", "cvvdp"}));
-            EXPECT_EQ(routed.statuses.front(), "The app's own Vship failed (the frame rates differ); calculating "
-                                               "SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
+            EXPECT_EQ(routed.statuses.front(), "VideoMetricsLab's own Vship failed (the frame rates differ); "
+                                               "calculating SSIMULACRA2 and CVVDP with stock Vship\xE2\x80\xA6");
         }
         if (vship51 == "scores") {
             EXPECT_TRUE(routed.cpu.empty());
@@ -655,7 +655,7 @@ TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
     EXPECT_THROW(remade_vship_pass(pass(1, gpu_error), on_status, CancelToken()), VshipUnavailableError);
     EXPECT_EQ(attempts, 1);
     attempts = 0;
-    const auto refusal = std::make_exception_ptr(FilmGrainRefusal("the app could not decode its pictures"));
+    const auto refusal = std::make_exception_ptr(FilmGrainRefusal("VideoMetricsLab could not decode its pictures"));
     EXPECT_THROW(remade_vship_pass(pass(1, refusal), on_status, CancelToken()), FilmGrainRefusal);
     EXPECT_EQ(attempts, 1);
 }

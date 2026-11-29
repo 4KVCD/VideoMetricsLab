@@ -143,7 +143,7 @@ TEST(TableSelection, ARowStaysSelectedWhileThereAreRows) {
     EXPECT_TRUE(selected_rows(table).empty());
 }
 
-// With Highlight best/worst results ticked, a selected row's best and worst
+// With Highlight best/worst scores ticked, a selected row's best and worst
 // cells keep their green and red, the selection a band along their edges; a cell
 // with no colour is selected as before. Without the delegate the selection
 // filled every cell of the row, hiding the marks.

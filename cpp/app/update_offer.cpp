@@ -115,8 +115,8 @@ static QString update_headline(const Release& release) {
 }
 
 QString UpdateOffer::keeps_text() const {
-    return app::tr("Updating does not affect your saved results or settings: they are stored "
-                   "separately from the app, in {cache_dir} and {user_data_dir}.",
+    return app::tr("Updating does not affect your saved results or settings: they are stored separately from "
+                   "VideoMetricsLab, in {cache_dir} and {user_data_dir}.",
                    {{"cache_dir", text_of(window_.cache_folder())},
                     {"user_data_dir", text_of(Settings::file().parent_path())}});
 }

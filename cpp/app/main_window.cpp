@@ -542,7 +542,7 @@ void MainWindow::offer_restart(const QString& what) {
     // a line at Settings' foot that went unnoticed. During a run, restarting
     // would stop it: the title bar says so instead, until clicked.
     if (run_active_) {
-        restart_note_ = what + " " + app::tr("Restart the app once the run ends.");
+        restart_note_ = what + " " + app::tr("Restart VideoMetricsLab once the run ends.");
         export_indicator_->show_note(restart_note_, ExportIndicator::Note::kept);
         return;
     }
@@ -551,11 +551,10 @@ void MainWindow::offer_restart(const QString& what) {
     message.title = app::tr("Restart to apply");
     message.headline = what;
     message.text = settings_.remember_videos
-                       ? app::tr("Restart the app now? The videos open now are opened again.")
-                       : app::tr("Restart the app now? The videos open now are not opened again ({setting}).",
+                       ? app::tr("Restart VideoMetricsLab now? The videos open now are opened again.")
+                       : app::tr("Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).",
                                  {{"setting", app::tr("Settings") + " > " + app::tr("General") + " > " +
-                                                  app::tr("Reopen the videos that were open when the app was "
-                                                          "last closed")}});
+                                                  app::tr("Reopen the videos that were open last time")}});
     message.buttons = {{app::tr("Restart now"), MessageButton::Role::primary},
                        {app::tr("Later"), MessageButton::Role::plain}};
     message.default_button = 0;
@@ -823,7 +822,7 @@ void MainWindow::build_ui() {
     frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
     frame_compare_panel_->set_loop_seconds(settings_.compare_loop_before_ms / 1000.0,
                                            settings_.compare_loop_after_ms / 1000.0);
-    // Loop as it was left, as Highlight best/worst results is.
+    // Loop as it was left, as Highlight best/worst scores is.
     frame_compare_panel_->set_loop_on(settings_.compare_loop);
     connect(frame_compare_panel_, &FrameComparePanel::loop_changed, this, [this](bool on) {
         settings_.compare_loop = on;
@@ -1493,7 +1492,7 @@ void MainWindow::build_test_table() {
             [this](const QPoint& position) { show_metrics_panel(metric_header_->mapToGlobal(position)); });
     apply_metric_visibility();
 
-    // A selected row's best and worst scores keep their green and red (Highlight best/worst results).
+    // A selected row's best and worst scores keep their green and red (Highlight best/worst scores).
     distorted_table_->setItemDelegate(new MarkedCellDelegate(distorted_table_));
     distorted_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     distorted_table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -1674,7 +1673,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button}) {
         connect(other, &QPushButton::clicked, click_twice_, &ClickTwice::disarm);
     }
-    highlight_check_ = new QCheckBox(app::tr("Highlight best/worst results"));
+    highlight_check_ = new QCheckBox(app::tr("Highlight best/worst scores"));
     highlight_check_->setChecked(settings_.highlight_best_worst);
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
     buttons->addWidget(highlight_check_);
@@ -1882,12 +1881,12 @@ bool MainWindow::check_ffmpeg(bool prompt) {
 
 QString MainWindow::ffmpeg_setup_text(const ToolsStatus& status) const {
     const QStringList problems = tool_problems(status);
-    const QString found_where = app::tr("\n\nffmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
+    const QString found_where = app::tr("\n\nFFmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
                                 app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
 #ifdef _WIN32
     return problems.join("\n") + found_where +
-           app::tr("\n\nThe app can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds "
-                   "project on GitHub), or you can point it at an ffmpeg.exe you already have.");
+           app::tr("\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on "
+                   "GitHub), or you can point it at an ffmpeg.exe you already have.");
 #elif defined(__APPLE__)
     return problems.join("\n") + app::tr("  Install it with Homebrew: brew install ffmpeg-full.") + found_where;
 #else
@@ -1939,7 +1938,7 @@ void MainWindow::on_download_ffmpeg() {
     });
     connect(ffmpeg_download_, &FfmpegDownload::cancelled, this, [this, finished] {
         finished();
-        notify_info(app::tr("FFmpeg download cancelled"));
+        notify_info(app::tr("FFmpeg download canceled"));
     });
     ffmpeg_download_->start();
 #endif
@@ -1984,7 +1983,7 @@ void MainWindow::ffmpeg_found(const ToolsStatus& status, const std::filesystem::
     if (download_ffmpeg_button_ != nullptr) {
         download_ffmpeg_button_->setVisible(false);
     }
-    notify_done(app::tr("Using ffmpeg {version} from {directory}",
+    notify_done(app::tr("Using FFmpeg {version} from {directory}",
                         {{"version", format_version(status.ffmpeg.version)}, {"directory", text_of(directory)}}));
 }
 
@@ -2008,8 +2007,8 @@ bool MainWindow::on_locate_ffmpeg() {
     std::error_code error;
     if (!std::filesystem::is_regular_file(directory / platform::path_from_text(ffprobe_exe.toStdString()), error)) {
         // Said in the setup, the picker for ffprobe opening over it.
-        open_ffmpeg_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nThe app needs both. Please select "
-                                  "{ffprobe_exe} as well (it normally ships in the same folder).",
+        open_ffmpeg_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. "
+                                  "Select {ffprobe_exe} as well (it normally ships in the same folder).",
                                   {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
         const QString probe_chosen = dialogs_.open_file_at(
             app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),
@@ -2018,8 +2017,8 @@ bool MainWindow::on_locate_ffmpeg() {
             return false;
         }
         if (!same_path(path_of(probe_chosen).parent_path(), directory)) {
-            open_ffmpeg_setup(app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for the app to "
-                                      "find both.",
+            open_ffmpeg_setup(app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for "
+                                      "VideoMetricsLab to find both.",
                                       {{"ffmpeg_exe", ffmpeg_exe}, {"ffprobe_exe", ffprobe_exe}}));
             return false;
         }

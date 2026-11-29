@@ -52,7 +52,7 @@ namespace vml::app {
 
 namespace {
 
-// A metric cell's score, as compared by Highlight best/worst results:
+// A metric cell's score, as compared by Highlight best/worst scores:
 // nothing where it shows none to compare.
 constexpr int score_role = Qt::UserRole;
 
@@ -162,7 +162,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
                           {{"compared", short_of.scored_pairs},
                            {"length", short_of.length_frames},
                            {"setting", setting},
-                           {"recalculate", app::tr("Recalculate selected metrics (ignore cached/previous results)")}});
+                           {"recalculate", app::tr("Recalculate selected metrics (ignore saved scores)")}});
 }
 
 }  // namespace
@@ -634,9 +634,9 @@ std::pair<QString, QString> MainWindow::resize_mismatch(int row) const {
         // the scaling lowers every score and crops entered by hand end it.
         scaling.first = QString::fromUtf8("\xE2\x9A\xA0 ") + scaling.first;
         scaling.second += "\n\n" + app::tr("The two pictures differ by only a few lines: the same picture cropped a "
-                                           "little differently, and the scaling lowers every score. If the test "
-                                           "video was cropped otherwise than its black bars were found, enter both "
-                                           "crops (Black-bar handling: Manual).");
+                                           "little differently, and the scaling lowers every score. If the test video "
+                                           "was cropped otherwise than its black bars were found, set Black-bar "
+                                           "handling to \"Manual (enter the crops)\" and enter both crops.");
     }
     return scaling;
 }
@@ -786,7 +786,7 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
 void MainWindow::on_add_resample_test() {
     // Adds a resolution test for the size the user picks.
     if (!source_info_) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Please select a reference video first."));
+        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
         return;
     }
     const Size reference(source_info_->width, source_info_->height);

@@ -640,10 +640,10 @@ void BitratePanel::on_analyze_checked() {
     }
     if (completed > 0 &&
         !dialogs.ask_no_default(app::tr("Recalculate bitrate?"),
-                     app::ntr("{count} checked video already has bitrate results.\n\nRecalculate it? Choose No to "
-                              "keep its results and calculate only files without results.",
-                              "{count} checked videos already have bitrate results.\n\nRecalculate those files? "
-                              "Choose No to keep their results and calculate only files without results.",
+                     app::ntr("{count} checked video already has bitrate data.\n\nRecalculate it? Choose No to keep "
+                              "its data and calculate only files without bitrate data.",
+                              "{count} checked videos already have bitrate data.\n\nRecalculate those files? Choose "
+                              "No to keep their data and calculate only files without bitrate data.",
                               completed))) {
         std::erase_if(keys, [this](const QString& key) {
             return std::any_of(entries_.begin(), entries_.end(),
@@ -871,7 +871,7 @@ void BitratePanel::on_worker_finished(BitrateWorker* worker) {
         start_pending();
     } else {
         if (stopped || !any_failed) {
-            status_label->setText(stopped ? app::tr("Bitrate analysis stopped. Completed results are kept.")
+            status_label->setText(stopped ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
                                           : app::tr("Bitrate analysis complete. Values contain the first video "
                                                     "stream only."));
         }
@@ -984,7 +984,7 @@ void BitratePanel::update_buttons() {
     analyze_button->setText(stopping_ ? app::tr("Stopping\xE2\x80\xA6")
                             : running ? app::tr("Stop")
                                       : app::tr("Calculate bitrate"));
-    analyze_button->setToolTip(running ? app::tr("Stop bitrate analysis and keep completed results.")
+    analyze_button->setToolTip(running ? app::tr("Stop bitrate analysis and keep completed bitrate data.")
                                        : app::tr(calculate_tooltip));
     analyze_button->setEnabled((running || !entries_.empty()) && !stopping_);
     remove_button->setEnabled(!entries_.empty());

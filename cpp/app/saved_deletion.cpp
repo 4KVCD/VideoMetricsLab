@@ -40,8 +40,8 @@ Message saved_deletion_message(const SavedDeletion& deletion) {
     Message message;
     message.kind = MessageKind::danger;
     message.title = app::tr("Delete saved results");
-    message.headline = ntr("The saved scores of {count} comparison are deleted. This can't be undone.",
-                           "The saved scores of {count} comparisons are deleted. This can't be undone.",
+    message.headline = ntr("{count} saved result is deleted. This can't be undone.",
+                           "{count} saved results are deleted. This can't be undone.",
                            deletion.comparisons);
     QStringList text;
     const QString first = deletion.first ? saved_date_text(*deletion.first) : QString();

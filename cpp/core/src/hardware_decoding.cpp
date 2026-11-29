@@ -518,7 +518,7 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     }
     if (info.monochrome_h264) {
         // pick_decode refuses it on every maker's decoder: only NVIDIA's was measured.
-        return "it is monochrome H.264: GPU decoders are not known to give its grey chroma (an RTX 5090's leaves it "
+        return "it is monochrome H.264: GPU decoders are not known to give its gray chroma (an RTX 5090's leaves it "
                "unset)";
     }
     if (h264_444_profile(info)) {

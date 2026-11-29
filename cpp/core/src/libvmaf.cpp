@@ -168,7 +168,8 @@ Libvmaf::Libvmaf(const std::filesystem::path& path)
     // without the field, as the app's headers do not.
     if (library.find("vmaf_picture_convert") == nullptr) {
         throw LibvmafError(platform::path_text(path) +
-                           " is older than the libvmaf-fast the app was built with (it has no vmaf_picture_convert)");
+                           " is older than the libvmaf-fast VideoMetricsLab was built with (it has no "
+                           "vmaf_picture_convert)");
     }
     picture_convert_context_init =
         library.function<decltype(picture_convert_context_init)>("vmaf_picture_convert_context_init");

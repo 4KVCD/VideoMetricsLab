@@ -158,16 +158,17 @@ std::vector<std::string> VideoInfo::decode_options() const {
     std::vector<std::string> options = input_options();
     if (const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(codec_name)); codec && !codec->ffmpeg_decodes) {
         throw FilmGrainRefusal("FFmpeg does not decode " + codec_label(ascii_lower(codec_name)) + ", only " +
-                               std::string(codec->decoder) + " in the app does, and here FFmpeg would decode it");
+                               std::string(codec->decoder) +
+                               " in VideoMetricsLab does, and here FFmpeg would decode it");
     }
     const FilmGrainScoring grain = effective_film_grain(*this);
     if (grain.scoring == GrainScoring::without) {
         options.insert(options.end(), {"-export_side_data", "film_grain"});
     } else if (only_the_app_adds(grain)) {
         throw FilmGrainRefusal(
-            "it is scored with its H.274 film grain, which only the app's own decoder adds as it should (FFmpeg adds "
-            "it at 8 bits only, rounded down), and here FFmpeg would decode it: score it without its film grain, or "
-            "calculate the metric where the app decodes the video itself (VMAF on the GPU)");
+            "it is scored with its H.274 film grain, which only VideoMetricsLab's own decoder adds as it should "
+            "(FFmpeg adds it at 8 bits only, rounded down), and here FFmpeg would decode it: score it without its "
+            "film grain, or calculate the metric where that decoder is used (VMAF on the GPU)");
     }
     return options;
 }

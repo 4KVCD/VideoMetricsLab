@@ -358,12 +358,12 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     // "scaled", not up or down: a test video can be larger than its source.
     // The row's Scaling note says which way, from the two sizes.
     scale_direction_combo->addItems({app::tr("Source scaled to test"), app::tr("Test scaled to source"),
-                                     app::tr("Test both (adds a comparison row)")});
+                                     app::tr("Test both (adds a row)")});
     scale_direction_combo->setToolTip(
         app::tr("When the two resolutions differ: either evaluate quality at the resolution actually\n"
                 "delivered (source scaled to match test -- the default), or as if the test\n"
                 "video were upscaled back to the reference's native resolution for playback.\n"
-                "\"Test both\" doesn't change this row -- it adds a second row for the same test\n"
+                "\"Test both (adds a row)\" doesn't change this row -- it adds a second row for the same test\n"
                 "file using the other direction, so you can run and compare both."));
     connect(scale_direction_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::scale_direction_chosen);
     form->addRow(app::tr("Resolution mismatch:"), scale_direction_combo);
@@ -448,8 +448,8 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     // display (see vml/cvvdp.h).
     cvvdp_preset_combo = new QComboBox;
     cvvdp_preset_combo->setToolTip(
-        app::tr("The display CVVDP predicts visible differences on. The score depends on the display as much as on "
-                "the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen "
+        app::tr("The display on which CVVDP predicts visible differences. The score depends on the display as much as "
+                "on the videos, so compare videos scored for the same one.\n\nNew videos start with the preset chosen "
                 "in Settings. Saving a preset of your own makes it that default."));
     connect(cvvdp_preset_combo, &QComboBox::currentIndexChanged, this, &OptionsPanel::cvvdp_preset_chosen);
     form->addRow(app::tr("CVVDP display:"), cvvdp_preset_combo);
@@ -461,8 +461,8 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     auto* buttons = new QHBoxLayout;
     cvvdp_add_button = new QPushButton(app::tr("Add preset"));
     cvvdp_add_button->setToolTip(
-        app::tr("Make a new preset of your own, starting from the display shown here. It becomes the display newly "
-                "added videos start with; the selected videos keep theirs until you choose it for them."));
+        app::tr("Make a new preset of your own, starting from the display shown here. Newly added videos then start "
+                "with it; the selected videos keep theirs until you choose it for them."));
     connect(cvvdp_add_button, &QPushButton::clicked, this, &OptionsPanel::cvvdp_add_requested);
     cvvdp_edit_button = new QPushButton(app::tr("Edit display"));
     cvvdp_edit_button->setToolTip(
@@ -527,8 +527,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     gpu_checkbox->setToolTip(app::tr(
         "Decodes the videos with the Mac's media engine (VideoToolbox) where it can decode their codec: every video "
         "for SSIMULACRA2, Butteraugli and CVVDP; for VMAF, VMAF NEG, VMAF v1, PSNR, SSIM and XPSNR, the resolution "
-        "test and black-bar detection only videos deeper than 8 bits (8-bit ones decode faster in the app). Each "
-        "video falls back to the CPU on its own if VideoToolbox can't decode it."));
+        "test and black-bar detection only videos deeper than 8 bits (8-bit ones decode faster in VideoMetricsLab). "
+        "Each video falls back to the CPU on its own if VideoToolbox can't decode it."));
 #else
     gpu_checkbox->setToolTip(
         app::tr("Hardware-decodes the reference and the test video. Each is decided separately, and either one falls "
@@ -562,21 +562,21 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     vmaf_backend_combo->addItems({"GPU", "CPU"});
 #ifdef __APPLE__
     vmaf_backend_combo->setToolTip(app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (MoltenVK on Metal). "
-        "VMAF v1: for a model whose options the GPU code does not support, its banding and colour features (CAMBI, "
-        "SpEED) on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with "
-        "the CPU's to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. "
-        "If the GPU calculation fails, they are calculated on the CPU instead. "
-        "HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the CPU."));
+        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (MoltenVK on Metal). VMAF "
+        "v1: for a model whose options the GPU code does not support, its banding and color features (CAMBI, SpEED) "
+        "on the CPU. PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's "
+        "to within a thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU "
+        "calculation fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: its features on "
+        "the GPU, its pictures converted on the CPU."));
 #else
     vmaf_backend_combo->setToolTip(app::tr(
-        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG "
-        "with CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model "
-        "whose options the GPU code does not support, its banding and colour features (CAMBI, SpEED) on the CPU. "
-        "PSNR, SSIM and XPSNR are calculated on the CPU either way. The GPU's scores agree with the CPU's to within a "
-        "thousandth of a point on every frame, so a saved score is kept whichever is chosen. If the GPU calculation "
-        "fails, they are calculated on the CPU instead. HDR VMAF follows this choice too: "
-        "its features on the GPU, its pictures converted on the GPU where it can (else on the CPU)."));
+        "With GPU, VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated on the GPU, with Vulkan (VMAF v0.6.1 and NEG with "
+        "CUDA on an NVIDIA GPU whose Vulkan cannot calculate them). VMAF v1: for a model whose options the GPU code "
+        "does not support, its banding and color features (CAMBI, SpEED) on the CPU. PSNR, SSIM and XPSNR are "
+        "calculated on the CPU either way. The GPU's scores agree with the CPU's to within a thousandth of a point on "
+        "every frame, so a saved score is kept whichever is chosen. If the GPU calculation fails, they are calculated "
+        "on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the "
+        "GPU where it can (else on the CPU)."));
 #endif
     connect(vmaf_backend_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("vmaf_on_gpu"); });
     form->addRow(app::tr("VMAF compute:"), vmaf_backend_combo);
@@ -594,12 +594,12 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     vship_build_combo = new QComboBox;
     add_vship_choices(*vship_build_combo, bundled_vship_builds());
     vship_build_combo->setToolTip(app::tr(
-        "Which Vship calculates SSIMULACRA2, Butteraugli and CVVDP on the GPU. GPU, the app's own build, is the fastest "
-        "and most accurate. Vship Vulkan is stock Vship; Vship HIP (AMD) and Vship CUDA (NVIDIA) are stock Vship too, "
-        "for a GPU whose Vulkan driver has problems, and all three share their saved scores. GPU's scores differ "
-        "slightly and are saved apart: switching shows those saved, or calculates them on the next run. If GPU fails, "
-        "Vship Vulkan calculates them instead. Without a GPU the chosen Vship can use, or if it fails too, SSIMULACRA2 "
-        "and Butteraugli are calculated on the CPU, and CVVDP is not available."));
+        "Which Vship calculates SSIMULACRA2, Butteraugli and CVVDP on the GPU. GPU, VideoMetricsLab's own build, is "
+        "the fastest and most accurate. Vship Vulkan is stock Vship; Vship HIP (AMD) and Vship CUDA (NVIDIA) are "
+        "stock Vship too, for a GPU whose Vulkan driver has problems, and all three share their saved scores. GPU's "
+        "scores differ slightly and are saved apart: switching shows those saved, or calculates them on the next run. "
+        "If GPU fails, Vship Vulkan calculates them instead. Without a GPU the chosen Vship can use, or if it fails "
+        "too, SSIMULACRA2 and Butteraugli are calculated on the CPU, and CVVDP is not available."));
     connect(vship_build_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("vship_build"); });
     form->addRow(app::tr("Vship compute:"), vship_build_combo);
     form->setRowVisible(vship_build_combo, vship_build_bundled(VshipBuild::stock));
@@ -615,7 +615,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     }
 #endif
     if (!names.isEmpty()) {
-        form->addRow(QString(), new QLabel(app::tr("Detected GPU(s): {names}", {{"names", names.join(", ")}})));
+        form->addRow(QString(), new QLabel(app::ntr("Detected GPU: {names}", "Detected GPUs: {names}", names.size(),
+                                                    {{"names", names.join(", ")}})));
     }
 
     threads_spin = new QSpinBox;
@@ -780,10 +781,10 @@ void OptionsPanel::build_metric_routes(QFormLayout* form) {
         combo->addItems({"GPU", "CPU"});
         if (vmaf_gpu_possible_) {
             combo->setToolTip(
-                app::tr("With GPU, it is calculated on the GPU by the app's Vulkan engine (on a Mac through "
+                app::tr("With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through "
                         "MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; "
-                        "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, "
-                        "libvmaf calculates it on the CPU.") +
+                        "on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf "
+                        "calculates it on the CPU.") +
                 " " + agreement[i] + " " + app::tr("A saved score is kept whichever is chosen."));
         } else {  // as VMAF's: CPU, the only place
             combo->setEnabled(false);

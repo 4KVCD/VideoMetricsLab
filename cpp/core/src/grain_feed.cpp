@@ -90,7 +90,7 @@ const std::array<DecoderTag, 5>& decoder_tags() {
     } catch (const FilmGrainRefusal&) {
         throw;
     } catch (const std::exception& error) {
-        throw FilmGrainRefusal(std::string("the app could not decode its pictures: ") + error.what());
+        throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what());
     }
 }
 
@@ -123,15 +123,15 @@ std::optional<std::string> feed_refusal(const VideoInfo& info) {
         return "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow";
     }
     if (!software_decoder_bundled()) {
-        return "the app's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
+        return "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
     }
     try {
         feed_plan(info);
     } catch (const GpuDecodeUnavailableError& error) {
-        return std::string("the app's decoder does not decode it: ") + error.what();
+        return std::string("VideoMetricsLab's decoder does not decode it: ") + error.what();
     }
     if (!feed_input_options(info)) {
-        return "its pixel format or a colour tag has no rawvideo equivalent for FFmpeg";
+        return "its pixel format or a color tag has no rawvideo equivalent for FFmpeg";
     }
     return std::nullopt;
 }
@@ -388,7 +388,7 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
     const VideoInfo info = video_from(request.at("video"));
     const DecodePlan plan = feed_plan(info);
     if (const auto [supported, refusal] = decoder_supports(0, plan, software_decoder); !supported) {
-        throw FilmGrainRefusal("the app's decoder does not decode it: " + refusal);
+        throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: " + refusal);
     }
     std::optional<FeedWindow> window;
     if (const auto found = request.find("window"); found != request.end()) {

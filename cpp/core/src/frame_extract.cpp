@@ -346,7 +346,7 @@ std::string still_png(StillOutput output, long long frame, const CancelToken& ca
     if (output.exit_code != 0) {
         cancel.throw_if_cancelled();
         throw FrameExtractError(output.error.empty()
-                                    ? "ffmpeg exited with code " + platform::exit_code_text(output.exit_code) + "."
+                                    ? "FFmpeg exited with code " + platform::exit_code_text(output.exit_code) + "."
                                     : explain_ffmpeg_error(last_characters(output.error, 2000)));
     }
     if (output.png.empty()) {
@@ -380,7 +380,7 @@ bool still_from_the_app(const VideoInfo& info) { return windows_from_the_app(inf
 
 std::string still_grain(const VideoInfo& info) {
     if (still_from_the_app(info)) {
-        return "the app's decoder, grain " + std::to_string(decoder_film_grain(effective_film_grain(info)));
+        return "VideoMetricsLab's decoder, grain " + std::to_string(decoder_film_grain(effective_film_grain(info)));
     }
     return picture_grain_options(info).empty() ? "FFmpeg, grain added" : "FFmpeg, grain left out";
 }
@@ -432,11 +432,12 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
         } catch (const FilmGrainRefusal& refusal) {
             // Not FFmpeg's picture instead: the still is labelled and kept as
             // the app's decoder's, and scoring the video would fail too.
-            throw FrameExtractError(std::string("The app's decoder could not decode this frame: ") + refusal.what());
+            throw FrameExtractError(std::string("VideoMetricsLab's decoder could not decode this frame: ") +
+                                    refusal.what());
         }
     }
     if (windows_from_the_app(info)) {  // refused before any feeding: feed_refusal
-        const FilmGrainRefusal refusal(feed_refusal(info).value_or("the app's decoder cannot decode it here"));
+        const FilmGrainRefusal refusal(feed_refusal(info).value_or("VideoMetricsLab's decoder cannot decode it here"));
         if (const std::optional<std::string> failure = unfed_failure(info, refusal)) {
             throw FrameExtractError(*failure);
         }

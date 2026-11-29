@@ -1753,7 +1753,7 @@ void FrameComparePanel::update_frame_line() {
 QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
     // What this frame scored, or why there is no number to show.
     if (!entry.scores) {
-        return app::tr("No metric results loaded");
+        return app::tr("No scores loaded");
     }
     QStringList values;
     for (const MetricDefinition* shown : shown_metrics()) {
@@ -2193,7 +2193,7 @@ void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& i
         return;
     }
     if (image.isNull()) {
-        on_frame_failed(generation, side, app::tr("ffmpeg returned an unreadable image."));
+        on_frame_failed(generation, side, app::tr("FFmpeg returned an unreadable image."));
         return;
     }
     const std::optional<CacheKey> key = cache_key(static_cast<FrameSide>(side));
