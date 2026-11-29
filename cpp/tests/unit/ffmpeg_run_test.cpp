@@ -15,6 +15,7 @@
 
 #include "reference.h"
 #include "vml/crop_detect.h"
+#include "vml/ffprobe.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/platform/system.h"
@@ -275,6 +276,26 @@ TEST(FfmpegRun, ARunCutShortIsRefused) {
     // In a range from 1:00, the time is the video's, not the range's.
     EXPECT_NE(short_comparison(1000, 500, 1440, 24.0, 1).value_or("").find("ends after 0:01:20.8,"),
               std::string::npos);
+}
+
+// A video with gaps in its timestamps (a variable frame rate) has fewer
+// frames than its length holds at its stated rate, which Matroska gives
+// for its frame count: a run of it came up short and was refused as "cut
+// short". Whether its last frame is at its end tells the two apart.
+TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
+    // ffprobe's packets of the last seconds: times and durations; a picture
+    // with no time (N/A) is left out.
+    EXPECT_EQ(latest_packet_end("299.875000,0.041667\n299.958000,0.041667\nN/A,0.041667\n299.916000,0.041667\n"),
+              std::optional<double>(299.958 + 0.041667));
+    EXPECT_EQ(latest_packet_end(""), std::nullopt);
+    // To its end within half a second (or two frames): gaps in its
+    // timestamps; ending 30 s before: cut short; not known: cut short.
+    EXPECT_TRUE(runs_to_its_length(299.99, 300.0, 24.0));
+    EXPECT_TRUE(runs_to_its_length(299.6, 300.0, 24.0));
+    EXPECT_FALSE(runs_to_its_length(270.0, 300.0, 24.0));
+    EXPECT_FALSE(runs_to_its_length(std::nullopt, 300.0, 24.0));
+    EXPECT_FALSE(runs_to_its_length(300.0, 0.0, 24.0));
+    EXPECT_TRUE(runs_to_its_length(299.0, 300.0, 1.0));  // two frames at 1 fps
 }
 
 // An FFmpeg whose write into the app's frame pipe Windows refused (its lines

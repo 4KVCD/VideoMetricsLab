@@ -145,6 +145,17 @@ std::optional<long long> stated_frame_count(const std::filesystem::path& path, c
 long long count_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                               const CancelToken& cancel);
 
+// When a file's last video frame ends, in seconds on its timeline: the
+// latest packet time plus that packet's duration, read from a seek ten
+// seconds before `duration` (its stated length), so at once for a film.
+// Nothing where ffprobe lists no packet times.
+std::optional<double> last_frame_end(const std::filesystem::path& path, double duration, const std::string& ffprobe,
+                                     const CancelToken& cancel);
+
+// The latest end (time plus duration) in ffprobe's "pts_time,duration_time"
+// listing of packets (csv=p=0); nothing where no packet has a time.
+std::optional<double> latest_packet_end(std::string_view listed);
+
 // The frames a decoder delivers from a file, from the count it states, where
 // that can be trusted: its stream's own (an MP4's samples), or Matroska's
 // NUMBER_OF_FRAMES tag unless FFmpeg wrote the file (its encoder tag is
