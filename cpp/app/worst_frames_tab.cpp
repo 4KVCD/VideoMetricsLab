@@ -13,7 +13,6 @@
 #include <QScrollBar>
 #include <QSizePolicy>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QSignalBlocker>
 #include <QTabBar>
 #include <QTableWidget>
@@ -290,14 +289,13 @@ WorstFramesTab::WorstFramesTab(Dialogs dialogs, QWidget* parent) : QWidget(paren
     // height they had is the graph's.
     work->addWidget(graph_card, 1);
     work->addWidget(build_lists(), 1);
-    // The inputs beside the work, the divider between them dragged to give
-    // long names room.
-    split_ = new QSplitter(Qt::Horizontal);
-    split_->setChildrenCollapsible(false);
-    split_->addWidget(inputs_);
-    split_->addWidget(work_);
-    split_->setStretchFactor(1, 1);
-    split_->setSizes({380, 1000});
+    // The inputs beside the work, in a fixed proportion of the width (about
+    // 380 to 1,000, as the divider that was here started): no divider to drag.
+    split_ = new QWidget;
+    auto* split_row = new QHBoxLayout(split_);
+    split_row->setContentsMargins(0, 0, 0, 0);
+    split_row->addWidget(inputs_, 3);
+    split_row->addWidget(work_, 8);
     work_->installEventFilter(this);
     root->addWidget(split_, 1);
 

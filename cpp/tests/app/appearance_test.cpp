@@ -37,6 +37,8 @@
 #include <QSet>
 #include <QSlider>
 #include <QSpinBox>
+#include <QScrollArea>
+#include <QSplitter>
 #include <QStyle>
 #include <QStyleOption>
 #include <QTabWidget>
@@ -525,6 +527,54 @@ TEST_F(Appearance, EveryControlInModernHasANameAndARole) {
     indicator->dismiss_note(QStringLiteral("Saved example.csv"));
     EXPECT_GT(seen.size(), 50);
     EXPECT_TRUE(missing.isEmpty()) << missing.size() << " without:\n" << missing.join('\n').toStdString();
+}
+
+// No tab has a divider to drag (the Videos tab had two, Worst Frames one):
+// each pane keeps its place and room, and none can be dragged shut.
+TEST_F(Appearance, NoTabHasADividerToDrag) {
+    EXPECT_TRUE(window_->findChildren<QSplitter*>().isEmpty());
+}
+
+// The Videos tab has no dividers: a splitter there let Options or the
+// video table be dragged shut. The table takes the height to spare; Options
+// and the run row keep their own as the window grows.
+TEST_F(Appearance, TheVideosTabHasNoDividersAndTheTableTakesTheHeight) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(0);
+    // The tab is a scrolling page; the Videos page is the widget it scrolls.
+    auto* scrolling = qobject_cast<QScrollArea*>(tabs->widget(0));
+    ASSERT_NE(scrolling, nullptr);
+    QWidget* videos = scrolling->widget();
+    EXPECT_TRUE(videos->findChildren<QSplitter*>().isEmpty());
+    QGroupBox* options = nullptr;
+    for (QGroupBox* box : videos->findChildren<QGroupBox*>()) {
+        if (QString::fromLatin1(box->metaObject()->className()).endsWith(QLatin1String("OptionsPanel"))) {
+            options = box;
+        }
+    }
+    QAbstractItemView* table = nullptr;
+    for (QAbstractItemView* view : videos->findChildren<QAbstractItemView*>()) {
+        if (view->isVisible() && (table == nullptr || view->height() > table->height())) {
+            table = view;
+        }
+    }
+    ASSERT_NE(options, nullptr);
+    ASSERT_NE(table, nullptr);
+    window_->resize(1600, 900);
+    QApplication::processEvents();
+    const int options_before = options->height();
+    const int table_before = table->height();
+    const int page_before = videos->height();
+    window_->resize(1600, 1200);
+    QApplication::processEvents();
+    EXPECT_EQ(options->height(), options_before);
+    // Every pixel the page gains goes to the table (the page scrolls below
+    // its least height, so it gains less than the window).
+    EXPECT_GT(videos->height(), page_before);
+    EXPECT_EQ(table->height() - table_before, videos->height() - page_before);
+    window_->resize(1600, 1000);
+    QApplication::processEvents();
 }
 
 // Issue #203: a left click on a slider jumps to the click, as in Windows'
