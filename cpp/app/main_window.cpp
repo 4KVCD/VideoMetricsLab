@@ -10,6 +10,7 @@
 #include <QCloseEvent>
 #include <QEvent>
 #include <QFileInfo>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -705,15 +706,27 @@ void MainWindow::build_ui() {
 
     // The FFmpeg warning and its button, in one row.
     auto* banner_row = new QHBoxLayout;
+    // The banner a box with the app's warning glyph and the text in it (the
+    // box's colours by its name: a sheet without a selector is a tooltip's
+    // and every child's too).
+    ffmpeg_banner_box_ = new QFrame;
+    ffmpeg_banner_box_->setObjectName("ffmpegBanner");
+    theme::style(ffmpeg_banner_box_, "#ffmpegBanner { background: {banner_background}; "
+                                     "border: 1px solid {banner_border}; }");
+    auto* banner_layout = new QHBoxLayout(ffmpeg_banner_box_);
+    banner_layout->setContentsMargins(6, 6, 6, 6);
+    banner_layout->setSpacing(6);
+    banner_layout->addWidget(new WarningGlyph, 0, Qt::AlignTop);
     ffmpeg_banner_ = new QLabel;
-    theme::style(ffmpeg_banner_, "background: {banner_background}; color: {banner_text}; padding: 6px; "
-                                 "border: 1px solid {banner_border};");
+    ffmpeg_banner_->setObjectName("ffmpegBannerText");
+    theme::style(ffmpeg_banner_, "#ffmpegBannerText { color: {banner_text}; background: transparent; }");
     ffmpeg_banner_->setWordWrap(true);
-    ffmpeg_banner_->setVisible(false);
+    banner_layout->addWidget(ffmpeg_banner_, 1);
+    ffmpeg_banner_box_->setVisible(false);
     locate_ffmpeg_button_ = new QPushButton(app::with_program_names(app::tr("Locate ffmpeg.exe")));
     connect(locate_ffmpeg_button_, &QPushButton::clicked, this, [this] { on_locate_ffmpeg(); });
     locate_ffmpeg_button_->setVisible(false);
-    banner_row->addWidget(ffmpeg_banner_, 1);
+    banner_row->addWidget(ffmpeg_banner_box_, 1);
 #ifdef _WIN32
     download_ffmpeg_button_ = new QPushButton(app::tr("Download FFmpeg"));
     connect(download_ffmpeg_button_, &QPushButton::clicked, this, [this] { on_download_ffmpeg(); });
@@ -1637,11 +1650,13 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
                                            "comparison. Saved results are kept."));
     connect(start_over_button_, &QPushButton::clicked, this, [this] { on_start_over(); });
     // Remove all's and Start over's line when one is armed (confirm_click),
-    // else the videos that do not last as long as the reference.
+    // else the resolution tests a new reference removed. (The videos that do
+    // not last as long as the reference are a warning on Calculate metrics'
+    // line: run_notice_.)
     footer_note_ = new QLabel;
     footer_note_->setObjectName("videosFooterNote");
     footer_note_->setTextFormat(Qt::PlainText);
-    theme::set_role(footer_note_, "hint");  // the length note muted; an armed line in the danger colour over it
+    theme::set_role(footer_note_, "hint");  // a note muted; an armed line in the danger colour over it
     footer_note_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the window
     click_twice_ = new ClickTwice(this);
     connect(click_twice_, &ClickTwice::changed, this, [this] { show_footer_note(); });
@@ -1717,7 +1732,14 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_button_);
     run_row->addWidget(pause_button_);
     run_row->addWidget(cancel_button_);
-    run_row->addStretch(1);
+    // What stops Calculate metrics, said where it is clicked (the length
+    // note): the app's warning glyph and the text in the attention colour.
+    // It was a muted line beside Start over with the font's warning sign,
+    // easily missed and unlike the app's own glyphs.
+    run_row->addSpacing(12);
+    run_notice_ = new WarningNote;
+    run_notice_->setObjectName("runNotice");
+    run_row->addWidget(run_notice_, 1);
     layout->addLayout(run_row);
 
     status_label_ = new QLabel;
@@ -1830,7 +1852,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
         log_tools(status, detected_gpu_vendors_);
     }
     if (status.ok()) {
-        ffmpeg_banner_->setVisible(false);
+        ffmpeg_banner_box_->setVisible(false);
         locate_ffmpeg_button_->setVisible(false);
         if (download_ffmpeg_button_ != nullptr) {
             download_ffmpeg_button_->setVisible(false);
@@ -1854,7 +1876,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     const QString click = app::with_program_names(app::tr("  Click \"Locate ffmpeg.exe\" to point at it."));
 #endif
     ffmpeg_banner_->setText(problems.join("  ") + install + click);
-    ffmpeg_banner_->setVisible(true);
+    ffmpeg_banner_box_->setVisible(true);
     locate_ffmpeg_button_->setVisible(true);
     if (ffmpeg_setup_ != nullptr) {
         ffmpeg_setup_->set_text(ffmpeg_setup_text(tools_status_));  // looked at again: what it says is wrong now
@@ -1963,7 +1985,7 @@ void MainWindow::ffmpeg_found(const ToolsStatus& status, const std::filesystem::
     if (ffmpeg_setup_ != nullptr) {
         ffmpeg_setup_->accept();  // done with: FFmpeg is usable
     }
-    ffmpeg_banner_->setVisible(false);
+    ffmpeg_banner_box_->setVisible(false);
     locate_ffmpeg_button_->setVisible(false);
     if (download_ffmpeg_button_ != nullptr) {
         download_ffmpeg_button_->setVisible(false);

@@ -14,6 +14,7 @@
 
 #include <QColor>
 #include <QDialog>
+#include <QIcon>
 #include <QPixmap>
 #include <QString>
 
@@ -62,6 +63,10 @@ enum class MessageKind { information, question, warning, failure, danger };
 
 // The icon of a message of `kind`, `size` pixels square, in the theme in use.
 QPixmap message_icon(MessageKind kind, int size, qreal ratio = 1.0);
+
+// The warning icon (message_icon's) as a QIcon for a table cell, drawn at
+// each paint, so that it takes a theme's colours when the theme changes.
+QIcon warning_icon();
 
 struct MessageButton {
     // `primary`: the accent's (the answer most take); `danger`: the error

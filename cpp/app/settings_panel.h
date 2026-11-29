@@ -287,6 +287,7 @@ public:
     QCheckBox* show_keys = nullptr;
     QComboBox* secret_storage = nullptr;  // data: true encrypted
     QLabel* secret_note = nullptr;
+    QWidget* secret_glyph = nullptr;  // the warning glyph beside it, when the keys are in plain text
     QLineEdit* notify_title = nullptr;
     QPlainTextEdit* notify_message = nullptr;
     QPlainTextEdit* notify_video_line = nullptr;

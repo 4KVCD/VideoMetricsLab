@@ -59,6 +59,7 @@
 #include "main_window.h"
 #include "test_session.h"
 #include "quick_save.h"
+#include "app_dialog.h"
 #include "theme.h"
 #include "widgets.h"
 
@@ -436,6 +437,70 @@ TEST_F(Appearance, ADropDownIsRingedOnlyByTheKeysAndLitWhereverThePointerIs) {
     QEvent leave(QEvent::Leave);
     QApplication::sendEvent(combo, &leave);
     EXPECT_FALSE(combo->property("vmlHover").toBool());
+}
+
+// The videos that do not last as long as the reference were a muted line
+// beside Start over, behind the font's yellow warning sign: easily missed,
+// and unlike the app's own glyphs. A warning is the dialogs' glyph and the
+// text in the attention colour, on Calculate metrics' line, which it stops.
+TEST_F(Appearance, AWarningIsTheAppsGlyphAndTextInTheAttentionColour) {
+    const auto* on_run_line = window_->findChild<WarningNote*>("runNotice");
+    ASSERT_NE(on_run_line, nullptr);
+    EXPECT_TRUE(on_run_line->text().isEmpty());  // no videos: no warning
+    // Empty, an empty space in the line: hidden, it left Calculate metrics,
+    // Pause and Cancel to stretch across it (seen on the test VM).
+    const QPushButton* calculate = window_button(*window_, "Calculate metrics");
+    ASSERT_NE(calculate, nullptr);
+    EXPECT_LE(calculate->width(), calculate->sizeHint().width() + 8);
+
+    QWidget holder;
+    auto* layout = new QVBoxLayout(&holder);
+    auto* note = new WarningNote;
+    layout->addWidget(note);
+    holder.resize(480, 60);
+    holder.show();
+    QApplication::processEvents();
+    const auto* glyph = note->findChild<WarningGlyph*>();
+    ASSERT_NE(glyph, nullptr);
+    EXPECT_FALSE(glyph->isVisible());
+    note->set_text("1 test video does not last as long as the reference (2:10:04.8).", "names");
+    QApplication::processEvents();
+    ASSERT_TRUE(glyph->isVisible());
+    EXPECT_EQ(note->text().toStdString(), "1 test video does not last as long as the reference (2:10:04.8).");
+    // The glyph's ring, in the attention colour, somewhere along its middle row.
+    const QImage drawn = note->grab().toImage();
+    const QColor attention = theme::color("stale");
+    const auto near = [&attention](const QColor& colour) {  // anti-aliased: within a few levels
+        return std::abs(colour.red() - attention.red()) < 24 && std::abs(colour.green() - attention.green()) < 24 &&
+               std::abs(colour.blue() - attention.blue()) < 24;
+    };
+    bool ringed = false;
+    for (int x = 0; x < note->fontMetrics().height() && !ringed; ++x) {
+        for (int y = 0; y < drawn.height() && !ringed; ++y) {
+            ringed = near(drawn.pixelColor(x, y));
+        }
+    }
+    EXPECT_TRUE(ringed);
+    // Its colour by the label's name: a sheet without a selector is its
+    // tooltip's too (seen on the test VM: the tooltip amber and bold).
+    const auto* text = note->findChild<QLabel*>("warningNoteText");
+    ASSERT_NE(text, nullptr);
+    EXPECT_TRUE(text->styleSheet().startsWith("#warningNoteText")) << text->styleSheet().toStdString();
+    note->clear();
+    EXPECT_FALSE(glyph->isVisible());
+    EXPECT_TRUE(note->text().isEmpty());
+
+    // A table cell's warning (the Videos list's file name and Scaling) is the
+    // same glyph, as its icon.
+    const QImage cell = warning_icon().pixmap(16, 16).toImage();
+    ASSERT_FALSE(cell.isNull());
+    bool cell_ringed = false;
+    for (int x = 0; x < cell.width() && !cell_ringed; ++x) {
+        for (int y = 0; y < cell.height() && !cell_ringed; ++y) {
+            cell_ringed = cell.pixelColor(x, y).alpha() > 200 && near(cell.pixelColor(x, y));
+        }
+    }
+    EXPECT_TRUE(cell_ringed);
 }
 
 // A tab switched to by a key hands the focus to its page's first control (as

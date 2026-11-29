@@ -3,6 +3,8 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QHBoxLayout>
+#include <QIcon>
+#include <QIconEngine>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -11,6 +13,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "i18n.h"
 #include "theme.h"
@@ -144,6 +148,28 @@ QPixmap message_icon(MessageKind kind, int size, qreal ratio) {
     painter.drawText(glyph_area, Qt::AlignCenter, glyph);
     return pixmap;
 }
+
+namespace {
+
+// message_icon's warning, drawn when the icon is painted: in the colours
+// of the theme then, not of when the icon was made.
+class WarningIconEngine : public QIconEngine {
+public:
+    void paint(QPainter* painter, const QRect& rect, QIcon::Mode /*mode*/, QIcon::State /*state*/) override {
+        const int side = std::min(rect.width(), rect.height());
+        const qreal ratio = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+        const QRect square(rect.x() + (rect.width() - side) / 2, rect.y() + (rect.height() - side) / 2, side, side);
+        painter->drawPixmap(square, message_icon(MessageKind::warning, side, ratio));
+    }
+    QPixmap pixmap(const QSize& size, QIcon::Mode /*mode*/, QIcon::State /*state*/) override {
+        return message_icon(MessageKind::warning, std::min(size.width(), size.height()));
+    }
+    QIconEngine* clone() const override { return new WarningIconEngine; }
+};
+
+}  // namespace
+
+QIcon warning_icon() { return QIcon(new WarningIconEngine); }
 
 // ================================================================ messages
 

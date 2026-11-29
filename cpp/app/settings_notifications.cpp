@@ -31,6 +31,7 @@
 #include "notifier.h"
 #include "settings_panel.h"
 #include "theme.h"
+#include "widgets.h"
 #include "vml/metrics.h"
 #include "vml/notifications.h"
 
@@ -386,9 +387,16 @@ QGroupBox* SettingsPanel::build_keys_box() {
     row->addStretch(1);
     row->addWidget(show_keys);
     layout->addLayout(row);
+    // The keys stored as plain text are a warning: the app's glyph beside the
+    // note, which is in the attention colour (show_secret_note).
+    auto* note_row = new QHBoxLayout;
+    secret_glyph = new WarningGlyph;
+    note_row->addWidget(secret_glyph, 0, Qt::AlignTop);
     secret_note = new QLabel;
+    secret_note->setObjectName("secretNote");
     secret_note->setWordWrap(true);
-    layout->addWidget(secret_note);
+    note_row->addWidget(secret_note, 1);
+    layout->addLayout(note_row);
     return box;
 }
 
@@ -562,12 +570,17 @@ void SettingsPanel::show_secret_note() {
     secret_note->setText(
         encrypted ? app::tr("Encrypted: only this Windows user, on this PC, can read them back. On another PC, or "
                             "after Windows is reinstalled, enter them again.")
-                  : QStringLiteral("⚠ ") +
-                        app::tr("Plain text: anyone who can read settings.json (a backup, a synced or shared folder, "
-                                "a copy of your profile, another program) can read these keys and send messages as "
-                                "you. Choose \"Encrypted for this Windows user\" unless you need to copy them between "
-                                "PCs."));
-    theme::style(secret_note, encrypted ? "color: {muted};" : "");
+                  : app::tr("Plain text: anyone who can read settings.json (a backup, a synced or shared folder, "
+                            "a copy of your profile, another program) can read these keys and send messages as "
+                            "you. Choose \"Encrypted for this Windows user\" unless you need to copy them between "
+                            "PCs."));
+    // Plain text a warning: the app's glyph, the text in the attention
+    // colour (it was the font's sign in the text's own colour). By name, as
+    // a sheet without a selector is a tooltip's too.
+    if (secret_glyph != nullptr) {
+        secret_glyph->setVisible(!encrypted);
+    }
+    theme::style(secret_note, encrypted ? "#secretNote { color: {muted}; }" : "#secretNote { color: {stale}; }");
 }
 
 void SettingsPanel::insert_notification_field(const QString& field) {

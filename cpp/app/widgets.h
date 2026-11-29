@@ -345,6 +345,40 @@ private:
     Qt::TextElideMode mode_ = Qt::ElideRight;
 };
 
+// The app's own warning glyph (the dialogs', message_icon), square at the
+// text's height, drawn at each paint in the theme's colours as they are
+// then. Beside a warning's text (WarningNote, or a wrapped note of its own).
+class WarningGlyph : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit WarningGlyph(QWidget* parent = nullptr);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+};
+
+// A warning on a line of the window: the app's own warning glyph (the
+// dialogs', message_icon) at the text's height, then the text, bold in the
+// attention colour, cut to fit with the whole and `tooltip` in its tooltip.
+// While there is none it is an empty space in its line, so that the line's
+// other widgets keep their size. The glyph is drawn at each paint, so that
+// it takes a theme's colours as soon as the theme changes.
+class WarningNote : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit WarningNote(QWidget* parent = nullptr);
+
+    void set_text(const QString& text, const QString& tooltip = QString());
+    void clear();
+    QString text() const { return text_->full_text(); }
+
+private:
+    QWidget* glyph_ = nullptr;
+    ElidedLabel* text_ = nullptr;
+};
+
 // Lines of plain text that change as the pointer moves over a chart (its
 // readout), drawn as a QLabel draws them. A QLabel suits text that is set
 // now and then: at every new text it lays its parent out again, and, being
