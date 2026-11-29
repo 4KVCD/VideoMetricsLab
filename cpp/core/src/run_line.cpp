@@ -1,9 +1,11 @@
 #include "vml/run_line.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string_view>
+#include <utility>
 
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -212,22 +214,111 @@ std::vector<MetricUnit> last_unit_of_each_metric(const std::vector<MetricUnit>& 
     return kept;
 }
 
+// The units of one of a video's task snapshots.
+std::vector<MetricUnit> task_units(const TaskSnapshot& task) {
+    std::vector<MetricUnit> units;
+    if (task.lane == "cpu" || !task.cpu_keys.empty()) {
+        add_cpu_units(units, task);
+    } else {
+        add_gpu_units(units, task);
+    }
+    return units;
+}
+
+// Adds a pass's units (`own`) to `units`, with `held`, the GPU's units of the
+// CPU metrics scored beside that pass (TaskSnapshot::beside), such as VMAF
+// YUV's U and V beside VMAF: each joins the pass's first GPU unit in its
+// state, with the metrics that unit lacks. One with none to join (the pass's
+// metrics moved to the CPU after a GPU failure) is shown on its own, before
+// them, as it was.
+void add_pass(std::vector<MetricUnit>& units, std::vector<MetricUnit> held, std::vector<MetricUnit> own) {
+    for (MetricUnit& unit : held) {
+        const auto pass = std::find_if(own.begin(), own.end(), [&unit](const MetricUnit& candidate) {
+            return candidate.place == "GPU" && candidate.state == unit.state;
+        });
+        if (pass == own.end()) {
+            units.push_back(std::move(unit));
+            continue;
+        }
+        for (const std::string& key : unit.keys) {
+            if (!contains(pass->keys, key)) {
+                pass->keys.push_back(key);
+            }
+        }
+    }
+    units.insert(units.end(), std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
+}
+
+// The metric among `keys` that names the plane `key` (MetricDefinition::plane_of): its own, or for PSNR YUV's
+// planes PSNR YUV (6:1:1), made of the same planes. Empty for a key that is not a plane, or whose metric is not
+// among `keys`.
+std::string_view naming_metric(const std::string& key, const std::vector<std::string>& keys) {
+    const std::string_view metric = metric_definition(key).plane_of;
+    if (!metric.empty() && contains(keys, std::string(metric))) {
+        return metric;
+    }
+    if (metric == "psnr_yuv" && contains(keys, "psnr_yuv_mse")) {
+        return "psnr_yuv_mse";
+    }
+    return {};
+}
+
+// A YUV metric counts as one on the line. In each unit, its planes are not
+// named beside it, and its U and V together are named as it: the metric they
+// make (VMAF YUV from VMAF's Y, PSNR YUV from a saved Y), unless it is
+// elsewhere on the line. A plane alone, one that failed while the rest of its
+// metric was done, or one asked alone, keeps its own name. A plane's key is
+// its metric's with "_y", "_u" or "_v" after it.
+void fold_planes(std::vector<MetricUnit>& units) {
+    std::set<std::string> on_line;
+    for (const MetricUnit& unit : units) {
+        on_line.insert(unit.keys.begin(), unit.keys.end());
+    }
+    for (MetricUnit& unit : units) {
+        std::vector<std::string> named;
+        for (const std::string& key : unit.keys) {
+            std::string name = key;
+            if (const std::string metric(metric_definition(key).plane_of); !metric.empty()) {
+                if (!naming_metric(key, unit.keys).empty()) {
+                    continue;  // its metric is named
+                }
+                if (contains(unit.keys, metric + "_u") && contains(unit.keys, metric + "_v") &&
+                    !on_line.contains(metric)) {
+                    name = metric;
+                }
+            }
+            if (!contains(named, name)) {
+                named.push_back(std::move(name));
+            }
+        }
+        unit.keys = std::move(named);
+    }
+    std::erase_if(units, [](const MetricUnit& unit) { return unit.keys.empty(); });
+}
+
 // Splits a video's metrics into the units they are calculated in, in the
 // order they run. A unit is one pass of one or more metrics, in one place.
 // Each metric appears in one unit only: the last one it is in, for example
 // its retry. When the CPU takes over the metrics of a task in the GPU's
 // queue (after a GPU failure), they are shown as CPU metrics, with the
-// CPU's figures.
+// CPU's figures. A YUV metric's planes are named as it (fold_planes).
 std::vector<MetricUnit> metric_units(const std::vector<TaskSnapshot>& tasks) {
     std::vector<MetricUnit> units;
+    std::vector<MetricUnit> held;  // the GPU's units of a beside snapshot, for the next snapshot's pass
     for (const TaskSnapshot& task : tasks) {
-        if (task.lane == "cpu" || !task.cpu_keys.empty()) {
-            add_cpu_units(units, task);
-        } else {
-            add_gpu_units(units, task);
+        std::vector<MetricUnit> made = task_units(task);
+        if (task.beside) {
+            for (MetricUnit& unit : made) {
+                (unit.place == "GPU" ? held : units).push_back(std::move(unit));
+            }
+            continue;
         }
+        add_pass(units, std::exchange(held, {}), std::move(made));
     }
-    return last_unit_of_each_metric(units);
+    units.insert(units.end(), held.begin(), held.end());  // a beside snapshot with no pass after it
+    std::vector<MetricUnit> kept = last_unit_of_each_metric(units);
+    fold_planes(kept);
+    return kept;
 }
 
 // The unit's progress as a percentage, rounded down, so that 99.96% does
@@ -544,8 +635,15 @@ std::vector<std::pair<std::string, HardwareDecoding>> decoding_plans(const std::
         if (differs) {
             std::vector<int> numbers;
             for (const std::string& key : task->cpu_keys.empty() ? task->metric_keys : task->cpu_keys) {
-                if (contains(numbering.keys(place), key)) {
-                    numbers.push_back(numbering.number_of(place, key));
+                // A plane is numbered as the metric that names it (fold_planes).
+                const std::vector<std::string>& numbered = numbering.keys(place);
+                const std::string_view metric = naming_metric(key, numbered);
+                const std::string named = contains(numbered, key) || metric.empty() ? key : std::string(metric);
+                if (contains(numbered, named)) {
+                    const int number = numbering.number_of(place, named);
+                    if (std::find(numbers.begin(), numbers.end(), number) == numbers.end()) {
+                        numbers.push_back(number);
+                    }
                 }
             }
             name += " " + numbers_text(numbers);

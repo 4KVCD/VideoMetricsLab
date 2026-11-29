@@ -110,6 +110,55 @@ TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
     EXPECT_NE(tooltip.find("CPU metrics"), std::string::npos) << tooltip;
 }
 
+// The CPU metrics scored beside VMAF's GPU pass (a beside snapshot, then the
+// pass's own, of one task): VMAF YUV's U and V, which the GPU calculates in
+// that pass, are on the line in the same part as VMAF.
+TEST(RunLine, MetricsTheGpuScoresBesideAPassAreInThatPassesPart) {
+    TaskSnapshot beside;
+    beside.backend = "ffmpeg";
+    beside.lane = "cpu";
+    beside.beside = true;
+    beside.metric_keys = {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"};
+    beside.gpu_keys = {"vmaf_yuv_u", "vmaf_yuv_v"};
+    TaskSnapshot own;
+    own.backend = "gpu_vmaf";
+    own.lane = "gpu";
+    own.metric_keys = {"vmaf", "vmaf_neg"};
+    for (TaskSnapshot* task : {&beside, &own}) {
+        task->passes = {task->metric_keys};
+        task->state = "running";
+        task->current = 300;
+        task->total = 1000;
+        task->fps = 30.0;
+    }
+    // U and V, the metric they make with VMAF's Y, are named as VMAF YUV (fold_planes).
+    EXPECT_EQ(metric_line({beside, own}, false).parts,
+              (std::vector<std::string>{"CPU metrics 1 of 1: PSNR 30.0% (30.0 fps, 0:00:23 remaining)",
+                                        "GPU metrics 1–3 of 3: VMAF v0.6.1, VMAF NEG, VMAF YUV (6:1:1) 30.0% (30.0 "
+                                        "fps, 0:00:23 remaining)"}));
+}
+
+// A YUV metric counts as one: its planes are not named beside it, unless one
+// failed while the rest were done.
+TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
+    TaskSnapshot task;
+    task.backend = "ffmpeg";
+    task.lane = "cpu";
+    task.metric_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim"};
+    task.passes = {task.metric_keys};
+    task.state = "running";
+    task.current = 300;
+    task.total = 1000;
+    task.fps = 30.0;
+    EXPECT_EQ(metric_line({task}, false).parts,
+              (std::vector<std::string>{"CPU metrics 1–2 of 2: PSNR YUV avg. dB (6:1:1), SSIM 30.0% (30.0 fps, "
+                                        "0:00:23 remaining)"}));
+    task.state = "done";
+    task.done_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_v", "ssim"};
+    const MetricLine line = metric_line({task}, false);
+    EXPECT_EQ(line.parts, (std::vector<std::string>{"CPU metrics 3 of 3: PSNR U failed"}));
+}
+
 // The status a CPU scorer sends as it starts, both ways.
 TEST(RunLine, MetricsOnGpuStatusTextGoesBothWays) {
     const std::string text = metrics_on_gpu_text({"psnr", "cambi", "ciede2000"}, {"cambi", "ciede2000"});

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <future>
 #include <map>
 #include <mutex>
 #include <numeric>
@@ -478,6 +479,54 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
         ASSERT_EQ(facts[0].passes.size(), 1u);
         EXPECT_EQ(facts[0].passes[0].on, on) << keys.size();
     }
+}
+
+// VMAF YUV asked for alone, its U and V scored beside VMAF's GPU pass: the
+// run line's snapshots name them VMAF YUV, on the GPU (as planned, then as
+// the scorer says), and done once its U and V are.
+TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
+    MetricTask gpu{std::string(gpu_vmaf_task), {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}};
+    gpu.cpu_beside = {"vmaf_yuv_u", "vmaf_yuv_v"};
+    gpu.gpu_planned = gpu.cpu_beside;
+    // PSNR on the CPU, finishing after VMAF's pass, so that the line shows that pass done.
+    VmafJob job = job_of({gpu, {"ffmpeg", {"psnr"}}});
+    job.metric_keys = {"vmaf", "psnr", "vmaf_yuv"};
+    std::mutex mutex;
+    std::vector<TaskSnapshot> beside;  // each snapshot of U and V sent
+    Reported reported;
+    RunEvents events = reported.events();
+    events.task_progress = [&](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        const std::lock_guard lock(mutex);
+        std::copy_if(tasks.begin(), tasks.end(), std::back_inserter(beside),
+                     [](const TaskSnapshot& task) { return task.beside; });
+    };
+    std::promise<void> gpu_kept;
+    std::once_flag kept_once;
+    events.result_updated = [&](std::size_t, const ComparisonResult&) {
+        std::call_once(kept_once, [&gpu_kept] { gpu_kept.set_value(); });
+    };
+    std::future<void> gpu_done = gpu_kept.get_future();
+    run_jobs(
+        {job}, events,
+        [&gpu_done](const VmafJob&, const VmafOptions& options, const ProgressCallback& progress,
+                    const StatusCallback& status, const CancelToken&) {
+            if (!options.compute_vmaf) {
+                gpu_done.wait_for(std::chrono::minutes(1));  // a guard: it comes as VMAF's pass ends
+                return result_with({{"psnr", {0, 1}}});
+            }
+            status({metrics_on_gpu_text({"vmaf_yuv_u", "vmaf_yuv_v"}, {"vmaf_yuv_u", "vmaf_yuv_v"}),
+                    StatusKind::metrics_on_gpu});
+            progress(1, 2, 30.0);
+            return result_with({{"vmaf", {0, 1}}, {"vmaf_yuv_u", {0, 1}}, {"vmaf_yuv_v", {0, 1}}});
+        },
+        CancelToken());
+    ASSERT_GE(beside.size(), 2u);
+    for (const TaskSnapshot& task : beside) {
+        EXPECT_EQ(task.metric_keys, std::vector<std::string>{"vmaf_yuv"});
+        EXPECT_EQ(task.gpu_keys, std::vector<std::string>{"vmaf_yuv"}) << task.state;
+    }
+    EXPECT_EQ(beside.back().state, "done");
+    EXPECT_EQ(beside.back().done_keys, std::vector<std::string>{"vmaf_yuv"});
 }
 
 TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
@@ -1135,6 +1184,8 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
         for (const MetricTask& task : tasks) {
             EXPECT_EQ(task.backend, "ffmpeg");
             EXPECT_FALSE(task.engine_lane && task.heavy_cpu);
+            // The run line counts the engine lane's metrics as the GPU's before its scorer says so.
+            EXPECT_EQ(task.gpu_planned, task.engine_lane ? task.metric_keys : Keys{});
             made.emplace_back(task.metric_keys, task.engine_lane);
         }
         return made;
@@ -1155,6 +1206,10 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
               (Shape{{{"psnr"}, false}, {in_registry_order({"ms_ssim", "cambi", "ciede2000"}), true}}));
     EXPECT_EQ(shape(plan_tasks(source, test, options, {"ms_ssim"})), (Shape{{{"ms_ssim"}, true}}));
+    // VMAF YUV's U and V, which follow VMAF's place, the engine: planned for the GPU too.
+    const std::vector<MetricTask> chroma = plan_tasks(source, test, options, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"});
+    ASSERT_EQ(chroma.size(), 1u);
+    EXPECT_EQ(chroma[0].gpu_planned, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
     // No engine: on the CPU, as before (AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask).
     for (const MetricTask& task :
          plan_tasks(source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true})) {

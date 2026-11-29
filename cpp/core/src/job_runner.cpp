@@ -339,6 +339,8 @@ private:
         std::vector<std::string> cpu_keys;
         // Those of its CPU scorers' metrics the GPU calculates (metrics_on_gpu).
         std::vector<std::string> gpu_keys;
+        // Every metric a scorer has said the place of (metrics_on_gpu), on the GPU or not.
+        std::vector<std::string> placed_keys;
         // The metrics of each of its passes (Vship's: planned at the start,
         // then updated as each starts), and the pass under way: its number,
         // how many there are, and the progress count it started at.
@@ -798,6 +800,9 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         std::vector<std::string>& gpu_keys = tasks_[task].gpu_keys;
         std::erase_if(gpu_keys, [&metrics](const std::string& key) { return contains(metrics, key); });
         gpu_keys.insert(gpu_keys.end(), on_gpu.begin(), on_gpu.end());
+        std::vector<std::string>& placed = tasks_[task].placed_keys;
+        std::copy_if(metrics.begin(), metrics.end(), std::back_inserter(placed),
+                     [&placed](const std::string& key) { return !contains(placed, key); });
         send_snapshots();
         return;
     }
@@ -1115,6 +1120,7 @@ std::vector<TaskSnapshot> JobRun::snapshots() const {
         if (!beside.empty()) {
             // Shown as the CPU's task they were, with the GPU's progress.
             found.push_back(snapshot_of(task, "ffmpeg", "cpu", beside));
+            found.back().beside = true;
         }
         // The engine's pass is shown as the CPU route's task it is (TaskSnapshot::lane).
         const bool gpu_lane = pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane;
@@ -1131,21 +1137,32 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, c
     snapshot.backend = backend;
     snapshot.metric_keys = keys;
     snapshot.lane = lane;
-    for (const std::string& key : state.cpu_keys) {
-        if (contains(keys, key)) {
-            snapshot.cpu_keys.push_back(key);
+    // `keys` name the metrics as the video asks for them (as_asked), the scorers by the keys they calculate: VMAF
+    // YUV's U and V are VMAF YUV where only it is asked for.
+    const auto add_shown = [&](std::vector<std::string>& shown, const std::string& key) {
+        const std::string name = name_as_asked(key, job_.metric_keys);
+        if (contains(keys, name) && !contains(shown, name)) {
+            shown.push_back(name);
         }
+    };
+    for (const std::string& key : state.cpu_keys) {
+        add_shown(snapshot.cpu_keys, key);
     }
     for (const std::string& key : state.gpu_keys) {
-        if (contains(keys, key)) {
-            snapshot.gpu_keys.push_back(key);
+        add_shown(snapshot.gpu_keys, key);
+    }
+    // Before its scorer says where they run, those the plan sends to the GPU. Not once it has progress: on the
+    // route through FFmpeg's filters no scorer says it, and they are calculated on the CPU.
+    for (const std::string& key : planned.gpu_planned) {
+        if (!state.progress && !contains(state.placed_keys, key) && !contains(state.cpu_keys, key)) {
+            add_shown(snapshot.gpu_keys, key);
         }
     }
     snapshot.passes = state.passes.value_or(std::vector<std::vector<std::string>>{keys});
     snapshot.phase = state.phase;
     // Its metrics that have scores: all that it scored once it is done, or
     // those of its finished passes while it runs.
-    const auto scored = [&](const std::string& key) {
+    const auto has_score = [&](const std::string& key) {
         if (state.result) {
             return state.result->has_metric(key);
         }
@@ -1155,6 +1172,23 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, c
         return planned.backend == perceptual_task &&
                std::any_of(pass_outputs_.begin(), pass_outputs_.end(),
                            [&key](const PerceptualTaskOutput& output) { return output.metrics.has(key); });
+    };
+    // A metric shown for the planes the task calculates (VMAF YUV for its U and V: it is made from them and VMAF
+    // only once the video's passes are done, make_vmaf_yuv) has scores once they all have.
+    const auto scored = [&](const std::string& key) {
+        if (contains(planned.metric_keys, key)) {
+            return has_score(key);
+        }
+        bool any = false;
+        for (const std::string& plane : planned.metric_keys) {
+            if (name_as_asked(plane, job_.metric_keys) == key) {
+                if (!has_score(plane)) {
+                    return false;
+                }
+                any = true;
+            }
+        }
+        return any;
     };
     for (const std::string& key : keys) {
         if (scored(key)) {
@@ -2022,6 +2056,18 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
             std::erase(gpu.metric_keys, key);  // no longer beside VMAF
         }
     }
+    // The metrics the plan sends to the GPU (MetricTask::gpu_planned): the engine lane's, and VMAF YUV's U and V
+    // where the engine scores them (heavy_cpu_unit's routes: VMAF's place is the engine, at a size it takes).
+    engines.gpu_planned = engines.metric_keys;
+    const auto plan_chroma = [&](MetricTask& task, const std::vector<std::string>& task_keys, bool vmaf_on_vulkan) {
+        for (const char* key : {vmaf_u_key, vmaf_v_key}) {
+            if (vmaf_on_vulkan && chroma_on_gpu && contains(task_keys, key)) {
+                task.gpu_planned.emplace_back(key);
+            }
+        }
+    };
+    plan_chroma(ffmpeg, ffmpeg.metric_keys, options.vmaf_on_gpu && engine && !vmaf_on_cpu);
+    plan_chroma(gpu, gpu.cpu_beside, options.vmaf_on_gpu && engine);
     // SSIMULACRA2 and Butteraugli on the CPU, set there or by Vship finding no GPU: one at a time in their task
     // (MetricRouting::run_on_cpu).
     perceptual_cpu.heavy_cpu = true;

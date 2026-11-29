@@ -74,6 +74,10 @@ struct MetricTask {
     // in turn with the video's other GPU passes (after VMAF's, before Vship's), never at the same time as one: a GPU
     // with little memory need not hold VMAF's and theirs at once.
     bool engine_lane = false;
+    // Of its CPU-route metrics (metric_keys and cpu_beside), those the plan sends to the GPU: the engine lane's,
+    // and VMAF YUV's U and V where VMAF's place is the Vulkan engine. The run line counts them as GPU metrics until
+    // the task's scorer says where they run (TaskSnapshot::gpu_keys).
+    std::vector<std::string> gpu_planned{};
 
     // Whether it waits in the GPU's queue rather than the CPU's (engine_lane's too).
     bool on_gpu() const { return backend == gpu_vmaf_task || backend == perceptual_task; }
@@ -251,6 +255,9 @@ struct TaskSnapshot {
     // vvdec_decoder here, which is not one of FFmpeg's decoders: this copy is
     // only for showing.
     std::optional<HardwareDecoding> decode;
+    // The CPU metrics scored beside the next snapshot's pass (MetricTask::cpu_beside), from the same task: those
+    // of them the GPU calculates (gpu_keys) are in that pass.
+    bool beside = false;
 };
 
 // The metrics that failed in a video whose other metrics finished: each
