@@ -25,8 +25,10 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QTest>
 #include <QThread>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include <gtest/gtest.h>
@@ -651,6 +653,62 @@ TEST_F(FramePanelTest, HoldingSShowsTheSource) {
     // empty after this test).
     QTest::keyRelease(panel->viewer, Qt::Key_Shift);
     EXPECT_EQ(QGuiApplication::keyboardModifiers(), Qt::NoModifier);
+    panel->cancel();
+}
+
+// Arriving at Video Compare (Worst Frames' double-click, Metric Graphs'
+// "Show frame in Video Compare", Ctrl+4, a click on its tab) puts the focus
+// on its controls, at Play, where S shows the source. Qt gave the page back
+// the focus it had when it was left: the video, once clicked. The tab bar
+// keeps the focus its arrows moved.
+TEST_F(FramePanelTest, ArrivingFocusesTheControlsNotTheVideo) {
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* tabs = new QuietTabWidget;
+    layout->addWidget(tabs);
+    auto* list = new QLineEdit;  // Worst Frames' list, in its place
+    tabs->addTab(list, "Worst Frames");
+    FrameComparePanel* panel = make_panel().release();
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays
+    tabs->addTab(panel, "Video Compare");
+    window.resize(1400, 900);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    const auto arrive = [&] {
+        QCoreApplication::processEvents();
+        return QApplication::focusWidget();
+    };
+
+    // The video clicked, then Worst Frames by its key (Ctrl+3), and a row of
+    // it double-clicked.
+    tabs->setCurrentIndex(1);
+    arrive();
+    ASSERT_EQ(shown_page(*panel), &view);
+    view.setFocus(Qt::MouseFocusReason);
+    tabs->setCurrentIndex(0);
+    list->setFocus(Qt::MouseFocusReason);
+    ASSERT_EQ(panel->open_at("row:hdr", 30), FrameComparePanel::OpenAt::shown);
+    tabs->setCurrentIndex(1);
+    EXPECT_EQ(arrive(), panel->play_button);
+    QTest::keyPress(QApplication::focusWidget(), Qt::Key_S);
+    EXPECT_TRUE(showing_source(*panel));
+    QTest::keyRelease(QApplication::focusWidget(), Qt::Key_S);
+    EXPECT_FALSE(showing_source(*panel));
+
+    // A click on the tab, which leaves nothing focused on other pages.
+    QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, {}, tabs->tabBar()->tabRect(0).center());
+    QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, {}, tabs->tabBar()->tabRect(1).center());
+    EXPECT_EQ(arrive(), panel->play_button);
+
+    // The arrows on the tab bar: it keeps the focus, for the next tab.
+    tabs->setCurrentIndex(0);
+    tabs->tabBar()->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(tabs->tabBar(), Qt::Key_Right);
+    EXPECT_EQ(tabs->currentIndex(), 1);
+    EXPECT_EQ(arrive(), tabs->tabBar());
     panel->cancel();
 }
 

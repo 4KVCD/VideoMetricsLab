@@ -1010,6 +1010,29 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
             show_or_request();
         }
     }
+    // Once the tab switch has placed the focus (after this event): the
+    // window restored from the taskbar keeps its own.
+    if (!event->spontaneous()) {
+        QTimer::singleShot(0, this, [this] { focus_controls(); });
+    }
+}
+
+void FrameComparePanel::focus_controls() {
+    // Arrived at (Worst Frames' or Metric Graphs' jump, Ctrl+4, the tab
+    // clicked), the tab's focus is on Play, or "- Frame" for still frames:
+    // Qt gave the page back the control it last had, the video once it was
+    // clicked, or nothing after a click on the tab. A focus outside the tab
+    // stays, as the tab bar's for its arrows.
+    QWidget* focus = window()->focusWidget();
+    if (!isVisible() || (focus != nullptr && !isAncestorOf(focus))) {
+        return;
+    }
+    for (QWidget* control : {static_cast<QWidget*>(play_button), static_cast<QWidget*>(previous_frame_button)}) {
+        if (control->isEnabled()) {
+            control->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+    }
 }
 
 void FrameComparePanel::hideEvent(QHideEvent* event) {
