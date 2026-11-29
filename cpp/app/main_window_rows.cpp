@@ -2,6 +2,7 @@
 // sizes, scores), adding and reading them, resample tests, and the rows'
 // order, sorting, removal and best/worst highlighting.
 #include "main_window.h"
+#include "vml/comparison_list.h"
 
 #include "click_twice.h"
 #include "quick_save.h"
@@ -790,8 +791,8 @@ void MainWindow::on_add_resample_test() {
         return;
     }
     const Size reference(source_info_->width, source_info_->height);
-    const int smallest = resample_smallest_width(reference);
-    if (smallest > resample_largest_width(reference)) {
+    if (!resolution_test_possible(*source_info_)) {
+        const int smallest = resample_smallest_width(reference);
         dialogs_.inform(app::tr("No smaller resolution available"),
                         app::tr("The smallest resolution test is {smallest} pixels wide, which is not below this "
                                 "reference's {width}-pixel width.",
@@ -807,26 +808,28 @@ void MainWindow::on_add_resample_test() {
 }
 
 void MainWindow::add_resample_test(const ResampleTarget& target) {
-    // A row for a resolution test of the reference at `target`.
-    const std::filesystem::path path = synthetic_resample_distorted_path(source_info_->path, target);
-    if (row_index_of_path(path)) {
+    // A row for a resolution test of the reference at `target` (the
+    // dialog's: an even width it can have), by the command line's rule.
+    const ComparisonEntry entry =
+        resolution_test_entry(ComparisonEntry{}, *source_info_, target.width, target.scaler).entry;
+    if (row_index_of_path(entry.path)) {
         dialogs_.inform(app::tr("Already added"),
                         app::tr("A {label} resolution test for this reference is already in the list.",
                                 {{"label", QString::fromStdString(target.label + " " + target.scaler)}}));
         return;
     }
-    const int row = add_table_row(path);
+    const int row = add_table_row(entry.path);
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     // A resolution test decodes only the reference; its test video is made in
     // the filter graph. So the reference is the file the saved scores follow,
     // and the target is part of the options.
-    row_data.media_path = source_info_->path;
-    row_data.options.resample_test = target;
+    row_data.media_path = entry.media_path;
+    row_data.options.resample_test = entry.options.resample_test;
     row_data.video_info = *source_info_;
-    set_resample_row_info(row, target);
+    set_resample_row_info(row, *row_data.options.resample_test);
     set_row_metrics(row);  // drawn again now it has its video
     distorted_table_->select_row_if_none_is(row);  // as add_test_videos does
-    start_cache_lookup({path});
+    start_cache_lookup({entry.path});
 }
 
 void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {

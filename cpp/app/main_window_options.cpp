@@ -24,6 +24,7 @@
 #include "settings_panel.h"
 #include "widgets.h"
 #include "window_helpers.h"
+#include "vml/comparison_list.h"
 #include "vml/cvvdp.h"
 #include "vml/crop_detect.h"
 #include "vml/film_grain_scoring.h"
@@ -379,38 +380,69 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
     on_panel_field_edited("scale_direction");
 }
 
-int MainWindow::add_companion_row(int row, const std::filesystem::path& path,
-                                  const std::function<void(RowData&)>& differ) {
-    // A row for `path`, a made-up stand-in that compares the same file as
-    // `row` with the same choices, but for what `differ` changes.
+ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
+    ComparisonEntry entry;
+    entry.path = row_data.path;
+    entry.media_path = row_data.media_path;
+    entry.options = row_data.options;
+    entry.metrics = selected_metrics(row_data);
+    entry.backends = PerceptualBackends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
+    entry.cvvdp = row_data.cvvdp;
+    entry.cvvdp_preset = row_data.cvvdp_preset;
+    entry.cvvdp_automatic = row_data.cvvdp_automatic;
+    if (row_data.video_info) {
+        entry.with_film_grain = row_data.video_info->with_film_grain;
+    }
+    entry.scale_direction_pinned = row_data.scale_direction_pinned;
+    entry.film_grain_twin_of = row_data.film_grain_twin_of;
+    entry.cvvdp_display_of = row_data.cvvdp_display_of;
+    return entry;
+}
+
+int MainWindow::add_companion_row(int row, const ComparisonEntry& entry) {
+    // A row for `entry`, a variant of `row` a builder made (comparison_list.h):
+    // a made-up stand-in that compares the same file as `row` with the same
+    // choices, but for what the variant changes.
     const std::shared_ptr<RowData> original = rows_[static_cast<std::size_t>(row)];
-    const int new_row = add_table_row(path);
+    const int new_row = add_table_row(entry.path);
     RowData& companion = *rows_[static_cast<std::size_t>(new_row)];
-    companion.options = original->options;
-    // The same metric ticks and CVVDP display. Don't take the defaults: where
-    // they leave CVVDP out, a video with CVVDP ticked would get a companion
-    // without it.
-    companion.extra_metric_keys = original->extra_metric_keys;
-    companion.cvvdp = original->cvvdp;
-    companion.cvvdp_preset = original->cvvdp_preset;
-    companion.cvvdp_automatic = original->cvvdp_automatic;
-    companion.scale_direction_pinned = original->scale_direction_pinned;
-    // A film grain twin's companion is scored with the twin's choice, which
-    // its name says too.
-    companion.film_grain_twin_of = original->film_grain_twin_of;
+    // It decodes the same file as the row it came from; what differs, the
+    // saved scores tell apart through the options, the display or the film
+    // grain.
+    companion.media_path = entry.media_path;
+    companion.options = entry.options;
+    // The entry's metric ticks and CVVDP display. Don't keep the defaults:
+    // where they leave CVVDP out, a video with CVVDP ticked would get a
+    // companion without it. The ticks FFmpeg calculates are in the options.
+    companion.extra_metric_keys.clear();
+    for (const std::string& key : entry.metrics) {
+        if (!metric_definition(key).ffmpeg_binding) {
+            companion.extra_metric_keys.insert(key);
+        }
+    }
+    companion.cvvdp = entry.cvvdp;
+    companion.cvvdp_preset = entry.cvvdp_preset;
+    companion.cvvdp_automatic = entry.cvvdp_automatic;
+    companion.scale_direction_pinned = entry.scale_direction_pinned;
+    companion.film_grain_twin_of = entry.film_grain_twin_of;
+    companion.cvvdp_display_of = entry.cvvdp_display_of;
     // A frame rate entered for its file reaches it too (enter_frame_rate):
     // not asked for it on its own as it is added.
     companion.frame_rate_asked = true;
-    // It decodes the same file as the row it came from; what differs, the
-    // saved scores tell apart through the options or the film grain.
-    companion.media_path = original->identity_path();
     companion.video_info = original->video_info;
-    differ(companion);
-    set_row_info(new_row, std::optional<VideoInfo>(companion.video_info));
+    if (entry.with_film_grain && companion.video_info) {
+        companion.video_info->with_film_grain = entry.with_film_grain;
+    }
+    if (companion.options.resample_test) {
+        // A resolution test's display: what it scales the reference to, as its test's row.
+        set_resample_row_info(new_row, *companion.options.resample_test);
+    } else {
+        set_row_info(new_row, std::optional<VideoInfo>(companion.video_info));
+    }
     // Drawn again with the copied choices: the row was drawn with the
     // defaults when added.
     set_row_metrics(new_row);
-    start_cache_lookup({path});
+    start_cache_lookup({entry.path});
     return new_row;
 }
 
@@ -428,34 +460,21 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     // By value: adding rows does not change these, but the selection can.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (row_data.options.resample_test) {
-            continue;  // a resolution test scales the reference itself, in no direction
+        if (!row_data.video_info) {
+            continue;  // not read yet
         }
-        if (row_data.cvvdp_display_of) {
-            continue;  // a row scoring another display: its own row is the one to test both ways
+        // None for a resolution test (it scales the reference itself, in no
+        // direction), a row scoring another display (its own row is the one
+        // to test both ways), a companion already (the row it was made from
+        // is the other direction: without this, "Test both" on a companion
+        // adds a needless third row named "x [upscale-...] [downscale-...]"),
+        // or a video of the reference's size (both directions are alike).
+        const std::optional<ComparisonEntry> companion =
+            opposite_direction_entry(entry_of(row_data), *row_data.video_info, *source_info_);
+        if (!companion || row_index_of_path(companion->path)) {
+            continue;  // or already added
         }
-        if (row_data.scale_direction_pinned) {
-            // Already a companion row: the row it was made from is the other
-            // direction, so the pair is complete. Without this, "Test both" on
-            // a companion adds a needless third row named "x [upscale-...]
-            // [downscale-...]".
-            continue;
-        }
-        const std::optional<VideoInfo>& info = row_data.video_info;
-        if (!info || (info->width == source_info_->width && info->height == source_info_->height)) {
-            continue;  // not read yet, or the same size, so both directions are alike
-        }
-        const ScaleDirection opposite = row_data.options.scale_direction == ScaleDirection::source_to_distorted
-                                            ? ScaleDirection::distorted_to_source
-                                            : ScaleDirection::source_to_distorted;
-        const std::filesystem::path path = synthetic_scale_direction_variant_path(row_data.path, opposite);
-        if (row_index_of_path(path)) {
-            continue;  // already added
-        }
-        add_companion_row(row, path, [opposite](RowData& companion) {
-            companion.options.scale_direction = opposite;
-            companion.scale_direction_pinned = true;
-        });
+        add_companion_row(row, *companion);
         ++added;
     }
     if (added == 0) {
@@ -763,40 +782,25 @@ void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const Cvvd
     // By value: adding rows does not change these, but the selection can.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (row_data.cvvdp_display_of || row_data.options.resample_test) {
-            continue;  // a display row already, or a resolution test (as "Test both" leaves them)
-        }
         if (!row_data.video_info) {
             // Not read (yet): its display row would copy no video, and stay
             // "Probe failed" when it is read. As "Test both" leaves it.
             continue;
         }
-        CvvdpSettings settings = row_data.cvvdp;
-        settings.display = preset.settings.display;  // whether the video fills the display stays its own
-        const std::filesystem::path path = synthetic_cvvdp_display_variant_path(row_data.path, preset.name);
-        if (settings.same_as(row_data.cvvdp) || row_index_of_path(path)) {
-            continue;  // the row's own display, or one added already
+        // Whether the video fills the display stays the row's own. None for a
+        // display row already or the row's own display.
+        const std::optional<ComparisonEntry> display_row =
+            cvvdp_display_entry(entry_of(row_data), preset.name, preset.settings.display);
+        if (!display_row || row_index_of_path(display_row->path)) {
+            continue;  // or one added already
         }
-        const std::filesystem::path parent = row_data.path;
-        add_companion_row(row, path, [&](RowData& display_row) {
-            display_row.cvvdp = settings;
-            display_row.cvvdp_preset = preset.name;
-            display_row.cvvdp_automatic = false;
-            display_row.cvvdp_display_of = parent;
-            VmafOptions& options = display_row.options;
-            for (const std::string_view key : switched_metrics()) {
-                options.set_metric_enabled(key, false);
-            }
-            options.extra_features.clear();
-            display_row.extra_metric_keys = {"cvvdp"};
-        });
+        add_companion_row(row, *display_row);
         ++added;
     }
     const QString display = preset_label(preset);
     if (added == 0) {
         dialogs_.inform(app::tr("Nothing to add"),
-                        app::tr("The selected rows already score CVVDP on {display}, are resolution tests, which "
-                                "score one display only, or have not been read.",
+                        app::tr("The selected rows already score CVVDP on {display}, or have not been read.",
                                 {{"display", display}}));
         return;
     }
@@ -893,10 +897,12 @@ void MainWindow::offer_film_grain_twins(const std::vector<std::filesystem::path>
         if (!row) {
             return nullptr;
         }
-        // Not a twin itself, nor a row that has one (film_grain_twinned).
+        // One the film grain twin builder takes (not a twin itself), and not
+        // a row that has one (film_grain_twinned).
         const RowData& row_data = *rows_[static_cast<std::size_t>(*row)];
-        const bool can = !row_data.options.resample_test && !row_data.cvvdp_display_of && row_data.video_info &&
-                         film_grain_choosable(*row_data.video_info) && !film_grain_twinned(row_data);
+        ComparisonEntry entry = entry_of(row_data);
+        const bool can =
+            row_data.video_info && !film_grain_twinned(row_data) && film_grain_twin_entry(entry, *row_data.video_info);
         return can ? &row_data : nullptr;
     };
     for (const std::filesystem::path& path : paths) {
@@ -927,18 +933,17 @@ void MainWindow::add_film_grain_twin(int row) {
     // choice are the same scores), so that being asked at Calculate metrics
     // cannot make the two alike.
     const RowData& original = *rows_[static_cast<std::size_t>(row)];
-    const bool with = effective_film_grain(*original.video_info).scoring == GrainScoring::with;
-    const std::filesystem::path original_path = original.path;
-    start_cache_lookup(choose_film_grain({row}, false, with));
-    add_companion_row(row, synthetic_film_grain_variant_path(original_path, !with),
-                      [&original_path, with](RowData& twin) {
-                          twin.film_grain_twin_of = original_path;
-                          twin.video_info->with_film_grain = !with;
-                      });
+    ComparisonEntry entry = entry_of(original);
+    const std::optional<ComparisonEntry> twin = film_grain_twin_entry(entry, *original.video_info);
+    if (!twin) {
+        return;  // offered only for a row that can have one (offer_film_grain_twins)
+    }
+    start_cache_lookup(choose_film_grain({row}, false, *entry.with_film_grain));
+    add_companion_row(row, *twin);
     show_panel_film_grain();  // a selected original row's choice is now held
     notify_done(app::tr("Added {name} again, scored with the other film grain choice -- check it and click "
                         "Calculate metrics.",
-                        {{"name", name_of(original_path)}}));
+                        {{"name", name_of(entry.path)}}));
 }
 
 bool MainWindow::film_grain_twinned(const RowData& row_data) const {

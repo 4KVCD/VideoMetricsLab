@@ -54,6 +54,7 @@
 #include "worst_frame_list.h"
 #include "vml/score_summary.h"
 #include "vml/analysis_request.h"
+#include "vml/comparison_list.h"
 #include "vml/cvvdp.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/job_runner.h"
@@ -631,7 +632,10 @@ private:
     void on_panel_field_edited(const QString& field);
     void on_model_changed(int index);
     void on_scale_direction_combo_changed(int index);
-    int add_companion_row(int row, const std::filesystem::path& path, const std::function<void(RowData&)>& differ);
+    // `row_data` as a comparison list entry, for the variant builders
+    // (comparison_list.h), which the command line's test videos follow too.
+    static ComparisonEntry entry_of(const RowData& row_data);
+    int add_companion_row(int row, const ComparisonEntry& entry);
     void add_opposite_scale_direction_rows(const std::vector<int>& rows);
     void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
                      const std::optional<std::vector<int>>& rows = std::nullopt,

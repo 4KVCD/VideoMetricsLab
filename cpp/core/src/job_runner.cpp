@@ -1424,8 +1424,9 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->scale_direction = options_.scale_direction;
             result->scale_algorithm = options_.scale_algorithm;
             result->compared_frame_count = perceptual->compared_frame_count;
-            if (options_.resample_test) {  // as resample_test_on_gpu's
-                result->distorted = synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test);
+            if (options_.resample_test) {  // as resample_test_on_gpu's, named by the job where it is
+                result->distorted = job_.result_distorted_path.value_or(
+                    synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test));
                 result->resample_target = options_.resample_test;
                 result->scale_algorithm = options_.resample_test->scaler;
             }
@@ -1984,7 +1985,12 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
                               const ProgressCallback& on_progress, const StatusCallback& on_status,
                               const CancelToken& cancel) {
     if (options.resample_test) {
-        return run_resample_test(environment, job.source_info, options, on_progress, on_status, cancel);
+        // Named by the job, as run_vmaf's results are: another display's run
+        // of a resolution test carries that display's name, not the test's.
+        ComparisonResult result =
+            run_resample_test(environment, job.source_info, options, on_progress, on_status, cancel);
+        result.distorted = job.result_distorted_path.value_or(result.distorted);
+        return result;
     }
     return run_vmaf(environment, job.source_info, job.distorted_info, options, on_progress, on_status, cancel,
                     job.result_distorted_path, job.gpu_answers.engine);

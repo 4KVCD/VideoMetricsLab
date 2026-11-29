@@ -71,7 +71,8 @@ TEST(ComparisonList, ScaleAndFilmGrainVariantsNameWhatTheyChange) {
 }
 
 // CVVDP on another display scores CVVDP alone, on that display, filled as
-// its entry's; never on the entry's own display, nor of a display entry.
+// its entry's; never on the entry's own display (an automatic one's too),
+// nor of a display entry. A resolution test's stays a resolution test.
 TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     const VideoInfo test = video("test.mkv", 1920, 1080);
     ComparisonEntry own = entry_for(test);
@@ -90,6 +91,17 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     EXPECT_EQ(other->cvvdp_display_of, std::filesystem::path("test.mkv"));
     EXPECT_EQ(other->path, std::filesystem::path("test [CVVDP on TV].mkv"));
     EXPECT_FALSE(cvvdp_display_entry(*other, "TV 2", own.cvvdp.display));
+    ComparisonEntry automatic = own;
+    automatic.cvvdp_automatic = true;
+    EXPECT_FALSE(cvvdp_display_entry(automatic, "same", automatic.cvvdp.display));
+
+    const VideoInfo reference = video("ref.mkv", 3840, 2160);
+    const ResolutionTest resolution = resolution_test_entry(entry_for(reference), reference, 1280, "lanczos");
+    const std::optional<ComparisonEntry> test_on_tv = cvvdp_display_entry(resolution.entry, "TV", tv);
+    ASSERT_TRUE(test_on_tv);
+    EXPECT_EQ(test_on_tv->options.resample_test, resolution.entry.options.resample_test);
+    EXPECT_EQ(test_on_tv->media_path, std::filesystem::path("ref.mkv"));
+    EXPECT_EQ(test_on_tv->cvvdp_display_of, resolution.entry.path);
 }
 
 // A resolution test decodes the reference, at an even width it can have, by

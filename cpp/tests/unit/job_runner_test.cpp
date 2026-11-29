@@ -711,6 +711,32 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
     EXPECT_EQ(result.metric_results.frame("ssimulacra2")->frame, (std::vector<int>{0, 3, 6}));
 }
 
+// A resolution test's run of CVVDP on another display is named by its job
+// (that display's row), not as the test's own run is.
+TEST(JobRunner, AResolutionTestsRunIsNamedByItsJob) {
+    VmafJob job = job_of({});
+    job.source_info.path = "reference.mkv";
+    job.distorted_info.path = "reference.mkv";
+    job.options.resample_test = resample_target_of_width(1280);
+    job.result_distorted_path = "reference [downscale-720p-upscale] [CVVDP on TV].mkv";
+    job.metric_keys = {"cvvdp"};
+    job.tasks = {{std::string(perceptual_task), {"cvvdp"}}};
+    const std::vector<VmafJob> jobs{job};
+    Reported reported;
+    run_jobs(
+        jobs, reported.events(),
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&,
+           const CancelToken&) -> ComparisonResult { throw std::logic_error("no FFmpeg task"); },
+        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
+            return output_with({{"cvvdp", {0, 1}}}, 2);
+        },
+        false, CancelToken());
+
+    ASSERT_EQ(reported.finished.size(), 1u);
+    EXPECT_EQ(reported.finished.at(0).distorted, *job.result_distorted_path);
+    EXPECT_TRUE(reported.finished.at(0).resample_target);
+}
+
 // A run that keeps all of FFmpeg's metrics from the saved scores builds on
 // the saved result, but with its videos' film grain as the run reads and
 // scores them: one saved before either was known has none, and the new

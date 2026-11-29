@@ -200,6 +200,8 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     }
     if (result.resample_target) {
         row_data.media_path = result.source_info.path;  // what the test decodes
+        // Another display's run of a resolution test: again of its test's row.
+        row_data.cvvdp_display_of = cvvdp_display_variant_parent(result.distorted);
     } else if (const std::optional<std::filesystem::path> parent = cvvdp_display_variant_parent(result.distorted)) {
         // Another display's run: again of the row it scored the display for,
         // a film grain twin's with the twin's choice held.

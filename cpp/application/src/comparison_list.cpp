@@ -53,7 +53,7 @@ std::optional<ComparisonEntry> cvvdp_display_entry(const ComparisonEntry& entry,
                                                    const CvvdpDisplay& display) {
     CvvdpSettings settings = entry.cvvdp;
     settings.display = display;
-    if (entry.cvvdp_display_of || (!entry.cvvdp_automatic && settings.same_as(entry.cvvdp))) {
+    if (entry.cvvdp_display_of || settings.same_as(entry.cvvdp)) {
         return std::nullopt;
     }
     ComparisonEntry other = variant_of(entry, synthetic_cvvdp_display_variant_path(entry.path, preset));
