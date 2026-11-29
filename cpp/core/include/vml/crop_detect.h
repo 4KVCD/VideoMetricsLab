@@ -182,4 +182,19 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
     const std::optional<std::string>& source_hwaccel, const std::optional<std::string>& test_hwaccel,
     const std::string& scale_algorithm);
 
+// The crops black bars `mode` (Auto or Source only) compares for a pair from each file's own box (detect_crop;
+// either may be unknown: its detection failed), as crops_for gives a run: crops_placed's, where that needs no
+// pictures decoded (crops_need_pictures) or `ffmpeg` is given to decode them; otherwise crops_from_detected's, the
+// boxes alone. With the source's box unknown, Source only cuts nothing and Auto gives common_picture's. A pair of
+// one file with itself (a resolution test) keeps each box. Frame Compare's for a video not scored yet. Throws
+// Cancelled.
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_of_files(
+    CropMode mode, const VideoInfo& source, const VideoInfo& test, const std::optional<CropBox>& source_box,
+    const std::optional<CropBox>& test_box, const std::string* ffmpeg = nullptr, const CancelToken* cancel = nullptr);
+
+// Whether crops_of_files decodes pictures of the two videos for these boxes (placed_by_content): a caller that
+// must not wait for them asks for them on a thread of its own.
+bool crops_need_pictures(CropMode mode, const VideoInfo& source, const VideoInfo& test,
+                         const std::optional<CropBox>& source_box, const std::optional<CropBox>& test_box);
+
 }  // namespace vml

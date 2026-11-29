@@ -1924,4 +1924,37 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_placed(
     return placed;
 }
 
+bool crops_need_pictures(CropMode mode, const VideoInfo& source, const VideoInfo& test,
+                         const std::optional<CropBox>& source_box, const std::optional<CropBox>& test_box) {
+    const bool source_only = mode == CropMode::source_only;
+    if (test.path == source.path || !source_box || (!source_only && !test_box)) {
+        return false;
+    }
+    return placed_by_content(mode, source, test, *source_box, source_only ? std::nullopt : test_box);
+}
+
+std::pair<std::optional<CropBox>, std::optional<CropBox>> crops_of_files(
+    CropMode mode, const VideoInfo& source, const VideoInfo& test, const std::optional<CropBox>& source_box,
+    const std::optional<CropBox>& test_box, const std::string* ffmpeg, const CancelToken* cancel) {
+    if (test.path == source.path) {
+        return {source_box, test_box};
+    }
+    const bool source_only = mode == CropMode::source_only;
+    if (!source_box) {
+        return source_only ? std::pair<std::optional<CropBox>, std::optional<CropBox>>{}
+                           : common_picture(source, test, source_box, test_box);
+    }
+    if (!source_only && !test_box) {
+        return common_picture(source, test, source_box, test_box);
+    }
+    // (Source only places the test's full frame: its own box plays no part.)
+    const std::optional<CropBox> placed_test_box = source_only ? std::nullopt : test_box;
+    if (ffmpeg == nullptr && placed_by_content(mode, source, test, *source_box, placed_test_box)) {
+        return crops_from_detected(mode, false, source, test, *source_box, placed_test_box);
+    }
+    const CancelToken none;
+    return crops_placed(mode, ffmpeg != nullptr ? *ffmpeg : "", source, test, *source_box, placed_test_box,
+                        cancel != nullptr ? *cancel : none, std::nullopt, std::nullopt, "");
+}
+
 }  // namespace vml
