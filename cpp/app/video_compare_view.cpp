@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <mutex>
 #include <utility>
 
 #include "i18n.h"
@@ -36,37 +35,7 @@ constexpr int settled_tick_ms = 100;
 // slower than real time would restart it at every frame, breaking the sound
 // into pieces.
 constexpr double audio_resume_seconds = 1.0;
-// How long a video file found on disk counts as there (can_play is asked at
-// every frame played, which would ask the disk as often).
-constexpr double found_for_seconds = 2.0;
-
 const QColor background = video_surround();  // black (video_surround.h)
-
-// Whether `path` is a file: found less than found_for_seconds ago, or on disk
-// now. A file found missing is looked for again at once.
-bool found_on_disk(const std::filesystem::path& path) {
-    static std::mutex mutex;
-    static std::map<std::filesystem::path, double> found;
-    const double now = seconds_now();
-    {
-        const std::lock_guard lock(mutex);
-        if (const auto known = found.find(path); known != found.end() && now - known->second < found_for_seconds) {
-            return true;
-        }
-    }
-    std::error_code error;
-    const bool there = std::filesystem::is_regular_file(path, error);
-    const std::lock_guard lock(mutex);
-    if (!there) {
-        found.erase(path);
-        return false;
-    }
-    if (found.size() > 256) {
-        found.clear();
-    }
-    found[path] = now;
-    return true;
-}
 
 std::string crop_text(const std::optional<CropBox>& crop) {
     return crop ? std::to_string(crop->w) + "," + std::to_string(crop->h) + "," + std::to_string(crop->x) + "," +
@@ -427,7 +396,12 @@ bool VideoCompareView::decode_size_changes(std::optional<Size> maximum) const {
 
 // --------------------------------------------------------------- playing
 
-std::pair<bool, std::string> VideoCompareView::can_play(const FrameComparison& comparison) {
+bool VideoCompareView::found_on_disk(const std::filesystem::path& path) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(path, error);
+}
+
+std::pair<bool, std::string> VideoCompareView::can_play(const FrameComparison& comparison, const Found& found) {
     if (comparison.resample_target) {
         return {false,
                 "Video playback is unavailable for synthetic resolution tests; their processed frames are displayed "
@@ -435,7 +409,7 @@ std::pair<bool, std::string> VideoCompareView::can_play(const FrameComparison& c
     }
     for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
         const std::filesystem::path& path = frame_input_path(comparison, side);
-        if (!found_on_disk(path)) {
+        if (!found(path)) {
             return {false, "Video file is missing: " + platform::path_text(path)};
         }
     }
@@ -531,7 +505,7 @@ std::vector<QThread*> VideoCompareView::live_workers() const {
 bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, bool playing,
                             const PreviewColorSettings& colors, const std::vector<FrameComparison>& series,
                             bool source_native) {
-    if (const auto [available, reason] = can_play(comparison); !available) {
+    if (const auto [available, reason] = can_play(comparison, found_); !available) {
         clear();
         emit status_changed(QString::fromStdString(reason));
         return false;
