@@ -35,6 +35,7 @@
 #include "vml/append.h"
 #include "vml/bd_rate_report.h"
 #include "vml/cancel.h"
+#include "vml/comparison_list.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
@@ -1356,23 +1357,18 @@ public:
     std::optional<std::string> command_wrong;
 
 private:
-    void leave_out_cvvdp_if_unable(TestVideo& video) const;
+    void leave_out_cvvdp_if_unable(TestVideo& video, const VmafOptions& options) const;
     void leave_out_hdr_vmaf_if_not_pq(TestVideo& video) const;
     void add_colour_notes(TestVideo& video) const;
     void add_film_grain_notes(TestVideo& video) const;
-    // One way a test video is compared: --scale-to both and --film-grain
-    // both compare a file more than once.
-    struct Pairing {
-        std::optional<ScaleDirection> scale_direction;
-        std::optional<bool> with_film_grain;
-        std::string variant;  // TestVideo::variant
-    };
-    std::vector<Pairing> pairings_of(const VideoInfo& info);
-    std::optional<std::string> plan_pairing(const std::filesystem::path& path, const VideoInfo& info,
-                                            const Pairing& pairing, const std::string& ffmpeg);
-    VmafOptions options_of(const TestVideo& video) const;
-    std::optional<std::string> queue_jobs(TestVideo& video, const std::string& ffmpeg);
-    void queue_other_displays(TestVideo& video);
+    // The comparison every entry starts from: the command's options,
+    // metrics and CVVDP display, for the video at `path`.
+    ComparisonEntry entry_for(const std::filesystem::path& path) const;
+    std::vector<ComparisonEntry> entries_of(const std::filesystem::path& path, const VideoInfo& info);
+    std::optional<std::string> plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
+                                          const std::string& ffmpeg);
+    std::optional<std::string> queue_jobs(TestVideo& video, const ComparisonEntry& entry, const std::string& ffmpeg);
+    void queue_other_displays(TestVideo& video, const ComparisonEntry& entry);
     // Whether `video`'s scores may be read from the saved scores: those it
     // would save (TestVideo::save_scores).
     bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
@@ -1464,55 +1460,85 @@ std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& 
     // Read once: each way it is compared is a video of its own from here.
     const VideoInfo info = *std::move(video.info);
     videos.pop_back();
-    for (const Pairing& pairing : pairings_of(info)) {
-        if (std::optional<std::string> missing = plan_pairing(path, info, pairing, ffmpeg)) {
+    for (const ComparisonEntry& entry : entries_of(path, info)) {
+        if (std::optional<std::string> missing = plan_entry(entry, info, ffmpeg)) {
             return missing;
         }
     }
     return std::nullopt;
 }
 
-// The ways `info`'s video is compared: once, or with --scale-to both a
+ComparisonEntry ComparisonPlanner::entry_for(const std::filesystem::path& path) const {
+    ComparisonEntry entry;
+    entry.path = path;
+    entry.options = row_options(arguments_, settings_, asked_);
+    entry.metrics = asked_;
+    entry.backends = backends_;
+    if (displays_.empty()) {
+        // Automatic: the reference's display, once it is read as compared
+        // (with the test video's colour tags where it has none).
+        entry.cvvdp_automatic = true;
+        entry.cvvdp.resize_to_display = arguments_.cvvdp_fill;
+    } else {
+        entry.cvvdp_preset = displays_.front().first;
+        entry.cvvdp = displays_.front().second;
+    }
+    return entry;
+}
+
+// The comparisons of `info`'s video: its own, and with --scale-to both a
 // video of another size also the other way, and with --film-grain both a
 // video whose grain can be scored either way also with the other choice
 // (each way of both, with both), as the window's "Test both directions"
-// and film grain twin rows: the first as --scale-to test and the film grain
-// default, named as its file, the others after it.
-std::vector<ComparisonPlanner::Pairing> ComparisonPlanner::pairings_of(const VideoInfo& info) {
-    std::vector<Pairing> pairings(1);
-    if (arguments_.scale_to == "both" && (info.width != source_.width || info.height != source_.height)) {
-        scale_paired_ = true;
-        pairings = {{ScaleDirection::source_to_distorted, std::nullopt, ""},
-                    {ScaleDirection::distorted_to_source, std::nullopt,
-                     std::string(scale_direction_variant_suffix(ScaleDirection::distorted_to_source))}};
-    }
-    if (arguments_.film_grain == "both" && film_grain_choosable(info)) {
-        film_grain_paired_ = true;
-        // The first is given its choice as it is scored now (with and no
-        // choice are the same scores), as the window's own row is.
-        const bool with = effective_film_grain(info).scoring == GrainScoring::with;
-        std::vector<Pairing> both;
-        for (const Pairing& pairing : pairings) {
-            both.push_back({pairing.scale_direction, with, pairing.variant});
-            both.push_back(
-                {pairing.scale_direction, !with, pairing.variant + std::string(film_grain_variant_suffix(!with))});
+// and film grain twin rows: in the order compared, its own, its twin, the
+// other direction, that one's twin.
+std::vector<ComparisonEntry> ComparisonPlanner::entries_of(const std::filesystem::path& path, const VideoInfo& info) {
+    std::vector<ComparisonEntry> entries{entry_for(path)};
+    if (arguments_.scale_to == "both") {
+        if (std::optional<ComparisonEntry> opposite = opposite_direction_entry(entries.front(), info, source_)) {
+            scale_paired_ = true;
+            entries.push_back(*std::move(opposite));
         }
-        pairings = std::move(both);
     }
-    return pairings;
+    if (arguments_.film_grain == "both") {
+        std::vector<ComparisonEntry> with_twins;
+        for (ComparisonEntry& entry : entries) {
+            std::optional<ComparisonEntry> twin = film_grain_twin_entry(entry, info);
+            with_twins.push_back(std::move(entry));
+            if (twin) {
+                film_grain_paired_ = true;
+                with_twins.push_back(*std::move(twin));
+            }
+        }
+        entries = std::move(with_twins);
+    }
+    return entries;
 }
 
-// Plans `path`, read as `info`, compared one of the ways pairings_of gives.
-std::optional<std::string> ComparisonPlanner::plan_pairing(const std::filesystem::path& path, const VideoInfo& info,
-                                                           const Pairing& pairing, const std::string& ffmpeg) {
-    TestVideo& video = videos.emplace_back();
-    video.path = path;
-    video.info = info;
-    if (pairing.with_film_grain) {
-        video.info->with_film_grain = pairing.with_film_grain;
+// What `entry`'s name adds to its file's, as the reports name it: the other
+// scale direction's, then the other film grain choice's (" [without film
+// grain]").
+std::string variant_suffix(const ComparisonEntry& entry) {
+    std::string variant;
+    if (entry.scale_direction_pinned) {
+        variant += scale_direction_variant_suffix(entry.options.scale_direction);
     }
-    video.scale_direction = pairing.scale_direction;
-    video.variant = pairing.variant;
+    if (entry.film_grain_twin_of) {
+        variant += film_grain_variant_suffix(*entry.with_film_grain);
+    }
+    return variant;
+}
+
+// Plans `entry`, its video read as `info`.
+std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& entry, const VideoInfo& info,
+                                                         const std::string& ffmpeg) {
+    TestVideo& video = videos.emplace_back();
+    video.path = entry.identity_path();
+    video.info = info;
+    if (entry.with_film_grain) {
+        video.info->with_film_grain = entry.with_film_grain;
+    }
+    video.variant = variant_suffix(entry);
     video.source = source_;
     if (!arguments_.colour) {
         if (take_colour_tags(*video.info, source_)) {
@@ -1529,8 +1555,8 @@ std::optional<std::string> ComparisonPlanner::plan_pairing(const std::filesystem
     note_argument_use(*video.info);
     test_video_read_ = true;
     add_film_grain_notes(video);
-    video.metrics = asked_;
-    leave_out_cvvdp_if_unable(video);
+    video.metrics = entry.metrics;
+    leave_out_cvvdp_if_unable(video, entry.options);
     leave_out_hdr_vmaf_if_not_pq(video);
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
@@ -1542,7 +1568,7 @@ std::optional<std::string> ComparisonPlanner::plan_pairing(const std::filesystem
         video.note(codes::sdr_display, *note);
     }
     try {
-        return queue_jobs(video, ffmpeg);
+        return queue_jobs(video, entry, ffmpeg);
     } catch (const std::exception& error) {
         video.error = error.what();
         video.error_code = codes::not_comparable;
@@ -1555,30 +1581,29 @@ std::optional<std::string> ComparisonPlanner::plan_pairing(const std::filesystem
 
 std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
     const Size reference(source_.width, source_.height);
+    const ComparisonEntry base = entry_for(source_.path);
     for (const auto& [width, scaler] : arguments_.resolution_tests) {
         // As the window's dialog takes a width: even, within the widths
         // this reference can have, which may not be the one typed.
-        const int tested = resample_size_for_width(width, reference).first;
-        ResampleTarget target = resample_target_of_width(tested);
-        target.scaler = scaler;
-        const std::filesystem::path path = synthetic_resample_distorted_path(source_.path, target);
-        if (std::ranges::any_of(videos, [&path](const TestVideo& video) { return video.path == path; })) {
+        const ResolutionTest test = resolution_test_entry(base, source_, width, scaler);
+        const ComparisonEntry& entry = test.entry;
+        if (std::ranges::any_of(videos, [&entry](const TestVideo& video) { return video.path == entry.path; })) {
             continue;  // another width given that is tested at the same one
         }
         TestVideo& video = videos.emplace_back();
-        video.path = path;
-        video.media_path = source_.path;
-        video.resample_test = target;
+        video.path = entry.path;
+        video.media_path = entry.media_path;
+        video.resample_test = entry.options.resample_test;
         video.info = source_;
         video.source = source_;
-        if (resample_smallest_width(reference) > resample_largest_width(reference)) {
+        if (!resolution_test_possible(source_)) {
             video.error = "the reference is too small for a resolution test";
             video.error_code = codes::not_comparable;
             continue;
         }
-        if (tested != width) {
+        if (test.tested != width) {
             video.note(codes::resolution_test_width,
-                       "--resolution-test " + std::to_string(width) + ": tested at " + std::to_string(tested) +
+                       "--resolution-test " + std::to_string(width) + ": tested at " + std::to_string(test.tested) +
                            " pixels wide, as a resolution test of this reference is even and from " +
                            std::to_string(resample_smallest_width(reference)) + " to " +
                            std::to_string(resample_largest_width(reference)) + " wide");
@@ -1587,8 +1612,8 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::s
         // --colour, nor of a raw stream or raw YUV file.
         video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
         add_film_grain_notes(video);
-        video.metrics = asked_;
-        leave_out_cvvdp_if_unable(video);
+        video.metrics = entry.metrics;
+        leave_out_cvvdp_if_unable(video, entry.options);
         leave_out_hdr_vmaf_if_not_pq(video);
         if (video.metrics.empty()) {
             video.error = "none of the metrics asked for can be calculated for it";
@@ -1600,7 +1625,7 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::s
             video.note(codes::sdr_display, *note);
         }
         try {
-            if (std::optional<std::string> missing = queue_jobs(video, ffmpeg)) {
+            if (std::optional<std::string> missing = queue_jobs(video, entry, ffmpeg)) {
                 return missing;
             }
         } catch (const std::exception& error) {
@@ -1621,16 +1646,16 @@ std::vector<TestVideo*> ComparisonPlanner::job_targets() {
 }
 
 // CVVDP left out of `video`'s metrics, with a note why, where it cannot be
-// calculated: with --subsample above 1, or with no GPU the run's Vship build
-// can use.
-void ComparisonPlanner::leave_out_cvvdp_if_unable(TestVideo& video) const {
+// calculated with `options`: with --subsample above 1, or with no GPU their
+// Vship build can use.
+void ComparisonPlanner::leave_out_cvvdp_if_unable(TestVideo& video, const VmafOptions& options) const {
     if (std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") == video.metrics.end()) {
         return;
     }
-    const VshipBuild build = vship_build(arguments_, settings_);
+    const VshipBuild build = options.vship_build;
     std::optional<std::string> reason;
     const char* code = codes::needs_every_frame;
-    if (arguments_.subsample > 1) {
+    if (options.n_subsample > 1) {
         reason = "CVVDP needs every frame: it is not calculated with --subsample above 1";
     } else if (!detect_vship_device(build, gpu_probes_token()).first) {
         reason = "CVVDP is calculated on the GPU only, and no GPU that " + std::string(vship_build_label(build)) +
@@ -1759,70 +1784,65 @@ std::vector<std::string> ComparisonPlanner::unused_argument_notes() const {
     return notes;
 }
 
-// `video`'s options: the command's, in its own scale direction where it has one.
-VmafOptions ComparisonPlanner::options_of(const TestVideo& video) const {
-    VmafOptions options = row_options(arguments_, settings_, video.metrics);
-    if (video.scale_direction) {
-        options.scale_direction = *video.scale_direction;
-    }
-    if (video.resample_test) {  // scaled by its own algorithm, as the window's row says
-        options.resample_test = video.resample_test;
-        options.scale_algorithm = video.resample_test->scaler;
-    }
-    return options;
-}
-
 // Queues the jobs that compare `video`, checked against the reference
 // first: its own, unless everything is saved, and CVVDP on each further
 // display. `ffmpeg` is asked which decoders this PC has, where a video may be
 // decoded on the GPU. Returns what the command line cannot do yet of its own
 // job, or nothing; throws when the two videos cannot be compared as asked.
-std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const std::string& ffmpeg) {
-    video.options = options_of(video);
+std::optional<std::string> ComparisonPlanner::queue_jobs(TestVideo& video, const ComparisonEntry& entry,
+                                                         const std::string& ffmpeg) {
+    video.options = options_for_metrics(entry.options, video.metrics);
     // Its options with the model resolved go to the job; video.options
     // (none) stay what its saved scores are looked up by.
     PairSetup setup = pair_setup(video.source, *video.info, video.options, ffmpeg);
     const bool cvvdp = std::find(video.metrics.begin(), video.metrics.end(), "cvvdp") != video.metrics.end();
     // By the reference as it is read here: with the test video's tags where
     // it has none, or --colour's.
-    const CvvdpDisplayChoice display = display_for(displays_, video.source, arguments_.cvvdp_fill);
+    const CvvdpDisplayChoice display = entry.cvvdp_automatic
+                                           ? display_for({}, video.source, entry.cvvdp.resize_to_display)
+                                           : CvvdpDisplayChoice(entry.cvvdp_preset, entry.cvvdp);
     if (cvvdp) {
         video.display = display.first;
     }
     const std::size_t queued = jobs.size();
-    if (std::optional<std::string> missing = queue(video, video.source, std::move(setup), backends_, display.second,
-                                                   reads_saved(video), save_, cache_folder_, jobs)) {
+    if (std::optional<std::string> missing = queue(video, video.source, std::move(setup), entry.backends,
+                                                   display.second, reads_saved(video), save_, cache_folder_, jobs)) {
         return missing;
     }
     if (jobs.size() > queued) {
         job_videos_.emplace_back(videos.size() - 1, std::nullopt);
     }
     if (cvvdp) {
-        queue_other_displays(video);
+        queue_other_displays(video, entry);
     }
     return std::nullopt;
 }
 
-// CVVDP on each further display: a comparison of its own, of CVVDP alone.
-void ComparisonPlanner::queue_other_displays(TestVideo& video) {
+// CVVDP on each further display: a comparison of its own, of CVVDP alone
+// (cvvdp_display_entry), named and saved as `video`, which `entry` planned.
+void ComparisonPlanner::queue_other_displays(TestVideo& video, const ComparisonEntry& entry) {
     for (std::size_t display = 1; display < displays_.size(); ++display) {
+        const std::optional<ComparisonEntry> on_display =
+            cvvdp_display_entry(entry, displays_[display].first, displays_[display].second.display);
+        if (!on_display) {
+            continue;  // the video's own display
+        }
         TestVideo& other = video.other_displays.emplace_back();
         other.path = video.path;
         other.info = video.info;
         other.source = video.source;
         other.colours_taken = video.colours_taken;
-        other.metrics = {"cvvdp"};
-        other.display = displays_[display].first;
+        other.metrics = on_display->metrics;
+        other.display = on_display->cvvdp_preset;
         other.for_display_only = true;
         other.save_scores = video.save_scores;
-        other.scale_direction = video.scale_direction;
         other.variant = video.variant;
         other.resample_test = video.resample_test;
         other.media_path = video.media_path;
-        other.options = options_of(other);
+        other.options = options_for_metrics(on_display->options, other.metrics);
         const std::size_t before = jobs.size();
         // CVVDP alone: no model, and nothing decoded for another metric to share.
-        queue(other, other.source, PairSetup{other.options, false}, backends_, displays_[display].second,
+        queue(other, other.source, PairSetup{other.options, false}, on_display->backends, on_display->cvvdp,
               reads_saved(other), save_, cache_folder_, jobs);
         if (jobs.size() > before) {
             job_videos_.emplace_back(videos.size() - 1, video.other_displays.size() - 1);

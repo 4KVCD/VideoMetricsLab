@@ -1,0 +1,112 @@
+// The variants a comparison list adds, by one set of rules for the window and
+// the command line (application/comparison_list.h).
+
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "vml/comparison_list.h"
+#include "vml/film_grain_detect.h"
+#include "vml/film_grain_scoring.h"
+
+namespace vml {
+namespace {
+
+VideoInfo video(const char* path, int width, int height) {
+    VideoInfo info;
+    info.path = path;
+    info.codec_name = "vvc";
+    info.pix_fmt = "yuv420p10le";
+    info.width = width;
+    info.height = height;
+    return info;
+}
+
+ComparisonEntry entry_for(const VideoInfo& info) {
+    ComparisonEntry entry;
+    entry.path = info.path;
+    entry.metrics = {"psnr", "cvvdp"};
+    entry.options.set_metric_enabled("psnr", true);
+    return entry;
+}
+
+// "Test both directions" and the film grain twin, made in the command line's
+// order: each decodes the test video's file, is named after what it changes,
+// and is not made again of what is already a variant.
+TEST(ComparisonList, ScaleAndFilmGrainVariantsNameWhatTheyChange) {
+    const VideoInfo reference = video("ref.mkv", 3840, 2160);
+    VideoInfo test = video("test.mkv", 1920, 1080);
+    test.film_grain = film_grain_h274;
+    ComparisonEntry own = entry_for(test);
+
+    EXPECT_FALSE(opposite_direction_entry(own, video("same.mkv", 3840, 2160), reference));
+    const std::optional<ComparisonEntry> twin = film_grain_twin_entry(own, test);
+    ASSERT_TRUE(twin);
+    EXPECT_EQ(own.with_film_grain, true);  // held: as scored now
+    EXPECT_EQ(twin->with_film_grain, false);
+    EXPECT_EQ(twin->path, std::filesystem::path("test [without film grain].mkv"));
+    EXPECT_EQ(twin->media_path, std::filesystem::path("test.mkv"));
+    EXPECT_EQ(twin->film_grain_twin_of, std::filesystem::path("test.mkv"));
+    ComparisonEntry twin_again = *twin;
+    EXPECT_FALSE(film_grain_twin_entry(twin_again, test));
+
+    const std::optional<ComparisonEntry> opposite = opposite_direction_entry(own, test, reference);
+    ASSERT_TRUE(opposite);
+    EXPECT_EQ(opposite->options.scale_direction, ScaleDirection::distorted_to_source);
+    EXPECT_TRUE(opposite->scale_direction_pinned);
+    EXPECT_FALSE(opposite_direction_entry(*opposite, test, reference));
+    ComparisonEntry opposite_own = *opposite;
+    const std::optional<ComparisonEntry> opposite_twin = film_grain_twin_entry(opposite_own, test);
+    ASSERT_TRUE(opposite_twin);
+    EXPECT_EQ(opposite_twin->path,
+              std::filesystem::path("test [upscale-distorted-to-source] [without film grain].mkv"));
+    EXPECT_EQ(opposite_twin->media_path, std::filesystem::path("test.mkv"));
+
+    VideoInfo no_grain = test;
+    no_grain.film_grain = 0u;
+    ComparisonEntry plain = entry_for(no_grain);
+    EXPECT_FALSE(film_grain_twin_entry(plain, no_grain));
+    EXPECT_FALSE(plain.with_film_grain);
+}
+
+// CVVDP on another display scores CVVDP alone, on that display, filled as
+// its entry's; never on the entry's own display, nor of a display entry.
+TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
+    const VideoInfo test = video("test.mkv", 1920, 1080);
+    ComparisonEntry own = entry_for(test);
+    own.cvvdp.resize_to_display = true;
+    CvvdpDisplay tv = own.cvvdp.display;
+    tv.peak_luminance = 1000.0;
+
+    EXPECT_FALSE(cvvdp_display_entry(own, "same", own.cvvdp.display));
+    const std::optional<ComparisonEntry> other = cvvdp_display_entry(own, "TV", tv);
+    ASSERT_TRUE(other);
+    EXPECT_EQ(other->metrics, std::vector<std::string>{"cvvdp"});
+    EXPECT_FALSE(other->options.metric_enabled("psnr"));
+    EXPECT_FALSE(other->options.compute_vmaf);
+    EXPECT_TRUE(other->cvvdp.resize_to_display);
+    EXPECT_EQ(other->cvvdp_preset, "TV");
+    EXPECT_EQ(other->cvvdp_display_of, std::filesystem::path("test.mkv"));
+    EXPECT_EQ(other->path, std::filesystem::path("test [CVVDP on TV].mkv"));
+    EXPECT_FALSE(cvvdp_display_entry(*other, "TV 2", own.cvvdp.display));
+}
+
+// A resolution test decodes the reference, at an even width it can have, by
+// its own scaler; a reference too small for one has none.
+TEST(ComparisonList, AResolutionTestDecodesTheReference) {
+    const VideoInfo reference = video("ref.mkv", 3840, 2160);
+    const ResolutionTest test = resolution_test_entry(entry_for(reference), reference, 1281, "lanczos");
+    EXPECT_EQ(test.tested, 1280);
+    ASSERT_TRUE(test.entry.options.resample_test);
+    EXPECT_EQ(test.entry.options.resample_test->width, 1280);
+    EXPECT_EQ(test.entry.options.resample_test->scaler, "lanczos");
+    EXPECT_EQ(test.entry.options.scale_algorithm, "lanczos");
+    EXPECT_EQ(test.entry.media_path, std::filesystem::path("ref.mkv"));
+    EXPECT_FALSE(opposite_direction_entry(test.entry, reference, video("other.mkv", 1920, 1080)));
+    EXPECT_TRUE(resolution_test_possible(reference));
+    EXPECT_FALSE(resolution_test_possible(video("tiny.mkv", 17, 10)));
+}
+
+}  // namespace
+}  // namespace vml

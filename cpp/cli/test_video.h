@@ -90,12 +90,11 @@ struct TestVideo {
     std::string file_name;
     std::string display;      // the preset CVVDP models, when CVVDP is asked for
     // For a file compared twice (--scale-to both, --film-grain both), as the
-    // window's "Test both directions" and film grain twin rows: the scale
-    // direction it was given in place of --scale-to's, and what its name adds
-    // to the file's for the second of the two (" [upscale-distorted-to-source]",
-    // " [without film grain]"), as the window names its row. Its film grain
-    // choice is its info's with_film_grain.
-    std::optional<ScaleDirection> scale_direction;
+    // window's "Test both directions" and film grain twin rows: what its
+    // name adds to the file's for the second of the two
+    // (" [upscale-distorted-to-source]", " [without film grain]"), as the
+    // window names its row. Its options hold its scale direction and its
+    // info's with_film_grain its film grain choice.
     std::string variant;
     // For a resolution test (--resolution-test): its target, and the file it
     // decodes, the reference, which its scores are saved under as the

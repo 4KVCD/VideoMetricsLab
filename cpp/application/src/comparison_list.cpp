@@ -1,0 +1,91 @@
+#include "vml/comparison_list.h"
+
+#include "vml/ffmpeg_run.h"
+#include "vml/film_grain_scoring.h"
+#include "vml/geometry.h"
+
+namespace vml {
+
+namespace {
+
+// A variant of `entry`: a copy under the made-up `path` that decodes the same
+// file, and so has the same saved scores but for what the variant changes.
+ComparisonEntry variant_of(const ComparisonEntry& entry, std::filesystem::path path) {
+    ComparisonEntry variant = entry;
+    variant.media_path = entry.identity_path();
+    variant.path = std::move(path);
+    return variant;
+}
+
+}  // namespace
+
+std::optional<ComparisonEntry> opposite_direction_entry(const ComparisonEntry& entry, const VideoInfo& info,
+                                                        const VideoInfo& reference) {
+    if (entry.options.resample_test || entry.cvvdp_display_of || entry.scale_direction_pinned ||
+        (info.width == reference.width && info.height == reference.height)) {
+        return std::nullopt;
+    }
+    const ScaleDirection opposite = entry.options.scale_direction == ScaleDirection::source_to_distorted
+                                        ? ScaleDirection::distorted_to_source
+                                        : ScaleDirection::source_to_distorted;
+    ComparisonEntry companion = variant_of(entry, synthetic_scale_direction_variant_path(entry.path, opposite));
+    companion.options.scale_direction = opposite;
+    companion.scale_direction_pinned = true;
+    return companion;
+}
+
+std::optional<ComparisonEntry> film_grain_twin_entry(ComparisonEntry& entry, const VideoInfo& info) {
+    if (entry.options.resample_test || entry.cvvdp_display_of || entry.film_grain_twin_of ||
+        !film_grain_choosable(info)) {
+        return std::nullopt;
+    }
+    // "With" and no choice are the same scores: the entry holds the one it
+    // has now.
+    const bool with = effective_film_grain(info).scoring == GrainScoring::with;
+    entry.with_film_grain = with;
+    ComparisonEntry twin = variant_of(entry, synthetic_film_grain_variant_path(entry.path, !with));
+    twin.with_film_grain = !with;
+    twin.film_grain_twin_of = entry.path;
+    return twin;
+}
+
+std::optional<ComparisonEntry> cvvdp_display_entry(const ComparisonEntry& entry, const std::string& preset,
+                                                   const CvvdpDisplay& display) {
+    CvvdpSettings settings = entry.cvvdp;
+    settings.display = display;
+    if (entry.cvvdp_display_of || (!entry.cvvdp_automatic && settings.same_as(entry.cvvdp))) {
+        return std::nullopt;
+    }
+    ComparisonEntry other = variant_of(entry, synthetic_cvvdp_display_variant_path(entry.path, preset));
+    other.cvvdp = settings;
+    other.cvvdp_preset = preset;
+    other.cvvdp_automatic = false;
+    other.cvvdp_display_of = entry.path;
+    for (const std::string_view key : switched_metrics()) {
+        other.options.set_metric_enabled(key, false);
+    }
+    other.options.extra_features.clear();
+    other.metrics = {"cvvdp"};
+    return other;
+}
+
+bool resolution_test_possible(const VideoInfo& reference) {
+    const Size size(reference.width, reference.height);
+    return resample_smallest_width(size) <= resample_largest_width(size);
+}
+
+ResolutionTest resolution_test_entry(const ComparisonEntry& base, const VideoInfo& reference, int width,
+                                     const std::string& scaler) {
+    ResolutionTest test{base, resample_size_for_width(width, Size(reference.width, reference.height)).first};
+    ResampleTarget target = resample_target_of_width(test.tested);
+    target.scaler = scaler;
+    ComparisonEntry& entry = test.entry;
+    entry.path = synthetic_resample_distorted_path(reference.path, target);
+    entry.media_path = reference.path;
+    // Scaled by its own algorithm, as the window's row says.
+    entry.options.scale_algorithm = scaler;
+    entry.options.resample_test = std::move(target);
+    return test;
+}
+
+}  // namespace vml
