@@ -2539,9 +2539,7 @@ bool write_results(const CompareArguments& arguments, const Comparisons& compari
 void notify_of_run(const Settings& settings, const Comparisons& comparisons, bool cancelled, bool every_ok,
                    double seconds, Progress& progress) {
     NotifiedRun run;
-    run.outcome = cancelled ? RunOutcome::cancelled
-                  : every_ok ? RunOutcome::finished
-                             : RunOutcome::finished_with_failures;
+    run.outcome = run_outcome(cancelled, !every_ok);
     run.outcome_text = cancelled ? "Cancelled" : every_ok ? "Finished" : "Finished with failures";
     run.seconds = seconds;
     run.app = std::string("VideoMetricsLab ") + VML_VERSION;
@@ -2556,12 +2554,11 @@ void notify_of_run(const Settings& settings, const Comparisons& comparisons, boo
         }
         for (const TestVideo& video : comparison->planner->videos) {
             if (!video.for_display_only) {
-                run.videos.push_back(notified_video(video, cancelled));
+                run.videos.push_back(notified_video(video, cancelled, settings.metric_order));
             }
         }
     }
-    for (const NotifyLine& line : notify_run_end(settings, run, post_notification,
-                                                 utc_text(std::chrono::system_clock::now()))) {
+    for (const NotifyLine& line : notify_run_end(settings, run, utc_text(std::chrono::system_clock::now()))) {
         if (line.problem) {
             progress.problem(line.text);
         } else {

@@ -1,10 +1,14 @@
-// An HTTP POST without a GUI toolkit, for the command line's notifications
-// (--notify): WinHTTP on Windows; elsewhere the system's curl, given its
-// request on a descriptor of its own, so that a URL, a header or a body
-// holding a key is never on a command line.
+// An HTTP POST without a GUI toolkit, for the notifications of both programs
+// (notifications.h's send_notification): WinHTTP on Windows, through the
+// system's proxy settings; elsewhere the system's curl, given its request on
+// a descriptor of its own, so that a URL, a header or a body holding a key is
+// never on a command line, through macOS's proxy settings there (curl reads
+// only the environment's).
 #pragma once
 
 #include <chrono>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,6 +26,9 @@ struct HttpRequest {
     // Whether an http:// URL is sent too (a server on the user's own
     // network); otherwise only https.
     bool plain_http = false;
+    // Sent as the User-Agent ("VideoMetricsLab/2.7"); empty: the bare name
+    // on Windows, curl's own elsewhere.
+    std::string user_agent{};
 };
 
 // What the server answered: its HTTP status (0 when none came) and body, or
@@ -30,15 +37,30 @@ struct HttpResponse {
     int status = 0;
     std::string body;
     std::string error;
+    bool refused_url = false;  // not an https URL (nor http, where it may be): nothing was sent
+    bool stopped = false;      // ended because the caller's `stop` said so
 };
 
-// POSTs `request`, following no redirect, giving up after `timeout`.
-HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout = std::chrono::seconds(20));
+// POSTs `request`, following no redirect, giving up after `timeout`, or once
+// `stop` returns true (asked every 100 ms).
+HttpResponse http_post(const HttpRequest& request, std::chrono::seconds timeout = std::chrono::seconds(20),
+                       const std::function<bool()>& stop = nullptr);
+
+// A proxy curl is told to use: its URL ("http://host:port",
+// "socks5h://host:port"), with the user and password the settings give it;
+// an empty URL is a direct connection.
+struct CurlProxy {
+    std::string url;
+    std::string user;
+    std::string password;
+};
 
 // curl's configuration for http_post's request (curl -K), each value quoted
 // as curl reads a quoted value: backslashes, quotes and line breaks escaped.
-// It asks for the status on the last line of the output.
-std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout);
+// It asks for the status on the last line of the output. With `proxy`,
+// through it (or directly); without, as curl's environment says.
+std::string curl_config(const HttpRequest& request, std::chrono::seconds timeout,
+                        const std::optional<CurlProxy>& proxy = std::nullopt);
 
 // The command that runs curl with that configuration, read from the
 // descriptor `config` (curl -K /dev/fd/N). -q, first (curl reads it only

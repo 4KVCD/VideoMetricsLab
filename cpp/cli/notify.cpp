@@ -1,18 +1,13 @@
 #include "notify.h"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <thread>
 
 #include "report.h"
 
 namespace vml::cli {
 
-NotifiedVideo notified_video(const TestVideo& video, bool cancelled) {
+NotifiedVideo notified_video(const TestVideo& video, bool cancelled, const std::vector<std::string>& order) {
     NotifiedVideo notified;
     notified.name = video.name();
     const std::string status = video_status(video, cancelled);
@@ -27,27 +22,25 @@ NotifiedVideo notified_video(const TestVideo& video, bool cancelled) {
     notified.scored = video.result && (status == "ok" || status == "partial");
     if (notified.scored) {
         notified.frames = video.result->compared_frame_count;
-        notified.metrics = notified_metrics(*video.result);
+        notified.metrics = notified_metrics(*video.result, order);
     }
     return notified;
 }
 
-std::vector<NotifyLine> notify_run_end(const Settings& settings, const NotifiedRun& run, const HttpPost& post,
-                                       const std::string& utc_timestamp) {
-    if (std::none_of(notification_services().begin(), notification_services().end(),
-                     [&settings](std::string_view service) { return service_enabled(settings, service); })) {
-        return {{true, "No notification sent: no service is on in the app's Settings > Notifications"}};
-    }
-    const bool outcome_on = run.outcome == RunOutcome::finished                 ? settings.notify_finished
-                            : run.outcome == RunOutcome::finished_with_failures ? settings.notify_with_failures
-                                                                                : settings.notify_cancelled;
-    if (!outcome_on) {
-        return {{false, "No notification: Settings > Notifications sends none for a run that ends " +
-                            run.outcome_text}};
-    }
-    if (run.seconds < settings.notify_min_minutes * 60.0) {
-        return {{false, "No notification: the run was shorter than the " +
-                            std::to_string(settings.notify_min_minutes) + " minutes Settings > Notifications asks for"}};
+std::vector<NotifyLine> notify_run_end(const Settings& settings, const NotifiedRun& run,
+                                       const std::string& utc_timestamp, const NotificationPost& post) {
+    if (const std::optional<NotificationSkip> skipped = notification_skipped(settings, run.outcome, run.seconds)) {
+        switch (*skipped) {
+        case NotificationSkip::no_service:
+            return {{true, "No notification sent: no service is on in the app's Settings > Notifications"}};
+        case NotificationSkip::outcome_off:
+            return {{false,
+                     "No notification: Settings > Notifications sends none for a run that ends " + run.outcome_text}};
+        case NotificationSkip::too_short:
+            return {{false, "No notification: the run was shorter than the " +
+                                std::to_string(settings.notify_min_minutes) +
+                                " minutes Settings > Notifications asks for"}};
+        }
     }
     // A service on without its keys, or with keys that cannot be read here,
     // is said below (plan_notification).
@@ -67,28 +60,12 @@ std::vector<NotifyLine> notify_run_end(const Settings& settings, const NotifiedR
                                    ": its address isn't one it takes; check it in the app's Settings > Notifications"});
     }
     for (const NotificationRequest& request : plan.requests) {
-        platform::HttpResponse answer = post(request);
-        // Discord asks to wait a moment when sent to too often: once, a short wait.
-        if (const std::optional<double> wait = retry_after(answer.status, answer.body); wait && *wait <= 5.0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(std::llround(*wait * 1000)));
-            answer = post(request);
-        }
-        if (answer.status >= 200 && answer.status < 300) {
-            lines.push_back({false, "Notification sent to " + request.service});
-            continue;
-        }
-        const std::string why =
-            answer.status == 0 ? answer.error
-                               : "HTTP " + std::to_string(answer.status) +
-                                     (answer.body.empty() ? std::string() : ": " + service_answer(answer.body));
-        lines.push_back({true, "The notification to " + request.service +
-                                   " could not be sent: " + without_secrets(why, request)});
+        const NotificationAnswer answer = send_notification(request, nullptr, post);
+        lines.push_back(answer.sent ? NotifyLine{false, "Notification sent to " + request.service}
+                                    : NotifyLine{true, "The notification to " + request.service +
+                                                           " could not be sent: " + answer.error});
     }
     return lines;
-}
-
-platform::HttpResponse post_notification(const NotificationRequest& request) {
-    return platform::http_post({request.url, request.content_type, request.body, request.headers, request.plain_http});
 }
 
 }  // namespace vml::cli

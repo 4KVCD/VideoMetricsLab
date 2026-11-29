@@ -3,9 +3,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <thread>
 
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
@@ -326,33 +328,25 @@ bool service_enabled(const Settings& settings, std::string_view service) {
                                      : false;
 }
 
-namespace {
-
-// Whether `service`, on, has what it needs to be sent to (its keys may still
-// be another user's: plan_notification tells).
-bool service_set_up(const Settings& s, std::string_view service) {
-    return service == "Pushover"     ? !s.pushover_user.empty() && !s.pushover_token.empty()
-           : service == "Discord"    ? !s.discord_webhook.empty()
-           : service == "Gotify"     ? !s.gotify_url.empty() && !s.gotify_token.empty()
-           : service == "ntfy"       ? !s.ntfy_url.empty() && !s.ntfy_topic.empty()
-           : service == "Pushbullet" ? !s.pushbullet_token.empty()
-           : service == "Slack"      ? !s.slack_webhook.empty()
-           : service == "Telegram"   ? !s.telegram_token.empty() && !s.telegram_chat.empty()
-           : service == "Webhook"    ? !s.webhook_url.empty()
-                                     : false;
+RunOutcome run_outcome(bool cancelled, bool any_failed) {
+    return cancelled ? RunOutcome::cancelled : any_failed ? RunOutcome::finished_with_failures : RunOutcome::finished;
 }
 
-}  // namespace
-
-bool notification_wanted(const Settings& settings, RunOutcome outcome, double seconds) {
-    const bool service =
-        std::any_of(notification_services().begin(), notification_services().end(), [&settings](auto name) {
-            return service_enabled(settings, name) && service_set_up(settings, name);
-        });
+std::optional<NotificationSkip> notification_skipped(const Settings& settings, RunOutcome outcome, double seconds) {
+    if (std::none_of(notification_services().begin(), notification_services().end(),
+                     [&settings](std::string_view name) { return service_enabled(settings, name); })) {
+        return NotificationSkip::no_service;
+    }
     const bool wanted = outcome == RunOutcome::finished                 ? settings.notify_finished
                         : outcome == RunOutcome::finished_with_failures ? settings.notify_with_failures
                                                                         : settings.notify_cancelled;
-    return service && wanted && seconds >= settings.notify_min_minutes * 60.0;
+    if (!wanted) {
+        return NotificationSkip::outcome_off;
+    }
+    if (seconds < settings.notify_min_minutes * 60.0) {
+        return NotificationSkip::too_short;
+    }
+    return std::nullopt;
 }
 
 std::string cut_to_characters(std::string_view text, std::size_t limit) {
@@ -478,6 +472,59 @@ std::optional<double> retry_after(int status, std::string_view body) {
     }
     const double seconds = answer["retry_after"].get<double>();
     return std::isfinite(seconds) && seconds >= 0 ? std::optional(seconds) : std::nullopt;
+}
+
+namespace {
+
+// Waits `wait`, or less where `stop` says so first (asked every 100 ms):
+// whether it waited it all.
+bool waited_for(std::chrono::milliseconds wait, const std::function<bool()>& stop) {
+    const auto end = std::chrono::steady_clock::now() + wait;
+    for (;;) {
+        if (stop && stop()) {
+            return false;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= end) {
+            return true;
+        }
+        std::this_thread::sleep_for(
+            std::min<std::chrono::steady_clock::duration>(end - now, std::chrono::milliseconds(100)));
+    }
+}
+
+}  // namespace
+
+NotificationAnswer send_notification(const NotificationRequest& request, const std::function<bool()>& stop,
+                                     const NotificationPost& post) {
+    const platform::HttpRequest asked{request.url,     request.content_type, request.body,
+                                      request.headers, request.plain_http,   "VideoMetricsLab/" VML_VERSION};
+    const auto send = [&] {
+        return post ? post(asked, stop) : platform::http_post(asked, std::chrono::seconds(20), stop);
+    };
+    platform::HttpResponse answer = send();
+    // Discord asks to wait a moment when sent to too often: once, a short wait.
+    if (const std::optional<double> wait = retry_after(answer.status, answer.body); wait && *wait <= 5.0) {
+        if (waited_for(std::chrono::milliseconds(std::llround(*wait * 1000)), stop)) {
+            answer = send();
+        } else {
+            answer = platform::HttpResponse{0, "", "stopped", false, true};
+        }
+    }
+    NotificationAnswer result;
+    result.sent = answer.status >= 200 && answer.status < 300;
+    result.refused_url = answer.refused_url;
+    result.stopped = answer.stopped;
+    if (!result.sent) {
+        const std::string why = answer.status == 0
+                                    ? answer.error
+                                    : "HTTP " + std::to_string(answer.status) +
+                                          (answer.body.empty() ? std::string() : ": " + service_answer(answer.body));
+        // An error can hold the URL, which for a webhook is its key, or its
+        // path alone (the token in it); an answer could repeat a key.
+        result.error = without_secrets(why, request);
+    }
+    return result;
 }
 
 bool is_discord_webhook(std::string_view url) {

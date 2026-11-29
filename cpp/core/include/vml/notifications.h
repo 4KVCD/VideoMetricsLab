@@ -1,17 +1,20 @@
 // Notifications when a run ends (Settings > Notifications): the message,
 // made from templates of fields, and the requests that send it to each
 // service (Pushover, Discord, Gotify, ntfy, Pushbullet, Slack, Telegram, a
-// webhook). The window sends them (notifier.h), the command line too
-// (cli/notify.h); everything here is without the network, so that it can be
-// tested.
+// webhook), and their sending (send_notification), the same for the window
+// (notifier.h) and the command line (cli/notify.h). Everything but the
+// sending is without the network, and the sending takes a stand-in for it,
+// so that it can be tested.
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "vml/platform/http.h"
 #include "vml/stats.h"
 
 namespace vml {
@@ -21,6 +24,10 @@ struct Settings;
 
 // How a run ended.
 enum class RunOutcome { finished, finished_with_failures, cancelled };
+
+// How a run ended: cancelled; with failures where a video or a metric of it
+// failed; else finished.
+RunOutcome run_outcome(bool cancelled, bool any_failed);
 
 // A test video of a run, as its message tells it.
 struct NotifiedVideo {
@@ -89,9 +96,17 @@ const std::vector<std::string_view>& notification_services();
 // Whether `service` is on in `settings`.
 bool service_enabled(const Settings& settings, std::string_view service);
 
-// Whether `settings` ask for a message for a run that ended so, after
-// `seconds`, with a service to send it to.
-bool notification_wanted(const Settings& settings, RunOutcome outcome, double seconds);
+// Why `settings` send no message for a run.
+enum class NotificationSkip {
+    no_service,   // no service is on
+    outcome_off,  // none for a run that ends so
+    too_short,    // the run was shorter than the minutes asked for
+};
+
+// Why `settings` send no message for a run that ended so, after `seconds`;
+// nothing where they send one. A service on without its keys is not a
+// reason: plan_notification says it, so that the user learns of it.
+std::optional<NotificationSkip> notification_skipped(const Settings& settings, RunOutcome outcome, double seconds);
 
 // A request to send: where, and what.
 struct NotificationRequest {
@@ -124,6 +139,28 @@ std::string service_answer(std::string_view body);
 // The seconds a service asks to wait before sending again, for a 429
 // answer that says so (Discord's "retry_after"); nothing otherwise.
 std::optional<double> retry_after(int status, std::string_view body);
+
+// How sending one request went.
+struct NotificationAnswer {
+    bool sent = false;
+    bool refused_url = false;  // not an address it may be sent to (https; http for a server of the user's own)
+    bool stopped = false;      // ended because `stop` said so
+    // Why it was not sent, in English (the system's words, or "HTTP 400: "
+    // and the service's answer), its keys taken out (without_secrets).
+    std::string error;
+};
+
+// Sends a request: platform::http_post, or a stand-in for the tests.
+using NotificationPost =
+    std::function<platform::HttpResponse(const platform::HttpRequest&, const std::function<bool()>& stop)>;
+
+// Sends `request` through `post` (none: platform::http_post), with
+// "VideoMetricsLab/<version>" as its User-Agent. A service that asks to wait
+// up to 5 seconds before sending again (retry_after) gets it once more after
+// that wait. `stop` (asked every 100 ms) ends it, the wait too: the window's
+// close does not wait for an answer.
+NotificationAnswer send_notification(const NotificationRequest& request, const std::function<bool()>& stop = nullptr,
+                                     const NotificationPost& post = nullptr);
 
 // `text` cut to at most `limit` characters (code points), "…" ending it
 // where it was cut.
