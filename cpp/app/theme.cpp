@@ -5,6 +5,7 @@
 #include <QApplication>
 #include <QBrush>
 #include <QComboBox>
+#include <QCursor>
 #include <QGroupBox>
 #include <QEvent>
 #include <QFrame>
@@ -715,6 +716,59 @@ bool scheme_is_dark() {
     return QApplication::style()->standardPalette().window().color().lightness() < 128;
 }
 
+// A drop-down the pointer is over: marked (vmlHover), so that the style
+// sheet lights its chevron wherever on it the pointer is. The sheet's own
+// :hover on the arrow is only the arrow's, and a :hover on the box itself
+// names the box's state, not the arrow's (Qt joins a selector's states).
+// One box at a time. Its own Leave does not always come (its open list
+// takes the mouse; seen on the test VM: a box chosen from stayed lit), so
+// the mark also goes when the pointer enters any other widget and is not
+// on the box, or the box is hidden.
+class ComboHover : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        // Every event in the app passes here: the type, the cheapest test, first.
+        const QEvent::Type type = event->type();
+        if (type == QEvent::Enter) {
+            if (auto* combo = qobject_cast<QComboBox*>(watched)) {
+                mark(combo);
+            } else if (marked_ != nullptr && !pointer_on(*marked_)) {
+                mark(nullptr);
+            }
+        } else if ((type == QEvent::Leave || type == QEvent::Hide) && watched == marked_) {
+            mark(nullptr);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    static bool pointer_on(const QComboBox& combo) {
+        return combo.isVisible() && combo.rect().contains(combo.mapFromGlobal(QCursor::pos()));
+    }
+    static void set_mark(QComboBox* combo, bool over) {
+        if (combo == nullptr || combo->property("vmlHover").toBool() == over) {
+            return;
+        }
+        combo->setProperty("vmlHover", over);
+        // A property selector is read when the box is polished.
+        combo->style()->unpolish(combo);
+        combo->style()->polish(combo);
+        combo->update();
+    }
+    void mark(QComboBox* combo) {
+        if (combo != marked_) {
+            set_mark(marked_, false);
+            marked_ = combo;
+        }
+        set_mark(combo, true);
+    }
+
+    QPointer<QComboBox> marked_;
+};
+
 // Windows' settings changed (a ThemeChange, sent to every window): the
 // application font at Windows' Text size again (apply_text_size). A new
 // application font: Modern's sizes made again for it (text_scale). Each
@@ -1035,6 +1089,7 @@ void apply_appearance(std::optional<QColor> accent) {
     Appearance& applied = appearance();
     if (!applied.applied) {
         qApp->installEventFilter(new FontWatch(qApp));  // the application owns it
+        qApp->installEventFilter(new ComboHover(qApp));
         applied.system_accent = QGuiApplication::palette().color(QPalette::Accent);
         applied.applied = true;
     }
@@ -1350,12 +1405,12 @@ QPushButton[vmlRole="quiet"]:disabled { color: {disabled}; }
 QPushButton[vmlRole="icon"] { padding: 4px 6px; min-width: 16px; margin-left: 4px; }
 QPushButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: right center; right: 4px; }
 QLineEdit, QComboBox, QAbstractSpinBox { background: {field}; color: {text}; border: 1px solid {border_strong}; border-radius: 5px; padding: 2px 6px; min-height: 18px; selection-background-color: {accent}; selection-color: {accent_text}; }
-QLineEdit:focus, QComboBox:focus, QAbstractSpinBox:focus { border-color: {accent}; }
+QLineEdit:focus, QComboBox:editable:focus, QAbstractSpinBox:focus { border-color: {accent}; }
 QLineEdit:disabled, QComboBox:disabled, QAbstractSpinBox:disabled { color: {disabled}; background: {card}; border-color: {border}; }
 QAbstractSpinBox > QLineEdit, QComboBox > QLineEdit { border: 0; background: transparent; padding: 0; min-height: 0; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 16px; border: 0; background: transparent; }
 QComboBox::down-arrow { image: url("{chevron_down}"); width: 10px; height: 6px; }
-QComboBox::down-arrow:hover, QComboBox::down-arrow:focus, QComboBox::down-arrow:on { image: url("{chevron_down_accent}"); }
+QComboBox::down-arrow:hover, QComboBox[vmlHover="true"]::down-arrow, QComboBox::down-arrow:on { image: url("{chevron_down_accent}"); }
 QComboBox::down-arrow:disabled { image: url("{chevron_down_disabled}"); }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: padding; width: 16px; border: 0; background: transparent; }
 QAbstractSpinBox::up-button { subcontrol-position: top right; }

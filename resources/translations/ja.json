@@ -774,7 +774,7 @@
   "Select a source video and add a test video to compare their frames.": "ソース動画を選び、テスト動画を追加すると、フレームを比較できます。",
   "Fit to window": "ウィンドウに合わせる",
   "Zoom:": "ズーム：",
-  "Fit to window, or a zoom you choose or type in: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "ウィンドウに合わせる、または選択・入力した倍率：100% では動画の 1 ピクセルが画面の 1 ピクセルになります。拡大したフレームはドラッグで移動できます。",
+  "Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel of the screen. Drag a zoomed frame to move it.": "ウィンドウに合わせる、または選択した倍率：100% では動画の 1 ピクセルが画面の 1 ピクセルになります。拡大したフレームはドラッグで移動できます。",
   "Test video:": "テスト動画：",
   "Display-aware (recommended)": "ディスプレイに合わせる（推奨）",
   "HDR → SDR (100 nit; assume PQ if untagged)": "HDR → SDR（100 ニト、タグがなければ PQ と見なす）",

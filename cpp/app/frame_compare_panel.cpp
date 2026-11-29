@@ -483,17 +483,16 @@ void FrameComparePanel::add_video_row(QBoxLayout* root) {
     connect(next_video_button, &QPushButton::clicked, this, [this] { cycle_distorted(1); });
     // One zoom for the still frames and playback alike: switching between
     // them, or between the source and an encode, keeps the same view.
+    // A drop-down only, as every other: each zoom the zoom keys step to is
+    // an entry, so whatever zoom is in force is one it shows.
     zoom_combo = new QComboBox;
-    zoom_combo->setEditable(true);
-    zoom_combo->setInsertPolicy(QComboBox::NoInsert);
     zoom_combo->addItem(app::tr("Fit to window"), QVariant());
-    for (const double factor : {0.5, 1.0, 2.0, 4.0}) {
+    for (const double factor : zoom_steps) {
         zoom_combo->addItem(percent_text(factor), factor);
     }
-    zoom_combo->setToolTip(app::tr("Fit to window, or a zoom you choose or type in: at 100% one pixel of the video "
-                                   "is one pixel of the screen. Drag a zoomed frame to move it."));
+    zoom_combo->setToolTip(app::tr("Fit to window, or a zoom you choose: at 100% one pixel of the video is one pixel "
+                                   "of the screen. Drag a zoomed frame to move it."));
     connect(zoom_combo, &QComboBox::activated, this, [this](int index) { on_zoom_chosen(index); });
-    connect(zoom_combo->lineEdit(), &QLineEdit::editingFinished, this, [this] { on_zoom_typed(); });
     // Each box named by its label, to a screen reader (setBuddy).
     auto* video_label = new QLabel(app::tr("Test video:"));
     video_label->setBuddy(video_combo);
@@ -990,13 +989,6 @@ void FrameComparePanel::cancel() {
 void FrameComparePanel::showEvent(QShowEvent* event) {
     // Watches the window's keys and moves, and shows the current pair.
     QWidget::showEvent(event);
-    if (zoom_combo->minimumWidth() == 0) {
-        // Zoom's text box's own margins on top of its widest item: the box's
-        // size leaves them out, and its text box then scrolled the item
-        // along, cutting off the "F" of "Fit to window" (VML Modern). Its
-        // size as drawn now, the style sheet applied.
-        zoom_combo->setMinimumWidth(zoom_combo->sizeHint().width() + 6);
-    }
     on_screen_ = true;
     release_timer_->stop();
     if (!window_filters_installed_) {
@@ -1190,7 +1182,6 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
 
 void FrameComparePanel::run_compare_action(std::string_view id) {
     // What Video Compare's keys and mouse gestures do (key_bindings.h).
-    static constexpr std::array zoom_steps{0.25, 0.5, 1.0, 2.0, 4.0, 8.0};
     if (id == "play_pause") {
         on_play_clicked();
     } else if (id == "show_source") {
@@ -1583,20 +1574,6 @@ void FrameComparePanel::on_zoom_chosen(int index) {
     apply_zoom(chosen.isValid() ? std::optional(chosen.toDouble()) : std::nullopt);
 }
 
-void FrameComparePanel::on_zoom_typed() {
-    const QString text = zoom_combo->currentText();
-    if (text.trimmed() == app::tr("Fit to window")) {
-        apply_zoom(std::nullopt);
-        return;
-    }
-    const std::optional<double> factor = parse_percent(text);
-    if (!factor) {
-        show_zoom();  // not a zoom: the one in force again
-    } else {
-        apply_zoom(factor);
-    }
-}
-
 void FrameComparePanel::apply_zoom(std::optional<double> factor) {
     // Fitted (nothing) or at `factor`, around the middle of the view.
     const bool changed = factor != zoom_.factor;
@@ -1619,10 +1596,9 @@ void FrameComparePanel::show_zoom() {
             break;
         }
     }
-    if (index >= 0) {
+    if (index >= 0) {  // always: every zoom there is is an entry (zoom_steps)
         zoom_combo->setCurrentIndex(index);
     }
-    zoom_combo->setEditText(zoom_.factor ? percent_text(*zoom_.factor) : app::tr("Fit to window"));
 }
 
 void FrameComparePanel::on_color_mode_changed(int index) {
