@@ -1132,9 +1132,6 @@ std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const
     return std::make_shared<const ComparisonResult>(std::move(result));
 }
 
-// Times reach every line, not only the first: the frame boxes reach the
-// longest line's last frame, and so do the time boxes and the range shaded
-// (as issue #140 had it in the Bitrate Viewer).
 // A film-length name (test_names.h) in the stats table, held to a few rows:
 // its row is shown whole, not under a sideways scroll bar.
 TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
@@ -1150,6 +1147,9 @@ TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
     EXPECT_TRUE(test_names::row_shown_whole(stats, 0));
 }
 
+// Times reach every line, not only the first: the frame boxes reach the
+// longest line's last frame, and so do the time boxes and the range shaded
+// (as issue #140 had it in the Bitrate Viewer).
 TEST_F(GraphPanelTest, TimesAndTheRangeReachTheLongestLine) {
     VideoColors colors;
     GraphPanel panel(&colors, test_session().writes());

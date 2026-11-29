@@ -233,7 +233,8 @@ void set_up_like_the_videos_table(FillColumnTable& table, QSize size) {
         tick->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
         tick->setCheckState(Qt::Unchecked);
         table.setItem(row, 0, tick);
-        table.setItem(row, 1, new QTableWidgetItem(test_names::qtext(test_names::varied[static_cast<std::size_t>(row) % test_names::varied.size()])));
+        const std::string_view name = test_names::varied[static_cast<std::size_t>(row) % test_names::varied.size()];
+        table.setItem(row, 1, new QTableWidgetItem(test_names::qtext(name)));
     }
     for (int column = 2; column < frozen_test_columns; ++column) {
         table.setColumnWidth(column, 80);

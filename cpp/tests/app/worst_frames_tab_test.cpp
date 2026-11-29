@@ -319,10 +319,6 @@ TEST(WorstFramesTab, AQuickSecondClickOnAHeadingSortsAgain) {
     EXPECT_EQ(frames(), (QStringList{"10", "120", "70"}));  // the list's own order
 }
 
-// A click on a heading sorts the list where it is: no column moves or
-// changes width, so the pointer stays on the heading it clicked (the user,
-// 2026-11-26: the sort arrow appearing widened the columns and shifted
-// them under the pointer).
 // A film-length name (test_names.h) in the videos list, sized to its rows:
 // the row is shown whole, not under a sideways scroll bar; the name is cut
 // in its middle, whole in the tooltip.
@@ -334,7 +330,8 @@ TEST(WorstFramesTab, AFilmLengthNameShowsItsRowWhole) {
     WorstFramesTab& tab = bench.tab;
     tab.resize(1280, 800);
     tab.show();
-    tab.set_videos({{"row:a", test_names::stem(test_names::film), vmaf_result(test_names::text(test_names::film), values)}});
+    tab.set_videos(
+        {{"row:a", test_names::stem(test_names::film), vmaf_result(test_names::text(test_names::film), values)}});
     QCoreApplication::processEvents();
     const QTableWidget& videos = *tab.videos_table();
     ASSERT_EQ(videos.rowCount(), 1);
@@ -342,6 +339,10 @@ TEST(WorstFramesTab, AFilmLengthNameShowsItsRowWhole) {
     EXPECT_EQ(videos.item(0, 0)->toolTip(), test_names::stem(test_names::film));
 }
 
+// A click on a heading sorts the list where it is: no column moves or
+// changes width, so the pointer stays on the heading it clicked (the user,
+// 2026-11-26: the sort arrow appearing widened the columns and shifted
+// them under the pointer).
 TEST(WorstFramesTab, SortingMovesNoColumn) {
     std::vector<float> values(150, 95.0F);
     values[10] = 40.0F;
