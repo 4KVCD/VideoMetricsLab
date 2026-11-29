@@ -284,7 +284,10 @@ public:
 
     std::size_t index() const { return index_; }
     std::size_t task_count() const { return tasks_.size(); }
-    Pool pool_of(std::size_t task) const { return job_.tasks[task].on_gpu() ? gpu_pool : cpu_pool; }
+    Pool pool_of(std::size_t task) const {
+        const MetricTask& planned = job_.tasks[task];
+        return planned.on_gpu() || planned.engine_lane ? gpu_pool : cpu_pool;
+    }
     bool heavy_cpu(std::size_t task) const { return job_.tasks[task].heavy_cpu; }
 
     // The video's name in the log: "Video 2 'label'".
@@ -569,7 +572,7 @@ bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
 std::string JobRun::task_name(std::size_t task) const {
     const auto [own, beside] = shown_keys(task);
     const bool gpu_offered = vmaf_family_on_gpu(task);
-    const bool on_cpu = pool_of(task) != gpu_pool;
+    const bool on_cpu = pool_of(task) == cpu_pool;
     std::string name = std::string(on_cpu ? "CPU" : "GPU") + " metrics (" +
                        (on_cpu ? cpu_metrics_text(own, job_.options, gpu_offered) : metric_labels(own)) + ")";
     if (!beside.empty()) {
@@ -668,7 +671,7 @@ bool JobRun::begin() {
         const std::vector<bool> taken = scheduler_.admitted(*this);
         for (std::size_t task = 0; task < tasks_.size(); ++task) {
             if (!taken[task]) {
-                tasks_[task].waiting_for = pool_of(task) == gpu_pool ? "GPU" : "CPU";
+                tasks_[task].waiting_for = pool_of(task) == cpu_pool ? "CPU" : "GPU";
             }
         }
         send_snapshots();
@@ -817,7 +820,7 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (tasks_.size() > 1 && status.kind == StatusKind::gpu_wait) {
         state.waiting_for = "GPU";
     }
-    if (pool_of(task) == gpu_pool && status.kind == StatusKind::gpu_vmaf_failed) {
+    if (pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
         // The CPU takes over (the app's libvmaf-fast, else FFmpeg's libvmaf), from frame 0.
         state.cpu_keys = job_.tasks[task].metric_keys;
         state.progress.reset();
@@ -1113,7 +1116,9 @@ std::vector<TaskSnapshot> JobRun::snapshots() const {
             // Shown as the CPU's task they were, with the GPU's progress.
             found.push_back(snapshot_of(task, "ffmpeg", "cpu", beside));
         }
-        found.push_back(snapshot_of(task, job_.tasks[task].backend, pool_of(task) == gpu_pool ? "gpu" : "cpu", own));
+        // The engine's pass is shown as the CPU route's task it is (TaskSnapshot::lane).
+        const bool gpu_lane = pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane;
+        found.push_back(snapshot_of(task, job_.tasks[task].backend, gpu_lane ? "gpu" : "cpu", own));
     }
     return found;
 }
@@ -1227,12 +1232,13 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     PassTiming pass;
     pass.task = job_.tasks[task].backend;
     pass.metric_keys = state.pass_keys;
-    // Where its scores came from: the CPU once the GPU's VMAF fell back; the GPU for a CPU task whose metrics the
-    // GPU calculated all (MS-SSIM, CAMBI or CIEDE2000 without VMAF: gpu_keys)
+    // Where its scores came from: the CPU once the GPU's VMAF fell back; the GPU for a CPU-route task whose metrics
+    // the GPU calculated all (MS-SSIM, CAMBI or CIEDE2000, as in the engine's pass: gpu_keys)
     const bool all_on_gpu = !state.pass_keys.empty() &&
                             std::all_of(state.pass_keys.begin(), state.pass_keys.end(),
                                         [&state](const std::string& key) { return contains(state.gpu_keys, key); });
-    pass.on = (pool_of(task) == gpu_pool && state.cpu_keys.empty()) || all_on_gpu ? "gpu" : "cpu";
+    const bool gpu_route = pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane && state.cpu_keys.empty();
+    pass.on = gpu_route || all_on_gpu ? "gpu" : "cpu";
     pass.seconds = scheduler_.cancel.now() - state.pass_began;
     pass.paused_seconds = scheduler_.cancel.paused_seconds() - state.pass_paused_before;
     pass.frames = frames.value_or(
@@ -1939,6 +1945,37 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
                                                [&key](const auto& model) { return model.first == key; });
         (scored_on_gpu ? gpu : ffmpeg).metric_keys.push_back(key);
     }
+    // The CPU's task keeps VMAF, NEG or v1 (a model file, say), and with it VMAF YUV's U and V and HDR VMAF.
+    const bool vmaf_on_cpu = contains(ffmpeg.metric_keys, "vmaf") || contains(ffmpeg.metric_keys, "vmaf_neg") ||
+                             contains(ffmpeg.metric_keys, "vmaf_v1");
+    // The Vulkan engine scores here, or its check has not answered yet.
+    const bool engine = !gpu_answers.engine || gpu_answers.engine->on_engine;
+    // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass
+    // of their own (MetricTask::engine_lane), in the GPU's queue: never on the GPU at the same time as VMAF's or
+    // Vship's pass, whose memory a GPU smaller than an RTX 5090 may not have room beside (the maintainer's choice),
+    // and the CPU-only metrics do not wait for them. Each pass decodes the videos itself. Those it cannot take at a
+    // size known before the run (gpu_metrics_of: MS-SSIM YUV at an odd size) stay with the CPU-only metrics; CAMBI
+    // goes, its options aside, and is scored on the CPU in the lane where the GPU cannot take them. With VMAF on the
+    // CPU too: in its task, in the CPU's queue, they would be on the GPU beside another video's or Vship's pass.
+    MetricTask engines{"ffmpeg", {}};
+    engines.engine_lane = true;
+    if (engine) {
+        std::vector<std::string> candidates;
+        std::copy_if(
+            ffmpeg.metric_keys.begin(), ffmpeg.metric_keys.end(), std::back_inserter(candidates),
+            [&options](const std::string& key) { return engine_takes_cpu_metric(key) && options.on_gpu_chosen(key); });
+        if (!candidates.empty()) {
+            const std::optional<std::pair<int, int>> at = size ? size : planned_size(source, test, options);
+            const bool odd = at && (at->first % 2 != 0 || at->second % 2 != 0);
+            const std::vector<std::string> taken = gpu_metrics_of(candidates, odd, {});
+            for (const std::string& key : candidates) {  // in the registry's order
+                if (contains(taken, key)) {
+                    engines.metric_keys.push_back(key);
+                    std::erase(ffmpeg.metric_keys, key);
+                }
+            }
+        }
+    }
     // PSNR, SSIM, XPSNR and HDR VMAF beside VMAF on the GPU, from the GPU's decode, when both parts still run
     // (score_hdr_beside, score_gpu_and_cpu). Not metrics that cannot share its pass: in the GPU's task they would
     // decode the videos again while holding the GPU's queue. HDR VMAF does not change which those are.
@@ -1952,7 +1989,7 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
         ffmpeg.metric_keys.clear();
         gpu.metric_keys.clear();
         for (const std::string& key : keys) {  // in the registry's order
-            if (!is_perceptual_metric(key)) {
+            if (!is_perceptual_metric(key) && !contains(engines.metric_keys, key)) {
                 gpu.metric_keys.push_back(key);
             }
         }
@@ -1963,9 +2000,6 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     // CPU (JobRun::execute_task), and so do the tasks split from it; CAMBI, CIEDE2000 and MS-SSIM go where they are
     // set (TaskRoutes). A size not known before the run is taken for one whose U and V the engine takes (the black
     // bars cut leave an even size).
-    const bool vmaf_on_cpu = contains(ffmpeg.metric_keys, "vmaf") || contains(ffmpeg.metric_keys, "vmaf_neg") ||
-                             contains(ffmpeg.metric_keys, "vmaf_v1");
-    const bool engine = !gpu_answers.engine || gpu_answers.engine->on_engine;
     const bool chroma_on_gpu = !size || chroma_vmaf_fits_gpu(size->first, size->second, depth, options.model);
     std::vector<MetricTask> split_off;
     const auto split = [&](std::vector<std::string>& task_keys, bool vmaf_on_vulkan, bool vmaf_cpu) {
@@ -2003,6 +2037,7 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     std::for_each(split_off.begin(), split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), add);
     add(gpu);
     std::for_each(split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), split_off.end(), add);
+    add(engines);
     add(vship);
     add(perceptual_cpu);
     return tasks;
