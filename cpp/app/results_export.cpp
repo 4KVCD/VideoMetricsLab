@@ -255,20 +255,28 @@ std::vector<std::string> shared_stems(const QString& name) {
 
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
                                          const std::vector<std::string>& shared) {
-    std::vector<std::string> prefixes;
+    // A video's files are named file_safe(name + " - ..."), so they are found
+    // by the start that makes, not by file_safe(name) + " - ": the two differ
+    // for a name ending in a dot ("v2.") or a device's ("CON"). The folder is
+    // file_safe(name), a name of its own.
+    struct VideoFolder {
+        std::string start;
+        std::string folder;
+    };
+    std::vector<VideoFolder> folders;
     for (const QString& name : names) {
-        prefixes.push_back(file_safe(name).toStdString());
+        folders.push_back({file_safe(name + QStringLiteral(" - ")).toStdString() + " ", file_safe(name).toStdString()});
     }
-    std::sort(prefixes.begin(), prefixes.end(),
-              [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+    std::sort(folders.begin(), folders.end(),
+              [](const VideoFolder& a, const VideoFolder& b) { return a.start.size() > b.start.size(); });
     for (BundleFile& file : files) {
         if (std::any_of(shared.begin(), shared.end(),
                         [&file](const std::string& stem) { return file.first.starts_with(stem + "."); })) {
             continue;
         }
-        for (const std::string& prefix : prefixes) {
-            if (file.first.starts_with(prefix + " - ")) {
-                file.first = prefix + "/" + file.first;
+        for (const VideoFolder& video : folders) {
+            if (file.first.starts_with(video.start)) {
+                file.first = video.folder + "/" + file.first;
                 break;
             }
         }

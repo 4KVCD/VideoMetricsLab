@@ -9,6 +9,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #include "vml/append.h"
@@ -325,6 +326,38 @@ std::string difference_label(const std::string& first, const std::string& second
 std::string output_stem(const std::string& label) {
     std::string stem = safe_filename_stem(label);
     return stem.empty() ? "run" : stem;
+}
+
+namespace {
+
+// Whether `name` is one Windows keeps for a device, whatever its case and
+// whatever comes after a dot ("nul.txt" too).
+bool device_name(std::string_view name) {
+    const std::string base = ascii_lower(name.substr(0, name.find('.')));
+    if (base == "con" || base == "prn" || base == "aux" || base == "nul") {
+        return true;
+    }
+    return base.size() == 4 && (base.starts_with("com") || base.starts_with("lpt")) && base[3] >= '1' && base[3] <= '9';
+}
+
+}  // namespace
+
+std::string file_name_of(const std::string& name) {
+    std::string safe;
+    for (const char c : name) {
+        // Bytes of characters past ASCII are 0x80 and above: kept.
+        const bool refused =
+            static_cast<unsigned char>(c) < 0x20 || std::string_view("<>:\"/\\|?*").find(c) != std::string_view::npos;
+        safe += refused ? '_' : c;
+    }
+    safe.erase(0, safe.find_first_not_of(' '));
+    while (!safe.empty() && (safe.back() == ' ' || safe.back() == '.')) {
+        safe.pop_back();
+    }
+    if (device_name(safe)) {
+        safe.insert(safe.find('.') == std::string::npos ? safe.size() : safe.find('.'), "_");
+    }
+    return safe;
 }
 
 std::filesystem::path unique_output_path(const std::filesystem::path& folder, const std::string& label,

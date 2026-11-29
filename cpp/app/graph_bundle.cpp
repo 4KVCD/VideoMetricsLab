@@ -35,14 +35,6 @@ QString all_videos() { return app::tr("All test videos"); }
 
 }  // namespace
 
-QString file_safe(const QString& text) {
-    QString safe = text;
-    for (const QChar c : QStringLiteral("\\/:*?\"<>|")) {
-        safe.replace(c, QLatin1Char('_'));
-    }
-    return safe.trimmed();
-}
-
 std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos) {
     // Names compared as the file names they become (issue #131): "a?b" and
     // "a_b" name one file, as do "Film" and "film" on Windows, so the second

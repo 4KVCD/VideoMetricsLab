@@ -351,6 +351,11 @@ TEST(ResultsExport, SeveralVideosFilesGoInAFolderEach) {
                                                "a - results.json", "a/a - frames.csv",
                                                "a - weak segments.vmaf.segments.csv"}));
     EXPECT_EQ(in_video_folders(files, {}, {}), files);  // one video: as they are
+    // Names whose file name drops or adds at the end keep their files.
+    const std::vector<BundleFile> odd = in_video_folders({{"v2. - frames.csv", ""}, {"CON - frames.csv", ""}},
+                                                         {QStringLiteral("v2."), QStringLiteral("CON")}, {});
+    EXPECT_EQ(odd[0].first, "v2/v2. - frames.csv");
+    EXPECT_EQ(odd[1].first, "CON_/CON - frames.csv");
 
     QTemporaryDir temporary;
     ASSERT_TRUE(temporary.isValid());
