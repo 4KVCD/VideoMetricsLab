@@ -11,6 +11,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QTableWidget>
 #include <QTemporaryDir>
 
@@ -417,6 +418,25 @@ TEST(BdRatePanel, AddVideosAsksInAPanelUnderTheButton) {
     ASSERT_NE(again, nullptr);
     again->close();  // Esc, or a click outside
     EXPECT_TRUE(panel.test.sources.empty());
+}
+
+// A video's line longer than the panel is cut in its middle, not scrolled: a
+// scroll bar under the list, sized to its rows, covered the only video's row.
+TEST(BdRatePanel, AddVideosShowsALongNamesRowWhole) {
+    std::vector<GraphPanel::Run> runs{
+        scored_run("refs/clip.y4m", 2000000, false, std::string(300, 'x'))};
+    BdRatePanel panel([&runs] { return runs; });
+    panel.window()->resize(800, 600);
+    panel.anchor.add_videos_button->click();
+    auto* asked = panel.window()->findChild<PopupPanel*>("addScoredVideos");
+    ASSERT_NE(asked, nullptr);
+    auto* list = asked->findChild<QListWidget*>();
+    ASSERT_EQ(list->count(), 1);
+    EXPECT_FALSE(list->horizontalScrollBar()->isVisible());
+    EXPECT_LE(list->visualItemRect(list->item(0)).bottom(), list->viewport()->rect().bottom());
+    EXPECT_LE(asked->width(), 800);
+    EXPECT_EQ(list->item(0)->toolTip(), list->item(0)->text());
+    asked->close();
 }
 
 }  // namespace
