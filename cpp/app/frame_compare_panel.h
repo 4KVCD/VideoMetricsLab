@@ -194,7 +194,7 @@ struct DetectedCrops {
 // Detects the black bars of a pair's two files on a thread of its own, each
 // file's own bars: those not known yet (`known_source`, `known_distorted`),
 // both at once; then the boxes the pair compares (`test_full_frame`: Source
-// only's), which may need pictures of both videos decoded (crops_placed).
+// only's: crops_of_files), which may need pictures of both videos decoded.
 class CropDetectWorker : public QThread {
     Q_OBJECT
 

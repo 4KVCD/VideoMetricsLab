@@ -98,45 +98,18 @@ bool is_file(const std::filesystem::path& path) {
     return std::filesystem::is_regular_file(path, error);
 }
 
-// Whether a pair's compared boxes need pictures of its two videos decoded
-// (placed_by_content): then they are found on a worker's thread.
-bool needs_pictures(const VideoInfo& source, const VideoInfo& distorted, const DetectedCrops& files,
-                    bool test_full_frame) {
-    if (distorted.path == source.path || !files.source || (!test_full_frame && !files.distorted)) {
-        return false;
-    }
-    return placed_by_content(test_full_frame ? CropMode::source_only : CropMode::automatic, source, distorted,
-                             *files.source, test_full_frame ? std::nullopt : files.distorted);
-}
+// Black bars' mode for a pair: Source only where the test video keeps its
+// full frame (`test_full_frame`), else Auto.
+CropMode crop_mode(bool test_full_frame) { return test_full_frame ? CropMode::source_only : CropMode::automatic; }
 
-// The boxes a run compares for a pair, from its two files' own black bars:
-// the picture both files show (common_picture), unless the pair is one file
-// against itself (a resolution test: both sides are the source's, cut alike);
-// with `test_full_frame` (black bars in the source only), the source's box
-// and the test video's full frame (but its odd line: test_crop_beside_source_box),
-// as crops_for gives the run: with the test's picture placed in the source's
-// frame where it was cut smaller when it was made (crops_placed). Where that
-// needs pictures decoded (needs_pictures), only with a `ffmpeg` (a worker's
-// thread); without, the boxes alone.
+// The boxes a run compares for a pair, from its two files' own black bars
+// (crops_of_files). Where that needs pictures decoded (crops_need_pictures),
+// only with a `ffmpeg` (a worker's thread); without, the boxes alone.
 DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted, const DetectedCrops& files,
                              bool test_full_frame, const std::string* ffmpeg = nullptr,
                              const CancelToken* cancel = nullptr) {
-    if (distorted.path == source.path) {
-        return files;
-    }
-    const bool placeable = files.source && (test_full_frame || files.distorted);
-    if (placeable && (ffmpeg != nullptr || !needs_pictures(source, distorted, files, test_full_frame))) {
-        const CancelToken none;
-        const auto [source_crop, distorted_crop] =
-            crops_placed(test_full_frame ? CropMode::source_only : CropMode::automatic, ffmpeg ? *ffmpeg : "", source,
-                         distorted, *files.source, test_full_frame ? std::nullopt : files.distorted,
-                         cancel ? *cancel : none, std::nullopt, std::nullopt, "");
-        return {source_crop, distorted_crop};
-    }
-    if (test_full_frame) {
-        return {files.source, files.source ? test_crop_beside_source_box(*files.source, distorted) : std::nullopt};
-    }
-    const auto [source_crop, distorted_crop] = common_picture(source, distorted, files.source, files.distorted);
+    const auto [source_crop, distorted_crop] =
+        crops_of_files(crop_mode(test_full_frame), source, distorted, files.source, files.distorted, ffmpeg, cancel);
     return {source_crop, distorted_crop};
 }
 
@@ -2100,7 +2073,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     // Both files' boxes known: the compared boxes at once, unless they need
     // pictures decoded (then on the worker's thread, which detects nothing).
     if (source_crop && distorted_crop &&
-        !needs_pictures(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame)) {
+        !crops_need_pictures(crop_mode(key.test_full_frame), source, distorted, *source_crop, *distorted_crop)) {
         auto_crops_[key] = compared_crops(source, distorted, {*source_crop, *distorted_crop}, key.test_full_frame);
         for (FrameComparisonEntry& current : entries_) {
             current = apply_auto_crop(current);

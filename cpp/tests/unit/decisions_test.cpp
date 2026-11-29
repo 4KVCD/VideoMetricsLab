@@ -711,6 +711,38 @@ TEST(Decisions, AnEncodeCroppedWhenItWasMadeIsComparedAtItsOwnSize) {
     EXPECT_NE(common_picture(hd, cut, bars, too_high).second, std::optional(too_high));
 }
 
+// Frame Compare's crops for a pair not scored yet (crops_of_files): a file's
+// box may be unknown, its detection failed; nothing here needs pictures.
+TEST(Decisions, CropsOfFilesWithABoxUnknown) {
+    const auto frame = [](const char* path, int width, int height) {
+        VideoInfo info;
+        info.path = path;
+        info.width = width;
+        info.height = height;
+        return info;
+    };
+    const VideoInfo source = frame("source.mkv", 1920, 1080);
+    const VideoInfo test = frame("test.mkv", 1280, 720);
+    const CropBox bars{1920, 800, 0, 140};
+    const CropBox test_bars{1280, 534, 0, 93};
+    using Crops = std::pair<std::optional<CropBox>, std::optional<CropBox>>;
+    // One file with itself keeps each box; Source only without the source's box cuts nothing.
+    EXPECT_EQ(crops_of_files(CropMode::automatic, source, source, bars, std::nullopt), Crops(bars, std::nullopt));
+    EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, std::nullopt, test_bars), Crops());
+    // Auto with either box unknown, and both known: the picture both show.
+    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, bars, std::nullopt),
+              common_picture(source, test, bars, std::nullopt));
+    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, std::nullopt, test_bars),
+              common_picture(source, test, std::nullopt, test_bars));
+    EXPECT_EQ(crops_of_files(CropMode::automatic, source, test, bars, test_bars),
+              common_picture(source, test, bars, test_bars));
+    // Source only: the source's box beside the test's full frame.
+    EXPECT_EQ(crops_of_files(CropMode::source_only, source, test, bars, test_bars),
+              Crops(bars, test_crop_beside_source_box(bars, test)));
+    EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, test, bars, std::nullopt));
+    EXPECT_FALSE(crops_need_pictures(CropMode::automatic, source, source, bars, bars));
+}
+
 // An encode cut to the source's bars when it was made and then scaled shows the source's box: both compared as
 // detected, never the source's bars cut from it again. A whole-frame scale still has them cut, and one that cannot
 // be told from a cut (its frame within a sample of the source's) is read so.
