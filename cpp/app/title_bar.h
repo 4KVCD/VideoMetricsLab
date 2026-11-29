@@ -156,7 +156,11 @@ private:
     CaptionButton* close_ = nullptr;
     // Windows' styles for the bar's behaviours, set on the native window (attach).
     void give_back_styles();
+    // The main window shown on screen once it has drawn itself with the
+    // bar's hints (attach).
+    void uncloak();
     bool attached_ = false;
+    bool cloaked_ = false;
 };
 
 #endif
