@@ -44,6 +44,7 @@
 
 class QCheckBox;
 class QLabel;
+class QScrollArea;
 class QTableWidget;
 class QTableWidgetItem;
 class QTabWidget;
@@ -293,6 +294,7 @@ private:
     ChartWidget* chart_ = nullptr;
     QLabel* no_data_label_ = nullptr;
     ReadoutLabel* hover_label_ = nullptr;
+    QScrollArea* readout_area_ = nullptr;  // hover_label_'s, of one height on every page
 };
 
 // The tab: one page per metric a line has, and the table of lines and
@@ -560,7 +562,7 @@ private:
     // shows exactly two lines.
     bool difference_on_ = false;
     QCheckBox* difference_box_ = nullptr;
-    QLabel* metric_hint_ = nullptr;
+    ElidedLabel* metric_hint_ = nullptr;  // the note under the graph: one line, whole in its tooltip
 };
 
 }  // namespace vml::app

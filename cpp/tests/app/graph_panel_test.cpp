@@ -13,6 +13,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QFontDatabase>
 #include <QFontMetrics>
 #include <QImage>
 #include <QLabel>
@@ -28,6 +29,8 @@
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -37,6 +40,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -46,12 +50,14 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "chart.h"
 #include "frame_controls.h"
+#include "metric_list.h"
 #include "reference.h"
 #include "series_colors.h"
 #include "test_videos.h"
@@ -90,7 +96,9 @@ protected:
         emit box.editingFinished();
     }
     static QString stats_hint(const GraphPanel& panel) { return panel.stats_hint_->text(); }
-    static QString metric_hint(const GraphPanel& panel) { return panel.metric_hint_->text(); }
+    static QLabel& stats_hint_label(GraphPanel& panel) { return *panel.stats_hint_; }
+    static QString metric_hint(const GraphPanel& panel) { return panel.metric_hint_->full_text(); }
+    static const ElidedLabel& metric_hint_label(const GraphPanel& panel) { return *panel.metric_hint_; }
     static void export_statistics(GraphPanel& panel, bool json) { panel.export_statistics(json); }
     // The statistics' right-click menu for the line labelled `label`: its
     // items' texts, in order, and those it offers disabled.
@@ -187,6 +195,7 @@ protected:
     static QString shown_readout(const MetricPage& page) { return page.hover_label_->text(); }
     static const QFont& readout_font(const MetricPage& page) { return page.readout_font_; }
     static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
+    static QScrollArea& readout_area(MetricPage& page) { return *page.readout_area_; }
     // The crosshair's pixel column on a page's chart, if shown.
     static std::optional<int> cursor_x(MetricPage& page) { return page.chart_->cursor_pixel(); }
     // A page's chart zoomed to `span` seconds from `start`, and the seconds in view.
@@ -1593,6 +1602,112 @@ TEST_F(GraphPanelTest, TheChartKeepsTheFocusWhenARunAddsAMetric) {
     EXPECT_EQ(QApplication::focusWidget(), &vmaf.chart());
     EXPECT_TRUE(keyboard::focus_visible());
     keyboard::set_focus_visible(false);
+}
+
+// Switching metrics moves nothing: one video scored with many metrics, its
+// name long, in a window of a laptop's and a desktop's width. The table's
+// columns differ by metric (its thresholds, its Lows or Highs), so some
+// metrics' tables are wider than the card and others not; the table and the
+// chart below it stayed put for some switches and jumped 14 px for others,
+// as the table's height followed its sideways scroll bar. And the chart's
+// height changed: XPSNR's and CVVDP's note under the graph took a line the
+// others gave back, and each page's readout was as tall as its own text
+// (CVVDP's seconds have no other metrics' columns). The readout now has one
+// height on every page, and a taller one scrolls in it.
+TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
+    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    const std::string name = "Example Feature Title (2019) 2160p UHD x265 HEVC 10-bit CRF 19.5";
+    ComparisonResult run = vmaf_result(name + ".mkv", std::vector<float>(10, 93.0F));
+    for (const char* key : {"vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr", "ssimulacra2", "butteraugli"}) {
+        add_frames(run, key, frames, std::vector<float>(10, 0.9F));
+    }
+    run.metric_results.add(SequenceMetricResult{"cvvdp", 8.75, current_ffmpeg_provenance("cvvdp", "9.0.1"),
+                                                {0, 3, 6}, {0.0, 0.1, 0.2}, {8.5F, 9.0F, 8.0F}});
+    VideoColors colors;
+    QWidget window;
+    // Windows' own font, where there is one: Qt's offscreen platform's
+    // stand-in has widths no window has.
+    if (static const int segoe = QFontDatabase::addApplicationFont("C:/Windows/Fonts/segoeui.ttf"); segoe >= 0) {
+        window.setFont(QFont(QFontDatabase::applicationFontFamilies(segoe).value(0), 9));
+    }
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.show();
+    panel.add_runs({{shared(std::move(run)), QString::fromStdString(name), {}}});
+    const std::vector<std::string> keys = shown_metrics(panel);
+    ASSERT_EQ(keys.size(), 9u);
+    // Laid out, not painted: the layouts' requests, each of which may post
+    // the next (the readout's area learns its text's height a round later),
+    // and the scroll bars' queued showing or hiding.
+    const auto settle = [] {
+        for (int round = 0; round < 3; ++round) {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+        }
+    };
+    std::set<bool> scroll_bar_shown;
+    for (const int width : {1366, 1600}) {
+        SCOPED_TRACE(width);
+        window.resize(width, 900);
+        // Where the parts are with each metric chosen, in the window's
+        // pixels: with the hint under the chart, then with a frame's readout.
+        std::vector<std::array<int, 10>> placed;
+        std::set<bool> readout_scrolls;
+        int tallest_readout = 0;
+        for (const std::string& key : keys) {
+            MetricPage& shown = page(panel, key);
+            for (const bool readout : {false, true}) {
+                if (readout) {
+                    shown.show_frame(5, entries(panel));
+                }
+                settle();
+                const QRect stats(table(panel).mapTo(&window, QPoint(0, 0)), table(panel).size());
+                const QLabel& hint = stats_hint_label(panel);
+                const QScrollArea& area = readout_area(shown);
+                placed.push_back({stats.y(), stats.height(), hint.mapTo(&window, QPoint(0, 0)).y(), hint.height(),
+                                  shown.chart().mapTo(&window, QPoint(0, 0)).y(), shown.chart().height(),
+                                  area.mapTo(&window, QPoint(0, 0)).y(), area.height(),
+                                  metric_hint_label(panel).mapTo(&window, QPoint(0, 0)).y(),
+                                  metric_hint_label(panel).height()});
+            }
+            // A readout taller than its area scrolls in it, the bar shown;
+            // one that fits has none.
+            const QScrollArea& area = readout_area(shown);
+            const bool taller = readout_height(shown) > area.viewport()->height();
+            EXPECT_EQ(area.verticalScrollBar()->isVisible(), taller)
+                << key << " label " << readout_height(shown) << " viewport " << area.viewport()->height() << " box "
+                << area.widget()->height() << " max " << area.verticalScrollBar()->maximum() << " hidden "
+                << area.verticalScrollBar()->isHidden() << " area visible " << area.isVisible();
+            readout_scrolls.insert(taller);
+            // Every metric's note says what it measures, as Add/remove
+            // metrics does; XPSNR's and CVVDP's go on with how to read their
+            // graphs. On one line: cut where it is longer, whole in its tooltip.
+            const QString note = metric_hint(panel);
+            EXPECT_TRUE(note.startsWith(metric_tip(key).section(QStringLiteral("\n\n"), 0, 0))) << key;
+            EXPECT_EQ(note.contains(QStringLiteral("∞ is plotted")), key == "xpsnr") << key;
+            EXPECT_EQ(note.contains(QStringLiteral("JOD of each second")), key == "cvvdp") << key;
+            const ElidedLabel& note_label = metric_hint_label(panel);
+            if (note_label.text() != note) {
+                EXPECT_EQ(note_label.toolTip(), note) << key;
+            }
+            tallest_readout = std::max(tallest_readout, readout_height(shown));
+            scroll_bar_shown.insert(table(panel).horizontalScrollBar()->isVisible());
+        }
+        for (std::size_t i = 1; i < placed.size(); ++i) {
+            EXPECT_EQ(placed[i], placed[0])
+                << "table top, height; hint top, height; chart top, height; readout top, height; note top, height with "
+                << keys[i / 2] << (i % 2 == 1 ? ", its readout shown" : "") << " (first " << keys[0] << ")";
+        }
+        // The chart has the room the tallest readout would take: that one
+        // scrolls, and the others, CVVDP's of two lines among them, fit.
+        if (width == 1366) {
+            EXPECT_LT(placed[0][7], tallest_readout);
+            EXPECT_EQ(readout_scrolls.size(), 2u) << "every readout scrolled, or none did";
+        }
+    }
+    EXPECT_EQ(scroll_bar_shown.size(), 2u) << "no metric's table scrolled, or every one's did";
 }
 
 }  // namespace
