@@ -513,6 +513,9 @@ private:
     void on_add_resample_test();
     void add_resample_test(const ResampleTarget& target);
     void set_resample_row_info(int row, const ResampleTarget& target);
+    // How the window's videos are read: with the tools Settings find, the
+    // first frames as `scan` says, and nothing a file does not record.
+    ReadRules read_rules(StreamScan scan) const;
     void start_media_probe(const std::vector<std::filesystem::path>& paths);
     void on_probed(const Probed& probed);
     void on_probe_finished(ProbeWorker* worker);

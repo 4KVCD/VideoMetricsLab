@@ -50,7 +50,6 @@ add_executable(vml_tests
     unit/settings_test.cpp
     unit/sha256_test.cpp
     unit/stats_test.cpp
-    unit/tasks_ahead_test.cpp
     unit/weak_frames_test.cpp
     unit/temp_files_test.cpp
     unit/update_check_test.cpp
@@ -60,6 +59,7 @@ add_executable(vml_tests
     unit/soundtrack_clock_test.cpp
     unit/source_limits_test.cpp
     unit/video_playback_test.cpp
+    unit/video_reader_test.cpp
     unit/vmaf_hdr_test.cpp
     unit/vmaf_vulkan_test.cpp
     unit/vship_test.cpp

@@ -850,6 +850,14 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
     fit_columns({col_info, col_bitrate});
 }
 
+ReadRules MainWindow::read_rules(StreamScan scan) const {
+    ReadRules rules;
+    rules.ffprobe = find_tool("ffprobe", settings_);
+    rules.ffmpeg = find_tool("ffmpeg", settings_);
+    rules.scan = scan;
+    return rules;
+}
+
 void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& paths) {
     // Cancels nothing, on purpose: a probe answers a question about one file,
     // and the answer stays true whatever the user does next.
@@ -860,8 +868,7 @@ void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& pat
     for (const std::filesystem::path& path : paths) {
         texts.append(text_of(path));
     }
-    auto* worker = new ProbeWorker(texts, find_tool("ffprobe", settings_), find_tool("ffmpeg", settings_),
-                                   ProbeWorker::StreamScan::every_codec, this);
+    auto* worker = new ProbeWorker(texts, session_.videos(), read_rules(StreamScan::every_codec), this);
     probe_workers_.push_back(worker);
     connect(worker, &ProbeWorker::probed, this, [this](const Probed& probed) { on_probed(probed); });
     connect(worker, &ProbeWorker::lane_probed, this, [this, worker] { on_lane_probed(worker); });

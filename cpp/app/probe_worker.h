@@ -1,5 +1,6 @@
-// Reads newly added videos, and looks up their saved scores, off the window's
-// thread (the Python app's vmaf_app/ui/probe_worker.py). Both are slow
+// Reads newly added videos (on the process's VideoReader, video_reader.h),
+// and looks up their saved scores, off the window's thread (the Python
+// app's vmaf_app/ui/probe_worker.py). Both are slow
 // enough to be felt: ffprobe is a process to start, about 70 ms for a small
 // file and more for a large one on a slow disk, then for an H.264, HEVC, VVC
 // or AV1 video FFmpeg reads its first frames for film grain (50-400 ms), and
@@ -13,9 +14,10 @@
 #include <QThread>
 
 #include <atomic>
-#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -25,9 +27,9 @@
 #include "vml/analysis_request.h"
 #include "vml/cancel.h"
 #include "vml/cvvdp.h"
-#include "vml/ffprobe.h"
 #include "vml/results.h"
 #include "vml/video.h"
+#include "vml/video_reader.h"
 
 namespace vml::app {
 
@@ -72,22 +74,15 @@ struct OtherDisplaysFound {
     nlohmann::json parameters;
 };
 
-// Reads each video in turn, or looks up each one's saved scores, and says
-// what it found for each, in the order they were given.
+// Reads the videos (several at once, each said as it is read), or looks up
+// each one's saved scores in turn, and says what it found for each.
 class ProbeWorker : public QThread {
     Q_OBJECT
 
 public:
-    // Which videos' first frames are read (scan_stream_start): every one's,
-    // for a video added; only H.264's, for a saved run's details read again
-    // (take_read_details), which take only whether it is monochrome.
-    enum class StreamScan { every_codec, h264_only };
-
-    // Reads the videos with `ffprobe` (find_tool's answer), and their first
-    // frames (their film grain, whether H.264 is monochrome) with `ffmpeg`, as
-    // `scan` says; with no `ffmpeg`, those are left unread.
-    ProbeWorker(QStringList paths, std::string ffprobe, std::string ffmpeg, StreamScan scan,
-                QObject* parent = nullptr);
+    // Reads the videos on `reader` as `rules` say (the tools find_tool
+    // finds; with no FFmpeg, their first frames are left unread).
+    ProbeWorker(QStringList paths, VideoReader& reader, ReadRules rules, QObject* parent = nullptr);
     // Looks up the saved scores of the rows `paths` (as `queries` asks for
     // each) under `base`, compared with the reference `source`. Without
     // `whole_streams`, no test video's whole stream is read (a row that only
@@ -103,10 +98,7 @@ public:
 
     // Stops, ending the ffprobe or FFmpeg reading a video; a lookup under way
     // is let finish.
-    void cancel() {
-        cancelled_ = true;
-        cancel_.cancel();
-    }
+    void cancel();
 
     // Marked by the window as it takes lane_probed, which comes after every
     // video's probed: from then on the worker only samples rates, which
@@ -131,7 +123,8 @@ signals:
     // lookup, "Reading..." taken down) need not wait for their rates.
     void lane_probed();
     // After lane_probed, for each video that states no rate of its own (only
-    // with StreamScan::every_codec; none for a file changed since it was read).
+    // with StreamScan::every_codec; none for a file changed since it was read,
+    // none once cancelled).
     void rate_estimated(const vml::app::RateEstimated& estimated);
     void finished_all();
 
@@ -139,24 +132,17 @@ protected:
     void run() override;
 
 private:
-    // A video whose rate is sampled once every video has been read, with the
-    // size and time its file had when it was read and what ffprobe read of
-    // it then, so that the sample does not read its streams again.
-    struct RateToSample {
-        std::filesystem::path file;
-        std::pair<std::uintmax_t, std::optional<long long>> stamp;
-        ProbeForRateSample read;
-    };
-
+    void read_all();
     void look_up(const QString& path);
 
     bool whole_streams_ = false;
-    void estimate_rates(const std::vector<RateToSample>& videos);
 
     QStringList paths_;
-    std::string ffprobe_;
-    std::string ffmpeg_;
-    StreamScan scan_ = StreamScan::every_codec;
+    // The reader's, when it reads videos.
+    VideoReader* reader_ = nullptr;
+    ReadRules rules_;
+    std::mutex reads_mutex_;
+    std::shared_ptr<VideoReads> reads_;  // while they are read
     // The lookup's, when it looks up saved scores.
     std::filesystem::path base_;
     std::filesystem::path source_;

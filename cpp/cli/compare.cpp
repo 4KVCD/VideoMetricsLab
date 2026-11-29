@@ -66,7 +66,6 @@
 #include "vml/python_text.h"
 #include "vml/run_line.h"
 #include "vml/settings.h"
-#include "vml/tasks_ahead.h"
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
@@ -324,50 +323,8 @@ std::string taken_colour_note(const VideoInfo& info, const std::string& which, c
            "those.";
 }
 
-// The video at `path` as the command reads it: a raw YUV file with --size,
-// --pix-fmt and --fps (ffprobe.h's probe_raw_yuv), a raw stream timed at
-// --fps or else the rate it stores (timed_raw_stream), any other video as
-// ffprobe reads it, with the film grain its stream describes and whether it
-// is monochrome H.264 (scan_stream_start), scored with its grain or without
-// as `with_film_grain` says
-// (film_grain_choice). Nothing, with `wrong` saying why, when the command
-// does not give what it needs (`which` names the video). Throws ProbeError
-// when it cannot be read. With RateSample::later the rate of a video that
-// states none stays the estimate probe_video gives (marked as one).
-std::optional<VideoInfo> read_video(const std::filesystem::path& path, const CompareArguments& arguments,
-                                    std::optional<bool> with_film_grain, const std::string& ffprobe,
-                                    const std::string& ffmpeg, const std::string& which, RateSample rate_sample,
-                                    std::string& wrong) {
-    if (is_raw_yuv(path)) {
-        if (!arguments.size || !arguments.pix_fmt || !arguments.fps) {
-            wrong = which + " is a raw YUV file, which records no picture size, pixel format or frame rate: give "
-                            "them with --size, --pix-fmt and --fps, such as --size 1920x1080 --pix-fmt yuv420p10le "
-                            "--fps 24000/1001.";
-            return std::nullopt;
-        }
-        VideoInfo info = probe_raw_yuv(path, *arguments.size, *arguments.pix_fmt, *arguments.fps, ffprobe);
-        info.film_grain = 0u;  // raw pictures carry no film grain message
-        return info;
-    }
-    VideoInfo info = probe_video(path, ffprobe, CancelToken(), rate_sample);
-    const StreamStart start = scan_stream_start(info, ffmpeg, CancelToken());
-    info.film_grain = start.film_grain;
-    info.monochrome_h264 = start.monochrome_h264;
-    info.with_film_grain = with_film_grain;
-    if (!info.is_raw_stream()) {
-        return info;
-    }
-    const std::optional<double> fps =
-        arguments.fps ? arguments.fps : frame_rate_in_stream(info, ffprobe, CancelToken());
-    if (!fps) {
-        wrong = raw_stream_needs_fps(which, info);
-        return std::nullopt;
-    }
-    return timed_raw_stream(std::move(info), *fps, ffprobe);
-}
-
-// A video as read_video read it, or why the command does not say how to read it (`wrong`)
-struct VideoRead {
+// A video as the command reads it (ComparisonReads), or why the command does not say how to read it (`wrong`)
+struct CommandRead {
     std::optional<VideoInfo> info;
     std::string wrong;
 };
@@ -1428,7 +1385,7 @@ public:
     // throws ProbeError where the video cannot be read), kept in `videos`
     // with why it is not compared, if it is not. Returns what the command
     // line cannot do yet of it, or nothing.
-    std::optional<std::string> plan(const std::filesystem::path& path, const std::function<VideoRead()>& read,
+    std::optional<std::string> plan(const std::filesystem::path& path, const std::function<CommandRead()>& read,
                                     const std::string& ffmpeg);
     // Plans each --resolution-test (the reference with itself, scaled down
     // and back), after the test videos. Returns what the command line
@@ -1446,7 +1403,7 @@ public:
     std::vector<VmafJob> jobs;
     // Why the command is wrong, once a test video turns out to be a raw
     // stream or raw YUV file that it does not give what it needs for
-    // (read_video).
+    // (ComparisonReads).
     std::optional<std::string> command_wrong;
 
 private:
@@ -1525,7 +1482,7 @@ std::string different_durations_hint(const VideoInfo& source, const VideoInfo& t
 }
 
 std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& path,
-                                                   const std::function<VideoRead()>& read,
+                                                   const std::function<CommandRead()>& read,
                                                    const std::string& ffmpeg) {
     TestVideo& video = videos.emplace_back();
     video.path = path;
@@ -1535,7 +1492,7 @@ std::optional<std::string> ComparisonPlanner::plan(const std::filesystem::path& 
         return std::nullopt;
     }
     try {
-        VideoRead found = read();
+        CommandRead found = read();
         if (!found.info) {
             video.error = "the command does not say how to read it";
             command_wrong = std::move(found.wrong);
@@ -2077,76 +2034,96 @@ void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& compari
 
 using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 
-// Every comparison's reference and test videos, read ahead on several
-// threads at once (TasksAhead) rather than one after another as each is
-// reached: a read mostly waits for ffprobe and FFmpeg runs, 0.05 to 0.5 s
-// each. They are taken in the command's order (plan_comparison,
-// ComparisonPlanner::plan), so its messages, errors and exit codes are those
-// of reading each as it is reached. A reference's rate is not sampled
-// (RateSample::later): the command shows only the test videos' rates.
-class VideoReads {
+// Every comparison's reference and test videos, read ahead on the process's
+// reader (Session::videos), by the window's rules, rather than one after
+// another as each is reached: a read mostly waits for ffprobe and FFmpeg
+// runs, 0.05 to 0.5 s each. They are taken in the command's order
+// (plan_comparison, ComparisonPlanner::plan), so its messages, errors and
+// exit codes are those of reading each as it is reached, once every read and
+// rate sample has ended: planning copies the videos' details.
+class ComparisonReads {
 public:
-    VideoReads(const Comparisons& comparisons, const CompareArguments& arguments, const Settings& settings,
-               const ToolsStatus& tools)
-        : videos_(videos_of(comparisons)),
-          firsts_(firsts_of(comparisons)),
-          tasks_(videos_.size(), read_threads(),
-                 [this, &arguments, &tools, grain = film_grain_choice(arguments, settings)](std::size_t index) {
-                     return read(videos_[index], arguments, grain, tools);
-                 }) {}
+    ComparisonReads(VideoReader& reader, const Comparisons& comparisons, const CompareArguments& arguments,
+                    const Settings& settings, const ToolsStatus& tools)
+        : grain_(film_grain_choice(arguments, settings)) {
+        std::vector<std::filesystem::path> paths;
+        const auto add = [this, &paths](const std::filesystem::path& path, std::string which) {
+            videos_.push_back({paths.size(), path, std::move(which)});
+            paths.push_back(path);
+        };
+        for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+            firsts_.push_back(videos_.size());
+            add(comparison->reference, "The reference, " + platform::path_text(comparison->reference.filename()) + ",");
+            for (const std::filesystem::path& test : comparison->tests) {
+                if (found_nothing(test)) {  // (ComparisonPlanner::plan says what was found)
+                    videos_.push_back({std::nullopt, test, {}});
+                } else {
+                    add(test, platform::path_text(test.filename()));
+                }
+            }
+        }
+        ReadRules rules;
+        rules.ffprobe = tools.ffprobe.path;
+        rules.ffmpeg = tools.ffmpeg.path;
+        rules.fps = arguments.fps;
+        rules.size = arguments.size;
+        rules.pix_fmt = arguments.pix_fmt;
+        reads_ = reader.read(std::move(paths), std::move(rules));
+    }
+    // A command that ends early waits only for the reads under way, ended.
+    ~ComparisonReads() {
+        reads_->cancel();
+        reads_->wait();
+    }
+    ComparisonReads(const ComparisonReads&) = delete;
+    ComparisonReads& operator=(const ComparisonReads&) = delete;
 
     // Comparison `comparison`'s reference, and its test video `test`, as
-    // read_video read them; ProbeError thrown where they could not be read.
-    VideoRead reference(std::size_t comparison) { return tasks_.get(firsts_[comparison]); }
-    VideoRead test(std::size_t comparison, std::size_t test) { return tasks_.get(firsts_[comparison] + 1 + test); }
+    // the command reads them; ProbeError thrown where they could not be read.
+    CommandRead reference(std::size_t comparison) { return take(firsts_[comparison]); }
+    CommandRead test(std::size_t comparison, std::size_t test) { return take(firsts_[comparison] + 1 + test); }
 
 private:
     struct Video {
+        std::optional<std::size_t> read;  // its place among the reads; none for a test that finds nothing
         std::filesystem::path path;
-        bool reference = false;
+        std::string which;  // how its errors name it
     };
 
-    // Each comparison's reference, then its test videos
-    static std::vector<Video> videos_of(const Comparisons& comparisons) {
-        std::vector<Video> videos;
-        for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-            videos.push_back({comparison->reference, true});
-            for (const std::filesystem::path& test : comparison->tests) {
-                videos.push_back({test, false});
-            }
+    CommandRead take(std::size_t index) {
+        reads_->wait();
+        const Video& video = videos_[index];
+        CommandRead taken;
+        if (!video.read) {
+            return taken;
         }
-        return videos;
-    }
-    // Where each comparison's videos start in videos_of's list
-    static std::vector<std::size_t> firsts_of(const Comparisons& comparisons) {
-        std::vector<std::size_t> firsts;
-        std::size_t first = 0;
-        for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-            firsts.push_back(first);
-            first += 1 + comparison->tests.size();
+        const VideoRead& read = reads_->result(*video.read);
+        if (read.failure) {
+            try {
+                std::rethrow_exception(read.failure);
+            } catch (const RawYuvDetailsMissing&) {
+                taken.wrong = video.which +
+                              " is a raw YUV file, which records no picture size, pixel format or frame rate: give "
+                              "them with --size, --pix-fmt and --fps, such as --size 1920x1080 --pix-fmt yuv420p10le "
+                              "--fps 24000/1001.";
+                return taken;
+            }  // anything else is thrown on, as it was thrown
         }
-        return firsts;
-    }
-    // A few at once: more only slow each other down reading the disk
-    static std::size_t read_threads() { return std::clamp(std::thread::hardware_concurrency(), 1u, 8u); }
-
-    static VideoRead read(const Video& video, const CompareArguments& arguments, std::optional<bool> grain,
-                          const ToolsStatus& tools) {
-        VideoRead found;
-        if (video.reference) {
-            found.info = read_video(video.path, arguments, grain, tools.ffprobe.path, tools.ffmpeg.path,
-                                    "The reference, " + platform::path_text(video.path.filename()) + ",",
-                                    RateSample::later, found.wrong);
-        } else if (!found_nothing(video.path)) {  // (ComparisonPlanner::plan says what was found)
-            found.info = read_video(video.path, arguments, grain, tools.ffprobe.path, tools.ffmpeg.path,
-                                    platform::path_text(video.path.filename()), RateSample::now, found.wrong);
+        if (read.info->frame_rate_unknown()) {
+            taken.wrong = raw_stream_needs_fps(video.which, *read.info);
+            return taken;
         }
-        return found;
+        taken.info = read.info;
+        if (!is_raw_yuv(video.path)) {  // raw pictures have no film grain to score with or without
+            taken.info->with_film_grain = grain_;  // as film_grain_choice says
+        }
+        return taken;
     }
 
-    std::vector<Video> videos_;
-    std::vector<std::size_t> firsts_;
-    TasksAhead<VideoRead> tasks_;  // last: its threads read videos_
+    std::optional<bool> grain_;
+    std::vector<Video> videos_;         // each comparison's reference, then its test videos
+    std::vector<std::size_t> firsts_;   // where each comparison's videos start in videos_
+    std::shared_ptr<VideoReads> reads_;
 };
 
 // A --batch group's test videos, each with its row: each row's pattern found
@@ -2657,13 +2634,13 @@ bool start_log_file(const std::filesystem::path& file, const std::vector<std::st
 // and plans its test videos. Returns the exit code of a wrong command, or
 // nothing. A reference that cannot be read is the comparison's error (with
 // --batch, the others are still made), which the results give.
-std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, VideoReads& reads,
+std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, ComparisonReads& reads,
                                    const CompareArguments& arguments, const Settings& settings,
                                    const ToolsStatus& tools, const std::vector<CvvdpDisplayChoice>& displays,
                                    const std::vector<std::string>& asked, const SavedScoresUse& saved,
                                    Progress& progress) {
     try {
-        VideoRead read = reads.reference(index);
+        CommandRead read = reads.reference(index);
         if (!read.info) {
             print_error(read.wrong);
             return exit_usage;
@@ -2913,7 +2890,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     if (arguments.log_file && !start_log_file(python_path(*arguments.log_file), arguments.command_line, *progress)) {
         return exit_usage;
     }
-    VideoReads reads(comparisons, arguments, settings, tools);  // all started now, taken in order below
+    ComparisonReads reads(session.videos(), comparisons, arguments, settings, tools);  // started now, taken in order below
     const std::vector<std::future<void>> gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
 
     {

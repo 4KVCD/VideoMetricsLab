@@ -11,6 +11,7 @@
 #include <string>
 
 #include "vml/metric_cache.h"
+#include "vml/video_reader.h"
 #include "vml/write_queue.h"
 
 namespace vml {
@@ -55,6 +56,9 @@ public:
     // exports. Any thread.
     WriteQueue& writes() { return writes_; }
 
+    // The process's video reads (video_reader.h). Any thread.
+    VideoReader& videos() { return videos_; }
+
 private:
     // use_tools and recognise_test_remuxes are called on one thread (the
     // window's, or the command line's main); only the flag is read on others.
@@ -62,6 +66,7 @@ private:
 
     StreamFingerprinter stream_reader_;  // with the tools of use_tools; none before
     std::atomic<bool> recognise_test_remuxes_ = false;
+    VideoReader videos_;
     WriteQueue writes_;  // last, so ended first: its writes read the services above
 };
 

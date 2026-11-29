@@ -164,6 +164,10 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
 long long count_shown_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                                     const CancelToken& cancel);
 
+// Whether `path` is a raw YUV file (.yuv): pictures and nothing else, which
+// FFmpeg reads only when told their size, pixel format and frame rate.
+bool is_raw_yuv(const std::filesystem::path& path);
+
 VideoInfo probe_raw_yuv(const std::filesystem::path& path, const std::string& size, const std::string& pix_fmt,
                         double fps, const std::string& ffprobe, const CancelToken& cancel = CancelToken());
 

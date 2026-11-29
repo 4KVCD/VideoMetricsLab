@@ -191,8 +191,6 @@ void add_table(std::vector<std::string>& lines, const std::vector<std::vector<st
     }
 }
 
-bool is_raw_yuv(const std::filesystem::path& path) { return ascii_lower(platform::path_text(path.extension())) == ".yuv"; }
-
 std::optional<std::string> name_taken_note(const std::filesystem::path& written, const std::string& label,
                                            const std::string& suffix) {
     const std::string wanted = output_stem(label) + suffix;

@@ -1145,6 +1145,8 @@ std::optional<double> typed_frame_rate(const std::string& text) {
     return static_cast<double>(*numerator) / static_cast<double>(*denominator);
 }
 
+bool is_raw_yuv(const std::filesystem::path& path) { return ascii_lower(platform::path_text(path.extension())) == ".yuv"; }
+
 VideoInfo probe_raw_yuv(const std::filesystem::path& path, const std::string& size, const std::string& pix_fmt,
                         double fps, const std::string& ffprobe, const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);

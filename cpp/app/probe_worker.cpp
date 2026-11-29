@@ -2,25 +2,15 @@
 
 #include <exception>
 #include <filesystem>
-#include <system_error>
 #include <utility>
+#include <vector>
 
-#include "vml/ffprobe.h"
-#include "vml/film_grain_detect.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
-#include "vml/python_text.h"
 
 namespace vml::app {
 
 namespace {
-
-// A file's size and time written, which change when it is replaced.
-std::pair<std::uintmax_t, std::optional<long long>> file_stamp(const std::filesystem::path& file) {
-    std::error_code error;
-    const std::uintmax_t size = std::filesystem::file_size(file, error);
-    return {error ? 0 : size, platform::modified_ns(file)};
-}
 
 void register_types() {
     qRegisterMetaType<vml::app::Probed>();
@@ -31,13 +21,8 @@ void register_types() {
 
 }  // namespace
 
-ProbeWorker::ProbeWorker(QStringList paths, std::string ffprobe, std::string ffmpeg, StreamScan scan,
-                         QObject* parent)
-    : QThread(parent),
-      paths_(std::move(paths)),
-      ffprobe_(std::move(ffprobe)),
-      ffmpeg_(std::move(ffmpeg)),
-      scan_(scan) {
+ProbeWorker::ProbeWorker(QStringList paths, VideoReader& reader, ReadRules rules, QObject* parent)
+    : QThread(parent), paths_(std::move(paths)), reader_(&reader), rules_(std::move(rules)) {
     register_types();
 }
 
@@ -53,68 +38,60 @@ ProbeWorker::ProbeWorker(QStringList paths, std::filesystem::path base, std::fil
     register_types();
 }
 
-void ProbeWorker::run() {
-    std::vector<RateToSample> rates_to_sample;
-    for (const QString& path : paths_) {
-        if (cancelled_) {
-            break;
-        }
-        if (looks_up_) {
-            look_up(path);
-            continue;
-        }
-        Probed result{path, std::nullopt, QString()};
-        try {
-            const std::filesystem::path file = platform::path_from_text(path.toStdString());
-            const auto stamp = file_stamp(file);
-            // The rate's sample waits until every video has been read: a
-            // row's details, and the saved scores' lookup, do not wait for it.
-            ProbeForRateSample for_sample;
-            result.info = probe_video(file, ffprobe_, cancel_, RateSample::later, &for_sample);
-            if (result.info->is_raw_stream()) {
-                result.info = raw_stream_as_found(*std::move(result.info), ffprobe_, cancel_);
-            }
-            if (scan_ == StreamScan::every_codec && needs_rate_sample(*result.info)) {
-                rates_to_sample.push_back({file, stamp, std::move(for_sample)});
-            }
-            if (!ffmpeg_.empty() &&
-                (scan_ == StreamScan::every_codec || ascii_lower(result.info->codec_name) == "h264")) {
-                const StreamStart start = scan_stream_start(*result.info, ffmpeg_, cancel_);
-                result.info->film_grain = start.film_grain;
-                result.info->monochrome_h264 = start.monochrome_h264;
-            }
-        } catch (const Cancelled&) {
-            break;  // ended by cancel(): nothing to say about this video
-        } catch (const std::exception& error) {
-            // A background boundary: even an unexpected failure becomes the
-            // row's error rather than ending the thread before it says so.
-            result.error = QString::fromStdString(error.what());
-        }
-        emit probed(result);
+void ProbeWorker::cancel() {
+    cancelled_ = true;
+    cancel_.cancel();
+    const std::lock_guard lock(reads_mutex_);
+    if (reads_) {
+        reads_->cancel();
     }
-    if (!looks_up_) {
-        emit lane_probed();
-        estimate_rates(rates_to_sample);
+}
+
+void ProbeWorker::run() {
+    if (looks_up_) {
+        for (const QString& path : paths_) {
+            if (cancelled_) {
+                break;
+            }
+            look_up(path);
+        }
+    } else {
+        read_all();
     }
     emit finished_all();
 }
 
-void ProbeWorker::estimate_rates(const std::vector<RateToSample>& videos) {
-    for (const RateToSample& video : videos) {
-        if (cancelled_) {
-            return;
-        }
-        try {
-            std::optional<VideoInfo> estimate = sampled_video_rate(video.file, video.read, ffprobe_, cancel_);
-            if (estimate && file_stamp(video.file) == video.stamp) {
-                emit rate_estimated({*std::move(estimate)});
-            }
-        } catch (const Cancelled&) {
-            return;
-        } catch (const std::exception&) {
-            // A background boundary: the video keeps the rate it was read with.
+void ProbeWorker::read_all() {
+    std::vector<std::filesystem::path> files;
+    files.reserve(static_cast<std::size_t>(paths_.size()));
+    for (const QString& path : paths_) {
+        files.push_back(platform::path_from_text(path.toStdString()));
+    }
+    // Told on the reader's threads, so queued to the window's in the order
+    // the reader tells them: each video, then lane_probed, then the rates.
+    VideoReads::Listener listener;
+    listener.read = [this](std::size_t index, const VideoRead& read) {
+        emit probed({paths_[static_cast<qsizetype>(index)], read.info,
+                     read.info ? QString() : QString::fromStdString(read.error())});
+    };
+    listener.all_read = [this] { emit lane_probed(); };
+    listener.sampled = [this](std::size_t, const VideoInfo& estimate) { emit rate_estimated({estimate}); };
+    std::shared_ptr<VideoReads> reads;
+    {
+        // Under the lock that cancel() takes: a cancel before this point is
+        // seen here, and one after it finds the reads to end.
+        const std::lock_guard lock(reads_mutex_);
+        if (!cancelled_) {
+            reads_ = reads = reader_->read(std::move(files), rules_, std::move(listener));
         }
     }
+    if (!reads) {
+        emit lane_probed();  // cancelled before a video was read: nothing to say about any
+        return;
+    }
+    reads->wait();
+    const std::lock_guard lock(reads_mutex_);
+    reads_.reset();
 }
 
 void ProbeWorker::look_up(const QString& path) {
