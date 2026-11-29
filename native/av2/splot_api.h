@@ -12,7 +12,7 @@
 
 #include <type_traits>
 
-// splot 0.0.0 (commit 19ba2a57, 2026-11-21).
+// splot 0.0.0 (commit 492a7e32, 2026-11-29).
 constexpr const char *kSplotVersion = "0.0.0";
 
 constexpr int kSplotOk = 0;
@@ -36,7 +36,11 @@ struct SplotSettings {
     uint32_t n_threads;        // 0: one per logical core
     uint32_t max_frame_delay;  // 0: from n_threads
     uint8_t skip_film_grain;   // 1 leaves the film grain out
-    uint8_t reserved[31];
+    // Which layers and operating point to output: 0, all of them (unused).
+    uint8_t temporal_output_mask, embedded_output_mask, reserved0;
+    uint32_t extended_output_mask;
+    uint8_t operating_point_scope, operating_point_xlayer_id, operating_point_ops_id, operating_point_index;
+    uint8_t reserved[20];
 };
 struct SplotDataProps {
     int64_t pts, duration;
@@ -60,14 +64,20 @@ struct SplotPicture {
     SplotColor color;
     SplotDataProps props;    // of the unit that coded or showed it
     uint8_t has_film_grain;  // 1 where the stream signals film grain (added or left out)
-    size_t reserved[3];
+    // The frame's type and layers, its atlas and where in the stream it was
+    // coded (unused; the pointers are splot's, valid until it is released).
+    uint8_t frame_type, temporal_layer_id, embedded_layer_id, extended_layer_id;
+    const void *atlas;
+    size_t atlas_count;
+    const void *provenance;
     void *internal;
 };
 // As splot.h lays them out (LP64 and LLP64 alike).
-static_assert(sizeof(SplotSettings) == 40, "SplotSettings");
+static_assert(sizeof(SplotSettings) == 40 && offsetof(SplotSettings, extended_output_mask) == 12, "SplotSettings");
 static_assert(offsetof(SplotPicture, width) == 48 && offsetof(SplotPicture, layout) == 68 &&
                   offsetof(SplotPicture, color) == 72 && offsetof(SplotPicture, props) == 80 &&
-                  offsetof(SplotPicture, has_film_grain) == 104 && offsetof(SplotPicture, internal) == 136 &&
+                  offsetof(SplotPicture, has_film_grain) == 104 && offsetof(SplotPicture, atlas) == 112 &&
+                  offsetof(SplotPicture, internal) == 136 &&
                   sizeof(SplotPicture) == 144,
               "SplotPicture");
 

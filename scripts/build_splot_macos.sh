@@ -19,7 +19,7 @@
 # version, which rustup installs on first use).
 set -euo pipefail
 
-commit="19ba2a57e89b1176f9d78c3bdbbf6127e80ea004"
+commit="492a7e3259951b138c058c683ec749c0516becc7"
 deployment_target="14.4"
 
 project="$(cd "$(dirname "$0")/.." && pwd)"

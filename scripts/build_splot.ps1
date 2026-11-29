@@ -13,16 +13,19 @@
 # decoding: a setting to leave the film grain out (the app scores a video with
 # or without it), and a flag saying whether a picture carries a film grain
 # model (the AV2 probe reports it).
-# splot picks its SIMD code when it is compiled, not when it runs, so a DLL
-# built for AVX2 would crash on a CPU without it: hence the two DLLs, the app
-# choosing by the CPU (platform::cpu_runs_x86_64_v3). Both are built with
-# the C runtime linked in, so they need only Windows. The DLLs are
-# committed: building the app does not run this, only updating splot does.
+# splot compiles in the SIMD level of the CPU it is built for, so a DLL built
+# for x86-64-v3 (AVX2) would crash on a CPU without it: hence the two DLLs,
+# the app choosing by the CPU (platform::cpu_runs_x86_64_v3). Above that, it
+# picks at decoder start: AVX-512 kernels where the CPU has them, and in the
+# x86-64-v2 DLL SSE2 or AVX2 (that DLL is about 1.1-1.2x slower on an AVX2
+# CPU, splot's figures). Both are built with the C runtime linked in, so
+# they need only Windows. The DLLs are committed: building the app does not
+# run this, only updating splot does.
 #
 # Needs Git and rustup (the commit's rust-toolchain.toml names the Rust
 # version, which rustup installs on first use) with the MSVC toolchain.
 param(
-    [string]$Commit = '19ba2a57e89b1176f9d78c3bdbbf6127e80ea004'
+    [string]$Commit = '492a7e3259951b138c058c683ec749c0516becc7'
 )
 $ErrorActionPreference = 'Stop'
 
@@ -69,7 +72,7 @@ $variants = @(
 )
 try {
     foreach ($variant in $variants) {
-        $env:RUSTFLAGS = "-C target-cpu=$($variant.Cpu) --cfg disable_dispatch_avx512 -C target-feature=+crt-static"
+        $env:RUSTFLAGS = "-C target-cpu=$($variant.Cpu) -C target-feature=+crt-static"
         $env:CARGO_TARGET_DIR = Join-Path $work "target-$($variant.Cpu)"
         Push-Location $source
         try {
