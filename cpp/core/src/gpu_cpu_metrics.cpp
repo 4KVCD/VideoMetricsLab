@@ -130,6 +130,14 @@ struct GpuMetricsScorer::State {
     std::array<std::vector<std::uint8_t>, 2> packed;
     // The slots' memory the decoders copy the luma planes into, where they share it (takes_shared).
     std::optional<SharedSlots> shared;
+    // Where in each shared slot the chroma planes go, for metrics that read them (reads_chroma): the source's U and
+    // V, then the test video's, from `offset`, `spacing` bytes apart, rows `stride` bytes apart (engine.shared_chroma).
+    struct SharedChroma {
+        std::uint64_t offset = 0;
+        std::uint32_t spacing = 0;
+        std::uint32_t stride = 0;
+    };
+    std::optional<SharedChroma> shared_chroma;
 
     void check(int error, const std::string& what) const { check_vulkan(engine, error, what); }
     // A call for the pair being scored: the words for what failed are made only when it does, not on every pair.
@@ -178,10 +186,15 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
                                 vulkan_context_flags(sharing, false) | vulkan_no_vmaf_features_flags,
                                 unused_adm_motion.data());
     };
-    // The decoders' pictures on the GPU only for metrics that read nothing
-    // but the luma: CIEDE2000's and MS-SSIM YUV's chroma go through system
-    // memory (submit_v1). Not at an odd size, as V1Scorer's hand-over.
+    // The decoders' pictures on the GPU. CIEDE2000 and MS-SSIM YUV read the
+    // chroma too: each decoder then copies its picture's three planes, where
+    // it can (copies_planes) and the engine takes the chroma there
+    // (shared_chroma). The test video's decoder is asked: the source's is one
+    // of the same kind (only NVIDIA's decoders share in this pass). Not at an
+    // odd size, as V1Scorer's hand-over.
     const bool luma_only = !has(metrics, "ciede2000") && std::none_of(metrics.begin(), metrics.end(), of_ms_ssim_yuv);
+    const bool shares = shared != nullptr && !is_odd_size(width, height) &&
+                        (luma_only || (engine.shared_chroma != nullptr && shared->copies_planes()));
     // Each metric the engine refuses (one it lacks, or cambi.c refusing the
     // options or the size) is left to libvmaf. `keys` are started together.
     // In a shared context a refusal is only noted (`refused`): the context is
@@ -230,7 +243,7 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
             s.ms_ssim_planes = ms_ssim_planes;
         }
     };
-    if (shared != nullptr && luma_only && !is_odd_size(width, height)) {
+    if (shares) {
         // A VMAF v1 context made with vulkan_shared_flag: the engine's passes
         // read the planes where the decoders copy them (its `direct`), with no
         // copy of their own.
@@ -248,11 +261,22 @@ GpuMetricsScorer::GpuMetricsScorer(int width, int height, int bit_depth, int dev
         }
         if (s.shared) {
             start_all();
-            if (s.metrics.size() != metrics.size()) {
+            if (s.metrics.size() == metrics.size() && s.reads_chroma()) {
+                State::SharedChroma chroma;
+                if (engine.shared_chroma(s.gpu, &chroma.offset, &chroma.spacing, &chroma.stride) == 0) {
+                    s.shared_chroma = chroma;
+                } else {
+                    const char* said = engine.error();
+                    refused = said != nullptr ? said : "";
+                }
+            }
+            if (s.metrics.size() != metrics.size() || (s.reads_chroma() && !s.shared_chroma)) {
                 // A metric the engine does not calculate from shared memory
-                // (an older engine's MS-SSIM): all through system memory.
+                // (an older engine's MS-SSIM, CIEDE2000 or MS-SSIM YUV): all
+                // through system memory.
                 s.metrics.clear();
                 s.ms_ssim_planes = 0;
+                s.shared_chroma.reset();
                 s.shared.reset();  // the decoder's imports go back before the context
                 engine.destroy(s.gpu);
                 s.gpu = nullptr;
@@ -358,10 +382,25 @@ void GpuMetricsScorer::add_shared(GpuFrameStream& reference, int reference_slot,
     // Waits for the slot, then the copies, each done before it returns (no
     // decoder timeline to wait for: vvdec-vulkan's pictures do not come here).
     const SharedSlots::Next next = s.shared->next();
-    if (reads_reference()) {
-        reference.copy_luma(reference_slot, next.reference, next.pitch);
+    if (s.shared_chroma) {
+        // Each picture's three planes in one copy on the GPU: the source's U
+        // and V the slot's first two chroma planes, the test video's the next
+        // two (one decoder's memory: base and distorted_base the same). The
+        // decoders hold the chroma, as they are opened luma-only only where
+        // nothing reads it (plan_pair).
+        const State::SharedChroma& chroma = *s.shared_chroma;
+        const auto at = [&](std::uint64_t base, std::uint64_t plane) {
+            return base + chroma.offset + plane * chroma.spacing;
+        };
+        const std::array<std::int64_t, 3> pitches{next.pitch, chroma.stride, chroma.stride};
+        reference.copy_planes(reference_slot, {next.reference, at(next.base, 0), at(next.base, 1)}, pitches);
+        test.copy_planes(test_slot, {next.distorted, at(next.distorted_base, 2), at(next.distorted_base, 3)}, pitches);
+    } else {
+        if (reads_reference()) {
+            reference.copy_luma(reference_slot, next.reference, next.pitch);
+        }
+        test.copy_luma(test_slot, next.distorted, next.pitch);
     }
-    test.copy_luma(test_slot, next.distorted, next.pitch);
     s.check_pair(s.engine.commit(s.gpu, 1));
     ++s.count;
 }

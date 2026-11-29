@@ -422,15 +422,16 @@ CpuScorer::CpuScorer(int width, int height, int bit_depth, std::vector<std::stri
                                                     threads, vmaf_on_vulkan ? gpu : std::nullopt,
                                                     chroma_from_decoders);
     }
-    // The GPU's CIEDE2000 reads the chroma too.
+    // The GPU's CIEDE2000 and MS-SSIM YUV read the chroma too (from the pictures, unless start_gpu's scorer takes
+    // the decoders' pictures).
     chroma_ = cpu_metrics_read_chroma(others) || (chroma_vmaf_ && !chroma_vmaf_->takes_decoded());
     odd_ = width % 2 != 0 || height % 2 != 0;
     sample_ = bytes_per_sample(bit_depth);
     packed_ = PackedFrame(width, height, bit_depth);
     frame_bytes_ = packed_.bytes();
-    decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
     const ExtractorOptions cambi_with = cambi_options(cambi, width, height, bit_depth);
     start_gpu(width, height, bit_depth, gpu, cambi_with, shared_decoder, kept_on_cpu);
+    decoded_bytes_ = chroma_ ? frame_bytes_ : static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sample_;
     std::erase_if(libvmaf_metrics_, [](const std::string& key) { return is_chroma_vmaf(key); });
     const CpuThreads split = cpu_threads(width, height, bit_depth, threads, libvmaf_metrics_, chroma_);
     const int pairs = split.pairs;
@@ -498,7 +499,9 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, std::optional<in
         return;
     }
     // The decoders' pictures on the GPU only where nothing but the GPU reads the pairs: no picture is downloaded.
-    const bool gpu_alone = !chroma_ && !chroma_vmaf_ && wanted.size() == metrics_.size();
+    // (chroma_ then comes from the GPU's CIEDE2000 or MS-SSIM YUV alone, whose chroma the scorer may take from the
+    // decoders too.)
+    const bool gpu_alone = !chroma_vmaf_ && wanted.size() == metrics_.size();
     try {
         // It takes the decoders' pictures only where it starts every metric: none is left to libvmaf, which would
         // read the pictures.
@@ -510,6 +513,9 @@ void CpuScorer::start_gpu(int width, int height, int bit_depth, std::optional<in
     }
     for (const std::string& key : gpu_->metrics()) {
         std::erase(libvmaf_metrics_, key);
+    }
+    if (gpu_->takes_shared()) {
+        chroma_ = false;  // no picture is filled: its pool and the thread split need no chroma
     }
     logger.info(metric_labels(gpu_->metrics(), " and ") + " on the GPU");
 }

@@ -93,11 +93,14 @@ struct VulkanEngine {
     int (*v1_speed_scores)(VulkanContext* context, double* out, unsigned frames);
     // CIEDE2000 of host frames (submit_v1, 4:2:0) and its scores, as libvmaf's
     // 45 - 20 log10(dE00); nullptr in an engine before libvmaf-fast b0927d4b.
+    // In a shared context of an even size, of the decoders' planes, the chroma
+    // where shared_chroma says (an older engine refuses it there).
     int (*v1_ciede)(VulkanContext* context);
     int (*v1_ciede_scores)(VulkanContext* context, double* out, unsigned frames);
     // MS-SSIM of host frames (`planes` 1: the luma, from submit; 3: Y, Cb and
     // Cr, from submit_v1, 4:2:0) and each plane's scores (0 Y, 1 Cb, 2 Cr), as
     // libvmaf's float_ms_ssim; nullptr in an engine before libvmaf-fast 456b9065.
+    // In a shared context, of the decoders' planes, as CIEDE2000.
     int (*v1_ms_ssim)(VulkanContext* context, int planes);
     int (*v1_ms_ssim_scores)(VulkanContext* context, double* out, unsigned frames, int plane);
     int (*submit_v1)(VulkanContext* context, const std::uint8_t* const* planes, const std::ptrdiff_t* strides,

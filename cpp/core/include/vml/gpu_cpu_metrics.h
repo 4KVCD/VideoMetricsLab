@@ -74,12 +74,13 @@ public:
     // -1 for the one VMAF would run on (chosen_vulkan_device). A metric the
     // engine does not start is left out (metrics()). Throws VmafVulkanError
     // when it starts none. With `shared` (the test video's decoder, which
-    // shares its GPU memory with the source's) and metrics that read only the
-    // luma (MS-SSIM, CAMBI), the decoders copy the pairs' luma planes on the
-    // GPU into the engine's memory, which `shared` imports (SharedSlots,
-    // takes_shared): the pictures never go through system memory. Where the
-    // import fails, the pairs go through system memory as without it (the log
-    // says why).
+    // shares its GPU memory with the source's) and an even size, the decoders
+    // copy the pairs' luma planes on the GPU into the engine's memory, which
+    // `shared` imports (SharedSlots, takes_shared): the pictures never go
+    // through system memory. With CIEDE2000 or MS-SSIM YUV they copy the
+    // chroma planes too, where the decoder and the engine can
+    // (GpuFrameStream::copies_planes, shared_chroma). Where the import fails,
+    // the pairs go through system memory as without it (the log says why).
     GpuMetricsScorer(int width, int height, int bit_depth, int device, std::vector<std::string> metrics,
                      const std::vector<std::pair<std::string, std::string>>& cambi_options,
                      GpuFrameStream* shared = nullptr);
@@ -123,8 +124,8 @@ public:
 
     // Scores one more pair (takes_shared) held by the decoders: each copies
     // its luma plane on the GPU into the engine's next slot (the source's
-    // only where it is read: not for CAMBI alone), then the pair is
-    // committed.
+    // only where it is read: not for CAMBI alone), with its chroma planes for
+    // CIEDE2000 and MS-SSIM YUV, then the pair is committed.
     void add_shared(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
     // The values for the pairs given, in order, by libvmaf's feature names:
