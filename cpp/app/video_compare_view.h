@@ -100,10 +100,17 @@ public:
     VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zoom, QWidget* parent = nullptr);
     ~VideoCompareView() override;
 
+    // Whether a video file is there. By default asked of the disk at each
+    // call; the tab gives its FileChecks' (file_checks.h).
+    using Found = std::function<bool(const std::filesystem::path& path)>;
+    static bool found_on_disk(const std::filesystem::path& path);
+    void set_found(Found found) { found_ = std::move(found); }
+
     // Whether a pair can be played, and if not, why (in English, as the
     // engine's messages are; tr_message translates it): a resolution test,
-    // a file missing, or a raw stream whose guessed frame rate disagrees.
-    static std::pair<bool, std::string> can_play(const FrameComparison& comparison);
+    // a file missing (by `found`), or a raw stream whose guessed frame rate
+    // disagrees.
+    static std::pair<bool, std::string> can_play(const FrameComparison& comparison, const Found& found);
 
     // Whether the black bars found for `pending` leave its pictures as they
     // are: none on either side, the size compared at unchanged, and neither
@@ -261,6 +268,7 @@ private:
     std::string source_key() const;
 
     std::function<std::string()> ffmpeg_;
+    Found found_ = found_on_disk;
     Zoom& zoom_;
     std::optional<FrameComparison> comparison_;
     PreviewColorSettings colors_;

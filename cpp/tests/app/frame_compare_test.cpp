@@ -128,7 +128,7 @@ protected:
     }
     // The black bars of a pair's two files, found.
     static void crops_found(FrameComparePanel& panel, const FrameComparisonEntry& pair, const DetectedCrops& crops) {
-        panel.on_auto_crop_ready(FrameComparePanel::pair_key(pair), pair.comparison.source_info,
+        panel.on_auto_crop_ready(panel.pair_key(pair), pair.comparison.source_info,
                                  pair.comparison.distorted_info, crops);
     }
 };

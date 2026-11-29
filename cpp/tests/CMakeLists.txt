@@ -150,6 +150,7 @@ if(TARGET vml_app)
         app/export_indicator_test.cpp
         app/export_panel_test.cpp
         app/exports_test.cpp
+        app/file_checks_test.cpp
         app/film_grain_control_test.cpp
         app/focus_stays_near_test.cpp
         app/frame_drag_test.cpp

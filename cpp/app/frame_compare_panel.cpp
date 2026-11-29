@@ -82,23 +82,6 @@ constexpr int release_after_ms = 30'000;
 constexpr int retry_unload_ms = 2'000;
 #endif
 
-// A file's identity for remembering its black bars: its path, size and time.
-std::string crop_file_key(const std::filesystem::path& path) {
-    std::error_code error;
-    const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
-    const std::uintmax_t size = std::filesystem::file_size(resolved, error);
-    const std::optional<long long> modified = platform::modified_ns(resolved);
-    if (error || !modified) {
-        return platform::path_text(path);
-    }
-    return platform::path_text(resolved) + "|" + std::to_string(size) + "|" + std::to_string(*modified);
-}
-
-bool is_file(const std::filesystem::path& path) {
-    std::error_code error;
-    return std::filesystem::is_regular_file(path, error);
-}
-
 // Black bars' mode for a pair: Source only where the test video keeps its
 // full frame (`test_full_frame`), else Auto.
 CropMode crop_mode(bool test_full_frame) { return test_full_frame ? CropMode::source_only : CropMode::automatic; }
@@ -1269,7 +1252,7 @@ bool FrameComparePanel::is_video_mode() const {
     // A pair that can play is always played (its paused frames too); still
     // frames are for the rest: resolution tests, missing files, raw streams.
     const FrameComparisonEntry* entry = current_entry();
-    return entry != nullptr && VideoCompareView::can_play(entry->comparison).first;
+    return entry != nullptr && VideoCompareView::can_play(entry->comparison, found_).first;
 }
 
 VideoCompareView& FrameComparePanel::ensure_video_view() {
@@ -1278,6 +1261,7 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
         return *video_view;
     }
     auto* view = new VideoCompareView([this] { return host_.ffmpeg(); }, zoom_);
+    view->set_found(found_);
     view->set_decoded_videos(decoded_videos_);
     connect(view, &VideoCompareView::position_changed, this, [this](int position) { on_video_position_changed(position); });
     connect(view, &VideoCompareView::playing_changed, this, [this](bool playing) { on_video_playing_changed(playing); });
@@ -1315,7 +1299,7 @@ void FrameComparePanel::load_current_video(std::optional<bool> playing) {
     const int position_ms = fps > 0 ? static_cast<int>(std::nearbyint(static_cast<double>(frame_) / fps * 1000)) : 0;
     std::vector<FrameComparison> series;
     for (const FrameComparisonEntry& item : entries_) {
-        if (VideoCompareView::can_play(item.comparison).first) {
+        if (VideoCompareView::can_play(item.comparison, found_).first) {
             series.push_back(item.comparison);
         }
     }
@@ -1338,7 +1322,7 @@ void FrameComparePanel::on_play_clicked() {
         return;
     }
     VideoCompareView& view = ensure_video_view();
-    if (const auto [available, reason] = VideoCompareView::can_play(entry->comparison); !available) {
+    if (const auto [available, reason] = VideoCompareView::can_play(entry->comparison, found_); !available) {
         on_video_status_changed(qt_text(reason));
         return;
     }
@@ -2029,7 +2013,7 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     }
     const VideoInfo source = entry->comparison.source_info;
     const VideoInfo distorted = entry->comparison.distorted_info;
-    if (!is_file(source.path) || !is_file(distorted.path)) {
+    if (!found_(source.path) || !found_(distorted.path)) {
         return;
     }
     const auto known = [this](const std::string& file) -> CropDetectJob::Known {
@@ -2067,9 +2051,23 @@ void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
     update_labels();
 }
 
-FrameComparePanel::PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) {
-    return {entry.identity, crop_file_key(entry.comparison.source_info.path),
-            crop_file_key(entry.comparison.distorted_info.path), entry.comparison.test_full_frame};
+FrameComparePanel::PairKey FrameComparePanel::pair_key(const FrameComparisonEntry& entry) const {
+    return {entry.identity, file_checks_.facts(entry.comparison.source_info.path).identity,
+            file_checks_.facts(entry.comparison.distorted_info.path).identity, entry.comparison.test_full_frame};
+}
+
+void FrameComparePanel::reread_file(const std::filesystem::path& path) {
+    // FileChecks' reread: on the pool, as a file on a busy share can take a
+    // few hundred milliseconds to answer.
+    auto facts = std::make_shared<std::optional<FileChecks::Facts>>();
+    tasks_.run(
+        pool_, TaskPool::When::now,
+        [path, facts](const BackgroundTasks::Post&, const CancelToken& cancel) {
+            if (!cancel.cancelled()) {
+                *facts = FileChecks::read_from_disk(path);
+            }
+        },
+        [this, path, facts] { file_checks_.read_done(path, *facts); });
 }
 
 void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,

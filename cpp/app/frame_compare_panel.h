@@ -30,6 +30,7 @@
 #include "background_tasks.h"
 #include "quick_save.h"
 #include "display_hdr.h"
+#include "file_checks.h"
 #include "frame_drag.h"
 #include "video_names.h"
 #include "worst_frame_list.h"
@@ -373,7 +374,10 @@ private:
         bool test_full_frame = false;  // FrameComparison::test_full_frame: the compared boxes differ
         auto operator<=>(const PairKey&) const = default;
     };
-    static PairKey pair_key(const FrameComparisonEntry& entry);
+    // Its files' identities from file_checks_.
+    PairKey pair_key(const FrameComparisonEntry& entry) const;
+    // FileChecks' reread of `path`, on the pool.
+    void reread_file(const std::filesystem::path& path);
 
     // The constructor's parts: the panel's rows, top to bottom, added to
     // `root`, and its timers.
@@ -530,6 +534,12 @@ private:
     bool restarting_loop_ = false;
     bool user_paused_ = false;
     std::optional<CancelToken> still_save_;  // the stills being saved, if any
+    // What is known of the pairs' files (whether each is there, its identity),
+    // and its answer to whether a file is there, for playback.
+    mutable FileChecks file_checks_{[this](const std::filesystem::path& path) { reread_file(path); }};
+    std::function<bool(const std::filesystem::path&)> found_ = [this](const std::filesystem::path& path) {
+        return file_checks_.facts(path).found;
+    };
     // Last, so that it goes first: no task's call reaches a panel being destroyed.
     BackgroundTasks tasks_;
 };
