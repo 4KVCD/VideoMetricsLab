@@ -83,10 +83,6 @@ struct BundleStyle {
 // shared as file names are: once file_safe, as the system compares them.
 std::vector<QString> bundle_names(const std::vector<BundleVideo>& videos);
 
-// `text` fit for a file name: the characters Windows does not allow in one
-// replaced with "_".
-QString file_safe(const QString& text);
-
 // Metric Graphs' PNG files: for each video, every metric it has
 // ("<name> - <metric>.png"); with `together` and more than one video, every
 // metric any of them has, with all of them ("All test videos - <metric>.png").

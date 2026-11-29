@@ -47,12 +47,26 @@ PerFrameTexts per_frame_texts(const ComparisonResult& result, bool csv, bool jso
 void export_difference_csv(const ComparisonResult& first, const ComparisonResult& second,
                            const std::filesystem::path& path);
 
+// The app names files by two rules, both safe on every system:
+// - output_stem: the files a script finds by name (the command line's
+//   outputs, the window's per-frame scores and run files): letters, digits
+//   and "-_." only, as the Python app named them.
+// - file_name_of: the files a person reads by name (the window's exports and
+//   the names its save dialogs suggest): the name as it is, but for what
+//   Windows refuses or changes in one. Applied on every system, as an archive
+//   made on one is opened on another.
+
 // A label reduced to something usable as a file name: letters, digits and
 // "-_." kept, everything else "_".
 std::string safe_filename_stem(const std::string& label);
 // The name a label's output file starts with: safe_filename_stem, or "run" for
 // a label with nothing left.
 std::string output_stem(const std::string& label);
+// `name` (UTF-8) as a file name, its suffix still to come: what Windows
+// refuses in one (<>:"/\|?*, control characters) made "_"; spaces at the
+// start and spaces and dots at the end dropped (Windows drops those at the
+// end itself); a device's name (CON, NUL, COM1...) given a "_" after it.
+std::string file_name_of(const std::string& name);
 
 // The label of export_difference_csv's file, "<first>_minus_<second>", each
 // name cut to 60 characters so that two long names still make a usable path.

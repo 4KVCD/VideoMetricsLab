@@ -2,6 +2,7 @@
 // video's own, made unique by its folder, then by a number, and fit for a
 // file name; and the files whose bitrate it reads.
 #include "graph_bundle.h"
+#include "window_helpers.h"
 
 #include "vml/platform/system.h"
 

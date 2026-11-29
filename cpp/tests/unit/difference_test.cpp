@@ -157,6 +157,22 @@ TEST(Difference, SummarizesThePairedPointsOnly) {
     EXPECT_FALSE(summarize_difference(none).has_value());
 }
 
+// A name a person reads made a file name: unchanged where every system
+// takes it; what Windows refuses made "_", or dropped at the end, where it
+// drops it itself; a device's name kept apart from the device.
+TEST(FileNames, ANameIsKeptButWhatWindowsRefuses) {
+    for (const char* kept : {"Film (x264) - results", "a_b [without film grain]", "caf\xC3\xA9 2.5", "console"}) {
+        EXPECT_EQ(file_name_of(kept), kept);
+    }
+    EXPECT_EQ(file_name_of("VMAF: a/b <c>?"), "VMAF_ a_b _c__");
+    EXPECT_EQ(file_name_of("a\tb|\"q\"*"), "a_b__q__");
+    EXPECT_EQ(file_name_of("  name. . "), "name");
+    EXPECT_EQ(file_name_of("CON"), "CON_");
+    EXPECT_EQ(file_name_of("nul.2"), "nul_.2");
+    EXPECT_EQ(file_name_of("com7"), "com7_");
+    EXPECT_EQ(file_name_of("com0"), "com0");
+}
+
 TEST(Difference, LabelCutsEachNameAtACharacter) {
     EXPECT_EQ(difference_label("a", "b"), "a_minus_b");
     EXPECT_EQ(difference_label(std::string(61, 'a'), "b"), std::string(60, 'a') + "_minus_b");
