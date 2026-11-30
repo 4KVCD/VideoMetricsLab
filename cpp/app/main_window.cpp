@@ -389,6 +389,7 @@ void MainWindow::apply_theme_colours() {
     make_title_buttons();  // VML Modern chosen in Settings: its buttons too
     if (title_buttons_ != nullptr) {
         show_theme_in_title();
+        show_progress_badge();  // its panel's muted line in the new theme's colour
     }
     // Only the cells with a colour of their own, each to its counterpart.
     for (int row = 0; row < distorted_table_->rowCount(); ++row) {
@@ -1178,7 +1179,7 @@ void MainWindow::make_title_buttons() {
     show_theme_in_title();
     show_progress_badge();
     connect(title_buttons_, &TitleButtons::progress_clicked, this, [this] { tabs_->setCurrentIndex(0); });
-    connect(title_buttons_, &TitleButtons::progress_tooltip_wanted, this, [this] { show_progress_badge(); });
+    connect(title_buttons_, &TitleButtons::progress_panel_opening, this, [this] { show_progress_badge(); });
     connect(title_buttons_, &TitleButtons::theme_chosen, this, [this](const QString& value) {
         settings_panel().choose_theme(value);
         show_theme_in_title();

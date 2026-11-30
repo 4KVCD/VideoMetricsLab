@@ -1,12 +1,12 @@
 #include "title_bar.h"
 
 #include "i18n.h"
+#include "progress_panel.h"
 #include "theme.h"
 
 #include <QAbstractButton>
 #include <QActionGroup>
 #include <QApplication>
-#include <QCursor>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -19,7 +19,6 @@
 #include <QStylePainter>
 #include <QToolButton>
 #include <QTimer>
-#include <QToolTip>
 #include <QWindow>
 
 #ifdef _WIN32
@@ -30,7 +29,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <functional>
 #include <optional>
 #include <string>
 
@@ -59,20 +57,13 @@ QColor faded(QColor colour, double alpha) {
 
 // The progress button: its text, and under it a thin bar of how far the
 // run has got, in the accent, or both in the error colour or muted. Its
-// tooltip is asked for as it is about to show.
+// details are in its panel (ProgressPanel).
 class ProgressButton : public QToolButton {
 public:
     double fraction = 0.0;
     TitleButtons::Progress::Tone tone = TitleButtons::Progress::Tone::normal;
-    std::function<void()> tooltip_wanted;
 
 protected:
-    bool event(QEvent* event) override {
-        if (event->type() == QEvent::ToolTip && tooltip_wanted) {
-            tooltip_wanted();
-        }
-        return QToolButton::event(event);
-    }
     void paintEvent(QPaintEvent*) override {
         // QToolButton's own, its text in the tone's colour.
         const std::optional<QColor> colour = tone_colour();
@@ -140,7 +131,8 @@ TitleButtons::TitleButtons(QWidget* parent) : QWidget(parent) {
     progress_ = progress;
     progress_->setAutoRaise(true);
     progress_->setCursor(Qt::PointingHandCursor);
-    progress->tooltip_wanted = [this] { emit progress_tooltip_wanted(); };
+    progress_panel_ = new ProgressPanel(progress_);
+    progress_panel_->opening = [this] { emit progress_panel_opening(); };
     connect(progress_, &QToolButton::clicked, this, &TitleButtons::progress_clicked);
     row->addWidget(progress_);
 
@@ -226,15 +218,10 @@ void TitleButtons::set_progress(const Progress& progress) {
     if (progress_->accessibleName() != name) {
         progress_->setAccessibleName(name);  // a change is announced: only when there is one
     }
-    // A tooltip shown is the one set when it showed: shown again in place,
-    // so that it follows the run while it is read.
-    if (progress_->toolTip() != progress.tooltip) {
-        const bool shown = QToolTip::isVisible() && progress_->underMouse() && QToolTip::text() == progress_->toolTip();
-        progress_->setToolTip(progress.tooltip);
-        if (shown) {
-            QToolTip::showText(QCursor::pos(), progress.tooltip, progress_);
-        }
+    if (progress_panel_->accessibleName() != name) {
+        progress_panel_->setAccessibleName(name);
     }
+    progress_panel_->set_text(progress.details);  // drawn at once while it is open, sized to it
     const double fraction = std::clamp(progress.fraction, 0.0, 1.0);
     if (button->fraction != fraction || button->tone != progress.tone) {
         button->fraction = fraction;
@@ -271,6 +258,7 @@ void TitleButtons::set_theme(const QString& theme, const QString& light_look, co
 }
 
 QWidget* TitleButtons::progress_button() const { return progress_; }
+ProgressPanel* TitleButtons::progress_panel() const { return progress_panel_; }
 QWidget* TitleButtons::update_button() const { return update_; }
 
 #ifdef _WIN32

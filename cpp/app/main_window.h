@@ -361,12 +361,14 @@ private:
     // The title bar's theme menu ticked as Settings has the theme and looks.
     void show_theme_in_title();
     // The progress button as run_badge_ has it (#226): Ready, the run's
-    // progress, or how it ended, with its tooltip.
+    // progress, or how it ended, with its panel's details.
     void show_progress_badge();
-    // The tooltip during a run: the queue's line (queue_line), then each
-    // video in progress with its metric groups' lines, as on its own line.
+    // The panel's details during a run: the queue's line (queue_line), after
+    // the status line's message while it has one (the counting at the end),
+    // then each video in progress with its metric groups' lines, as on its
+    // own line.
     QString running_tooltip() const;
-    // The tooltip of a run that ended: its end message and counts, and each
+    // The panel's details of a run that ended: its end message and counts, and each
     // failed video's failed metrics.
     QString ended_tooltip() const;
     // The ticked videos and the metrics a run would calculate for each.
@@ -1003,7 +1005,7 @@ private:
     RunHold run_hold_ = RunHold::none;
     QString run_hold_message_;
     // Each video's line, by job index: what it shows apart from its figures,
-    // its metric groups' parts (for the progress button's tooltip), and
+    // its metric groups' parts (for the progress button's panel), and
     // whether its figures are due on the next tick. Emptied as a run starts.
     struct RunLines {
         std::map<int, QStringList> line_parts;

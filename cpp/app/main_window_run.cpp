@@ -905,6 +905,7 @@ void MainWindow::update_run_status() {
     // its own line below, with its name.
     if (run_hold_ == RunHold::message) {
         show_status(run_hold_message_);
+        show_progress_badge();  // its panel's elapsed time too, under the message
         return;
     }
     const int running = run_book_.videos_in_progress();
@@ -938,8 +939,8 @@ QString tooltip_lines(const QStringList& lines, const QString& style = {}) {
 
 // A video's paragraph: its name in bold, and its lines under it, indented.
 // Progress lines stay whole, as on the Videos tab; a failure's reason,
-// which can name a path and how to fix it, wraps (the tooltip's width is
-// Qt's for rich text then).
+// which can name a path and how to fix it, wraps (at about 80 characters,
+// ProgressPanel).
 QString tooltip_video(const QString& name, const QStringList& lines, bool wrap = false) {
     QString html = QStringLiteral("<p style=\"white-space:pre; margin-bottom:0\"><b>%1</b></p>").arg(name.toHtmlEscaped());
     for (const QString& line : lines) {
@@ -953,7 +954,10 @@ QString tooltip_video(const QString& name, const QStringList& lines, bool wrap =
 }  // namespace
 
 QString MainWindow::running_tooltip() const {
-    QString html = tooltip_lines({queue_line()});
+    // While the status line says something else (the counting of the saved
+    // rows' frames at the end, Canceling...): that, then the queue's line.
+    QString html = run_hold_ == RunHold::message ? tooltip_lines({run_hold_message_, queue_line()})
+                                                 : tooltip_lines({queue_line()});
     for (const int index : run_book_.progress().running) {  // in the order they started
         if (run_book_.over(index)) {
             continue;
@@ -1048,8 +1052,8 @@ void MainWindow::show_progress_badge() {
                                       running ? run_book_.counts()
                                       : ended ? run_badge_.ended_counts()
                                               : RunCounts{});
-    // Ready's tooltip is made here only when asked for (on hover, as the
-    // button's tooltip is about to show) or as a run ends: not as ticks change.
+    // Ready's details are made here only when asked for (as the button's
+    // panel is about to open) or as a run ends: not as ticks change.
     QString tooltip = running ? running_tooltip()
                       : ended ? run_badge_.ended_tooltip()
                               : tooltip_lines({ready_tooltip(listed_ticks(run_ticks()))});
@@ -1137,7 +1141,7 @@ void MainWindow::render_job_progress(int index) {
     for (const std::string& part : line.parts) {
         parts.append(qt_text(part));
     }
-    run_lines_.line_parts[index] = parts;  // the progress button's tooltip: its metric groups, one a line
+    run_lines_.line_parts[index] = parts;  // the progress button's panel: its metric groups, one a line
     if (!line.plans.empty()) {
         // A resolution test decodes only its source.
         const bool source_only = run_book_.job_row(index)->options.resample_test.has_value();
@@ -1395,7 +1399,7 @@ void MainWindow::on_all_finished() {
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
     job_lines_.hide_all();
-    // Under Calculate metrics, and on the run badge (its tooltip, seen from
+    // Under Calculate metrics, and on the run badge (its panel, seen from
     // any tab); not beside Export, whose notes are the other tabs' saves.
     show_status(run_end_message());
     {
