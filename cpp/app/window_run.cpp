@@ -184,9 +184,13 @@ QString WindowRun::summary(int running) const {
     // waits for the GPU is in progress. Videos skipped because they were
     // already scored are counted too, because the message saying so at the
     // start is replaced within a second.
+    // A cancelled run's videos it had started and not finished were
+    // cancelled, and those it had not reached were never started, rather
+    // than still queued.
     const int total = static_cast<int>(jobs_.size());
     const int done = static_cast<int>(progress_.finished.size());
-    const int queued = std::max(0, total - done - running);
+    const int cancelled = cancelled_ ? std::max(0, videos_in_progress() - running) : 0;
+    const int queued = std::max(0, total - done - running - cancelled);
     // Failures as they happen: otherwise a video that failed would leave the
     // lines below and count as done until the run's end message said so.
     QStringList failures;
@@ -204,8 +208,12 @@ QString WindowRun::summary(int running) const {
     if (running > 0) {
         counts.append(app::tr("{count} in progress", {{"count", running}}));
     }
+    if (cancelled > 0) {
+        counts.append(app::tr("{count} canceled", {{"count", cancelled}}));
+    }
     if (queued > 0) {
-        counts.append(app::tr("{count} queued", {{"count", queued}}));
+        counts.append(cancelled_ ? app::tr("{count} not started", {{"count", queued}})
+                                 : app::tr("{count} queued", {{"count", queued}}));
     }
     QString summary =
         ntr("{count} video: {counts}", "{count} videos: {counts}", total, {{"counts", counts.join(app::tr(", "))}});
