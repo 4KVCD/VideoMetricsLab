@@ -95,6 +95,11 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     QTest::mouseClick(line, Qt::LeftButton);
     QCoreApplication::processEvents();
     EXPECT_FALSE(indicator.isVisible());  // dismissed
+    // From the keyboard too: Esc, with the focus on it (reached with Tab).
+    indicator.show_note("Could not write a.json", ExportIndicator::Note::failed);
+    EXPECT_EQ(line->focusPolicy(), Qt::TabFocus);
+    QTest::keyClick(line, Qt::Key_Escape);
+    EXPECT_FALSE(indicator.isVisible());
     // Something done has its check; why nothing was done hasn't. A kept note
     // goes when what it said is no longer so (dismiss_note).
     indicator.show_note("Settings saved.");
@@ -126,6 +131,13 @@ TEST(ExportIndicator, ALongLineIsCutRatherThanWidenTheWindow) {
     EXPECT_LT(indicator.sizeHint().width(), widest);
     indicator.show_outcome({{}, "Could not write " + QString(400, 'z'), "all of it"});
     EXPECT_LT(indicator.sizeHint().width(), widest);
+    // Gone, it keeps its height (the status line doesn't move) but gives its
+    // width back to the line on the left, which a run's progress needs.
+    indicator.show_note(long_note, ExportIndicator::Note::kept);
+    const int height = indicator.sizeHint().height();
+    indicator.dismiss_note(long_note);
+    EXPECT_EQ(indicator.sizeHint().width(), 0);
+    EXPECT_EQ(indicator.sizeHint().height(), height);
 }
 
 // A write queued with what to call when it is done calls it on the window's

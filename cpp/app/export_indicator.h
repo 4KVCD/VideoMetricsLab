@@ -104,9 +104,16 @@ public:
     std::function<void(const QString& folder)> open_folder;
     std::function<void(const QString& error, const QString& details)> show_details;
 
+    // Hidden, its height but none of its width: the status line doesn't
+    // move as it comes and goes, and the line on its left gets the room.
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 
 private:
     void show_text();

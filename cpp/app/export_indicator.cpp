@@ -10,9 +10,12 @@
 #include <QFontMetrics>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QImage>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QPropertyAnimation>
+#include <QShowEvent>
 #include <QTextDocumentFragment>
 #include <QTimer>
 #include <QToolTip>
@@ -109,7 +112,10 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     label_ = new QLabel;
     label_->setTextFormat(Qt::RichText);
     label_->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
-    label_->setFocusPolicy(Qt::NoFocus);  // never takes the focus from what the user is doing
+    // Reached with Tab only, for its links (Enter opens one) and Esc (a
+    // failure or kept note dismissed): it never takes the focus from what
+    // the user is doing as it appears or is clicked.
+    label_->setFocusPolicy(Qt::TabFocus);
     connect(label_, &QLabel::linkActivated, this, [this](const QString& link) {
         dismiss_pending_ = false;
         if (link == QStringLiteral("open")) {
@@ -126,9 +132,9 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     });
     label_->installEventFilter(this);
     layout->addWidget(label_);
-    // Hidden, it keeps its room: the status line then isn't laid out again
-    // as it goes. (In the tab bar's corner, before issue #262, laying out
-    // again drew the buttons beside it a few pixels over for a frame.)
+    // Hidden, it keeps its height, so that the status line doesn't move as
+    // it comes and goes, but not its width (sizeHint): the line on the left
+    // gets all of it, not cut short beside a gap the size of the last note.
     QSizePolicy keep = sizePolicy();
     keep.setRetainSizeWhenHidden(true);
     setSizePolicy(keep);
@@ -313,6 +319,13 @@ void ExportIndicator::fade() {
 }
 
 bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
+    // Esc, with the focus on it, dismisses a failure or a kept note as a click does.
+    if (watched == label_ && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
+        (state_ == State::failed || state_ == State::kept_note)) {
+        dismiss_failure();
+        return true;
+    }
     // A click on a failure's text dismisses it, but not one on a link:
     // Details shows the reason, and the failure stays with it. Seen here
     // before the label takes the release, which then says whether a link was
@@ -336,6 +349,26 @@ void ExportIndicator::dismiss_failure() {
         QToolTip::hideText();
         hide();
     }
+}
+
+QSize ExportIndicator::sizeHint() const {
+    const QSize size = QWidget::sizeHint();
+    return isHidden() ? QSize(0, size.height()) : size;
+}
+
+QSize ExportIndicator::minimumSizeHint() const {
+    const QSize size = QWidget::minimumSizeHint();
+    return isHidden() ? QSize(0, size.height()) : size;
+}
+
+void ExportIndicator::showEvent(QShowEvent* event) {
+    updateGeometry();  // its width back (sizeHint)
+    QWidget::showEvent(event);
+}
+
+void ExportIndicator::hideEvent(QHideEvent* event) {
+    updateGeometry();  // its width given back (sizeHint)
+    QWidget::hideEvent(event);
 }
 
 void ExportIndicator::changeEvent(QEvent* event) {

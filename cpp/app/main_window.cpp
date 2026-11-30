@@ -937,6 +937,7 @@ void MainWindow::build_ui() {
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     build_tab_corner();
     make_title_buttons();
+    put_tab_order_ends_last();
     // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
     // once. Left to Qt, the window's first control took it, VML Modern's
     // title bar progress button, outside the tabs: Ctrl+Tab did nothing
@@ -1079,30 +1080,43 @@ SettingsPanel& MainWindow::settings_panel() {
     settings_panel_->set_run_active(run_active_);
     settings_page_->setWidget(settings_panel_);  // the placeholder deleted
     // Built after the rest of the window, its controls came last in the Tab
-    // order, after the tab bar's corner (Export, the title bar's buttons),
-    // where every other tab has its own before them: the corner's go back to
-    // the end.
+    // order, after the status line and the tab bar's corner, where every
+    // other tab has its own before them.
+    put_tab_order_ends_last();
+    settings_panel_->setAutoFillBackground(false);  // the tab's pane behind it, as ScrollingPage makes its page
+    return *settings_panel_;
+}
+
+void MainWindow::put_tab_order_ends_last() {
+    // Tab goes through a tab's own controls first, then the status line's
+    // indicator (its links), then the tab bar's corner (Export, the title
+    // bar's buttons). Both are built before the tabs' pages (the indicator)
+    // or a page built when first wanted (Settings), so they are moved to the
+    // end of the window's focus chain, in that order.
     // (QWidget::setTabOrder moves only controls that take focus.)
+    std::vector<QWidget*> status;
     std::vector<QWidget*> corner;
-    QWidget* last = nullptr;  // the last control that takes focus, not the corner's
+    QWidget* last = nullptr;  // the last control that takes focus, of neither
     for (QWidget* widget = nextInFocusChain(); widget != this; widget = widget->nextInFocusChain()) {
         if (widget->focusPolicy() == Qt::NoFocus) {
             continue;
         }
-        if (tab_corner_->isAncestorOf(widget)) {
+        if (export_indicator_->isAncestorOf(widget)) {
+            status.push_back(widget);
+        } else if (tab_corner_->isAncestorOf(widget)) {
             corner.push_back(widget);
         } else {
             last = widget;
         }
     }
-    for (QWidget* widget : corner) {
+    std::vector<QWidget*> ends = std::move(status);
+    append(ends, corner);
+    for (QWidget* widget : ends) {
         if (last != nullptr) {
             QWidget::setTabOrder(last, widget);
         }
         last = widget;
     }
-    settings_panel_->setAutoFillBackground(false);  // the tab's pane behind it, as ScrollingPage makes its page
-    return *settings_panel_;
 }
 
 void MainWindow::show_theme_in_title() {

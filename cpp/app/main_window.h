@@ -338,6 +338,9 @@ private:
     // opened, one of its sections asked for, or a theme chosen in the title
     // bar. Its hundreds of controls took a tenth of the window's start-up.
     SettingsPanel& settings_panel();
+    // The status line's indicator, then the tab bar's corner, after every
+    // tab's own controls in the Tab order.
+    void put_tab_order_ends_last();
 
     // ------------------------------------------------------- Video Compare
     // Makes Video Compare list every row it can show, scored or not.
