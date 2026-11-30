@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFile>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -451,6 +452,22 @@ TEST(BdRatePanel, AddVideosShowsALongNamesRowWhole) {
     EXPECT_LE(asked->width(), 800);
     EXPECT_EQ(list->item(0)->toolTip(), list->item(0)->text());
     asked->close();
+}
+
+// Too narrow for its columns (the minimum size, 150 %, en-XL), the empty
+// results table is made taller by its horizontal bar, drawn under the
+// header rather than over it.
+TEST(BdRatePanel, TheEmptyTablesBarIsUnderItsHeader) {
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
+    panel.resize(300, 600);
+    panel.show();
+    QCoreApplication::processEvents();
+    const QScrollBar* bar = panel.results->horizontalScrollBar();
+    ASSERT_TRUE(bar->isVisible());
+    const QHeaderView* header = panel.results->horizontalHeader();
+    EXPECT_LE(header->mapTo(panel.results, QPoint(0, header->height())).y(),
+              bar->mapTo(panel.results, QPoint(0, 0)).y());
 }
 
 // The rate axis has numbers on it for encodes between two of its 1, 2 and 5
