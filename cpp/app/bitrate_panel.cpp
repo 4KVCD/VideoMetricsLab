@@ -32,6 +32,7 @@
 #include "frame_controls.h"
 #include "frame_types.h"
 #include "i18n.h"
+#include "resolved_paths.h"
 #include "series_colors.h"
 #include "theme.h"
 #include "vml/analysis_request.h"
@@ -89,9 +90,9 @@ QString frame_type_suffix(std::uint8_t type) {
 
 // A file's key in the list: its full path, in one case.
 QString path_key(const std::filesystem::path& path) {
-    std::error_code error;
-    const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
-    return qt_text(platform::path_text(error ? path : resolved)).toCaseFolded();
+    // Resolved once per path (resolved_paths.h): asked on the window's
+    // thread for every row a bitrate or a colour reaches.
+    return qt_text(platform::path_text(resolved_path(path))).toCaseFolded();
 }
 
 // A bitrate as shown: in kb/s, or Mb/s from 1000 kb/s.

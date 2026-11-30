@@ -6,10 +6,9 @@
 #include <QStyle>
 #include <QStyleOptionViewItem>
 
-#include <system_error>
-
 #include "app_dialog.h"
 #include "i18n.h"
+#include "resolved_paths.h"
 #include "vml/platform/system.h"
 
 namespace vml::app {
@@ -17,12 +16,9 @@ namespace vml::app {
 VideoColors::VideoColors(QObject* parent) : QObject(parent) {}
 
 QString VideoColors::path_key(const std::filesystem::path& path) {
-    std::error_code error;
-    std::filesystem::path full = std::filesystem::weakly_canonical(std::filesystem::absolute(path, error), error);
-    if (error) {
-        full = std::filesystem::absolute(path, error);
-    }
-    QString key = QString::fromStdString(platform::path_text(full));
+    // Resolved once per path (resolved_paths.h): asked on the window's thread
+    // as each metric's scores arrive.
+    QString key = QString::fromStdString(platform::path_text(resolved_path(path)));
 #ifdef _WIN32
     // As os.path.normcase: one case and one kind of slash.
     key = key.replace('/', '\\').toLower();

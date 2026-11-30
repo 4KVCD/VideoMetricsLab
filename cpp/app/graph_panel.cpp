@@ -38,6 +38,7 @@
 #include "i18n.h"
 #include "metric_list.h"
 #include "metric_order.h"
+#include "resolved_paths.h"
 #include "results_export.h"
 #include "series_colors.h"
 #include "theme.h"
@@ -2024,10 +2025,9 @@ bool GraphPanel::add_series(const Run& run) {
     // each visit to the tab would take 0.7 s with six two-hour videos.
     std::string identity = run.identity;
     if (identity.empty()) {
-        // Without a row's identity, one line per test video.
-        std::error_code error;
-        const std::filesystem::path absolute = std::filesystem::absolute(run.result->distorted, error);
-        identity = "path:" + platform::path_text(std::filesystem::weakly_canonical(absolute, error));
+        // Without a row's identity, one line per test video (its path resolved
+        // once: resolved_paths.h).
+        identity = "path:" + platform::path_text(resolved_path(run.result->distorted));
     }
     // A test video scored without the film grain its stream asks for says so:
     // its scores are not those of the video viewers see. A film grain twin's

@@ -73,6 +73,7 @@ add_library(vml_app STATIC
     rate_curve_chart.cpp
     results_export.cpp
     row_state.cpp
+    resolved_paths.cpp
     screen_frame_clock.cpp
     saved_deletion.cpp
     saved_results_panel.cpp
