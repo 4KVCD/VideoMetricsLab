@@ -757,6 +757,9 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     panel->follow_videos({}, true);  // Start over
     EXPECT_EQ(panel->table->rowCount(), 0);
     EXPECT_EQ(panel->status_label->text(), make_panel(colors)->status_label->text());
+    panel->add_files({first});  // nothing kept from before Start over: read again
+    ASSERT_EQ(panel->table->rowCount(), 1);
+    EXPECT_FALSE(entry(*panel, 0).data);
 }
 
 }  // namespace vml::app

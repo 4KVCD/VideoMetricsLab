@@ -573,6 +573,9 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
     const auto leaves = [&](const std::pair<QString, BitrateEntry>& item) {
         return everything || (!item.second.by_hand && !kept.contains(item.first));
     };
+    if (everything) {
+        set_aside_.clear();  // the tab as it opens: nothing of the session's files kept in memory
+    }
     if (std::none_of(entries_.begin(), entries_.end(), leaves)) {
         return;
     }
@@ -582,7 +585,7 @@ void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& liste
             continue;
         }
         std::erase(pending_, item->first);
-        if (item->second.data) {
+        if (item->second.data && !everything) {
             BitrateEntry& entry = item->second;
             entry.state = BitrateState::complete;
             set_aside_.insert_or_assign(item->first, std::move(entry));

@@ -128,7 +128,8 @@ public:
     // run added that is not in `listed` (the reference, the test videos and
     // the files their scores are of) leaves; files added here stay. With
     // `everything` (Start over), every file leaves. What was read of a file
-    // that leaves is kept: added again, unchanged, it is not read again.
+    // that leaves is kept: added again, unchanged, it is not read again;
+    // Start over forgets it all, as the tab opens.
     void follow_videos(const std::vector<std::filesystem::path>& listed, bool everything = false);
     // Whether a scan runs, or one stopped has yet to end.
     bool busy() const { return tasks_.busy(); }
@@ -298,7 +299,8 @@ private:
     // one case).
     std::vector<std::pair<QString, BitrateEntry>> entries_;
     // Files that left with what was read of them (follow_videos), by key:
-    // taken back by add_files while the file is the same.
+    // taken back by add_files while the file is the same; emptied at Start
+    // over.
     std::map<QString, BitrateEntry> set_aside_;
     std::vector<QString> pending_;  // queued, in order
     std::set<QString> active_keys_;            // being read by the scan
