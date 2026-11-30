@@ -194,6 +194,28 @@ TEST_F(PlaybackTest, APairIsShownOnlyAtAFrameBothVideosHave) {
     EXPECT_EQ(shown(distorted_surface(*view)), pixels);
 }
 
+// The video is one Tab stop, the view (which the tab's keys reach the panel
+// from): its two surfaces, over it, give it their focus rather than being
+// two more stops in the same place.
+TEST_F(PlaybackTest, TheVideoIsOneTabStop) {
+    const auto view = make_view(1);
+    view->resize(160, 120);
+    view->show();
+    const QList<StreamSurface*> surfaces = view->findChildren<StreamSurface*>();
+    ASSERT_EQ(surfaces.size(), 2);
+    for (StreamSurface* surface : surfaces) {
+        surface->show();
+        EXPECT_EQ(surface->focusProxy(), view.get());  // a click on it focuses the view
+    }
+    int stops = 0;  // in the view, besides itself
+    for (QWidget* widget = view->nextInFocusChain(); widget != view.get(); widget = widget->nextInFocusChain()) {
+        if (view->isAncestorOf(widget) && (widget->focusPolicy() & Qt::TabFocus) && widget->focusProxy() == nullptr) {
+            ++stops;
+        }
+    }
+    EXPECT_EQ(stops, 0);
+}
+
 // The same pairs again with facts about their files found since (as the
 // window hands them over on opening the tab: bit rates, level, writing
 // library, encoder, the container) keep every decoder: nothing playing reads

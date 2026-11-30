@@ -52,7 +52,10 @@ StreamSurface::StreamSurface(VideoCompareView* view)
       view_(view),
       drag_(
           *this, [view] { return view->can_drag_frame(); }, [view](QPointF moved) { view->drag_frame(moved); }) {
+    // A click gives the view the focus, as the native surface does
+    // (native_pool.cpp): one Tab stop for the video, not one per surface.
     setFocusPolicy(Qt::StrongFocus);
+    setFocusProxy(view);
     // It paints all of itself: nothing behind it is painted first.
     setAttribute(Qt::WA_OpaquePaintEvent);
 }

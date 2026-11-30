@@ -1269,6 +1269,9 @@ VideoCompareView& FrameComparePanel::ensure_video_view() {
             [this](const QString& status) { on_video_status_changed(status); });
     view->set_audio_enabled(audio_checkbox->isChecked());
     content_stack_->addWidget(view);
+    // Made when first played, long after the controls under it: its Tab stop
+    // goes where the still frame's is, above them.
+    QWidget::setTabOrder(viewer, view);
     // The tab's keys reach the panel from the view too.
     view->installEventFilter(this);
     for (QWidget* child : view->findChildren<QWidget*>()) {
