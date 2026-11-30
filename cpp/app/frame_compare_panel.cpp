@@ -2002,12 +2002,20 @@ FrameComparisonEntry FrameComparePanel::apply_auto_crop(const FrameComparisonEnt
 }
 
 void FrameComparePanel::ensure_auto_crop(const FrameComparisonEntry* entry) {
-    // Starts detecting a pair's black bars, unless known or under way.
-    if (entry == nullptr || !entry->comparison.auto_crop_pending) {
+    // Starts detecting the shown pair's black bars, unless known or under
+    // way. Those of pairs no longer shown are cancelled: stepping through
+    // pairs left one reading both videos per pair passed, and past the
+    // pool's limit they held up its other work (saved scores looked up).
+    if (entry == nullptr) {
+        cancel_crop_detections();
+        return;
+    }
+    const PairKey key = pair_key(*entry);
+    cancel_crop_detections(key);
+    if (!entry->comparison.auto_crop_pending) {
         return;
     }
     const std::string identity = entry->identity;
-    const PairKey key = pair_key(*entry);
     if (auto_crops_.contains(key)) {
         // Normally applied by set_runs, but an entry may have been replaced
         // while a result arrived.
@@ -2115,14 +2123,17 @@ void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& 
     }
 }
 
-void FrameComparePanel::cancel_crop_detections() {
+void FrameComparePanel::cancel_crop_detections(const std::optional<PairKey>& keep) {
     // A cancelled detection ends with no answer: it no longer counts as under
-    // way, so the tab shown again starts the pair's detection anew (left
-    // under way, it said "detecting black bars" for good and found none).
-    for (auto& [key, detection] : crop_detections_) {
-        detection.cancel.cancel();
-    }
-    crop_detections_.clear();
+    // way, so the pair shown again starts its detection anew (left under
+    // way, it said "detecting black bars" for good and found none).
+    std::erase_if(crop_detections_, [&keep](auto& item) {
+        if (keep && item.first == *keep) {
+            return false;
+        }
+        item.second.cancel.cancel();
+        return true;
+    });
 }
 
 void FrameComparePanel::on_frame_ready(int generation, int side, const QImage& image) {

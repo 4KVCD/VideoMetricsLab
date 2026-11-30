@@ -132,6 +132,16 @@ protected:
         panel.on_auto_crop_ready(panel.pair_key(pair), pair.comparison.source_info,
                                  pair.comparison.distorted_info, crops);
     }
+    // A black-bar detection of `pair` under way, as ensure_auto_crop starts
+    // one (the test's files are not there to detect from): its token.
+    static CancelToken detecting(FrameComparePanel& panel, const FrameComparisonEntry& pair) {
+        CancelToken cancel;
+        panel.crop_detections_.insert_or_assign(panel.pair_key(pair), FrameComparePanel::CropDetection{cancel, 0});
+        return cancel;
+    }
+    static bool under_way(const FrameComparePanel& panel, const FrameComparisonEntry& pair) {
+        return panel.crop_detections_.contains(panel.pair_key(pair));
+    }
 };
 
 namespace {
@@ -1055,6 +1065,29 @@ TEST_F(FramePanelTest, TheBlackBarsFoundAgainstOneReferenceAreNotUsedWithAnother
 
     panel->set_runs({pair});
     EXPECT_EQ(crops(), std::pair(found.source, found.distorted));
+}
+
+// Another pair shown cancels the black-bar detection of the pair left: each
+// read both videos, and stepping through pairs left one per pair passed,
+// which past the pool's limit held up the saved scores' lookups. The pair
+// shown keeps its own.
+TEST_F(FramePanelTest, ABlackBarDetectionEndsWhenItsPairIsNoLongerShown) {
+    const auto panel = make_panel();
+    FrameComparisonEntry first = unscored("first");
+    FrameComparisonEntry second = unscored("second");
+    first.comparison.auto_crop_pending = true;
+    second.comparison.auto_crop_pending = true;
+    panel->set_runs({first, second});
+    const CancelToken left = detecting(*panel, first);
+    panel->cycle_distorted(1);
+    ASSERT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    EXPECT_TRUE(left.cancelled());
+    EXPECT_FALSE(under_way(*panel, first)) << "shown again, it detects anew";
+
+    const CancelToken shown = detecting(*panel, second);
+    panel->set_frame(24);
+    EXPECT_FALSE(shown.cancelled());
+    EXPECT_TRUE(under_way(*panel, second));
 }
 
 // Play / Pause: its text in the button's own font (Segoe UI Symbol, which

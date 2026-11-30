@@ -441,7 +441,8 @@ private:
     void on_frame_ready(int generation, int side, const QImage& image);
     void on_frame_failed(int generation, int side, const QString& error);
     void cancel_frame_extracts();
-    void cancel_crop_detections();
+    // Every black-bar detection under way cancelled, but `keep`'s.
+    void cancel_crop_detections(const std::optional<PairKey>& keep = std::nullopt);
     // The tasks' work, on a pool thread: each tells `panel` through `post`.
     static void extract_frames(const FrameExtractJob& job, FrameComparePanel* panel, const BackgroundTasks::Post& post,
                                const CancelToken& cancel);
