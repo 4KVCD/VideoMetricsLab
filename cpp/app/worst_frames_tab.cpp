@@ -1535,9 +1535,21 @@ void WorstFramesTab::open_legend() {
 
 void WorstFramesTab::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
-    if ((event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) &&
-        legend_button_ != nullptr) {
+    if (event->type() != QEvent::PaletteChange && event->type() != QEvent::StyleChange) {
+        return;
+    }
+    if (legend_button_ != nullptr) {
         legend_button_->setIcon(info_icon(palette().color(QPalette::WindowText), devicePixelRatioF()));  // the theme's text colour
+    }
+    // The line and the worst frames' dots in the theme's colours, as
+    // refresh_chart gives them: they were the theme's before the change until
+    // another video or metric was chosen (high contrast: light's blue on
+    // black). The dots' colours are read through the series' span of
+    // mark_colors_, so changed in place; the line's is set, which draws again.
+    if (chart_ != nullptr && mark_colors_.size() == 2) {
+        mark_colors_[1] = palette().color(QPalette::Highlight);
+        chart_->set_series_color(0, palette().color(QPalette::Link));
+        chart_->update();
     }
 }
 
