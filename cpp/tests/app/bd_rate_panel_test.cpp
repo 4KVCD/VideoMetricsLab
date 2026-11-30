@@ -66,8 +66,8 @@ GraphPanel::Run scored_run(const std::string& reference, long long bits_per_seco
 }
 
 // The anchor's and the test's CSV files: s1's test at half the rate (-50 %),
-// s2 the same but for a PSNR not scored (n/a); every other metric has no
-// column (n/a); the table, its colours and tooltips, the chart of s1 (the
+// s2 the same but for a PSNR not scored (n/a); every other metric scored by
+// neither, its column hidden; the table, its colours and tooltips, the chart of s1 (the
 // first sequence), Copy as markdown and Export CSV as the command line's
 // text; then scored videos added (one without a bitrate refused, one with
 // a whole file's rate warned of), and Clear.
@@ -115,13 +115,13 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_EQ(panel.anchor.sequences->rowCount(), 2);
     EXPECT_EQ(panel.heading_label->text(),
               "slow against fast. Sequences in both: 2. Negative: less bitrate for the same score.");
-    // A column per metric, the planes none of these scores (hidden); mean,
-    // median, s1, s2
+    // A column per metric, only those with a BD-rate shown (VMAF, PSNR);
+    // mean, median, s1, s2
     int shown_columns = 0;
     for (int column = 0; column < panel.results->columnCount(); ++column) {
         shown_columns += panel.results->isColumnHidden(column) ? 0 : 1;
     }
-    ASSERT_EQ(shown_columns, 20);
+    ASSERT_EQ(shown_columns, 3);
     EXPECT_EQ(panel.results->horizontalHeaderItem(1)->text(), "VMAF v0.6.1");
     ASSERT_EQ(panel.results->rowCount(), 4);
     const QTableWidgetItem* s1_vmaf = panel.results->item(2, 1);
@@ -130,7 +130,7 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_EQ(s1_vmaf->foreground().color(), theme::color("good"));
     EXPECT_EQ(panel.results->item(3, 4)->text(), "n/a");  // s2's PSNR
     EXPECT_EQ(panel.results->item(3, 4)->toolTip(), "not scored at every encode");
-    EXPECT_EQ(panel.results->item(0, 2)->toolTip(), "No sequence has a BD-rate for this metric.");  // VMAF NEG
+    EXPECT_TRUE(panel.results->isColumnHidden(2));  // VMAF NEG: scored by neither
     EXPECT_EQ(panel.results->item(1, 1)->text(), QString::fromUtf8("\xE2\x88\x92" "25.0%"));  // the median
 
     // The chart: s1, VMAF, the anchor's four encodes and the test's, the
@@ -148,7 +148,9 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_TRUE(panel.heading_label->text().startsWith("slower against fast."));
     EXPECT_EQ(panel.chart->plot()->test.name, "slower");
     panel.copy_button->click();
-    EXPECT_EQ(copied.toStdString(), bd_rate_table(*panel.report(), "fast", "slower"));
+    BdRateReport shown_report = *panel.report();  // the copy: the columns shown
+    shown_report.metrics = {"vmaf", "psnr"};
+    EXPECT_EQ(copied.toStdString(), bd_rate_table(shown_report, "fast", "slower"));
     const QString exported = folder.filePath("bd.csv");
     panel.dialogs.save_file = [&exported](const QString&, const QString&, const QString&) { return exported; };
     // The table card's save button: Save as... on a right-click, JSON first.
@@ -222,6 +224,27 @@ TEST(BdRatePanel, ShowsTheBdRatesOfTwoEncoders) {
     EXPECT_EQ(panel.results->rowCount(), 0);
     EXPECT_FALSE(panel.chart->plot());
     EXPECT_TRUE(panel.test.name_edit->text().isEmpty());  // Clear forgot the name too
+}
+
+// With no BD-rate for any metric, the main metrics' columns stay, their n/a
+// saying why, rather than a table of names alone.
+TEST(BdRatePanel, WithNoBdRateAtAllTheMainColumnsStay) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    FakeExports exports;
+    BdRatePanel panel([] { return std::vector<GraphPanel::Run>{}; }, exports);
+    panel.import_file(panel.anchor,
+                      write_csv(folder, "a.csv", "sequence,kbps,vmaf\ns1,1000,30\ns1,2000,33\ns1,4000,36\ns1,8000,\n"));
+    panel.import_file(panel.test,
+                      write_csv(folder, "b.csv", "sequence,kbps,vmaf\ns1,500,30\ns1,1000,33\ns1,2000,36\ns1,4000,39\n"));
+    ASSERT_TRUE(panel.report());
+    int shown_columns = 0;
+    for (int column = 0; column < panel.results->columnCount(); ++column) {
+        shown_columns += panel.results->isColumnHidden(column) ? 0 : 1;
+    }
+    EXPECT_EQ(shown_columns, 20);  // the names and the main metrics, the planes hidden
+    EXPECT_EQ(panel.results->item(2, 1)->text(), "n/a");  // s1's VMAF
+    EXPECT_EQ(panel.results->item(2, 1)->toolTip(), "not scored at every encode");
 }
 
 // A line scored again gives the tab its new scores; a line gone from the list

@@ -1,6 +1,6 @@
 // The BD-rate tab: how much bitrate a test encoder saves (negative) or costs
 // (positive) against an anchor for the same score, for each sequence and
-// each of the nine metrics, with their mean and median; and one sequence's
+// each metric that has one, with their mean and median; and one sequence's
 // rate curves. Each side's encodes come from scored videos (the session's
 // runs, as Metric Graphs lists them) or CSV files in the command line's
 // bdrate format; the numbers are the command line's (vml/bd_rate_report.h).
@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "export_indicator.h"
@@ -22,6 +23,7 @@
 #include "dialogs.h"
 #include "graph_panel.h"
 #include "vml/bd_rate_report.h"
+#include "vml/metrics.h"
 
 class QComboBox;
 class QGroupBox;
@@ -158,8 +160,17 @@ private:
     void on_name_changed();
     void show_heading();  // of the report shown
     void fill_results();
-    // Hides the plane columns no sequence has a BD-rate for.
-    void hide_unscored_planes();
+    // Whether a sequence of the report shown has a BD-rate for `key`.
+    bool has_bd_rate(std::string_view key) const;
+    // Whether the metrics no sequence has a BD-rate for are left out of the
+    // table and its copy: once some metric has one (with none, the main
+    // columns stay, their n/a saying why).
+    bool leaves_out_unscored() const;
+    // Whether `metric`'s column is hidden, and left out of the copy: no
+    // sequence has its BD-rate and `leave_out` (leaves_out_unscored), or it
+    // is a plane's.
+    bool hides_column(const MetricDefinition& metric, bool leave_out) const;
+    void hide_unscored_columns();
     void on_results_row(int row);
     void refresh_chart();
 

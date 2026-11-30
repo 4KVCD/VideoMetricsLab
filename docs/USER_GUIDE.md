@@ -706,18 +706,20 @@ known by its content, as saved scores are). A remux is read again.
 
 **BD-rate** shows how much bitrate a test encoder saves (−, in green) or
 costs (+, in red) against an anchor for the same score, for each sequence and
-each of the nine metrics, with the mean and median over the sequences. Fill
+each metric, with the mean and median over the sequences. Fill
 the **Anchor** and **Test** boxes with **Add videos…** (videos scored in this
 session: each one's sequence is its reference's file name, its rate the
 video's own bitrate) or **Import CSV/JSON…** (a file in the command line's
 `bdrate` format, below); give each a name. Sequences are paired by name. A
 cell is n/a where there is no BD-rate; its tooltip says why, and
-**Warnings** lists what else needs a look. **Group by** adds a mean and
+**Warnings** lists what else needs a look. A metric no sequence has a BD-rate
+for gets no column (where none has one at all, the main metrics' columns
+stay, their n/a saying why). **Group by** adds a mean and
 median for each value of a column of the anchor's CSV files, such as
 `class`. Click a sequence to draw its rate curves for the metric chosen:
 bitrate on a log scale, a dot per encode, and the scores both curves cover
 shaded, the range the BD-rate averages over. **Copy as markdown** copies the
-table as the command line prints it. **Save table** saves every number in
+table's columns as the command line prints them. **Save table** saves every number in
 full, named after the two encoders, as JSON (the command line's `bdrate
 --json`) and CSV; **Save chart**, the chart as PNG. Their arrows (or a
 right-click) offer **Table as JSON...**, **Table as CSV...** or **Chart as

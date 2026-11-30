@@ -760,7 +760,7 @@ void BdRatePanel::fill_results() {
     sequence_rows_.clear();
     results->setRowCount(0);
     if (!report_) {
-        hide_unscored_planes();
+        hide_unscored_columns();
         fit_table_height(results, 0);
         filling_ = false;
         return;
@@ -813,7 +813,7 @@ void BdRatePanel::fill_results() {
             results->setCurrentCell(row, 0);
         }
     }
-    hide_unscored_planes();
+    hide_unscored_columns();
     fit_table_height(results, visible_result_rows);
     filling_ = false;
 }
@@ -825,7 +825,7 @@ void BdRatePanel::label_metric_columns() {
         labels.append(qt_text(metric->short_label));
     }
     results->setHorizontalHeaderLabels(labels);
-    hide_unscored_planes();
+    hide_unscored_columns();
 }
 
 // The chart's metrics in the order shown, the one chosen kept.
@@ -839,19 +839,34 @@ void BdRatePanel::fill_metric_combo() {
     metric_combo->setCurrentIndex(std::max(0, metric_combo->findData(chosen)));
 }
 
-void BdRatePanel::hide_unscored_planes() {
-    // A plane's column (MetricDefinition::plane_of) only where a sequence has
-    // its BD-rate: most results have no planes, and twelve empty columns
-    // would crowd the rest.
+bool BdRatePanel::has_bd_rate(std::string_view key) const {
+    // The mean is over the sequences that have one: n/a only where none has.
+    if (!report_) {
+        return false;
+    }
+    const auto found = report_->all.mean.percent.find(std::string(key));
+    return found != report_->all.mean.percent.end() && found->second.has_value();
+}
+
+bool BdRatePanel::leaves_out_unscored() const {
+    const auto scored = [this](const std::string& key) { return has_bd_rate(key); };
+    return report_ && std::ranges::any_of(report_->metrics, scored);
+}
+
+bool BdRatePanel::hides_column(const MetricDefinition& metric, bool leave_out) const {
+    // A column only where a sequence has its BD-rate: encodes are scored for
+    // a few metrics, and a column of n/a for each of the others crowds them.
+    // Before a report, or with no BD-rate at all, the main metrics' columns
+    // stay (their n/a saying why) and only the planes'
+    // (MetricDefinition::plane_of) go.
+    return (leave_out || metric.is_plane()) && !has_bd_rate(metric.key);
+}
+
+void BdRatePanel::hide_unscored_columns() {
+    const bool leave_out = leaves_out_unscored();
     const std::vector<const MetricDefinition*>& shown = shown_metrics();
     for (std::size_t index = 0; index < shown.size(); ++index) {
-        const MetricDefinition& metric = *shown[index];
-        bool scored = false;
-        if (report_ && metric.is_plane()) {
-            const auto found = report_->all.mean.percent.find(std::string(metric.key));
-            scored = found != report_->all.mean.percent.end() && found->second.has_value();
-        }
-        results->setColumnHidden(static_cast<int>(index) + 1, metric.is_plane() && !scored);
+        results->setColumnHidden(static_cast<int>(index) + 1, hides_column(*shown[index], leave_out));
     }
 }
 
@@ -980,9 +995,16 @@ void BdRatePanel::fill_chart_menu(QMenu& menu) {
 }
 
 void BdRatePanel::on_copy() {
-    if (report_) {
-        copy_text(qt_text(bd_rate_table(*report_, side_name(anchor).toStdString(), side_name(test).toStdString())));
+    if (!report_) {
+        return;
     }
+    // The columns the table shows (hide_unscored_columns); the saved CSV and
+    // JSON keep every metric, as the command line's bdrate writes them.
+    BdRateReport shown = *report_;
+    const bool leave_out = leaves_out_unscored();
+    std::erase_if(shown.metrics,
+                  [this, leave_out](const std::string& key) { return hides_column(*find_metric(key), leave_out); });
+    copy_text(qt_text(bd_rate_table(shown, side_name(anchor).toStdString(), side_name(test).toStdString())));
 }
 
 void BdRatePanel::on_show_warnings() {
