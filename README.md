@@ -1,12 +1,12 @@
 # VideoMetricsLab
 
-Calculate up to 18 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
+Calculate up to 19 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
 
 VideoMetricsLab v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SSIM, CAMBI, CIEDE2000, and various YUV metrics), a brand new UI with lots of functionality improvements, significantly faster SIMD implementations for all CPU metrics, a Worst Frames tab, a Saved Results tab for every score you have saved, one-click saves and exports, notifications when a run ends, keyboard shortcuts and full keyboard use (with Windows' contrast themes and Text size followed, and every control named for screen readers), a command line built for scripts and pipelines (exit codes, quality gates, `target` and `diff`, JSON progress, and a JSON Schema for every file), and fixes many bugs. See the [changelog](CHANGELOG.md).
 
 ## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
 
-18 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.
+19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.
 
 - **VMAF v0.6.1**, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to **1.4x to 1.5x** faster on CPU, **9.8x to 12.9x** faster on GPU compared to stock implementation, and **3.2x to 4.4x** faster than libvmaf's CUDA on NVIDIA.
 - **VMAF NEG**, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.
