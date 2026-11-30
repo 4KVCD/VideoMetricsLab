@@ -249,11 +249,13 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     // own first frame: nothing dropped or repeated to line them up
     json["frame_pairing"] = "frame number";
     json["scaling"] = scaling_json(settings, result);
-    json["decoding"] = Json{{"gpu_decode", options.gpu_decode},
-                            {"gpu_maker", options.gpu_vendor == GpuVendor::automatic
-                                              ? std::string("automatic")
-                                              : std::string(vendor_label(options.gpu_vendor))},
-                            {"vvc", options.vvc_on_gpu ? "gpu" : "cpu"}};
+    // The maker: "none" where no GPU decodes (vendor_label is empty for it).
+    const std::string gpu_maker = options.gpu_vendor == GpuVendor::automatic ? std::string("automatic")
+                                  : options.gpu_vendor == GpuVendor::none
+                                      ? std::string("none")
+                                      : std::string(vendor_label(options.gpu_vendor));
+    json["decoding"] =
+        Json{{"gpu_decode", options.gpu_decode}, {"gpu_maker", gpu_maker}, {"vvc", options.vvc_on_gpu ? "gpu" : "cpu"}};
     Json perceptual = Json::object();
     for (const auto& [key, backend] : settings.perceptual_backends) {
         perceptual[key] = backend;
