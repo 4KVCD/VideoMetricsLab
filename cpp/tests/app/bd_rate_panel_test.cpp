@@ -561,6 +561,80 @@ TEST(BdRatePanel, TheEmptyTablesBarIsUnderItsHeader) {
               bar->mapTo(panel.results, QPoint(0, 0)).y());
 }
 
+// With nothing scored in the session, Add videos is greyed, its tooltip
+// saying why, rather than a dialog at its press (issue #239); enabled once a
+// video is scored while the tab is open, and greyed again when shown after
+// the scores went.
+TEST(BdRatePanel, AddVideosIsGreyedUntilAVideoIsScored) {
+    std::vector<GraphPanel::Run> runs;
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
+    for (const BdRatePanel::Side* side : {&panel.anchor, &panel.test}) {
+        EXPECT_FALSE(side->add_videos_button->isEnabled());
+        EXPECT_EQ(side->add_videos_button->toolTip(), "Score videos on the Videos tab first.");
+    }
+    panel.anchor.add_videos_button->click();
+    EXPECT_EQ(panel.window()->findChild<PopupPanel*>("addScoredVideos"), nullptr);
+
+    panel.show();
+    runs.push_back(scored_run("refs/clip.y4m", 2000000, false, "q27"));
+    panel.scored_videos_changed();
+    for (const BdRatePanel::Side* side : {&panel.anchor, &panel.test}) {
+        EXPECT_TRUE(side->add_videos_button->isEnabled());
+        EXPECT_TRUE(side->add_videos_button->toolTip().startsWith("Add videos scored in this session."));
+    }
+
+    // Hidden, the panel looks again when shown.
+    panel.hide();
+    runs.clear();
+    panel.scored_videos_changed();
+    EXPECT_TRUE(panel.anchor.add_videos_button->isEnabled());
+    panel.show();
+    EXPECT_FALSE(panel.anchor.add_videos_button->isEnabled());
+    EXPECT_FALSE(panel.test.add_videos_button->isEnabled());
+}
+
+// Each side's empty sequences table says nothing is scored and how to fill
+// it, centred in its rows' room; gone while the side has sequences, from a
+// file or a scored video, and back after Clear.
+TEST(BdRatePanel, AnEmptySideSaysNothingIsScoredYet) {
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    std::vector<GraphPanel::Run> runs{scored_run("refs/clip.y4m", 2000000, false, "q27")};
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
+    panel.choose_videos = answer([](const QStringList&) { return std::vector<int>{0}; });
+    panel.resize(1000, 900);
+    panel.show();
+    QCoreApplication::processEvents();
+    for (const BdRatePanel::Side* side : {&panel.anchor, &panel.test}) {
+        ASSERT_TRUE(side->empty_note->isVisible());
+        QStringList texts;
+        for (const QLabel* label : side->empty_note->findChildren<QLabel*>()) {
+            texts.append(label->text());
+        }
+        EXPECT_EQ(texts, QStringList({"Nothing scored yet", "Score videos on the Videos tab and they can be added "
+                                                            "here, or import a CSV or JSON file."}));
+        // Whole within the table's rows' room, under its heading
+        const QWidget* viewport = side->sequences->viewport();
+        for (const QLabel* label : side->empty_note->findChildren<QLabel*>()) {
+            const QRect shown(label->mapTo(viewport, QPoint(0, 0)), label->size());
+            EXPECT_TRUE(viewport->rect().contains(shown)) << label->text().toStdString();
+            EXPECT_GE(label->height(), label->heightForWidth(label->width()))
+                << label->width() << " " << viewport->width() << "x" << viewport->height();
+        }
+    }
+
+    panel.import_file(panel.anchor, write_csv(folder, "x264.csv", "sequence,kbps,vmaf\ns1,1000,30\ns1,2000,33\n"));
+    EXPECT_FALSE(panel.anchor.empty_note->isVisible());
+    EXPECT_TRUE(panel.test.empty_note->isVisible());
+    panel.test.add_videos_button->click();
+    EXPECT_FALSE(panel.test.empty_note->isVisible());
+    panel.anchor.clear_button->click();
+    EXPECT_TRUE(panel.anchor.empty_note->isVisible());
+    EXPECT_FALSE(panel.test.empty_note->isVisible());
+}
+
 // The rate axis has numbers on it for encodes between two of its 1, 2 and 5
 // times a power of ten: at 622 to 861 kb/s (padded as the chart pads them,
 // 612 to 875) 500 and 1000 are outside, and it said only "kb/s (log scale)".

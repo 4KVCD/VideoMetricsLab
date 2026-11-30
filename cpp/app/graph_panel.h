@@ -417,6 +417,8 @@ signals:
     // The graph's right-click: frame `frame` of a line's video in Video
     // Compare.
     void video_compare_requested(const std::string& identity, int frame);
+    // A line added, given other scores or removed: runs() changed.
+    void lines_changed();
 
 protected:
     // Brings the view up to date with the lines changed while hidden.
