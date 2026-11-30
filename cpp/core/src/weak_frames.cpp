@@ -1,10 +1,13 @@
 #include "vml/weak_frames.h"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <iterator>
 #include <map>
+#include <string_view>
+#include <utility>
 
 #include "vml/number_format.h"
 #include "vml/python_json.h"
@@ -278,16 +281,40 @@ const MetricDefinition* starting_metric(const std::vector<std::string>& keys, st
     return nullptr;
 }
 
-WeakCondition default_weak_condition(const MetricDefinition& metric) {
-    const std::string key(metric.key);
-    for (const Threshold& band : metric.thresholds) {
-        if (band.comparison == '<') {
-            return {key, '<', band.value};
+// The metric whose score bands a metric without bands of its own starts
+// from, as its scores run on the same scale: a plane its metric's (VMAF Y,
+// VMAF YUV's), MS-SSIM SSIM's, PSNR-HVS-M PSNR's. Itself where it has no
+// such kin.
+static const MetricDefinition& banded_kin(const MetricDefinition& metric) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 3> same_scale{
+        {{"ms_ssim", "ssim"}, {"ms_ssim_yuv", "ssim_yuv"}, {"psnr_hvs", "psnr"}}};
+    std::string_view key = metric.is_plane() ? metric.plane_of : metric.key;
+    for (const auto& [own, banded] : same_scale) {
+        if (key == own) {
+            key = banded;
         }
     }
-    // Butteraugli is the one metric whose worst are its highest.
-    return metric.direction == MetricDirection::lower_is_better ? WeakCondition{key, '>', 2.0}
-                                                                : WeakCondition{key, '<', 9.0};
+    const MetricDefinition* kin = find_metric(key);
+    return kin != nullptr ? *kin : metric;
+}
+
+WeakCondition default_weak_condition(const MetricDefinition& metric) {
+    const std::string key(metric.key);
+    for (const MetricDefinition* banded : {&metric, &banded_kin(metric)}) {
+        for (const Threshold& band : banded->thresholds) {
+            if (band.comparison == '<') {
+                return {key, '<', band.value};
+            }
+        }
+    }
+    // The metrics whose worst are their highest: CAMBI's banding is seen
+    // from about 5 (of 24); Butteraugli's and CIEDE2000's differences from
+    // about 2. CVVDP, the one higher-is-better metric left, is in JOD: 10 is
+    // no visible difference.
+    if (metric.direction == MetricDirection::lower_is_better) {
+        return {key, '>', metric.key == "cambi" ? 5.0 : 2.0};
+    }
+    return {key, '<', 9.0};
 }
 
 SegmentRules scored_rules(const MetricResultSet& results, const SegmentRules& rules,

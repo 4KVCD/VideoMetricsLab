@@ -449,6 +449,17 @@ TEST(WeakFrames, ScoreAtLastFrameAndDefaultCondition) {
     EXPECT_EQ(default_weak_condition(metric_definition("vmaf")).text(), "vmaf<85");
     EXPECT_EQ(default_weak_condition(metric_definition("butteraugli")).text(), "butteraugli>2");
     EXPECT_EQ(default_weak_condition(metric_definition("cvvdp")).text(), "cvvdp<9");
+    // A metric without score bands starts from its kin's, on its scale: "<9"
+    // made every frame of MS-SSIM (0 to 1) weak, and none of PSNR-HVS-M's.
+    EXPECT_EQ(default_weak_condition(metric_definition("ms_ssim")).text(), "ms_ssim<0.97");
+    EXPECT_EQ(default_weak_condition(metric_definition("ms_ssim_yuv_u")).text(), "ms_ssim_yuv_u<0.97");
+    EXPECT_EQ(default_weak_condition(metric_definition("psnr_hvs")).text(), "psnr_hvs<35");
+    EXPECT_EQ(default_weak_condition(metric_definition("cambi")).text(), "cambi>5");
+    for (const MetricDefinition& metric : metrics()) {
+        if (metric.key != "cvvdp") {
+            EXPECT_NE(default_weak_condition(metric).threshold, 9.0) << metric.key;  // CVVDP's JOD alone
+        }
+    }
 }
 
 }  // namespace

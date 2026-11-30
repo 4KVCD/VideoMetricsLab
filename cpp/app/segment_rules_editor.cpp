@@ -168,8 +168,9 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
         entry.metric->addItem(qt_text(metric_definition(key).label), QString::fromStdString(key));
     }
     row_layout->addWidget(entry.metric);
-    // Below for most metrics; above for Butteraugli, whose worst are its
-    // highest, or to find what is better than it need be (vmaf>98).
+    // Below for most metrics; above for those whose worst are their highest
+    // (Butteraugli, CAMBI, CIEDE2000), or to find what is better than it
+    // need be (vmaf>98).
     entry.comparison = new QComboBox;
     entry.comparison->addItem(app::tr("is below"), QStringLiteral("<"));
     entry.comparison->addItem(app::tr("is above"), QStringLiteral(">"));
