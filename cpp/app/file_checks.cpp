@@ -32,7 +32,15 @@ FileChecks::Facts FileChecks::facts(const std::filesystem::path& path) {
     return facts;
 }
 
+void FileChecks::look_again(const std::filesystem::path& path) {
+    if (known_.contains(path) || !looking_.insert(path).second) {
+        return;
+    }
+    reread_(path);
+}
+
 void FileChecks::read_done(const std::filesystem::path& path, const std::optional<Facts>& facts) {
+    looking_.erase(path);
     if (!facts) {
         if (const auto found = known_.find(path); found != known_.end()) {
             found->second.rereading = false;  // read again at the next ask

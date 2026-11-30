@@ -678,6 +678,11 @@ void FrameComparePanel::make_timers() {
     release_timer_ = new QTimer(this);
     release_timer_->setSingleShot(true);
     connect(release_timer_, &QTimer::timeout, this, [this] { release_held(); });
+    // A file missing from the pair shown, looked for again while the tab is
+    // shown (watch_missing_files).
+    missing_timer_ = new QTimer(this);
+    missing_timer_->setInterval(static_cast<int>(FileChecks::refresh_seconds * 1000));
+    connect(missing_timer_, &QTimer::timeout, this, [this] { look_for_missing_files(); });
 }
 
 // Lets go of what the tab holds while off screen: the playback and the
@@ -966,6 +971,7 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // go of if it stays off screen.
     seek_timer_->stop();
     display_timer_->stop();
+    missing_timer_->stop();
     // A click on the video waiting out the double-click time acts on a tab
     // no longer seen otherwise.
     click_timer_.stop();
@@ -1896,6 +1902,7 @@ void FrameComparePanel::show_or_request() {
         video_view->set_playing(false);
     }
     content_stack_->setCurrentWidget(viewer);
+    watch_missing_files();
     const FrameComparisonEntry* entry = current_entry();
     if (entry != nullptr) {
         if (const std::optional<std::string> problem =
@@ -2086,7 +2093,64 @@ void FrameComparePanel::reread_file(const std::filesystem::path& path) {
                 *facts = FileChecks::read_from_disk(path);
             }
         },
-        [this, path, facts] { file_checks_.read_done(path, *facts); });
+        [this, path, facts] {
+            file_checks_.read_done(path, *facts);
+            missing_files_looked_at();
+        });
+}
+
+bool FrameComparePanel::current_files_known() const {
+    // Asks nothing of the disk. A resolution test's files are not asked
+    // about for its still frames.
+    const FrameComparisonEntry* entry = current_entry();
+    if (entry == nullptr || entry->comparison.resample_target) {
+        return true;
+    }
+    return file_checks_.known_found(frame_input_path(entry->comparison, FrameSide::source)) &&
+           file_checks_.known_found(frame_input_path(entry->comparison, FrameSide::distorted));
+}
+
+void FrameComparePanel::watch_missing_files() {
+    // A file put back is otherwise seen only at the next tab switch
+    // (FileChecks forgets a missing file; nothing asks while the tab sits).
+    if (!on_screen_ || current_files_known()) {
+        missing_timer_->stop();
+        return;
+    }
+    missing_watched_ = current_entry()->identity;
+    if (!missing_timer_->isActive()) {
+        missing_timer_->start();
+    }
+}
+
+void FrameComparePanel::look_for_missing_files() {
+    const FrameComparisonEntry* entry = current_entry();
+    if (!on_screen_ || entry == nullptr || entry->identity != missing_watched_) {
+        missing_timer_->stop();  // another pair is shown: its own watch, if it needs one
+        return;
+    }
+    if (current_files_known()) {
+        missing_files_looked_at();  // found by another ask meanwhile
+        return;
+    }
+    file_checks_.look_again(frame_input_path(entry->comparison, FrameSide::source));
+    file_checks_.look_again(frame_input_path(entry->comparison, FrameSide::distorted));
+}
+
+void FrameComparePanel::missing_files_looked_at() {
+    // Both of the watched pair's files there: shown again, as showEvent does.
+    const FrameComparisonEntry* entry = current_entry();
+    if (!missing_timer_->isActive() || !on_screen_ || entry == nullptr || entry->identity != missing_watched_ ||
+        !current_files_known()) {
+        return;
+    }
+    missing_timer_->stop();
+    app_log::write(app_log::Level::info, "vml.playback", "Video Compare: the pair's missing file is there again");
+    if (is_video_mode()) {
+        load_current_video();
+    } else {
+        show_or_request();
+    }
 }
 
 void FrameComparePanel::on_auto_crop_ready(const PairKey& key, const VideoInfo& source, const VideoInfo& distorted,

@@ -12,6 +12,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace vml::app {
@@ -50,6 +51,14 @@ public:
     // forgotten, so the next ask looks for it at once.
     void read_done(const std::filesystem::path& path, const std::optional<Facts>& facts);
 
+    // Whether `path` is known to be there, without asking the disk.
+    bool known_found(const std::filesystem::path& path) const { return known_.contains(path); }
+    // For a file not known to be there: has it looked for off the window's
+    // thread (reread), once until read_done; found, the next ask gives it
+    // without a read on the window's thread. A file known to be there is
+    // left as it is. So that a file put back is seen while nothing asks.
+    void look_again(const std::filesystem::path& path);
+
     static Facts read_from_disk(const std::filesystem::path& path);
 
 private:
@@ -64,6 +73,7 @@ private:
     Read read_;
     Clock clock_;
     std::map<std::filesystem::path, Known> known_;
+    std::set<std::filesystem::path> looking_;  // look_again's, until read_done
 };
 
 }  // namespace vml::app
