@@ -1341,11 +1341,31 @@ ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const
 }
 
 // The plan's CPU metrics (and HDR VMAF's) scored in the app: in a process of its own where a program to run it is
-// set (score_plan_apart's "cpu-metrics"), else here. Throws what they throw.
+// set (score_plan_apart's "cpu-metrics"), else here. A process that crashed while the plan had the Vulkan engine
+// score CIEDE2000, CAMBI, MS-SSIM, VMAF YUV's U and V or HDR VMAF's features (a driver crash or reset that ends it
+// rather than losing the device, which score_plan_unwatched redoes in the process itself) is made once more with
+// them in libvmaf on the CPU: FFmpeg's filters, the caller's fallback, cannot score them. Throws what they throw.
 ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    return isolation_program() ? score_plan_apart("cpu-metrics", run, options, plan, on_progress, on_status)
-                               : score_plan(run, options, plan, on_progress, on_status);
+    if (!isolation_program()) {
+        return score_plan(run, options, plan, on_progress, on_status);
+    }
+    try {
+        return score_plan_apart("cpu-metrics", run, options, plan, on_progress, on_status);
+    } catch (const IsolatedCrashError& error) {
+        if (!plan.extra_gpu && !plan.hdr_gpu) {
+            throw;
+        }
+        logger.warning(std::string(error.what()) + "; the pass is made again with its GPU metrics on the CPU");
+        if (on_status) {
+            on_status(
+                {std::string(error.what()) + "; calculating " + metric_names(plan) + " again on the CPU\xE2\x80\xA6"});
+        }
+        GpuPlan on_cpu = plan;
+        on_cpu.extra_gpu.reset();  // VMAF YUV's U and V go with it (CpuScorer: vmaf_on_vulkan uses its GPU)
+        on_cpu.hdr_gpu.reset();
+        return score_plan_apart("cpu-metrics", run, options, on_cpu, on_progress, on_status);
+    }
 }
 
 // VMAF, NEG and VMAF v1 on the GPU (score_plan), with the plan's CPU metrics
