@@ -1580,7 +1580,12 @@
   "Saved without some videos": "บันทึกแล้วโดยไม่มีวิดีโอบางรายการ",
   "The comparison was not saved": "ไม่ได้บันทึกการเปรียบเทียบ",
   "Videos are still being read": "ยังอ่านวิดีโออยู่",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "เมื่อเลือก GPU จะคำนวณบน GPU ด้วยเอนจิน Vulkan ของ VideoMetricsLab (บน Mac ผ่าน MoltenVK) บน GPU ที่ VMAF ทำงานอยู่ ไม่ว่า VMAF เองจะคำนวณบน GPU หรือ CPU และคำนวณบน CPU เมื่อ GPU คำนวณไม่ได้หรือการคำนวณบน GPU ล้มเหลว เมื่อเลือก CPU ทาง libvmaf จะคำนวณบน CPU"
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "เมื่อเลือก GPU จะคำนวณบน GPU ด้วยเอนจิน Vulkan ของ VideoMetricsLab (บน Mac ผ่าน MoltenVK) บน GPU ที่ VMAF ทำงานอยู่ ไม่ว่า VMAF เองจะคำนวณบน GPU หรือ CPU และคำนวณบน CPU เมื่อ GPU คำนวณไม่ได้หรือการคำนวณบน GPU ล้มเหลว เมื่อเลือก CPU ทาง libvmaf จะคำนวณบน CPU",
+  "A comparison file opens when it is dropped alone.": "ไฟล์การเปรียบเทียบจะเปิดเมื่อลากมาวางเพียงไฟล์เดียว",
+  "Comparison files not opened": "ไม่ได้เปิดไฟล์การเปรียบเทียบ",
+  "Graph": "กราฟ",
+  "Shown, as the comparison asks for them: {metrics}": "แสดงแล้ว เนื่องจากการเปรียบเทียบต้องการ: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "กราฟจะปรากฏที่นี่เมื่อคะแนนของแต่ละเมตริกมาถึง"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["GPU ที่ตรวจพบ: {names}"],
   "Counting the frames of the {count} video scored already…": ["กำลังนับเฟรมของวิดีโอที่ให้คะแนนแล้ว {count} รายการ…"],
   "Replace the {count} video with the comparison's?": ["แทนที่วิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
-  "Replace the reference and the {count} video with the comparison's?": ["แทนที่วิดีโออ้างอิงและวิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"]
+  "Replace the reference and the {count} video with the comparison's?": ["แทนที่วิดีโออ้างอิงและวิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
+  "Not reopened: {names} is no longer there.": ["ไม่ได้เปิดอีกครั้ง: {names} ไม่มีอยู่แล้ว"]
  }
 }

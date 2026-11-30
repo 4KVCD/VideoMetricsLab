@@ -1580,7 +1580,12 @@
   "Saved without some videos": "一部の動画を除いて保存しました",
   "The comparison was not saved": "比較は保存されませんでした",
   "Videos are still being read": "動画を読み込み中です",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU を選ぶと、VideoMetricsLab の Vulkan エンジンにより、VMAF が動作する GPU 上で計算されます（Mac では MoltenVK 経由）。VMAF 自体が GPU と CPU のどちらで計算されるかは問いません。GPU で計算できない場合や GPU での計算に失敗した場合は CPU で計算されます。CPU を選ぶと、libvmaf が CPU で計算します。"
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU を選ぶと、VideoMetricsLab の Vulkan エンジンにより、VMAF が動作する GPU 上で計算されます（Mac では MoltenVK 経由）。VMAF 自体が GPU と CPU のどちらで計算されるかは問いません。GPU で計算できない場合や GPU での計算に失敗した場合は CPU で計算されます。CPU を選ぶと、libvmaf が CPU で計算します。",
+  "A comparison file opens when it is dropped alone.": "比較ファイルは単独でドロップしたときに開きます。",
+  "Comparison files not opened": "比較ファイルを開きませんでした",
+  "Graph": "グラフ",
+  "Shown, as the comparison asks for them: {metrics}": "比較が求めるため表示しました: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "各指標のスコアが届くと、ここにグラフが表示されます。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["検出された GPU：{names}"],
   "Counting the frames of the {count} video scored already…": ["採点済みの {count} 本の動画のフレームを数えています…"],
   "Replace the {count} video with the comparison's?": ["{count} 本の動画を比較ファイルのものに置き換えますか？"],
-  "Replace the reference and the {count} video with the comparison's?": ["参照動画と {count} 本の動画を比較ファイルのものに置き換えますか？"]
+  "Replace the reference and the {count} video with the comparison's?": ["参照動画と {count} 本の動画を比較ファイルのものに置き換えますか？"],
+  "Not reopened: {names} is no longer there.": ["再度開きませんでした: {names} はもう存在しません。"]
  }
 }

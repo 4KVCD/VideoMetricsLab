@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Bazı videolar olmadan kaydedildi",
   "The comparison was not saved": "Karşılaştırma kaydedilmedi",
   "Videos are still being read": "Videolar hâlâ okunuyor",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU seçiliyken VideoMetricsLab'in Vulkan motoruyla GPU'da hesaplanır (Mac'te MoltenVK üzerinden); VMAF'in çalıştığı GPU'da, VMAF'in kendisi GPU'da veya CPU'da hesaplansa da; GPU'nun hesaplayamadığı ya da GPU hesaplamasının başarısız olduğu durumlarda CPU'da. CPU seçiliyken libvmaf onu CPU'da hesaplar."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU seçiliyken VideoMetricsLab'in Vulkan motoruyla GPU'da hesaplanır (Mac'te MoltenVK üzerinden); VMAF'in çalıştığı GPU'da, VMAF'in kendisi GPU'da veya CPU'da hesaplansa da; GPU'nun hesaplayamadığı ya da GPU hesaplamasının başarısız olduğu durumlarda CPU'da. CPU seçiliyken libvmaf onu CPU'da hesaplar.",
+  "A comparison file opens when it is dropped alone.": "Bir karşılaştırma dosyası tek başına bırakıldığında açılır.",
+  "Comparison files not opened": "Karşılaştırma dosyaları açılmadı",
+  "Graph": "Grafik",
+  "Shown, as the comparison asks for them: {metrics}": "Karşılaştırma istediği için gösterildi: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Grafikler, her metriğin puanları geldikçe burada görünür."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1745,6 +1750,7 @@
   "Detected GPU: {names}": ["Algılanan GPU: {names}", "Algılanan GPU'lar: {names}"],
   "Counting the frames of the {count} video scored already…": ["Zaten puanlanmış {count} videonun kareleri sayılıyor…", "Zaten puanlanmış {count} videonun kareleri sayılıyor…"],
   "Replace the {count} video with the comparison's?": ["{count} video, karşılaştırmanınkilerle değiştirilsin mi?", "{count} video, karşılaştırmanınkilerle değiştirilsin mi?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?", "Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?", "Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?"],
+  "Not reopened: {names} is no longer there.": ["Yeniden açılmadı: {names} artık yok.", "Yeniden açılmadı: {names} artık yok."]
  }
 }

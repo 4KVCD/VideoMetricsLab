@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Mentve néhány videó nélkül",
   "The comparison was not saved": "Az összehasonlítás nem lett mentve",
   "Videos are still being read": "A videók beolvasása még folyamatban van",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU beállítással a GPU-n számítja a VideoMetricsLab Vulkan-motorja (Macen a MoltenVK-n keresztül), azon a GPU-n, amelyen a VMAF fut, akár magát a VMAF-ot a GPU-n, akár a CPU-n számítják; a CPU-n ott, ahol a GPU nem tudja kiszámítani, vagy a GPU-s számítás sikertelen. CPU beállítással a libvmaf számítja a CPU-n."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU beállítással a GPU-n számítja a VideoMetricsLab Vulkan-motorja (Macen a MoltenVK-n keresztül), azon a GPU-n, amelyen a VMAF fut, akár magát a VMAF-ot a GPU-n, akár a CPU-n számítják; a CPU-n ott, ahol a GPU nem tudja kiszámítani, vagy a GPU-s számítás sikertelen. CPU beállítással a libvmaf számítja a CPU-n.",
+  "A comparison file opens when it is dropped alone.": "Az összehasonlítási fájl akkor nyílik meg, ha egyedül húzzák be.",
+  "Comparison files not opened": "Az összehasonlítási fájlok nincsenek megnyitva",
+  "Graph": "Grafikon",
+  "Shown, as the comparison asks for them: {metrics}": "Megjelenítve, mert az összehasonlítás kéri őket: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "A grafikonok itt jelennek meg, amint megérkeznek az egyes metrikák értékei."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1745,6 +1750,7 @@
   "Detected GPU: {names}": ["Talált GPU: {names}", "Talált GPU-k: {names}"],
   "Counting the frames of the {count} video scored already…": ["A már pontozott videó ({count}) képkockáinak számlálása…", "A(z) {count} már pontozott videó képkockáinak számlálása…"],
   "Replace the {count} video with the comparison's?": ["Lecseréli a videót ({count}) az összehasonlítás videóira?", "Lecseréli a(z) {count} videót az összehasonlítás videóira?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Lecseréli a referenciát és a videót ({count}) az összehasonlításéira?", "Lecseréli a referenciát és a(z) {count} videót az összehasonlításéira?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Lecseréli a referenciát és a videót ({count}) az összehasonlításéira?", "Lecseréli a referenciát és a(z) {count} videót az összehasonlításéira?"],
+  "Not reopened: {names} is no longer there.": ["Nincs újra megnyitva: {names} már nem létezik.", "Nincsenek újra megnyitva: {names} már nem léteznek."]
  }
 }

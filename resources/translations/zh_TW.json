@@ -1580,7 +1580,12 @@
   "Saved without some videos": "已儲存，但缺少部分影片",
   "The comparison was not saved": "比較未儲存",
   "Videos are still being read": "仍在讀取影片",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "選擇 GPU 時，由 VideoMetricsLab 的 Vulkan 引擎在 VMAF 所用的 GPU 上計算（在 Mac 上透過 MoltenVK），無論 VMAF 本身是在 GPU 還是 CPU 上計算；在 GPU 無法計算或 GPU 計算失敗時改在 CPU 上計算。選擇 CPU 時，由 libvmaf 在 CPU 上計算。"
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "選擇 GPU 時，由 VideoMetricsLab 的 Vulkan 引擎在 VMAF 所用的 GPU 上計算（在 Mac 上透過 MoltenVK），無論 VMAF 本身是在 GPU 還是 CPU 上計算；在 GPU 無法計算或 GPU 計算失敗時改在 CPU 上計算。選擇 CPU 時，由 libvmaf 在 CPU 上計算。",
+  "A comparison file opens when it is dropped alone.": "比較檔案單獨拖放時才會開啟。",
+  "Comparison files not opened": "未開啟比較檔案",
+  "Graph": "圖表",
+  "Shown, as the comparison asks for them: {metrics}": "已顯示，因為比較需要它們：{metrics}",
+  "The graphs appear here as each metric's scores arrive.": "每個指標的分數送達後，圖表會顯示在這裡。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["偵測到的 GPU：{names}"],
   "Counting the frames of the {count} video scored already…": ["正在計算 {count} 部已評分影片的影格數…"],
   "Replace the {count} video with the comparison's?": ["要以比較檔案中的影片取代這 {count} 部影片嗎？"],
-  "Replace the reference and the {count} video with the comparison's?": ["要以比較檔案中的內容取代參考影片和這 {count} 部影片嗎？"]
+  "Replace the reference and the {count} video with the comparison's?": ["要以比較檔案中的內容取代參考影片和這 {count} 部影片嗎？"],
+  "Not reopened: {names} is no longer there.": ["未重新開啟：{names} 已不存在。"]
  }
 }

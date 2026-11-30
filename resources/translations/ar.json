@@ -1580,7 +1580,12 @@
   "Saved without some videos": "حُفظت دون بعض الفيديوهات",
   "The comparison was not saved": "لم تُحفظ المقارنة",
   "Videos are still being read": "ما زالت قراءة الفيديوهات جارية",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "مع خيار GPU، يُحسب على معالج الرسوميات بمحرك Vulkan الخاص بـ VideoMetricsLab (على Mac عبر MoltenVK)، على معالج الرسوميات الذي تعمل عليه VMAF، سواء حُسبت VMAF نفسها على GPU أو على CPU؛ وعلى المعالج CPU حيث لا يستطيع معالج الرسوميات حسابه أو يفشل الحساب عليه. مع خيار CPU، تحسبه libvmaf على المعالج CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "مع خيار GPU، يُحسب على معالج الرسوميات بمحرك Vulkan الخاص بـ VideoMetricsLab (على Mac عبر MoltenVK)، على معالج الرسوميات الذي تعمل عليه VMAF، سواء حُسبت VMAF نفسها على GPU أو على CPU؛ وعلى المعالج CPU حيث لا يستطيع معالج الرسوميات حسابه أو يفشل الحساب عليه. مع خيار CPU، تحسبه libvmaf على المعالج CPU.",
+  "A comparison file opens when it is dropped alone.": "يُفتح ملف المقارنة عند إفلاته وحده.",
+  "Comparison files not opened": "لم تُفتح ملفات المقارنة",
+  "Graph": "رسم بياني",
+  "Shown, as the comparison asks for them: {metrics}": "عُرضت، لأن المقارنة تطلبها: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "تظهر الرسوم البيانية هنا مع وصول نتائج كل مقياس."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم تُضف {count} فيديوهات: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف."],
@@ -1885,6 +1890,7 @@
   "Detected GPU: {names}": ["وحدات GPU المكتشفة: {names}", "وحدة GPU المكتشفة: {names}", "وحدتا GPU المكتشفتان: {names}", "وحدات GPU المكتشفة: {names}", "وحدات GPU المكتشفة: {names}", "وحدات GPU المكتشفة: {names}"],
   "Counting the frames of the {count} video scored already…": ["جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…", "جارٍ عدّ إطارات الفيديو المقيَّم من قبل ({count})…", "جارٍ عدّ إطارات الفيديوين المقيَّمين من قبل ({count})…", "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…", "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…", "جارٍ عدّ إطارات الفيديوهات المقيَّمة من قبل ({count})…"],
   "Replace the {count} video with the comparison's?": ["هل تريد استبدال الفيديو ({count}) بفيديوهات المقارنة؟", "هل تريد استبدال الفيديو ({count}) بفيديوهات المقارنة؟", "هل تريد استبدال الفيديوين ({count}) بفيديوهات المقارنة؟", "هل تريد استبدال الفيديوهات ({count}) بفيديوهات المقارنة؟", "هل تريد استبدال الفيديوهات ({count}) بفيديوهات المقارنة؟", "هل تريد استبدال الفيديوهات ({count}) بفيديوهات المقارنة؟"],
-  "Replace the reference and the {count} video with the comparison's?": ["هل تريد استبدال المرجع والفيديو ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديو ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوين ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟"]
+  "Replace the reference and the {count} video with the comparison's?": ["هل تريد استبدال المرجع والفيديو ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديو ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوين ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟", "هل تريد استبدال المرجع والفيديوهات ({count}) بما في المقارنة؟"],
+  "Not reopened: {names} is no longer there.": ["لم يُعَد فتح: {names}، لم تعد موجودة.", "لم يُعَد فتح: {names}، لم يعد موجودًا.", "لم يُعَد فتح: {names}، لم يعودا موجودين.", "لم يُعَد فتح: {names}، لم تعد موجودة.", "لم يُعَد فتح: {names}، لم تعد موجودة.", "لم يُعَد فتح: {names}، لم تعد موجودة."]
  }
 }

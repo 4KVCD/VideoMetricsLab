@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Disimpan tanpa beberapa video",
   "The comparison was not saved": "Perbandingan tidak disimpan",
   "Videos are still being read": "Video masih dibaca",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Dengan GPU, dihitung di GPU oleh mesin Vulkan VideoMetricsLab (di Mac melalui MoltenVK), pada GPU tempat VMAF berjalan, baik VMAF sendiri dihitung di GPU maupun di CPU; di CPU bila GPU tidak dapat menghitungnya atau perhitungan GPU gagal. Dengan CPU, libvmaf menghitungnya di CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Dengan GPU, dihitung di GPU oleh mesin Vulkan VideoMetricsLab (di Mac melalui MoltenVK), pada GPU tempat VMAF berjalan, baik VMAF sendiri dihitung di GPU maupun di CPU; di CPU bila GPU tidak dapat menghitungnya atau perhitungan GPU gagal. Dengan CPU, libvmaf menghitungnya di CPU.",
+  "A comparison file opens when it is dropped alone.": "Berkas perbandingan dibuka bila dijatuhkan sendirian.",
+  "Comparison files not opened": "Berkas perbandingan tidak dibuka",
+  "Graph": "Grafik",
+  "Shown, as the comparison asks for them: {metrics}": "Ditampilkan, karena perbandingan memintanya: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Grafik muncul di sini seiring skor setiap metrik tiba."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["GPU terdeteksi: {names}"],
   "Counting the frames of the {count} video scored already…": ["Menghitung frame {count} video yang sudah dinilai…"],
   "Replace the {count} video with the comparison's?": ["Ganti {count} video dengan video dari perbandingan?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Ganti referensi dan {count} video dengan yang dari perbandingan?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Ganti referensi dan {count} video dengan yang dari perbandingan?"],
+  "Not reopened: {names} is no longer there.": ["Tidak dibuka ulang: {names} sudah tidak ada."]
  }
 }

@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Zapisano bez niektórych wideo",
   "The comparison was not saved": "Porównanie nie zostało zapisane",
   "Videos are still being read": "Wideo są jeszcze wczytywane",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Przy ustawieniu GPU jest obliczane na GPU przez silnik Vulkan aplikacji VideoMetricsLab (na Macu przez MoltenVK), na GPU, na którym działa VMAF, niezależnie od tego, czy samo VMAF jest obliczane na GPU, czy na CPU; na CPU tam, gdzie GPU nie może go obliczyć lub obliczenia na GPU się nie powiodą. Przy ustawieniu CPU oblicza je libvmaf na CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Przy ustawieniu GPU jest obliczane na GPU przez silnik Vulkan aplikacji VideoMetricsLab (na Macu przez MoltenVK), na GPU, na którym działa VMAF, niezależnie od tego, czy samo VMAF jest obliczane na GPU, czy na CPU; na CPU tam, gdzie GPU nie może go obliczyć lub obliczenia na GPU się nie powiodą. Przy ustawieniu CPU oblicza je libvmaf na CPU.",
+  "A comparison file opens when it is dropped alone.": "Plik porównania otwiera się, gdy zostanie upuszczony sam.",
+  "Comparison files not opened": "Nie otwarto plików porównania",
+  "Graph": "Wykres",
+  "Shown, as the comparison asks for them: {metrics}": "Pokazano, ponieważ porównanie ich wymaga: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Wykresy pojawią się tutaj w miarę napływania wyników każdej metryki."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
@@ -1780,6 +1785,7 @@
   "Detected GPU: {names}": ["Wykryty GPU: {names}", "Wykryte GPU: {names}", "Wykryte GPU: {names}"],
   "Counting the frames of the {count} video scored already…": ["Liczenie klatek {count} już ocenionego wideo…", "Liczenie klatek {count} już ocenionych wideo…", "Liczenie klatek {count} już ocenionych wideo…"],
   "Replace the {count} video with the comparison's?": ["Zastąpić {count} wideo tym z porównania?", "Zastąpić {count} wideo tymi z porównania?", "Zastąpić {count} wideo tymi z porównania?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?"],
+  "Not reopened: {names} is no longer there.": ["Nie otwarto ponownie: {names} już nie istnieje.", "Nie otwarto ponownie: {names} już nie istnieją.", "Nie otwarto ponownie: {names} już nie istnieją."]
  }
 }

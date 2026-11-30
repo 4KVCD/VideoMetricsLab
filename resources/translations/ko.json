@@ -1580,7 +1580,12 @@
   "Saved without some videos": "일부 영상 없이 저장됨",
   "The comparison was not saved": "비교를 저장하지 못했습니다",
   "Videos are still being read": "영상을 아직 읽는 중",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU를 선택하면 VideoMetricsLab의 Vulkan 엔진이 VMAF가 실행되는 GPU에서 계산합니다(Mac에서는 MoltenVK를 통해). VMAF 자체가 GPU에서 계산되든 CPU에서 계산되든 마찬가지입니다. GPU가 계산할 수 없거나 GPU 계산이 실패하면 CPU에서 계산합니다. CPU를 선택하면 libvmaf가 CPU에서 계산합니다."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "GPU를 선택하면 VideoMetricsLab의 Vulkan 엔진이 VMAF가 실행되는 GPU에서 계산합니다(Mac에서는 MoltenVK를 통해). VMAF 자체가 GPU에서 계산되든 CPU에서 계산되든 마찬가지입니다. GPU가 계산할 수 없거나 GPU 계산이 실패하면 CPU에서 계산합니다. CPU를 선택하면 libvmaf가 CPU에서 계산합니다.",
+  "A comparison file opens when it is dropped alone.": "비교 파일은 단독으로 끌어다 놓을 때 열립니다.",
+  "Comparison files not opened": "비교 파일을 열지 않음",
+  "Graph": "그래프",
+  "Shown, as the comparison asks for them: {metrics}": "비교에서 요청하여 표시함: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "각 지표의 점수가 도착하면 여기에 그래프가 나타납니다."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["감지된 GPU: {names}"],
   "Counting the frames of the {count} video scored already…": ["이미 채점한 영상 {count}개의 프레임 수를 세는 중…"],
   "Replace the {count} video with the comparison's?": ["영상 {count}개를 비교 파일의 영상으로 바꿀까요?"],
-  "Replace the reference and the {count} video with the comparison's?": ["참조 영상과 영상 {count}개를 비교 파일의 것으로 바꿀까요?"]
+  "Replace the reference and the {count} video with the comparison's?": ["참조 영상과 영상 {count}개를 비교 파일의 것으로 바꿀까요?"],
+  "Not reopened: {names} is no longer there.": ["다시 열지 못함: {names}이(가) 더 이상 없습니다."]
  }
 }

@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Đã lưu mà thiếu một số video",
   "The comparison was not saved": "So sánh chưa được lưu",
   "Videos are still being read": "Vẫn đang đọc video",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Với GPU, nó được tính trên GPU bằng engine Vulkan của VideoMetricsLab (trên Mac qua MoltenVK), trên GPU mà VMAF chạy, dù bản thân VMAF được tính trên GPU hay CPU; trên CPU khi GPU không tính được hoặc việc tính trên GPU thất bại. Với CPU, libvmaf tính nó trên CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Với GPU, nó được tính trên GPU bằng engine Vulkan của VideoMetricsLab (trên Mac qua MoltenVK), trên GPU mà VMAF chạy, dù bản thân VMAF được tính trên GPU hay CPU; trên CPU khi GPU không tính được hoặc việc tính trên GPU thất bại. Với CPU, libvmaf tính nó trên CPU.",
+  "A comparison file opens when it is dropped alone.": "Tệp so sánh được mở khi được thả riêng.",
+  "Comparison files not opened": "Chưa mở tệp so sánh",
+  "Graph": "Biểu đồ",
+  "Shown, as the comparison asks for them: {metrics}": "Đã hiển thị vì bản so sánh yêu cầu: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Biểu đồ xuất hiện ở đây khi điểm của từng chỉ số đến."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1710,6 +1715,7 @@
   "Detected GPU: {names}": ["GPU phát hiện được: {names}"],
   "Counting the frames of the {count} video scored already…": ["Đang đếm khung hình của {count} video đã chấm…"],
   "Replace the {count} video with the comparison's?": ["Thay {count} video bằng các video của so sánh?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Thay video tham chiếu và {count} video bằng các video của so sánh?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Thay video tham chiếu và {count} video bằng các video của so sánh?"],
+  "Not reopened: {names} is no longer there.": ["Chưa mở lại: {names} không còn nữa."]
  }
 }

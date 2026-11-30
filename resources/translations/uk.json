@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Збережено без деяких відео",
   "The comparison was not saved": "Порівняння не збережено",
   "Videos are still being read": "Відео ще читаються",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Якщо вибрано GPU, обчислюється на GPU рушієм Vulkan програми VideoMetricsLab (на Mac через MoltenVK), на тому GPU, на якому працює VMAF, незалежно від того, чи сам VMAF обчислюється на GPU, чи на CPU; на CPU — там, де GPU не може це обчислити або обчислення на GPU не вдається. Якщо вибрано CPU, обчислює libvmaf на CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Якщо вибрано GPU, обчислюється на GPU рушієм Vulkan програми VideoMetricsLab (на Mac через MoltenVK), на тому GPU, на якому працює VMAF, незалежно від того, чи сам VMAF обчислюється на GPU, чи на CPU; на CPU — там, де GPU не може це обчислити або обчислення на GPU не вдається. Якщо вибрано CPU, обчислює libvmaf на CPU.",
+  "A comparison file opens when it is dropped alone.": "Файл порівняння відкривається, коли його перетягують окремо.",
+  "Comparison files not opened": "Файли порівняння не відкрито",
+  "Graph": "Графік",
+  "Shown, as the comparison asks for them: {metrics}": "Показано, бо їх запитує порівняння: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Графіки з'являться тут у міру надходження оцінок кожної метрики."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} відео не додано: його бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий."],
@@ -1780,6 +1785,7 @@
   "Detected GPU: {names}": ["Знайдений GPU: {names}", "Знайдені GPU: {names}", "Знайдені GPU: {names}"],
   "Counting the frames of the {count} video scored already…": ["Підрахунок кадрів {count} вже оціненого відео…", "Підрахунок кадрів {count} вже оцінених відео…", "Підрахунок кадрів {count} вже оцінених відео…"],
   "Replace the {count} video with the comparison's?": ["Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?"],
+  "Not reopened: {names} is no longer there.": ["Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає."]
  }
 }

@@ -1580,7 +1580,12 @@
   "Saved without some videos": "Salva sem alguns vídeos",
   "The comparison was not saved": "A comparação não foi salva",
   "Videos are still being read": "Ainda lendo vídeos",
-  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Com GPU, é calculado na GPU pelo mecanismo Vulkan do VideoMetricsLab (no Mac por meio do MoltenVK), na GPU em que o VMAF roda, seja o próprio VMAF calculado na GPU ou na CPU; na CPU quando a GPU não consegue calculá-lo ou o cálculo na GPU falha. Com CPU, o libvmaf o calcula na CPU."
+  "With GPU, it is calculated on the GPU by VideoMetricsLab's Vulkan engine (on a Mac through MoltenVK), on the GPU VMAF runs on, whether VMAF itself is calculated on the GPU or the CPU; on the CPU where the GPU cannot calculate it or the GPU calculation fails. With CPU, libvmaf calculates it on the CPU.": "Com GPU, é calculado na GPU pelo mecanismo Vulkan do VideoMetricsLab (no Mac por meio do MoltenVK), na GPU em que o VMAF roda, seja o próprio VMAF calculado na GPU ou na CPU; na CPU quando a GPU não consegue calculá-lo ou o cálculo na GPU falha. Com CPU, o libvmaf o calcula na CPU.",
+  "A comparison file opens when it is dropped alone.": "Um arquivo de comparação é aberto quando é solto sozinho.",
+  "Comparison files not opened": "Arquivos de comparação não abertos",
+  "Graph": "Gráfico",
+  "Shown, as the comparison asks for them: {metrics}": "Exibidas, pois a comparação as pede: {metrics}",
+  "The graphs appear here as each metric's scores arrive.": "Os gráficos aparecem aqui à medida que chegam as pontuações de cada métrica."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo não adicionado: a taxa de bits não é conhecida.", "{count} vídeos não adicionados: a taxa de bits não é conhecida."],
@@ -1745,6 +1750,7 @@
   "Detected GPU: {names}": ["GPU detectada: {names}", "GPUs detectadas: {names}"],
   "Counting the frames of the {count} video scored already…": ["Contando os quadros do {count} vídeo já pontuado…", "Contando os quadros dos {count} vídeos já pontuados…"],
   "Replace the {count} video with the comparison's?": ["Substituir o {count} vídeo pelos da comparação?", "Substituir os {count} vídeos pelos da comparação?"],
-  "Replace the reference and the {count} video with the comparison's?": ["Substituir a referência e o {count} vídeo pelos da comparação?", "Substituir a referência e os {count} vídeos pelos da comparação?"]
+  "Replace the reference and the {count} video with the comparison's?": ["Substituir a referência e o {count} vídeo pelos da comparação?", "Substituir a referência e os {count} vídeos pelos da comparação?"],
+  "Not reopened: {names} is no longer there.": ["Não reaberto: {names} não existe mais.", "Não reabertos: {names} não existem mais."]
  }
 }
