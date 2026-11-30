@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VideoMetricsLab – 18 video quality metrics on any GPU: VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, CVVDP, MS-SSIM, CAMBI</title>
-<meta name="description" content="VideoMetricsLab is a free app for Windows and macOS for measuring and comparing video quality: 18 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs, with frame-exact A/B playback.">
+<title>VideoMetricsLab – 19 video quality metrics on any GPU: VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, CVVDP, MS-SSIM, CAMBI</title>
+<meta name="description" content="VideoMetricsLab is a free app for Windows and macOS for measuring and comparing video quality: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs, with frame-exact A/B playback.">
 <meta name="google-site-verification" content="khz6kFVBMw_XA6MR3O0ZY50uRV8lDeD94mxHsrn5VeI">
 <link rel="canonical" href="https://4kvcd.github.io/VideoMetricsLab/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="VideoMetricsLab – video quality metrics on any GPU">
-<meta property="og:description" content="Measure and compare video encodes: 18 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR on NVIDIA, AMD, Intel and Apple GPUs.">
+<meta property="og:description" content="Measure and compare video encodes: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR on NVIDIA, AMD, Intel and Apple GPUs.">
 <meta property="og:url" content="https://4kvcd.github.io/VideoMetricsLab/">
 <meta property="og:image" content="https://4kvcd.github.io/VideoMetricsLab/img/v3.0/02-metric-graphs.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -26,7 +26,7 @@
   "url": "https://4kvcd.github.io/VideoMetricsLab/",
   "downloadUrl": "https://github.com/4KVCD/VideoMetricsLab/releases/latest",
   "codeRepository": "https://github.com/4KVCD/VideoMetricsLab",
-  "description": "A free app for Windows and macOS for measuring and comparing video quality: 18 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs."
+  "description": "A free app for Windows and macOS for measuring and comparing video quality: 19 metrics including VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and Apple GPUs."
 }
 </script>
 <style>
@@ -71,7 +71,7 @@ footer { border-top: 1px solid var(--line); margin-top: 56px; padding-top: 16px;
 <p class="lead">Video quality metrics on any GPU, and frame-exact A/B comparison of your encodes.</p>
 
 <p>VideoMetricsLab is a free app for Windows and macOS for measuring and comparing video quality. Add a source
-and any number of encodes, and it calculates up to 18 metrics in one run, among them VMAF, HDR VMAF, SSIMULACRA2,
+and any number of encodes, and it calculates up to 19 metrics in one run, among them VMAF, HDR VMAF, SSIMULACRA2,
 Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, accelerated on NVIDIA, AMD, Intel and
 Apple GPUs. Per-frame graphs and the Worst Frames tab show exactly where each encode falls behind,
 and frame-exact playback switches instantly between the source and each encode, so you can see the differences
@@ -98,7 +98,7 @@ file), and fixes many bugs. See the
 </section>
 
 <h2>Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple</h2>
-<p>18 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.</p>
+<p>19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.</p>
 <ul class="metric-list">
 <li><strong>VMAF v0.6.1</strong>, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to <strong>1.4x to 1.5x</strong> faster on CPU, <strong>9.8x to 12.9x</strong> faster on GPU compared to stock implementation, and <strong>3.2x to 4.4x</strong> faster than libvmaf's CUDA on NVIDIA.</li>
 <li><strong>VMAF NEG</strong>, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.</li>
