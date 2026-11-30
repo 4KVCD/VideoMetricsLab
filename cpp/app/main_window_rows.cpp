@@ -818,18 +818,17 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
 }
 
 void MainWindow::on_add_resample_test() {
-    // Adds a resolution test for the size the user picks.
+    // Adds a resolution test for the size the user picks; or says over the
+    // button why it can't (issue #239).
     if (!rows_.reference()) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
+        call_for_reference(add_resample_button_);
         return;
     }
     const Size reference(rows_.reference()->width, rows_.reference()->height);
     if (!resolution_test_possible(*rows_.reference())) {
-        const int smallest = resample_smallest_width(reference);
-        dialogs_.inform(app::tr("No smaller resolution available"),
-                        app::tr("The smallest resolution test is {smallest} pixels wide, which is not below this "
-                                "reference's {width}-pixel width.",
-                                {{"smallest", smallest}, {"width", rows_.reference()->width}}));
+        call_out(add_resample_button_, app::tr("No smaller size to test"),
+                 app::tr("This reference is already as small as the smallest resolution test ({width} pixels wide).",
+                         {{"width", resample_smallest_width(reference)}}));
         return;
     }
     // The Options' scaling algorithm first, which made every test before tests

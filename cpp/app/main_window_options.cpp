@@ -5,6 +5,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
@@ -457,7 +458,9 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
     // and compared side by side, rather than one picked and the other run
     // again later.
     if (!rows_.reference()) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video first."));
+        // Said over the drop-down "Test both" was picked from, once its list
+        // has closed: a popup opened while it closes would close with it.
+        QTimer::singleShot(0, this, [this] { call_for_reference(options_panel_->scale_direction_combo); });
         return;
     }
     int added = 0;

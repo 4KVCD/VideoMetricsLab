@@ -37,6 +37,7 @@
 #include <variant>
 #include <vector>
 
+#include "callout.h"
 #include "dialogs.h"
 #include "export_indicator.h"
 #include "export_panel.h"
@@ -241,6 +242,8 @@ public:
     void setVisible(bool visible) override;
 
 private:
+    friend class CantStartTest;  // the "Can't start yet" tests (tests/app)
+
     // What the panels ask of the window (main_window_hosts.h): one adapter
     // per panel, all made before the panels (hosts_).
     class ChartExports;
@@ -793,6 +796,21 @@ private:
     // on_run_clicked's parts.
     bool ready_to_run(const std::vector<int>& checked);
     void show_already_scored(const std::vector<int>& checked, long long count);
+    // What stops a click, said over the control clicked (`anchor`), with
+    // its fix (Callout): from the Videos tab, which a shortcut from another
+    // tab switches to.
+    Callout* call_out(QWidget* anchor, const QString& title, const QString& text,
+                      std::optional<Callout::Action> action = std::nullopt,
+                      std::vector<Callout::Outlined> outlined = {});
+    // No reference: Browse..., the Reference box edged.
+    void call_for_reference(QWidget* anchor);
+    // No row checked (Check all, the tick boxes edged), or no row at all
+    // (Add files).
+    void call_for_checks();
+    void check_all_rows();
+    // Checked row `row` has no metric to calculate: Add/remove metrics, its
+    // row edged.
+    void call_for_metrics(int row);
     std::optional<std::vector<VmafJob>> plan_jobs(const std::vector<int>& rows,
                                                   std::vector<std::shared_ptr<RowData>>& job_rows);
     std::variant<VmafJob, QString> job_for(const RowData& row_data) const;
@@ -1076,6 +1094,7 @@ private:
     QPushButton* cancel_button_ = nullptr;
     QPushButton* load_button_ = nullptr;
     QPushButton* add_files_button_ = nullptr;
+    QPushButton* add_resample_button_ = nullptr;
     std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
     // The list of the window's keys (shortcuts.h), made when first shown.
     ShortcutsDialog* shortcuts_dialog_ = nullptr;

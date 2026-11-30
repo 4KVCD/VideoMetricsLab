@@ -144,6 +144,7 @@ if(TARGET vml_app)
         app/background_tasks_test.cpp
         app/bd_rate_panel_test.cpp
         app/bitrate_panel_test.cpp
+        app/cant_start_test.cpp
         app/graph_bundle_test.cpp
         app/chart_test.cpp
         app/click_twice_test.cpp
