@@ -69,8 +69,8 @@ TEST(RunBadge, LookOfEachPhase) {
     EXPECT_EQ(done.tone, Tone::normal);
 
     const BadgeLook failed = badge_look(Phase::done, false, {3, 3, 1, 1.0});
-    EXPECT_EQ(failed.text, "Done · 1 failed");
-    EXPECT_EQ(failed.state, "Done, 1 failed");
+    EXPECT_EQ(failed.text, "Finished · 1 failed");
+    EXPECT_EQ(failed.state, "Finished, 1 failed");
     EXPECT_EQ(failed.tone, Tone::error);
 
     const BadgeLook cancelled = badge_look(Phase::cancelled, false, {2, 1, 0, 0.62});

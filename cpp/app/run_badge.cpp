@@ -58,7 +58,9 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
     case RunBadge::Phase::done:
         look.fraction = 1.0;  // every video is over, failed or not
         if (counts.failed > 0) {
-            parts = {app::tr("Done"), app::tr("{count} failed", {{"count", counts.failed}})};
+            // "Finished", as the run's end message has it with failures
+            // (WindowRun::end_message), and the notification of such a run.
+            parts = {app::tr("Finished"), app::tr("{count} failed", {{"count", counts.failed}})};
             look.tone = BadgeLook::Tone::error;
         } else {
             parts = {app::tr("Done"), of};

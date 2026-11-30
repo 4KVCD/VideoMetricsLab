@@ -249,7 +249,7 @@ icon opens the window menu). Three small buttons sit in it:
 
 - **Progress**, always there: **Ready** before a run, then how many videos are
   done and about how far the run has got, with a thin bar (**Paused** while
-  paused), then how it ended: **Done**, **Done · 1 failed** in the error color,
+  paused), then how it ended: **Done**, **Finished · 1 failed** in the error color,
   or **Cancelled**. That stays until the next run, or until the ticked videos
   or their metrics change, when it is **Ready** again. Its tooltip says more:
   the ticked videos before a run; during it the status line, then each video

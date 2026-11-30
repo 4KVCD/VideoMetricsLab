@@ -59,6 +59,19 @@ TEST(WindowRun, CountsAVideoInProgressByItsTasks) {
     EXPECT_EQ(run.summary(1), "2 videos: 1 done (1 failed), 1 in progress");
 }
 
+// Cancelled with video 2 under way: 1 done, 1 canceled, 1 not started, not
+// "1 done, 2 queued" (the window asks with none running once it has ended).
+TEST(WindowRun, ACancelledRunSaysWhatItCancelled) {
+    WindowRun run;
+    run.start(rows(3), {}, 0, 0.0, {});
+    run.job_started(0);
+    run.mark_over(0);
+    run.job_started(1);
+    EXPECT_EQ(run.summary(1), "3 videos: 1 done, 1 in progress, 1 queued");
+    run.note_cancelled();
+    EXPECT_EQ(run.summary(0), "3 videos: 1 done, 1 canceled, 1 not started");
+}
+
 TEST(WindowRun, SaysHowTheRunEnded) {
     WindowRun run;
     run.start(rows(3), {}, 0, 0.0, {});
