@@ -432,6 +432,17 @@ private:
     // metrics the lines have, and the preferred metric shown if a line has
     // it, else the first that one has; whether the tabs changed.
     bool select_available_metric();
+    // Whether the pills and the graphs' axes name the metrics: not while no
+    // line has a score (the tab then holds the preferred metric's page alone).
+    void show_metric_names(bool named);
+
+public:
+    // A run started or ended (MainWindow::set_run_ui_active): with nothing
+    // scored, the hint says the graphs are on their way rather than asking
+    // for a run.
+    void set_run_active(bool active);
+
+private:
     void set_metric_tabs(std::vector<const MetricDefinition*> shown, const MetricDefinition& current);
     // The table's columns: the series, a mean per shown metric, the
     // selected metric's statistics, the remove button.
@@ -565,6 +576,8 @@ private:
     RemoveMarkDelegate* remove_marks_ = nullptr;  // the remove column's, moved to it as columns change
     QTabWidget* tabs_ = nullptr;
     TabPills* metric_pills_ = nullptr;  // tabs_' tabs, in rows that wrap (its own bar hidden)
+    bool metrics_named_ = false;  // show_metric_names: none named until a line has scores
+    bool run_active_ = false;     // set_run_active
     std::map<std::string, MetricPage*> pages_;
     // The metrics with a tab and a mean column, in the app's order: those
     // some line has scores of (scored_metrics), or while none has any, the
