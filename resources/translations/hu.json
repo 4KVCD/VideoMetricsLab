@@ -1585,7 +1585,9 @@
   "Comparison files not opened": "Az összehasonlítási fájlok nincsenek megnyitva",
   "Graph": "Grafikon",
   "Shown, as the comparison asks for them: {metrics}": "Megjelenítve, mert az összehasonlítás kéri őket: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "A grafikonok itt jelennek meg, amint megérkeznek az egyes metrikák értékei."
+  "The graphs appear here as each metric's scores arrive.": "A grafikonok itt jelennek meg, amint megérkeznek az egyes metrikák értékei.",
+  "{count} canceled": "{count} megszakítva",
+  "{count} not started": "{count} nem indult el"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],

@@ -1585,7 +1585,9 @@
   "Comparison files not opened": "File di confronto non aperti",
   "Graph": "Grafico",
   "Shown, as the comparison asks for them: {metrics}": "Mostrate, perché il confronto le richiede: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "I grafici compaiono qui man mano che arrivano i punteggi di ogni metrica."
+  "The graphs appear here as each metric's scores arrive.": "I grafici compaiono qui man mano che arrivano i punteggi di ogni metrica.",
+  "{count} canceled": "{count} annullati",
+  "{count} not started": "{count} non avviati"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video non aggiunto: il suo bitrate non è noto.", "{count} video non aggiunti: il loro bitrate non è noto."],

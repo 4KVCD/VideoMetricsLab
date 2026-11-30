@@ -1585,7 +1585,9 @@
   "Comparison files not opened": "未開啟比較檔案",
   "Graph": "圖表",
   "Shown, as the comparison asks for them: {metrics}": "已顯示，因為比較需要它們：{metrics}",
-  "The graphs appear here as each metric's scores arrive.": "每個指標的分數送達後，圖表會顯示在這裡。"
+  "The graphs appear here as each metric's scores arrive.": "每個指標的分數送達後，圖表會顯示在這裡。",
+  "{count} canceled": "{count} 部已取消",
+  "{count} not started": "{count} 部未開始"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],

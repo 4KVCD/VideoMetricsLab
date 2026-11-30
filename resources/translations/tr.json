@@ -1585,7 +1585,9 @@
   "Comparison files not opened": "Karşılaştırma dosyaları açılmadı",
   "Graph": "Grafik",
   "Shown, as the comparison asks for them: {metrics}": "Karşılaştırma istediği için gösterildi: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "Grafikler, her metriğin puanları geldikçe burada görünür."
+  "The graphs appear here as each metric's scores arrive.": "Grafikler, her metriğin puanları geldikçe burada görünür.",
+  "{count} canceled": "{count} iptal edildi",
+  "{count} not started": "{count} başlamadı"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
