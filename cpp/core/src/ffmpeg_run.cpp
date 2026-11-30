@@ -25,6 +25,7 @@
 #include "ffmpeg_run_parts.h"
 #include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
+#include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_scoring.h"
@@ -360,11 +361,15 @@ const char* const xpsnr_refusal =
 
 // The CAMBI options of a comparison's test video (CambiInput): its own size
 // once cropped (a resolution test's: the size the source is scaled down to),
-// its bit depth and whether it is PQ.
-CambiInput cambi_input(const VideoInfo& distorted, const std::optional<CropBox>& distorted_crop) {
+// its bit depth and whether it is PQ, read as every other metric reads it:
+// untagged, with its source's tags (with_shared_colours), so an untagged
+// encode of an HDR10 source is PQ.
+CambiInput cambi_input(const VideoInfo& source, const VideoInfo& distorted,
+                       const std::optional<CropBox>& distorted_crop) {
     const auto [width, height] =
         distorted.resample_via ? *distorted.resample_via : content_size(distorted, distorted_crop);
-    return {width, height, bit_depth(distorted.pix_fmt), ascii_lower(distorted.color_transfer) == "smpte2084"};
+    const std::string transfer = with_shared_colours(source, distorted).second.color_transfer;
+    return {width, height, bit_depth(distorted.pix_fmt), ascii_lower(transfer) == "smpte2084"};
 }
 
 // The metrics of `options` that FFmpeg's filters cannot score for a
@@ -1137,7 +1142,7 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.backend = "cpu";
     plan.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
     plan.frame_rate = frame_rate.value_or(0);
-    plan.cambi = cambi_input(distorted, distorted_crop);
+    plan.cambi = cambi_input(source, distorted, distorted_crop);
     return plan;
 }
 
@@ -2887,7 +2892,7 @@ ComparisonResult run_vmaf_once(const RunEnvironment& environment, const VideoInf
     refuse_too_small(options, size);
     const std::map<std::string, std::string> unfit =
         refuse_unfit_metrics(options, size, bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt})),
-                             cambi_input(distorted, distorted_crop));
+                             cambi_input(source, distorted, distorted_crop));
     ComparisonResult result = score_pair(environment, source, distorted, std::move(options), source_crop,
                                          distorted_crop, decoding, on_progress, on_status, cancel,
                                          result_distorted_path, engine);
@@ -3126,7 +3131,7 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
     test.resample_via = resample_via_size(source, source_crop, options.resample_test->width);
     const std::map<std::string, std::string> unfit =
         refuse_unfit_metrics(options, resample_analysis_dimensions(source, source_crop),
-                             bit_depth(analysis_pix_fmt({source.pix_fmt})), cambi_input(test, source_crop));
+                             bit_depth(analysis_pix_fmt({source.pix_fmt})), cambi_input(source, test, source_crop));
     const auto with_unfit = [&unfit](ComparisonResult result) {
         result.metric_failures.insert(unfit.begin(), unfit.end());
         return result;
