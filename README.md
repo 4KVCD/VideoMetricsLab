@@ -12,8 +12,8 @@ VideoMetricsLab v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SS
 - **VMAF NEG**, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.
 - **VMAF v1**, Netflix's newer VMAF, including models for standard, phone, 4K and HFR viewing. Up to **1.6x to 1.9x** faster on CPU, **7.8x to 14.8x** faster on GPU compared to stock implementation.
 - **HDR VMAF**, Netflix's VMAF for HDR10 video, including models for standard, phone, 4K and HFR viewing. Up to **1.3x** faster on CPU, **12.4x** faster on GPU compared to stock implementation.
-- **PSNR** of the luma, and **PSNR YUV** of the Y, U and V planes weighted 6:1:1, by their mean error or their mean dB. Up to **1.0x to 1.4x** faster on CPU compared to stock implementation.
-- **SSIM** of the luma, and **SSIM YUV** of the Y, U and V planes weighted 6:1:1. Up to **1.4x** faster on CPU compared to stock implementation.
+- **PSNR** of the luma, and **PSNR YUV** of the Y, U and V planes weighted 6:1:1, by their mean error or their mean dB. Up to **1.2x to 1.7x** faster on CPU compared to stock implementation.
+- **SSIM** of the luma, and **SSIM YUV** of the Y, U and V planes weighted 6:1:1. Up to **6.3x to 10.2x** faster on CPU compared to stock implementation, which has no SSIM YUV.
 - **XPSNR**, PSNR weighted by how busy each part of the picture is. Up to **4.6x to 6.9x** faster on CPU compared to stock implementation.
 - **SSIMULACRA2**, a perceptual score made for modern codecs' artifacts, from the JPEG XL team. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, with far less memory, and up to **1.6x** faster on GPU than Vship.
 - **Butteraugli**, a perceptual distance: how visible the worst differences are. Up to **1.8x to 2.7x** faster on CPU than libjxl's tools, **1.75x to 2.5x** faster on GPU than Vship.
@@ -25,7 +25,7 @@ VideoMetricsLab v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SS
 - **CIEDE2000**, the color difference ΔE. Up to **4.6x to 5.5x** faster on CPU, **74x to 81x** faster on GPU compared to stock implementation.
 - **VMAF YUV**, VMAF of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).
 
-The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its psnr, ssim and xpsnr filters, with all 24 threads of a Core Ultra 9 285K; the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has no GPU version of these metrics. A 1080p and a 4K 10-bit pair of lossy encodes (an HDR10 pair for HDR VMAF), times without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock Vship's Vulkan build. VMAF and VMAF v1 on the GPU come from [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast), SSIMULACRA2, Butteraugli and ColorVideo VDP from [Vship-fast](https://github.com/4KVCD/Vship-fast).
+The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its xpsnr filter, with all 24 threads of a Core Ultra 9 285K (PSNR and SSIM: the metric's own CPU time per 1080p and 4K 10-bit frame on one thread, as the decoder sets the speed of a whole run of either); the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has no GPU version of these metrics. A 1080p and a 4K 10-bit pair of lossy encodes (an HDR10 pair for HDR VMAF), times without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock Vship's Vulkan build. VMAF and VMAF v1 on the GPU come from [libvmaf-fast](https://github.com/4KVCD/libvmaf-fast), SSIMULACRA2, Butteraugli and ColorVideo VDP from [Vship-fast](https://github.com/4KVCD/Vship-fast).
 
 ## Features
 
