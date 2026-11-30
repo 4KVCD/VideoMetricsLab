@@ -653,6 +653,9 @@ private:
     void on_save_comparison();
     void on_open_comparison();
     void open_comparison(const std::filesystem::path& file);
+    // Shows the metrics `list` asks for that Add/remove metrics hides, and
+    // says which: the window calculates only the metrics it shows.
+    void show_metrics_of(const ComparisonList& list);
     // The videos among files dropped on the window; a comparison file
     // dropped alone is opened.
     std::vector<std::filesystem::path> videos_of_drop(const QStringList& paths);

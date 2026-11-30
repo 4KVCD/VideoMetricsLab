@@ -175,6 +175,7 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     }
     remove_all_rows();
     clear_reference();
+    show_metrics_of(list);  // with no rows yet, so no row is redrawn or looked up again for it
     choose_source(list.reference);
     // The test videos are read as Add files reads them, each row given its
     // entry's choices; the variants and resolution tests wait until the
@@ -206,6 +207,39 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     // asked with the defaults, and its answer is refused.
     start_cache_lookup(videos);
     on_table_selection_changed();  // the Options panel shows the selected row's
+}
+
+void MainWindow::show_metrics_of(const ComparisonList& list) {
+    // A file the command line's --save-list wrote, or one saved where a
+    // metric was shown, can ask for a metric hidden here (the Specialized
+    // metrics are hidden at first). Left hidden, its tick would stay and the
+    // window would quietly not calculate it, where `vml-cli compare --list`
+    // does. Planes follow their metric and Settings' Y, U and V choice; a
+    // plane the file asks for asks for its metric.
+    std::set<std::string> asked;
+    for (const ComparisonEntry& entry : list.entries) {
+        for (const std::string& key : entry.metrics) {
+            const MetricDefinition& metric = metric_definition(key);
+            asked.insert(metric.is_plane() ? std::string(metric.plane_of) : key);
+        }
+    }
+    std::set<std::string> shown;
+    for (const MetricColumn& item : metric_columns()) {
+        if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
+            shown.insert(item.key);
+        }
+    }
+    QStringList names;
+    for (const MetricColumn& item : metric_columns()) {  // named in the window's order
+        if (asked.contains(item.key) && hidden_metrics_.contains(item.key)) {
+            shown.insert(item.key);
+            names << qt_text(metric_definition(item.key).label);
+        }
+    }
+    if (!names.isEmpty()) {
+        on_metrics_shown_changed(shown);
+        notify_info(app::tr("Shown, as the comparison asks for them: {metrics}", {{"metrics", names.join(", ")}}));
+    }
 }
 
 void MainWindow::add_listed_variants() {
