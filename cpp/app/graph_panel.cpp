@@ -1586,7 +1586,11 @@ void GraphPanel::show_metric_names(bool named) {
     // (select_available_metric), but names no metric: neither its pill nor
     // its graph's axis. Shown, it named a metric with no scores, maybe one
     // not part of the run, over an empty graph (issue #320).
+    const bool changed = named != metrics_named_;
     metrics_named_ = named;
+    if (changed && stats_table_ != nullptr && stats_hint_ != nullptr) {
+        setup_stats_table();  // its headings and "showing" line too
+    }
     if (metric_pills_ != nullptr) {
         metric_pills_->setVisible(named);
     }
@@ -1932,7 +1936,10 @@ void GraphPanel::setup_stats_table() {
                                   {{"label", qt_text(metric.label)}});
         }
     }
-    stats_hint_->setText(hint);
+    // With nothing scored the table names no metric either (show_metric_names):
+    // no headings, and no "showing" line, which named the preferred metric.
+    stats_table_->horizontalHeader()->setVisible(metrics_named_);
+    stats_hint_->setText(metrics_named_ ? hint : QString());
     // In the attention colour (stale's amber) and bold while a range is set
     // (see the Series heading above); the style set only when that changes,
     // not at every refresh (a run's progress refreshes the table).
