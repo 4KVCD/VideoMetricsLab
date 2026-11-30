@@ -117,6 +117,11 @@ public:
     // Settings.light_look (`dark` false) or dark_look set to `value`, as its
     // button in Settings > Appearance would (the title bar's theme menu).
     void choose_look(bool dark, const QString& value);
+    // The accent's first choice named again, and the accent box showing the
+    // one in use where none is chosen, for the theme the window shows now:
+    // called by the window when the system's colour scheme, contrast theme
+    // or palette changes. Sets no palette or style.
+    void refresh_theme();
     // Shows a FFmpeg folder the window has already saved (after the user
     // located ffmpeg.exe), without treating it as an edit.
     void show_ffmpeg_folder(const QString& directory);
@@ -221,6 +226,7 @@ public:
     // button's "hex") and the code shown and typed; light or dark (each
     // button's "value": "", "light" or "dark").
     QButtonGroup* accent_buttons = nullptr;
+    QRadioButton* system_accent = nullptr;  // the first choice: the system's accent, or the look's
     QWidget* accent_controls = nullptr;
     QLineEdit* accent_hex = nullptr;
     QString accent_value;
@@ -328,6 +334,9 @@ private:
     QWidget* build_appearance_page();
     // The accent chosen (accent_value): its choice ticked, its code shown.
     void set_accent(const QString& hex);
+    // The accent's first choice named for the look shown: "Theme default"
+    // where it has an accent of its own, else the system's.
+    void name_system_accent();
     QWidget* build_notifications_page();
     QGroupBox* build_notify_when_box();
     QGroupBox* build_services_box();

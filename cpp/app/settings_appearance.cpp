@@ -72,9 +72,9 @@ QWidget* SettingsPanel::build_appearance_page() {
     accent_row->setSpacing(10);
     accent_buttons = new QButtonGroup(this);
 #ifdef __APPLE__
-    auto* system_accent = new QRadioButton(app::tr("Same as macOS"));
+    system_accent = new QRadioButton(app::tr("Same as macOS"));
 #else
-    auto* system_accent = new QRadioButton(app::tr("Same as Windows"));
+    system_accent = new QRadioButton(app::tr("Same as Windows"));
 #endif
     system_accent->setObjectName("systemAccent");
     accent_buttons->addButton(system_accent);
@@ -217,34 +217,9 @@ QWidget* SettingsPanel::build_appearance_page() {
     looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
     looks_grid->addLayout(segments("darkLooks", dark_look_buttons, looks_of(true), settings_.dark_look, true), 1, 1);
     grid->addWidget(look_controls, 2, 0, 1, 2);
-    // The accent's first choice names what no accent gives: the system's,
-    // or, in a look with an accent of its own (Mocha's amber, Joker's green,
-    // Nitrate's and Phosphor's gold, Desert's burnt orange), the look's.
-    // The look is the one the theme picked shows; for
-    // the system's, the one the window shows now.
-    const auto name_system_accent = [this, system_accent] {
-        const QString mode = theme_buttons->checkedButton()->property("value").toString();
-        const bool dark = mode == "dark" || (mode.isEmpty() && theme::is_dark());
-        const QString look = (dark ? dark_look_buttons : light_look_buttons)->checkedButton()->property("value").toString();
-        if (theme::look_accent(look)) {
-            system_accent->setText(app::tr("Theme default"));
-            system_accent->setToolTip(look == "mocha"   ? app::tr("The theme's own accent: Mocha's amber.")
-                                      : look == "joker" ? app::tr("The theme's own accent: Joker's green.")
-                                      : look == "nitrate" ? app::tr("The theme's own accent: Nitrate's gold.")
-                                      : look == "phosphor" ? app::tr("The theme's own accent: Phosphor's gold.")
-                                                        : app::tr("The theme's own accent: Desert's burnt orange."));
-        } else {
-#ifdef __APPLE__
-            system_accent->setText(app::tr("Same as macOS"));
-#else
-            system_accent->setText(app::tr("Same as Windows"));
-#endif
-            system_accent->setToolTip(QString());
-        }
-    };
     name_system_accent();
     for (QButtonGroup* group : {theme_buttons, light_look_buttons, dark_look_buttons}) {
-        connect(group, &QButtonGroup::buttonClicked, this, [this, name_system_accent] {
+        connect(group, &QButtonGroup::buttonClicked, this, [this] {
             name_system_accent();
             on_edited();
         });
@@ -260,6 +235,41 @@ QWidget* SettingsPanel::build_appearance_page() {
 
     set_accent(QString::fromStdString(settings_.accent_colour).toLower());
     return page;
+}
+
+void SettingsPanel::name_system_accent() {
+    // The accent's first choice names what no accent gives: the system's,
+    // or, in a look with an accent of its own (Mocha's amber, Joker's green,
+    // Nitrate's and Phosphor's gold, Desert's burnt orange), the look's.
+    // The look is the one the theme picked shows; for
+    // the system's, the one the window shows now.
+    const QString mode = theme_buttons->checkedButton()->property("value").toString();
+    const bool dark = mode == "dark" || (mode.isEmpty() && theme::is_dark());
+    const QString look = (dark ? dark_look_buttons : light_look_buttons)->checkedButton()->property("value").toString();
+    if (theme::look_accent(look)) {
+        system_accent->setText(app::tr("Theme default"));
+        system_accent->setToolTip(look == "mocha"   ? app::tr("The theme's own accent: Mocha's amber.")
+                                  : look == "joker" ? app::tr("The theme's own accent: Joker's green.")
+                                  : look == "nitrate" ? app::tr("The theme's own accent: Nitrate's gold.")
+                                  : look == "phosphor" ? app::tr("The theme's own accent: Phosphor's gold.")
+                                                    : app::tr("The theme's own accent: Desert's burnt orange."));
+    } else {
+#ifdef __APPLE__
+        system_accent->setText(app::tr("Same as macOS"));
+#else
+        system_accent->setText(app::tr("Same as Windows"));
+#endif
+        system_accent->setToolTip(QString());
+    }
+}
+
+void SettingsPanel::refresh_theme() {
+    // Text alone: no palette or style is set here, so the window's palette
+    // change that calls this causes none of its own (issue #312).
+    name_system_accent();
+    if (accent_value.isEmpty()) {
+        set_accent(QString());  // the box shows the accent the window paints now
+    }
 }
 
 void SettingsPanel::choose_theme(const QString& value) {

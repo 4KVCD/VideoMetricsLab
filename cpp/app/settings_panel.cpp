@@ -1797,6 +1797,9 @@ void SettingsPanel::apply_global_changes(const Settings& before) {
     // alone, in a test, where it would be every later test's style).
     if (settings_.accent_colour != before.accent_colour && theme::appearance_applied()) {
         theme::apply_appearance(theme::accent_of(settings_.accent_colour));
+        if (accent_value.isEmpty()) {
+            set_accent(QString());  // the system's or the look's, now that the one chosen before is gone
+        }
     }
 }
 
