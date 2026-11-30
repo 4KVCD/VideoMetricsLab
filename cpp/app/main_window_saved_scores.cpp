@@ -297,6 +297,10 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // as that row, and its graph line is not taken for the video's own.
     run->result.distorted = row_data.path;
     run->label = text_of(row_data.path.stem());
+    // Its planes as a run's: saved with their metrics, shown only where their
+    // columns are (PSNR Y and SSIM Y beside PSNR and SSIM otherwise, and a
+    // VMAF Y never asked for).
+    drop_hidden_planes(run->result.metric_results);
     // They answer the row's request as it is now (its token): its videos as
     // read and chosen now. Saved scores keep fewer details (the lead-in the
     // frame counts follow from, the container the export names), a result
@@ -324,7 +328,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
         // gets it back from the saved scores, and every later answer, such
         // as a display switched to with a saved CVVDP, would be refused.
         const MetricResultSet& shown = row_data.completed_run->result.metric_results;
-        const std::vector<std::string>& saved = found.result.metric_results.keys();
+        const std::vector<std::string> saved = run->result.metric_results.keys();  // as shown: planes hidden dropped
         if (std::all_of(saved.begin(), saved.end(), [&shown](const std::string& key) { return shown.has(key); })) {
             return;
         }
