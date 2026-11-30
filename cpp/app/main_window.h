@@ -820,6 +820,9 @@ private:
     // and the status line saying what (put back after, unless it changed).
     void show_waiting_to_run(const QString& text);
     void stop_showing_waiting_to_run(const QString& text);
+    // A run waiting to start is dropped: the videos it was asked of are no
+    // longer those listed (a row added or removed, another reference).
+    void drop_waiting_run();
     void refresh_metric_cells();
     void on_vship_checked();
     void set_run_ui_active(bool active);

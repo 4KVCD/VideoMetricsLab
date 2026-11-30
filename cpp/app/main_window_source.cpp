@@ -52,6 +52,7 @@ void MainWindow::choose_source(const std::filesystem::path& path) {
     if (opening_list_ && !same_path(path, opening_list_->list.reference)) {
         opening_list_.reset();
     }
+    drop_waiting_run();
     source_reading_ = path;
     source_info_label_->setText(app::tr("Reading {name}...", {{"name", name_of(path)}}));
     show_reading(app::tr("Reading reference video..."));
@@ -242,6 +243,7 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
 void MainWindow::clear_reference() {
     // As the window starts: no reference. A reading under way is dropped as
     // it ends (its generation is no longer the latest).
+    drop_waiting_run();
     ++source_probe_generation_;
     cancel_read(source_read_);
     source_reading_.reset();

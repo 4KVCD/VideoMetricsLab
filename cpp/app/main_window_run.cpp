@@ -276,6 +276,23 @@ void MainWindow::stop_waiting_for_saved_scores() {
     stop_showing_waiting_to_run(app::tr("Looking up saved scores before the run\xE2\x80\xA6"));
 }
 
+void MainWindow::drop_waiting_run() {
+    // The run asked for was asked of the videos then listed: one waiting to
+    // start does not start by itself on others, nor say why it cannot. As
+    // Cancel, with the indicator saying why: the status line is the new
+    // reference's "Reading..." at once.
+    if (gpu_check_watcher_ == nullptr && !run_waits_for_saved_scores_) {
+        return;
+    }
+    if (gpu_check_watcher_ != nullptr) {
+        stop_waiting_for_gpu_checks();
+    }
+    if (run_waits_for_saved_scores_) {
+        stop_waiting_for_saved_scores();
+    }
+    notify_info(app::tr("Calculate metrics was not started: the videos changed while it waited."));
+}
+
 void MainWindow::show_waiting_to_run(const QString& text) {
     status_before_waiting_ = status_label_->full_text();
     show_status(text);
