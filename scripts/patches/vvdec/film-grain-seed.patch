@@ -1,5 +1,5 @@
 diff --git a/source/Lib/CommonLib/Picture.cpp b/source/Lib/CommonLib/Picture.cpp
-index dbd1517..2416c92 100644
+index bf18551..7107715 100644
 --- a/source/Lib/CommonLib/Picture.cpp
 +++ b/source/Lib/CommonLib/Picture.cpp
 @@ -152,6 +152,7 @@ void Picture::resetForUse( int _layerId )
@@ -11,7 +11,7 @@ index dbd1517..2416c92 100644
    userData            = nullptr;
    decodingOrderNumber = 0;
 diff --git a/source/Lib/CommonLib/Picture.h b/source/Lib/CommonLib/Picture.h
-index e71e919..c76042e 100644
+index 32fcb0e..23ff2c0 100644
 --- a/source/Lib/CommonLib/Picture.h
 +++ b/source/Lib/CommonLib/Picture.h
 @@ -237,6 +237,7 @@ public:
@@ -22,8 +22,20 @@ index e71e919..c76042e 100644
    bool        rap          = 0;   // random access point flag
    void       *userData     = nullptr;      ///< opaque user data
    int         decodingOrderNumber = 0;
+diff --git a/source/Lib/DecoderLib/DecLib.h b/source/Lib/DecoderLib/DecLib.h
+index b5b2e63..9eb1db2 100644
+--- a/source/Lib/DecoderLib/DecLib.h
++++ b/source/Lib/DecoderLib/DecLib.h
+@@ -97,6 +97,7 @@ public:
+ 
+   void     setDecodedSEIMessageOutputStream( std::ostream* pOpStream ) { m_decLibParser.setDecodedSEIMessageOutputStream( pOpStream ); }
+   void     setDecodedPictureHashSEIEnabled( int enabled ) { m_decodedPictureHashSEIEnabled = enabled; }
++  void     setFilmGrainSeedEnabled( bool enabled ) { m_decLibParser.setFilmGrainSeedEnabled( enabled ); }
+   uint32_t getNumberOfChecksumErrorsDetected() const { return m_numberOfChecksumErrorsDetected; }
+   void     checkPictureHashSEI( Picture* pcPic );
+ 
 diff --git a/source/Lib/DecoderLib/DecLibParser.cpp b/source/Lib/DecoderLib/DecLibParser.cpp
-index 6301edd..e8fc21b 100644
+index f47ebc9..a45a460 100644
 --- a/source/Lib/DecoderLib/DecLibParser.cpp
 +++ b/source/Lib/DecoderLib/DecLibParser.cpp
 @@ -49,6 +49,7 @@ POSSIBILITY OF SUCH DAMAGE.
@@ -63,16 +75,39 @@ index 6301edd..e8fc21b 100644
  DecLibParser::~DecLibParser()
  {
    m_prefixSEINALUs.clear();
-@@ -752,6 +775,7 @@ bool DecLibParser::xDecodeSliceMain( InputNALUnit& nalu )
-   m_pcParsePic->rap              = nalu.m_rap;
-   m_pcParsePic->userData         = nalu.m_userData;
+@@ -759,6 +782,10 @@ bool DecLibParser::xDecodeSliceMain( InputNALUnit& nalu )
    m_pcParsePic->bits            += nalu.m_bits + m_nonVCLbits;
-+  m_pcParsePic->grainSeed        = hashSliceNalu( m_pcParsePic->grainSeed, pcSlice->getPicHeader()->getPocLsb(), nalu.getBitstream().getFifo() );
    m_pcParsePic->layerId          = nalu.m_nuhLayerId;
    m_pcParsePic->subLayerNonReferencePictureDueToSTSA = false;
++  if( m_filmGrainSeedEnabled )
++  {
++    m_pcParsePic->grainSeed = hashSliceNalu( m_pcParsePic->grainSeed, pcSlice->getPicHeader()->getPocLsb(), nalu.getBitstream().getFifo() );
++  }
+ 
+   m_nonVCLbits = 0;
+ 
+diff --git a/source/Lib/DecoderLib/DecLibParser.h b/source/Lib/DecoderLib/DecLibParser.h
+index 1b5cfa9..932ea9e 100644
+--- a/source/Lib/DecoderLib/DecLibParser.h
++++ b/source/Lib/DecoderLib/DecLibParser.h
+@@ -125,6 +125,7 @@ private:
+   std::unordered_set<int>   m_tmpSeenPocs;
+   int                       m_maxPicReconSkip = 1;
+   ErrHandlingFlags          m_errHandlingFlags = ERR_HANDLING_OFF;
++  bool                      m_filmGrainSeedEnabled = false;   // hash the slices into Picture::grainSeed, only for film grain synthesis
+ 
+   CUChunkCache              m_cuChunkCache;
+   TUChunkCache              m_tuChunkCache;
+@@ -151,6 +152,7 @@ public:
+   bool getNoOutputPriorPicsFlag () const                { return m_isNoOutputPriorPics; }
+ 
+   void setDecodedSEIMessageOutputStream( std::ostream* pOpStream ) { m_pDecodedSEIOutputStream = pOpStream; }
++  void setFilmGrainSeedEnabled( bool enabled ) { m_filmGrainSeedEnabled = enabled; }
+ 
+   const ParameterSetManager& getParameterSetManager() const { return m_parameterSetManager; }
  
 diff --git a/source/Lib/FilmGrain/FilmGrain.cpp b/source/Lib/FilmGrain/FilmGrain.cpp
-index 90dce35..2eb440d 100644
+index 90dce35..e1ad487 100644
 --- a/source/Lib/FilmGrain/FilmGrain.cpp
 +++ b/source/Lib/FilmGrain/FilmGrain.cpp
 @@ -607,11 +607,6 @@ static void get_chroma_subsampling( vvdecColorFormat fmt, int& subx, int& suby )
@@ -104,8 +139,8 @@ index 90dce35..2eb440d 100644
 -  m_line_seeds.resize( ( height + 15 ) / 16 );
 -
 -  m_prev_frame_line_rnd_up = m_line_rnd_up;
-+  // prng() never leaves 0, which would give every block the same pattern offset
-+  uint32_t rnd = pictureSeed ? pictureSeed : 0xdeadbeef;
++  // prng() never leaves 0 and turns 1 into 0, which would give every block the same pattern offset
++  uint32_t rnd = pictureSeed > 1 ? pictureSeed : 0xdeadbeef;
  
 -  uint32_t rnd = 0;
 -  for( int y = 0; y < m_line_seeds.size(); ++y )
@@ -171,10 +206,18 @@ index 4c2979f..a05c41e 100644
  };
  
 diff --git a/source/Lib/vvdec/vvdecimpl.cpp b/source/Lib/vvdec/vvdecimpl.cpp
-index adaf5cf..c345f82 100644
+index adaf5cf..543d8b0 100644
 --- a/source/Lib/vvdec/vvdecimpl.cpp
 +++ b/source/Lib/vvdec/vvdecimpl.cpp
-@@ -901,7 +901,7 @@ void VVDecImpl::xUpdateFGC( vvdecSEI* s )
+@@ -147,6 +147,7 @@ int VVDecImpl::init( const vvdecParams& params, vvdecCreateBufferCallback create
+ 
+     // initialize decoder class
+     m_cDecLib->setDecodedPictureHashSEIEnabled( (int) params.verifyPictureHash );
++    m_cDecLib->setFilmGrainSeedEnabled( params.filmGrainSynthesis );
+ //    if (!m_outputDecodedSEIMessagesFilename.empty())
+ //    {
+ //      std::ostream &os=m_seiMessageFileStream.is_open() ? m_seiMessageFileStream : std::cout;
+@@ -901,7 +902,7 @@ void VVDecImpl::xUpdateFGC( vvdecSEI* s )
    m_filmGrainCharacteristicsState = sei->filmGrainCharacteristicsPersistenceFlag ? FgcPersist : FgcDontPersist;
  }
  
@@ -183,7 +226,7 @@ index adaf5cf..c345f82 100644
  {
    if( m_filmGrainCharacteristicsState == FgcNone )
    {
-@@ -910,7 +910,7 @@ void VVDecImpl::xAddGrain( vvdecFrame* frame )
+@@ -910,7 +911,7 @@ void VVDecImpl::xAddGrain( vvdecFrame* frame )
  
    m_filmGrainSynth->setDepth( frame->bitDepth );
    m_filmGrainSynth->setColorFormat( frame->colorFormat );
@@ -192,7 +235,7 @@ index adaf5cf..c345f82 100644
  
    struct GrainTaskData
    {
-@@ -1206,7 +1206,7 @@ int VVDecImpl::xAddPicture( Picture* pcPic )
+@@ -1206,7 +1207,7 @@ int VVDecImpl::xAddPicture( Picture* pcPic )
    // Grain synthesis
    if( m_enableFilmGrain && m_filmGrainCharacteristicsState != FgcNone )
    {
