@@ -2057,10 +2057,12 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
         // CUDA code or the Vulkan port of it, and VMAF v1 with Vulkan on
         // every GPU, as HDR VMAF's features (its pictures converted by libvmaf on the CPU), CIEDE2000,
         // CAMBI and MS-SSIM (VMAF v1's engine without VMAF's features); VMAF YUV's U and V
-        // on VMAF's Vulkan engine, beside VMAF there (ChromaVmaf).
-        const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr" || engine_takes_cpu_metric(key);
+        // on VMAF's Vulkan engine, beside VMAF there (ChromaVmaf). v1_library_build names VMAF v1's features
+        // (ADM3, motion3, CAMBI, SpEED), so the engine's CPU metrics get the plain Vulkan build.
+        const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr";
+        const bool engine_metric = engine_takes_cpu_metric(key);
         const bool chroma_vmaf = key == "vmaf_yuv_u" || key == "vmaf_yuv_v";
-        const std::string backend = v1_engine || chroma_vmaf ? "vulkan" : gpu_backend;
+        const std::string backend = v1_engine || engine_metric || chroma_vmaf ? "vulkan" : gpu_backend;
         provenance.implementation = "libvmaf/" + backend;
         provenance.compute_backend = "gpu";
         provenance.implementation_version = v1_engine               ? v1_library_build()
