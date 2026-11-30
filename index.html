@@ -117,13 +117,7 @@ file), and fixes many bugs. See the
 <li><strong>CIEDE2000</strong>, the color difference ΔE. Up to <strong>4.6x to 5.5x</strong> faster on CPU, <strong>74x to 81x</strong> faster on GPU compared to stock implementation.</li>
 <li><strong>VMAF YUV</strong>, VMAF of the Y, U and V planes, weighted 6:1:1, on CPU and GPU (no stock implementation).</li>
 </ul>
-<p class="note">The YUV metrics can show their separate Y, U and V scores in columns of their own. Stock
-implementation: FFmpeg 9.0.1's libvmaf filter (Netflix's libvmaf) and its xpsnr filter, with all 24
-threads of a Core Ultra 9 285K (PSNR and SSIM: the metric's own CPU time per 1080p and 4K 10-bit frame on one thread, as the decoder sets the speed
-of a whole run of either); the GPU figures are the app on an RTX 5090 against stock on that CPU, since stock has
-no GPU version of these metrics. A 1080p and a 4K 10-bit pair of lossy encodes (an HDR10 pair for HDR VMAF), times
-without process start-up. SSIMULACRA2, Butteraugli and ColorVideo VDP are compared with libjxl's tools and stock
-Vship's Vulkan build.</p>
+<p class="note">The YUV metrics can show their separate Y, U and V scores in columns of their own.</p>
 
 <h2>Features</h2>
 
