@@ -302,6 +302,7 @@ private:
     // The next run started is faked (dev_tools.h): taken by start_run.
     FakeRun fake_run_{};                // none
     bool dev_fake_run_active_ = false;  // the run under way is a faked one
+    QPointer<FfmpegSetupDialog> dev_fake_setup_;  // the faked "can't start" setup, while it is shown
     // A failure, kept until clicked; `details`, where set, the whole reason
     // in its tooltip (a file that would not import, a video that would not
     // read).
