@@ -68,5 +68,34 @@ TEST(FileChecks, AFileFoundIsReadOnceThenRereadOffTheWindowsThread) {
     EXPECT_EQ(disk.reads, 3);
 }
 
+// KI-3: a missing file put back was seen only at the next ask, and nothing
+// asked while Video Compare sat showing it missing. Looked for again, it is
+// read off the window's thread, once at a time, and given found from then.
+TEST(FileChecks, AMissingFileLookedForAgainIsFoundOffTheWindowsThread) {
+    FakeDisk disk;
+    const std::filesystem::path video = "share/video.mkv";
+    FileChecks checks = disk.checks();
+
+    EXPECT_FALSE(checks.facts(video).found);
+    EXPECT_FALSE(checks.known_found(video));
+    EXPECT_EQ(disk.reads, 1);
+
+    checks.look_again(video);
+    checks.look_again(video);  // one look until it is done
+    ASSERT_EQ(disk.rereads.size(), 1U);
+    checks.read_done(video, FileChecks::Facts{false, video.string()});  // still gone
+    checks.look_again(video);
+    ASSERT_EQ(disk.rereads.size(), 2U);
+
+    disk.files[video] = {true, "share/video.mkv|100|1"};
+    checks.read_done(video, disk.files[video]);
+    EXPECT_TRUE(checks.known_found(video));
+    EXPECT_TRUE(checks.facts(video).found);
+    EXPECT_EQ(disk.reads, 1);  // nothing read on the window's thread since
+
+    checks.look_again(video);  // known to be there: left as it is
+    EXPECT_EQ(disk.rereads.size(), 2U);
+}
+
 }  // namespace
 }  // namespace vml::app

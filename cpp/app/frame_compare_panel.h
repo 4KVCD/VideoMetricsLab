@@ -378,6 +378,14 @@ private:
     PairKey pair_key(const FrameComparisonEntry& entry) const;
     // FileChecks' reread of `path`, on the pool.
     void reread_file(const std::filesystem::path& path);
+    // While shown, the current pair's files not known to be there are
+    // looked for again every refresh_seconds (missing_timer_), off the
+    // window's thread; once both are, the pair is shown again, as a tab
+    // switch does. Watch: started where the pair is shown.
+    void watch_missing_files();
+    void look_for_missing_files();
+    void missing_files_looked_at();
+    bool current_files_known() const;
 
     // The constructor's parts: the panel's rows, top to bottom, added to
     // `root`, and its timers.
@@ -512,6 +520,8 @@ private:
     // (hideEvent); the GPU's device again later if it was being made for a
     // start meanwhile.
     QTimer* release_timer_ = nullptr;
+    QTimer* missing_timer_ = nullptr;  // watch_missing_files
+    std::string missing_watched_;      // the identity of the pair it watches
     enum class ReleaseStage { everything, device };
     ReleaseStage release_stage_ = ReleaseStage::everything;
     // Shown and not hidden since (showEvent, hideEvent): a minimized window
