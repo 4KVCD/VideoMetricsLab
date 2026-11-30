@@ -1130,10 +1130,13 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
 
     // VMAF on the GPU, CAMBI and MS-SSIM set to the CPU: CAMBI, the first heavy one, keeps the CPU's metrics in a
     // task beside VMAF's, MS-SSIM (never a task of its own) with it; CIEDE2000, set to the GPU, in the engine's pass.
+    // On a PC whose GPU scores VMAF, said rather than checked: the check takes seconds and needs such a GPU.
     options.vmaf_on_gpu = true;
     options.cambi_on_gpu = options.ms_ssim_on_gpu = false;
+    const GpuAnswers vmaf_on_vulkan{std::nullopt, true, GpuVmafBackend{"vulkan", 0, "Vulkan (test)", false}};
     EXPECT_EQ(
-        shape(plan_tasks(source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"})),
+        shape(plan_tasks(source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}, {}, {}, false,
+                         vmaf_on_vulkan)),
         (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"psnr", "ms_ssim", "cambi"}, true, false},
                                                                 {std::string(gpu_vmaf_task), {"vmaf"}, false, false},
                                                                 {ffmpeg, {"ciede2000"}, false, false}}));
@@ -1141,7 +1144,8 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
 
     // Set to the GPU on a PC whose checks found no Vulkan engine and no GPU for Vship.
     const Keys asked{"psnr", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"};
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, false})),
+    const GpuAnswers no_gpu{EnginePlace{}, false, std::nullopt};
+    EXPECT_EQ(shape(plan_tasks(source, test, options, asked, {}, {}, false, no_gpu)),
               (std::vector<std::tuple<std::string, Keys, bool, bool>>{
                   {ffmpeg, {"psnr", "cambi"}, true, false},
                   {ffmpeg, {"ciede2000"}, true, false},
@@ -1212,7 +1216,7 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     EXPECT_EQ(chroma[0].gpu_planned, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
     // No engine: on the CPU, as before (AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask).
     for (const MetricTask& task :
-         plan_tasks(source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true})) {
+         plan_tasks(source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt})) {
         EXPECT_FALSE(task.engine_lane);
     }
     // An odd size: CAMBI alone goes.

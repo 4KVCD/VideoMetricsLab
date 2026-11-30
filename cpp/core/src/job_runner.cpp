@@ -1984,7 +1984,7 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
         // window waits for them, the command line asks as it starts): none
         // of the run's to cancel.
         on_gpu = scores_on_gpu(vmaf, neg, options.model, options.vmaf_on_gpu, depth, size, gpu_probes_token(), v1,
-                               options.model_v1, &check_failures);
+                               options.model_v1, &check_failures, gpu_answers.vmaf ? &*gpu_answers.vmaf : nullptr);
     }
     MetricTask ffmpeg{"ffmpeg", {}};
     ffmpeg.fallbacks = fallback_notes(check_failures, keys);

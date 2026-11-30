@@ -84,11 +84,13 @@ void forget_failed_gpu_vmaf_probe();
 // the GPU does not score is left out, and FFmpeg's libvmaf calculates it.
 // Each metric left out because a check of the GPU failed (crashed, or gave
 // an error or wrong scores) goes to `check_failures` with why, where given.
-// The checks it asks for run under `cancel` (gpu_vmaf_backend).
+// The checks it asks for run under `cancel` (gpu_vmaf_backend); `backend`,
+// where given, is gpu_vmaf_backend's answer, already asked (GpuAnswers).
 GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, bool enabled,
                         int bit_depth, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
                         bool compute_vmaf_v1 = false, const std::string& model_v1 = "",
-                        std::vector<std::pair<std::string, std::string>>* check_failures = nullptr);
+                        std::vector<std::pair<std::string, std::string>>* check_failures = nullptr,
+                        const GpuVmafBackend* backend = nullptr);
 
 // What a run scores outside FFmpeg, and how (the Python app's _GpuPlan):
 // VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's

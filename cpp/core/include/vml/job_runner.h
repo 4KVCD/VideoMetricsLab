@@ -31,6 +31,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/frame_pairing.h"
+#include "vml/gpu_vmaf.h"
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
@@ -94,10 +95,13 @@ using PerceptualBackends = std::map<std::string, std::string, std::less<>>;
 // counted: where the metrics that follow VMAF's place run when VMAF is set to the GPU (engine_place, ffmpeg_run.h),
 // and whether the video's Vship build has a GPU (detect_vship_device), without which SSIMULACRA2 and Butteraugli set
 // to the GPU run on the CPU. An answer not asked for (plan_gpu_answers) is planned as the GPU taking them: `engine`
-// unset (each run then asks the check itself), `vship` true.
+// unset (each run then asks the check itself), `vship` true. `vmaf`: what scores VMAF here (gpu_vmaf_backend), where
+// already asked; unset, plan_tasks asks the check itself (plan_gpu_answers leaves it so: a failed check the window
+// asks again, forget_failed_gpu_vmaf_probe, then reaches the plan).
 struct GpuAnswers {
     std::optional<EnginePlace> engine;
     bool vship = true;
+    std::optional<GpuVmafBackend> vmaf;
 };
 
 // Whether a plan of `metric_keys` asks gpu_vmaf_backend: VMAF set to the GPU, with a metric that follows its

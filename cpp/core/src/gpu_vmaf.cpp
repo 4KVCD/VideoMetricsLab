@@ -254,7 +254,8 @@ void forget_failed_gpu_vmaf_probe() {
 GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model, bool enabled,
                         int bit_depth, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
                         bool compute_vmaf_v1, const std::string& model_v1,
-                        std::vector<std::pair<std::string, std::string>>* check_failures) {
+                        std::vector<std::pair<std::string, std::string>>* check_failures,
+                        const GpuVmafBackend* backend) {
     // Deeper than 10 bits, or at an odd size, the frame pairs could not
     // cross FFmpeg's overlay, which the Python app can pair them with.
     if (!enabled || bit_depth > 10 || (size && is_odd_size(size->first, size->second))) {
@@ -276,10 +277,11 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
     }
     // VMAF v1 runs on Vulkan whatever scores VMAF v0.6.1 and NEG.
     if (!std::all_of(models.begin(), models.end(), is_v1)) {
-        if (const GpuVmafBackend backend = gpu_vmaf_backend(cancel); backend.backend.empty()) {
+        if (const GpuVmafBackend found = backend != nullptr ? *backend : gpu_vmaf_backend(cancel);
+            found.backend.empty()) {
             for (const auto& entry : models) {
-                if (backend.check_failed && !is_v1(entry)) {
-                    left_out(entry.first, backend.text);
+                if (found.check_failed && !is_v1(entry)) {
+                    left_out(entry.first, found.text);
                 }
             }
             std::erase_if(models, [&](const auto& entry) { return !is_v1(entry); });
