@@ -187,6 +187,11 @@ struct VideoInfo {
     // as the user chose; nothing where no choice was made: then with
     // (film_grain_scoring.h's effective_film_grain).
     std::optional<bool> with_film_grain;
+    // Whether the file has an audio stream, as ffprobe lists its streams;
+    // nothing where they were not read (a saved result's video, a raw YUV
+    // file). Video Compare's FFmpeg playback starts no ffplay for a reference
+    // without one.
+    std::optional<bool> has_audio;
 
     // Its frames' size as they reach the comparison's filters: scaled_to,
     // or its own.
