@@ -1434,28 +1434,39 @@ QString FrameComparePanel::concise_playback_status() const {
     // was said nowhere but Advanced info). Nor is a way of decoding that
     // failed before the one now playing ("retry: " and its error, said in
     // Advanced info): taken for one, the whole status, FFmpeg's error text
-    // and all, filled the line while the video played.
+    // and all, filled the line while the video played. Nor are the ways of
+    // playing that work, slower or in SDR, though their words say
+    // "unavailable" (VideoCompareView::pool_status): on a PC with no usable
+    // GPU they too filled the line, the retry's error with its memory
+    // address and all.
+    static const QStringList playing_anyway{QStringLiteral("CPU fallback (GPU processing unavailable)"),
+                                            QStringLiteral("SDR preview (native playback unavailable)")};
     QString no_sound;
     QStringList others;
+    QStringList said;  // all but the retries' errors, if it is an error
     const QStringList all = message.split(separator);
     for (qsizetype i = 0; i < all.size(); ++i) {
-        if (all[i] == QStringLiteral("audio unavailable")) {
-            if (i + 1 < all.size()) {
-                no_sound = all[++i];
-            }
-            continue;
-        }
         if (all[i].startsWith(QStringLiteral("retry: "))) {
             continue;
         }
-        others.append(all[i]);
+        said.append(all[i]);
+        if (all[i] == QStringLiteral("audio unavailable")) {
+            if (i + 1 < all.size()) {
+                no_sound = all[++i];
+                said.append(no_sound);
+            }
+            continue;
+        }
+        if (!playing_anyway.contains(all[i])) {
+            others.append(all[i]);
+        }
     }
     // Errors stay visible.
     const QString problem = others.join(separator).toLower();
     if (problem.contains("failed") || problem.contains("could not") || problem.contains("error") ||
         problem.contains("unavailable")) {
         QStringList parts;
-        for (const QString& part : message.split(separator)) {
+        for (const QString& part : said) {
             parts.append(tr_message(part));
         }
         return parts.join(separator);

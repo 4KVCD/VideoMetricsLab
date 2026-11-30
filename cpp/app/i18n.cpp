@@ -5,6 +5,7 @@
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStringList>
 
 #include <nlohmann/json.hpp>
@@ -545,9 +546,21 @@ QString translate_line(const QString& line) {
             return *found;
         }
     }
+    // The long-text language has no catalog: a message any language
+    // translates (one of the templates) is said in English, stretched as
+    // tr() stretches it, and any other text is left as it came.
+    const bool long_text = catalog.language == long_text_language;
+    const auto translation_of = [long_text](const QString& key) -> std::optional<QString> {
+        if (long_text) {
+            static const QSet<QString> known(message_templates().begin(), message_templates().end());
+            return known.contains(key) ? std::optional<QString>(key) : std::nullopt;
+        }
+        const auto found = catalog.strings.constFind(key);
+        return found != catalog.strings.constEnd() ? std::optional<QString>(*found) : std::nullopt;
+    };
     QString out = line;
-    if (const auto found = catalog.strings.constFind(line); found != catalog.strings.constEnd()) {
-        out = *found;
+    if (const std::optional<QString> found = translation_of(line)) {
+        out = stretched(*found);
     } else {
         // Matched without its closing "..." or full stop. The ending is put
         // back in the translation's own form, or left off if the line had
@@ -556,8 +569,11 @@ QString translate_line(const QString& line) {
         const QString ending = line.mid(trimmed.size());
         for (const auto& [shape, pattern] : patterns()) {
             const QRegularExpressionMatch match = pattern.match(trimmed);
-            const auto translation = catalog.strings.constFind(shape);
-            if (!match.hasMatch() || translation == catalog.strings.constEnd()) {
+            if (!match.hasMatch()) {
+                continue;
+            }
+            const std::optional<QString> translation = translation_of(shape);
+            if (!translation) {
                 continue;
             }
             Values values;
@@ -567,7 +583,7 @@ QString translate_line(const QString& line) {
                 }
             }
             if (const std::optional<QString> text = try_format(*translation, values)) {
-                out = ending.trimmed().isEmpty() ? bare(*text) + ending : *text;
+                out = stretched(ending.trimmed().isEmpty() ? bare(*text) + ending : *text);
             }
             break;
         }

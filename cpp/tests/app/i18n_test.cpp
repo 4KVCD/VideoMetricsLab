@@ -170,6 +170,11 @@ TEST(I18n, TheLongTextLanguageStretchesEachText) {
               "[Shortcut: F5 \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
     EXPECT_EQ(tr("\n\nFFmpeg was looked for at:").toStdString(),
               "\n\n[FFmpeg was looked for at: \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
+    // The engine's messages too, as tr_message translates them (it said
+    // them unstretched, as if untranslated); other text as it came.
+    EXPECT_EQ(tr_message("Paused").toStdString(), "[Paused \u00B7\u00B7]");
+    EXPECT_EQ(tr_message("4/4 streams").toStdString(), "[4/4 streams \u00B7\u00B7\u00B7\u00B7]");
+    EXPECT_EQ(tr_message("VK_ERROR_INCOMPATIBLE_DRIVER").toStdString(), "VK_ERROR_INCOMPATIBLE_DRIVER");
     set_language("en");
     EXPECT_EQ(tr("Close").toStdString(), "Close");
 }
