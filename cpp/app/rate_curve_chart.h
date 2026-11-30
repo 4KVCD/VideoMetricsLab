@@ -16,6 +16,12 @@
 
 namespace vml::app {
 
+// The rate axis' ticks, in kb/s, for the range `lo` to `hi` (log10 of
+// kb/s), in order: 1, 2 and 5 times each power of ten within it, and where
+// fewer than 2 are, round rates evenly spaced across it too, so that the
+// axis always has numbers.
+std::vector<double> rate_ticks(double lo, double hi);
+
 class RateCurveChart : public QWidget {
     Q_OBJECT
 

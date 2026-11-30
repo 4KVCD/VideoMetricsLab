@@ -34,12 +34,16 @@ std::pair<double, double> padded_range(const std::vector<double>& values, double
     return {lowest - span * pad, highest + span * pad};
 }
 
-// A rate as an axis label: "500", "2k", "1.5k", "20k".
-QString rate_label(double kbps) {
-    return kbps >= 1000 ? QString::number(kbps / 1000, 'g', 3) + QStringLiteral("k") : QString::number(kbps, 'g', 3);
+// A rate as an axis label: "500", "2k", "1.5k", "20k"; with the digits
+// that tell it from a tick `gap` away ("10.05k" next to "10.1k").
+QString rate_label(double kbps, double gap) {
+    const int digits = std::max(3, static_cast<int>(std::floor(std::log10(kbps)) - std::floor(std::log10(gap))) + 1);
+    return kbps >= 1000 ? QString::number(kbps / 1000, 'g', digits) + QStringLiteral("k")
+                        : QString::number(kbps, 'g', digits);
 }
 
-// The rates at 1, 2 and 5 times each power of ten within [lo, hi] (log10).
+}  // namespace
+
 std::vector<double> rate_ticks(double lo, double hi) {
     std::vector<double> ticks;
     for (int decade = static_cast<int>(std::floor(lo)); decade <= static_cast<int>(std::ceil(hi)); ++decade) {
@@ -50,8 +54,26 @@ std::vector<double> rate_ticks(double lo, double hi) {
             }
         }
     }
+    if (ticks.size() >= 2) {
+        return ticks;
+    }
+    // A range within a step of those (622 to 861 kb/s, between 500 and
+    // 1000): round rates evenly spaced across it as well. A 1, 2 or 5 times
+    // a power of ten step for about 5 across is at most half the range, so
+    // 2 at least fall in it.
+    const double low = std::pow(10.0, lo);
+    const double high = std::pow(10.0, hi);
+    const double step = nice_value_step(high - low, 5);
+    for (double k = std::ceil(low / step); k * step <= high; ++k) {
+        ticks.push_back(k * step);
+    }
+    std::ranges::sort(ticks);
+    const auto same = [step](double a, double b) { return b - a < step * 1e-6; };
+    ticks.erase(std::ranges::unique(ticks, same).begin(), ticks.end());
     return ticks;
 }
+
+namespace {
 
 // The decimals that tell ticks `step` apart: 0 for 5, 1 for 0.5, 2 for 0.02.
 int decimals_for(double step) { return std::max(0, static_cast<int>(std::ceil(-std::log10(step) - 1e-9))); }
@@ -168,9 +190,13 @@ void RateCurveChart::paintEvent(QPaintEvent*) {
         painter.drawText(QRectF(0, y_of(score) - text_height / 2.0, margin_left - 6, text_height),
                          Qt::AlignRight | Qt::AlignVCenter, label);
     }
+    double kbps_gap = std::numeric_limits<double>::infinity();  // the closest two ticks', for their labels' digits
+    for (std::size_t i = 1; i < kbps_ticks.size(); ++i) {
+        kbps_gap = std::min(kbps_gap, kbps_ticks[i] - kbps_ticks[i - 1]);
+    }
     for (const double kbps : kbps_ticks) {
         painter.drawText(QRectF(x_of(kbps) - 30, area.bottom() + 3, 60, text_height), Qt::AlignCenter,
-                         rate_label(kbps));
+                         rate_label(kbps, std::isfinite(kbps_gap) ? kbps_gap : kbps));
     }
     painter.drawText(QRect(area.left(), area.bottom() + 3 + text_height, area.width(), text_height), Qt::AlignCenter,
                      app::tr("kb/s (log scale)"));
