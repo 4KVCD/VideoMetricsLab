@@ -1974,7 +1974,20 @@ void fit_table_height(QTableWidget* table, int rows) {
     for (int row = 0; row < std::min(rows, table->rowCount()); ++row) {
         height += table->rowHeight(row);
     }
+    // Columns wider than the table: its horizontal bar under the rows, room
+    // for it too (else it is drawn over the last row, or over the header
+    // with none). Fitted again as the columns or the width change it.
+    QScrollBar* bar = table->horizontalScrollBar();
+    if (table->horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff && bar->maximum() > bar->minimum()) {
+        height += bar->sizeHint().height();
+    }
     table->setFixedHeight(height);
+    table->setProperty("fit_rows", rows);
+    if (!table->property("fit_follows_bar").toBool()) {
+        table->setProperty("fit_follows_bar", true);
+        QObject::connect(bar, &QScrollBar::rangeChanged, table,
+                         [table] { fit_table_height(table, table->property("fit_rows").toInt()); });
+    }
 }
 
 QString wrapped_tool_tip(const QString& text) {
