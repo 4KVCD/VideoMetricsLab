@@ -8,6 +8,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <atomic>
 #include <clocale>
 #include <cstdlib>
 #include <exception>
@@ -81,9 +82,24 @@ void apply_language(const QString& chosen) {
 
 QtMessageHandler qt_default_handler = nullptr;
 
+// Qt's warning of a table cell asked for that is not there: once a session.
+// An accessibility client (VoiceOver, or any program reading the window's
+// accessibility tree) asks Qt for each column's place, and on macOS Qt 6.12
+// takes it from the column's first cell without checking that the table
+// has a row (qcocoaaccessibilityelement.mm, accessibilityFrame): with the
+// Videos list empty, every such question was a warning, 410 in one reading
+// of the tree. Qt answers it with no cell, which its callers handle.
+bool repeated_missing_cell_warning(const QString& message) {
+    static std::atomic<bool> told{false};  // Qt's messages come from any thread
+    return message.startsWith(QLatin1StringView("QAccessibleTable::cellAt: invalid index")) && told.exchange(true);
+}
+
 // Qt's own messages, written to the app's log at the matching level, and
 // passed on to where Qt writes them otherwise.
 void log_qt_message(QtMsgType type, const QMessageLogContext& context, const QString& message) {
+    if (repeated_missing_cell_warning(message)) {
+        return;
+    }
     using vml::app_log::Level;
     Level level = Level::warning;
     switch (type) {
