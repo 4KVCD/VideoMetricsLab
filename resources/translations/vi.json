@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Chưa mở tệp so sánh",
   "Graph": "Biểu đồ",
   "Shown, as the comparison asks for them: {metrics}": "Đã hiển thị vì bản so sánh yêu cầu: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "Biểu đồ xuất hiện ở đây khi điểm của từng chỉ số đến.",
+  "Graphs appear here as each metric's scores arrive.": "Biểu đồ xuất hiện ở đây khi điểm của từng chỉ số đến.",
   "{count} canceled": "{count} đã hủy",
   "{count} not started": "{count} chưa bắt đầu",
   "Not started": "Chưa bắt đầu"

@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Berkas perbandingan tidak dibuka",
   "Graph": "Grafik",
   "Shown, as the comparison asks for them: {metrics}": "Ditampilkan, karena perbandingan memintanya: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "Grafik muncul di sini seiring skor setiap metrik tiba.",
+  "Graphs appear here as each metric's scores arrive.": "Grafik muncul di sini seiring skor setiap metrik tiba.",
   "{count} canceled": "{count} dibatalkan",
   "{count} not started": "{count} belum dimulai",
   "Not started": "Belum dimulai"

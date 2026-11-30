@@ -101,6 +101,8 @@ protected:
     static QString stats_hint(const GraphPanel& panel) { return panel.stats_hint_->text(); }
     static QLabel& stats_hint_label(GraphPanel& panel) { return *panel.stats_hint_; }
     static QString metric_hint(const GraphPanel& panel) { return panel.metric_hint_->full_text(); }
+    // A page's note under its graph that no line has its metric's data.
+    static const QLabel& no_data_note(const MetricPage& page) { return *page.no_data_label_; }
     static const ElidedLabel& metric_hint_label(const GraphPanel& panel) { return *panel.metric_hint_; }
     static void export_statistics(GraphPanel& panel, bool json) { panel.export_statistics(json); }
     // The statistics' right-click menu for the line labelled `label`: its
@@ -1835,6 +1837,54 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
         }
     }
     EXPECT_EQ(scroll_bar_shown.size(), 2u) << "no metric's table scrolled, or every one's did";
+}
+
+// With nothing scored the tab names no metric (#320, #321), and so neither
+// does the note under the graph that no line has the page's metric. A
+// Butteraugli page looked at, its line removed and another run started: the
+// note said "No Butteraugli data among the currently visible series" under
+// "Graphs appear here as each metric's scores arrive."
+TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
+    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.show();
+    panel.set_preferred_metric("butteraugli");
+    ComparisonResult first = vmaf_result("crf20.mkv", std::vector<float>(10, 90.0F));
+    add_frames(first, "butteraugli", frames, std::vector<float>(10, 0.9F));
+    panel.add_run({shared(std::move(first)), "crf20", {}});
+    EXPECT_TRUE(no_data_note(page(panel, "butteraugli")).isHidden());
+
+    // Its line removed (Remove all), then the next run's line, before any
+    // scores: the page kept, empty, naming nothing.
+    panel.remove_runs({id_of(panel, "crf20")});
+    EXPECT_EQ(shown_metrics(panel), (std::vector<std::string>{"butteraugli"}));
+    EXPECT_TRUE(page(panel, "butteraugli").curves().empty());
+    EXPECT_TRUE(no_data_note(page(panel, "butteraugli")).isHidden());
+    EXPECT_EQ(metric_hint(panel), "Calculate metrics or import a run file to view graphs.");
+    panel.set_run_active(true);
+    ComparisonResult next;
+    next.source = "source.mkv";
+    next.distorted = "crf22.mkv";
+    next.fps = 30.0;
+    panel.add_run({shared(std::move(next)), "crf22", {}});
+    EXPECT_TRUE(no_data_note(page(panel, "butteraugli")).isHidden());
+    EXPECT_EQ(metric_hint(panel), "Graphs appear here as each metric's scores arrive.");
+
+    // A page that names its metric still says when no line has its data.
+    MetricPage alone(*find_metric("butteraugli"));
+    SeriesEntry entry;
+    entry.result = shared(vmaf_result("crf24.mkv", std::vector<float>(10, 90.0F)));
+    entry.label = "crf24";
+    alone.set_curve(1, entry);
+    EXPECT_FALSE(no_data_note(alone).isHidden());
+    EXPECT_TRUE(no_data_note(alone).text().contains("Butteraugli"));
+    alone.set_metric_named(false);
+    EXPECT_TRUE(no_data_note(alone).isHidden());
+    alone.set_metric_named(true);
+    EXPECT_FALSE(no_data_note(alone).isHidden());
 }
 
 }  // namespace

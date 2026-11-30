@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "لم تُفتح ملفات المقارنة",
   "Graph": "رسم بياني",
   "Shown, as the comparison asks for them: {metrics}": "عُرضت، لأن المقارنة تطلبها: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "تظهر الرسوم البيانية هنا مع وصول نتائج كل مقياس.",
+  "Graphs appear here as each metric's scores arrive.": "تظهر الرسوم البيانية هنا مع وصول نتائج كل مقياس.",
   "{count} canceled": "{count} أُلغي",
   "{count} not started": "{count} لم يبدأ",
   "Not started": "لم يبدأ"

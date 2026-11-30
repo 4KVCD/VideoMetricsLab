@@ -147,6 +147,10 @@ public:
     void set_label(int series_id, const QString& label);
     const MetricCurve* curve(int series_id) const;
     const std::map<int, MetricCurve>& curves() const { return curves_; }
+    // Whether the tab names a metric (GraphPanel::show_metric_names): while
+    // it names none, the note that no line has this metric's data is not
+    // shown either, as it names the metric.
+    void set_metric_named(bool named);
 
     // Changes to several lines at once: while one lasts, the readout is
     // sized and the difference and the highlight drawn once, when it ends,
@@ -267,6 +271,7 @@ private:
     float sign_;
     QString placeholder_;
     std::map<int, MetricCurve> curves_;  // by series, only lines with data
+    bool metric_named_ = true;           // set_metric_named
     bool difference_on_ = false;
     // Batches open, and what they put off until the last ends.
     int batch_depth_ = 0;

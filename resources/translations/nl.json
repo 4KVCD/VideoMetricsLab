@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Vergelijkingsbestanden niet geopend",
   "Graph": "Grafiek",
   "Shown, as the comparison asks for them: {metrics}": "Getoond, omdat de vergelijking erom vraagt: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "De grafieken verschijnen hier zodra de scores van elke metriek binnenkomen.",
+  "Graphs appear here as each metric's scores arrive.": "De grafieken verschijnen hier zodra de scores van elke metriek binnenkomen.",
   "{count} canceled": "{count} geannuleerd",
   "{count} not started": "{count} niet gestart",
   "Not started": "Niet gestart"
