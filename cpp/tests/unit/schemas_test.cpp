@@ -331,6 +331,7 @@ TEST(Schemas, SavedComparisonsAreNamedAndListed) {
     EXPECT_THROW(saved_named(all, "aaaaaaaaa", 12), UsageError);   // delete's 12
     EXPECT_EQ(saved_named(all, other_case, 6),                     // every comparison of that video
               (std::vector<const SavedComparison*>{&all[0], &all[2]}));
+    EXPECT_THROW(saved_named(all, other_case, 12, true), UsageError);  // delete takes IDs only
 
     const nlohmann::ordered_json listed = saved_list_json({&all[0], &all[1]});
     EXPECT_EQ(listed["comparisons"][1]["id"], all[1].folder.filename().string());

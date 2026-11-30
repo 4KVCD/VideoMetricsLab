@@ -29,10 +29,10 @@ std::string saved_id(const SavedComparison& comparison);
 
 // The comparisons `item` names: those whose ID begins with it (at least
 // `min_prefix` hex digits), or, for a file's path, those whose test video it
-// is. Throws UsageError for a prefix shorter than `min_prefix` that is not a
-// path either.
+// is; with `ids_only` (delete), an ID only. Throws UsageError for anything
+// else.
 std::vector<const SavedComparison*> saved_named(const std::vector<SavedComparison>& saved, const std::string& item,
-                                                std::size_t min_prefix);
+                                                std::size_t min_prefix, bool ids_only = false);
 
 // saved list's lines and JSON (docs/schemas/saved-list.schema.json): each
 // comparison's ID, test video, reference (and whether it is still there),

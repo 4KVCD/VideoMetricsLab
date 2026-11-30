@@ -247,7 +247,7 @@ void take_saved_segments_of_scores(CompareArguments& output, const Settings& set
 std::string saved_id(const SavedComparison& comparison) { return platform::path_text(comparison.folder.filename()); }
 
 std::vector<const SavedComparison*> saved_named(const std::vector<SavedComparison>& saved, const std::string& item,
-                                                std::size_t min_prefix) {
+                                                std::size_t min_prefix, bool ids_only) {
     std::vector<const SavedComparison*> found;
     const std::string lower = ascii_lower(item);
     if (is_hex(lower) && lower.size() >= min_prefix) {
@@ -258,10 +258,14 @@ std::vector<const SavedComparison*> saved_named(const std::vector<SavedCompariso
         }
         return found;
     }
+    const std::string wanted_id =
+        "at least " + std::to_string(min_prefix) + " of its hex digits, saved list gives them";
+    if (ids_only) {
+        throw UsageError(item + ": not a saved comparison's ID (" + wanted_id + ")");
+    }
     const bool path = item.find_first_of("/\\.") != std::string::npos;
     if (!path) {
-        throw UsageError(item + ": not a saved comparison's ID (at least " + std::to_string(min_prefix) +
-                         " of its hex digits, saved list gives them) nor a video's path");
+        throw UsageError(item + ": not a saved comparison's ID (" + wanted_id + ") nor a video's path");
     }
     std::error_code ignored;
     const std::filesystem::path whole = std::filesystem::absolute(python_path(item), ignored);
@@ -419,7 +423,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
     bool missing = false;
     for (const std::string& item : arguments.items) {
         const std::vector<const SavedComparison*> found =
-            saved_named(all, item, deleting ? delete_prefix : show_prefix);
+            saved_named(all, item, deleting ? delete_prefix : show_prefix, deleting);
         if (found.empty()) {
             print_error(item + ": no saved comparison has it (saved list gives them)");
             missing = true;
