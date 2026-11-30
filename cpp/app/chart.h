@@ -109,6 +109,12 @@ public:
     void forget_view_off_the_data();
     std::pair<double, double> x_range() const;
     std::pair<double, double> y_range() const { return y_range_; }
+    // Room on an unbounded value axis below the lowest value and above the
+    // highest, as a share of their span (the Bitrate Viewer's, so that its
+    // lowest and highest points are off the frame), not below 0 for values
+    // that are never negative. None by default: Metric Graphs' scores end on
+    // the frame's rows.
+    void set_value_margin(double share);
     // Shows all of the time range again.
     void reset_view();
     // Moves a zoomed view to `t` where it is out of view: centred on it, as
@@ -239,6 +245,7 @@ private:
     QString y_axis_label_;
     std::optional<double> fixed_y_max_;
     bool invert_y_ = false;
+    double value_margin_ = 0.0;  // set_value_margin
     std::map<int, ChartSeries> series_;  // by key; keys rise as lines are added
     std::optional<ChartBand> band_;
     std::pair<double, double> band_range_{-1.0, 1.0};  // fitted once, when the band is set

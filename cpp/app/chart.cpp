@@ -485,8 +485,10 @@ void ChartWidget::recompute_y_range() {
     } else if (hi > lo) {
         // Unbounded (decibels, SSIM, CAMBI): from the lowest score to the
         // highest, each on the frame (rows_spanned), no empty stretch beyond
-        // the best score or the worst.
-        y_range_ = {lo, hi};
+        // the best score or the worst; or with the room asked for
+        // (set_value_margin).
+        const double pad = (hi - lo) * value_margin_;
+        y_range_ = {lo >= 0 ? std::max(0.0, lo - pad) : lo - pad, hi + pad};
     } else {
         // A flat line: room either side, not below 0 for scores that cannot
         // be (a clean video's CAMBI of 0 at the frame, not in the middle).
@@ -610,6 +612,11 @@ double ChartWidget::seconds_per_pixel() const {
 }
 
 // ----------------------------------------------------------------- painting
+
+void ChartWidget::set_value_margin(double share) {
+    value_margin_ = share;
+    invalidate(true);
+}
 
 void ChartWidget::invalidate(bool refit) {
     // Drawn again, the value axis fitted first with `refit`.
