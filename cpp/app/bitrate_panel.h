@@ -70,6 +70,9 @@ struct BitrateEntry {
     std::string read_as;  // the file's identity (file_identity) when `data` was read: its name may be used again
     bool enabled = true;
     bool reference = false;  // a run's reference (add_and_analyze): its exported plot is named after its test video
+    // Added here (Add files, a drop), not by a run: it stays when the
+    // Videos list loses its file (follow_videos), and goes only at Start over.
+    bool by_hand = false;
     BitrateState state = BitrateState::ready;
     long long packets_read = 0;  // while it is read
     QString error;               // why it could not be, once failed
@@ -121,6 +124,12 @@ public:
     // Adds videos read already, and reads their packets (a finished run's:
     // the first is its reference).
     void add_and_analyze(const std::vector<VideoInfo>& infos);
+    // The Videos list changed, as Metric Graphs' lines follow it: a file a
+    // run added that is not in `listed` (the reference, the test videos and
+    // the files their scores are of) leaves; files added here stay. With
+    // `everything` (Start over), every file leaves. What was read of a file
+    // that leaves is kept: added again, unchanged, it is not read again.
+    void follow_videos(const std::vector<std::filesystem::path>& listed, bool everything = false);
     // Whether a scan runs, or one stopped has yet to end.
     bool busy() const { return tasks_.busy(); }
     // Where its files are read: a panel drawn apart from it is given it too.
@@ -288,6 +297,9 @@ private:
     // The files, in the order added, each with its key (its full path, in
     // one case).
     std::vector<std::pair<QString, BitrateEntry>> entries_;
+    // Files that left with what was read of them (follow_videos), by key:
+    // taken back by add_files while the file is the same.
+    std::map<QString, BitrateEntry> set_aside_;
     std::vector<QString> pending_;  // queued, in order
     std::set<QString> active_keys_;            // being read by the scan
     std::vector<QString> frame_rates_wanted_;  // to be asked for once the scan ends

@@ -459,10 +459,16 @@ void BitratePanel::add_frame_controls(QVBoxLayout* root) {
 }
 
 // What the views show, and the files' reading in progress.
+// The status line of a tab with no files: as it opens, and once emptied.
+namespace {
+QString empty_status() {
+    return app::tr("Frame view shows encoded video-frame size; second and GOP views show video-only bitrate.");
+}
+}  // namespace
+
 void BitratePanel::add_status_row(QVBoxLayout* root) {
     auto* status_row = new QHBoxLayout;
-    status_label = new QLabel(
-        app::tr("Frame view shows encoded video-frame size; second and GOP views show video-only bitrate."));
+    status_label = new QLabel(empty_status());
     progress = new QProgressBar;
     progress->setRange(0, 100);
     progress->setValue(0);
@@ -496,6 +502,7 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             if (info != infos.end()) {
                 entry.info = info->second;
             }
+            entry.by_hand = entry.by_hand || !analyze;  // a run's file added here too stays as added here
             // Encoded again under the same name: what was read is of another video.
             if (analyze && entry.data && file_identity(path) != entry.read_as) {
                 forget_what_was_read(entry);
@@ -506,14 +513,32 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             continue;
         }
         BitrateEntry entry;
-        entry.path = path;
-        entry.color = colors_->for_path(path);
-        entry.series = next_series_++;
+        if (const auto aside = set_aside_.find(key); aside != set_aside_.end()) {
+            // Back in the list: what was read of it stands while the file is
+            // the one read (its colour and line too).
+            entry = std::move(aside->second);
+            set_aside_.erase(aside);
+            entry.reference = false;  // add_and_analyze says again
+            if (file_identity(path) != entry.read_as) {
+                forget_what_was_read(entry);
+                entry.state = BitrateState::ready;
+            }
+        } else {
+            entry.path = path;
+            entry.color = colors_->for_path(path);
+            entry.series = next_series_++;
+        }
+        entry.by_hand = !analyze;
         if (info != infos.end()) {
             entry.info = info->second;
         }
+        const bool read = entry.data != nullptr;
         entries_.emplace_back(key, std::move(entry));
-        added.push_back(key);
+        if (read) {
+            update_range_summary(entries_.back().second);  // of the range chosen now
+        } else {
+            added.push_back(key);
+        }
     }
     rebuild_table();
     refresh_plot();
@@ -538,6 +563,40 @@ void BitratePanel::add_and_analyze(const std::vector<VideoInfo>& infos) {
             reference->reference = true;
         }
     }
+}
+
+void BitratePanel::follow_videos(const std::vector<std::filesystem::path>& listed, bool everything) {
+    std::set<QString> kept;
+    for (const std::filesystem::path& path : listed) {
+        kept.insert(path_key(path));
+    }
+    const auto leaves = [&](const std::pair<QString, BitrateEntry>& item) {
+        return everything || (!item.second.by_hand && !kept.contains(item.first));
+    };
+    if (std::none_of(entries_.begin(), entries_.end(), leaves)) {
+        return;
+    }
+    for (auto item = entries_.begin(); item != entries_.end();) {
+        if (!leaves(*item)) {
+            ++item;
+            continue;
+        }
+        std::erase(pending_, item->first);
+        if (item->second.data) {
+            BitrateEntry& entry = item->second;
+            entry.state = BitrateState::complete;
+            set_aside_.insert_or_assign(item->first, std::move(entry));
+        }
+        item = entries_.erase(item);
+    }
+    if (entries_.empty()) {
+        frame_controls->forget_range();  // a range of frames of no video
+        refresh_range_label();
+        status_label->setText(empty_status());  // not what was said of files no longer listed (KI-35)
+    }
+    rebuild_table();
+    refresh_plot();
+    update_buttons();
 }
 
 void BitratePanel::cancel() {
@@ -605,6 +664,7 @@ void BitratePanel::on_remove_selected() {
     if (entries_.empty()) {
         frame_controls->forget_range();  // a range of frames of no video
         refresh_range_label();
+        status_label->setText(empty_status());  // not what was said of files no longer listed (KI-35)
     }
     rebuild_table();
     refresh_plot();
@@ -854,7 +914,9 @@ void BitratePanel::on_scan_finished() {
     if (!pending_.empty()) {
         start_pending();
     } else {
-        if (stopped || !any_failed) {
+        if (entries_.empty()) {
+            status_label->setText(empty_status());  // emptied while it read
+        } else if (stopped || !any_failed) {
             status_label->setText(stopped ? app::tr("Bitrate analysis stopped. Completed bitrate data is kept.")
                                           : app::tr("Bitrate analysis complete. Values contain the first video "
                                                     "stream only."));

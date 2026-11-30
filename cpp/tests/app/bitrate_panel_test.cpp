@@ -696,4 +696,67 @@ TEST_F(BitratePanelTest, DrawsTheDifferenceOfTwoLines) {
     EXPECT_FALSE(panel->chart->has_band());
 }
 
+// KI-30: the tab follows the Videos list, as Metric Graphs does. A run's
+// file no longer listed leaves; a file added here stays; Start over takes
+// everything. A file added again is not read again while it is the same
+// file, and keeps its line's colour; one encoded again since is read again.
+// Emptied, its status line is a fresh tab's, not the last scan's (KI-35).
+TEST_F(BitratePanelTest, FollowsTheVideosList) {
+    VideoColors colors;
+    const auto panel = make_panel(colors, "no-such-ffprobe");
+    const test::Folder folder;
+    const std::filesystem::path reference = folder / "reference.mkv";
+    const std::filesystem::path first = folder / "crf20.mkv";
+    const std::filesystem::path second = folder / "crf22.mkv";
+    const std::filesystem::path by_hand = folder / "other.mkv";
+    const auto info_of = [](const std::filesystem::path& path) {
+        VideoInfo info;
+        info.path = path;
+        return info;
+    };
+    for (const std::filesystem::path& path : {reference, first, second, by_hand}) {
+        std::ofstream(path) << platform::path_text(path);
+    }
+    panel->add_and_analyze({info_of(reference), info_of(first)});
+    panel->add_and_analyze({info_of(reference), info_of(second)});
+    panel->add_files({by_hand});
+    for (const std::filesystem::path& path : {reference, first, second, by_hand}) {
+        analyzed(*panel, path, two_seconds(path));
+    }
+    ASSERT_EQ(panel->table->rowCount(), 4);
+    const QColor second_color = line_color(*panel, 2);
+
+    panel->follow_videos({reference, first});  // crf22.mkv removed from the list
+    ASSERT_EQ(panel->table->rowCount(), 3);
+    EXPECT_EQ(entry(*panel, 0).path, reference);
+    EXPECT_TRUE(entry(*panel, 0).reference);  // its own line stays the reference's
+    EXPECT_EQ(entry(*panel, 1).path, first);
+    EXPECT_EQ(entry(*panel, 2).path, by_hand);
+
+    panel->add_and_analyze({info_of(reference), info_of(second)});  // scored again
+    ASSERT_EQ(panel->table->rowCount(), 4);
+    EXPECT_EQ(entry(*panel, 3).path, second);
+    EXPECT_TRUE(entry(*panel, 3).data);  // what was read, not read again
+    EXPECT_EQ(entry(*panel, 3).state, BitrateState::complete);
+    EXPECT_FALSE(entry(*panel, 3).reference);
+    EXPECT_EQ(line_color(*panel, 3), second_color);
+
+    panel->follow_videos({reference});
+    std::ofstream(second) << "encoded again, of another size";
+    panel->add_and_analyze({info_of(reference), info_of(second)});
+    ASSERT_EQ(panel->table->rowCount(), 3);  // the reference, the file added here, crf22.mkv
+    EXPECT_FALSE(entry(*panel, 2).data);  // another video: read again
+
+    // KI-35: the status line says what the tab holds; emptied, it is as it opens.
+    const QString complete = "Bitrate analysis complete. Values contain the first video stream only.";
+    panel->status_label->setText(complete);  // as a finished scan leaves it
+    panel->follow_videos({});  // Remove all and a new reference: the file added here stays
+    ASSERT_EQ(panel->table->rowCount(), 1);
+    EXPECT_EQ(entry(*panel, 0).path, by_hand);
+    EXPECT_EQ(panel->status_label->text(), complete);  // of the file still there
+    panel->follow_videos({}, true);  // Start over
+    EXPECT_EQ(panel->table->rowCount(), 0);
+    EXPECT_EQ(panel->status_label->text(), make_panel(colors)->status_label->text());
+}
+
 }  // namespace vml::app
