@@ -1308,14 +1308,18 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
     }
     // The planes calculated with their metrics are saved (save_job_result);
     // shown only where their columns are.
+    drop_hidden_planes(run->result.metric_results);
+    return run;
+}
+
+void MainWindow::drop_hidden_planes(MetricResultSet& scores) const {
     std::vector<std::string> shown_planes;
-    for (const std::string& key : run->result.metric_results.keys()) {
+    for (const std::string& key : scores.keys()) {
         if (const MetricDefinition* metric = find_metric(key); metric != nullptr && metric->is_plane() && metric_shown(key)) {
             shown_planes.push_back(key);
         }
     }
-    drop_planes_not_in(run->result.metric_results, shown_planes);
-    return run;
+    drop_planes_not_in(scores, shown_planes);
 }
 
 QString MainWindow::scores_detail(const ComparisonResult& result) const {

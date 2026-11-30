@@ -532,6 +532,10 @@ private:
     // Whether `key`'s column is shown: not hidden with Add/remove metrics,
     // and for a plane, the planes shown and its metric too.
     bool metric_shown(std::string_view key) const;
+    // Takes out of `scores` the planes whose columns are not shown (the
+    // planes are saved with their metrics), as a row shows them: a run's
+    // result, and saved scores found for a row.
+    void drop_hidden_planes(MetricResultSet& scores) const;
     void apply_metric_visibility();
     void show_metric_route_rows();
     // Add/remove metrics' panel (MetricsPanel), its top left at `top_left`,
