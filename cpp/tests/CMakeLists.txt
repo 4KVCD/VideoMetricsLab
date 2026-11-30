@@ -158,6 +158,7 @@ if(TARGET vml_app)
         app/resample_target_dialog_test.cpp
         app/resolved_paths_test.cpp
         app/rows_model_test.cpp
+        app/progress_panel_test.cpp
         app/run_badge_test.cpp
         app/saved_lookups_test.cpp
         app/window_run_test.cpp

@@ -310,7 +310,11 @@ belong. Its three buttons
 every system: in the bar, or at the tab bar's right end where there is none,
 before the Export button, which is the tab bar's last. The progress button is
 always there; what it shows (Ready, the run's progress, Done or Cancelled
-until the ticks change) is `RunBadge`'s (`app/run_badge.h`).
+until the ticks change) is `RunBadge`'s (`app/run_badge.h`). Its details
+are in a panel of the app's own under it (`ProgressPanel`,
+`app/progress_panel.h`), not a QToolTip: it opens as a tooltip does, stays
+while the pointer is on the button or on it, never times out, and is sized
+to each update's text.
 
 The window follows Windows' Text size (Settings > Accessibility > Text
 size). Windows does not enlarge the system font Qt gives the app with it,
@@ -399,7 +403,7 @@ not the first. Each rule here is one a reviewer can check.
   line under the tabs (`ExportIndicator::show_note`, `MainWindow::notify_done`
   and `notify_failed`): a line at a tab's foot was missed. Done fades; a
   failure, and what must not be missed (a restart a setting needs), stays
-  until clicked. A run's end is the run badge's (its tooltip says how each
+  until clicked. A run's end is the run badge's (its panel says how each
   video ended) and the status line's left part (`show_status`), not the
   indicator's. The status line is the window's one place for status (issue
   #262), seen from every tab; nothing is said beside Export. A state (a run's progress, "Reading...", a
