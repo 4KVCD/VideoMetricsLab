@@ -2115,8 +2115,10 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     std::for_each(split_off.begin(), split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), add);
     add(gpu);
     std::for_each(split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), split_off.end(), add);
-    add(engines);
+    // The GPU's queue takes a video's passes in this order: VMAF's, Vship's,
+    // then the engine's (the maintainer's choice).
     add(vship);
+    add(engines);
     add(perceptual_cpu);
     return tasks;
 }

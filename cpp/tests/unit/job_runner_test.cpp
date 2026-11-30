@@ -1151,12 +1151,13 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
                   {ffmpeg, {"ciede2000"}, true, false},
                   {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, false},
                   {vship, {"ssimulacra2", "butteraugli"}, true, false}}));
-    // The GPU takes them: CAMBI and CIEDE2000 in the engine's pass of their own (EnginesMetricsAreAGpuPassOfTheirOwn).
+    // The GPU takes them: CAMBI and CIEDE2000 in the engine's pass of their own (EnginesMetricsAreAGpuPassOfTheirOwn),
+    // after Vship's pass.
     EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
               (std::vector<std::tuple<std::string, Keys, bool, bool>>{
                   {ffmpeg, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"}, false, false},
-                  {ffmpeg, {"cambi", "ciede2000"}, false, false},
-                  {vship, {"ssimulacra2", "butteraugli"}, false, false}}));
+                  {vship, {"ssimulacra2", "butteraugli"}, false, false},
+                  {ffmpeg, {"cambi", "ciede2000"}, false, false}}));
     // VMAF sent to the CPU by a model file, VMAF on the GPU still set: CAMBI, set to the GPU, in the engine's pass;
     // set to the CPU, it is a task of its own.
     options.model = "model_path=C\\:/models/own.json";

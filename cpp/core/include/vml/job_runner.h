@@ -72,7 +72,7 @@ struct MetricTask {
     bool heavy_cpu = false;
     // Of an "ffmpeg" task: it holds only the Vulkan engine's CPU-route metrics (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM
     // YUV: engine_takes_cpu_metric), a GPU pass of their own (plan_tasks). It waits in the GPU's queue, so it runs
-    // in turn with the video's other GPU passes (after VMAF's, before Vship's), never at the same time as one: a GPU
+    // in turn with the video's other GPU passes (after VMAF's and Vship's), never at the same time as one: a GPU
     // with little memory need not hold VMAF's and theirs at once.
     bool engine_lane = false;
     // Of its CPU-route metrics (metric_keys and cpu_beside), those the plan sends to the GPU: the engine lane's,
