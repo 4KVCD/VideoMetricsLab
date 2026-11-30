@@ -10,8 +10,11 @@
 
 #include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
+#include "vml/colour.h"
+#include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_frames.h"
+#include "vml/hardware_decoding.h"
 #include "vml/host_frames.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
@@ -162,23 +165,6 @@ std::optional<std::pair<int, int>> cambi_encode_size(const CambiInput& cambi, in
     return std::pair(cambi.width, cambi.height);
 }
 
-// CAMBI's options for its test video, in libvmaf's own order of their names
-// (the order it names its score by).
-ExtractorOptions cambi_options(const CambiInput& cambi, int width, int height, int bit_depth) {
-    ExtractorOptions options;
-    if (cambi.bit_depth > 0 && cambi.bit_depth < bit_depth) {
-        options.emplace_back("enc_bitdepth", std::to_string(cambi.bit_depth));
-    }
-    if (const std::optional<std::pair<int, int>> size = cambi_encode_size(cambi, width, height)) {
-        options.emplace_back("enc_height", std::to_string(size->second));
-        options.emplace_back("enc_width", std::to_string(size->first));
-    }
-    if (cambi.pq) {
-        options.emplace_back("eotf", "pq");
-    }
-    return options;
-}
-
 // The name libvmaf gives CAMBI's score with these options
 // (feature_name.c's vmaf_feature_name_from_options): its alias "cambi", then
 // each option's own short name and value, in the order of the options' names.
@@ -313,6 +299,29 @@ bool scores_xpsnr_and_psnr() {
 }
 
 }  // namespace
+
+CambiInput cambi_input(const VideoInfo& source, const VideoInfo& distorted,
+                       const std::optional<CropBox>& distorted_crop) {
+    const auto [width, height] =
+        distorted.resample_via ? *distorted.resample_via : content_size(distorted, distorted_crop);
+    const std::string transfer = with_shared_colours(source, distorted).second.color_transfer;
+    return {width, height, bit_depth(distorted.pix_fmt), ascii_lower(transfer) == "smpte2084"};
+}
+
+ExtractorOptions cambi_options(const CambiInput& cambi, int width, int height, int bit_depth) {
+    ExtractorOptions options;
+    if (cambi.bit_depth > 0 && cambi.bit_depth < bit_depth) {
+        options.emplace_back("enc_bitdepth", std::to_string(cambi.bit_depth));
+    }
+    if (const std::optional<std::pair<int, int>> size = cambi_encode_size(cambi, width, height)) {
+        options.emplace_back("enc_height", std::to_string(size->second));
+        options.emplace_back("enc_width", std::to_string(size->first));
+    }
+    if (cambi.pq) {
+        options.emplace_back("eotf", "pq");
+    }
+    return options;
+}
 
 const CpuFeature* cpu_feature(std::string_view key) {
     const auto found = std::find_if(cpu_features.begin(), cpu_features.end(),

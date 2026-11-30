@@ -105,6 +105,22 @@ struct CambiInput {
     bool pq = false;
 };
 
+// The CAMBI options of a comparison's test video (CambiInput): its own size
+// once cropped (a resolution test's: the size the source is scaled down to),
+// its bit depth and whether it is PQ, read as every other metric reads it:
+// untagged, with its source's tags (with_shared_colours), so an untagged
+// encode of an HDR10 source is PQ.
+CambiInput cambi_input(const VideoInfo& source, const VideoInfo& distorted,
+                       const std::optional<CropBox>& distorted_crop);
+
+// The options CAMBI is started with for its test video (`cambi`) when the
+// pictures compared are `width` x `height` at `bit_depth`, in libvmaf's own
+// order of their names: enc_bitdepth for an encode of fewer bits, enc_width
+// and enc_height for one scaled up to that size, eotf pq for HDR10. The GPU
+// takes CAMBI only without the enc_ ones (gpu_metrics_of).
+std::vector<std::pair<std::string, std::string>> cambi_options(const CambiInput& cambi, int width, int height,
+                                                               int bit_depth);
+
 // The metrics of `metrics` (cpu_feature keys) that libvmaf cannot calculate
 // for pictures of this size and bit depth, each with why. They are left out
 // of the run and reported failed, so the others are still calculated: libvmaf

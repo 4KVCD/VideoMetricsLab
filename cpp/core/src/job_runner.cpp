@@ -1718,17 +1718,43 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
 // Which of a task's metrics that have a GPU route go to the Vulkan engine (cpu_plan, hdr_plan): CAMBI, CIEDE2000
 // and MS-SSIM where `options` set them to the GPU, VMAF YUV's U and V and HDR VMAF's features where VMAF's place
 // for the task is the GPU (`vmaf_on_vulkan`), each only where the engine scores VMAF here (`engine`: or its
-// check has not answered yet). `chroma_on_gpu`: the engine takes the U and V too.
+// check has not answered yet). `chroma_on_gpu`: the engine takes the U and V too. `engine_refused`: those of
+// CAMBI, CIEDE2000 and MS-SSIM set to the GPU that the engine will not take (gpu_metrics_of: CIEDE2000 at an odd
+// size, CAMBI of an encode of fewer bits or scaled up), which libvmaf calculates on the CPU.
 struct TaskRoutes {
     const VmafOptions& options;
     bool engine = false;
     bool vmaf_on_vulkan = false;
     bool chroma_on_gpu = false;
+    const std::vector<std::string>& engine_refused;
 
     bool on_vulkan(std::string_view key) const {
-        return engine_takes_cpu_metric(key) ? engine && options.on_gpu_chosen(key) : vmaf_on_vulkan;
+        if (engine_takes_cpu_metric(key)) {
+            return engine && options.on_gpu_chosen(key) && !contains(engine_refused, key);
+        }
+        return vmaf_on_vulkan;
     }
 };
+
+// CAMBI's options as the run will start it (cambi_options), from what is known before the run (plan_tasks): the
+// test video's crop where it is entered by hand, and the compared size `at` where it is known. Where it is not (black
+// bars found in the run), its bit depth alone: the scorer then decides the rest as it starts (CpuScorer).
+std::vector<std::pair<std::string, std::string>> planned_cambi_options(const VideoInfo& source, const VideoInfo& test,
+                                                                       const VmafOptions& options,
+                                                                       std::optional<std::pair<int, int>> at,
+                                                                       int depth) {
+    std::optional<CropBox> crop;
+    if (options.crop_mode == CropMode::manual && !options.resample_test) {
+        try {
+            crop = box_from_edges(options.manual_test_crop, test, "the test video");
+        } catch (const CropEntryError&) {
+            // Not known: the run says why it cannot cut the crop (planned_size).
+        }
+    }
+    const CambiInput cambi = cambi_input(source, test, crop);
+    const auto [width, height] = at.value_or(std::pair(cambi.width, cambi.height));
+    return cambi_options(cambi, width, height, depth);
+}
 
 // The metric `key` is part of when it is one that has a GPU route but runs on
 // the CPU (`routes`), or "" for any other. Those are heavy in CPU time and memory there:
@@ -1987,12 +2013,14 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass
     // of their own (MetricTask::engine_lane), in the GPU's queue: never on the GPU at the same time as VMAF's or
     // Vship's pass, whose memory a GPU smaller than an RTX 5090 may not have room beside (the maintainer's choice),
-    // and the CPU-only metrics do not wait for them. Each pass decodes the videos itself. Those it cannot take at a
-    // size known before the run (gpu_metrics_of: MS-SSIM YUV at an odd size) stay with the CPU-only metrics; CAMBI
-    // goes, its options aside, and is scored on the CPU in the lane where the GPU cannot take them. With VMAF on the
-    // CPU too: in its task, in the CPU's queue, they would be on the GPU beside another video's or Vship's pass.
+    // and the CPU-only metrics do not wait for them. Each pass decodes the videos itself. Those it cannot take as
+    // known before the run (gpu_metrics_of: CIEDE2000 and MS-SSIM YUV at an odd size, CAMBI with options it does not
+    // take, planned_cambi_options) stay with the CPU-only metrics, counted as heavy there (engine_refused): in the
+    // lane libvmaf would calculate them on the CPU while holding the GPU's queue. With VMAF on the CPU too: in its
+    // task, in the CPU's queue, they would be on the GPU beside another video's or Vship's pass.
     MetricTask engines{"ffmpeg", {}};
     engines.engine_lane = true;
+    std::vector<std::string> engine_refused;
     if (engine) {
         std::vector<std::string> candidates;
         std::copy_if(
@@ -2001,11 +2029,14 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
         if (!candidates.empty()) {
             const std::optional<std::pair<int, int>> at = size ? size : planned_size(source, test, options);
             const bool odd = at && (at->first % 2 != 0 || at->second % 2 != 0);
-            const std::vector<std::string> taken = gpu_metrics_of(candidates, odd, {});
+            const std::vector<std::string> taken =
+                gpu_metrics_of(candidates, odd, planned_cambi_options(source, test, options, at, depth));
             for (const std::string& key : candidates) {  // in the registry's order
                 if (contains(taken, key)) {
                     engines.metric_keys.push_back(key);
                     std::erase(ffmpeg.metric_keys, key);
+                } else {
+                    engine_refused.push_back(key);
                 }
             }
         }
@@ -2037,7 +2068,8 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     const bool chroma_on_gpu = !size || chroma_vmaf_fits_gpu(size->first, size->second, depth, options.model);
     std::vector<MetricTask> split_off;
     const auto split = [&](std::vector<std::string>& task_keys, bool vmaf_on_vulkan, bool vmaf_cpu) {
-        HeavySplit parts = split_heavy_units(task_keys, TaskRoutes{options, engine, vmaf_on_vulkan, chroma_on_gpu});
+        HeavySplit parts =
+            split_heavy_units(task_keys, TaskRoutes{options, engine, vmaf_on_vulkan, chroma_on_gpu, engine_refused});
         task_keys = std::move(parts.kept);
         for (std::vector<std::string>& part : parts.apart) {
             MetricTask task{"ffmpeg", std::move(part)};

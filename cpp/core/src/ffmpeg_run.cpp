@@ -359,19 +359,6 @@ const char* const xpsnr_refusal =
     "XPSNR of videos of more than 8 bits is calculated by VideoMetricsLab alone, which cannot calculate it for "
     "this comparison (FFmpeg's xpsnr filter reads such pictures wrongly at some widths)";
 
-// The CAMBI options of a comparison's test video (CambiInput): its own size
-// once cropped (a resolution test's: the size the source is scaled down to),
-// its bit depth and whether it is PQ, read as every other metric reads it:
-// untagged, with its source's tags (with_shared_colours), so an untagged
-// encode of an HDR10 source is PQ.
-CambiInput cambi_input(const VideoInfo& source, const VideoInfo& distorted,
-                       const std::optional<CropBox>& distorted_crop) {
-    const auto [width, height] =
-        distorted.resample_via ? *distorted.resample_via : content_size(distorted, distorted_crop);
-    const std::string transfer = with_shared_colours(source, distorted).second.color_transfer;
-    return {width, height, bit_depth(distorted.pix_fmt), ascii_lower(transfer) == "smpte2084"};
-}
-
 // The metrics of `options` that FFmpeg's filters cannot score for a
 // comparison at `bit_depth`, each with why: the app's own (scored_in_app), and XPSNR
 // where FFmpeg would score it wrongly (ffmpeg_scores_xpsnr). The app scores

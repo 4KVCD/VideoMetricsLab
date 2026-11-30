@@ -1223,6 +1223,40 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
               (Shape{{in_registry_order(kept), false}, {{"cambi"}, true}}));
 }
 
+// A metric set to the GPU that the engine will not take, known before the run (CAMBI of an 8-bit encode of a 10-bit
+// source: its enc_bitdepth; CIEDE2000 at an odd size), stays with the CPU-only metrics and makes their task heavy,
+// as when it is set to the CPU: libvmaf calculates it on the CPU, and in the engine's lane it would hold the GPU.
+TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
+    VideoInfo source;
+    source.path = "reference.mkv";
+    source.width = 1920;
+    source.height = 1080;
+    source.pix_fmt = "yuv420p10le";
+    VideoInfo test = source;
+    test.path = "encode.mkv";
+    using Keys = std::vector<std::string>;
+    using Shape = std::vector<std::tuple<Keys, bool, bool>>;  // keys, engine lane, heavy
+    const auto shape = [](const std::vector<MetricTask>& tasks) {
+        Shape made;
+        for (const MetricTask& task : tasks) {
+            made.emplace_back(task.metric_keys, task.engine_lane, task.heavy_cpu);
+        }
+        return made;
+    };
+    VmafOptions options;
+    options.crop_mode = CropMode::none;
+    const Keys asked{"psnr", "cambi", "ciede2000"};
+    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+              (Shape{{{"psnr"}, false, false}, {{"cambi", "ciede2000"}, true, false}}));
+    test.pix_fmt = "yuv420p";
+    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+              (Shape{{{"psnr", "cambi"}, false, true}, {{"ciede2000"}, true, false}}));
+    source.width = test.width = 1919;
+    source.pix_fmt = test.pix_fmt;
+    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+              (Shape{{{"psnr", "ciede2000"}, false, true}, {{"cambi"}, true, false}}));
+}
+
 // The engine's pass waits in the GPU's queue: it runs on the GPU's lane, after VMAF's pass and never beside it, and
 // the CPU's task on a lane of its own.
 TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
