@@ -19,6 +19,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <map>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -81,6 +83,21 @@ std::vector<std::string> jumps(QWidget* page, const std::string& surface, bool h
     // Not painted between the steps, which is most of the time a step takes.
     page->window()->setUpdatesEnabled(false);
     const QList<QAbstractButton*> buttons = page->findChildren<QAbstractButton*>();
+    // What Tab stops at in each card, found once (each step leaves it as it
+    // was): found for each button, a page of buttons was gone through as
+    // often as it has buttons.
+    std::map<const QWidget*, std::vector<const QWidget*>> stops;
+    for (const QAbstractButton* button : buttons) {
+        const QWidget* card = card_of(button, page);
+        if (!stops.contains(card)) {
+            std::vector<const QWidget*>& found_here = stops[card];
+            for (const QWidget* other : card->findChildren<QWidget*>()) {
+                if (takes_tab(*other) && other->window() == page->window()) {
+                    found_here.push_back(other);
+                }
+            }
+        }
+    }
     for (QAbstractButton* button : buttons) {
         const bool grayed = button->testAttribute(Qt::WA_ForceDisabled) && button->parentWidget() != nullptr &&
                             button->parentWidget()->isEnabled();
@@ -95,10 +112,9 @@ std::vector<std::string> jumps(QWidget* page, const std::string& surface, bool h
         }
         button->setFocus(Qt::TabFocusReason);
         const QWidget* card = card_of(button, page);
-        bool others = false;
-        for (const QWidget* other : card->findChildren<QWidget*>()) {
-            others = others || (other != button && takes_tab(*other) && other->window() == button->window());
-        }
+        const std::vector<const QWidget*>& card_stops = stops.at(card);
+        const bool others =
+            std::any_of(card_stops.begin(), card_stops.end(), [button](const QWidget* other) { return other != button; });
         if (QApplication::focusWidget() == button) {
             if (hide) {
                 button->hide();

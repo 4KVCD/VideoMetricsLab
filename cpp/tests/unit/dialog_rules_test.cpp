@@ -18,15 +18,32 @@
 namespace {
 
 struct Rule {
+    std::vector<std::string> words;  // every match holds one: a file without any is passed without the regex
     std::regex pattern;
     std::set<std::string> allowed_in;  // the files that may: those that wrap it
     const char* why;
 };
 
-// `text` without its comments, so that a comment may name what it replaced.
+// `text` without its comments, so that a comment may name what it replaced:
+// a scan, as std::regex is slow on whole files. Like a pattern would, it
+// takes no account of string literals.
 std::string without_comments(const std::string& text) {
-    static const std::regex comment(R"(//[^\n]*|/\*[\s\S]*?\*/)");
-    return std::regex_replace(text, comment, "");
+    std::string code;
+    code.reserve(text.size());
+    for (std::size_t at = 0; at < text.size();) {
+        if (text.compare(at, 2, "//") == 0) {
+            at = std::min(text.find('\n', at), text.size());  // the line's end stays
+            continue;
+        }
+        if (text.compare(at, 2, "/*") == 0) {
+            if (const std::size_t end = text.find("*/", at + 2); end != std::string::npos) {
+                at = end + 2;
+                continue;
+            }
+        }
+        code += text[at++];
+    }
+    return code;
 }
 
 // "<line>: <rule's why>" for each use of a rule outside its files.
@@ -40,7 +57,8 @@ std::vector<std::string> broken_rules(const std::string& file, const std::string
     }
     const std::string code = without_comments(text);
     for (const Rule& rule : rules) {
-        if (rule.allowed_in.contains(file)) {
+        const auto named = [&code](const std::string& word) { return code.find(word) != std::string::npos; };
+        if (rule.allowed_in.contains(file) || std::none_of(rule.words.begin(), rule.words.end(), named)) {
             continue;
         }
         for (auto match = std::sregex_iterator(code.begin(), code.end(), rule.pattern); match != std::sregex_iterator();
@@ -54,11 +72,14 @@ std::vector<std::string> broken_rules(const std::string& file, const std::string
 
 const std::vector<Rule>& rules() {
     static const std::vector<Rule> all{
-        {std::regex(R"(\b(QMessageBox|QInputDialog|QProgressDialog|QColorDialog|QErrorMessage)\b)"),
+        {{"QMessageBox", "QInputDialog", "QProgressDialog", "QColorDialog", "QErrorMessage"},
+         std::regex(R"(\b(QMessageBox|QInputDialog|QProgressDialog|QColorDialog|QErrorMessage)\b)"),
          {"app_dialog.cpp", "app_dialog.h"},
          "Qt's own dialog: use show_message, ask_line, ProgressDialog or choose_color (app_dialog.h)"},
-        {std::regex(R"(\bQFileDialog\b)"), {"dialogs.cpp"}, "a file dialog: use Dialogs (open_file, save_file, ...)"},
-        {std::regex(R"(public\s+QDialog\b|\bnew\s+QDialog\b|\bQDialog\s+\w+\s*\()"),
+        {{"QFileDialog"}, std::regex(R"(\bQFileDialog\b)"), {"dialogs.cpp"},
+         "a file dialog: use Dialogs (open_file, save_file, ...)"},
+        {{"QDialog"},
+         std::regex(R"(public\s+QDialog\b|\bnew\s+QDialog\b|\bQDialog\s+\w+\s*\()"),
          {"app_dialog.cpp", "app_dialog.h"},
          "a bare QDialog: build it on AppDialog (app_dialog.h)"},
     };

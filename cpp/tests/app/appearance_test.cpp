@@ -127,6 +127,10 @@ QColor pixel(QWidget& widget, int x, int y) {
 class Appearance : public ::testing::Test {
 protected:
     static void SetUpTestSuite() {
+        // Modern light, which EveryTabIsDrawnInModernLight draws the window
+        // in, set before the window is built: set after, it restyles every
+        // widget there is.
+        theme::apply_theme("light", "light", "dark");
         // A container's room (theme::container), checked in each look.
         theme::apply_appearance(accent);
         layouts_ = new QWidget;
@@ -141,6 +145,17 @@ protected:
         window_ = new MainWindow(Settings::load(), test_session());
         window_->resize(1600, 1000);
         window_->show();
+        QApplication::processEvents();
+        // The Settings tab opened once, as it is built when first opened
+        // (a tenth of a second): the window whole before the tests draw it.
+        auto* tabs = window_->findChild<QTabWidget*>();
+        for (int index = 0; index < tabs->count(); ++index) {
+            if (tabs->tabText(index).remove('&') == "Settings") {
+                tabs->setCurrentIndex(index);
+                QApplication::processEvents();
+            }
+        }
+        tabs->setCurrentIndex(0);
         QApplication::processEvents();
     }
     static void TearDownTestSuite() {
@@ -161,9 +176,14 @@ protected:
     }
 
     // Modern in dark, light or Mocha (dark, in its own colours): each role
-    // drawn as its rule says, a style sheet Qt reads, and the window's tabs
-    // drawn in it.
+    // drawn as its rule says, a style sheet Qt reads (check_modern_look), and
+    // the window's tabs drawn in it (check_modern_tabs).
     static void check_modern(bool dark, bool mocha = false) {
+        check_modern_look(dark, mocha);
+        check_modern_tabs(mocha ? "modern-mocha" : dark ? "modern-dark" : "modern-light");
+    }
+
+    static void check_modern_look(bool dark, bool mocha) {
         theme::apply_theme(dark || mocha ? "dark" : "light", "light", mocha ? "mocha" : "dark");
         std::vector<std::string> warnings = warnings_while([] {
             theme::apply_appearance(accent);
@@ -197,11 +217,14 @@ protected:
         EXPECT_EQ(pixel(*primary, 6, 20), accent) << name;
         EXPECT_EQ(pixel(*card, 60, 20), theme::modern_colour("card", dark)) << name;
         EXPECT_EQ(pixel(*toolbar, 60, 20), theme::modern_colour("raised", dark)) << name;
-
-        const std::vector<std::string> drawing = warnings_while([&] { draw_tabs(*window_, name); });
-        warnings.insert(warnings.end(), drawing.begin(), drawing.end());
         for (const std::string& warning : warnings) ADD_FAILURE() << name << ": " << warning;
+    }
 
+    // The window's tabs drawn in the look applied, with no warning.
+    static void check_modern_tabs(const char* name) {
+        for (const std::string& warning : warnings_while([&] { draw_tabs(*window_, name); })) {
+            ADD_FAILURE() << name << ": " << warning;
+        }
 
         // Video Compare's Zoom: its text box as wide as "Fit to window" and
         // the text box's own margins, so the text is not scrolled, its first
@@ -332,8 +355,15 @@ TEST_F(Appearance, EveryCardThatShowsDataHasASaveIcon) {
     EXPECT_GE(views, 8);  // the tabs' tables, lists and charts were found at all
 }
 
+// Modern light's look, then its tabs, in the light the suite starts in: a
+// test each, as drawing every tab takes most of a tenth of a second.
 TEST_F(Appearance, ModernLight) {
-    check_modern(false);
+    check_modern_look(false, false);
+}
+
+TEST_F(Appearance, EveryTabIsDrawnInModernLight) {
+    ASSERT_FALSE(theme::is_dark());
+    check_modern_tabs("modern-light");
 }
 
 // The window's tabs have nothing drawn above them in Modern. Qt's base line
@@ -914,10 +944,14 @@ TEST_F(Appearance, TheTablesHeadingGapFollowsTheTextSize) {
     EXPECT_EQ(gap->sizeHint().height(), theme::scaled(8));
 }
 
+// The looks' colours and accents, without the window: a suite of its own, run
+// after Appearance's has closed its window, as each change of look restyles
+// every widget there is (a third of a second each with the window).
+
 // Light's looks: Dim's and Desert's colours in place of Light's, Desert's
 // burnt orange while no accent is chosen; Light's own again, at once, when
 // its look is Light.
-TEST_F(Appearance, ModernLightLooks) {
+TEST(ModernLooks, TheLightLooks) {
     theme::apply_theme("light", "dim", "dark");
     theme::apply_appearance(std::nullopt);
     if (theme::is_dark()) {
@@ -956,7 +990,7 @@ TEST_F(Appearance, ModernLightLooks) {
 // own while none is chosen, even after a look's. Kept from the start, it
 // was the other scheme's after a switch, and the app and Qt set theirs in
 // turn, restyling the window without end (issue #312).
-TEST_F(Appearance, TheSystemsAccentIsLeftToQt) {
+TEST(ModernLooks, TheSystemsAccentIsLeftToQt) {
     theme::apply_theme("light", "desert", "dark");
     theme::apply_appearance(std::nullopt);
     if (theme::is_dark()) {

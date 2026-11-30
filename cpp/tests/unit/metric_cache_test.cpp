@@ -84,6 +84,13 @@ AnalysisRequest request_from(const nlohmann::json& item) {
     return analysis_request(options_from(item.at("options")), keys, backends, cvvdp, VideoInfo{}, VideoInfo{});
 }
 
+// `request` with VMAF only, for a test of saved comparisons rather than of
+// their metrics: each metric saved is a file written (a few ms on Windows).
+AnalysisRequest one_metric(AnalysisRequest request) {
+    std::erase_if(request.metrics, [](const MetricRequestSpec& spec) { return spec.key != "vmaf"; });
+    return request;
+}
+
 std::optional<std::string> text_or_none(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
@@ -785,7 +792,7 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
 TEST(MetricCache, ClearingKeepsTheComparisonsWhoseReferenceIsGone) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = one_metric(request_from(stored));
     const std::filesystem::path cache = folder / "cache";
     std::map<std::string, std::filesystem::path> saved;
     for (const char* name : {"here", "gone", "touched", "replaced"}) {
@@ -1143,7 +1150,7 @@ TEST(MetricCache, SavedComparisonsReferencesAreLookedForAfterTheListing) {
 TEST(MetricCache, TheSavedResultsIndexFollowsTheFolders) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = one_metric(request_from(stored));
     const std::filesystem::path cache = folder / "cache";
     touch(folder / "s.mp4", "s");
     std::vector<std::filesystem::path> saved;
@@ -1779,7 +1786,7 @@ TEST(MetricCache, SettingsCountStopsWhenAsked) {
 TEST(MetricCache, ManySavedComparisonsAreDeletedAtOnce) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
-    const AnalysisRequest request = request_from(stored);
+    const AnalysisRequest request = one_metric(request_from(stored));
     const std::filesystem::path cache = folder / "cache";
     touch(folder / "s.mp4", "s");
     for (const char* name : {"a.mp4", "b.mp4", "c.mp4"}) {
@@ -2877,28 +2884,22 @@ TEST(MetricCache, ScoresOfAnOlderBlackBarRuleAreReadAsSaved) {
 // one it kept as it was saved. Outside Windows only scores that say so are
 // taken, from the saved scores or kept from a run file (a comparison saved
 // before 2.3: none); Windows takes them all, as before. A kept score that
-// says nothing never replaces a saved one that says it.
-TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutsideWindows) {
-    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
-    const test::Folder folder;
-    touch(folder / "s.mp4", "s");
-    touch(folder / "t.mp4", "t");
-    // A frame metric and a sequence one, whose files carry the mark each way:
-    // every file saved costs a write, and the test saves a dozen times.
-    AnalysisRequest request = request_from(stored);
-    std::erase_if(request.metrics,
-                  [](const MetricRequestSpec& spec) { return spec.key != "vmaf" && spec.key != "cvvdp"; });
-    ASSERT_EQ(request.metrics.size(), 2u);
-    const ComparisonResult reference = test::result_from(stored.at("result"));
-#ifdef _WIN32
-    const bool marks_count = false;
-#else
-    const bool marks_count = true;
-#endif
+// says nothing never replaces a saved one that says it. Three tests, as every
+// file saved costs a write (a few ms on Windows).
+class Av1GrainMark : public ::testing::Test {
+protected:
+    Av1GrainMark() {
+        touch(folder / "s.mp4", "s");
+        touch(folder / "t.mp4", "t");
+        // A frame metric and a sequence one, whose files carry the mark each way.
+        std::erase_if(request.metrics,
+                      [](const MetricRequestSpec& spec) { return spec.key != "vmaf" && spec.key != "cvvdp"; });
+    }
+
     // The result with its test video `codec`, its grain `grain` (nothing: not
     // known) scored with it unless `without`, and every score marked `mark`.
-    const auto made = [&](const std::string& codec, std::optional<unsigned> grain, bool without,
-                          std::optional<bool> mark) {
+    ComparisonResult made(const std::string& codec, std::optional<unsigned> grain, bool without,
+                          std::optional<bool> mark) const {
         ComparisonResult result = reference;
         result.distorted_info.codec_name = codec;
         result.distorted_info.film_grain = grain;
@@ -2919,12 +2920,21 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
         }
         result.metric_results = std::move(scores);
         return result;
-    };
+    }
+    std::filesystem::path store(const ComparisonResult& result) const {
+        return store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t",
+                            request.metrics);
+    }
+    // How many scores load.
+    std::size_t loaded() const {
+        const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
+                                        request.metrics, request.perceptual_backends);
+        return loaded ? loaded->first.metric_results.keys().size() : 0;
+    }
     // Whether each saved file has the mark, and how many scores load.
-    const auto saved = [&](const ComparisonResult& result) {
+    std::pair<bool, std::size_t> saved(const ComparisonResult& result) const {
         std::filesystem::remove_all(folder / "cache");
-        const std::filesystem::path directory = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
-                                                             request.recipe, result, "t", request.metrics);
+        const std::filesystem::path directory = store(result);
         std::set<bool> marked;
         for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(directory)) {
             if (entry.path().extension() == ".npz") {
@@ -2945,11 +2955,23 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
         }
         EXPECT_EQ(marked.size(), 1u);
         return std::pair(marked.contains(true), count);
-    };
-    const std::size_t all = request.metrics.size();
-    const unsigned av1 = film_grain_av1;
+    }
 
-    // Made by this run: marked as the pair says, and taken.
+#ifdef _WIN32
+    static constexpr bool marks_count = false;
+#else
+    static constexpr bool marks_count = true;
+#endif
+    static constexpr unsigned av1 = film_grain_av1;
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    AnalysisRequest request = request_from(stored);
+    const ComparisonResult reference = test::result_from(stored.at("result"));
+};
+
+TEST_F(Av1GrainMark, ThoseThisRunMadeAreMarkedAsThePairSays) {
+    ASSERT_EQ(request.metrics.size(), 2u);
+    const std::size_t all = request.metrics.size();
     EXPECT_EQ(saved(made("av1", av1, false, std::nullopt)), std::pair(true, all));
     EXPECT_EQ(saved(made("av1", av1, true, std::nullopt)), std::pair(false, all));  // left out: its own identity
     EXPECT_EQ(saved(made("av1", 0u, false, std::nullopt)), std::pair(false, all));   // no grain
@@ -2958,15 +2980,18 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
     // Grain not known (a scan that failed): decoded as dav1d decodes it, so
     // marked and taken.
     EXPECT_EQ(saved(made("av1", std::nullopt, false, std::nullopt)), std::pair(true, all));
+}
+
+TEST_F(Av1GrainMark, KeptOnesStayAsSavedAndNeverUnmarkASavedOne) {
+    const std::size_t all = request.metrics.size();
     // Kept from an earlier result: as it was saved.
-    EXPECT_EQ(saved(made("av1", av1, false, false)), std::pair(false, marks_count ? 0 : all));
+    EXPECT_EQ(saved(made("av1", av1, false, false)),std::pair(false, marks_count ? 0 : all));
     EXPECT_EQ(saved(made("av1", std::nullopt, false, true)), std::pair(true, all));
     // A run file's scores (unmarked) stored again over the marked ones: the
     // saved ones keep their mark, and still load everywhere; over unusable
     // ones they are written.
     saved(made("av1", av1, false, std::nullopt));
-    const std::filesystem::path again = store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4",
-                                                     request.recipe, made("av1", av1, false, false), "t", request.metrics);
+    const std::filesystem::path again = store(made("av1", av1, false, false));
     for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(again)) {
         if (entry.path().extension() == ".npz") {
             const nlohmann::json metadata =
@@ -2974,9 +2999,7 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
             EXPECT_EQ(metadata.value("av1_grain_dav1d", 0), 1) << entry.path().filename().string();
         }
     }
-    const auto kept_marked = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                         request.metrics, request.perceptual_backends);
-    EXPECT_EQ(kept_marked ? kept_marked->first.metric_results.keys().size() : 0, all);
+    EXPECT_EQ(loaded(), all);
     // A marked file of another format (unusable) is replaced as before.
     for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(again)) {
         if (entry.path().extension() == ".npz") {
@@ -2988,8 +3011,7 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
                 << npz_bytes({arrays.begin(), arrays.end()});
         }
     }
-    store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                 made("av1", av1, false, false), "t", request.metrics);
+    store(made("av1", av1, false, false));
     for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(again)) {
         if (entry.path().extension() == ".npz") {
             const nlohmann::json metadata =
@@ -2998,19 +3020,17 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
             EXPECT_FALSE(metadata.contains("av1_grain_dav1d")) << entry.path().filename().string();
         }
     }
+}
 
+TEST_F(Av1GrainMark, OnlyMarkedOnesCountOutsideWindows) {
+    const std::size_t all = request.metrics.size();
     // A context saved before 2.3 (no film grain written) asks for the mark
     // outside Windows: the same unmarked scores no longer load there.
-    std::filesystem::remove_all(folder / "cache");
-    const std::filesystem::path directory =
-        store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                     made("hevc", std::nullopt, false, std::nullopt), "t", request.metrics);
+    const std::filesystem::path directory = store(made("hevc", std::nullopt, false, std::nullopt));
     nlohmann::json context = nlohmann::json::parse(*platform::read_file(directory / "context.json"));
     context["distorted_info"]["codec_name"] = "av1";
     touch(directory / "context.json", context.dump());
-    const auto old = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, request.metrics,
-                                 request.perceptual_backends);
-    EXPECT_EQ(old ? old->first.metric_results.keys().size() : 0, marks_count ? 0 : all);
+    EXPECT_EQ(loaded(), marks_count ? 0 : all);
     // An AV1 video's grain in another shape: not known either. A video with no
     // codec named makes the context unreadable on every system
     // (video_info_from_dict, as the Python app's): nothing loads.
@@ -3021,9 +3041,7 @@ TEST(MetricCache, AnAv1PairsScoresSayTheirGrainWasDav1dsAndOnlyThoseCountOutside
         nlohmann::json odd = context;
         change(odd["distorted_info"]);
         touch(directory / "context.json", odd.dump());
-        const auto loaded = load_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe,
-                                        request.metrics, request.perceptual_backends);
-        EXPECT_EQ(loaded ? loaded->first.metric_results.keys().size() : 0, expected);
+        EXPECT_EQ(loaded(), expected);
     }
 
     // A run's scores kept for its next run: outside Windows not a run file's
