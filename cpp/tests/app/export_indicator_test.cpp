@@ -16,6 +16,7 @@
 
 #include "file_writes.h"
 #include "test_session.h"
+#include "theme.h"
 
 namespace vml::app {
 namespace {
@@ -113,19 +114,22 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     EXPECT_FALSE(indicator.isVisible());
 }
 
-// A save that left something out (a video's weak segments) says so beside its
-// files, and stays until clicked: a done note doesn't replace it.
-TEST(ExportIndicator, ASavesNoteOfWhatItLeftOutStays) {
+// A save that left something out (a video's weak segments, by rules with no
+// condition) says so beside its files, plainly, not in the failure colour,
+// and goes as a save does: it isn't kept, so a done note replaces it and Esc
+// has nothing to dismiss.
+TEST(ExportIndicator, ASavesNoteOfWhatItLeftOutFadesAsTheSaveDoes) {
     ExportIndicator indicator;
     indicator.show();
     indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}, "a.mkv's weak segments weren't exported."});
     EXPECT_FALSE(indicator.failed());
     EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
     EXPECT_TRUE(indicator.text().contains("weak segments weren't exported."));
-    indicator.show_note("Settings saved.");
-    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    EXPECT_FALSE(indicator.text().contains(theme::color("failed").name()));
     QTest::keyClick(indicator.findChild<QLabel*>(), Qt::Key_Escape);
-    EXPECT_FALSE(indicator.isVisible());
+    EXPECT_TRUE(indicator.isVisible());  // not kept: nothing for Esc to dismiss
+    indicator.show_note("Settings saved.");
+    EXPECT_FALSE(indicator.text().contains("Saved a.zip"));
 }
 
 // A long line (a path, a long translation) is cut, all of it in the tooltip:

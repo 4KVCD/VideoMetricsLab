@@ -193,7 +193,7 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
     failed_ = !outcome.error.isEmpty();
     state_ = failed_ ? State::failed : State::saved;
     show_text();
-    if (stays()) {  // a failure, or a note of what the files leave out
+    if (stays()) {  // a failure
         fade_timer_->stop();
     } else {
         fade_timer_->start();
@@ -257,10 +257,7 @@ void ExportIndicator::show_text() {
         case State::saved:
             return QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
                        .arg(theme::color("good").name(), fit(saved_text(outcome_.files)).toHtmlEscaped()) +
-                   (outcome_.note.isEmpty() ? QString()
-                                            : dot + QStringLiteral("<span style=\"color: %1;\">%2</span>")
-                                                        .arg(theme::color("failed").name(),
-                                                             fit(outcome_.note).toHtmlEscaped())) +
+                   (outcome_.note.isEmpty() ? QString() : dot + fit(outcome_.note).toHtmlEscaped()) +
                    dot + link(QStringLiteral("open"), app::tr("Open folder"));
         case State::failed:
             if (note_failed_) {  // a note's: the cross and the line, all of it in the tooltip
@@ -297,9 +294,7 @@ void ExportIndicator::show_text() {
         break;
     case State::saved:
         tooltip = outcome_.files.join(QLatin1Char('\n')) +
-                  (outcome_.note.isEmpty() ? QString()
-                                           : QStringLiteral("\n\n") + outcome_.note + QStringLiteral("\n\n") +
-                                                 app::tr("Click to dismiss."));
+                  (outcome_.note.isEmpty() ? QString() : QStringLiteral("\n\n") + outcome_.note);
         break;
     case State::failed:
         tooltip = note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_) : outcome_.details;
@@ -348,8 +343,7 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
 }
 
 bool ExportIndicator::stays() const {
-    return state_ == State::failed || state_ == State::kept_note ||
-           (state_ == State::saved && !outcome_.note.isEmpty());
+    return state_ == State::failed || state_ == State::kept_note;
 }
 
 void ExportIndicator::dismiss_failure() {
