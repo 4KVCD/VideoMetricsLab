@@ -112,7 +112,7 @@ void Exports::submit(const QString& description, std::function<QStringList()> wr
                 if (!quiet) {
                     report({*written, {}, {}, note});
                 } else if (!note.isEmpty()) {
-                    indicator_.show_note(note, ExportIndicator::Note::failed);
+                    indicator_.show_note(note, ExportIndicator::Note::info);  // nothing failed: it fades
                 }
                 return;
             }
@@ -265,12 +265,14 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
 
 void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic) {
     if (plan.files.empty() && plan.frames.empty() && !plan.graphs) {
-        // The note says why, where it is what was left out.
+        // The note says why, where it is what was left out: the user's own
+        // export is refused with it; after a run it is said plainly, fading,
+        // as nothing failed.
         if (!automatic) {
             const QString nothing = app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.");
             report(refused_export(plan.note.isEmpty() ? nothing : nothing + ' ' + plan.note));
         } else if (!plan.note.isEmpty()) {
-            indicator_.show_note(plan.note, ExportIndicator::Note::failed);
+            indicator_.show_note(plan.note, ExportIndicator::Note::info);
         }
         return;
     }

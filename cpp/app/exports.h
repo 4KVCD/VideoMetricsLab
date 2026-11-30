@@ -80,8 +80,8 @@ public:
     // Writes an export off the window's thread, the indicator saying
     // "Saving..." until `write` has run, then the files it gives, or why it
     // failed. `quiet` (the after-run export): only a failure is said.
-    // `note`: what the export left out, said with its files (or, quiet,
-    // alone).
+    // `note`: what the export left out, said plainly with its files (or,
+    // quiet, alone), fading as they do.
     void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
                 const QString& note = {});
     // What every tab's save buttons save by: the export folder and Settings'
