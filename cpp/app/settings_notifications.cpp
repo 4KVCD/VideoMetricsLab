@@ -68,6 +68,13 @@ QString fields_help() {
 
 }  // namespace
 
+void SettingsPanel::save_pending_edit() {
+    if (template_typing_ != nullptr && template_typing_->isActive()) {
+        template_typing_->stop();
+        on_edited();
+    }
+}
+
 QWidget* SettingsPanel::build_notifications_page() {
     test_notifier_ = new Notifier(this);
     connect(test_notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {

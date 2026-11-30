@@ -105,6 +105,9 @@ public:
     // saved results) and says so at the top of the panel; the rest stays
     // editable. The window calls it as a run starts and ends.
     void set_run_active(bool active);
+    // Saves a notification template still being typed (saved once typing
+    // pauses): the window is closing.
+    void save_pending_edit();
     // Settings.theme set to `value` ("", "light" or "dark") as its choice in
     // Settings > Appearance would: saved and applied (the title bar's theme
     // menu).

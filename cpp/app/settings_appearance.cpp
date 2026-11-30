@@ -109,6 +109,12 @@ QWidget* SettingsPanel::build_appearance_page() {
         new QRegularExpressionValidator(QRegularExpression(QStringLiteral("#?[0-9A-Fa-f]{0,6}")), accent_hex));
     accent_hex->setFixedWidth(accent_hex->fontMetrics().horizontalAdvance(QStringLiteral("#MMMMMM")) + 24);
     connect(accent_hex, &QLineEdit::editingFinished, this, [this] {
+        // Only what was typed: the box shows the system's or the look's
+        // accent where none is chosen, which tabbing through (focus out) or
+        // Enter would otherwise save as a colour of one's own.
+        if (!accent_hex->isModified()) {
+            return;
+        }
         QString typed = accent_hex->text().trimmed().toLower();
         if (!typed.startsWith('#')) {
             typed.prepend('#');

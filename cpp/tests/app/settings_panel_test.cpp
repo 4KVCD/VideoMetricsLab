@@ -389,13 +389,16 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     }
 
 
-    panel.accent_hex->setText("123ABC");
-    emit panel.accent_hex->editingFinished();
+    const auto type_accent = [&panel](const QString& text) {  // as typed: the box marked modified
+        panel.accent_hex->setText(text);
+        panel.accent_hex->setModified(true);
+        emit panel.accent_hex->editingFinished();
+    };
+    type_accent("123ABC");
     EXPECT_EQ(settings.accent_colour, "#123abc");
     EXPECT_EQ(panel.accent_buttons->checkedButton(), nullptr);  // one of one's own: no disc
     EXPECT_EQ(panel.accent_hex->text(), "#123ABC");
-    panel.accent_hex->setText("#12");
-    emit panel.accent_hex->editingFinished();
+    type_accent("#12");
     EXPECT_EQ(settings.accent_colour, "#123abc");  // not a colour: kept
     EXPECT_EQ(panel.accent_hex->text(), "#123ABC");
 
@@ -404,6 +407,9 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     system->click();
     EXPECT_EQ(settings.accent_colour, "");
     EXPECT_EQ(panel.accent_hex->text(), QApplication::palette().color(QPalette::Accent).name().toUpper());
+    // Tabbed through, the system's accent it shows is not taken as one of one's own.
+    emit panel.accent_hex->editingFinished();
+    EXPECT_EQ(settings.accent_colour, "");
 
     const QList<QAbstractButton*> modes = panel.theme_buttons->buttons();
     ASSERT_EQ(modes.size(), 3);  // the system's, Light, Dark
