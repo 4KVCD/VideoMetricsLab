@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "resolved_paths.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
 
@@ -23,14 +24,18 @@ std::shared_ptr<VideoReads> read_videos(const QStringList& paths, VideoReader& r
     // only; the reader's threads merely hold them.
     const auto told = std::make_shared<const ReadAnswers>(std::move(answers));
     VideoReads::Listener listener;
-    if (told->probed) {
-        listener.read = [post, told, paths](std::size_t index, const VideoRead& read) {
+    listener.read = [post, told, paths, files](std::size_t index, const VideoRead& read) {
+        // Its path resolved here, off the window's thread: the window's keys
+        // for it (resolved_paths.h) are then found, not read from a share
+        // that may be slow to answer.
+        resolved_path(files[index]);
+        if (told->probed) {
             post([told, probed = Probed{paths[static_cast<qsizetype>(index)], read.info,
                                         read.info ? QString() : QString::fromStdString(read.error())}] {
                 told->probed(probed);
             });
-        };
-    }
+        }
+    };
     if (told->lane_probed) {
         listener.all_read = [post, told] { post([told] { told->lane_probed(); }); };
     }
