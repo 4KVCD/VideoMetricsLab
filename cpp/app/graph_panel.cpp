@@ -86,6 +86,19 @@ int first_mean_column() { return 1; }
 
 bool worst_is_high(const MetricDefinition& metric) { return metric.direction == MetricDirection::lower_is_better; }
 
+// A graph that names no metric (nothing scored yet): no axis name, and a
+// plain name for screen readers, which otherwise read the axis name.
+void unname_chart(ChartWidget& chart) {
+    chart.set_y_axis_label(QString());
+    chart.setAccessibleName(app::tr("Graph"));
+}
+
+// A metric's graph's vertical axis name; a lower-is-better metric's says so.
+QString axis_title(const MetricDefinition& metric) {
+    const QString axis = qt_text(metric.axis_label);
+    return worst_is_high(metric) ? app::tr("{axis_label} (lower is better)", {{"axis_label", axis}}) : axis;
+}
+
 // How long a text is as Python counts it: in characters, not UTF-16 units.
 int length_of(const QString& text) { return static_cast<int>(text.toUcs4().size()); }
 
@@ -373,10 +386,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     // A lower-is-better metric is drawn upside down (0 at the top), so that a
     // better encode sits higher on every page, and its bad frames hang down
     // as dips, as VMAF's do.
-    const QString axis = qt_text(metric.axis_label);
-    chart_ = new ChartWidget(worst_is_high(metric) ? app::tr("{axis_label} (lower is better)", {{"axis_label", axis}})
-                                                   : axis,
-                             metric.fixed_y_max, worst_is_high(metric));
+    chart_ = new ChartWidget(axis_title(metric), metric.fixed_y_max, worst_is_high(metric));
     chart_->set_range_selection(true);  // Shift+drag selects frames (GraphPanel::on_range_dragged)
     layout->addWidget(chart_, 1);
 
@@ -1535,8 +1545,10 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     auto* pills_row = new QHBoxLayout;
     pills_row->setContentsMargins(0, 0, 0, 6);
     pills_row->addWidget(metric_pills_, 1);
+    pills_row->addStretch(0);  // the room, while the pills are hidden (show_metric_names): Save graph keeps its size
     pills_row->addWidget(graph_save_, 0, Qt::AlignTop);
     graph_layout->addLayout(pills_row);
+    show_metric_names(false);  // nothing scored yet
     graph_layout->addWidget(tabs_);
     root->addWidget(graph_card, 1);
     root->addWidget(build_action_bar());
@@ -1562,8 +1574,34 @@ MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
     page->chart().setContextMenuPolicy(Qt::CustomContextMenu);
     connect(&page->chart(), &QWidget::customContextMenuRequested, this,
             [this, page](const QPoint& position) { show_graph_menu(*page, position); });
+    if (!metrics_named_) {
+        unname_chart(page->chart());  // no metric scored yet (show_metric_names)
+    }
     pages_[std::string(metric.key)] = page;
     return page;
+}
+
+void GraphPanel::show_metric_names(bool named) {
+    // With nothing scored the tab still holds a page, the preferred metric's
+    // (select_available_metric), but names no metric: neither its pill nor
+    // its graph's axis. Shown, it named a metric with no scores, maybe one
+    // not part of the run, over an empty graph (issue #320).
+    metrics_named_ = named;
+    if (metric_pills_ != nullptr) {
+        metric_pills_->setVisible(named);
+    }
+    for (const auto& [key, page] : pages_) {
+        if (named) {
+            page->chart().set_y_axis_label(axis_title(*find_metric(key)));  // its accessible name too
+        } else {
+            unname_chart(page->chart());
+        }
+    }
+}
+
+void GraphPanel::set_run_active(bool active) {
+    run_active_ = active;
+    update_metric_hint();  // with nothing scored, the hint says scores are coming
 }
 
 void GraphPanel::on_tab_changed(int index) {
@@ -1617,7 +1655,9 @@ void GraphPanel::update_metric_hint() {
     const MetricDefinition& metric = current_metric();
     QStringList parts;
     if (scored_metrics().empty()) {
-        parts << app::tr("Calculate metrics or import a run file to view graphs.");
+        // During a run its scores are on the way: not a call to start one.
+        parts << (run_active_ ? app::tr("The graphs appear here as each metric's scores arrive.")
+                              : app::tr("Calculate metrics or import a run file to view graphs."));
     } else {
         parts << metric_tip(std::string(metric.key)).section(QStringLiteral("\n\n"), 0, 0);
         if (metric.can_be_infinite()) {
@@ -1645,7 +1685,8 @@ bool GraphPanel::select_available_metric() {
     for (const std::string& key : scored_metrics()) {
         shown.push_back(find_metric(key));
     }
-    if (shown.empty()) {
+    const bool scored = !shown.empty();
+    if (!scored) {
         shown.push_back(&preferred);
     }
     const MetricDefinition& current =
@@ -1658,6 +1699,7 @@ bool GraphPanel::select_available_metric() {
     selecting_available_metric_ = true;
     tabs_->setCurrentIndex(static_cast<int>(at - shown_metrics_.begin()));
     selecting_available_metric_ = false;
+    show_metric_names(scored);
     update_metric_hint();
     return changed;
 }

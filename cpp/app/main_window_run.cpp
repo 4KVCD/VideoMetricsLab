@@ -758,6 +758,7 @@ void MainWindow::set_run_ui_active(bool active) {
         }
     }
     saved_results_panel_->set_run_active(active, run_pairs);
+    graph_panel_->set_run_active(active);  // its hint, while nothing is scored
     if (active && rows_.reference()) {
         // And the folders the run reads and saves them in, found as its saves
         // will find them (recipe_directory): a file moved, renamed or copied
