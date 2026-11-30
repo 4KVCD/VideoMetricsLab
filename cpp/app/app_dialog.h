@@ -44,6 +44,8 @@ protected:
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
 
 private:
+    void center_over_parent();
+
     QWidget* body_ = nullptr;
 #ifdef _WIN32
     TitleBar* bar_ = nullptr;

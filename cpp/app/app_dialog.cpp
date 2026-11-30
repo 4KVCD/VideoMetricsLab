@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QIconEngine>
@@ -12,7 +13,10 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
+#include <QShowEvent>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include <algorithm>
 
@@ -41,12 +45,58 @@ AppDialog::AppDialog(QWidget* parent, const QString& title) : QDialog(parent) {
 }
 
 void AppDialog::showEvent(QShowEvent* event) {
+    // Read before QDialog::showEvent, which clears it: a dialog its maker
+    // has moved stays where it was put.
+    const bool placed = testAttribute(Qt::WA_Moved);
 #ifdef _WIN32
     if (bar_ != nullptr) {
         bar_->attach();  // the native window is made now
     }
 #endif
     QDialog::showEvent(event);
+    if (!event->spontaneous() && !placed) {
+        center_over_parent();
+    }
+}
+
+void AppDialog::center_over_parent() {
+    // QDialog centres a dialog on its parent window's mapToGlobal(0, 0).
+    // A maximized window's corner lies a few pixels off its screen, and with
+    // another screen to its left or above, Qt 6.12 maps that point through
+    // the other screen's origin (-2,-2 came back as -928,-421 at 175 %): the
+    // dialog opened at the screen's top-left corner. The parent's frame
+    // geometry needs no mapping. Done after Qt's placement, which it replaces.
+    if (parentWidget() == nullptr) {
+        return;
+    }
+    const QWidget* parent = parentWidget()->window();
+    if (!parent->isVisible()) {
+        return;  // its geometry may not be its own yet: Qt's placement stands
+    }
+    const QRect over = parent->frameGeometry();
+    QScreen* screen = QGuiApplication::screenAt(over.center());
+    if (screen == nullptr) {
+        screen = parent->screen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    // On the parent's screen first, so the move is read at that screen's
+    // scale where the screens' scales differ (as Qt's placement does).
+    if (QWindow* handle = windowHandle(); handle != nullptr && handle->screen() != screen) {
+        handle->setScreen(screen);
+    }
+    const QRect free = screen->availableGeometry();
+    QRect own = frameGeometry();
+    own.moveCenter(over.center());
+    // Kept on the screen; a dialog taller or wider than it keeps its title
+    // bar and left edge in view.
+    own.moveRight(std::min(own.right(), free.right()));
+    own.moveBottom(std::min(own.bottom(), free.bottom()));
+    own.moveLeft(std::max(own.left(), free.left()));
+    own.moveTop(std::max(own.top(), free.top()));
+    move(own.topLeft());
+    setAttribute(Qt::WA_Moved, false);  // centred again when shown again, as Qt does
 }
 
 bool AppDialog::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
