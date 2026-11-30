@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Az összehasonlítási fájlok nincsenek megnyitva",
   "Graph": "Grafikon",
   "Shown, as the comparison asks for them: {metrics}": "Megjelenítve, mert az összehasonlítás kéri őket: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "A grafikonok itt jelennek meg, amint megérkeznek az egyes metrikák értékei.",
+  "Graphs appear here as each metric's scores arrive.": "A grafikonok itt jelennek meg, amint megérkeznek az egyes metrikák értékei.",
   "{count} canceled": "{count} megszakítva",
   "{count} not started": "{count} nem indult el",
   "Not started": "Nem indult el"

@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "ไม่ได้เปิดไฟล์การเปรียบเทียบ",
   "Graph": "กราฟ",
   "Shown, as the comparison asks for them: {metrics}": "แสดงแล้ว เนื่องจากการเปรียบเทียบต้องการ: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "กราฟจะปรากฏที่นี่เมื่อคะแนนของแต่ละเมตริกมาถึง",
+  "Graphs appear here as each metric's scores arrive.": "กราฟจะปรากฏที่นี่เมื่อคะแนนของแต่ละเมตริกมาถึง",
   "{count} canceled": "ยกเลิก {count}",
   "{count} not started": "ยังไม่เริ่ม {count}",
   "Not started": "ยังไม่เริ่ม"

@@ -709,7 +709,12 @@ const MetricCurve* MetricPage::curve(int series_id) const {
     return found == curves_.end() ? nullptr : &found->second;
 }
 
-void MetricPage::update_no_data_label() { no_data_label_->setVisible(curves_.empty()); }
+void MetricPage::set_metric_named(bool named) {
+    metric_named_ = named;
+    update_no_data_label();
+}
+
+void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves_.empty()); }
 
 void MetricPage::fit_hover_label() {
     // The readout sized to the widest and tallest text it can show, from the
@@ -1576,6 +1581,7 @@ MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
             [this, page](const QPoint& position) { show_graph_menu(*page, position); });
     if (!metrics_named_) {
         unname_chart(page->chart());  // no metric scored yet (show_metric_names)
+        page->set_metric_named(false);
     }
     pages_[std::string(metric.key)] = page;
     return page;
@@ -1584,8 +1590,9 @@ MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
 void GraphPanel::show_metric_names(bool named) {
     // With nothing scored the tab still holds a page, the preferred metric's
     // (select_available_metric), but names no metric: neither its pill nor
-    // its graph's axis. Shown, it named a metric with no scores, maybe one
-    // not part of the run, over an empty graph (issue #320).
+    // its graph's axis, nor the note under the graph that no line has its
+    // data. Shown, they named a metric with no scores, maybe one not part of
+    // the run, over an empty graph (issue #320).
     const bool changed = named != metrics_named_;
     metrics_named_ = named;
     if (changed && stats_table_ != nullptr && stats_hint_ != nullptr) {
@@ -1600,6 +1607,7 @@ void GraphPanel::show_metric_names(bool named) {
         } else {
             unname_chart(page->chart());
         }
+        page->set_metric_named(named);
     }
 }
 
@@ -1660,7 +1668,7 @@ void GraphPanel::update_metric_hint() {
     QStringList parts;
     if (scored_metrics().empty()) {
         // During a run its scores are on the way: not a call to start one.
-        parts << (run_active_ ? app::tr("The graphs appear here as each metric's scores arrive.")
+        parts << (run_active_ ? app::tr("Graphs appear here as each metric's scores arrive.")
                               : app::tr("Calculate metrics or import a run file to view graphs."));
     } else {
         parts << metric_tip(std::string(metric.key)).section(QStringLiteral("\n\n"), 0, 0);

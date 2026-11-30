@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Arquivos de comparação não abertos",
   "Graph": "Gráfico",
   "Shown, as the comparison asks for them: {metrics}": "Exibidas, pois a comparação as pede: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "Os gráficos aparecem aqui à medida que chegam as pontuações de cada métrica.",
+  "Graphs appear here as each metric's scores arrive.": "Os gráficos aparecem aqui à medida que chegam as pontuações de cada métrica.",
   "{count} canceled": "{count} cancelados",
   "{count} not started": "{count} não iniciados",
   "Not started": "Não iniciado"

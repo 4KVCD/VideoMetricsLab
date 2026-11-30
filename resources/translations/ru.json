@@ -1585,7 +1585,7 @@
   "Comparison files not opened": "Файлы сравнения не открыты",
   "Graph": "График",
   "Shown, as the comparison asks for them: {metrics}": "Показаны, так как их запрашивает сравнение: {metrics}",
-  "The graphs appear here as each metric's scores arrive.": "Графики появятся здесь по мере поступления оценок каждой метрики.",
+  "Graphs appear here as each metric's scores arrive.": "Графики появятся здесь по мере поступления оценок каждой метрики.",
   "{count} canceled": "{count} отменено",
   "{count} not started": "{count} не начато",
   "Not started": "Не начато"
