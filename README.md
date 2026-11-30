@@ -71,6 +71,13 @@ shows both test values and their signed delta at the same moment.
 
 ![VMAF graph, statistics, and per-frame delta for two test encodes](docs/screenshots/02-metric-graphs.png)
 
+## Worst Frames
+
+See each encode's worst frames and weak stretches on a graph and in lists, and step through them in Video
+Compare.
+
+![Worst Frames tab with the VVC encode's lowest-scoring frames and weak stretches](docs/screenshots/06-worst-frames.png)
+
 ## Video Compare
 
 Switch instantly between the reference and test encodes during playback, or
@@ -90,6 +97,12 @@ See how much bitrate one encoder saves over another at the same quality, for eve
 have scored or a CSV file.
 
 ![BD-rate tab with x265 against x264 on four test clips, and one clip's rate curves](docs/screenshots/05-bd-rate.png)
+
+## Saved Results
+
+Every comparison you have scored, to open, export or delete without adding the videos again.
+
+![Saved Results tab listing the scored comparisons of the four test encodes](docs/screenshots/07-saved-results.png)
 
 ## Quick start
 
