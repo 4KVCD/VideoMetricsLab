@@ -1281,7 +1281,13 @@ void VideoCompareView::pool_status() {
                         only_the_app_adds(effective_film_grain(frame_video_info(*comparison_, FrameSide::distorted))))) {
         said += QString::fromUtf8(" \xC2\xB7 ") + QString::fromUtf8(N_("film grain not shown (FFmpeg playback)"));
     }
-    if (sound_held_back_ && wanted_playing_) {
+    if (!series_.empty() && series_.front().source_info.has_audio == false) {
+        // No soundtrack to play (start_audio), in native playback's words
+        // (native_soundtrack.cpp); the frame line says it while Audio is
+        // ticked.
+        said += QString::fromUtf8(" \xC2\xB7 audio unavailable \xC2\xB7 ") +
+                QStringLiteral("the reference has no audio track VideoMetricsLab plays");
+    } else if (sound_held_back_ && wanted_playing_) {
         // The frames come slower than real time: the sound would run ahead
         // of them, so it waits until they keep up (fell_behind).
         said += QString::fromUtf8(" \xC2\xB7 audio unavailable \xC2\xB7 the video plays slower than real time");
@@ -1327,6 +1333,12 @@ void VideoCompareView::start_audio(long long frame) {
         frame = std::max(0LL, static_cast<long long>(std::nearbyint(presented_ / series_.front().fps * source.fps)));
     }
     stop_audio();
+    if (source.source_info.has_audio == false) {
+        // Nothing to play: ffplay would only fail ("Failed to open file ... or
+        // configure filtergraph"). The status says why (pool_status).
+        log_sound("not started: the reference has no audio track");
+        return;
+    }
     const std::optional<std::filesystem::path> ffplay = ffplay_beside(ffmpeg_());
     if (!ffplay) {
         // Said once: without it, a silent Video Compare left nothing in the
@@ -1390,7 +1402,8 @@ void VideoCompareView::check_audio_ended() {
     if (const std::size_t line = error.rfind('\n'); line != std::string::npos) {
         error.erase(0, line + 1);
     }
-    log_sound("ended by itself (ffplay's exit code " + std::to_string(audio_->wait()) + ")" +
+    // wait_for found its end: its exit code is there without a wait.
+    log_sound("ended by itself (ffplay's exit code " + std::to_string(audio_->wait_untold()) + ")" +
               (error.empty() ? std::string() : ": " + error));
     audio_.reset();
 }

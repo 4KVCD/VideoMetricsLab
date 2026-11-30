@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <condition_variable>
@@ -19,11 +20,16 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 #include "test_videos.h"
 #include "vml/ffprobe.h"
+#include "vml/platform/blocking_calls.h"
+#include "vml/platform/process.h"
 #include "vml/platform/system.h"
 
 namespace vml::app {
@@ -113,6 +119,12 @@ protected:
     static const FramePixels& shown(const StreamSurface& surface) { return surface.pixels_; }
     static const StreamSurface& source_surface(const VideoCompareView& view) { return *view.source_surface_; }
     static const StreamSurface& distorted_surface(const VideoCompareView& view) { return *view.distorted_surface_; }
+    static void play_sound(VideoCompareView& view, platform::ChildProcess player) {
+        view.audio_.emplace(std::move(player));
+    }
+    static bool sound_playing(const VideoCompareView& view) { return view.audio_.has_value(); }
+    static void check_audio_ended(VideoCompareView& view) { view.check_audio_ended(); }
+    static const std::string& logged_sound(const VideoCompareView& view) { return view.logged_sound_; }
 
     // Lets the events run until `done`, for at most 30 seconds.
     static bool wait_until(const std::function<bool()>& done) {
@@ -559,6 +571,56 @@ TEST_F(PlaybackTest, SoundHeldBackForSlowFramesIsSaid) {
     ASSERT_TRUE(last_status(*view).contains(held));
     view->set_audio_enabled(false);
     EXPECT_FALSE(last_status(*view).contains(held)) << last_status(*view).toStdString();
+}
+
+// ffplay found ended by itself is logged with its exit code and last error
+// line, read without a blocking call on the window's thread: a second wait
+// for its end was logged as one on every play to the end (KI-4).
+TEST_F(PlaybackTest, SoundThatEndedByItselfIsLoggedWithoutABlockingCall) {
+    const auto view = make_view(1);
+    platform::ChildProcess player = platform::ChildProcess::start({VML_TEST_CHILD, "echo"});  // exits with 3
+    ASSERT_TRUE(player.wait_for(std::chrono::seconds(30)));
+    play_sound(*view, std::move(player));
+    std::vector<std::string> told;
+    platform::watch_blocking_calls(std::this_thread::get_id(),
+                                   [&told](std::string_view what) { told.emplace_back(what); });
+    check_audio_ended(*view);
+    platform::watch_blocking_calls({}, {});
+    EXPECT_EQ(told, std::vector<std::string>{});
+    EXPECT_FALSE(sound_playing(*view));
+    EXPECT_EQ(logged_sound(*view), "ended by itself (ffplay's exit code 3): to standard error");
+}
+
+// A reference without an audio stream: no ffplay is started for it (it could
+// only fail to open the soundtrack), and the status says why, in native
+// playback's words. One whose streams were not read starts it as before.
+TEST_F(PlaybackTest, NoSoundIsStartedForAReferenceWithoutAudio) {
+    const QString why =
+        QString::fromUtf8("audio unavailable \xC2\xB7 the reference has no audio track VideoMetricsLab plays");
+    // An "ffplay" beside this FFmpeg that cannot start: one start tried says so.
+    std::ofstream(folder_ / "ffplay.exe").put('\0');
+    for (const std::optional<bool> has_audio : {std::optional(false), std::optional<bool>()}) {
+        SCOPED_TRACE(has_audio ? "no audio" : "not read");
+        const std::string ffmpeg = platform::path_text(folder_ / "ffmpeg.exe");
+        VideoCompareView view([ffmpeg] { return ffmpeg; }, zoom_);
+        view.make_decoder = [](const FrameComparison&, FrameSide, long long start, const PreviewColorSettings&,
+                               std::optional<Size>, QObject* parent) { return new FakeDecoder(start, parent); };
+        items_ = series(1);
+        items_.front().source_info.has_audio = has_audio;
+        ASSERT_TRUE(view.load(items_.front(), 1000, false, {}, items_, true));
+        view.set_playing(true);
+        view.set_audio_enabled(true);  // while playing: the soundtrack starts at once
+        if (has_audio) {
+            EXPECT_EQ(logged_sound(view), "not started: the reference has no audio track");
+            EXPECT_FALSE(sound_playing(view));
+            EXPECT_TRUE(last_status(view).contains(why)) << last_status(view).toStdString();
+        } else {
+            // Tried: "could not start ffplay" (Windows refuses the file at once).
+            EXPECT_TRUE(logged_sound(view).find("ffplay") != std::string::npos) << logged_sound(view);
+            EXPECT_FALSE(last_status(view).contains(why)) << last_status(view).toStdString();
+        }
+        view.set_playing(false);
+    }
 }
 
 }  // namespace vml::app

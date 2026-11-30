@@ -112,6 +112,21 @@ TEST(Ffprobe, ReadsARotationTagAndAPairMustShareIt) {
     EXPECT_NE(pair_problem(upside_down, upright, 0, 0), std::nullopt);
 }
 
+// Whether the file has a soundtrack: Video Compare's FFmpeg playback starts
+// no ffplay for a reference without one (KI-4).
+TEST(Ffprobe, SaysWhetherTheFileHasAnAudioStream) {
+    const auto video_with = [](const std::string& more_streams) {
+        return video_info_from_probe(
+            "a.mkv", R"({"streams":[{"codec_type":"video","codec_name":"h264","width":640,"height":360,)"
+                     R"("pix_fmt":"yuv420p","r_frame_rate":"24/1","avg_frame_rate":"24/1","duration":"1.0"})" +
+                         more_streams + R"(],"format":{"duration":"1.0"}})");
+    };
+    EXPECT_EQ(video_with("").has_audio, std::optional(false));
+    EXPECT_EQ(video_with(R"(,{"codec_type":"subtitle","codec_name":"ass"})").has_audio, std::optional(false));
+    EXPECT_EQ(video_with(R"(,{"codec_type":"audio","codec_name":"aac"})").has_audio, std::optional(true));
+    EXPECT_EQ(VideoInfo().has_audio, std::nullopt);  // not read: a saved result's video
+}
+
 // A Matroska length counts from the file's zero: 240 frames from 0.125 s end
 // at 10.124 s. A shorter DURATION tag may count from the first frame already.
 TEST(Ffprobe, AMatroskaVideosFramesStartAtItsFirstFrame) {

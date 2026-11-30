@@ -500,6 +500,8 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     info.bit_rate_whole_file = rate.whole_file;
     info.bit_rate_estimated = rate.estimated;
 
+    info.has_audio = std::any_of(streams.begin(), streams.end(),
+                                 [](const Json& stream) { return string_member(stream, "codec_type") == "audio"; });
     info.rotation = display_rotation(*video);
     info.width = integer_member(*video, "width");
     info.height = integer_member(*video, "height");
