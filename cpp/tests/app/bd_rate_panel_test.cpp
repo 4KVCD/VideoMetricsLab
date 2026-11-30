@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <numeric>
@@ -450,6 +451,20 @@ TEST(BdRatePanel, AddVideosShowsALongNamesRowWhole) {
     EXPECT_LE(asked->width(), 800);
     EXPECT_EQ(list->item(0)->toolTip(), list->item(0)->text());
     asked->close();
+}
+
+// The rate axis has numbers on it for encodes between two of its 1, 2 and 5
+// times a power of ten: at 622 to 861 kb/s (padded as the chart pads them,
+// 612 to 875) 500 and 1000 are outside, and it said only "kb/s (log scale)".
+TEST(RateCurveChart, TheRateAxisAlwaysHasNumbers) {
+    const double lo = std::log10(622.0);
+    const double hi = std::log10(861.0);
+    const double pad = (hi - lo) * 0.05;
+    EXPECT_EQ(rate_ticks(lo - pad, hi + pad), (std::vector<double>{700, 800}));
+    // Where 1, 2 and 5 times a power of ten give two or more, those alone.
+    EXPECT_EQ(rate_ticks(std::log10(300.0), std::log10(3000.0)), (std::vector<double>{500, 1000, 2000}));
+    // One of them inside: kept, with round rates around it.
+    EXPECT_EQ(rate_ticks(std::log10(1700.0), std::log10(2550.0)), (std::vector<double>{1800, 2000, 2200, 2400}));
 }
 
 }  // namespace
