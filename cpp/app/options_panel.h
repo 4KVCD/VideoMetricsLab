@@ -80,6 +80,10 @@ public:
     // `selected` every selected video's options, which decide what can be
     // edited. The window ignores its own handlers while this runs.
     void show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected);
+    // "Test both (adds a row)" offered, or, with `refusal` (translated),
+    // disabled with why it would add nothing for the selected videos beside
+    // it in the open list (row_additions.h).
+    void show_test_both(const QString& refusal);
     // Set while the rows shown are the ones already shown: show_options then
     // leaves alone the number or time being typed, which is not yet a value.
     bool keep_typing = false;

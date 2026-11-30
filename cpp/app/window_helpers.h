@@ -54,6 +54,16 @@ inline bool same_path(const std::filesystem::path& a, const std::filesystem::pat
 #endif
 }
 
+// A path as same_path compares it: two paths are same_path when their keys
+// are equal, so a set of keys finds a path among many at once.
+inline QString same_path_key(const std::filesystem::path& path) {
+#ifdef _WIN32
+    return text_of(std::filesystem::path(path).make_preferred()).toCaseFolded();
+#else
+    return text_of(path);
+#endif
+}
+
 // Whether two paths name the same file once resolved (the Python app's
 // Path.resolve() ==): a saved result records a path as it was given,
 // relative or absolute, with either slash, in any case on Windows.

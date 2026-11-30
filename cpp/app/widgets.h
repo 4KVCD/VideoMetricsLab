@@ -30,6 +30,9 @@
 #include <utility>
 #include <vector>
 
+class QAction;
+class QComboBox;
+class QMenu;
 class QMimeData;
 class QWheelEvent;
 class QToolButton;
@@ -691,5 +694,37 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 };
+
+// An entry of a drop-down or a menu that would do nothing (#239, "a choice
+// that would add nothing says so in the list"): shown disabled, with the
+// reason beside it on the right ("already added"), smaller, in the muted
+// text's colour. The entry's own text is in the disabled colour. Both
+// colours are the theme's when drawn, so they follow a change of theme.
+
+// The reason an item holds (empty: none), which ChoiceNoteDelegate draws.
+inline constexpr int choice_note_role = Qt::UserRole + 64;
+
+// Draws a list's entries as QStyledItemDelegate does (and so as the style
+// sheet's ::item rules say), and beside an entry with a reason
+// (choice_note_role) that reason, right-aligned. An entry with a reason is
+// not drawn pointed at.
+class ChoiceNoteDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override;
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const override;
+};
+
+// Entry `index` of `combo` offered (`note` empty), or disabled with `note`
+// beside it in its open list. Gives the drop-down a ChoiceNoteDelegate the
+// first time. Its model is the drop-down's own (a QStandardItemModel).
+void set_choice_refused(QComboBox* combo, int index, const QString& note);
+
+// A menu entry that cannot be chosen, with `note` beside it on the right:
+// a widget action (a QMenu draws no text of its own there), disabled, so
+// the keyboard passes over it. Its text lines up with the menu's other
+// entries' (the style sheet's QMenu::item padding).
+QAction* add_refused_action(QMenu* menu, const QString& text, const QString& note);
 
 }  // namespace vml::app

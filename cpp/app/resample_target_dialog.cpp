@@ -4,14 +4,19 @@
 #include <QVBoxLayout>
 #include <QFormLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QSignalBlocker>
+#include <QSizePolicy>
 #include <QSpinBox>
 #include <QString>
 
 #include <algorithm>
 #include <string_view>
+#include <utility>
 
 #include "i18n.h"
+#include "theme.h"
+#include "widgets.h"
 
 namespace vml::app {
 
@@ -30,8 +35,8 @@ QSpinBox* size_box(int low, int high, const char* name) {
 
 }  // namespace
 
-ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& scaler, QWidget* parent)
-    : AppDialog(parent, app::tr("Add resolution test")), reference_(reference) {
+ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& scaler, QWidget* parent, Added added)
+    : AppDialog(parent, app::tr("Add resolution test")), reference_(reference), added_(std::move(added)) {
     const int smallest = resample_smallest_width(reference);
     const int largest = resample_largest_width(reference);
     sizes_ = new QComboBox;
@@ -57,17 +62,45 @@ ResampleTargetDialog::ResampleTargetDialog(Size reference, const std::string& sc
     form->addRow(app::tr("Downscale to (then scale back up):"), sizes_);
     form->addRow(app::tr("Width:"), width_);
     form->addRow(app::tr("Height:"), height_);
+    // Its room kept while it is hidden: nothing below moves as a size or an
+    // algorithm is chosen (the algorithm's list is below it).
+    added_line_ = new QLabel(app::tr("This size is already added with this scaling algorithm."));
+    added_line_->setObjectName("resample_added");
+    added_line_->setWordWrap(true);
+    theme::set_role(added_line_, "hint");
+    QSizePolicy keep_room = added_line_->sizePolicy();
+    keep_room.setRetainSizeWhenHidden(true);
+    added_line_->setSizePolicy(keep_room);
+    // In a box of its own: a form layout drops a hidden row whatever its
+    // size policy says.
+    auto* line_room = new QWidget;
+    auto* line_layout = new QVBoxLayout(line_room);
+    line_layout->setContentsMargins(0, 0, 0, 0);
+    line_layout->addWidget(added_line_);
+    form->addRow(line_room);
     auto* black_bars_note = new QLabel(app::tr("With black bars cut, the height follows the picture without them."));
     black_bars_note->setWordWrap(true);
     form->addRow(black_bars_note);
     form->addRow(app::tr("Scaling algorithm:"), scalers_);
-    add_dialog_buttons(*this, outer);
+    ok_ = add_dialog_buttons(*this, outer);
 
-    // The second listed size, as the list has always opened, or half the width
+    // The second listed size, as the list has always opened, or the first
+    // after it (else before it) the reference has no test of; half the width
     // where the reference is too small for any.
-    show_size(resample_size_for_width(
-        listed_.empty() ? reference.first / 2 : listed_[std::min<std::size_t>(1, listed_.size() - 1)].width,
-        reference));
+    std::size_t first = std::min<std::size_t>(1, listed_.empty() ? 0 : listed_.size() - 1);
+    const auto is_added = [this](ResampleTarget target) {
+        target.scaler = scalers_->currentText().toStdString();
+        return added_ && added_(target);
+    };
+    for (std::size_t step = 0; step < listed_.size(); ++step) {
+        const std::size_t at = (first + step) % listed_.size();
+        if (!is_added(listed_[at])) {
+            first = at;
+            break;
+        }
+    }
+    show_size(resample_size_for_width(listed_.empty() ? reference.first / 2 : listed_[first].width, reference));
+    connect(scalers_, &QComboBox::currentIndexChanged, this, &ResampleTargetDialog::show_added);
     connect(sizes_, &QComboBox::currentIndexChanged, this, &ResampleTargetDialog::list_chosen);
     connect(width_, &QSpinBox::valueChanged, this,
             [this](int width) { show_size(resample_size_for_width(width, reference_)); });
@@ -92,6 +125,22 @@ void ResampleTargetDialog::show_size(Size size) {
     const auto listed = std::find_if(listed_.begin(), listed_.end(),
                                      [&size](const ResampleTarget& target) { return target.width == size.first; });
     sizes_->setCurrentIndex(static_cast<int>(listed - listed_.begin()));  // "Custom" follows the listed sizes
+    show_added();
+}
+
+void ResampleTargetDialog::show_added() {
+    if (ok_ == nullptr) {
+        return;  // while it is built
+    }
+    const std::string scaler = scalers_->currentText().toStdString();
+    for (std::size_t i = 0; i < listed_.size(); ++i) {
+        ResampleTarget target = listed_[i];
+        target.scaler = scaler;
+        set_choice_refused(sizes_, static_cast<int>(i), added_ && added_(target) ? app::tr("already added") : QString());
+    }
+    const bool added = added_ && added_(target());
+    added_line_->setVisible(added);
+    ok_->setEnabled(!added);
 }
 
 void ResampleTargetDialog::list_chosen(int index) {

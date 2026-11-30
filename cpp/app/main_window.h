@@ -46,6 +46,7 @@
 #include "results_export.h"
 #include "saved_results_panel.h"
 #include "theme.h"
+#include "row_additions.h"
 #include "row_state.h"
 #include "rows_model.h"
 #include "saved_lookups.h"
@@ -446,6 +447,9 @@ private:
     void add_test_videos(const std::vector<std::filesystem::path>& paths);
     void on_add_resample_test();
     void add_resample_test(const ResampleTarget& target);
+    // Whether the reference has a resolution test of `target` (its width and
+    // scaling algorithm) in the list already.
+    bool resample_test_added(const ResampleTarget& target) const;
     // A resolution test's row for `entry` (resolution_test_entry's): with
     // `whole_entry`, all of its choices (a comparison file's), else only its
     // target, the rest a new row's.
@@ -610,6 +614,13 @@ private:
     static void take_entry(RowData& row_data, const ComparisonEntry& entry);
     int add_companion_row(int row, const ComparisonEntry& entry);
     void add_opposite_scale_direction_rows(const std::vector<int>& rows);
+    // Whether a row of a path is in the list, for row_additions.h: the
+    // paths as they are now, found at once (as row_index_of_path finds one).
+    InList rows_in_list() const;
+    // Why "Test both" would add nothing for the selected rows (translated),
+    // or empty where it adds a row, or there is no reference (its click
+    // says so).
+    QString test_both_refusal() const;
     void apply_cvvdp(const std::function<CvvdpSettings(const CvvdpSettings&)>& change,
                      const std::optional<std::vector<int>>& rows = std::nullopt,
                      const std::optional<std::string>& preset_name = std::nullopt,
