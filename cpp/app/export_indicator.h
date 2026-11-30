@@ -23,11 +23,13 @@ class QTimer;
 namespace vml::app {
 
 // How an export went: the files it wrote, or why it wrote none (`error`, a
-// line; `details`, all of it, shown on asking).
+// line; `details`, all of it, shown on asking); `note`, what the files leave
+// out (the weak segments of a video too short for them), said beside them.
 struct ExportOutcome {
     QStringList files;
     QString error;
     QString details;
+    QString note{};
 };
 
 // Where an export says how it went: the indicator's (ExportIndicator::show_outcome).
@@ -65,8 +67,9 @@ QString saved_folder(const QStringList& files);
 
 // At the right of the status line: "Saving..." while an export is written,
 // "Saved 2 files · Open folder" once it is (fading after a few seconds, with
-// no window, sound or focus taken), and "Not saved: {why} · Details" in the
-// error color where it failed, kept until clicked.
+// no window, sound or focus taken; kept until clicked where it says what the
+// files leave out), and "Not saved: {why} · Details" in the error color where
+// it failed, kept until clicked.
 class ExportIndicator : public QWidget {
     Q_OBJECT
 
@@ -88,8 +91,9 @@ public:
     // - `failed`: in the failure colour with a cross, kept until clicked (a
     //   write that failed, a run with failed videos); `details`, where set,
     //   is its tooltip.
-    // A `done` or `info` note doesn't replace a failure or a kept note, nor
-    // a save under way; the others replace whatever is shown.
+    // A `done` or `info` note doesn't replace a failure, a kept note or a
+    // save's note of what it left out, nor a save under way; the others
+    // replace whatever is shown.
     enum class Note { done, info, kept, failed };
     void show_note(const QString& note, Note kind = Note::done, const QString& details = {});
     // A kept note no longer true (a setting changed back): taken away, where
@@ -117,6 +121,9 @@ protected:
 
 private:
     void show_text();
+    // Whether what is shown stays until clicked: a failure, a kept note, or a
+    // save with a note of what it left out.
+    bool stays() const;
     // A failure shown, clicked away.
     void dismiss_failure();
     void fade();

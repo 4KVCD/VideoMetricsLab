@@ -903,8 +903,8 @@ void MainWindow::build_ui() {
         .parent = this,
         .bitrate = *bitrate_panel_,
         .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
-        .submit = [this](const QString& description, std::function<QStringList()> write,
-                         bool quiet) { exports_->submit(description, std::move(write), quiet); },
+        .submit = [this](const QString& description, std::function<QStringList()> write, bool quiet,
+                         const QString& note) { exports_->submit(description, std::move(write), quiet, note); },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
         .show_status = [this](const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::kept); },
     });

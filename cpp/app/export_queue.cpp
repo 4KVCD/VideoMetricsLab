@@ -154,7 +154,7 @@ void ExportQueue::write_ready(bool now) {
             };
         }
         window_.submit(app::tr("export {name}", {{"name", name_of(ready.destination)}}), std::move(write),
-                       ready.automatic);
+                       ready.automatic, ready.note);
         const QString names = QStringList(missing.begin(), missing.end()).join(", ");
         logger.info("Graphs exported to " + platform::path_text(ready.destination) +
                     (missing.empty() ? std::string() : " without the bitrate of " + names.toStdString()));

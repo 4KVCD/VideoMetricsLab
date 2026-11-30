@@ -48,6 +48,8 @@ struct PendingBundle {
     // of the files of all of them (in_video_folders); none: as they are.
     std::vector<QString> folders{};
     std::vector<std::string> shared{};
+    // What the export leaves out, said with its files (Exports::Plan's).
+    QString note{};
 };
 
 class ExportQueue : public QObject {
@@ -60,8 +62,11 @@ public:
         // changed them.
         std::function<BundleStyle()> style;
         // Writes an export off the window's thread, the indicator saying how
-        // it went (MainWindow::submit_export); `quiet`: only a failure.
-        std::function<void(const QString& description, std::function<QStringList()> write, bool quiet)> submit;
+        // it went (MainWindow::submit_export); `quiet`: only a failure;
+        // `note`: what it left out (Exports::submit).
+        std::function<void(const QString& description, std::function<QStringList()> write, bool quiet,
+                           const QString& note)>
+            submit;
         std::function<void(const QString&)> show_saving;  // the indicator, while an export waits
         std::function<void(const QString&)> show_status;  // the window's status line
     };

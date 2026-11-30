@@ -340,7 +340,8 @@ TEST(ResultsExport, SeveralVideosFilesGoInAFolderEach) {
                                         {"All test videos - VMAF.png", "3"},
                                         {"a - results.json", "4"},
                                         {"a - frames.csv", "5"},
-                                        {"a - weak segments.vmaf.segments.csv", "6"}};
+                                        {"a - weak segments.vmaf.segments.csv", "6"},
+                                        {"a - score summary.csv", "7"}};
     const std::vector<BundleFile> foldered =
         in_video_folders(files, {QStringLiteral("a"), QStringLiteral("a - b")}, shared_stems(QStringLiteral("a")));
     std::vector<std::string> names;
@@ -349,7 +350,7 @@ TEST(ResultsExport, SeveralVideosFilesGoInAFolderEach) {
     }
     EXPECT_EQ(names, (std::vector<std::string>{"a/a - VMAF.png", "a - b/a - b - VMAF.png", "All test videos - VMAF.png",
                                                "a - results.json", "a/a - frames.csv",
-                                               "a - weak segments.vmaf.segments.csv"}));
+                                               "a - weak segments.vmaf.segments.csv", "a - score summary.csv"}));
     EXPECT_EQ(in_video_folders(files, {}, {}), files);  // one video: as they are
     // Names whose file name drops or adds at the end keep their files.
     const std::vector<BundleFile> odd = in_video_folders({{"v2. - frames.csv", ""}, {"CON - frames.csv", ""}},

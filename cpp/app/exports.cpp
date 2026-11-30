@@ -99,17 +99,20 @@ void Exports::report(const ExportOutcome& outcome) {
     indicator_.show_outcome(outcome);
 }
 
-void Exports::submit(const QString& description, std::function<QStringList()> write, bool quiet) {
+void Exports::submit(const QString& description, std::function<QStringList()> write, bool quiet,
+                     const QString& note) {
     if (!quiet) {
         indicator_.show_saving();
     }
     auto written = std::make_shared<QStringList>();
     writes_.submit(
         description, [write = std::move(write), written] { *written = write(); },
-        [this, written, description, quiet](const QString& error) {
+        [this, written, description, quiet, note](const QString& error) {
             if (error.isEmpty()) {
                 if (!quiet) {
-                    report({*written, {}, {}});
+                    report({*written, {}, {}, note});
+                } else if (!note.isEmpty()) {
+                    indicator_.show_note(note, ExportIndicator::Note::failed);
                 }
                 return;
             }
@@ -251,10 +254,8 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
         export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, segments_skipped);
     if (segments_skipped) {
         logger.info("No weak segments exported for " + name.toStdString() + ": the rules have no condition");
-        indicator_.show_note(app::tr("{name}'s weak segments weren't exported: no condition is set in Settings > "
-                                     "Weak segments.",
-                                     {{"name", name}}),
-                             ExportIndicator::Note::failed);
+        plan.note = app::tr("{name}'s weak segments weren't exported: no condition is set in Settings > Weak segments.",
+                            {{"name", name}});
     }
     if (plan.videos.empty()) {
         plan.graphs = false;  // a run's results without a scored video of the reference
@@ -264,9 +265,12 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
 
 void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic) {
     if (plan.files.empty() && plan.frames.empty() && !plan.graphs) {
+        // The note says why, where it is what was left out.
         if (!automatic) {
-            report(
-                refused_export(app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.")));
+            const QString nothing = app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.");
+            report(refused_export(plan.note.isEmpty() ? nothing : nothing + ' ' + plan.note));
+        } else if (!plan.note.isEmpty()) {
+            indicator_.show_note(plan.note, ExportIndicator::Note::failed);
         }
         return;
     }
@@ -293,7 +297,8 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
         const bool numbered = folder.has_value();
         if (plan.graphs) {
             queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic,
-                           false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared});
+                           false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared,
+                           plan.note});
             return;
         }
         // After a run (`automatic`): said only where it fails, on the indicator.
@@ -305,7 +310,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
                 write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
                 return QStringList{text_of(written)};
             },
-            automatic);
+            automatic, plan.note);
         return;
     }
     std::filesystem::path destination;
@@ -323,7 +328,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     // they are all numbered alike (write_loose_export).
     if (plan.graphs) {
         queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, true,
-                       false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared});
+                       false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note});
         return;
     }
     submit(
@@ -331,7 +336,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
         [files = std::move(plan.files), frames = std::move(plan.frames), destination, folders, shared] {
             return write_loose(destination, in_video_folders(made_files(files, frames), folders, shared));
         },
-        automatic);
+        automatic, plan.note);
 }
 
 SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,

@@ -113,6 +113,21 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     EXPECT_FALSE(indicator.isVisible());
 }
 
+// A save that left something out (a video's weak segments) says so beside its
+// files, and stays until clicked: a done note doesn't replace it.
+TEST(ExportIndicator, ASavesNoteOfWhatItLeftOutStays) {
+    ExportIndicator indicator;
+    indicator.show();
+    indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}, "a.mkv's weak segments weren't exported."});
+    EXPECT_FALSE(indicator.failed());
+    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    EXPECT_TRUE(indicator.text().contains("weak segments weren't exported."));
+    indicator.show_note("Settings saved.");
+    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    QTest::keyClick(indicator.findChild<QLabel*>(), Qt::Key_Escape);
+    EXPECT_FALSE(indicator.isVisible());
+}
+
 // A long line (a path, a long translation) is cut, all of it in the tooltip:
 // the indicator shares the window's status line, which it must never widen
 // (issue #262).

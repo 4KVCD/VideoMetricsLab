@@ -80,7 +80,10 @@ public:
     // Writes an export off the window's thread, the indicator saying
     // "Saving..." until `write` has run, then the files it gives, or why it
     // failed. `quiet` (the after-run export): only a failure is said.
-    void submit(const QString& description, std::function<QStringList()> write, bool quiet = false);
+    // `note`: what the export left out, said with its files (or, quiet,
+    // alone).
+    void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
+                const QString& note = {});
     // What every tab's save buttons save by: the export folder and Settings'
     // Quick saves formats, read at each save; their files made and written
     // on the writes (written_by), the indicator saying "Saving..." until
@@ -110,6 +113,7 @@ public:
         bool several = false;
         QString name;
         SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
+        QString note{};                 // what it leaves out, said once it is saved (submit)
     };
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules, bool several,

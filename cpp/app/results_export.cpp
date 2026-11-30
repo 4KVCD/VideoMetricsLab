@@ -252,6 +252,7 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
 
 std::vector<std::string> shared_stems(const QString& name) {
     return {file_safe(name + QStringLiteral(" - results")).toStdString(),
+            file_safe(name + QStringLiteral(" - score summary")).toStdString(),
             file_safe(name + QStringLiteral(" - weak segments")).toStdString()};
 }
 
@@ -342,7 +343,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         std::vector<ScoreSummaryEntry> entries;
         for (const BundleVideo& video : videos) {
             entries.push_back({video.label.toStdString(), video.path, reference,
-                               score_summary(*video.result, settings.cvvdp_presets_json)});
+                               score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
         }
         const std::string stem = file_safe(name + QStringLiteral(" - score summary")).toStdString();
         if (json) {

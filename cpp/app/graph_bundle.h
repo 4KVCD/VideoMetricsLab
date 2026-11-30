@@ -11,6 +11,7 @@
 #include <QSize>
 #include <QString>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -31,12 +32,14 @@ class VideoColors;
 
 // A scored test video: its result, its name in the window and its file;
 // and what its bitrate is known by in an export where that is not its file
-// (saved_bitrates).
+// (saved_bitrates); and, a saved comparison's, when each metric's score was
+// saved (the score summary's "saved" column).
 struct BundleVideo {
     std::shared_ptr<const ComparisonResult> result;
     QString label;
     std::filesystem::path path;
     std::filesystem::path bitrate_key{};
+    std::map<std::string, std::chrono::system_clock::time_point> saved{};
 
     const std::filesystem::path& bitrate_path() const { return bitrate_key.empty() ? path : bitrate_key; }
 };

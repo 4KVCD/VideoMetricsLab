@@ -193,7 +193,7 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
     failed_ = !outcome.error.isEmpty();
     state_ = failed_ ? State::failed : State::saved;
     show_text();
-    if (failed_) {
+    if (stays()) {  // a failure, or a note of what the files leave out
         fade_timer_->stop();
     } else {
         fade_timer_->start();
@@ -202,8 +202,8 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
 
 void ExportIndicator::show_note(const QString& note, Note kind, const QString& details) {
     const bool fades = kind == Note::done || kind == Note::info;
-    if (fades && (state_ == State::failed || state_ == State::saving || state_ == State::kept_note)) {
-        return;  // a failure and a kept note stay until clicked; a save under way says so
+    if (fades && (stays() || state_ == State::saving)) {
+        return;  // what stays, stays until clicked; a save under way says so
     }
     fading_->stop();
     fade_timer_->stop();
@@ -257,6 +257,10 @@ void ExportIndicator::show_text() {
         case State::saved:
             return QStringLiteral("<span style=\"color: %1;\">&#x2713;</span> %2")
                        .arg(theme::color("good").name(), fit(saved_text(outcome_.files)).toHtmlEscaped()) +
+                   (outcome_.note.isEmpty() ? QString()
+                                            : dot + QStringLiteral("<span style=\"color: %1;\">%2</span>")
+                                                        .arg(theme::color("failed").name(),
+                                                             fit(outcome_.note).toHtmlEscaped())) +
                    dot + link(QStringLiteral("open"), app::tr("Open folder"));
         case State::failed:
             if (note_failed_) {  // a note's: the cross and the line, all of it in the tooltip
@@ -292,7 +296,10 @@ void ExportIndicator::show_text() {
         tooltip = (cut ? note_ + QStringLiteral("\n\n") : QString()) + app::tr("Click to dismiss.");
         break;
     case State::saved:
-        tooltip = outcome_.files.join(QLatin1Char('\n'));
+        tooltip = outcome_.files.join(QLatin1Char('\n')) +
+                  (outcome_.note.isEmpty() ? QString()
+                                           : QStringLiteral("\n\n") + outcome_.note + QStringLiteral("\n\n") +
+                                                 app::tr("Click to dismiss."));
         break;
     case State::failed:
         tooltip = note_failed_ ? (note_details_.isEmpty() ? note_ : note_details_) : outcome_.details;
@@ -319,10 +326,9 @@ void ExportIndicator::fade() {
 }
 
 bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
-    // Esc, with the focus on it, dismisses a failure or a kept note as a click does.
+    // Esc, with the focus on it, dismisses what stays (stays()) as a click does.
     if (watched == label_ && event->type() == QEvent::KeyPress &&
-        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape &&
-        (state_ == State::failed || state_ == State::kept_note)) {
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape && stays()) {
         dismiss_failure();
         return true;
     }
@@ -330,8 +336,7 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
     // Details shows the reason, and the failure stays with it. Seen here
     // before the label takes the release, which then says whether a link was
     // clicked (linkActivated): so it is looked at once that is done.
-    if (watched == label_ && event->type() == QEvent::MouseButtonRelease &&
-        (state_ == State::failed || state_ == State::kept_note)) {
+    if (watched == label_ && event->type() == QEvent::MouseButtonRelease && stays()) {
         dismiss_pending_ = true;
         QTimer::singleShot(0, this, [this] {
             if (dismiss_pending_) {
@@ -342,8 +347,13 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
+bool ExportIndicator::stays() const {
+    return state_ == State::failed || state_ == State::kept_note ||
+           (state_ == State::saved && !outcome_.note.isEmpty());
+}
+
 void ExportIndicator::dismiss_failure() {
-    if (state_ == State::failed || state_ == State::kept_note) {
+    if (stays()) {
         state_ = State::idle;
         failed_ = false;
         QToolTip::hideText();

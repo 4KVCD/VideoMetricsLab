@@ -397,7 +397,7 @@ void MainWindow::export_saved_contents(const std::vector<LoadedSavedResult>& res
     std::vector<BundleVideo> videos;
     std::vector<std::filesystem::path> folders;
     for (const LoadedSavedResult& saved : results) {
-        videos.push_back({saved.result, saved.label, saved.result->distorted});
+        videos.push_back({saved.result, saved.label, saved.result->distorted, {}, saved.saved});
         folders.push_back(saved.folder);
     }
     const QString name = several ? text_of(reference.stem()) : results.front().label;
