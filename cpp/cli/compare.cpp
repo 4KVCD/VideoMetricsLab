@@ -1153,6 +1153,14 @@ std::optional<std::string> difference_refusal(std::size_t test_count) {
     return "argument --difference: needs exactly two test videos, got " + std::to_string(test_count);
 }
 
+std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result) {
+    const RateRefusal refusal = rate_refusal(result);
+    if (refusal == RateRefusal::none) {
+        return std::nullopt;
+    }
+    return video + ": not in the scores file: " + rate_refusal_reason(refusal);
+}
+
 std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>& patterns,
                                                  const std::optional<std::filesystem::path>& excluded) {
     std::vector<std::filesystem::path> found;
@@ -2277,8 +2285,8 @@ std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
 // bdrate reads (rate_encode: its sequence, its rate in kb/s and each metric's
 // score), then the test video, its reference and its --batch row's other
 // cells; the row's sequence is its list's where the list gives one. A video
-// whose scores have no rate (rate_of_scores) is left out, said. False, said,
-// when the file cannot be written.
+// whose scores have no rate is left out, with its reason (rate_refusal, as
+// the BD-rate tab says it). False, said, when the file cannot be written.
 bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comparisons, Progress& progress) {
     RateTable table;
     std::vector<std::string> list_columns;  // the --batch list's other columns, in the order first met
@@ -2295,12 +2303,11 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
             if (!video.result) {
                 continue;  // the tables say why
             }
-            std::optional<RateTable::Encode> encode = rate_encode(*video.result);
-            if (!encode) {
-                progress.problem(video.name() + ": not in the scores file: its bitrate is not known, or only a part"
-                                                " of it was compared");
+            if (const std::optional<std::string> left_out = not_in_scores_file(video.name(), *video.result)) {
+                progress.problem(*left_out);
                 continue;
             }
+            std::optional<RateTable::Encode> encode = rate_encode(*video.result);  // one, as nothing refuses it
             std::erase_if(encode->scores,
                           [&video](const auto& score) { return std::ranges::count(video.metrics, score.first) == 0; });
             encode->text["test"] = platform::path_text(video.path);

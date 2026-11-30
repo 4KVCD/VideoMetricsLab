@@ -27,6 +27,7 @@
 #include "vml/cvvdp.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
+#include "vml/results.h"
 #include "vml/settings.h"
 #include "vml/video.h"
 
@@ -132,5 +133,10 @@ std::optional<std::string> chosen_gpu_problem(const std::optional<std::string>& 
 // Why --difference cannot be used with `test_count` test videos (as
 // expand_tests finds them): it needs exactly two. Nothing when it can.
 std::optional<std::string> difference_refusal(std::size_t test_count);
+
+// --scores-csv's line for a test video (`video`, as the tables name it) whose
+// scores give no rate: why it is not in the file (rate_refusal_reason, the
+// BD-rate tab's reason). Nothing for one that is in it.
+std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result);
 
 }  // namespace vml::cli

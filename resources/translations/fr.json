@@ -1217,6 +1217,8 @@
   "Warnings: {count}": "Avertissements : {count}",
   "a rate not above 0, or a number not finite": "un débit non supérieur à 0, ou un nombre non fini",
   "bitrate unknown": "débit inconnu",
+  "scored over part of its length": "mesurée sur une partie de sa durée",
+  "resolution test": "test de résolution",
   "fewer than 2 points": "moins de 2 points",
   "kb/s (log scale)": "kb/s (échelle logarithmique)",
   "mean": "moyenne",
@@ -1593,6 +1595,12 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vidéo non ajoutée : son débit est inconnu.", "{count} vidéos non ajoutées : leur débit est inconnu."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} vidéo retirée : son débit n'est plus connu.", "{count} vidéos retirées : leur débit n'est plus connu."],
+  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} vidéo non ajoutée : elle a été mesurée sur une partie de sa durée, et le BD-rate a besoin des scores de la vidéo entière.", "{count} vidéos non ajoutées : elles ont été mesurées sur une partie de leur durée, et le BD-rate a besoin des scores des vidéos entières."],
+  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} vidéo retirée : elle est désormais mesurée sur une partie de sa durée, et le BD-rate a besoin des scores de la vidéo entière.", "{count} vidéos retirées : elles sont désormais mesurées sur une partie de leur durée, et le BD-rate a besoin des scores des vidéos entières."],
+  "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["{count} vidéo non ajoutée : c'est un test de résolution, la référence redimensionnée, sans débit propre.", "{count} vidéos non ajoutées : ce sont des tests de résolution, la référence redimensionnée, sans débit propre."],
+  "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} vidéo retirée : c'est désormais un test de résolution, la référence redimensionnée, sans débit propre.", "{count} vidéos retirées : ce sont désormais des tests de résolution, la référence redimensionnée, sans débit propre."],
+  "{count} video not added; hover here for why.": ["{count} vidéo non ajoutée ; survolez ici pour savoir pourquoi.", "{count} vidéos non ajoutées ; survolez ici pour savoir pourquoi."],
+  "{count} video taken out; hover here for why.": ["{count} vidéo retirée ; survolez ici pour savoir pourquoi.", "{count} vidéos retirées ; survolez ici pour savoir pourquoi."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} test de résolution retiré : il était celui de la référence précédente.", "{count} tests de résolution retirés : ils étaient ceux de la référence précédente."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Rien de calculé : {count} vidéo cochée ne peut pas être comparée à la référence.", "Rien de calculé : {count} vidéos cochées ne peuvent pas être comparées à la référence."],
   "Deleted {count} saved result.": [

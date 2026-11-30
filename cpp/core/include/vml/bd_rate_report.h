@@ -54,7 +54,8 @@ RateTable read_rate_table(std::string_view text, const std::string& name);
 // - or a run file (.metrics.json): the encode of its one video, as
 //   rate_encode makes it.
 // A video of a range, failed or cancelled, or with no bitrate is left out.
-// Throws std::runtime_error, `name` naming the file, when none is left.
+// Throws std::runtime_error, `name` naming the file, when none is left (a
+// run file's: its video's reason, rate_refusal_reason).
 // `stat` picks a JSON file's score: "score" (the one the app shows), or
 // another of its metric summary's statistics ("worst_1_percent",
 // metric_summary's names), null where a metric has none of it; a CSV file
@@ -81,9 +82,27 @@ std::string whole_file_rate_warning(const std::string& video);
 // whole file's (Encode::whole_file_video).
 std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 
+// Why a scored video gives no encode (rate_encode), or none where it gives
+// one. Both programs say it, each video's reason as rate_refusal_reason
+// words it: the window translated, grouped by reason (the BD-rate tab's
+// note), the command line as it is (compare --scores-csv, bdrate's run
+// files).
+enum class RateRefusal {
+    none,
+    resolution_test,  // its test video is the reference resized, with no file or bitrate of its own
+    range,            // scored over part of its length: its bitrate is the whole file's
+    no_bitrate,       // its test video's bitrate is not known
+};
+RateRefusal rate_refusal(const ComparisonResult& result);
+
+// `refusal`'s reason, of one video, as the command line says it after the
+// video's name ("crf20.mkv: not in the scores file: " + this); empty for
+// none. The window's note says the same in its own sentence.
+std::string rate_refusal_reason(RateRefusal refusal);
+
 // The bits per second that go with `result`'s scores: its test video's bitrate,
-// which is of the whole file, or 0 for scores of only a part of it (a range) or
-// of no file of its own (a resolution test).
+// which is of the whole file, or 0 where they have none (rate_refusal: scores
+// of only a part of it, of no file of its own, or a bitrate not known).
 long long rate_of_scores(const ComparisonResult& result);
 
 // The text columns a group can be taken from: the table's columns other than

@@ -284,6 +284,74 @@ TEST(BdRatePanel, ScoredVideosFollowTheirLines) {
     EXPECT_TRUE(panel.anchor.note->toolTip().contains("q32"));
 }
 
+// A scored video left out says its true reason (issue KI-31): scored over a
+// range, a resolution test, a bitrate not known, each in the command line's
+// words; several reasons at once point to the tooltip, which has each with
+// its videos. The Add videos list says the same in short.
+TEST(BdRatePanel, SaysWhyEachVideoIsLeftOut) {
+    for (const RateRefusal reason : {RateRefusal::range, RateRefusal::resolution_test, RateRefusal::no_bitrate}) {
+        EXPECT_EQ(BdRatePanel::left_out_text(reason, 1, false).toStdString(),
+                  "1 video not added: " + rate_refusal_reason(reason) + ".");
+    }
+    std::vector<GraphPanel::Run> runs{scored_run("refs/clip.y4m", 2000000, false, "q27"),
+                                      scored_run("refs/clip.y4m", 1000000, false, "q32"),
+                                      scored_run("refs/clip.y4m", 500000, false, "q37"),
+                                      scored_run("refs/clip.y4m", 0, false, "q42")};
+    // `run` scored over a range: a score of its range among its scores
+    const auto of_a_range = [](const GraphPanel::Run& run) {
+        auto result = std::make_shared<ComparisonResult>(*run.result);
+        FrameMetricResult part{"psnr", {0}, {0.0}, {40.0F}, {}};
+        part.provenance.parameters["range_frames"] = "[0,1]";
+        result->metric_results.add(part);
+        return GraphPanel::Run{result, run.label, run.identity};
+    };
+    runs[1] = of_a_range(runs[1]);
+    runs[2] = of_a_range(runs[2]);
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
+    std::vector<int> chosen{1, 2};
+    QStringList listed;
+    panel.choose_videos = answer([&chosen, &listed](const QStringList& items) {
+        listed = items;
+        return chosen;
+    });
+    panel.anchor.add_videos_button->click();
+    ASSERT_EQ(listed.size(), 4);
+    EXPECT_EQ(listed[0], "q27.mkv (reference clip.y4m, 2000 kb/s)");
+    EXPECT_EQ(listed[1], "q32.mkv (reference clip.y4m, scored over part of its length)");
+    EXPECT_EQ(listed[3], "q42.mkv (reference clip.y4m, bitrate unknown)");
+    EXPECT_TRUE(panel.anchor.sources.empty());
+    EXPECT_EQ(panel.anchor.note->text(), "2 videos not added: they were scored over part of their length, and "
+                                         "BD-rate needs the whole videos' scores.");
+    // The reason again (a narrow window cuts the line off), and their names
+    EXPECT_EQ(panel.anchor.note->toolTip(), panel.anchor.note->text() + "\nq32.mkv\nq37.mkv");
+
+    // Several reasons: the count, and each reason with its videos on asking.
+    auto resized = std::make_shared<ComparisonResult>(*runs[2].result);
+    resized->metric_results = runs[0].result->metric_results;  // of the whole video
+    resized->resample_target = ResampleTarget{};
+    runs[2].result = resized;
+    chosen = {0, 1, 2, 3};
+    panel.anchor.add_videos_button->click();
+    EXPECT_EQ(listed[2], "q37.mkv (reference clip.y4m, resolution test)");
+    EXPECT_EQ(panel.anchor.sources.size(), 1u);
+    EXPECT_EQ(panel.anchor.note->text(), "3 videos not added; hover here for why.");
+    EXPECT_EQ(panel.anchor.note->toolTip(),
+              "1 video not added: it is a resolution test, the reference resized, with no bitrate of its own.\n"
+              "q37.mkv\n\n"
+              "1 video not added: it was scored over part of its length, and BD-rate needs the whole video's "
+              "scores.\nq32.mkv\n\n"
+              "1 video not added: its bitrate is not known.\nq42.mkv");
+
+    // An added video scored again over a range is taken out, saying so.
+    runs[0] = of_a_range(runs[0]);
+    panel.bring_videos_up_to_date();
+    EXPECT_TRUE(panel.anchor.sources.empty());
+    EXPECT_EQ(panel.anchor.note->text(), "1 video taken out: it is now scored over part of its length, and BD-rate "
+                                         "needs the whole video's scores.");
+    EXPECT_EQ(panel.anchor.note->toolTip(), panel.anchor.note->text() + "\nq27.mkv");
+}
+
 // A file that won't import says so where the window says what an action did
 // (the tab bar's indicator), the reason on asking: no window.
 TEST(BdRatePanel, AFileThatWontImportIsToldNotShownInAWindow) {

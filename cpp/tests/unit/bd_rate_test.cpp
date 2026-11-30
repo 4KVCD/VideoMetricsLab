@@ -143,6 +143,43 @@ TEST(BdRate, TakesAnEncodeFromAScoredVideo) {
     EXPECT_FALSE(rate_encode(result));
 }
 
+// Why a scored video gives no encode, one reason each, in the words both
+// programs use; a run file of one says it, by its file and video.
+TEST(BdRate, SaysWhyAScoredVideoGivesNoEncode) {
+    ComparisonResult result;
+    result.source = "Y:/clips/reference.mkv";
+    result.distorted = "Y:/clips/crf20.mkv";
+    result.distorted_info.bit_rate = 2000000;
+    result.metric_results.add(FrameMetricResult{"psnr", {0, 1}, {0.0, 0.04}, {40.0F, 41.0F}, {}});
+    EXPECT_EQ(rate_refusal(result), RateRefusal::none);
+    EXPECT_EQ(rate_refusal_reason(RateRefusal::none), "");
+    ComparisonResult ranged = result;
+    FrameMetricResult part{"ssim", {0, 1}, {0.0, 0.04}, {0.9F, 0.9F}, {}};
+    part.provenance.parameters["range_frames"] = "[0,2]";
+    ranged.metric_results.add(part);
+    EXPECT_EQ(rate_refusal(ranged), RateRefusal::range);  // its bitrate is known, but the whole file's
+    EXPECT_EQ(rate_of_scores(ranged), 0);
+    EXPECT_EQ(rate_refusal_reason(RateRefusal::range),
+              "it was scored over part of its length, and BD-rate needs the whole video's scores");
+    ComparisonResult resized = ranged;  // a resolution test first, of a range or not
+    resized.resample_target = ResampleTarget{};
+    EXPECT_EQ(rate_refusal(resized), RateRefusal::resolution_test);
+    EXPECT_EQ(rate_refusal_reason(RateRefusal::resolution_test),
+              "it is a resolution test, the reference resized, with no bitrate of its own");
+    ComparisonResult unknown = result;
+    unknown.distorted_info.bit_rate = 0;
+    EXPECT_EQ(rate_refusal(unknown), RateRefusal::no_bitrate);
+    EXPECT_EQ(rate_refusal_reason(RateRefusal::no_bitrate), "its bitrate is not known");
+
+    try {
+        read_rate_file(run_file_text(ranged, "crf20"), "crf20.metrics.json");
+        ADD_FAILURE() << "a range's run file read";
+    } catch (const std::runtime_error& error) {
+        EXPECT_EQ(std::string(error.what()), "crf20.metrics.json: crf20.mkv not used: it was scored over part of its "
+                                             "length, and BD-rate needs the whole video's scores");
+    }
+}
+
 // A JSON file's encodes: a results document's videos (the command line's
 // --json, a --batch's, Export results'), or a run file's one video; a CSV
 // file as read_rate_table reads it.

@@ -1217,6 +1217,8 @@
   "Warnings: {count}": "Peringatan: {count}",
   "a rate not above 0, or a number not finite": "bitrate tidak di atas 0, atau angka yang tidak berhingga",
   "bitrate unknown": "bitrate tidak diketahui",
+  "scored over part of its length": "dinilai pada sebagian durasinya",
+  "resolution test": "uji resolusi",
   "fewer than 2 points": "kurang dari 2 titik",
   "kb/s (log scale)": "kbps (skala logaritmik)",
   "mean": "rata-rata",
@@ -1593,6 +1595,12 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video dikeluarkan: bitratenya tidak diketahui lagi."],
+  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} video tidak ditambahkan: dinilai pada sebagian durasinya, dan BD-rate memerlukan skor seluruh video."],
+  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} video dikeluarkan: kini dinilai pada sebagian durasinya, dan BD-rate memerlukan skor seluruh video."],
+  "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["{count} video tidak ditambahkan: ini uji resolusi, referensi yang diubah ukurannya, tanpa bitrate sendiri."],
+  "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} video dikeluarkan: kini menjadi uji resolusi, referensi yang diubah ukurannya, tanpa bitrate sendiri."],
+  "{count} video not added; hover here for why.": ["{count} video tidak ditambahkan; arahkan penunjuk ke sini untuk melihat alasannya."],
+  "{count} video taken out; hover here for why.": ["{count} video dikeluarkan; arahkan penunjuk ke sini untuk melihat alasannya."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} uji resolusi dihapus: milik referensi sebelumnya."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Tidak ada yang dihitung: {count} video yang dicentang tidak dapat dibandingkan dengan referensi."],
   "Deleted {count} saved result.": [
