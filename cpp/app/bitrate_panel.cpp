@@ -412,6 +412,9 @@ void BitratePanel::add_chart(QBoxLayout* root) {
     connect(chart, &ChartWidget::hovered, this, [this](double time, double /*value*/) { on_hovered(time); });
     connect(chart, &ChartWidget::left, this, [this] { on_hover_left(); });
     chart->set_range_selection(true);  // Shift+drag selects frames (on_range_dragged)
+    // The lowest second and the highest drawn inside the frame, not on it,
+    // with room, as BD-rate's axes and this chart's band have (the band's 5 %).
+    chart->set_value_margin(0.05);
     connect(chart, &ChartWidget::range_dragged, this,
             [this](double start, double now, bool finished) { on_range_dragged(start, now, finished); });
     root->addWidget(chart, 1);

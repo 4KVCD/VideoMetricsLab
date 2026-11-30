@@ -199,6 +199,28 @@ TEST_F(ChartTest, TheAxisEndsAreTheFramesRows) {
     EXPECT_EQ(cambi.value_ticks().front(), std::pair(cambi.lines_rect().top(), QStringLiteral("0")));
 }
 
+// With a value margin (the Bitrate Viewer's), the lowest and highest points
+// are drawn inside the frame, not on its bottom and top rows: the lowest
+// second was drawn on the bottom edge. The axis never goes below 0 for
+// values that cannot be negative.
+TEST_F(ChartTest, AValueMarginKeepsTheLowestAndHighestPointsOffTheFrame) {
+    const std::vector<double> times{0.0, 1.0, 2.0, 3.0};
+    ChartWidget chart(QStringLiteral("kb/s"));
+    chart.resize(800, 400);
+    chart.set_value_margin(0.05);
+    chart.set_series(0, line_of(times, {1588.0F, 588.0F, 1200.0F, 900.0F}));
+    EXPECT_EQ(chart.y_range(), std::pair(538.0, 1638.0));
+    const QImage image = lines(chart, 1.0);
+    const QRect rect = chart.lines_rect();
+    for (int x = rect.left(); x <= rect.right(); ++x) {
+        ASSERT_NE(image.pixelColor(x, rect.bottom()), QColor("#4C72B0")) << x;
+        ASSERT_NE(image.pixelColor(x, rect.top()), QColor("#4C72B0")) << x;
+    }
+
+    chart.set_series(0, line_of(times, {1010.0F, 10.0F, 500.0F, 700.0F}));
+    EXPECT_EQ(chart.y_range(), std::pair(0.0, 1060.0));
+}
+
 // A dot on a marked point among unmarked ones (Worst Frames' worst frame of
 // a dip) is drawn however far out the graph is: the dots were thinned to one
 // a few pixels, the point kept the column's largest, a neighbour above the
