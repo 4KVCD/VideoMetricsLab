@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -228,6 +229,40 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
     EXPECT_EQ(section_of(panel.log_label), "Storage");
     EXPECT_EQ(section_of(panel.run_lock_note), QString());
     EXPECT_TRUE(panel.isAncestorOf(panel.run_lock_note));
+}
+
+// The sub-tabs are as tall as the one open, not the tallest: General and
+// Storage fit without the tab's scrollbar at the minimum size. Both of what
+// a scrolling page reads: the minimum, and the height for its width.
+TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const int width = 900;
+    const auto open = [&panel](const QString& name) {
+        for (int index = 0; index < panel.sections->count(); ++index) {
+            if (panel.sections->tabText(index) == name) {
+                panel.sections->setCurrentIndex(index);
+            }
+        }
+    };
+    int tallest_minimum = 0;
+    int tallest_height = 0;
+    for (int index = 0; index < panel.sections->count(); ++index) {
+        panel.sections->setCurrentIndex(index);
+        tallest_minimum = std::max(tallest_minimum, panel.sections->currentWidget()->minimumSizeHint().height());
+        tallest_height = std::max(tallest_height, panel.heightForWidth(width));
+    }
+    for (const QString& name : {QString("General"), QString("Storage")}) {
+        open(name);
+        const QWidget* page = panel.sections->currentWidget();
+        ASSERT_LT(page->minimumSizeHint().height(), tallest_minimum) << name.toStdString();
+        EXPECT_GE(panel.sections->minimumSizeHint().height(), page->minimumSizeHint().height()) << name.toStdString();
+        EXPECT_LT(panel.sections->minimumSizeHint().height(), tallest_minimum) << name.toStdString();
+        EXPECT_LT(panel.heightForWidth(width), tallest_height) << name.toStdString();
+    }
 }
 
 // Settings > Notifications: a key typed is saved as the storage chosen says,
