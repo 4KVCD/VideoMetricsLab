@@ -1217,6 +1217,8 @@
   "Warnings: {count}": "Waarschuwingen: {count}",
   "a rate not above 0, or a number not finite": "een bitrate niet boven 0, of een niet-eindig getal",
   "bitrate unknown": "bitrate onbekend",
+  "scored over part of its length": "over een deel van de lengte gemeten",
+  "resolution test": "resolutietest",
   "fewer than 2 points": "minder dan 2 punten",
   "kb/s (log scale)": "kbps (logaritmische schaal)",
   "mean": "gemiddelde",
@@ -1593,6 +1595,12 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video verwijderd: de bitrate is niet meer bekend.", "{count} video's verwijderd: de bitrate is niet meer bekend."],
+  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} video niet toegevoegd: hij is over een deel van de lengte gemeten, en BD-rate heeft de scores van de hele video nodig.", "{count} video's niet toegevoegd: ze zijn over een deel van hun lengte gemeten, en BD-rate heeft de scores van de hele video's nodig."],
+  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} video verwijderd: hij is nu over een deel van de lengte gemeten, en BD-rate heeft de scores van de hele video nodig.", "{count} video's verwijderd: ze zijn nu over een deel van hun lengte gemeten, en BD-rate heeft de scores van de hele video's nodig."],
+  "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["{count} video niet toegevoegd: het is een resolutietest, de geschaalde referentie, zonder eigen bitrate.", "{count} video's niet toegevoegd: het zijn resolutietests, de geschaalde referentie, zonder eigen bitrate."],
+  "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} video verwijderd: het is nu een resolutietest, de geschaalde referentie, zonder eigen bitrate.", "{count} video's verwijderd: het zijn nu resolutietests, de geschaalde referentie, zonder eigen bitrate."],
+  "{count} video not added; hover here for why.": ["{count} video niet toegevoegd; wijs hier aan voor de reden.", "{count} video's niet toegevoegd; wijs hier aan voor de redenen."],
+  "{count} video taken out; hover here for why.": ["{count} video verwijderd; wijs hier aan voor de reden.", "{count} video's verwijderd; wijs hier aan voor de redenen."],
   "{count} resolution test removed: it was the previous reference's.": ["{count} resolutietest verwijderd: die hoorde bij de vorige referentie.", "{count} resolutietests verwijderd: die hoorden bij de vorige referentie."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Niets berekend: {count} aangevinkte video kan niet met de referentie worden vergeleken.", "Niets berekend: {count} aangevinkte video's kunnen niet met de referentie worden vergeleken."],
   "Deleted {count} saved result.": [

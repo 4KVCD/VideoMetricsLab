@@ -80,7 +80,9 @@ public:
         QPushButton* import_button = nullptr;
         QPushButton* clear_button = nullptr;
         // Under its buttons: the scored videos last left out or taken out
-        // for want of a bitrate, their names in its tooltip; empty when none.
+        // for want of a bitrate that goes with their scores, and why
+        // (left_out_text); each reason with its videos' names in its
+        // tooltip. Empty when none.
         QLabel* note = nullptr;
         // Its encodes by where they came from: a CSV or JSON file ("file:"
         // and its path) or a scored video ("video:" and its line's identity). Adding
@@ -115,6 +117,15 @@ public:
     // The warnings the warnings button lists: the report's and the tab's own.
     const QStringList& warnings() const { return warnings_; }
 
+    // A scored video left out of a side, or taken out of it, and why.
+    struct LeftOut {
+        QString video;  // its file name
+        RateRefusal reason;
+    };
+    // The note's sentence for `count` videos left out (or `taken_out`) for
+    // `reason`: rate_refusal_reason's words, as the command line says them.
+    static QString left_out_text(RateRefusal reason, long long count, bool taken_out);
+
 protected:
     void showEvent(QShowEvent* event) override;
 
@@ -128,8 +139,8 @@ private:
 
     void on_add_videos(Side& side);
     // bring_videos_up_to_date for a side: whether anything changed, and the
-    // names of the videos that no longer have a bitrate, which leave.
-    bool update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, QStringList& without_rate);
+    // videos whose scores no longer have a bitrate, which leave.
+    bool update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, std::vector<LeftOut>& without_rate);
     void on_import(Side& side);
     void on_clear(Side& side);
     // The table as JSON or CSV, the chart as PNG: where the user says
@@ -148,7 +159,7 @@ private:
     void on_copy();
     void on_show_warnings();
     // `side`'s note: `videos` left out or taken out (`taken_out`), or none.
-    static void show_bitrate_note(Side& side, const QStringList& videos, bool taken_out);
+    static void show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out);
     // Add videos' second half: the chosen of `runs` into `side`.
     void add_chosen_videos(Side& side, const std::vector<GraphPanel::Run>& runs, const std::vector<int>& chosen);
     // A side's sources changed: its table, the group choices and the report.

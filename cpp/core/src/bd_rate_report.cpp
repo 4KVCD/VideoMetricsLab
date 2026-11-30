@@ -406,6 +406,11 @@ RateTable read_rate_file(std::string_view text, const std::string& name, const s
         } else {
             // A run file: its one video.
             const std::pair<ComparisonResult, std::string> run = run_from_json(document);
+            if (const RateRefusal refusal = rate_refusal(run.first); refusal != RateRefusal::none) {
+                // Its one video's reason, as compare --scores-csv and the BD-rate tab say it
+                throw std::runtime_error(name + ": " + platform::path_text(run.first.distorted.filename()) +
+                                         " not used: " + rate_refusal_reason(refusal));
+            }
             if (std::optional<RateTable::Encode> encode = rate_encode(run.first)) {
                 if (stat != "score") {
                     for (auto& [key, score] : encode->scores) {
@@ -456,11 +461,32 @@ std::string rate_table_csv(const RateTable& table) {
     return text;
 }
 
-long long rate_of_scores(const ComparisonResult& result) {
-    if (result.resample_target || scores_of_a_range(result)) {
-        return 0;
+RateRefusal rate_refusal(const ComparisonResult& result) {
+    if (result.resample_target) {
+        return RateRefusal::resolution_test;
     }
-    return result.distorted_info.bit_rate;
+    if (scores_of_a_range(result)) {
+        return RateRefusal::range;
+    }
+    return result.distorted_info.bit_rate > 0 ? RateRefusal::none : RateRefusal::no_bitrate;
+}
+
+std::string rate_refusal_reason(RateRefusal refusal) {
+    switch (refusal) {
+        case RateRefusal::resolution_test:
+            return "it is a resolution test, the reference resized, with no bitrate of its own";
+        case RateRefusal::range:
+            return "it was scored over part of its length, and BD-rate needs the whole video's scores";
+        case RateRefusal::no_bitrate:
+            return "its bitrate is not known";
+        case RateRefusal::none:
+            break;
+    }
+    return {};
+}
+
+long long rate_of_scores(const ComparisonResult& result) {
+    return rate_refusal(result) == RateRefusal::none ? result.distorted_info.bit_rate : 0;
 }
 
 std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {

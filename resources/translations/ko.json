@@ -1217,6 +1217,8 @@
   "Warnings: {count}": "경고: {count}",
   "a rate not above 0, or a number not finite": "0 이하의 레이트 또는 유한하지 않은 수",
   "bitrate unknown": "비트레이트 알 수 없음",
+  "scored over part of its length": "길이의 일부만 채점됨",
+  "resolution test": "해상도 테스트",
   "fewer than 2 points": "점이 2개 미만",
   "kb/s (log scale)": "kb/s (로그 스케일)",
   "mean": "평균",
@@ -1593,6 +1595,12 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
   "{count} video taken out: its bitrate is no longer known.": ["동영상 {count}개를 뺌: 비트레이트를 더 이상 알 수 없습니다."],
+  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["동영상 {count}개를 추가하지 않음: 길이의 일부만 채점되었고, BD-rate에는 동영상 전체의 점수가 필요합니다."],
+  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["동영상 {count}개를 뺌: 이제 길이의 일부만 채점되어 있고, BD-rate에는 동영상 전체의 점수가 필요합니다."],
+  "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["동영상 {count}개를 추가하지 않음: 해상도 테스트(크기를 바꾼 기준 영상)라서 자체 비트레이트가 없습니다."],
+  "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["동영상 {count}개를 뺌: 이제 해상도 테스트(크기를 바꾼 기준 영상)라서 자체 비트레이트가 없습니다."],
+  "{count} video not added; hover here for why.": ["동영상 {count}개를 추가하지 않음. 이유는 여기에 포인터를 올리면 보입니다."],
+  "{count} video taken out; hover here for why.": ["동영상 {count}개를 뺌. 이유는 여기에 포인터를 올리면 보입니다."],
   "{count} resolution test removed: it was the previous reference's.": ["해상도 테스트 {count}개를 제거함: 이전 기준 영상의 것이었습니다."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["계산된 항목 없음: 선택한 동영상 {count}개를 기준 영상과 비교할 수 없습니다."],
   "Deleted {count} saved result.": [

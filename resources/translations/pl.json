@@ -1217,6 +1217,8 @@
   "Warnings: {count}": "Ostrzeżenia: {count}",
   "a rate not above 0, or a number not finite": "bitrate nie większy niż 0 lub liczba, która nie jest skończona",
   "bitrate unknown": "nieznany bitrate",
+  "scored over part of its length": "oceniono część długości",
+  "resolution test": "test rozdzielczości",
   "fewer than 2 points": "mniej niż 2 punkty",
   "kb/s (log scale)": "kb/s (skala logarytmiczna)",
   "mean": "średnia",
@@ -1593,6 +1595,12 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
   "{count} video taken out: its bitrate is no longer known.": ["Usunięto {count} wideo: jego przepływność nie jest już znana.", "Usunięto {count} wideo: ich przepływność nie jest już znana.", "Usunięto {count} wideo: ich przepływność nie jest już znana."],
+  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["Nie dodano {count} wideo: oceniono tylko część jego długości, a BD-rate potrzebuje wyników całego wideo.", "Nie dodano {count} wideo: oceniono tylko część ich długości, a BD-rate potrzebuje wyników całych wideo.", "Nie dodano {count} wideo: oceniono tylko część ich długości, a BD-rate potrzebuje wyników całych wideo."],
+  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["Usunięto {count} wideo: teraz ocenia się tylko część jego długości, a BD-rate potrzebuje wyników całego wideo.", "Usunięto {count} wideo: teraz ocenia się tylko część ich długości, a BD-rate potrzebuje wyników całych wideo.", "Usunięto {count} wideo: teraz ocenia się tylko część ich długości, a BD-rate potrzebuje wyników całych wideo."],
+  "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["Nie dodano {count} wideo: to test rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.", "Nie dodano {count} wideo: to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.", "Nie dodano {count} wideo: to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności."],
+  "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["Usunięto {count} wideo: teraz to test rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.", "Usunięto {count} wideo: teraz to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności.", "Usunięto {count} wideo: teraz to testy rozdzielczości, przeskalowany materiał odniesienia bez własnej przepływności."],
+  "{count} video not added; hover here for why.": ["Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.", "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego.", "Nie dodano {count} wideo; najedź tutaj, aby zobaczyć dlaczego."],
+  "{count} video taken out; hover here for why.": ["Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.", "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego.", "Usunięto {count} wideo; najedź tutaj, aby zobaczyć dlaczego."],
   "{count} resolution test removed: it was the previous reference's.": ["Usunięto {count} test rozdzielczości: należał do poprzedniego wzorca.", "Usunięto {count} testy rozdzielczości: należały do poprzedniego wzorca.", "Usunięto {count} testów rozdzielczości: należały do poprzedniego wzorca."],
   "Nothing calculated: {count} ticked video cannot be compared with the reference.": ["Nic nie obliczono: {count} zaznaczonego wideo nie można porównać ze wzorcem.", "Nic nie obliczono: {count} zaznaczonych wideo nie można porównać ze wzorcem.", "Nic nie obliczono: {count} zaznaczonych wideo nie można porównać ze wzorcem."],
   "Deleted {count} saved result.": [

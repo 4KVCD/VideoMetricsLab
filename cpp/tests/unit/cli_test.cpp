@@ -615,6 +615,27 @@ TEST(CommandLine, RefusesAGpuMakerThePcLacks) {
     EXPECT_EQ(missing_gpu_maker("amd", {}, false), std::nullopt);
 }
 
+// --scores-csv leaves out a video whose scores have no rate, saying why as
+// the BD-rate tab does (rate_refusal_reason).
+TEST(CommandLine, SaysWhyAVideoIsNotInTheScoresFile) {
+    ComparisonResult result;
+    result.distorted_info.bit_rate = 2000000;
+    FrameMetricResult part{"psnr", {0}, {0.0}, {40.0F}, {}};
+    result.metric_results.add(part);
+    EXPECT_FALSE(not_in_scores_file("crf20.mkv", result));
+    part.key = "ssim";
+    part.provenance.parameters["range_frames"] = "[0,2]";
+    result.metric_results.add(part);
+    EXPECT_EQ(not_in_scores_file("crf20.mkv", result),
+              "crf20.mkv: not in the scores file: it was scored over part of its length, and BD-rate needs the "
+              "whole video's scores");
+    result.resample_target = ResampleTarget{};
+    EXPECT_EQ(not_in_scores_file("crf20.mkv", result), "crf20.mkv: not in the scores file: " +
+                                                           rate_refusal_reason(RateRefusal::resolution_test));
+    ComparisonResult unknown;
+    EXPECT_EQ(not_in_scores_file("crf22.mkv", unknown), "crf22.mkv: not in the scores file: its bitrate is not known");
+}
+
 // --difference: exactly two test videos, and the first minus the second in
 // the table and the JSON, frame by frame and CVVDP second by second, with a
 // metric only one video has noted.

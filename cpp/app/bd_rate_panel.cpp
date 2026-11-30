@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <map>
 #include <set>
 
 #include "app_dialog.h"
@@ -412,10 +413,22 @@ void BdRatePanel::on_add_videos(Side& side) {
     for (const GraphPanel::Run& run : runs) {
         const ComparisonResult& result = *run.result;
         const QString name = run.label.isEmpty() ? qt_text(platform::path_text(result.distorted.filename())) : run.label;
-        const long long bits_per_second = rate_of_scores(result);
-        const QString rate = bits_per_second > 0
-                                 ? app::tr("{rate:.0f} kb/s", {{"rate", static_cast<double>(bits_per_second) / 1000}})
-                                 : app::tr("bitrate unknown");
+        // Its bitrate, or why its scores have none (left_out_text's reasons, in short)
+        QString rate;
+        switch (rate_refusal(result)) {
+            case RateRefusal::none:
+                rate = app::tr("{rate:.0f} kb/s", {{"rate", static_cast<double>(rate_of_scores(result)) / 1000}});
+                break;
+            case RateRefusal::range:
+                rate = app::tr("scored over part of its length");
+                break;
+            case RateRefusal::resolution_test:
+                rate = app::tr("resolution test");
+                break;
+            case RateRefusal::no_bitrate:
+                rate = app::tr("bitrate unknown");
+                break;
+        }
         items.append(app::tr("{video} (reference {reference}, {rate})",
                              {{"video", name},
                               {"reference", qt_text(platform::path_text(result.source.filename()))},
@@ -429,13 +442,13 @@ void BdRatePanel::on_add_videos(Side& side) {
 
 void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Run>& runs,
                                     const std::vector<int>& chosen) {
-    QStringList unknown;
+    std::vector<LeftOut> refused;
     for (const int index : chosen) {
         const GraphPanel::Run& run = runs[static_cast<std::size_t>(index)];
         const std::optional<RateTable::Encode> encode = rate_encode(*run.result);
         const QString name = qt_text(platform::path_text(run.result->distorted.filename()));
         if (!encode) {
-            unknown.append(name);
+            refused.push_back({name, rate_refusal(*run.result)});
             continue;
         }
         const QString key = video_source_key(run);
@@ -447,7 +460,7 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
             side.whole_file_rates[key] = name;
         }
     }
-    show_bitrate_note(side, unknown, false);
+    show_bitrate_note(side, refused, false);
     side_changed(side);
 }
 
@@ -466,28 +479,82 @@ void BdRatePanel::bring_videos_up_to_date() {
     }
     const std::vector<GraphPanel::Run> runs = runs_();
     for (Side* side : {&anchor, &test}) {
-        QStringList without_rate;
+        std::vector<LeftOut> without_rate;
         if (update_videos_of(*side, runs, without_rate)) {
             side_changed(*side);
         }
-        if (!without_rate.isEmpty()) {
+        if (!without_rate.empty()) {
             show_bitrate_note(*side, without_rate, true);
         }
     }
 }
 
-void BdRatePanel::show_bitrate_note(Side& side, const QStringList& videos, bool taken_out) {
-    const auto count = static_cast<long long>(videos.size());
-    side.note->setText(videos.isEmpty() ? QString()
-                       : taken_out
-                           ? ntr("{count} video taken out: its bitrate is no longer known.",
-                                 "{count} videos taken out: their bitrate is no longer known.", count)
-                           : ntr("{count} video not added: its bitrate is not known.",
-                                 "{count} videos not added: their bitrate is not known.", count));
-    side.note->setToolTip(videos.join(QLatin1Char('\n')));
+QString BdRatePanel::left_out_text(RateRefusal reason, long long count, bool taken_out) {
+    // Each one's literal text, for the catalogs; the singular "not added" is
+    // rate_refusal_reason's words in a sentence (the tests hold them to it).
+    switch (reason) {
+        case RateRefusal::range:
+            return taken_out ? ntr("{count} video taken out: it is now scored over part of its length, and BD-rate "
+                                   "needs the whole video's scores.",
+                                   "{count} videos taken out: they are now scored over part of their length, and "
+                                   "BD-rate needs the whole videos' scores.",
+                                   count)
+                             : ntr("{count} video not added: it was scored over part of its length, and BD-rate "
+                                   "needs the whole video's scores.",
+                                   "{count} videos not added: they were scored over part of their length, and "
+                                   "BD-rate needs the whole videos' scores.",
+                                   count);
+        case RateRefusal::resolution_test:
+            return taken_out ? ntr("{count} video taken out: it is now a resolution test, the reference resized, "
+                                   "with no bitrate of its own.",
+                                   "{count} videos taken out: they are now resolution tests, the reference resized, "
+                                   "with no bitrate of their own.",
+                                   count)
+                             : ntr("{count} video not added: it is a resolution test, the reference resized, with "
+                                   "no bitrate of its own.",
+                                   "{count} videos not added: they are resolution tests, the reference resized, with "
+                                   "no bitrate of their own.",
+                                   count);
+        case RateRefusal::no_bitrate:
+        case RateRefusal::none:
+            break;
+    }
+    return taken_out ? ntr("{count} video taken out: its bitrate is no longer known.",
+                           "{count} videos taken out: their bitrate is no longer known.", count)
+                     : ntr("{count} video not added: its bitrate is not known.",
+                           "{count} videos not added: their bitrate is not known.", count);
 }
 
-bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, QStringList& without_rate) {
+void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out) {
+    // Grouped by reason, in RateRefusal's order: the note says the reason
+    // where there is one, and the tooltip each reason with its videos'
+    // names (the card's one line cuts a long sentence off in a narrow
+    // window: half of 1050 px holds about 70 characters).
+    std::map<RateRefusal, QStringList> groups;
+    for (const LeftOut& video : videos) {
+        groups[video.reason].append(video.video);
+    }
+    QStringList tooltip;
+    for (const auto& [reason, names] : groups) {
+        tooltip.append(left_out_text(reason, names.size(), taken_out) + QLatin1Char('\n') +
+                       names.join(QLatin1Char('\n')));
+    }
+    const auto count = static_cast<long long>(videos.size());
+    QString text;
+    if (groups.size() == 1) {
+        text = left_out_text(groups.begin()->first, count, taken_out);
+    } else if (groups.size() > 1) {
+        text = taken_out ? ntr("{count} video taken out; hover here for why.",
+                               "{count} videos taken out; hover here for why.", count)
+                         : ntr("{count} video not added; hover here for why.",
+                               "{count} videos not added; hover here for why.", count);
+    }
+    side.note->setText(text);
+    side.note->setToolTip(tooltip.join(QStringLiteral("\n\n")));
+}
+
+bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs,
+                                   std::vector<LeftOut>& without_rate) {
     bool changed = false;
     // A video scored again: its line has another identity. Where its old one
     // is no longer listed and one line alone, not added, is of its file and
@@ -539,7 +606,7 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
             side.sources.erase(source);
             side.whole_file_rates.erase(key);
             side.video_files.erase(key);
-            without_rate.append(name);
+            without_rate.push_back({name, rate_refusal(*run.result)});
             changed = true;
         } else if (source->second.encodes.front() != *encode) {
             source->second = table_of(*encode);
