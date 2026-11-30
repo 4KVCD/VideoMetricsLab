@@ -644,10 +644,27 @@ void MainWindow::reopen_videos(const QString& reference, const QStringList& test
         logger.info("Reopening " + std::to_string(tests.size()) + " of the " + std::to_string(remembered) +
                     " test videos open last time; the rest are no longer there");
     }
+    // Left out, and forgotten as the videos are saved again: said in the
+    // window too, by their file names (the paths as remembered; nothing is
+    // asked of the disk here).
+    QStringList gone;
+    const auto name_of_path = [](const std::string& path) { return QFileInfo(QString::fromStdString(path)).fileName(); };
+    if (reference.isEmpty() && !settings_.remembered_reference.empty()) {
+        gone.append(name_of_path(settings_.remembered_reference));
+    }
+    for (const std::string& path : settings_.remembered_tests) {
+        if (!tests.contains(QString::fromStdString(path))) {
+            gone.append(name_of_path(path));
+        }
+    }
     if (!reference.isEmpty()) {
         choose_source(path_of(reference));
     } else if (!settings_.remembered_reference.empty()) {
         logger.info("The reference open last time is no longer there");
+    }
+    if (!gone.isEmpty()) {
+        notify_info(ntr("Not reopened: {names} is no longer there.", "Not reopened: {names} are no longer there.",
+                        gone.size(), {{"names", gone.join(QStringLiteral(", "))}}));
     }
     std::vector<std::filesystem::path> paths;
     for (const QString& path : tests) {
