@@ -57,8 +57,8 @@ public:
 signals:
     // How one request went: `error` empty when the service took it, else
     // why not (the service's own answer where it gave one), in the window's
-    // language.
-    void sent(const QString& service, const QString& error);
+    // language; `logged`, the same in English, for the log.
+    void sent(const QString& service, const QString& error, const QString& logged);
 
 private:
     // Ends one of the pending requests, saying how it went, in the window's

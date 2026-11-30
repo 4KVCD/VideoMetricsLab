@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "Zobrazeno, protože je porovnání vyžaduje: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "Grafy se zde objeví, jakmile dorazí výsledky jednotlivých metrik.",
   "{count} canceled": "{count} zrušeno",
-  "{count} not started": "{count} nezahájeno"
+  "{count} not started": "{count} nezahájeno",
+  "Not started": "Nezahájeno"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],

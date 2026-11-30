@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "Getoond, omdat de vergelijking erom vraagt: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "De grafieken verschijnen hier zodra de scores van elke metriek binnenkomen.",
   "{count} canceled": "{count} geannuleerd",
-  "{count} not started": "{count} niet gestart"
+  "{count} not started": "{count} niet gestart",
+  "Not started": "Niet gestart"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],

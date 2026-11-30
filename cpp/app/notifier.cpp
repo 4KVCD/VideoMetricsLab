@@ -107,11 +107,19 @@ void Notifier::send(const std::vector<NotificationRequest>& requests) {
 
 void Notifier::finish(const NotificationRequest& item, const NotificationAnswer& answer) {
     --pending_;
-    const QString error = answer.sent           ? QString()
-                          : !answer.refused_url ? QString::fromStdString(answer.error)
-                          : item.plain_http     ? app::tr("its address isn't an http or https URL")
-                                                : app::tr("its address isn't an https URL");
-    emit sent(QString::fromStdString(item.service), error);
+    const auto error_text = [&item, &answer] {
+        return answer.sent           ? QString()
+               : !answer.refused_url ? QString::fromStdString(answer.error)
+               : item.plain_http     ? app::tr("its address isn't an http or https URL")
+                                     : app::tr("its address isn't an https URL");
+    };
+    const QString error = error_text();
+    QString logged;
+    {
+        const InEnglish english;  // the log is always in English
+        logged = error_text();
+    }
+    emit sent(QString::fromStdString(item.service), error, logged);
 }
 
 }  // namespace vml::app

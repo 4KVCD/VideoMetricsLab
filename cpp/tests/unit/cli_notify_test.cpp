@@ -128,11 +128,13 @@ TEST(CliNotify, EachVideoAsTheTablesSayIt) {
     failed.error = "the file ends early";
     EXPECT_EQ(notified_video(failed, false).result, "Failed: the file ends early");
     EXPECT_FALSE(notified_video(failed, false).scored);
+    EXPECT_TRUE(notified_video(failed, false).failed);
 
     TestVideo waiting;
     waiting.path = "later.mkv";
     waiting.metrics = {"vmaf"};
     EXPECT_EQ(notified_video(waiting, true).result, "Cancelled");
+    EXPECT_FALSE(notified_video(waiting, true).failed);  // cancelled, not failed: {failed_count} leaves it out
 }
 
 // curl's request: every value quoted as curl reads it, so that a quote, a

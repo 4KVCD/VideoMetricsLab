@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "แสดงแล้ว เนื่องจากการเปรียบเทียบต้องการ: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "กราฟจะปรากฏที่นี่เมื่อคะแนนของแต่ละเมตริกมาถึง",
   "{count} canceled": "ยกเลิก {count}",
-  "{count} not started": "ยังไม่เริ่ม {count}"
+  "{count} not started": "ยังไม่เริ่ม {count}",
+  "Not started": "ยังไม่เริ่ม"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],

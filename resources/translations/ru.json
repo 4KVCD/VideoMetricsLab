@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "Показаны, так как их запрашивает сравнение: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "Графики появятся здесь по мере поступления оценок каждой метрики.",
   "{count} canceled": "{count} отменено",
-  "{count} not started": "{count} не начато"
+  "{count} not started": "{count} не начато",
+  "Not started": "Не начато"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],

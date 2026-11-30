@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "已显示，因为比较需要它们：{metrics}",
   "The graphs appear here as each metric's scores arrive.": "每个指标的分数到达后，图表会显示在这里。",
   "{count} canceled": "{count} 个已取消",
-  "{count} not started": "{count} 个未开始"
+  "{count} not started": "{count} 个未开始",
+  "Not started": "未开始"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],

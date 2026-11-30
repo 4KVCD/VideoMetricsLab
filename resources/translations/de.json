@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "Eingeblendet, da der Vergleich sie verlangt: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "Die Diagramme erscheinen hier, sobald die Werte jeder Metrik eintreffen.",
   "{count} canceled": "{count} abgebrochen",
-  "{count} not started": "{count} nicht begonnen"
+  "{count} not started": "{count} nicht begonnen",
+  "Not started": "Nicht begonnen"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} Video nicht hinzugefügt: seine Bitrate ist unbekannt.", "{count} Videos nicht hinzugefügt: ihre Bitrate ist unbekannt."],

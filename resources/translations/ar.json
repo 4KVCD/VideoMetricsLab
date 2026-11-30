@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "عُرضت، لأن المقارنة تطلبها: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "تظهر الرسوم البيانية هنا مع وصول نتائج كل مقياس.",
   "{count} canceled": "{count} أُلغي",
-  "{count} not started": "{count} لم يبدأ"
+  "{count} not started": "{count} لم يبدأ",
+  "Not started": "لم يبدأ"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم تُضف {count} فيديوهات: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف."],

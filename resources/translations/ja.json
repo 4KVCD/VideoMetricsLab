@@ -1587,7 +1587,8 @@
   "Shown, as the comparison asks for them: {metrics}": "比較が求めるため表示しました: {metrics}",
   "The graphs appear here as each metric's scores arrive.": "各指標のスコアが届くと、ここにグラフが表示されます。",
   "{count} canceled": "{count} 本キャンセル",
-  "{count} not started": "{count} 本未開始"
+  "{count} not started": "{count} 本未開始",
+  "Not started": "未開始"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],

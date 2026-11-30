@@ -37,6 +37,9 @@ struct NotifiedVideo {
     long long frames = 0;  // frames compared
     // Each metric scored, by key in the app's order, with its statistics.
     std::vector<std::pair<std::string, ScoreStats>> metrics;
+    // It failed ({failed_count}): not one scored, cancelled, or that a
+    // cancelled run never started.
+    bool failed = false;
 };
 
 // A run, as its message tells it. The words are the window's, in its

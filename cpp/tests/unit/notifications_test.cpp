@@ -38,7 +38,7 @@ NotifiedRun sample_run() {
     run.app = "VideoMetricsLab 2.7";
     NotifiedVideo first{"encode-a.mkv", "Scored", true, 1440, {}};
     first.metrics = {{"vmaf", stats_of(95.214, 80.1, 88.2)}, {"psnr", stats_of(44.1, 38.0, 40.0)}};
-    NotifiedVideo second{"encode-b.mkv", "Failed: the file ends early", false, 0, {}};
+    NotifiedVideo second{"encode-b.mkv", "Failed: the file ends early", false, 0, {}, true};
     run.videos = {first, second};
     return run;
 }
@@ -81,6 +81,11 @@ TEST(Notifications, TemplatesFillInTheRun) {
               "encode-a.mkv: Scored / Scored\nencode-b.mkv: Failed: the file ends early / Failed: the file ends early");
     EXPECT_EQ(render_notification("{scored_count} of {video_count}, {failed_count} failed", run, ""),
               "1 of 2, 1 failed");
+    // A video a cancelled run never started is neither scored nor failed.
+    NotifiedRun cancelled = run;
+    cancelled.videos.push_back({"encode-c.mkv", "Not started", false, 0, {}});
+    EXPECT_EQ(render_notification("{scored_count} of {video_count}, {failed_count} failed", cancelled, ""),
+              "1 of 3, 1 failed");
     EXPECT_EQ(render_notification("{nope} {vmaf} {a{outcome}} }{", run, ""),
               "{nope} {vmaf} {aFinished with failures} }{");
     // A video line left empty: no videos in the message.
@@ -302,6 +307,7 @@ TEST(Notifications, EachServicesRequest) {
     EXPECT_EQ(hook["finished_at"], "2026-11-21T12:00:00Z");
     EXPECT_EQ(hook["videos"][0]["metrics"]["vmaf"]["mean"], 95.214);
     EXPECT_EQ(hook["videos"][1]["scored"], false);
+    EXPECT_EQ(hook["videos"][1]["failed"], true);
     EXPECT_TRUE(hook["videos"][1]["metrics"].empty());
     EXPECT_TRUE(is_server_url("http://192.168.1.5:8080"));
     EXPECT_FALSE(is_server_url("ftp://example.org"));

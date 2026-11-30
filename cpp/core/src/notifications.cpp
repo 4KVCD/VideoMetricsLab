@@ -269,11 +269,13 @@ std::optional<std::string> notification_field(std::string_view field, const Noti
     if (field == "video_count") {
         return std::to_string(run.videos.size());
     }
-    if (field == "scored_count" || field == "failed_count") {
-        const bool scored = field == "scored_count";
-        return std::to_string(std::count_if(run.videos.begin(), run.videos.end(), [scored](const NotifiedVideo& v) {
-            return v.scored == scored;
-        }));
+    if (field == "scored_count") {
+        return std::to_string(
+            std::count_if(run.videos.begin(), run.videos.end(), [](const NotifiedVideo& v) { return v.scored; }));
+    }
+    if (field == "failed_count") {
+        return std::to_string(
+            std::count_if(run.videos.begin(), run.videos.end(), [](const NotifiedVideo& v) { return v.failed; }));
     }
     if (field == "videos" && video == nullptr) {
         return videos_text(run, video_line);
@@ -859,6 +861,7 @@ NotificationRequest webhook_request(std::string_view url, std::string_view heade
         videos.push_back({{"name", video.name},
                           {"result", video.result},
                           {"scored", video.scored},
+                          {"failed", video.failed},
                           {"frames", video.frames},
                           {"metrics", metrics}});
     }

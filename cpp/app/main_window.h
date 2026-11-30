@@ -872,7 +872,8 @@ private:
     void on_all_finished();
     // Sends the run's notification, where Settings > Notifications asks for
     // one (on_all_finished), and says how it went in the status bar and log.
-    void notify_run_end();
+    // `not_started`: the rows a cancelled run never reached.
+    void notify_run_end(const std::set<const RowData*>& not_started);
     // The run has ended, its saves written: on_all_finished (end_count_run
     // for a count run), then the run is let go, and with it its jobs and the
     // results they carry.

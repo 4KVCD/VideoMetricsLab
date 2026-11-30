@@ -1368,6 +1368,7 @@ void MainWindow::on_job_failed(int index, const QString& message, const QString&
 void MainWindow::on_all_finished() {
     // Ends the run: settles the rows it did not finish, says how it ended
     // (in the log too), and shows its results on Metric Graphs.
+    std::set<const RowData*> not_started;  // by a cancelled run: its message says so (notify_run_end)
     for (const WindowRun::Job& job : run_book_.jobs()) {
         const std::shared_ptr<RowData>& row_data = job.row;
         const std::optional<int> row = row_index_of(row_data.get());
@@ -1379,6 +1380,9 @@ void MainWindow::on_all_finished() {
         if (run_book_.cancelled() && row_data->analysis_status == RowState::calculating) {
             row_data->analysis_status = RowState::cancelled;
         } else {
+            if (run_book_.cancelled()) {
+                not_started.insert(row_data.get());
+            }
             row_data->analysis_status.reset();
         }
         set_row_metrics(*row);
@@ -1422,10 +1426,10 @@ void MainWindow::on_all_finished() {
             export_automatically(*waiting);
         }
     }
-    notify_run_end();
+    notify_run_end(not_started);
 }
 
-void MainWindow::notify_run_end() {
+void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
     if (dev_fake_run_active_) {
         return;  // a faked run (the developers' tools) tells no one
     }
@@ -1458,11 +1462,18 @@ void MainWindow::notify_run_end() {
         video.name = completed != nullptr && !completed->label.isEmpty()
                          ? completed->label.toStdString()
                          : QString::fromStdU16String(row_data->path.filename().u16string()).toStdString();
+        if (not_started.contains(row_data.get())) {
+            // Scores it may have from before are not this run's.
+            video.result = app::tr("Not started").toStdString();
+            run.videos.push_back(std::move(video));
+            continue;
+        }
         QString result = row_state_shown(state);
         if (state == RowState::failed && !row_data->status_detail.isEmpty()) {
             result += ": " + row_data->status_detail.section('\n', 0, 0);
         }
         video.result = result.toStdString();
+        video.failed = state == RowState::failed;
         video.scored = completed != nullptr && state != RowState::failed && state != RowState::cancelled;
         if (video.scored) {
             video.frames = completed->result.compared_frame_count;
@@ -1484,14 +1495,15 @@ void MainWindow::notify_run_end() {
     }
     if (notifier_ == nullptr) {
         notifier_ = new Notifier(this);
-        connect(notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {
+        connect(notifier_, &Notifier::sent, this,
+                [this](const QString& service, const QString& error, const QString& logged) {
             if (error.isEmpty()) {
                 logger.info("Notification sent to " + service.toStdString());
                 return;  // the run's own message stays in the status bar
             }
             notify_failed(app::tr("Couldn't send the notification to {service}: {error}",
                                 {{"service", service}, {"error", error}}));
-            logger.warning("Notification to " + service.toStdString() + " failed: " + error.toStdString());
+            logger.warning("Notification to " + service.toStdString() + " failed: " + logged.toStdString());
         });
     }
     notifier_->send(plan.requests);
