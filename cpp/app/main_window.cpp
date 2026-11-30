@@ -830,8 +830,15 @@ void MainWindow::build_ui() {
     const auto export_dir = [this] { return settings_.export_dir; };
     dialogs_ = standard_dialogs(this, export_dir);
     videos_layout->addWidget(options_panel_, 0);
-    videos_layout->addWidget(build_run_panel(), 0);
-    tabs_->addTab(new ScrollingPage(videos_page), app::tr("Videos"));
+    // Calculate metrics, Pause, Cancel and the run's lines below the page
+    // that scrolls, not in it: at the window's least height the page
+    // scrolls, and they went out of sight with its bottom during a run.
+    auto* videos_tab = new QWidget;
+    auto* videos_tab_layout = new QVBoxLayout(videos_tab);
+    videos_tab_layout->setContentsMargins(0, 0, 0, 0);
+    videos_tab_layout->addWidget(new ScrollingPage(videos_page), 1);
+    videos_tab_layout->addWidget(build_run_panel(), 0);
+    tabs_->addTab(videos_tab, app::tr("Videos"));
 
     video_colors_ = new VideoColors(this);
     graph_panel_ = new GraphPanel(video_colors_, session_.writes(), hosts_->chart_exports, hosts_->graph);

@@ -1650,6 +1650,122 @@ void ScrollingPage::show_focus(QWidget* /*old*/, QWidget* now) {
     }
 }
 
+FlowLayout::~FlowLayout() {
+    while (QLayoutItem* item = takeAt(0)) {
+        delete item;
+    }
+}
+
+void FlowLayout::addLayout(QLayout* layout) {
+    addChildLayout(layout);
+    addItem(layout);
+}
+
+void FlowLayout::addItem(QLayoutItem* item) {
+    items_.append(item);
+    invalidate();
+}
+
+QLayoutItem* FlowLayout::itemAt(int index) const {
+    return index >= 0 && index < items_.size() ? items_.at(index) : nullptr;
+}
+
+QLayoutItem* FlowLayout::takeAt(int index) {
+    if (index < 0 || index >= items_.size()) {
+        return nullptr;
+    }
+    QLayoutItem* item = items_.takeAt(index);
+    invalidate();
+    return item;
+}
+
+int FlowLayout::gap() const {
+    // As a box layout's: its own, else its parent layout's or the style's.
+    if (const int set = spacing(); set >= 0) {
+        return set;
+    }
+    const QWidget* parent = parentWidget();
+    return (parent != nullptr ? parent->style() : QApplication::style())
+        ->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, parent);
+}
+
+int FlowLayout::heightForWidth(int width) const { return lay_out(QRect(0, 0, width, 0), false); }
+
+QSize FlowLayout::minimumSize() const {
+    QSize least;
+    for (const QLayoutItem* item : items_) {
+        if (!item->isEmpty()) {
+            least = least.expandedTo(item->minimumSize());
+        }
+    }
+    const QMargins margins = contentsMargins();
+    return least + QSize(margins.left() + margins.right(), margins.top() + margins.bottom());
+}
+
+QSize FlowLayout::sizeHint() const {
+    // All of it on one line.
+    int width = 0;
+    int height = 0;
+    for (const QLayoutItem* item : items_) {
+        if (!item->isEmpty()) {
+            const QSize hint = item->sizeHint();
+            width += (width > 0 ? gap() : 0) + hint.width();
+            height = std::max(height, hint.height());
+        }
+    }
+    const QMargins margins = contentsMargins();
+    return {width + margins.left() + margins.right(), height + margins.top() + margins.bottom()};
+}
+
+void FlowLayout::setGeometry(const QRect& rect) {
+    QLayout::setGeometry(rect);
+    lay_out(rect, true);
+}
+
+int FlowLayout::lay_out(const QRect& rect, bool place) const {
+    const QMargins margins = contentsMargins();
+    const QRect area = rect.marginsRemoved(margins);
+    const int space = gap();
+    const QWidget* parent = parentWidget();
+    const Qt::LayoutDirection direction = parent != nullptr ? parent->layoutDirection() : QGuiApplication::layoutDirection();
+    std::vector<std::pair<QLayoutItem*, int>> line;  // the items on the line, and their widths
+    int y = area.y();
+    int x = 0;  // the line's width so far
+    int line_height = 0;
+    const auto end_line = [&] {
+        if (place) {
+            int left = area.x();
+            for (const auto& [item, width] : line) {
+                // Left to right, or right to left as the window's language is.
+                item->setGeometry(QStyle::visualRect(direction, area, QRect(left, y, width, line_height)));
+                left += width + space;
+            }
+        }
+        y += line_height + space;
+        line.clear();
+        x = 0;
+        line_height = 0;
+    };
+    for (QLayoutItem* item : items_) {
+        if (item->isEmpty()) {
+            continue;
+        }
+        const QSize hint = item->sizeHint();
+        const int width = std::max(item->minimumSize().width(), std::min(hint.width(), area.width()));
+        if (!line.empty() && x + space + width > area.width()) {
+            end_line();
+        }
+        x += (line.empty() ? 0 : space) + width;
+        line.emplace_back(item, width);
+        line_height = std::max(line_height, hint.height());
+    }
+    if (!line.empty()) {
+        end_line();
+    }
+    const int used = y > area.y() ? y - space - area.y() : 0;
+    return used + margins.top() + margins.bottom();
+}
+
 void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
     // A colour or a brush, as the table was given it; a clear one is none.
     const QVariant background = index.data(Qt::BackgroundRole);
