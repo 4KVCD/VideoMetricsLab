@@ -775,12 +775,11 @@ void MainWindow::on_files_dropped_on_table(const QStringList& paths) {
     if (run_active_ || paths.isEmpty()) {
         return;
     }
-    remember_video_dir("test", path_of(paths.front()));
-    std::vector<std::filesystem::path> dropped;
-    for (const QString& path : paths) {
-        dropped.push_back(path_of(path));
+    const std::vector<std::filesystem::path> videos = videos_of_drop(paths);
+    if (!videos.empty()) {
+        remember_video_dir("test", videos.front());
+        add_test_videos(videos);
     }
-    add_test_videos(dropped);
 }
 
 void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths) {

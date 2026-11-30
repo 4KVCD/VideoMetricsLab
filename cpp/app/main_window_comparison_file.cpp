@@ -21,6 +21,12 @@ namespace {
 
 QString comparison_file_filter() { return app::tr("Comparison files (*.comparison.json)"); }
 
+// Named as Save comparison names it: a file the command line's --save-list
+// wrote under another name opens through Open comparison only.
+bool is_comparison_file(const std::filesystem::path& path) {
+    return name_of(path).endsWith(QStringLiteral(".comparison.json"), Qt::CaseInsensitive);
+}
+
 // `paths`' file names, one a line, for a note of what was left out.
 QString names_of(const std::vector<std::filesystem::path>& paths) {
     QStringList names;
@@ -120,6 +126,24 @@ void MainWindow::on_save_comparison() {
     if (const QString note = left_out_note(left_out); !note.isEmpty()) {
         dialogs_.inform(app::tr("Saved without some videos"), note);
     }
+}
+
+std::vector<std::filesystem::path> MainWindow::videos_of_drop(const QStringList& paths) {
+    // A comparison file dropped alone is opened; dropped with other files
+    // it is left out of them with a note, as whether the drop meant to
+    // replace the list or add to it is unclear.
+    std::vector<std::filesystem::path> videos;
+    std::vector<std::filesystem::path> comparisons;
+    for (const QString& path : paths) {
+        (is_comparison_file(path_of(path)) ? comparisons : videos).push_back(path_of(path));
+    }
+    if (comparisons.size() == 1 && videos.empty()) {
+        open_comparison(comparisons.front());
+    } else if (!comparisons.empty()) {
+        dialogs_.inform(app::tr("Comparison files not opened"),
+                        app::tr("A comparison file opens when it is dropped alone.") + "\n\n" + names_of(comparisons));
+    }
+    return videos;
 }
 
 void MainWindow::on_open_comparison() {

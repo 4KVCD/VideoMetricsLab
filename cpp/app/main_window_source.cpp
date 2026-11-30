@@ -132,9 +132,12 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             // table is (FillColumnTable::dropEvent, issue #202).
             const QString path = reference_drop_.front();
             QTimer::singleShot(0, this, [this, path] {
-                if (!run_active_) {
-                    remember_video_dir("reference", path_of(path));
-                    choose_source(path_of(path));
+                if (run_active_) {
+                    return;
+                }
+                if (const std::vector<std::filesystem::path> video = videos_of_drop({path}); !video.empty()) {
+                    remember_video_dir("reference", video.front());
+                    choose_source(video.front());
                 }
             });
         }

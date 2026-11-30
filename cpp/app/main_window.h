@@ -653,6 +653,9 @@ private:
     void on_save_comparison();
     void on_open_comparison();
     void open_comparison(const std::filesystem::path& file);
+    // The videos among files dropped on the window; a comparison file
+    // dropped alone is opened.
+    std::vector<std::filesystem::path> videos_of_drop(const QStringList& paths);
     void add_listed_variants();
 
     // -------------------------------------- saved runs (main_window_run_files.cpp)
