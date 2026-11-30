@@ -7,7 +7,9 @@
 
 #include <QFileInfo>
 #include <QStringList>
+#include <algorithm>
 #include <set>
+#include <string>
 
 #include "i18n.h"
 #include "vml/comparison_list_file.h"
@@ -81,7 +83,13 @@ void MainWindow::on_save_comparison() {
     list.reference = rows_.reference()->path;
     list.reference_film_grain = rows_.reference()->with_film_grain;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
-        list.entries.push_back(entry_of(*row_data));
+        ComparisonEntry entry = entry_of(*row_data);
+        // Not a hidden metric's tick, which the row keeps for when it is
+        // shown again: the command line would calculate it, though the
+        // window does not (the Specialized metrics are ticked and hidden at
+        // first).
+        std::erase_if(entry.metrics, [this](const std::string& key) { return !metric_shown(key); });
+        list.entries.push_back(std::move(entry));
     }
     make_paths_absolute(list);
     LeftOutOfList left_out;
