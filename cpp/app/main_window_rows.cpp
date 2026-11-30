@@ -4,6 +4,7 @@
 #include "main_window.h"
 #include "vml/comparison_list.h"
 
+#include "bitrate_panel.h"
 #include "click_twice.h"
 #include "quick_save.h"
 
@@ -1489,6 +1490,22 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
     on_table_selection_changed();
     sync_frame_compare();
     refresh_length_note();
+    bitrate_viewer_follows_videos();
+}
+
+void MainWindow::bitrate_viewer_follows_videos(bool everything) {
+    std::vector<std::filesystem::path> listed;
+    if (rows_.reference()) {
+        listed.push_back(rows_.reference()->path);
+    }
+    for (const std::shared_ptr<RowData>& row_data : rows_) {
+        listed.push_back(row_data->path);
+        if (row_data->completed_run) {  // its scores' pair, against an earlier reference too
+            listed.push_back(row_data->completed_run->result.source);
+            listed.push_back(row_data->completed_run->result.distorted);
+        }
+    }
+    bitrate_panel_->follow_videos(listed, everything);
 }
 
 void MainWindow::on_remove_all_distorted() {
@@ -1522,6 +1539,7 @@ void MainWindow::on_start_over() {
     }
     remove_all_rows();
     clear_reference();
+    bitrate_viewer_follows_videos(true);  // files added there by hand too: the window as it starts
 }
 
 void MainWindow::remove_all_rows() {
@@ -1539,6 +1557,7 @@ void MainWindow::remove_all_rows() {
     on_table_selection_changed();
     sync_frame_compare();
     refresh_length_note();
+    bitrate_viewer_follows_videos();
 }
 
 void MainWindow::on_highlight_toggled(bool on) {

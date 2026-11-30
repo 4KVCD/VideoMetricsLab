@@ -283,6 +283,7 @@ void MainWindow::adopt_source_from_run(const ComparisonResult& result) {
                                          {"duration", QString::fromStdString(format_hms(info.duration, 1))}}));
     source_info_label_->setToolTip(film_grain_note(info));
     check_rows_against_new_source(result.source);
+    bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
 }
 
 bool MainWindow::offer_to_take_reference_film_grain(const ComparisonResult& result) {

@@ -241,6 +241,7 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
     // Video Compare lists unscored rows only once there is a reference: with
     // the tab open while the reference was read, they stayed missing.
     sync_frame_compare();
+    bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
 }
 
 void MainWindow::clear_reference() {
@@ -261,6 +262,7 @@ void MainWindow::clear_reference() {
     on_table_selection_changed();
     sync_frame_compare();
     refresh_length_note();
+    bitrate_viewer_follows_videos();
 }
 
 void MainWindow::show_source_label() {

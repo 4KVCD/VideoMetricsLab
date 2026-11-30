@@ -513,6 +513,11 @@ private:
     // The rows all removed, and (Start over) the reference cleared too: the
     // window as it starts, but for its settings.
     void remove_all_rows();
+    // The Bitrate Viewer follows the Videos list, as Metric Graphs' lines do
+    // (BitratePanel::follow_videos): a run's file no longer the reference,
+    // a test video or a file a row's scores are of leaves it; with
+    // `everything` (Start over), every file leaves.
+    void bitrate_viewer_follows_videos(bool everything = false);
     void on_start_over();
     void clear_reference();
     void on_table_selection_changed();
