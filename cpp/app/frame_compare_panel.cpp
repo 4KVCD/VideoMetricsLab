@@ -980,10 +980,13 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     ++generation_;
     cancel_frame_extracts();
     cancel_crop_detections();
+    // Off screen before the pause: the pause says playback stopped, and with
+    // Loop ticked at the last frame that would play the loop again
+    // (restart_loop_at_end), on a tab no longer seen.
+    on_screen_ = false;
     if (video_view != nullptr) {
         video_view->set_playing(false);
     }
-    on_screen_ = false;
     release_stage_ = ReleaseStage::everything;
     release_timer_->start(release_after_ms);
     showing_source_ = false;
@@ -1574,10 +1577,10 @@ void FrameComparePanel::on_timestamp_committed() {
     } catch (const std::invalid_argument& error) {
         theme::style(timestamp_edit, "border: 1px solid {error_border};");
         timestamp_edit->setToolTip(QString::fromUtf8(error.what()));
+        timestamp_error_ = true;
         return;
     }
-    theme::style(timestamp_edit, "");
-    timestamp_edit->setToolTip(app::tr("Enter seconds, M:SS, or H:MM:SS.sss"));
+    clear_timestamp_error();
     // As Python's round(): a half to the even frame. Past the last frame is
     // the last frame (and, cast, would not be a number at all).
     const double frame = std::nearbyint(seconds * entry->comparison.fps);
@@ -1605,6 +1608,17 @@ void FrameComparePanel::sync_seek_widgets() {
         entry != nullptr && entry->comparison.fps > 0 ? static_cast<double>(frame_) / entry->comparison.fps : 0;
     const QSignalBlocker blocker(timestamp_edit);
     timestamp_edit->setText(qt_text(format_hms(seconds, 3)));
+    clear_timestamp_error();  // the time shown now is a good one
+}
+
+void FrameComparePanel::clear_timestamp_error() {
+    // Only where one is shown: this runs at every frame played, and a style
+    // set again restyles the box.
+    if (timestamp_error_) {
+        timestamp_error_ = false;
+        theme::style(timestamp_edit, "");
+        timestamp_edit->setToolTip(app::tr("Enter seconds, M:SS, or H:MM:SS.sss"));
+    }
 }
 
 void FrameComparePanel::update_enabled_state() {
@@ -1647,6 +1661,7 @@ void FrameComparePanel::update_labels() {
         showing_label->set_text(app::tr("No videos to compare"));
         detail_label->set_text(app::tr("No frame selected."));
         color_status_label->setText(app::tr("No video selected."));
+        update_worst_row();  // hidden: the list's pair is gone
         return;
     }
     const FrameComparison& comparison = entry->comparison;

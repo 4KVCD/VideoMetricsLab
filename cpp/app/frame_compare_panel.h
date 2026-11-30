@@ -423,6 +423,8 @@ private:
     void on_timestamp_committed();
     void set_ranges(long long maximum);
     void sync_seek_widgets();
+    // The Timestamp box's red border and error tooltip taken away, where shown.
+    void clear_timestamp_error();
     void update_enabled_state();
     void update_labels();
     // shown_names_ from the entries: the title's names where the whole ones
@@ -527,6 +529,7 @@ private:
     // Shown and not hidden since (showEvent, hideEvent): a minimized window
     // hides it too, though isVisible() stays true.
     bool on_screen_ = false;
+    bool timestamp_error_ = false;  // the Timestamp box shows a time it couldn't read
     // Playback moving the seek widgets, which must not seek it back.
     bool syncing_video_position_ = false;
     // Playback's status as the view said it, in English.
