@@ -46,6 +46,7 @@
 #include <vector>
 
 #include "fake_hosts.h"
+#include "i18n.h"
 #include "key_bindings.h"
 #include "test_names.h"
 #include "test_session.h"
@@ -700,6 +701,31 @@ TEST_F(FramePanelTest, ARetriedWayIsNotShownAsAnError) {
     EXPECT_EQ(playback_status(*panel, played).toStdString(), "Playing");
     const QString failed = "Video 1 could not play: no such file";
     EXPECT_EQ(playback_status(*panel, failed).toStdString(), failed.toStdString());
+    // Nor an error, an error's retry still left out.
+    EXPECT_EQ(playback_status(*panel, failed + dot + "retry: [CUDA @ 0x1] failed").toStdString(),
+              failed.toStdString());
+}
+
+// Played by FFmpeg on the CPU, in SDR (a PC with no usable GPU), the status
+// is not an error for its "unavailable"s: taken for one, it showed every
+// part, a retry's FFmpeg error with its memory address too, on two or three
+// lines. And it is said in the window's language.
+TEST_F(FramePanelTest, PlayingOnTheCpuIsNotShownAsAnError) {
+    const auto panel = make_panel();
+    panel->set_runs({scored("encode")});
+    const QString dot = QString::fromUtf8(" \xC2\xB7 ");
+    const QString retry = "retry: [Vulkan @ 000001f0e85327c0] Instance creation failure: VK_ERROR_INCOMPATIBLE_DRIVER";
+    const QString played = "Paused" + dot + "4/4 streams" + dot + "CPU fallback (GPU processing unavailable)" + dot +
+                           retry + dot + "SDR preview (native playback unavailable)";
+    EXPECT_EQ(playback_status(*panel, played).toStdString(), "Paused");
+    struct InEnglishAfter {
+        ~InEnglishAfter() { set_language("en"); }
+    } english;
+    ASSERT_EQ(set_language("de").toStdString(), "de");
+    EXPECT_EQ(playback_status(*panel, played).toStdString(), "Pausiert");
+    const QString failed = "Video 2 could not play: no such file";
+    EXPECT_EQ(playback_status(*panel, "Paused" + dot + "4/4 streams" + dot + failed).toStdString(),
+              "Pausiert \xC2\xB7 4/4 Streams \xC2\xB7 " + tr_message(failed).toStdString());
 }
 
 // Holding S shows the source, letting go the test video again.
