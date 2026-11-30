@@ -131,6 +131,11 @@ void MainWindow::next_fake_state() {
     // (the start's "can't start" message), each faked: nothing is read or
     // scored (FakeRun). A step that cannot be taken now (a run
     // of the user's own going, nothing to run) starts the cycle over.
+    // The faked setup goes as the cycle moves on, so at most one is shown:
+    // each is window-modal, and a stack of them took the window's clicks.
+    if (dev_fake_setup_ != nullptr) {
+        dev_fake_setup_->close();
+    }
     const auto step = static_cast<FakeStep>(dev_fake_step_);
     dev_fake_step_ = (dev_fake_step_ + 1) % static_cast<int>(FakeStep::count);
     const bool fake_running = run_ != nullptr && dev_fake_run_active_;
@@ -181,6 +186,7 @@ void MainWindow::next_fake_state() {
         connect(setup, &FfmpegSetupDialog::download_requested, setup, &QDialog::reject);
         connect(setup, &FfmpegSetupDialog::locate_requested, setup, &QDialog::reject);
         setup->open();
+        dev_fake_setup_ = setup;
         return;
     }
     case FakeStep::count:
