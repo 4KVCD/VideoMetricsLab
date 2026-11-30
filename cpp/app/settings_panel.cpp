@@ -35,6 +35,7 @@
 #include <QSpinBox>
 #include <QStyle>
 #include <QStyleOptionComboBox>
+#include <QStyleOptionTabWidgetFrame>
 #include <QTabWidget>
 #include <QTextDocument>
 #include <QUrl>
@@ -128,6 +129,36 @@ QString keyboard_shortcuts_tip() {
 
 QString text_of(const std::string& text) { return QString::fromStdString(text); }
 
+// Settings' sub-tabs, as tall as the page open rather than the tallest, so
+// a short page (General, Storage) does not scroll. Its minimum follows the
+// pages' size policies (the others' vertical one Ignored, SettingsPanel), but
+// QStackedLayout asks every page's height for a width, whatever its policy:
+// that answer is the open page's here.
+class OpenPageTabs : public QTabWidget {
+public:
+    int heightForWidth(int width) const override {
+        const int all = QTabWidget::heightForWidth(width);
+        const QWidget* open = currentWidget();
+        if (all < 0 || open == nullptr) {
+            return all;
+        }
+        // The pages' width, as QTabWidget works it out (tabs above).
+        QStyleOptionTabWidgetFrame option;
+        initStyleOption(&option);
+        const int pages_width =
+            width - style()->sizeFromContents(QStyle::CT_TabWidget, &option, QSize(0, 0), this).width();
+        int tallest = -1;
+        for (int index = 0; index < count(); ++index) {
+            tallest = std::max(tallest, widget(index)->heightForWidth(pages_width));
+        }
+        if (tallest < 0) {
+            return all;
+        }
+        const int own = open->heightForWidth(pages_width);
+        return all - tallest + std::max(0, own >= 0 ? own : open->minimumSizeHint().height());
+    }
+};
+
 }  // namespace
 
 SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
@@ -160,7 +191,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     // settings_notifications.cpp). A page of one
     // box is named after it (Storage, Weak segments), so "Settings > Storage
     // > ..." still names a setting; its box drops the title the tab shows.
-    sections = new QTabWidget;
+    sections = new OpenPageTabs;
     sections->setObjectName("settingsSections");
     sections->setDocumentMode(true);
     keep_focus_on_tab_click(sections);  // a section clicked focuses none of its boxes
@@ -189,6 +220,16 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     add_section(app::tr("Saved Results"), {build_saved_scores_box(), build_saved_results_box()});
     add_section(app::tr("Storage"), {build_storage_box()});
     sections->addTab(build_notifications_page(), app::tr("Notifications"));
+    // The pages but the one open count for no height (OpenPageTabs).
+    const auto fit_open_page = [this](int open) {
+        for (int index = 0; index < sections->count(); ++index) {
+            sections->widget(index)->setSizePolicy(
+                QSizePolicy::Preferred, index == open ? QSizePolicy::Preferred : QSizePolicy::Ignored);
+        }
+        sections->updateGeometry();
+    };
+    fit_open_page(sections->currentIndex());
+    connect(sections, &QTabWidget::currentChanged, this, fit_open_page);
     layout->addWidget(sections, 1);
     new WheelPastValueBoxes(this);  // the wheel scrolls this page, never changes a setting
     // The tools and saved results are filled in when the tab is shown
