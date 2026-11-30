@@ -11,6 +11,7 @@
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
+#include <QLayout>
 #include <QList>
 #include <QPushButton>
 #include <QMap>
@@ -568,6 +569,41 @@ public:
 
 private:
     void show_focus(QWidget* old, QWidget* now);
+};
+
+// A row of controls that goes on to another line where it has less room
+// than it needs, rather than make its window that wide: its least width is
+// its widest control's. On one line it is laid out as a QHBoxLayout ending
+// in a stretch lays it out: each control at its own width, from the left,
+// and as high as the line (a control of a fixed height in its middle).
+class FlowLayout : public QLayout {
+public:
+    FlowLayout() = default;
+    ~FlowLayout() override;
+    FlowLayout(const FlowLayout&) = delete;
+    FlowLayout& operator=(const FlowLayout&) = delete;
+
+    // Controls in it that are to stay together on one line.
+    void addLayout(QLayout* layout);
+
+    void addItem(QLayoutItem* item) override;
+    int count() const override { return static_cast<int>(items_.size()); }
+    QLayoutItem* itemAt(int index) const override;
+    QLayoutItem* takeAt(int index) override;
+    Qt::Orientations expandingDirections() const override { return {}; }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override;
+    QSize minimumSize() const override;
+    QSize sizeHint() const override;
+    void setGeometry(const QRect& rect) override;
+
+private:
+    int gap() const;
+    // Lays the items out in `rect` (placing them when `place`); returns the
+    // height they take.
+    int lay_out(const QRect& rect, bool place) const;
+
+    QList<QLayoutItem*> items_;
 };
 
 // `widget`'s role to a screen reader, for a widget the app draws itself that

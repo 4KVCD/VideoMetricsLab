@@ -33,6 +33,7 @@
 #include "vml/platform/system.h"
 #include "vml/vship.h"
 #include "vship_names.h"
+#include "widgets.h"
 
 // The panel's text is app::tr's: inside a Q_OBJECT class, tr() is Qt's.
 namespace vml::app {
@@ -311,14 +312,18 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_last_spin->setKeyboardTracking(false);
     connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("range_start"); });
     connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("range_end"); });
-    auto* range_row = new QHBoxLayout;
+    // On one line where there is room; where there isn't, "to" and the end go
+    // on to a second. Its four fields on one line were the widest thing on
+    // the Videos tab, and made it wider than the window at its least width.
+    auto* range_row = new FlowLayout;
     range_row->addWidget(range_unit_combo);
     range_row->addWidget(range_start_edit);
     range_row->addWidget(range_first_spin);
-    range_row->addWidget(new QLabel(app::tr("to")));
-    range_row->addWidget(range_end_edit);
-    range_row->addWidget(range_last_spin);
-    range_row->addStretch();
+    auto* range_end = new QHBoxLayout;
+    range_end->addWidget(new QLabel(app::tr("to")));
+    range_end->addWidget(range_end_edit);
+    range_end->addWidget(range_last_spin);
+    range_row->addLayout(range_end);
     auto* range_label = new QLabel(app::tr("Range:"));
     range_label->setToolTip(app::tr("The part of the videos compared: in time, to the millisecond, from the first "
                                     "time to the second, where an end of 00:00:00.000 compares to the end of the "

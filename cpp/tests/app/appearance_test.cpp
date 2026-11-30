@@ -699,8 +699,9 @@ TEST_F(Appearance, TheVideosTabHasNoDividersAndTheTableTakesTheHeight) {
     auto* tabs = window_->findChild<QTabWidget*>();
     ASSERT_NE(tabs, nullptr);
     tabs->setCurrentIndex(0);
-    // The tab is a scrolling page; the Videos page is the widget it scrolls.
-    auto* scrolling = qobject_cast<QScrollArea*>(tabs->widget(0));
+    // The tab holds a scrolling page, the run's controls below it; the Videos
+    // page is the widget it scrolls.
+    auto* scrolling = tabs->widget(0)->findChild<QScrollArea*>(QString(), Qt::FindDirectChildrenOnly);
     ASSERT_NE(scrolling, nullptr);
     QWidget* videos = scrolling->widget();
     EXPECT_TRUE(videos->findChildren<QSplitter*>().isEmpty());
@@ -732,6 +733,32 @@ TEST_F(Appearance, TheVideosTabHasNoDividersAndTheTableTakesTheHeight) {
     EXPECT_EQ(table->height() - table_before, videos->height() - page_before);
     window_->resize(1600, 1000);
     QApplication::processEvents();
+}
+
+// At the window's least size the Videos tab needed sideways scrolling: the
+// Options panel, its Range row's four fields on one line, was the widest thing
+// on it (1,122 px in a 1,021 px tab at 100 %), wider than the row of buttons
+// under the videos. And Calculate metrics stays in sight, outside the page
+// that scrolls.
+TEST_F(Appearance, TheVideosTabFitsTheWindowsLeastSize) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(0);
+    auto* scrolling = tabs->widget(0)->findChild<QScrollArea*>(QString(), Qt::FindDirectChildrenOnly);
+    ASSERT_NE(scrolling, nullptr);
+    const QWidget* footer = scrolling->widget()->findChild<QWidget*>("testsFooter");
+    const QWidget* options = nullptr;
+    for (QGroupBox* box : scrolling->widget()->findChildren<QGroupBox*>()) {
+        if (QString::fromLatin1(box->metaObject()->className()).endsWith(QLatin1String("OptionsPanel"))) {
+            options = box;
+        }
+    }
+    ASSERT_NE(footer, nullptr);
+    ASSERT_NE(options, nullptr);
+    EXPECT_LE(options->minimumSizeHint().width(), footer->minimumSizeHint().width());
+    const QPushButton* calculate = window_button(*window_, "Calculate metrics");
+    ASSERT_NE(calculate, nullptr);
+    EXPECT_FALSE(scrolling->isAncestorOf(calculate));
 }
 
 // Issue #203: a left click on a slider jumps to the click, as in Windows'
