@@ -401,6 +401,9 @@ void MainWindow::apply_theme_colours() {
     apply_best_worst();  // the backgrounds, in the new theme's greens and reds
     graph_panel_->refresh_theme();  // its table's colours are set cell by cell too
     bd_rate_panel_->refresh_theme();
+    if (settings_panel_ != nullptr) {
+        settings_panel_->refresh_theme();  // Settings > Appearance's accent box and first choice
+    }
 }
 
 void MainWindow::close_when_idle() {
