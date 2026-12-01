@@ -188,6 +188,12 @@ public:
         take_current_rate(result.source_info);
         take_current_rate(result.distorted_info);
     }
+    // The files `row`'s scores are of, as the Bitrate Viewer is given a
+    // run's (BitratePanel::add_and_analyze): the reference first, then the
+    // file the row decodes, each as read now. A resolution test has no file
+    // of its own, and a row not read yet gives the reference alone; nothing
+    // without a reference.
+    std::vector<VideoInfo> scored_files(const RowData& row) const;
 
 private:
     Rows rows_;

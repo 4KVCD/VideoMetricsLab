@@ -36,6 +36,7 @@
 #include "series_colors.h"
 #include "theme.h"
 #include "vml/analysis_request.h"
+#include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/file_fingerprint.h"
 #include "vml/geometry.h"
@@ -48,6 +49,8 @@
 namespace vml::app {
 
 namespace {
+
+const app_log::Logger logger("vml.bitrate");
 
 // A file's name as the table, the graphs and their legends show it.
 QString entry_name(const BitrateEntry& entry) {
@@ -195,7 +198,10 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
             if (saved && saved->info.is_raw_stream()) {
                 saved.reset();
             }
+            // Said in the log, by the file's name: whether the file was read.
+            const std::string file_name = platform::path_text(path.filename());
             if (saved && saved->frame_types) {
+                logger.info("Bitrate of " + file_name + ": as saved, not read again");
                 VideoInfo info = known ? *known : saved->info;
                 info.path = path;
                 tell_analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
@@ -241,6 +247,8 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                 }
             }
             if (!cancel.cancelled()) {
+                logger.info("Bitrate of " + file_name +
+                            (saved ? ": its packets as saved, its frame types read" : ": read"));
                 tell_analyzed({name, info, std::move(data),
                                std::make_shared<const std::vector<std::uint8_t>>(
                                    std::move(types).value_or(std::vector<std::uint8_t>())),
@@ -491,7 +499,13 @@ BitratePanel::~BitratePanel() = default;  // tasks_ goes first: a scan's calls a
 
 void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
                              const std::map<std::filesystem::path, VideoInfo>& infos, bool analyze) {
+    // Only what changes is drawn again, the rows and the lines: every
+    // saved-scores lookup hands each row's files over again (the window's
+    // on_saved_found), files the tab mostly lists already, and the lines of
+    // many long films take tens of milliseconds to draw again.
     std::vector<QString> added;
+    std::vector<int> changed_rows;
+    bool lines_changed = false;
     for (const std::filesystem::path& path : paths) {
         const QString key = path_key(path);
         const auto info = infos.find(path);
@@ -500,12 +514,17 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
         if (found != entries_.end()) {
             BitrateEntry& entry = found->second;
             if (info != infos.end()) {
+                if (!entry.info || media_info_string(*entry.info) != media_info_string(info->second)) {
+                    changed_rows.push_back(static_cast<int>(found - entries_.begin()));
+                }
                 entry.info = info->second;
             }
             entry.by_hand = entry.by_hand || !analyze;  // a run's file added here too stays as added here
             // Encoded again under the same name: what was read is of another video.
             if (analyze && entry.data && file_identity(path) != entry.read_as) {
                 forget_what_was_read(entry);
+                changed_rows.push_back(static_cast<int>(found - entries_.begin()));
+                lines_changed = true;
             }
             if (analyze && !entry.data) {
                 added.push_back(key);
@@ -534,15 +553,21 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
         }
         const bool read = entry.data != nullptr;
         entries_.emplace_back(key, std::move(entry));
+        changed_rows.push_back(static_cast<int>(entries_.size()) - 1);
         if (read) {
             update_range_summary(entries_.back().second);  // of the range chosen now
+            lines_changed = true;  // its line back
         } else {
-            added.push_back(key);
+            added.push_back(key);  // no line until it is read (on_analyzed)
         }
     }
-    rebuild_table();
-    refresh_plot();
-    if (analyze) {
+    if (!changed_rows.empty()) {
+        refresh_table_rows(changed_rows);
+    }
+    if (lines_changed) {
+        refresh_plot();
+    }
+    if (analyze && !added.empty()) {
         queue_keys(added);
     }
 }
@@ -716,17 +741,19 @@ void BitratePanel::queue_keys(const std::vector<QString>& keys) {
     if (stopping_) {
         return;
     }
+    std::vector<int> queued_rows;
     for (const QString& key : keys) {
         const auto found = std::find_if(entries_.begin(), entries_.end(),
                                         [&key](const auto& item) { return item.first == key; });
         if (found != entries_.end() && !active_keys_.contains(key)) {
             found->second.state = BitrateState::queued;
+            queued_rows.push_back(static_cast<int>(found - entries_.begin()));
             if (std::find(pending_.begin(), pending_.end(), key) == pending_.end()) {
                 pending_.push_back(key);
             }
         }
     }
-    refresh_table_values();
+    refresh_table_rows(queued_rows);  // their status
     start_pending();
 }
 
@@ -936,6 +963,18 @@ void BitratePanel::rebuild_table() {
     table->setRowCount(static_cast<int>(entries_.size()));
     for (std::size_t row = 0; row < entries_.size(); ++row) {
         set_table_row(static_cast<int>(row), entries_[row].second);
+    }
+    populating_ = false;
+    update_buttons();
+}
+
+void BitratePanel::refresh_table_rows(const std::vector<int>& rows) {
+    // As rebuild_table, for these rows alone: those added at the end, or
+    // whose text changed.
+    populating_ = true;
+    table->setRowCount(static_cast<int>(entries_.size()));
+    for (const int row : rows) {
+        set_table_row(row, entries_[static_cast<std::size_t>(row)].second);
     }
     populating_ = false;
     update_buttons();

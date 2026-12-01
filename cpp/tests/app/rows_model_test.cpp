@@ -62,5 +62,31 @@ TEST(RowsModel, ARateSampledForAFileReachesEveryCopyOfIt) {
     EXPECT_EQ(saved.bit_rate, 1'500'000);
 }
 
+// Saved scores found for a row (after a relaunch, the reopened videos') give
+// the Bitrate Viewer the files a run's would: the reference, then the file
+// the row decodes, under its name now; a resolution test, the reference
+// alone.
+TEST(RowsModel, TheFilesARowsScoresAreOf) {
+    RowsModel rows;
+    const std::shared_ptr<RowData> row = row_of("encode.mkv");
+    EXPECT_TRUE(rows.scored_files(*row).empty());  // no reference
+    VideoInfo reference;
+    reference.path = "reference.mkv";
+    rows.set_reference(reference);
+    const auto paths = [&rows, &row] {
+        std::vector<std::filesystem::path> files;
+        for (const VideoInfo& info : rows.scored_files(*row)) {
+            files.push_back(info.path);
+        }
+        return files;
+    };
+    row->video_info->path = "named-so-when-saved.mkv";  // the saved scores' details, the row not read yet
+    EXPECT_EQ(paths(), (std::vector<std::filesystem::path>{"reference.mkv", "encode.mkv"}));
+    row->media_path = "decoded.mkv";  // a made-up row's file
+    EXPECT_EQ(paths(), (std::vector<std::filesystem::path>{"reference.mkv", "decoded.mkv"}));
+    row->options.resample_test = ResampleTarget{1280, "720p"};
+    EXPECT_EQ(paths(), (std::vector<std::filesystem::path>{"reference.mkv"}));
+}
+
 }  // namespace
 }  // namespace vml::app

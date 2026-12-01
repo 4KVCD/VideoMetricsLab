@@ -7,10 +7,14 @@
 #include <QMenu>
 
 #include <algorithm>
+#include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <utility>
+#include <vector>
 
+#include "bitrate_panel.h"
 #include "file_writes.h"
 #include "formatting.h"
 #include "graph_panel.h"
@@ -308,6 +312,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // may have taken the whole file's bitrate (the BD-rate tab reads it). A
     // resolution test's test video is the reference; a row not read yet takes
     // its reading when it comes (set_row_info).
+    const bool test_read = row_data.video_info.has_value();  // else set_row_info below gives it the saved details
     run->result.source_info.take_current_reading(*rows_.reference());
     if (row_data.options.resample_test) {
         run->result.distorted_info.take_current_reading(*rows_.reference());
@@ -358,6 +363,24 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
         set_row_info(*row, row_data.video_info ? *row_data.video_info : found.result.distorted_info);
     }
     set_row_metrics(*row);
+    // The Bitrate Viewer takes the pair, as a finished run's goes there
+    // (on_job_finished): the videos reopened after a relaunch get their
+    // scores here. Before the graph, so that the reference takes its colour
+    // first, as after a run. A file whose bitrate was read before is not
+    // read again, but taken as it was saved (bitrate_store.h), off the
+    // window's thread.
+    std::vector<VideoInfo> files = rows_.scored_files(row_data);
+    std::optional<std::filesystem::path> unread;
+    if (!test_read && files.size() > 1) {
+        // Not read yet, its details are the saved scores', fewer than a
+        // reading's: the panel takes its saved bitrate's, or reads them.
+        unread = files.back().path;
+        files.pop_back();
+    }
+    bitrate_panel_->add_and_analyze(files);
+    if (unread) {
+        bitrate_panel_->add_files({*unread}, {}, true);
+    }
     // The graph kept in step as scores arrive, so that the tab shows them all
     // when opened.
     const std::shared_ptr<CompletedRun>& shown = row_data.completed_run;

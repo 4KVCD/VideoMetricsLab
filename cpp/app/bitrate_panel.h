@@ -231,6 +231,7 @@ private:
                      const CancelToken& cancel);
     void rebuild_table();
     void refresh_table_values();
+    void refresh_table_rows(const std::vector<int>& rows);  // rebuild_table for these rows
     QTableWidgetItem* cell(int row, int column);
     void set_table_row(int row, const BitrateEntry& entry);
     // The figures the table shows for `entry`: the frame range's while one
