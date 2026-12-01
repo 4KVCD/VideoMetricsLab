@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <tuple>
@@ -36,6 +37,7 @@
 #include "test_videos.h"
 #include "frame_types.h"
 #include "vml/analysis_request.h"
+#include "vml/file_fingerprint.h"
 #include "vml/platform/system.h"
 
 namespace vml::app {
@@ -760,6 +762,38 @@ TEST_F(BitratePanelTest, FollowsTheVideosList) {
     panel->add_files({first});  // nothing kept from before Start over: read again
     ASSERT_EQ(panel->table->rowCount(), 1);
     EXPECT_FALSE(entry(*panel, 0).data);
+}
+
+// After a relaunch the reopened videos' saved scores hand their files over
+// as a run does (MainWindow::on_saved_found, KI-13): a file whose bitrate was
+// read before is shown as it was saved, with no ffprobe to read it again.
+TEST_F(BitratePanelTest, AFileReadBeforeIsShownAsSavedNotReadAgain) {
+    VideoColors colors;
+    auto panel = make_panel(colors, "no-such-ffprobe");
+    const test::Folder folder;
+    const std::filesystem::path path = folder / "crf20.mkv";
+    std::ofstream(path) << "an encode";
+    panel.host.store = folder / "saved";
+    VideoInfo info;
+    info.path = path;
+    info.fps = 2.0;
+    info.duration = 2.0;
+    const std::optional<std::string> content = sampled_file_hash(path);
+    ASSERT_TRUE(content);
+    save_bitrate(panel.host.store, *content, {info, *two_seconds(path), std::vector<std::uint8_t>(4, 1)});
+
+    panel->add_and_analyze({info});
+    const QDeadlineTimer deadline(10'000);  // a safeguard: the scan takes milliseconds
+    while (!idle(*panel) && !deadline.hasExpired()) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(1);
+    }
+    ASSERT_TRUE(idle(*panel));
+    QApplication::processEvents();  // the scan's last calls
+    ASSERT_EQ(panel->table->rowCount(), 1);
+    EXPECT_EQ(entry(*panel, 0).state, BitrateState::complete) << entry(*panel, 0).error.toStdString();
+    ASSERT_TRUE(entry(*panel, 0).data);
+    EXPECT_EQ(cell(*panel, 0, col_average).toStdString(), "16 kb/s");
 }
 
 }  // namespace vml::app

@@ -88,4 +88,20 @@ void RowsModel::take_current_rate(VideoInfo& info) const {
     }
 }
 
+std::vector<VideoInfo> RowsModel::scored_files(const RowData& row) const {
+    std::vector<VideoInfo> files;
+    if (!reference_) {
+        return files;
+    }
+    files.push_back(*reference_);
+    if (!row.options.resample_test && row.video_info) {
+        VideoInfo test = *row.video_info;
+        // Saved scores found before the row was read give it their details,
+        // with the name the file had when they were saved.
+        test.path = row.identity_path();
+        files.push_back(std::move(test));
+    }
+    return files;
+}
+
 }  // namespace vml::app

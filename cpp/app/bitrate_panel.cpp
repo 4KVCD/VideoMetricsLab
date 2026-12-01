@@ -36,6 +36,7 @@
 #include "series_colors.h"
 #include "theme.h"
 #include "vml/analysis_request.h"
+#include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/file_fingerprint.h"
 #include "vml/geometry.h"
@@ -48,6 +49,8 @@
 namespace vml::app {
 
 namespace {
+
+const app_log::Logger logger("vml.bitrate");
 
 // A file's name as the table, the graphs and their legends show it.
 QString entry_name(const BitrateEntry& entry) {
@@ -195,7 +198,10 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
             if (saved && saved->info.is_raw_stream()) {
                 saved.reset();
             }
+            // Said in the log, by the file's name: whether the file was read.
+            const std::string file_name = platform::path_text(path.filename());
             if (saved && saved->frame_types) {
+                logger.info("Bitrate of " + file_name + ": as saved, not read again");
                 VideoInfo info = known ? *known : saved->info;
                 info.path = path;
                 tell_analyzed({name, std::move(info), std::make_shared<const BitrateData>(std::move(saved->data)),
@@ -241,6 +247,8 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
                 }
             }
             if (!cancel.cancelled()) {
+                logger.info("Bitrate of " + file_name +
+                            (saved ? ": its packets as saved, its frame types read" : ": read"));
                 tell_analyzed({name, info, std::move(data),
                                std::make_shared<const std::vector<std::uint8_t>>(
                                    std::move(types).value_or(std::vector<std::uint8_t>())),
