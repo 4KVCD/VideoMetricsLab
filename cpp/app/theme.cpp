@@ -9,6 +9,7 @@
 #include <QGroupBox>
 #include <QEvent>
 #include <QFrame>
+#include <QHelpEvent>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
@@ -25,9 +26,12 @@
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleOption>
+#include <QStylePainter>
 #include <QStyleHints>
 #include <QStyledItemDelegate>
+#include <QTextDocument>
 #include <QTimer>
+#include <QToolTip>
 #include <QTableWidgetItem>
 #include <QtPlugin>
 #include <QVBoxLayout>
@@ -780,6 +784,97 @@ private:
     QPointer<QComboBox> marked_;
 };
 
+// QComboBox::initStyleOption, which is protected: the option its own
+// paintEvent draws with.
+struct ComboOption : QComboBox {
+    using QComboBox::initStyleOption;
+};
+
+QStyleOptionComboBox combo_option(const QComboBox& combo) {
+    QStyleOptionComboBox option;
+    const auto init = &ComboOption::initStyleOption;  // QComboBox's own member
+    (combo.*init)(&option);
+    return option;
+}
+
+// Whether `combo` shows its placeholder: nothing chosen.
+bool shows_placeholder(const QComboBox& combo) {
+    return combo.currentIndex() < 0 && !combo.placeholderText().isEmpty();
+}
+
+// The whole text `combo`'s field shows: its choice's, or its placeholder.
+QString combo_whole_text(const QComboBox& combo, const QStyleOptionComboBox& option) {
+    return shows_placeholder(combo) ? combo.placeholderText() : option.currentText;
+}
+
+// The room for a drop-down's text in its field, as Qt draws it there
+// (CE_ComboBoxLabel): the edit field, less the icon before the text.
+int combo_text_room(const QComboBox& combo, const QStyleOptionComboBox& option) {
+    const QRect field =
+        combo.style()->subControlRect(QStyle::CC_ComboBox, &option, QStyle::SC_ComboBoxEditField, &combo);
+    return field.width() - (option.currentIcon.isNull() ? 0 : option.iconSize.width() + 4);
+}
+
+// The text `combo`'s field shows with `option`: cut with "…" to its room.
+QString field_text(const QComboBox& combo, const QStyleOptionComboBox& option) {
+    const QString whole = combo_whole_text(combo, option);
+    if (combo.isEditable()) {
+        return whole;
+    }
+    return combo.fontMetrics().elidedText(whole, Qt::ElideRight, std::max(0, combo_text_room(combo, option)));
+}
+
+// A drop-down too narrow for its text (a layout squeezed it below its own
+// width, a longer language, a larger text size) shows it cut with "…", and
+// whole in its tooltip, above the tooltip it has. Qt only clips it at the
+// field's edge, with no sign that anything is missing. Only such a box is
+// drawn here, as QComboBox::paintEvent draws it, with the shorter text;
+// every other is left to Qt. An editable one's text is its line edit's.
+class ComboText : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        // Every event in the app passes here: the type, the cheapest test, first.
+        const QEvent::Type type = event->type();
+        if (type != QEvent::Paint && type != QEvent::ToolTip) {
+            return QObject::eventFilter(watched, event);
+        }
+        auto* combo = qobject_cast<QComboBox*>(watched);
+        if (combo == nullptr || combo->isEditable()) {
+            return QObject::eventFilter(watched, event);
+        }
+        QStyleOptionComboBox option = combo_option(*combo);
+        const QString whole = combo_whole_text(*combo, option);
+        const QString shown = field_text(*combo, option);
+        if (shown == whole) {
+            return QObject::eventFilter(watched, event);
+        }
+        if (type == QEvent::ToolTip) {
+            // Its own tooltip may be rich text (a long one is wrapped as it
+            // is set): the whole text then joins it as a paragraph.
+            const QString own = combo->toolTip();
+            const QString tip = own.isEmpty()              ? whole
+                                : Qt::mightBeRichText(own) ? Qt::convertFromPlainText(whole) + own
+                                                           : whole + QStringLiteral("\n\n") + own;
+            QToolTip::showText(static_cast<QHelpEvent*>(event)->globalPos(), tip, combo, QRect(),
+                               combo->toolTipDuration());
+            return true;
+        }
+        // QComboBox::paintEvent's steps, with the text cut.
+        QStylePainter painter(combo);
+        painter.setPen(combo->palette().color(QPalette::Text));
+        painter.drawComplexControl(QStyle::CC_ComboBox, option);
+        if (shows_placeholder(*combo)) {
+            option.palette.setBrush(QPalette::ButtonText, option.palette.placeholderText());
+        }
+        option.currentText = shown;
+        painter.drawControl(QStyle::CE_ComboBoxLabel, option);
+        return true;
+    }
+};
+
 // Windows' settings changed (a ThemeChange, sent to every window): the
 // application font at Windows' Text size again (apply_text_size). A new
 // application font: Modern's sizes made again for it (text_scale). Each
@@ -857,6 +952,8 @@ QString filled(const QString& template_text) {
 }
 
 }  // namespace
+
+QString combo_field_text(const QComboBox& combo) { return field_text(combo, combo_option(combo)); }
 
 bool is_dark() {
     if (QGuiApplication::instance() == nullptr) {
@@ -1098,6 +1195,7 @@ void apply_appearance(std::optional<QColor> accent) {
     if (!applied.applied) {
         qApp->installEventFilter(new FontWatch(qApp));  // the application owns it
         qApp->installEventFilter(new ComboHover(qApp));
+        qApp->installEventFilter(new ComboText(qApp));
         system_accent();  // seen before the app may set one of its own
         applied.applied = true;
     }

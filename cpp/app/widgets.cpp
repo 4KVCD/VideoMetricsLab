@@ -1625,6 +1625,16 @@ void FlowLayout::addLayout(QLayout* layout) {
     addItem(layout);
 }
 
+void FlowLayout::add_end(QLayout* layout) {
+    addLayout(layout);
+    end_ = items_.back();
+}
+
+void FlowLayout::add_separator(QWidget* separator) {
+    addWidget(separator);
+    separators_.append(items_.back());
+}
+
 void FlowLayout::addItem(QLayoutItem* item) {
     items_.append(item);
     invalidate();
@@ -1639,6 +1649,10 @@ QLayoutItem* FlowLayout::takeAt(int index) {
         return nullptr;
     }
     QLayoutItem* item = items_.takeAt(index);
+    separators_.removeAll(item);
+    if (item == end_) {
+        end_ = nullptr;
+    }
     invalidate();
     return item;
 }
@@ -1651,6 +1665,18 @@ int FlowLayout::gap() const {
     const QWidget* parent = parentWidget();
     return (parent != nullptr ? parent->style() : QApplication::style())
         ->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, parent);
+}
+
+int FlowLayout::line_gap() const {
+    // A spacing set is the room between controls on a line, which may be
+    // wider (groups set apart): the lines are then the style's vertical
+    // spacing apart. Else the gap between controls.
+    if (spacing() < 0) {
+        return gap();
+    }
+    const QWidget* parent = parentWidget();
+    return (parent != nullptr ? parent->style() : QApplication::style())
+        ->pixelMetric(QStyle::PM_LayoutVerticalSpacing, nullptr, parent);
 }
 
 int FlowLayout::heightForWidth(int width) const { return lay_out(QRect(0, 0, width, 0), false); }
@@ -1671,8 +1697,9 @@ QSize FlowLayout::sizeHint() const {
     int width = 0;
     int height = 0;
     for (const QLayoutItem* item : items_) {
-        if (!item->isEmpty()) {
-            const QSize hint = item->sizeHint();
+        const bool is_separator = separators_.contains(item) && item->widget() != nullptr;  // hidden or not
+        if (!item->isEmpty() || is_separator) {
+            const QSize hint = is_separator ? item->widget()->sizeHint() : item->sizeHint();
             width += (width > 0 ? gap() : 0) + hint.width();
             height = std::max(height, hint.height());
         }
@@ -1690,12 +1717,15 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
     const QMargins margins = contentsMargins();
     const QRect area = rect.marginsRemoved(margins);
     const int space = gap();
+    const int between_lines = line_gap();
     const QWidget* parent = parentWidget();
     const Qt::LayoutDirection direction = parent != nullptr ? parent->layoutDirection() : QGuiApplication::layoutDirection();
     std::vector<std::pair<QLayoutItem*, int>> line;  // the items on the line, and their widths
     int y = area.y();
     int x = 0;  // the line's width so far
     int line_height = 0;
+    QLayoutItem* end_here = nullptr;  // add_end's, on the line being ended, at its right end
+    int end_width = 0;
     const auto end_line = [&] {
         if (place) {
             int left = area.x();
@@ -1704,30 +1734,109 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
                 item->setGeometry(QStyle::visualRect(direction, area, QRect(left, y, width, line_height)));
                 left += width + space;
             }
+            if (end_here != nullptr) {
+                const QRect at(area.x() + area.width() - end_width, y, end_width, line_height);
+                end_here->setGeometry(QStyle::visualRect(direction, area, at));
+            }
         }
-        y += line_height + space;
+        end_here = nullptr;
+        y += line_height + between_lines;
         line.clear();
         x = 0;
         line_height = 0;
     };
+    // A separator waits for the control after it: it goes on that control's
+    // line only when both fit there, and is hidden at a break (a line's
+    // start or end), shown again where it is between two. (Hidden, not
+    // given no room: the style sheet fixes its width.) A separator counts
+    // whether hidden or not, as it was hidden here.
+    QLayoutItem* separator = nullptr;
+    int separator_width = 0;
+    const auto drop = [place](QLayoutItem* item) {
+        if (place && item != nullptr && item->widget() != nullptr && !item->widget()->isHidden()) {
+            item->widget()->hide();
+        }
+    };
     for (QLayoutItem* item : items_) {
-        if (item->isEmpty()) {
+        const bool is_separator = separators_.contains(item);
+        if ((item->isEmpty() && !is_separator) || item == end_) {
             continue;
         }
-        const QSize hint = item->sizeHint();
-        const int width = std::max(item->minimumSize().width(), std::min(hint.width(), area.width()));
-        if (!line.empty() && x + space + width > area.width()) {
+        const QSize hint = is_separator && item->widget() != nullptr ? item->widget()->sizeHint() : item->sizeHint();
+        const int least = is_separator && item->widget() != nullptr ? item->widget()->minimumSizeHint().width()
+                                                                    : item->minimumSize().width();
+        const int width = std::max(least, std::min(hint.width(), area.width()));
+        if (is_separator) {
+            drop(separator);                            // two in a row: the first
+            separator = line.empty() ? nullptr : item;  // none at a line's start
+            separator_width = width;
+            if (separator == nullptr) {
+                drop(item);
+            }
+            continue;
+        }
+        const int with_separator = separator != nullptr ? separator_width + space : 0;
+        if (!line.empty() && x + with_separator + space + width > area.width()) {
+            drop(separator);
+            separator = nullptr;
             end_line();
+        }
+        if (separator != nullptr) {
+            if (place && separator->widget() != nullptr && separator->widget()->isHidden()) {
+                separator->widget()->show();
+            }
+            x += space + separator_width;
+            line.emplace_back(separator, separator_width);
+            separator = nullptr;
         }
         x += (line.empty() ? 0 : space) + width;
         line.emplace_back(item, width);
         line_height = std::max(line_height, hint.height());
     }
-    if (!line.empty()) {
+    drop(separator);  // none at a line's end
+    // add_end's at the last line's right end: at its own width where that
+    // fits, else narrower down to its least (a SaveButton gives up its
+    // words), else at the right of a line of its own.
+    if (end_ != nullptr && !end_->isEmpty()) {
+        const int hint = end_->sizeHint().width();
+        const int least = end_->minimumSize().width();
+        const int room = line.empty() ? area.width() : area.width() - x - space;
+        if (room < least) {
+            end_line();
+        }
+        end_width = std::max(least, std::min(hint, line.empty() ? area.width() : room));
+        end_here = end_;
+        line_height = std::max(line_height, end_->sizeHint().height());
+    }
+    if (!line.empty() || end_here != nullptr) {
         end_line();
     }
-    const int used = y > area.y() ? y - space - area.y() : 0;
+    const int used = y > area.y() ? y - between_lines - area.y() : 0;
     return used + margins.top() + margins.bottom();
+}
+
+WrapRow::WrapRow(QWidget* parent) : QWidget(parent), flow_(new FlowLayout) {
+    // The row's own sizes are the ones told: the layout doesn't set them.
+    flow_->setSizeConstraint(QLayout::SetNoConstraint);
+    setLayout(flow_);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+}
+
+int WrapRow::height_at(int width) const {
+    return width > 0 ? flow_->heightForWidth(width) : flow_->sizeHint().height();
+}
+
+QSize WrapRow::sizeHint() const { return {flow_->sizeHint().width(), height_at(width())}; }
+
+QSize WrapRow::minimumSizeHint() const { return {flow_->minimumSize().width(), height_at(width())}; }
+
+void WrapRow::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    // Another width, maybe another number of lines: the parent asks again.
+    if (const int height = height_at(width()); height != fitted_height_) {
+        fitted_height_ = height;
+        updateGeometry();
+    }
 }
 
 void MarkedCellDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {

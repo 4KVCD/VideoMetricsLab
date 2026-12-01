@@ -157,9 +157,11 @@ TEST(WorstFramesTab, ListsTheDipsAndTheSegmentsAndOpensThemInVideoCompare) {
         EXPECT_GE(table->horizontalHeader()->sectionSize(0),
                   table->fontMetrics().horizontalAdvance(table->horizontalHeaderItem(0)->text()));
     }
-    // The graph: the segments shaded.
+    // The graph: the segments shaded. Tall enough to read at the window's
+    // least size (it was about 70 pixels of plot there, its labels crowding).
     ASSERT_NE(tab.chart(), nullptr);
     EXPECT_EQ(tab.chart()->shaded().size(), 2U);
+    EXPECT_GE(tab.chart()->minimumHeight(), WorstFramesTab::least_graph_height);
 
     std::pair<std::string, int> asked;
     WorstFrameList handed;

@@ -1,7 +1,10 @@
 // Lines that list every metric go on to more lines where they do not fit
 // (widgets.h, WrappingLabel): Video Compare's frame line and the Videos tab's
-// run lines were one line, cut at the window's edge.
+// run lines were one line, cut at the window's edge. Rows of controls do
+// the same (FlowLayout).
 #include <QApplication>
+#include <QPushButton>
+#include <QHBoxLayout>
 #include <QTest>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -55,6 +58,130 @@ TEST(WrappingLabel, GrowsToItsTextAndKeepsItsHeightUntilCleared) {
     label->set_text(WrappingLabel::unbroken(score));
     EXPECT_LT(label->height(), one_and_a_half_lines);
     EXPECT_EQ(label->full_text(), score);
+}
+
+// A row of groups with separators between them (Metric Graphs' bar under
+// the graph) goes on to another line where it has too little room: in a
+// longer language it made the tab wider than the window at its least width,
+// cutting off its right side. A separator is drawn only between two groups
+// on one line, never at a line's start or end.
+TEST(FlowLayout, ASeparatorIsDrawnOnlyBetweenGroupsOnOneLine) {
+    QWidget window;
+    auto* row = new FlowLayout;
+    window.setLayout(row);
+    auto* first = new QWidget;
+    auto* second = new QWidget;
+    auto* third = new QWidget;
+    auto* line = new QWidget;
+    auto* other_line = new QWidget;
+    for (QWidget* group : {first, second, third}) {
+        group->setFixedSize(100, 20);
+    }
+    for (QWidget* separator : {line, other_line}) {
+        separator->setFixedSize(2, 20);
+    }
+    row->addWidget(first);
+    row->add_separator(line);
+    row->addWidget(second);
+    row->add_separator(other_line);
+    row->addWidget(third);
+    window.resize(1000, 200);
+    window.show();
+    QApplication::processEvents();
+    EXPECT_EQ(first->y(), third->y());  // one line
+    EXPECT_GT(line->x(), first->geometry().right());
+    EXPECT_LT(line->geometry().right(), second->x());
+    EXPECT_TRUE(line->isVisibleTo(&window));
+
+    // Room for two groups a line: the second separator falls at the break.
+    const QMargins margins = row->contentsMargins();
+    window.resize(240 + margins.left() + margins.right(), 200);
+    QApplication::processEvents();
+    EXPECT_EQ(first->y(), second->y());
+    EXPECT_GT(third->y(), second->y());
+    EXPECT_TRUE(line->isVisibleTo(&window));
+    EXPECT_FALSE(other_line->isVisibleTo(&window));
+    EXPECT_LE(row->minimumSize().width(), 100 + margins.left() + margins.right());
+
+    window.resize(1000, 200);  // one line again: both shown
+    QApplication::processEvents();
+    EXPECT_EQ(first->y(), third->y());
+    EXPECT_TRUE(other_line->isVisibleTo(&window));
+    EXPECT_LT(other_line->geometry().right(), third->x());
+}
+
+// The Bitrate Viewer's Reset zoom and Save graph: kept at the right end of
+// the last line, narrowed down to their least (Save graph without its words)
+// before they go to a line of their own, as a box layout after a stretch
+// narrowed them. Going to another line sooner made the tab taller than the
+// window at 150 % and its least size.
+TEST(FlowLayout, AnEndGroupStaysAtTheRightAndNarrowsBeforeItWraps) {
+    QWidget window;
+    auto* row = new FlowLayout;
+    window.setLayout(row);
+    auto* group = new QWidget;
+    group->setFixedSize(200, 20);
+    row->addWidget(group);
+    auto* end = new QHBoxLayout;
+    auto* button = new QPushButton(QStringLiteral("Save the graph shown"));  // wider than 40
+    button->setMinimumWidth(40);
+    end->addWidget(button);
+    end->setContentsMargins(0, 0, 0, 0);
+    row->add_end(end);
+    const QMargins margins = row->contentsMargins();
+    const int sides = margins.left() + margins.right();
+    const int wide = end->sizeHint().width();
+    ASSERT_GT(wide, 40);
+    window.resize(1000, 200);
+    window.show();
+    QApplication::processEvents();
+    const auto right_end = [&] { return window.width() - margins.right() - 1; };
+    EXPECT_EQ(button->geometry().right(), right_end());
+    EXPECT_NEAR(button->geometry().center().y(), group->geometry().center().y(), 1);  // one line
+    EXPECT_EQ(button->width(), wide);
+
+    // Room for its least only: narrowed, on the same line.
+    window.resize(200 + 60 + sides, 200);  // the gap and less than its whole width
+    QApplication::processEvents();
+    EXPECT_NEAR(button->geometry().center().y(), group->geometry().center().y(), 1);  // one line
+    EXPECT_LT(button->width(), wide);
+    EXPECT_GE(button->width(), 40);
+    EXPECT_EQ(button->geometry().right(), right_end());
+
+    // No room: a line of its own, at its right end.
+    window.resize(200 + 20 + sides, 200);
+    QApplication::processEvents();
+    EXPECT_GT(button->y(), group->geometry().bottom());
+    EXPECT_EQ(button->geometry().right(), right_end());
+}
+
+// A WrapRow tells its parent a plain height, its lines' at its width now,
+// not a height for each width: one of the latter made the Bitrate Viewer's
+// page ask its scroll area for its preferred height, and at the window's
+// least size its table grew to its full height, the footer below the window.
+TEST(WrapRow, TellsThePlainHeightOfItsLinesAtItsWidth) {
+    QWidget window;
+    auto* column = new QVBoxLayout(&window);
+    auto* row = new WrapRow;
+    row->flow()->setContentsMargins(0, 0, 0, 0);
+    for (int group = 0; group < 3; ++group) {
+        auto* control = new QWidget;
+        control->setFixedSize(100, 20);
+        row->flow()->addWidget(control);
+    }
+    column->addWidget(row);
+    column->addStretch(1);
+    EXPECT_FALSE(row->hasHeightForWidth());
+    EXPECT_FALSE(window.hasHeightForWidth());
+    window.resize(1000, 300);
+    window.show();
+    QApplication::processEvents();
+    EXPECT_EQ(row->height(), 20);  // one line
+    window.resize(250, 300);       // two a line
+    QApplication::processEvents();
+    QApplication::processEvents();
+    EXPECT_GT(row->height(), 40);
+    EXPECT_EQ(row->minimumSizeHint().height(), row->height());
 }
 
 }  // namespace

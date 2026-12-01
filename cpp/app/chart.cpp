@@ -576,7 +576,12 @@ std::vector<std::pair<int, QString>> ChartWidget::time_ticks() const {
 }
 
 std::vector<std::pair<int, QString>> ChartWidget::value_ticks(std::optional<QRect> rect) const {
-    return ticks_for(rect.value_or(lines_rect()), y_range_, target_ticks);
+    // At most a label for every line and a half of text: on a short chart
+    // (Worst Frames' at the window's least height) eight labels crowded
+    // into each other.
+    const QRect lines = rect.value_or(lines_rect());
+    const double fit = lines.height() / (1.5 * fontMetrics().height());
+    return ticks_for(lines, y_range_, std::clamp(fit, 2.0, target_ticks));
 }
 
 std::vector<std::pair<int, QString>> ChartWidget::band_ticks() const {

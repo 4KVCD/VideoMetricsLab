@@ -277,7 +277,7 @@ public:
     QPushButton* next_video_button = nullptr;
     QComboBox* zoom_combo = nullptr;
     QComboBox* color_mode_combo = nullptr;
-    QLabel* color_status_label = nullptr;
+    ElidedLabel* color_status_label = nullptr;
     QComboBox* source_resolution_combo = nullptr;
     QPushButton* advanced_info_button = nullptr;
     ElidedLabel* showing_label = nullptr;

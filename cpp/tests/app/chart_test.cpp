@@ -199,6 +199,29 @@ TEST_F(ChartTest, TheAxisEndsAreTheFramesRows) {
     EXPECT_EQ(cambi.value_ticks().front(), std::pair(cambi.lines_rect().top(), QStringLiteral("0")));
 }
 
+// A short chart labels fewer values, a line and a half of text apart at the
+// least: Worst Frames' graph at the window's least size, about 70 pixels of
+// plot, labelled 95 to 100 in steps of 1, the labels crowding. A tall one
+// keeps its eight or so.
+TEST_F(ChartTest, AShortChartLabelsFewerValues) {
+    std::vector<double> times(100);
+    std::vector<float> values(100);
+    for (std::size_t i = 0; i < times.size(); ++i) {
+        times[i] = static_cast<double>(i) / 24.0;
+        values[i] = 95.0F + static_cast<float>(i % 6);  // 95 to 100
+    }
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.set_series(0, line_of(times, values));
+    chart.resize(600, 110);
+    const auto ticks = chart.value_ticks();
+    ASSERT_GE(ticks.size(), 2U);
+    for (std::size_t i = 1; i < ticks.size(); ++i) {
+        EXPECT_GE(std::abs(ticks[i].first - ticks[i - 1].first), chart.fontMetrics().height());
+    }
+    chart.resize(600, 500);
+    EXPECT_EQ(chart.value_ticks().size(), 6U);  // 95 to 100 in steps of 1
+}
+
 // With a value margin (the Bitrate Viewer's), the lowest and highest points
 // are drawn inside the frame, not on its bottom and top rows: the lowest
 // second was drawn on the bottom edge. The axis never goes below 0 for

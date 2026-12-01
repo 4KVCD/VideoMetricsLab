@@ -1766,18 +1766,21 @@ QWidget* GraphPanel::build_action_bar() {
     // The buttons under the graph, a toolbar of its own in VML Modern, in
     // groups a line apart: add saved results and export; go to a frame and
     // the range; the view (Difference). A video's worst frames and weak
-    // segments are the Worst Frames tab's.
-    auto* bar = new QWidget;
+    // segments are the Worst Frames tab's. The groups go on to another
+    // line where the window is too narrow for them on one (a longer
+    // language, a larger text size): on one, they made the tab wider than
+    // the window at its least width, cutting off its right side.
+    auto* bar = new WrapRow;
     theme::set_role(bar, "toolbar");
-    auto* layout = new QHBoxLayout(bar);
+    FlowLayout* layout = bar->flow();
     // A run file's line on the graph, whatever its reference, the Videos
     // table left as it is (the Videos tab's Import run file... adds a row).
     auto* add_button = new QPushButton(app::tr("Import run file..."));
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_saved_run(); });
     layout->addWidget(add_button);
-    layout->addWidget(theme::separator());
+    layout->add_separator(theme::separator());
     layout->addWidget(frame_controls_);  // made in the constructor
-    layout->addWidget(theme::separator());
+    layout->add_separator(theme::separator());
     // Usable once a page shows two lines (refresh_page_controls).
     difference_box_ = new QCheckBox(app::tr("Difference"));
     difference_box_->setEnabled(false);
@@ -1788,7 +1791,6 @@ QWidget* GraphPanel::build_action_bar() {
         }
     });
     layout->addWidget(difference_box_);
-    layout->addStretch(1);
     return bar;
 }
 

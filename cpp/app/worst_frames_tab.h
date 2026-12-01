@@ -111,6 +111,10 @@ public:
     // from here, that row is the one selected when the tab is next looked at.
     void keep_worst_frame(const std::string& identity, const QString& metric, int frame);
 
+    // The graph's least height (at 100 %): room for a few of its labels,
+    // with its time axis.
+    static constexpr int least_graph_height = 160;
+
     // For the tests.
     SegmentRulesEditor* editor() const { return editor_; }
     QTableWidget* videos_table() const { return videos_table_; }

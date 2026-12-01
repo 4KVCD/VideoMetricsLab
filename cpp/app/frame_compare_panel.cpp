@@ -499,7 +499,7 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
                                          "SDR-white setting. The fixed mode can recover an untagged PQ file."));
 #endif
     connect(color_mode_combo, &QComboBox::currentIndexChanged, this, [this](int index) { on_color_mode_changed(index); });
-    color_status_label = new QLabel;
+    color_status_label = new ElidedLabel;  // cut with "…" where the row is narrow, whole in its tooltip
     theme::style(color_status_label, "color: {muted};");
     auto* color_mode_label = new QLabel(app::tr("HDR preview:"));
     color_mode_label->setBuddy(color_mode_combo);
@@ -1736,7 +1736,7 @@ void FrameComparePanel::update_labels() {
     if (entry == nullptr) {
         showing_label->set_text(app::tr("No videos to compare"));
         detail_label->set_text(app::tr("No frame selected."));
-        color_status_label->setText(app::tr("No video selected."));
+        color_status_label->set_text(app::tr("No video selected."));
         update_worst_row();  // hidden: the list's pair is gone
         return;
     }
@@ -1863,9 +1863,9 @@ void FrameComparePanel::update_color_status() {
     const bool ffmpeg_playback = video_view != nullptr && video_view->plays_with_ffmpeg();
     const QString prefix = video ? app::tr("Video playback \xC2\xB7 ") : QString();
     if (color_mode_ == PreviewColorMode::unmanaged) {
-        color_status_label->setText(app::tr("{prefix}{kind} input \xC2\xB7 tone mapping off",
-                                            {{"prefix", prefix},
-                                             {"kind", kind ? qt_text(*kind) : app::tr("SDR / untagged")}}));
+        color_status_label->set_text(
+            app::tr("{prefix}{kind} input \xC2\xB7 tone mapping off",
+                    {{"prefix", prefix}, {"kind", kind ? qt_text(*kind) : app::tr("SDR / untagged")}}));
         return;
     }
     const PreviewColorSettings settings = color_settings();
@@ -1876,11 +1876,11 @@ void FrameComparePanel::update_color_status() {
             if (!kind && !untagged.contains(info.color_transfer)) {
                 source = app::tr("SDR input");
             }
-            color_status_label->setText(
+            color_status_label->set_text(
                 app::tr("{prefix}{source} \xC2\xB7 SDR preview", {{"prefix", prefix}, {"source", source}}));
             return;
         }
-        color_status_label->setText(
+        color_status_label->set_text(
             app::tr("{prefix}{source} \xC2\xB7 fixed HDR \xE2\x86\x92 SDR at {target_nits:g} nit",
                     {{"prefix", prefix}, {"source", source}, {"target_nits", settings.target_nits()}}));
         return;
@@ -1890,17 +1890,17 @@ void FrameComparePanel::update_color_status() {
         const bool wide_gamut = primaries == "bt2020" || primaries == "bt.2020";
         if (video && wide_gamut && display_hdr_.hdr_enabled == true && !ffmpeg_playback) {
 #ifdef __APPLE__
-            color_status_label->setText(app::tr(
+            color_status_label->set_text(app::tr(
                 "{prefix}BT.2020 wide-gamut input \xC2\xB7 HDR display \xC2\xB7 native 10-bit Metal presentation",
                 {{"prefix", prefix}}));
 #else
-            color_status_label->setText(app::tr(
+            color_status_label->set_text(app::tr(
                 "{prefix}BT.2020 wide-gamut input \xC2\xB7 Windows HDR on \xC2\xB7 native 10-bit D3D11 presentation",
                 {{"prefix", prefix}}));
 #endif
             return;
         }
-        color_status_label->setText(
+        color_status_label->set_text(
             app::tr("{prefix}SDR / untagged input \xC2\xB7 no tone mapping", {{"prefix", prefix}}));
         return;
     }
@@ -1908,16 +1908,16 @@ void FrameComparePanel::update_color_status() {
     if (display_hdr_.hdr_enabled == true) {
         if (video) {
             if (ffmpeg_playback) {
-                color_status_label->setText(app::tr("{prefix}{kind} \xC2\xB7 SDR preview (native HDR unavailable)",
-                                                    {{"prefix", prefix}, {"kind", qt_text(*kind)}}));
+                color_status_label->set_text(app::tr("{prefix}{kind} \xC2\xB7 SDR preview (native HDR unavailable)",
+                                                     {{"prefix", prefix}, {"kind", qt_text(*kind)}}));
                 return;
             }
 #ifdef __APPLE__
-            color_status_label->setText(app::tr(
+            color_status_label->set_text(app::tr(
                 "{prefix}{kind} \xC2\xB7 HDR display \xC2\xB7 native 10-bit Metal presentation \xC2\xB7 tone mapping off",
                 {{"prefix", prefix}, {"kind", qt_text(*kind)}}));
 #else
-            color_status_label->setText(app::tr(
+            color_status_label->set_text(app::tr(
                 "{prefix}{kind} \xC2\xB7 Windows HDR on \xC2\xB7 native 10-bit D3D11 presentation \xC2\xB7 tone "
                 "mapping off",
                 {{"prefix", prefix}, {"kind", qt_text(*kind)}}));
@@ -1925,28 +1925,27 @@ void FrameComparePanel::update_color_status() {
             return;
         }
 #ifdef __APPLE__
-        color_status_label->setText(
+        color_status_label->set_text(
             app::tr("{prefix}{kind} \xC2\xB7 display-aware HDR \xE2\x86\x92 SDR at {target_nits:g} nit \xC2\xB7 HDR "
                     "display",
                     {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target_nits", settings.target_nits()}}));
 #else
-        color_status_label->setText(app::tr(
+        color_status_label->set_text(app::tr(
             "{prefix}{kind} \xC2\xB7 display-aware HDR \xE2\x86\x92 SDR \xC2\xB7 Windows HDR on \xC2\xB7 SDR white "
             "{target_nits:g} nit",
             {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target_nits", settings.target_nits()}}));
 #endif
     } else if (display_hdr_.hdr_enabled == false) {
 #ifdef __APPLE__
-        color_status_label->setText(
-            app::tr("{prefix}{kind} \xC2\xB7 HDR \xE2\x86\x92 {target} \xC2\xB7 SDR display",
-                    {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target", target}}));
+        color_status_label->set_text(app::tr("{prefix}{kind} \xC2\xB7 HDR \xE2\x86\x92 {target} \xC2\xB7 SDR display",
+                                             {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target", target}}));
 #else
-        color_status_label->setText(
+        color_status_label->set_text(
             app::tr("{prefix}{kind} \xC2\xB7 HDR \xE2\x86\x92 {target} \xC2\xB7 Windows HDR off",
                     {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target", target}}));
 #endif
     } else {
-        color_status_label->setText(
+        color_status_label->set_text(
             app::tr("{prefix}{kind} \xC2\xB7 HDR \xE2\x86\x92 {target} \xC2\xB7 display HDR state unavailable",
                     {{"prefix", prefix}, {"kind", qt_text(*kind)}, {"target", target}}));
     }

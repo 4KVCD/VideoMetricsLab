@@ -1084,7 +1084,10 @@ void WorstFramesTab::refresh_chart() {
         chart_ = new ChartWidget(inverted ? app::tr("{axis_label} (lower is better)", {{"axis_label", axis}}) : axis,
                                  metric_->fixed_y_max, inverted);
         chart_->setProperty("metric", qt_text(metric_->key));
-        chart_->setMinimumHeight(100);  // room for the lists at 1280x800 without the page scrolling
+        // Tall enough to read at the window's least size (100 was about 70
+        // pixels of plot, its labels crowding): the page scrolls there
+        // instead. Fewer labels where it is short (ChartWidget::value_ticks).
+        chart_->setMinimumHeight(least_graph_height);
         chart_layout_->addWidget(chart_, 1);  // the card's height to the graph, not around its title
         connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
         connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });

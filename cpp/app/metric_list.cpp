@@ -334,20 +334,43 @@ class FittingScroll : public QScrollArea {
 public:
     explicit FittingScroll(std::function<int()> room) : room_(std::move(room)) {}
     QSize sizeHint() const override {
-        // The list's own size, its minimum width included (72 characters):
-        // narrower, the panel cut its right side off.
-        const QWidget* list = widget();
-        QSize hint = list != nullptr ? list->sizeHint().expandedTo(list->minimumSize()) : QSize();
-        const int room = room_();
-        if (room > 0 && hint.height() > room) {
-            hint.setHeight(room);
+        QSize hint = list_size();
+        if (scrolls(hint)) {
+            hint.setHeight(room_());
             hint.rwidth() += verticalScrollBar()->sizeHint().width();  // beside the list, not over it
         }
         return hint + QSize(2 * frameWidth(), 2 * frameWidth());
     }
+    // The scroll bar shown only while the list is taller than the room.
+    // Qt's "as needed" could keep it after the list came to fit (a size the
+    // panel passed through as it opened), and its width was then taken
+    // from the list: the longest line lost its end (PSNR YUV (6:1:1)'s
+    // words, in a longer language).
+    void refresh_bar() {
+        setVerticalScrollBarPolicy(scrolls(list_size()) ? Qt::ScrollBarAlwaysOn : Qt::ScrollBarAlwaysOff);
+    }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 private:
+    // The list's own size, its minimum width included (72 characters):
+    // narrower, the panel cut its right side off. As high as its wrapped
+    // lines are at that width.
+    QSize list_size() const {
+        const QWidget* list = widget();
+        if (list == nullptr) {
+            return {};
+        }
+        QSize size = list->sizeHint().expandedTo(list->minimumSize());
+        if (list->hasHeightForWidth()) {
+            size.setHeight(std::max(size.height(), list->heightForWidth(size.width())));
+        }
+        return size;
+    }
+    bool scrolls(const QSize& list) const {
+        const int room = room_();
+        return room > 0 && list.height() > room;
+    }
+
     std::function<int()> room_;
 };
 
@@ -377,6 +400,7 @@ MetricsPanel::MetricsPanel(QWidget* parent) : PopupPanel(parent) {
     scroll_->setWidgetResizable(true);
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll_->setWidget(list_);
+    static_cast<FittingScroll*>(scroll_)->refresh_bar();
     scroll_->viewport()->setAutoFillBackground(false);  // the card's own background
     list_->setAutoFillBackground(false);
     list_->installEventFilter(this);  // its layout changed (Specialized folded): the panel sized again
@@ -401,12 +425,14 @@ void MetricsPanel::fit_height(int height) {
     const QMargins margins = layout()->contentsMargins();
     const int below = order_row_->sizeHint().height() + layout()->spacing();  // the order's row under the list
     room_ = height > 0 ? std::max(1, height - margins.top() - margins.bottom() - 2 * frameWidth() - below) : 0;
+    static_cast<FittingScroll*>(scroll_)->refresh_bar();
     scroll_->updateGeometry();
     adjustSize();
 }
 
 bool MetricsPanel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == list_ && event->type() == QEvent::LayoutRequest) {
+        static_cast<FittingScroll*>(scroll_)->refresh_bar();
         scroll_->updateGeometry();  // the list's size changed: the scroll area's hint with it
     }
     return PopupPanel::eventFilter(watched, event);

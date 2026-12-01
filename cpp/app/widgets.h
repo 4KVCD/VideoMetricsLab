@@ -579,6 +579,8 @@ private:
 // its widest control's. On one line it is laid out as a QHBoxLayout ending
 // in a stretch lays it out: each control at its own width, from the left,
 // and as high as the line (a control of a fixed height in its middle).
+// A spacing set is the room between controls on a line, and its lines are
+// then the style's vertical spacing apart.
 class FlowLayout : public QLayout {
 public:
     FlowLayout() = default;
@@ -588,6 +590,13 @@ public:
 
     // Controls in it that are to stay together on one line.
     void addLayout(QLayout* layout);
+    // A gap between groups (theme::separator): drawn only between two
+    // controls on one line, never at a line's start or end.
+    void add_separator(QWidget* separator);
+    // Controls kept at the right end of the last line (as a box layout's
+    // after a stretch), added last: narrowed down to their least width
+    // before they go to a line of their own.
+    void add_end(QLayout* layout);
 
     void addItem(QLayoutItem* item) override;
     int count() const override { return static_cast<int>(items_.size()); }
@@ -602,11 +611,43 @@ public:
 
 private:
     int gap() const;
+    int line_gap() const;
     // Lays the items out in `rect` (placing them when `place`); returns the
     // height they take.
     int lay_out(const QRect& rect, bool place) const;
 
     QList<QLayoutItem*> items_;
+    QList<const QLayoutItem*> separators_;  // add_separator's, among items_
+    QLayoutItem* end_ = nullptr;            // add_end's, the last of items_
+};
+
+// A row of controls in a FlowLayout (flow()) that tells its parent layout
+// a plain height, the one its lines take at its width now, rather than a
+// height for each width. A height-for-width row made its whole page ask
+// its scroll area for the page's preferred height, not its least: at the
+// window's least size the Bitrate Viewer's table grew to its full height
+// and the footer went below the window.
+class WrapRow : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit WrapRow(QWidget* parent = nullptr);
+
+    FlowLayout* flow() const { return flow_; }
+
+    bool hasHeightForWidth() const override { return false; }
+    QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
+
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    // The lines' height at `width`, with the row's margins.
+    int height_at(int width) const;
+
+    FlowLayout* flow_ = nullptr;
+    int fitted_height_ = -1;  // height_at(width()) as last told to the parent
 };
 
 // `widget`'s role to a screen reader, for a widget the app draws itself that

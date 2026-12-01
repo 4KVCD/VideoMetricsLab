@@ -22,6 +22,7 @@
 #include <QDir>
 #include <QBoxLayout>
 #include <QFrame>
+#include <QHelpEvent>
 #include <QAbstractItemView>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -43,6 +44,8 @@
 #include <QStyleOption>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QTextDocument>
+#include <QToolTip>
 #include <QWidget>
 #include <QWindow>
 
@@ -885,6 +888,55 @@ TEST_F(Appearance, DropDownsInModern) {
     const int spin_text = first_ink(spin->grab().toImage(), QRect(2, 4, 30, spin->height() - 8), background);
     EXPECT_GE(combo_text, 6);
     EXPECT_NEAR(spin_text, combo_text, 1);
+}
+
+// A drop-down squeezed narrower than its text (Options' VMAF models at
+// 150 %, the CVVDP display, Video Compare's HDR preview at the window's least
+// width) showed it cut at the field's edge, with no sign anything was
+// missing. It shows it cut with "…", as a drop-down with that shorter text
+// draws it, and whole in its tooltip, above its own. Wide enough, as it was.
+TEST_F(Appearance, ADropDownTooNarrowForItsTextShowsItCutAndWholeInItsTooltip) {
+    ASSERT_TRUE(theme::appearance_applied());  // run after ModernLight
+    QWidget host;
+    const QString whole = QStringLiteral("Automatic (SDR or HDR, as the reference is)");
+    const QString own = QStringLiteral("The display the scores are for.");
+    auto* combo = new QComboBox(&host);
+    combo->addItem(whole);
+    combo->setToolTip(own);
+    combo->setGeometry(10, 10, 140, 28);
+    auto* drawn_short = new QComboBox(&host);
+    drawn_short->setGeometry(10, 50, 140, 28);
+    host.resize(700, 100);
+    host.show();
+    QApplication::processEvents();
+
+    const QString shown = theme::combo_field_text(*combo);
+    ASSERT_TRUE(shown.endsWith(QChar(0x2026))) << shown.toStdString();
+    EXPECT_TRUE(whole.startsWith(shown.chopped(1)));
+    drawn_short->addItem(shown);
+    EXPECT_EQ(theme::combo_field_text(*drawn_short), shown);  // fits: drawn by Qt
+    EXPECT_EQ(combo->grab().toImage(), drawn_short->grab().toImage());
+
+    const QPoint at = combo->rect().center();
+    QHelpEvent help(QEvent::ToolTip, at, combo->mapToGlobal(at));
+    QApplication::sendEvent(combo, &help);
+    EXPECT_EQ(QToolTip::text(), whole + QStringLiteral("\n\n") + own);
+    QToolTip::hideText();
+    // A rich tooltip (a long one, wrapped as it was set): the whole text a
+    // paragraph above it, not its markup shown as text.
+    const QString rich = QStringLiteral("<p>The display the scores are for.</p>");
+    combo->setToolTip(rich);
+    QApplication::sendEvent(combo, &help);
+    EXPECT_EQ(QToolTip::text(), Qt::convertFromPlainText(whole) + rich);
+    QToolTip::hideText();
+    combo->setToolTip(own);
+
+    combo->setGeometry(10, 10, 600, 28);
+    QApplication::processEvents();
+    EXPECT_EQ(theme::combo_field_text(*combo), whole);
+    QApplication::sendEvent(combo, &help);
+    EXPECT_EQ(QToolTip::text(), own);
+    QToolTip::hideText();
 }
 
 TEST_F(Appearance, ModernDark) {
