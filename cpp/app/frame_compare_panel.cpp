@@ -976,6 +976,7 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // no longer seen otherwise.
     click_timer_.stop();
     click_from_.reset();
+    clicked_at_once_.clear();
     display_retried_ = false;
     ++generation_;
     cancel_frame_extracts();
@@ -1152,12 +1153,36 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     }
 }
 
+void FrameComparePanel::on_video_click() {
+    // A click acts once a double-click can no longer follow, so a
+    // double-click is not two clicks as well; at once with nothing on the
+    // double-click. A pause and showing the source act at once all the same
+    // (a pause that waited half a second felt slow beside the Pause button):
+    // a double-click undoes them first. A play waits, as undoing it would not
+    // undo its jump to the loop's start or from the end to frame 0, and
+    // zoom_toggle from a zoom in or out does not come back to that zoom.
+    const std::string action = action_for_gesture("click");
+    if (action.empty()) {
+        return;
+    }
+    const bool undone_by_running_again =
+        action == "show_source" ||
+        (action == "play_pause" && video_view != nullptr && video_view->playback_requested());
+    if (action_for_gesture("double_click").empty()) {
+        run_compare_action(action);
+    } else if (undone_by_running_again) {
+        run_compare_action(action);
+        clicked_at_once_ = action;
+    } else {
+        click_timer_.start(QApplication::doubleClickInterval());
+    }
+}
+
 bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
     // The mouse on the video or still frame (Settings > Shortcuts' gestures).
     // A click is a press and release in one place: a press that moves is
-    // the drag that pans a zoomed frame, as before. It acts once a
-    // double-click can no longer follow, so a double-click is not two
-    // clicks as well. Returns whether the event is taken.
+    // the drag that pans a zoomed frame, as before (on_video_click says when
+    // a click acts). Returns whether the event is taken.
     // The type first: this sees every event of every widget while the tab
     // is shown (playback's paints too), and inherits() walks names.
     const QEvent::Type type = event->type();
@@ -1208,16 +1233,11 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
             show_source_while(false);
             return true;
         }
-        if (mouse->button() == Qt::LeftButton && click_from_ &&
-            (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <= QApplication::startDragDistance()) {
-            // With nothing on the double-click, at once; else once none can
-            // follow, so a double-click is not two clicks as well.
-            if (action_for_gesture("double_click").empty()) {
-                if (const std::string action = action_for_gesture("click"); !action.empty()) {
-                    run_compare_action(action);
-                }
-            } else {
-                click_timer_.start(QApplication::doubleClickInterval());
+        if (mouse->button() == Qt::LeftButton) {
+            clicked_at_once_.clear();  // a drag's release clears it too
+            if (click_from_ && (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <=
+                                   QApplication::startDragDistance()) {
+                on_video_click();
             }
         }
         click_from_.reset();
@@ -1227,6 +1247,10 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
             click_timer_.stop();  // not a click as well
             click_from_.reset();
+            if (!clicked_at_once_.empty()) {
+                run_compare_action(clicked_at_once_);  // the click's undone: resumed, or the source hidden
+                clicked_at_once_.clear();
+            }
             return run("double_click");
         }
         return false;

@@ -898,6 +898,61 @@ TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
     panel->cancel();
 }
 
+// With the default gestures (click: play or pause, double-click: 100%), a
+// click on the playing video pauses it at once, as the Pause button does,
+// not once a double-click can no longer follow; a double-click resumes it
+// before it zooms. On the paused video the click still waits: a double-click
+// there zooms on the paused frame, with no play started and undone.
+TEST_F(FramePanelTest, AClickPausesAtOnceAndADoubleClickUndoesIt) {
+    const auto panel = make_panel();
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({tagged(folder, "bt709", "bt709")});  // a pair that plays
+    panel->resize(1400, 900);
+    panel->show();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(shown_page(*panel), &view);
+    QWidget* surface = nullptr;
+    for (auto* shown : view.findChildren<StreamSurface*>()) {
+        surface = shown->isVisible() ? shown : surface;
+    }
+    ASSERT_NE(surface, nullptr);
+    const QPointF at = surface->rect().center();
+    const auto send = [&](QEvent::Type type, Qt::MouseButtons buttons) {
+        QMouseEvent event(type, at, surface->mapToGlobal(at), Qt::LeftButton, buttons, Qt::NoModifier);
+        QApplication::sendEvent(surface, &event);
+    };
+    const auto click = [&] {
+        send(QEvent::MouseButtonPress, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, Qt::NoButton);
+    };
+    const auto double_click = [&] {
+        click();
+        send(QEvent::MouseButtonDblClick, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, Qt::NoButton);
+    };
+
+    panel->play_button->click();
+    ASSERT_TRUE(view.playback_requested());
+    click();
+    EXPECT_FALSE(view.playback_requested());  // no event loop run: not the timer's
+
+    panel->play_button->click();
+    ASSERT_TRUE(view.playback_requested());
+    double_click();
+    EXPECT_TRUE(view.playback_requested());
+    EXPECT_EQ(zoom(*panel).factor, 1.0);
+
+    panel->play_button->click();
+    ASSERT_FALSE(view.playback_requested());
+    const int frame = panel->frame_spin->value();
+    double_click();
+    EXPECT_FALSE(view.playback_requested());
+    EXPECT_EQ(panel->frame_spin->value(), frame);
+    EXPECT_FALSE(zoom(*panel).factor);  // back to fitted
+    panel->cancel();
+}
+
 // Display-aware playback says how the display shows HDR: on macOS whether it
 // is an HDR or an SDR display, never Windows' HDR setting or D3D11; on Windows
 // as before.

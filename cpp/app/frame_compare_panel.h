@@ -341,9 +341,15 @@ protected:
     void show_keys();
     // The focus on the controls under the video as the tab is arrived at.
     void focus_controls();
+    // A left click on the video (a press and release in one place).
+    void on_video_click();
     std::optional<QPoint> click_from_;  // where a left press began, until released
     WheelNotches wheel_notches_;        // the wheel's gestures, a notch each
     QTimer click_timer_;                // a click, once no double-click can follow
+    // The click's action when it ran at once on its release, as a second run
+    // undoes it (a pause, showing the source): a double-click that follows
+    // runs it again before its own. Empty otherwise.
+    std::string clicked_at_once_;
 
 private:
     friend class FramePanelTest;  // the panel's tests (tests/app)
