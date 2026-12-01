@@ -1204,8 +1204,6 @@ void SavedResultsPanel::add_quick_items(QMenu& menu) {
     if (several_references()) {
         refused[Export::graphs] = one_reference_text();
         refused[Export::segments] = one_reference_text();
-    } else if (segment_rules().conditions.empty()) {
-        refused[Export::segments] = no_conditions_text();
     }
     add_quick_grabs(menu, !selected().empty(),
                     [this](Export kind) { emit export_requested(kind, selected_results()); }, refused);

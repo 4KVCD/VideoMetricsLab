@@ -37,14 +37,19 @@ std::string segments_source(const CompareArguments& arguments);
 // not compared are refused later, as given conditions are
 // (segments_refusal). The saved conditions left
 // out, on metrics not compared, are returned. A profile (not a preset) with
-// no condition on the metrics compared takes one on the metric shown, as the
-// Worst Frames tab does (default_weak_condition: Settings::graph_metric where
-// it is compared, else the first metric compared), put in `fallback` where
+// no condition on the metrics compared (or none at all) takes the starting
+// condition on the metric shown, as the Worst Frames tab and the window's
+// exports do (starting_condition_for: Settings::graph_metric where it is
+// compared, else the first metric compared), put in `fallback` where
 // given. Throws std::invalid_argument when none is left: a preset none of
 // whose conditions is on a metric compared.
 std::vector<std::string> take_saved_segments(CompareArguments& arguments, const Settings& settings,
                                              const std::vector<std::string>& asked,
                                              std::optional<WeakCondition>* fallback = nullptr);
+
+// The note said where take_saved_segments took `condition` (its `fallback`),
+// in the window's words for it.
+std::string starting_condition_note(const CompareArguments& arguments, const WeakCondition& condition);
 
 // Why --segments cannot be answered with the metrics asked for: a
 // condition's metric that is not one of them. Nothing when it can.

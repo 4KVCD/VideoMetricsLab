@@ -87,6 +87,12 @@ std::string segments_source(const CompareArguments& arguments) {
                                         : std::string("saved");
 }
 
+std::string starting_condition_note(const CompareArguments& arguments, const WeakCondition& condition) {
+    return "note: --segments " + segments_source(arguments) + ": weak segments use " + condition.text() +
+           ", Worst Frames' default: the profile has no condition on the metrics scored (a condition given after it "
+           "takes its place)";
+}
+
 std::vector<std::string> take_saved_segments(CompareArguments& arguments, const Settings& settings,
                                              const std::vector<std::string>& asked,
                                              std::optional<WeakCondition>* fallback) {
@@ -141,14 +147,14 @@ std::vector<std::string> take_saved_segments(CompareArguments& arguments, const 
             arguments.segments.push_back(condition);
         }
     }
-    if (arguments.segments.empty() && given.empty() && !arguments.segments_preset && !asked.empty()) {
-        // A profile with no condition on the metrics compared: one on the
-        // metric shown, as the Worst Frames tab starts (default_weak_condition):
-        // the one Metric Graphs shows where it is compared, else the first.
-        if (const MetricDefinition* metric = starting_metric(asked, settings.graph_metric)) {
-            arguments.segments.push_back(default_weak_condition(*metric));
+    if (arguments.segments.empty() && given.empty() && !arguments.segments_preset) {
+        // A profile with no condition on the metrics compared: the starting
+        // condition on the metric shown, as the window's exports take it.
+        if (const std::optional<WeakCondition> start =
+                starting_condition_for(saved.conditions, asked, settings.graph_metric)) {
+            arguments.segments.push_back(*start);
             if (fallback != nullptr) {
-                *fallback = arguments.segments.back();
+                *fallback = *start;
             }
         }
     }

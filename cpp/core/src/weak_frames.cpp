@@ -281,6 +281,17 @@ const MetricDefinition* starting_metric(const std::vector<std::string>& keys, st
     return nullptr;
 }
 
+std::optional<WeakCondition> starting_condition_for(const std::vector<WeakCondition>& conditions,
+                                                    const std::vector<std::string>& keys, std::string_view preferred) {
+    if (std::any_of(conditions.begin(), conditions.end(), [&keys](const WeakCondition& condition) {
+            return std::find(keys.begin(), keys.end(), condition.key) != keys.end();
+        })) {
+        return std::nullopt;
+    }
+    const MetricDefinition* metric = starting_metric(keys, preferred);
+    return metric != nullptr ? std::optional(default_weak_condition(*metric)) : std::nullopt;
+}
+
 // The metric whose score bands a metric without bands of its own starts
 // from, as its scores run on the same scale: a plane its metric's (VMAF Y,
 // VMAF YUV's), MS-SSIM SSIM's, PSNR-HVS-M PSNR's. Itself where it has no

@@ -209,8 +209,15 @@ QString nothing_scored_text() {
     return app::tr("No test video has been scored against the reference yet.");
 }
 
-QString no_conditions_text() {
-    return app::tr("The profile picked has no conditions: set them in Settings > Weak segments, or pick a preset.");
+std::optional<WeakCondition> report_starting_condition(const Settings& settings, const SegmentRules& rules,
+                                                       const std::vector<const ComparisonResult*>& results) {
+    return starting_condition_for(rules.conditions, scored_keys(results), settings.graph_metric);
+}
+
+QString starting_condition_text(const QString& name, const WeakCondition& condition) {
+    return app::tr("{name}'s weak segments use {condition}, Worst Frames' default: the profile has no condition "
+                   "on the metrics scored.",
+                   {{"name", name}, {"condition", QString::fromStdString(condition.text())}});
 }
 
 QString one_reference_text() {
@@ -315,7 +322,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      const std::filesystem::path& reference,
                                      const std::function<Json()>& document, const SegmentRules& rules,
                                      bool several, const QString& name, std::vector<FrameFiles>& frames,
-                                     bool& segments_skipped) {
+                                     std::optional<WeakCondition>& taken) {
     const std::vector<std::string> items = exported_items(settings);
     const auto wanted = [&items](std::string_view key) {
         return std::find(items.begin(), items.end(), key) != items.end();
@@ -326,7 +333,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     const bool csv = std::find(formats.begin(), formats.end(), "csv") != formats.end();
     std::vector<BundleFile> files;
     frames.clear();
-    segments_skipped = false;
+    taken.reset();
     if (wanted("results")) {
         const Json made = document();
         const std::string stem = file_safe(name + QStringLiteral(" - results")).toStdString();
@@ -382,31 +389,32 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
             frames.push_back(std::move(worst));
         }
     }
-    if (!wanted("weak_segments") || videos.empty()) {
+    if (!wanted("weak_segments") || videos.empty() || !(json || csv)) {
         return files;
     }
-    if (rules.conditions.empty()) {
-        segments_skipped = true;
-    } else if (several) {
-        // One report of every video, as Export weak segments report saves it.
+    // None of the profile's conditions on a metric any of them has (or none
+    // at all): the starting condition, as the command line's --segments
+    // saved takes it; the caller says so.
+    std::vector<const ComparisonResult*> results;
+    for (const BundleVideo& video : videos) {
+        results.push_back(video.result.get());
+    }
+    taken = report_starting_condition(settings, rules, results);
+    if (rules.conditions.empty() && !taken) {
+        return files;  // no metric scored: nothing to find segments by
+    }
+    if (several) {
+        // One report of every video, as Export weak segments report saves it,
+        // the starting condition for them all where taken (#221's review: the
+        // several videos' report had none).
         std::vector<SegmentsReportVideo> report;
-        std::vector<const ComparisonResult*> results;
         for (const BundleVideo& video : videos) {
             report.push_back({video.label.toStdString(), platform::path_text(video.path),
                               platform::path_text(reference), video.result.get()});
-            results.push_back(video.result.get());
         }
-        // None of the profile's conditions on a metric any of them has: one
-        // starting condition for them all, as the command line's report
-        // takes it (#221's review: the several videos' report had none).
         SegmentRules used = rules;
-        const std::vector<std::string> keys = scored_keys(results);
-        if (std::none_of(rules.conditions.begin(), rules.conditions.end(), [&keys](const WeakCondition& condition) {
-                return std::find(keys.begin(), keys.end(), condition.key) != keys.end();
-            })) {
-            if (const MetricDefinition* fallback = starting_metric(keys, settings.graph_metric)) {
-                used.conditions = {default_weak_condition(*fallback)};
-            }
+        if (taken) {
+            used.conditions = {*taken};
         }
         const std::string stem =
             (file_safe(name + QStringLiteral(" - weak segments")) + "." + qt_text(segments_file_suffix(used)))
@@ -419,18 +427,12 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     } else {
         // By the conditions on the video's metrics, as the Weak segments
-        // dialog and the command line take them; the rest are said.
+        // dialog and the command line take them; the rest (the profile's,
+        // where the starting condition is taken) are said left out.
         const BundleVideo& video = videos.front();
         SegmentRules given = rules;
-        if (scored_rules(video.result->metric_results, rules).conditions.empty()) {
-            // None of the profile's on this video's metrics: one on the metric
-            // Metric Graphs shows where it is scored, else on its first, as
-            // the Worst Frames tab and the command line's --segments saved
-            // start (default_weak_condition); the profile's are said left out.
-            if (const MetricDefinition* fallback =
-                    starting_metric(scored_keys({video.result.get()}), settings.graph_metric)) {
-                given.conditions.push_back(default_weak_condition(*fallback));
-            }
+        if (taken) {
+            given.conditions.push_back(*taken);
         }
         const VideoSegmentsFile file = video_segments_file(*video.result, given, json, csv);
         const std::string stem = suggested_file_name(video.label, "." + qt_text(file.suffix)).toStdString();

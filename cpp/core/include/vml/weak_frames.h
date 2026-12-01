@@ -88,6 +88,16 @@ WeakCondition default_weak_condition(const MetricDefinition& metric);
 // of the Worst Frames tab, exports and the command line's --segments saved.
 const MetricDefinition* starting_metric(const std::vector<std::string>& keys, std::string_view preferred);
 
+// The condition weak segments are found by where none of a profile's
+// `conditions` is on one of `keys`, the metrics scored (a profile with no
+// condition included): the starting condition (default_weak_condition) on
+// starting_metric(keys, preferred), as the Worst Frames tab starts. Nothing
+// where one of them is, or where no key is a known metric. The one choice of
+// the window's exports and weak segments reports and the command line's
+// --segments saved, each of which says when it was taken.
+std::optional<WeakCondition> starting_condition_for(const std::vector<WeakCondition>& conditions,
+                                                    const std::vector<std::string>& keys, std::string_view preferred);
+
 // Every member after `conditions` has a default, so SegmentRules{{...}}
 // leaves none uninitialized (GCC's and Clang's -Wextra warn otherwise).
 struct SegmentRules {

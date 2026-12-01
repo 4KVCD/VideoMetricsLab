@@ -80,8 +80,8 @@ public:
     // Writes an export off the window's thread, the indicator saying
     // "Saving..." until `write` has run, then the files it gives, or why it
     // failed. `quiet` (the after-run export): only a failure is said.
-    // `note`: what the export left out, said plainly with its files (or,
-    // quiet, alone), fading as they do.
+    // `note`: what the files were made by (the weak segments' starting
+    // condition), said plainly with them (or, quiet, alone), fading as they do.
     void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
                 const QString& note = {});
     // What every tab's save buttons save by: the export folder and Settings'
@@ -113,7 +113,7 @@ public:
         bool several = false;
         QString name;
         SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
-        QString note{};                 // what it leaves out, said once it is saved (submit)
+        QString note{};                 // the weak segments' starting condition, said once saved (submit)
     };
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules, bool several,
@@ -137,8 +137,9 @@ public:
 private:
     // Asks where a file goes (`title`, `suggested`, `filter`), then writes the
     // bytes `bytes` makes for the path chosen: nothing made on Cancel.
+    // `note`: said with the file (submit's).
     void save_text_file(const QString& title, const QString& suggested, const QString& filter,
-                        const std::function<std::string(const QString& path)>& bytes);
+                        const std::function<std::string(const QString& path)>& bytes, const QString& note = {});
     // Writes each result's per-frame scores, JSON or CSV, into a folder the
     // user picks, each file named after its label.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,

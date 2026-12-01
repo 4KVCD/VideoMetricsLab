@@ -424,8 +424,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // Then the quick grabs (the save button's Save as...), of the same rows.
     menu.addSeparator();
     SavedResultsPanel::add_quick_grabs(menu, !export_menu_rows().empty(),
-                                       [this](SavedResultsPanel::Export kind) { export_rows_as(kind); },
-                                       videos_refused());
+                                       [this](SavedResultsPanel::Export kind) { export_rows_as(kind); });
     const QAction* chosen = menu.exec(distorted_table_->viewport()->mapToGlobal(position));
     if (chosen != nullptr && chosen == recalculate) {
         recompute_rows(std::vector<int>(selected.begin(), selected.end()));

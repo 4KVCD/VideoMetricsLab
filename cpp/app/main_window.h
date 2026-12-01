@@ -740,9 +740,6 @@ private:
     // scored row's), what it would save, and why it cannot.
     void save_rows_results();
     QString rows_save_text() const;
-    // The Videos table's quick grabs that cannot be made now, with why
-    // (SavedResultsPanel::add_quick_grabs).
-    std::map<SavedResultsPanel::Export, QString> videos_refused() const;
     // The archive of the video of `row`, and of all the videos (the Videos
     // tab's run, every video Export results lists): into `folder`, or where
     // a dialog asks.

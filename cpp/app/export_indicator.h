@@ -23,8 +23,8 @@ class QTimer;
 namespace vml::app {
 
 // How an export went: the files it wrote, or why it wrote none (`error`, a
-// line; `details`, all of it, shown on asking); `note`, what the files leave
-// out (weak segments, by rules with no condition), said plainly beside them.
+// line; `details`, all of it, shown on asking); `note`, what the files were
+// made by (the weak segments' starting condition), said plainly beside them.
 struct ExportOutcome {
     QStringList files;
     QString error;
@@ -68,7 +68,7 @@ QString saved_folder(const QStringList& files);
 // At the right of the status line: "Saving..." while an export is written,
 // "Saved 2 files · Open folder" once it is (fading after a few seconds, with
 // no window, sound or focus taken; "Saved 2 files · {note} · Open folder"
-// where it says what the files leave out, fading as well), and "Not saved:
+// where it says what the files were made by, fading as well), and "Not saved:
 // {why} · Details" in the error color where it failed, kept until clicked.
 class ExportIndicator : public QWidget {
     Q_OBJECT

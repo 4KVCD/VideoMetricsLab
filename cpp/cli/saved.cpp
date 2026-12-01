@@ -238,9 +238,7 @@ void take_saved_segments_of_scores(CompareArguments& output, const Settings& set
                 " is left out: no video here has its metric");
     }
     if (fallback) {
-        message("note: --segments " + segments_source(output) +
-                ": the profile has no condition on the metrics here, so " + fallback->text() +
-                " is taken, as the Worst Frames tab starts (a condition given after it takes its place)");
+        message(starting_condition_note(output, *fallback));
     }
 }
 
