@@ -137,6 +137,20 @@ TEST(GrainFeed, AStillFeedsTheOnePictureFfmpegsTrimGives) {
     EXPECT_EQ(no_skip.take(0), Take::feed_and_end);
 }
 
+// One decoding goes on to a later window only where the gap between the two
+// seeks is whole ticks: Matroska's milliseconds and MP4's 1/90000 from the
+// millisecond starts black-bar detection gives, not 1/12800's 12.8 ticks a
+// millisecond. Starts read to the microsecond, as -ss reads them.
+TEST(GrainFeed, ADecodingGoesOnToAWindowOnlyAWholeNumberOfTicksAway) {
+    EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 0, 0.909), 909);
+    EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 0.909, 1.818), 909);
+    EXPECT_EQ(ticks_between_starts(Rational{1, 90000}, 0.5, 1.25), 67500);
+    EXPECT_EQ(ticks_between_starts(Rational{1, 12800}, 0, 0.005), 64);  // 5 ms: 64 ticks
+    EXPECT_EQ(ticks_between_starts(Rational{1, 12800}, 0, 0.001), std::nullopt);
+    EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 0, 0.0000019), std::nullopt);  // 1 us
+    EXPECT_EQ(ticks_between_starts(Rational{1, 1000}, 1.0, 0.5), -500);
+}
+
 // Each route's command has a fed video's input in its file's place, and no
 // GPU decoding for it; the other video's input and everything after are as
 // for the files.

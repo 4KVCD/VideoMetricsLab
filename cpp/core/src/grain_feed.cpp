@@ -1,10 +1,12 @@
 #include "vml/grain_feed.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <exception>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -186,6 +188,17 @@ WindowCut::Take WindowCut::take(long long pts) const {
     return past_the_end ? Take::feed_and_end : Take::feed;
 }
 
+std::optional<long long> ticks_between_starts(Rational time_base, double from, double to) {
+    // (to - from) microseconds * denominator / (numerator * 10^6) ticks: a
+    // gap of 3 hours in a 1/1200000 time base is under 2^54.
+    const long long scaled = (trim_microseconds(to) - trim_microseconds(from)) * time_base.denominator;
+    const long long per_tick = 1'000'000LL * time_base.numerator;
+    if (per_tick <= 0 || scaled % per_tick != 0) {
+        return std::nullopt;
+    }
+    return scaled / per_tick;
+}
+
 std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info) {
     const std::optional<std::string> format = raw_format(info);
     if (!format) {
@@ -255,7 +268,7 @@ struct PictureFeed::State {
 };
 
 PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const std::string& ffprobe,
-                         const CancelToken& cancel, const std::optional<FeedWindow>& window, bool vvdec,
+                         const CancelToken& cancel, const std::vector<FeedWindow>& windows, bool vvdec,
                          const StatusCallback& on_status)
     : state_(std::make_unique<State>()) {
     if (const std::optional<std::string> refusal = feed_refusal(info)) {
@@ -269,8 +282,12 @@ PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const
     state.on_status = on_status;
     nlohmann::json request = {{"video", video_json(info)}, {"pipe", state.pipe_path}, {"ffmpeg", ffmpeg},
                               {"ffprobe", ffprobe},        {"vvdec", vvdec}};
-    if (window) {
-        request["window"] = {{"start", window->start}, {"length", window->length}, {"skip", window->skip}};
+    if (!windows.empty()) {
+        nlohmann::json listed = nlohmann::json::array();
+        for (const FeedWindow& window : windows) {
+            listed.push_back({{"start", window.start}, {"length", window.length}, {"skip", window.skip}});
+        }
+        request["windows"] = std::move(listed);
     }
     state.feeding = std::thread([&state, request, &cancel] {
         nlohmann::json result;
@@ -330,6 +347,10 @@ void PictureFeed::finish() {
     state.throw_failure();
 }
 
+std::vector<long long> PictureFeed::fed_per_window() const {
+    return state_->result.value("fed", std::vector<long long>());
+}
+
 void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback& on_status) {
     logger.warning(std::string("FFmpeg's pictures from vvdec-vulkan failed; again with VVdeC: ") + error.what());
     if (on_status) {
@@ -357,10 +378,10 @@ PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const 
         }
     }
     if (distorted != nullptr && fed_to_ffmpeg(*distorted)) {
-        distorted_.emplace(*distorted, ffmpeg, ffprobe, cancel, std::nullopt, vvdec, on_status);
+        distorted_.emplace(*distorted, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
     }
     if (source != nullptr && fed_to_ffmpeg(*source)) {
-        source_.emplace(*source, ffmpeg, ffprobe, cancel, std::nullopt, vvdec, on_status);
+        source_.emplace(*source, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
     }
 }
 
@@ -383,6 +404,147 @@ void PairFeeds::finish() {
     }
 }
 
+namespace {
+
+// Where one decoding may go on from a window to the next
+// (FeedingStream::decode_on_to): a file in a container with an index of its
+// keyframes' times (Matroska, MP4), on which a seek lands as -ss does. Not a
+// raw stream (its timestamps made up as it is read), MPEG-TS (FFmpeg corrects
+// its timestamp jumps by what it read since the seek), a video read with
+// -copyts (DecodePlan::seek), or AV2 (read by the app itself).
+bool decodes_on_from_a_seek(const VideoInfo& info, const DecodePlan& plan) {
+    const std::string format = ascii_lower(info.format_name);
+    return !plan.untimed && !plan.seek && plan.codec != "av2" &&
+           (format.find("matroska") != std::string::npos || format.starts_with("mov,"));
+}
+
+// A gap between windows decoded on rather than sought, at most: a seek
+// starts a new reader and decoder, and decodes from the keyframe before its
+// start all the same (the longest such pre-roll seen counts too).
+constexpr double decode_on_seconds = 2;
+
+// The decoding picture_feed_task feeds from: the app's decoder reading the
+// video from a seek (or its start), and opened again at a later window's
+// start where decoding on to it would not give the pictures that seek gives,
+// or would take longer.
+class FeedingStream {
+public:
+    FeedingStream(const VideoInfo& info, const DecodePlan& plan, const nlohmann::json& request,
+                  const std::function<void(const nlohmann::json&)>& send)
+        : info_(info),
+          plan_(plan),
+          ffmpeg_(request.at("ffmpeg").get<std::string>()),
+          ffprobe_(request.at("ffprobe").get<std::string>()),
+          vvdec_(vvdec_chosen(plan, request.value("vvdec", false))),
+          decodes_on_(decodes_on_from_a_seek(info, plan)),
+          send_(send) {}
+
+    // Opens the decoding at `start` (-ss), or the video's start. VVC on the
+    // GPU where asked for, on the GPU vvdec-vulkan picks; where it cannot
+    // start, VVdeC on the CPU, the same pictures, and vvdec-vulkan off for
+    // the run (the parent takes the vvdec_off status in).
+    void open(std::optional<double> start) {
+        stream_.reset();
+        opened_at_ = start;
+        last_pts_.reset();
+        ended_ = false;
+        if (vvdec_) {
+            if (!said_vvdec_) {  // before it opens: a crash counts
+                say({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});
+                said_vvdec_ = true;
+            }
+            try {
+                stream_.emplace(info_, plan_, -1, 4, vvdec_decoder, ffmpeg_, ffprobe_, false, start);
+                picture_ = stream_->importable_buffer();
+            } catch (const GpuDecodeUnavailableError& error) {
+                stream_.reset();
+                vvdec_ = false;
+                logger.info(platform::path_text(info_.path.filename()) + ": not decoded by vvdec-vulkan (" +
+                            error.what() + ")");
+                say({error.what(), StatusKind::vvdec_off});
+            }
+        }
+        if (!stream_) {
+            stream_.emplace(info_, plan_, 0, 4, software_decoder, ffmpeg_, ffprobe_, false, start);
+            own_picture_.resize(plan_.frame_bytes());
+            picture_ = own_picture_.data();
+        }
+        stream_->start();
+    }
+
+    // For the next window, from `start`: how many ticks below the open
+    // decoding's stamps its pictures are stamped (ticks_between_starts)
+    // where the decoding goes on to it: none of the window's pictures taken
+    // yet, and the gap short. Otherwise 0, the decoding opened at `start`.
+    long long decode_on_to(double start) {
+        if (decodes_on_ && opened_at_) {
+            const Rational base = time_base();
+            const std::optional<long long> ticks = ticks_between_starts(base, *opened_at_, start);
+            if (ticks && (!last_pts_ || *ticks > *last_pts_)) {
+                const double gap = last_pts_ ? seconds(*ticks - *last_pts_, base) : 0;
+                if (gap <= std::max(decode_on_seconds, longest_preroll_)) {
+                    return *ticks;
+                }
+            }
+        }
+        open(start);
+        return 0;
+    }
+
+    Rational time_base() { return stream_->time_base(never_); }
+
+    // The next picture, in order, or nothing at the video's end.
+    std::optional<GpuFrameStream::Picture> next() {
+        std::optional<GpuFrameStream::Picture> picture;
+        if (!ended_) {
+            picture = stream_->next(never_);
+        }
+        ended_ = !picture;
+        if (picture) {
+            if (!last_pts_ && opened_at_) {  // the first since a seek: stamped below 0 by its pre-roll
+                longest_preroll_ = std::max(longest_preroll_, seconds(-picture->pts, time_base()));
+            }
+            last_pts_ = picture->pts;
+        }
+        return picture;
+    }
+
+    void release(const GpuFrameStream::Picture& picture) { stream_->release(picture.slot); }
+
+    // Writes `picture` to `pipe` (and releases it); false where the reader
+    // has gone.
+    bool write(const GpuFrameStream::Picture& picture, platform::OutboundPipe& pipe) {
+        stream_->download(picture.slot, picture_);
+        stream_->release(picture.slot);
+        return pipe.write(picture_, plan_.frame_bytes());
+    }
+
+private:
+    static double seconds(long long ticks, Rational base) {
+        return static_cast<double>(ticks) * base.numerator / base.denominator;
+    }
+    void say(const RunStatus& status) { send_({{"status", status_json(status)}}); }
+
+    const VideoInfo& info_;
+    const DecodePlan& plan_;
+    const std::string ffmpeg_;
+    const std::string ffprobe_;
+    bool vvdec_;
+    const bool decodes_on_;
+    const std::function<void(const nlohmann::json&)>& send_;
+    const CancelToken never_;  // the parent ends this process to stop it
+    std::optional<GpuFrameStream> stream_;
+    std::uint8_t* picture_ = nullptr;  // where each picture is downloaded
+    std::vector<std::uint8_t> own_picture_;
+    std::optional<double> opened_at_;   // the open decoding's seek
+    std::optional<long long> last_pts_;  // the last picture taken from it
+    bool ended_ = false;
+    double longest_preroll_ = 0;  // seconds, of any seek's decoding
+    bool said_vvdec_ = false;
+};
+
+}  // namespace
+
 nlohmann::json picture_feed_task(const nlohmann::json& request,
                                  const std::function<void(const nlohmann::json&)>& send) {
     const VideoInfo info = video_from(request.at("video"));
@@ -390,67 +552,55 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
     if (const auto [supported, refusal] = decoder_supports(0, plan, software_decoder); !supported) {
         throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: " + refusal);
     }
-    std::optional<FeedWindow> window;
-    if (const auto found = request.find("window"); found != request.end()) {
-        window = FeedWindow{found->at("start").get<double>(), found->at("length").get<double>(),
-                            found->value("skip", 0.0)};
+    std::vector<FeedWindow> windows;
+    for (const nlohmann::json& window : request.value("windows", nlohmann::json::array())) {
+        windows.push_back(
+            {window.at("start").get<double>(), window.at("length").get<double>(), window.value("skip", 0.0)});
     }
     platform::OutboundPipe pipe(request.at("pipe").get<std::string>(), platform::frame_pipe_bytes);
     send({{"ready", true}});
+    FeedingStream stream(info, plan, request, send);
     // Decoding starts while FFmpeg starts and opens its inputs; a window's
     // packets are read from its start, as FFmpeg's -ss reads them.
-    const std::string ffmpeg = request.at("ffmpeg").get<std::string>();
-    const std::string ffprobe = request.at("ffprobe").get<std::string>();
-    const std::optional<double> start = window ? std::optional(window->start) : std::nullopt;
-    const auto say = [&send](const RunStatus& status) { send({{"status", status_json(status)}}); };
-    // VVC on the GPU where asked for, on the GPU vvdec-vulkan picks; where it cannot start, VVdeC on the CPU, the
-    // same pictures, and vvdec-vulkan off for the run (the parent takes the vvdec_off status in)
-    std::optional<GpuFrameStream> stream;
-    std::uint8_t* picture = nullptr;  // where each picture is downloaded
-    if (vvdec_chosen(plan, request.value("vvdec", false))) {
-        say({"VVC decoded on the GPU by vvdec-vulkan", StatusKind::vvdec_used});  // before it opens: a crash counts
-        try {
-            stream.emplace(info, plan, -1, 4, vvdec_decoder, ffmpeg, ffprobe, false, start);
-            picture = stream->importable_buffer();
-        } catch (const GpuDecodeUnavailableError& error) {
-            stream.reset();
-            logger.info(platform::path_text(info.path.filename()) + ": not decoded by vvdec-vulkan (" + error.what() +
-                        ")");
-            say({error.what(), StatusKind::vvdec_off});
-        }
-    }
-    std::vector<std::uint8_t> own_picture;
-    if (!stream) {
-        stream.emplace(info, plan, 0, 4, software_decoder, ffmpeg, ffprobe, false, start);
-        own_picture.resize(plan.frame_bytes());
-        picture = own_picture.data();
-    }
-    stream->start();
+    stream.open(windows.empty() ? std::nullopt : std::optional(windows.front().start));
     pipe.connect();
-    const CancelToken never;  // the parent ends this process to stop it
-    std::optional<WindowCut> cut;
-    if (window) {
-        cut.emplace(stream->time_base(never), window->length, window->skip);
-    }
     long long frames = 0;
-    while (const std::optional<GpuFrameStream::Picture> next = stream->next(never)) {
-        const WindowCut::Take take = cut ? cut->take(next->pts) : WindowCut::Take::feed;
-        if (take == WindowCut::Take::skip) {
-            stream->release(next->slot);
-            continue;
-        }
-        stream->download(next->slot, picture);
-        stream->release(next->slot);
-        if (!pipe.write(picture, plan.frame_bytes())) {
-            return {{"frames", frames}, {"reader_gone", true}};
-        }
-        ++frames;
-        if (take == WindowCut::Take::feed_and_end) {
-            break;
+    std::vector<long long> fed;
+    const auto result = [&](bool reader_gone) {
+        return nlohmann::json{{"frames", frames}, {"reader_gone", reader_gone}, {"fed", fed}};
+    };
+    if (windows.empty()) {
+        while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
+            if (!stream.write(*next, pipe)) {
+                return result(true);
+            }
+            ++frames;
         }
     }
-    const bool read = pipe.finish();
-    return {{"frames", frames}, {"reader_gone", !read}};
+    for (std::size_t at = 0; at < windows.size(); ++at) {
+        const FeedWindow& window = windows[at];
+        const long long shift = at == 0 ? 0 : stream.decode_on_to(window.start);  // reopened there where not
+        const WindowCut cut(stream.time_base(), window.length, window.skip);
+        long long fed_here = 0;
+        while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
+            const WindowCut::Take take = cut.take(next->pts - shift);
+            if (take == WindowCut::Take::skip) {
+                stream.release(*next);
+                continue;
+            }
+            if (!stream.write(*next, pipe)) {
+                fed.push_back(fed_here);
+                return result(true);
+            }
+            ++frames;
+            ++fed_here;
+            if (take == WindowCut::Take::feed_and_end) {
+                break;
+            }
+        }
+        fed.push_back(fed_here);
+    }
+    return result(!pipe.finish());
 }
 
 }  // namespace vml

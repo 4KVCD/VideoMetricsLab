@@ -885,45 +885,116 @@ Pictures run_keyframe_preview(const std::string& ffmpeg, const VideoInfo& info, 
     return exact;
 }
 
-// One preview decoded by the app's decoder (samples_through_the_app): the
-// pictures of `window` fed to FFmpeg, which takes their luma as
-// preview_command does. Throws FilmGrainRefusal when the app could not feed
-// the window, CropDetectError when FFmpeg failed, and Cancelled.
-Pictures run_fed_preview(const std::string& ffmpeg, const VideoInfo& info, const FeedWindow& window,
-                         const CancelToken& cancel, Keep keep) {
+// `pictures` cut into previews of `counts` pictures each, in order. Throws
+// CropDetectError where the counts are not all of them.
+std::vector<Pictures> split_previews(Pictures pictures, const std::vector<long long>& counts) {
+    long long total = 0;
+    for (const long long count : counts) {
+        total += count;
+    }
+    const bool lumas = !pictures.lumas.empty();
+    if (total != static_cast<long long>(pictures.edges.size()) ||
+        (lumas && pictures.lumas.size() != pictures.edges.size())) {
+        throw CropDetectError("the app fed " + std::to_string(total) + " pictures, FFmpeg gave " +
+                              std::to_string(pictures.edges.size()));
+    }
+    std::vector<Pictures> previews;
+    std::size_t at = 0;
+    for (const long long count : counts) {
+        const auto from = static_cast<std::ptrdiff_t>(at);
+        const auto to = static_cast<std::ptrdiff_t>(at + static_cast<std::size_t>(count));
+        Pictures preview{pictures.width, pictures.height, {}, {}, {}};
+        preview.edges.assign(pictures.edges.begin() + from, pictures.edges.begin() + to);
+        preview.digests.assign(pictures.digests.begin() + from, pictures.digests.begin() + to);
+        if (lumas) {
+            preview.lumas.assign(std::make_move_iterator(pictures.lumas.begin() + from),
+                                 std::make_move_iterator(pictures.lumas.begin() + to));
+        }
+        previews.push_back(std::move(preview));
+        at += static_cast<std::size_t>(count);
+    }
+    return previews;
+}
+
+// Previews decoded by the app's decoder (samples_through_the_app): the
+// pictures of `windows`, fed to one FFmpeg one window after another, which
+// takes their luma as preview_command does; a preview each. Throws
+// FilmGrainRefusal when the app could not feed them, CropDetectError when
+// FFmpeg failed, and Cancelled.
+std::vector<Pictures> run_fed_previews(const std::string& ffmpeg, const VideoInfo& info,
+                                       const std::vector<FeedWindow>& windows, const CancelToken& cancel, Keep keep) {
     // The coded pictures, without their grain, as FFmpeg's vvc gives a video
     // deeper than 8 bits (it adds H.274's grain at 8 bits only). VVC's
     // decoder asks ffprobe nothing (gpu_frames.cpp's configuration).
     VideoInfo coded = info;
     coded.with_film_grain = false;
-    PictureFeed feed(coded, ffmpeg, "", cancel, window);
+    PictureFeed feed(coded, ffmpeg, "", cancel, windows);
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-nostats"});
     append(command, feed.input_arguments());
     command.insert(command.end(), {"-map", "0:" + std::string(video_stream), "-vf", BeforeSampling{}.luma({})});
     append(command, luma_output);
-    DetectionOutput output = run_ffmpeg(command, cancel, 60s, keep);
+    // A minute for one preview, five seconds more for each further one
+    const std::chrono::seconds limit = 55s + 5s * static_cast<long long>(windows.size());
+    DetectionOutput output = run_ffmpeg(command, cancel, limit, keep);
     feed.finish();  // a window fed in part gives no pictures
     if (output.code != 0 || !output.read_error.empty()) {
         throw CropDetectError("Crop detection failed for " + platform::path_text(info.path) + ": " +
                               failure_of(output));
     }
-    return std::move(output.pictures);
+    try {
+        const std::vector<long long> fed = feed.fed_per_window();
+        if (fed.size() != windows.size()) {
+            throw CropDetectError("FFmpeg stopped reading after " + std::to_string(fed.size()) + " of " +
+                                  std::to_string(windows.size()) + " previews");
+        }
+        return split_previews(std::move(output.pictures), fed);
+    } catch (const CropDetectError& error) {
+        throw CropDetectError("Crop detection failed for " + platform::path_text(info.path) + ": " + error.what());
+    }
 }
 
-// A preview from the app's decoder (run_fed_preview), or from FFmpeg as any
+// The window run_fed_previews feeds for a preview of `frames` pictures from
+// `start`: from the millisecond preview_command's -ss gives FFmpeg (its text,
+// so that a start on a half millisecond is rounded as that text rounds it),
+// its length to the frame before the last wanted, so that it ends with that
+// one (WindowCut).
+FeedWindow preview_window(const VideoInfo& info, double start, int frames) {
+    const double frame = info.fps > 0 ? 1.0 / info.fps : 1.0 / 24;
+    return FeedWindow{python_round(start, 3), frame * (frames - 1)};
+}
+
+// The previews at `times`, `frames` pictures each, from one feeding of the
+// app's decoder (run_fed_previews): nothing where that failed, for the
+// caller to take them one by one (run_preview_through_the_app), each
+// failure its own. Throws Cancelled.
+std::optional<std::vector<Pictures>> fed_previews_at(const std::string& ffmpeg, const VideoInfo& info,
+                                                     const std::vector<double>& times, int frames,
+                                                     const CancelToken& cancel, Keep keep) {
+    std::vector<FeedWindow> windows;
+    for (const double time : times) {
+        windows.push_back(preview_window(info, time, frames));
+    }
+    std::string failure;
+    try {
+        return run_fed_previews(ffmpeg, info, windows, cancel, keep);
+    } catch (const FilmGrainRefusal& error) {
+        failure = error.what();
+    } catch (const CropDetectError& error) {
+        failure = error.what();
+    }
+    logger.info("Black bars in " + platform::path_text(info.path.filename()) + ": previews one by one (" + failure +
+                ")");
+    return std::nullopt;
+}
+
+// A preview from the app's decoder (run_fed_previews), or from FFmpeg as any
 // other video's where the app cannot feed it and FFmpeg decodes the codec
 // (app_decoders.h); else it fails.
 Pictures run_preview_through_the_app(const std::string& ffmpeg, const VideoInfo& info, double start, int frames,
                                      const CancelToken& cancel, std::optional<std::string>& hwaccel,
                                      const BeforeSampling& before, Keep keep = Keep::edges) {
     try {
-        // From the millisecond preview_command's -ss gives FFmpeg (its text,
-        // so that a start on a half millisecond is rounded as that text
-        // rounds it); the window's length to the frame before the last
-        // wanted, so that it ends with that one (WindowCut)
-        const double start_ms = python_round(start, 3);
-        const double frame = info.fps > 0 ? 1.0 / info.fps : 1.0 / 24;
-        return run_fed_preview(ffmpeg, info, FeedWindow{start_ms, frame * (frames - 1)}, cancel, keep);
+        return std::move(run_fed_previews(ffmpeg, info, {preview_window(info, start, frames)}, cancel, keep).front());
     } catch (const FilmGrainRefusal& refusal) {
         if (const std::optional<std::string> failure = unfed_failure(info, refusal)) {
             throw CropDetectError("Crop detection failed for " + platform::path_text(info.path) + ": " + *failure);
@@ -1134,7 +1205,15 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
             if (times.empty()) {
                 previews = as_previews(preview(0, unknown_duration_pictures));
             }
-            for (const double time : times) {
+            // The app's decoder feeds them all at once where it can
+            std::optional<std::vector<Pictures>> fed;
+            if (through_the_app && !times.empty()) {
+                fed = fed_previews_at(ffmpeg, info, times, 2, cancel, Keep::edges);
+            }
+            if (fed) {
+                previews = std::move(*fed);
+            }
+            for (const double time : fed ? std::vector<double>() : times) {
                 try {
                     previews.push_back(through_the_app
                                            ? preview(time, 2)
@@ -1470,12 +1549,18 @@ std::vector<LumaPicture> content_pictures(const std::string& ffmpeg, const Video
     std::optional<std::string> hwaccel = preview_decoder(gpu_decoder, info);
     const bool through_the_app = samples_through_the_app(info);
     const DecoderSlot slot(cancel);
+    // The app's decoder feeds them all at once where it can
+    std::optional<std::vector<Pictures>> fed;
+    if (through_the_app && !times.empty()) {
+        fed = fed_previews_at(ffmpeg, info, times, 2, cancel, Keep::luma);
+    }
     std::vector<LumaPicture> pictures;
-    for (const double time : times) {
+    for (std::size_t at = 0; at < times.size(); ++at) {
         Pictures preview =
-            through_the_app
-                ? run_preview_through_the_app(ffmpeg, info, time, 2, cancel, hwaccel, before, Keep::luma)
-                : run_preview(ffmpeg, info, time, 2, cancel, hwaccel, before, Keep::luma);
+            fed ? std::move((*fed)[at])
+            : through_the_app
+                ? run_preview_through_the_app(ffmpeg, info, times[at], 2, cancel, hwaccel, before, Keep::luma)
+                : run_preview(ffmpeg, info, times[at], 2, cancel, hwaccel, before, Keep::luma);
         if (preview.lumas.empty()) {
             return {};
         }

@@ -102,6 +102,16 @@ private:
     long long skip_pts_ = 0;
 };
 
+// How many ticks of `time_base` below window `from`'s a picture of window
+// `to` is stamped, both windows' pictures read from one seek to `from`
+// rather than `to`'s own (FeedWindow::start, read as FFmpeg's -ss reads it,
+// to the microsecond). FFmpeg stamps a seek's pictures from its start plus
+// the file's, rounded to a tick, and whole ticks added before that rounding
+// move its result by as many: so where the gap between the starts is a whole
+// number of ticks, the pictures are stamped as `to`'s own seek stamps them.
+// Nothing where it is not.
+std::optional<long long> ticks_between_starts(Rational time_base, double from, double to);
+
 // The input options of a fed video's pictures, before "-i" and the pipe's
 // path: rawvideo of its size, format and frame rate, with its colour tags,
 // as FFmpeg's decoding of the file would give them. Nothing when a tag has no
@@ -115,14 +125,17 @@ std::optional<std::vector<std::string>> feed_input_options(const VideoInfo& info
 class PictureFeed {
 public:
     // Starts the feeding process and waits for its pipe: the whole video, or
-    // `window` of it. With `vvdec`, a VVC video vvdec-vulkan takes
+    // `windows` of it, one after another (black-bar detection's previews:
+    // one decoding goes on from a window to the next where that gives the
+    // pictures a seek to it gives, and is quicker; fed_per_window says how
+    // many each gave). With `vvdec`, a VVC video vvdec-vulkan takes
     // (vvdec_chosen) is decoded by it, on the GPU it picks, or by VVdeC on
     // the CPU where it refuses to start (vvdec-vulkan then off for the run);
     // its statuses (vvdec_used, vvdec_off) go to `on_status`. Throws
     // FilmGrainRefusal with feed_refusal's reason, Cancelled, and what the
     // feeding process threw before its pipe was there.
     PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const std::string& ffprobe,
-                const CancelToken& cancel, const std::optional<FeedWindow>& window = std::nullopt, bool vvdec = false,
+                const CancelToken& cancel, const std::vector<FeedWindow>& windows = {}, bool vvdec = false,
                 const StatusCallback& on_status = {});
     ~PictureFeed();
     PictureFeed(const PictureFeed&) = delete;
@@ -142,6 +155,10 @@ public:
     // read first (a range's end, or its own failure, its caller's to report)
     // is no error of the feeding.
     void finish();
+
+    // After finish(): the pictures fed from each window, in order (the
+    // windows after FFmpeg stopped reading have none listed).
+    std::vector<long long> fed_per_window() const;
 
 private:
     struct State;

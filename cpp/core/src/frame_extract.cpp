@@ -377,7 +377,7 @@ std::string fed_still(const std::string& ffmpeg, const FrameComparison& comparis
                       const CancelToken& cancel, const PreviewColorSettings& colors, const SeekPoint& start,
                       PngEncoding png) {
     // VVC's decoder asks ffprobe nothing (gpu_frames.cpp's configuration).
-    PictureFeed feed(frame_video_info(comparison, side), ffmpeg, "", cancel, FeedWindow{start.seek, 0, start.skip});
+    PictureFeed feed(frame_video_info(comparison, side), ffmpeg, "", cancel, {FeedWindow{start.seek, 0, start.skip}});
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
     append(command, feed.input_arguments());
     add_png_output(command, frame_filter(comparison, side, colors), png);
