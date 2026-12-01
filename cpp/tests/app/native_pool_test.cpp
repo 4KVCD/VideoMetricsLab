@@ -262,6 +262,26 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
     EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
 }
 
+// Play and Pause: the status saying so, with its details, comes before
+// playing_changed, as the frame line reads both from it (it waited for the
+// next tick, which said nothing if its text was the one said last).
+TEST_F(NativePoolTest, PlayAndPauseAreSaidInTheStatusBeforeTheyAreSignalled) {
+    pool_ = make_pool(1);
+    std::vector<std::string> said;
+    QObject::connect(view_.get(), &VideoCompareView::status_changed,
+                     [&said](const QString& status) { said.push_back(status.toStdString()); });
+    QObject::connect(view_.get(), &VideoCompareView::playing_changed,
+                     [&said](bool playing) { said.push_back(playing ? "<playing>" : "<paused>"); });
+    const std::string dot = " \xC2\xB7 ";
+    for (const bool playing : {true, false, true}) {
+        said.clear();
+        view_->set_playing(playing);
+        ASSERT_EQ(said.size(), 2U);
+        EXPECT_TRUE(said[0].starts_with((playing ? "Playing" : "Paused") + dot)) << said[0];
+        EXPECT_EQ(said[1], playing ? "<playing>" : "<paused>");
+    }
+}
+
 // Switching to another test video shows the same frame from it; Hold S then
 // draws the source's frame of the pair.
 TEST_F(NativePoolTest, SwitchingShowsTheSameFrameOfTheOtherTestVideo) {
