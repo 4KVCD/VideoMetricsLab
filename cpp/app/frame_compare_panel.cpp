@@ -1388,9 +1388,9 @@ void FrameComparePanel::show_video_position() {
 
 void FrameComparePanel::on_video_playing_changed(bool playing) {
     play_button->set_playing(playing);
-    // Said before the frame line is drawn: drawn first, it would go on
-    // saying "Playing" once playback had stopped.
-    video_status_ = playing ? QStringLiteral("Playing") : QStringLiteral("Paused");
+    // The view's status, which came first, says Playing or Paused with its
+    // details (VideoCompareView::playing_status): a bare "Playing" put in
+    // its place here hid them until they changed.
     if (!playing && position_timer_->isActive()) {
         show_video_position();  // the frame it stopped on, now
     } else if (is_video_mode()) {
@@ -1445,7 +1445,8 @@ QString FrameComparePanel::concise_playback_status() const {
     // below; said as "No sound: why" while Audio is ticked (issue #204: it
     // was said nowhere but Advanced info). Nor is a way of decoding that
     // failed before the one now playing ("retry: " and its error, said in
-    // Advanced info): taken for one, the whole status, FFmpeg's error text
+    // Advanced info), or why native playback did not start ("native
+    // fallback: ", while FFmpeg's decoders start): taken for one, the whole status, FFmpeg's error text
     // and all, filled the line while the video played. Nor are the ways of
     // playing that work, slower or in SDR, though their words say
     // "unavailable" (VideoCompareView::pool_status): on a PC with no usable
@@ -1458,7 +1459,7 @@ QString FrameComparePanel::concise_playback_status() const {
     QStringList said;  // all but the retries' errors, if it is an error
     const QStringList all = message.split(separator);
     for (qsizetype i = 0; i < all.size(); ++i) {
-        if (all[i].startsWith(QStringLiteral("retry: "))) {
+        if (all[i].startsWith(QStringLiteral("retry: ")) || all[i].startsWith(QStringLiteral("native fallback: "))) {
             continue;
         }
         said.append(all[i]);

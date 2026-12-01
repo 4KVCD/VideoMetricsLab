@@ -229,6 +229,11 @@ private:
     bool native_active() const;
     // Advances native playback.
     void native_tick();
+    // Native playback's status, as each tick says it.
+    void native_status();
+    // The status for playing or paused now, whichever way it plays: said
+    // before each playing_changed.
+    void playing_status();
     void status(const QString& text);
     int decoder_limit() const { return 1 + decoded_videos_; }
     FrameComparison source_recipe() const;

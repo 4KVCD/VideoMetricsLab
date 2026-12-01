@@ -112,6 +112,8 @@ protected:
         panel.on_video_status_changed(message);
         return panel.concise_playback_status();
     }
+    // The status line's playback part now.
+    static QString playback_status(const FrameComparePanel& panel) { return panel.concise_playback_status(); }
     static std::size_t frames_kept(const FrameComparePanel& panel) { return panel.cache_.size(); }
     static const QImage* current_image(const FrameComparePanel& panel) { return panel.current_image(); }
     static QWidget* shown_page(const FrameComparePanel& panel) { return panel.content_stack_->currentWidget(); }
@@ -608,6 +610,31 @@ TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
     panel->audio_checkbox->setChecked(true);
     EXPECT_EQ(playback_status(*panel, "Playing" + dot + "source soundtrack" + dot + "Direct3D 11").toStdString(),
               "Playing");
+}
+
+// Play and Pause keep the status's details in the frame line: with FFmpeg
+// playback it read a bare "Playing" once Play was pressed, the "No sound"
+// shown before it gone until the status changed.
+TEST_F(FramePanelTest, PlayAndPauseKeepTheStatusDetailsInTheFrameLine) {
+    const auto panel = make_panel("no-ffmpeg-here", PreviewColorMode::unmanaged);  // FFmpeg playback
+    VideoCompareView& view = idle_view(*panel);
+    const test::Folder folder;
+    FrameComparisonEntry silent = tagged(folder, "bt709", "bt709");
+    silent.comparison.source_info.has_audio = false;
+    panel->set_runs({silent});
+    panel->audio_checkbox->setChecked(true);
+    panel->show();  // played once shown
+    QCoreApplication::processEvents();
+    ASSERT_EQ(shown_page(*panel), &view);
+    const std::string no_sound = " \xC2\xB7 No sound: the reference has no audio track VideoMetricsLab plays";
+    for (const bool playing : {true, false, true}) {
+        view.set_playing(playing);
+        ASSERT_EQ(view.playback_requested(), playing);
+        EXPECT_EQ(playback_status(*panel).toStdString(), (playing ? "Playing" : "Paused") + no_sound);
+        EXPECT_TRUE(panel->detail_label->full_text().contains(playback_status(*panel)))
+            << panel->detail_label->full_text().toStdString();
+    }
+    panel->cancel();
 }
 
 // Issue #201: the loop's row says what it loops, as a sentence: the frame

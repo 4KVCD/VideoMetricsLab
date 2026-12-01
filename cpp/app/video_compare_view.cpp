@@ -618,6 +618,7 @@ void VideoCompareView::clear() {
     comparison_.reset();
     stop_decoder();
     stop_audio();
+    playing_status();
     emit playing_changed(false);
     series_.clear();
 }
@@ -648,6 +649,7 @@ void VideoCompareView::set_playing(bool playing) {
         wanted_playing_ = is_playing_ = playing;
         log_playback(playing ? "playing" : "paused");
         wake();
+        playing_status();
         emit playing_changed(playing);
         return;
     }
@@ -662,6 +664,7 @@ void VideoCompareView::set_playing(bool playing) {
             }
         } else {
             is_playing_ = false;
+            playing_status();
             emit playing_changed(false);
         }
         return;
@@ -792,6 +795,7 @@ void VideoCompareView::restart_decoder(bool realtime) {
             is_playing_ = wanted_playing_ = realtime;
             native_pool_->show_source(showing_source_);
             wake();
+            playing_status();
             emit playing_changed(realtime);
             return;
         } catch (const std::exception& error) {
@@ -803,6 +807,46 @@ void VideoCompareView::restart_decoder(bool realtime) {
     stop_decoder();
     stop_audio();
     start_ffmpeg(realtime, false, reason);
+}
+
+void VideoCompareView::native_status() {
+#ifdef VML_NATIVE_PLAYBACK
+    const NativePool& pool = *native_pool_;
+    const QString separator = QString::fromUtf8(" \xC2\xB7 ");
+    if (pool.ended() && !wanted_playing_) {
+        // Stopped at the end, said as the FFmpeg path says it (check_end):
+        // rebuilt here at every tick, it read "Paused" instead. A seek, or
+        // Play from the start, ends it (NativePool::seek).
+        status(QStringLiteral("Playback ended"));
+    } else {
+        status((wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
+#ifdef _WIN32
+               QStringLiteral("FFmpeg D3D11") + separator +
+#else
+               QStringLiteral("FFmpeg VideoToolbox") + separator +
+#endif
+               QStringLiteral("%1/%2 streams").arg(pool.decoders()).arg(decoder_limit()) + separator +
+               pool.description());
+    }
+#endif
+}
+
+void VideoCompareView::playing_status() {
+    // Said before each playing_changed: the status says Playing or Paused
+    // first and its details after, and FrameComparePanel's frame line reads
+    // both from it. Once the panel put a bare "Playing" in its place there,
+    // and the details came back only when they changed.
+#ifdef VML_NATIVE_PLAYBACK
+    if (native_pool_) {
+        native_status();
+        return;
+    }
+#endif
+    if (pool_active_) {
+        pool_status();
+        return;
+    }
+    status(wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused"));
 }
 
 void VideoCompareView::native_failed([[maybe_unused]] const std::exception& error) {
@@ -834,7 +878,9 @@ void VideoCompareView::start_ffmpeg(bool realtime, bool keep_frame, const QStrin
     }
     show_source(showing_source_);
     const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-    status(QStringLiteral("Preparing source/current/adjacent videos") + separator +
+    // Playing or paused first, as every status says it (playing_status).
+    status((realtime ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
+           QStringLiteral("Preparing source/current/adjacent videos") + separator +
            QStringLiteral("GPU tone mapping and RGB") +
            (reason.isEmpty() ? QString() : separator + QStringLiteral("native fallback: %1").arg(reason)));
     sync_pool();
@@ -1167,22 +1213,7 @@ void VideoCompareView::native_tick() {
         if (pool.ended() && wanted_playing_) {
             set_playing(false);
         }
-        const QString separator = QString::fromUtf8(" \xC2\xB7 ");
-        if (pool.ended() && !wanted_playing_) {
-            // Stopped at the end, said as the FFmpeg path says it (check_end):
-            // rebuilt here at every tick, it read "Paused" instead. A seek, or
-            // Play from the start, ends it (NativePool::seek).
-            status(QStringLiteral("Playback ended"));
-        } else {
-            status((wanted_playing_ ? QStringLiteral("Playing") : QStringLiteral("Paused")) + separator +
-#ifdef _WIN32
-                   QStringLiteral("FFmpeg D3D11") + separator +
-#else
-                   QStringLiteral("FFmpeg VideoToolbox") + separator +
-#endif
-                   QStringLiteral("%1/%2 streams").arg(pool.decoders()).arg(decoder_limit()) + separator +
-                   pool.description());
-        }
+        native_status();
         check_end();
         if (wanted_playing_ && !pool.buffering() && !pool.ended()) {
             // The next tick when the next frame is due, if ticking at all:
