@@ -335,8 +335,8 @@ TEST_F(NativePoolTest, BlackBarsFoundKeepTheDecodersAndDrawTheNewCrop) {
 // Another test video removed from the series (on the Videos tab) keeps the
 // pair shown playing: its decoders go on at their new place, the frame shown
 // is drawn again at once, and only the removed video's decoder stops.
-// (Brian: back on Video Compare after removing one, it was black while every
-// decoder started again.)
+// (The user, 2026-12-01: back on Video Compare after removing one, it was
+// black while every decoder started again.)
 TEST_F(NativePoolTest, ATestVideoRemovedKeepsThePairShownPlaying) {
     pool_ = make_pool(2);
     const NativeFramePtr s10 = frame(), d10 = frame(), other10 = frame();

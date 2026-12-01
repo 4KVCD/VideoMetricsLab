@@ -330,7 +330,7 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
     }
     // A test video's new key, or none if it is no longer played; any other
     // key (the source's) stays.
-    const auto new_key = [this, &moved](const std::string& key) -> std::optional<std::string> {
+    const auto new_key = [&moved](const std::string& key) -> std::optional<std::string> {
         if (!key.starts_with("d:")) {
             return key;
         }
