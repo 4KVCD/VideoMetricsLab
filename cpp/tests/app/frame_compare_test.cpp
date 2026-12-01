@@ -853,7 +853,7 @@ TEST_F(FramePanelTest, ArrivingFocusesTheControlsNotTheVideo) {
 }
 
 // The mouse's gestures (Settings > Shortcuts, their defaults) on the playing
-// video: a click plays or pauses, the wheel steps a frame. On FFmpeg's
+// video: a click given the source shows it, the wheel steps a frame. On FFmpeg's
 // surface, and on native playback's, made as each pair plays natively, after
 // the panel looked at the view's children: on that one none did anything.
 TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
@@ -865,17 +865,17 @@ TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
     panel->show();
     QCoreApplication::processEvents();
     ASSERT_EQ(shown_page(*panel), &view);
-    // Nothing on the double-click, so that a click acts at once rather than
-    // once a double-click can no longer follow; the rest the defaults.
-    use_bindings({}, {{"double_click", ""}});
+    // The click given the source (it has nothing by default) and nothing on
+    // the double-click, so that it acts at once rather than once a
+    // double-click can no longer follow; the rest the defaults.
+    use_bindings({}, {{"click", "show_source"}, {"double_click", ""}});
     const auto check = [&](QWidget* surface, const char* name) {
         SCOPED_TRACE(name);
         ASSERT_NE(surface, nullptr);
-        const bool playing = view.playback_requested();
         QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
-        EXPECT_NE(view.playback_requested(), playing);
+        EXPECT_TRUE(showing_source(*panel));
         QTest::mouseClick(surface, Qt::LeftButton, Qt::NoModifier, surface->rect().center());
-        EXPECT_EQ(view.playback_requested(), playing);
+        EXPECT_FALSE(showing_source(*panel));
         const int frame = panel->frame_spin->value();
         const QPointF at = surface->rect().center();
         QWheelEvent down(at, surface->mapToGlobal(at), QPoint(), QPoint(0, -120), Qt::NoButton, Qt::NoModifier,
@@ -900,12 +900,11 @@ TEST_F(FramePanelTest, TheMouseGesturesWorkOnEitherPlaybacksVideo) {
     panel->cancel();
 }
 
-// With the default gestures (click: play or pause, double-click: 100%), a
-// click on the playing video pauses it at once, as the Pause button does,
-// not once a double-click can no longer follow; a double-click resumes it
-// before it zooms. On the paused video the click still waits: a double-click
-// there zooms on the paused frame, with no play started and undone.
-TEST_F(FramePanelTest, AClickPausesAtOnceAndADoubleClickUndoesIt) {
+// With the default gestures (click: nothing, double-click: 100%), a click or
+// a double-click on the playing video leaves it playing: Play/Pause is Space
+// and the Pause button's, not the mouse's. A click given the source shows it
+// at once, and a double-click hides it again before it zooms.
+TEST_F(FramePanelTest, AClickLeavesPlaybackAloneAndADoubleClickUndoesTheSource) {
     const auto panel = make_panel();
     VideoCompareView& view = idle_view(*panel);
     const test::Folder folder;
@@ -937,21 +936,21 @@ TEST_F(FramePanelTest, AClickPausesAtOnceAndADoubleClickUndoesIt) {
     panel->play_button->click();
     ASSERT_TRUE(view.playback_requested());
     click();
-    EXPECT_FALSE(view.playback_requested());  // no event loop run: not the timer's
-
-    panel->play_button->click();
-    ASSERT_TRUE(view.playback_requested());
+    EXPECT_TRUE(view.playback_requested());
     double_click();
     EXPECT_TRUE(view.playback_requested());
     EXPECT_EQ(zoom(*panel).factor, 1.0);
 
-    panel->play_button->click();
-    ASSERT_FALSE(view.playback_requested());
-    const int frame = panel->frame_spin->value();
+    use_bindings({}, {{"click", "show_source"}});
+    click();
+    EXPECT_TRUE(showing_source(*panel));  // no event loop run: not the timer's
+    click();
+    EXPECT_FALSE(showing_source(*panel));
     double_click();
-    EXPECT_FALSE(view.playback_requested());
-    EXPECT_EQ(panel->frame_spin->value(), frame);
+    EXPECT_FALSE(showing_source(*panel));
     EXPECT_FALSE(zoom(*panel).factor);  // back to fitted
+    EXPECT_TRUE(view.playback_requested());
+    use_bindings({}, {});
     panel->cancel();
 }
 

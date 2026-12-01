@@ -499,6 +499,8 @@ TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const MouseBindings mouse{{"click", ""}, {"wheel_up", "zoom_in"}};
     EXPECT_EQ(parse_mouse_bindings(mouse_bindings_json(mouse)), mouse);
     EXPECT_TRUE(parse_mouse_bindings(R"({"click": "launch_rockets", "nope": "play_pause"})").empty());
+    // Play/Pause is the keys' alone: a click saved as it does its default.
+    EXPECT_TRUE(parse_mouse_bindings(R"({"click": "play_pause"})").empty());
 }
 
 // With the focus inside Settings, Ctrl+Tab switches the window's tabs, not

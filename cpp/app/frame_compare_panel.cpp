@@ -994,7 +994,7 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     // no longer seen otherwise.
     click_timer_.stop();
     click_from_.reset();
-    clicked_at_once_.clear();
+    source_shown_by_click_ = false;
     display_retried_ = false;
     ++generation_;
     cancel_frame_extracts();
@@ -1172,23 +1172,19 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
 void FrameComparePanel::on_video_click() {
     // A click acts once a double-click can no longer follow, so a
     // double-click is not two clicks as well; at once with nothing on the
-    // double-click. A pause and showing the source act at once all the same
-    // (a pause that waited half a second felt slow beside the Pause button):
-    // a double-click undoes them first. A play waits, as undoing it would not
-    // undo its jump to the loop's start or from the end to frame 0, and
-    // zoom_toggle from a zoom in or out does not come back to that zoom.
+    // double-click. Showing the source acts at once all the same, as a
+    // double-click can hide it again first; the rest wait, as a second run
+    // does not undo them (zoom_toggle from a zoom in or out does not come
+    // back to that zoom). A click is never Play/Pause (mouse_actions).
     const std::string action = action_for_gesture("click");
     if (action.empty()) {
         return;
     }
-    const bool undone_by_running_again =
-        action == "show_source" ||
-        (action == "play_pause" && video_view != nullptr && video_view->playback_requested());
     if (action_for_gesture("double_click").empty()) {
         run_compare_action(action);
-    } else if (undone_by_running_again) {
+    } else if (action == "show_source") {
         run_compare_action(action);
-        clicked_at_once_ = action;
+        source_shown_by_click_ = true;
     } else {
         click_timer_.start(QApplication::doubleClickInterval());
     }
@@ -1250,7 +1246,7 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
             return true;
         }
         if (mouse->button() == Qt::LeftButton) {
-            clicked_at_once_.clear();  // a drag's release clears it too
+            source_shown_by_click_ = false;  // a drag's release clears it too
             if (click_from_ && (mouse->globalPosition().toPoint() - *click_from_).manhattanLength() <=
                                    QApplication::startDragDistance()) {
                 on_video_click();
@@ -1263,9 +1259,9 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
             click_timer_.stop();  // not a click as well
             click_from_.reset();
-            if (!clicked_at_once_.empty()) {
-                run_compare_action(clicked_at_once_);  // the click's undone: resumed, or the source hidden
-                clicked_at_once_.clear();
+            if (source_shown_by_click_) {
+                run_compare_action("show_source");  // the click's undone: the source hidden
+                source_shown_by_click_ = false;
             }
             return run("double_click");
         }

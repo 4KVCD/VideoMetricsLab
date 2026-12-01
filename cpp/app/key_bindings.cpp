@@ -282,9 +282,10 @@ std::string key_bindings_json(const KeyBindings& bindings) {
 }
 
 const std::vector<MouseGesture>& mouse_gestures() {
-    // A player's: a click plays, the wheel steps; Ctrl and the wheel zoom.
+    // A player's: the wheel steps; Ctrl and the wheel zoom. A click does
+    // nothing unless given something (mouse_actions: never Play/Pause).
     static const std::vector<MouseGesture> all{
-        {"click", "play_pause"},           {"double_click", "zoom_toggle"},  {"middle", "show_source"},
+        {"click", ""},                     {"double_click", "zoom_toggle"},  {"middle", "show_source"},
         {"wheel_up", "previous_frame"},    {"wheel_down", "next_frame"},     {"ctrl_wheel_up", "zoom_in"},
         {"ctrl_wheel_down", "zoom_out"},   {"back", "previous_video"},       {"forward", "next_video"},
     };
@@ -308,11 +309,14 @@ QString gesture_text(std::string_view id) {
 }
 
 const std::vector<std::string>& mouse_actions() {
-    // The worst frames' are given to no gesture by default.
-    static const std::vector<std::string> all{"",           "play_pause",     "show_source",    "previous_video",
-                                              "next_video", "previous_frame", "next_frame",     "previous_worst",
-                                              "next_worst", "zoom_fit",       "zoom_100",       "zoom_toggle",
-                                              "zoom_in",    "zoom_out"};
+    // The worst frames' are given to no gesture by default. Play/Pause is
+    // the keys' alone (Space): on the mouse a double-click paused and played
+    // as well, a drag could start with a pause, and a stray click paused. A
+    // saved choice of it is left out, so the gesture does its default.
+    static const std::vector<std::string> all{"",           "show_source",    "previous_video", "next_video",
+                                              "previous_frame", "next_frame", "previous_worst", "next_worst",
+                                              "zoom_fit",   "zoom_100",       "zoom_toggle",    "zoom_in",
+                                              "zoom_out"};
     return all;
 }
 

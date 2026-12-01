@@ -346,10 +346,9 @@ protected:
     std::optional<QPoint> click_from_;  // where a left press began, until released
     WheelNotches wheel_notches_;        // the wheel's gestures, a notch each
     QTimer click_timer_;                // a click, once no double-click can follow
-    // The click's action when it ran at once on its release, as a second run
-    // undoes it (a pause, showing the source): a double-click that follows
-    // runs it again before its own. Empty otherwise.
-    std::string clicked_at_once_;
+    // A click showed the source at once on its release: a double-click that
+    // follows hides it again before its own action.
+    bool source_shown_by_click_ = false;
 
 private:
     friend class FramePanelTest;  // the panel's tests (tests/app)
