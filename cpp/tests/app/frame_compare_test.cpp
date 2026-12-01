@@ -25,6 +25,8 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QTest>
 #include <QThread>
@@ -950,6 +952,47 @@ TEST_F(FramePanelTest, AClickPausesAtOnceAndADoubleClickUndoesIt) {
     EXPECT_FALSE(view.playback_requested());
     EXPECT_EQ(panel->frame_spin->value(), frame);
     EXPECT_FALSE(zoom(*panel).factor);  // back to fitted
+    panel->cancel();
+}
+
+// A click on the timeline leaves the arrow keys switching the test video:
+// it takes no focus from the mouse, and the focus in the frame box (whose
+// arrows would move its cursor) goes to the controls.
+TEST_F(FramePanelTest, AClickOnTheTimelineLeavesTheArrowsSwitchingTheVideo) {
+    const auto panel = make_panel();
+    panel->set_runs({scored("first"), scored("second")});
+    panel->resize(1400, 900);
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel->window()));
+    ASSERT_EQ(panel->open_at("run:first", 0), FrameComparePanel::OpenAt::shown);
+    QSlider* timeline = panel->timeline;
+    const auto press_the_handle = [&] {
+        QStyleOptionSlider option;
+        option.initFrom(timeline);
+        option.orientation = timeline->orientation();
+        option.minimum = timeline->minimum();
+        option.maximum = timeline->maximum();
+        option.sliderPosition = timeline->sliderPosition();
+        option.sliderValue = timeline->value();
+        option.subControls = QStyle::SC_All;
+        const QRect handle =
+            timeline->style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, timeline);
+        QTest::mouseClick(timeline, Qt::LeftButton, Qt::NoModifier, handle.center());
+    };
+    for (QWidget* focus : {static_cast<QWidget*>(panel->viewer), static_cast<QWidget*>(panel->frame_spin)}) {
+        SCOPED_TRACE(focus == panel->frame_spin ? "the frame box" : "the video");
+        panel->video_combo->setCurrentIndex(0);
+        focus->setFocus(Qt::MouseFocusReason);
+        ASSERT_EQ(QApplication::focusWidget(), focus);
+        press_the_handle();
+        QWidget* now = QApplication::focusWidget();
+        EXPECT_NE(now, timeline);
+        EXPECT_NE(now, panel->frame_spin);
+        ASSERT_NE(now, nullptr);
+        QTest::keyClick(now, Qt::Key_Right);
+        EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    }
     panel->cancel();
 }
 

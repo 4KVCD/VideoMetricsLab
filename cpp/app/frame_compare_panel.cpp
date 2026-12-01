@@ -302,6 +302,14 @@ std::optional<CropBox> detect_bars(const std::string& ffmpeg, const VideoInfo& i
     }
 }
 
+// Whether the focus is a box being typed in (text, spin or drop-down), which
+// keeps the keys it types and moves its cursor with.
+bool takes_typing(const QWidget* focus) {
+    return qobject_cast<const QLineEdit*>(focus) != nullptr ||
+           qobject_cast<const QAbstractSpinBox*>(focus) != nullptr ||
+           qobject_cast<const QComboBox*>(focus) != nullptr;
+}
+
 }  // namespace
 
 void FrameComparePanel::extract_frames(const FrameExtractJob& job, FrameComparePanel* panel,
@@ -617,6 +625,16 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     timeline->setAccessibleName(app::tr("Timeline"));
     timeline->setRange(0, 0);
     connect(timeline, &QSlider::valueChanged, this, [this](int value) { set_frame(value); });
+    // A click on it leaves the arrow keys switching the video: it takes no
+    // focus from the mouse (Tab still reaches it), and one in a box being
+    // typed in goes to Play (or "- Frame"), where the keys are the tab's.
+    // The click has already moved the boxes to its frame.
+    timeline->setFocusPolicy(Qt::TabFocus);
+    connect(timeline, &QSlider::sliderPressed, this, [this] {
+        if (takes_typing(QApplication::focusWidget())) {
+            focus_controls();
+        }
+    });
     root->addWidget(timeline);
 }
 
@@ -1055,9 +1073,7 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     // digit given to it stays a digit in the frame box); a release ends a
     // showing wherever the focus went meanwhile.
     QWidget* focus = QApplication::focusWidget();
-    const bool typing = qobject_cast<QLineEdit*>(focus) != nullptr ||
-                        qobject_cast<QAbstractSpinBox*>(focus) != nullptr ||
-                        qobject_cast<QComboBox*>(focus) != nullptr;
+    const bool typing = takes_typing(focus);
     if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
         (type == QEvent::KeyRelease && same_key("show_source") && (showing_source_ || !typing))) {
         if (!key.isAutoRepeat()) {
