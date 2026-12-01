@@ -102,7 +102,7 @@ protected:
     static QString colour_status(FrameComparePanel& panel, const platform::DisplayHdrInfo& display) {
         panel.display_hdr_ = display;
         panel.update_color_status();
-        return panel.color_status_label->text();
+        return panel.color_status_label->full_text();
     }
 #ifdef VML_NATIVE_PLAYBACK
     static bool plays_natively(const VideoCompareView& view) { return view.native_active(); }

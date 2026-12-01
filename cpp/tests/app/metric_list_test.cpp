@@ -25,6 +25,7 @@
 #include <string>
 #include <utility>
 
+#include "i18n.h"
 #include "main_window.h"
 #include "test_session.h"
 #include "metric_list.h"
@@ -168,6 +169,46 @@ TEST(MetricList, PanelScrollsRatherThanRunPastTheScreen) {
     QApplication::processEvents();
     EXPECT_EQ(panel->height(), open);
     panel->hide();
+}
+
+// Each metric's few words whole in the panel, in a longer language too and
+// with the list scrolled: in en-XL (dev_tools.h) the longest, PSNR YUV
+// (6:1:1)'s, lost its end at the panel's edge, under a scroll bar shown
+// with nothing to scroll. (The words' widths are checked best with the
+// system's fonts: QT_QPA_FONTDIR=C:/Windows/Fonts.)
+TEST(MetricList, EachMetricsWordsFitThePanel) {
+    struct InEnglishAfter {
+        ~InEnglishAfter() { set_language("en"); }
+    } english;
+    ASSERT_EQ(set_language(long_text_language), long_text_language);
+    for (const int room : {0, 300}) {  // whole, and scrolled
+        SCOPED_TRACE(room);
+        auto* panel = new MetricsPanel(nullptr);
+        const std::unique_ptr<MetricsPanel> owned(panel);
+        panel->list()->set_ticked(Keys{"vmaf"});
+        panel->fit_height(room);
+        panel->show();
+        for (int pass = 0; pass < 5; ++pass) {
+            QApplication::processEvents();
+        }
+        const QWidget* viewport = panel->scroll()->viewport();
+        // A scroll bar only while the list scrolls: one left from a size the
+        // panel passed through took the room of the longest line's end.
+        EXPECT_EQ(panel->scroll()->verticalScrollBar()->isVisible(), room > 0);
+        EXPECT_EQ(panel->list()->width(), viewport->width());
+        int checked = 0;
+        for (const QLabel* label : panel->list()->findChildren<QLabel*>()) {
+            if (label->wordWrap() || !label->isVisible() || label->text().contains('<')) {
+                continue;  // wrapped lines, and the All · None links
+            }
+            const int right = label->mapTo(viewport, QPoint(label->width(), 0)).x();
+            EXPECT_GE(label->width(), label->sizeHint().width()) << label->text().toStdString();
+            EXPECT_LE(right, viewport->width()) << label->text().toStdString();
+            ++checked;
+        }
+        EXPECT_GT(checked, 10);
+        panel->hide();
+    }
 }
 
 // The button that opened the panel closes it: a press on it while the panel

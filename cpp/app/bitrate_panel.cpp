@@ -14,6 +14,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QStyle>
 #include <QTableWidget>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -341,8 +342,17 @@ void BitratePanel::add_table(QBoxLayout* root) {
 
 // The plot's view, its start and Reset zoom.
 void BitratePanel::add_plot_controls(QBoxLayout* root) {
-    auto* plot_controls = new QHBoxLayout;
-    plot_controls->addWidget(new QLabel(app::tr("Plot view:")));
+    // The graph's choices go on to another line where the window is too
+    // narrow for them on one (a longer language, a larger text size): on
+    // one, they made the tab wider than the window at its least width,
+    // cutting off its right side. Reset zoom and Save graph stay at the
+    // right end, and Save graph gives up its words before anything wraps,
+    // as it did on one line.
+    auto* row = new WrapRow;
+    FlowLayout* choices = row->flow();
+    choices->setContentsMargins(0, 0, 0, 0);  // a row of the card's, as the box layout it was
+    auto* view_choice = new QHBoxLayout;
+    view_choice->addWidget(new QLabel(app::tr("Plot view:")));
     auto* views = new QButtonGroup(this);
     frame_radio = new QRadioButton(app::tr("Frame based"));
     second_radio = new QRadioButton(app::tr("Second based"));
@@ -351,8 +361,9 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     int id = 0;
     for (QRadioButton* button : {frame_radio, second_radio, gop_radio}) {
         views->addButton(button, id++);
-        plot_controls->addWidget(button);
+        view_choice->addWidget(button);
     }
+    choices->addLayout(view_choice);
     // Another graph, or times shifted: all of it shown again
     connect(views, &QButtonGroup::idClicked, this, [this](int /*id*/) {
         refresh_plot();
@@ -364,8 +375,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         refresh_plot();
         chart->reset_view();
     });
-    plot_controls->addSpacing(18);
-    plot_controls->addWidget(adjust_start_checkbox);
+    choices->addWidget(adjust_start_checkbox);
     // Usable while two lines are drawn (refresh_difference); not saved, as
     // Metric Graphs' box.
     difference_box = new QCheckBox(app::tr("Difference"));
@@ -374,9 +384,7 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         refresh_difference();
         on_hover_left();
     });
-    plot_controls->addSpacing(18);
-    plot_controls->addWidget(difference_box);
-    plot_controls->addSpacing(18);
+    choices->addWidget(difference_box);
     // Not saved, as the Difference box.
     frame_types_box = new QCheckBox(app::tr("Frame types"));
     frame_types_box->setToolTip(app::tr("Marks each frame of the Frame based graph with its type: I, P or B."));
@@ -386,12 +394,24 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         refresh_plot();
     });
     connect(frame_radio, &QRadioButton::toggled, this, [this](bool /*on*/) { show_frame_types_box(); });
-    plot_controls->addWidget(frame_types_box);
-    plot_controls->addWidget(frame_types_legend);
+    auto* frame_types = new QHBoxLayout;
+    frame_types->addWidget(frame_types_box);
+    frame_types->addWidget(frame_types_legend);
+    choices->addLayout(frame_types);
+    // The groups as far apart as they were on one line: 18 pixels between
+    // the row's spacing on either side (the spacing it took from `root`). A
+    // group's own controls that spacing apart (a box layout in another
+    // would take the outer one's).
+    const int spacing = root->spacing() >= 0 ? root->spacing()
+                                             : style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, this);
+    choices->setSpacing(18 + 2 * spacing);
+    view_choice->setSpacing(spacing);
+    frame_types->setSpacing(spacing);
     show_frame_types_box();
-    plot_controls->addStretch(1);
+    auto* view_buttons = new QHBoxLayout;
+    view_buttons->setSpacing(spacing);
     reset_zoom_button = new QPushButton(app::tr("Reset zoom"));
-    plot_controls->addWidget(reset_zoom_button);
+    view_buttons->addWidget(reset_zoom_button);
     // The card's save button, in its top-right corner (issues #224, #261):
     // the graph alone; the bitrate data is its Save as... menu's.
     graph_save = new SaveButton(app::tr("Save graph"), SaveKind::picture);
@@ -401,8 +421,9 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
     };
     graph_save->save = [this] { save_graph(); };
     graph_save->save_as = [this](QMenu& menu) { fill_graph_menu(menu); };
-    plot_controls->addWidget(graph_save);
-    root->addLayout(plot_controls);
+    view_buttons->addWidget(graph_save);
+    choices->add_end(view_buttons);
+    root->addWidget(row);
 }
 
 // The chart, and its readout under it.

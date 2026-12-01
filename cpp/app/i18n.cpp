@@ -5,7 +5,7 @@
 #include <QLibraryInfo>
 #include <QLocale>
 #include <QRegularExpression>
-#include <QSet>
+
 #include <QStringList>
 
 #include <nlohmann/json.hpp>
@@ -546,15 +546,9 @@ QString translate_line(const QString& line) {
             return *found;
         }
     }
-    // The long-text language has no catalog: a message any language
-    // translates (one of the templates) is said in English, stretched as
-    // tr() stretches it, and any other text is left as it came.
-    const bool long_text = catalog.language == long_text_language;
-    const auto translation_of = [long_text](const QString& key) -> std::optional<QString> {
-        if (long_text) {
-            static const QSet<QString> known(message_templates().begin(), message_templates().end());
-            return known.contains(key) ? std::optional<QString>(key) : std::nullopt;
-        }
+    // (The long-text language's catalog is every key as itself: English,
+    // stretched as tr() stretches it.)
+    const auto translation_of = [](const QString& key) -> std::optional<QString> {
         const auto found = catalog.strings.constFind(key);
         return found != catalog.strings.constEnd() ? std::optional<QString>(*found) : std::nullopt;
     };
@@ -740,48 +734,80 @@ QString windows_language() {
     return languages.isEmpty() ? QStringLiteral("en") : language_for(languages.first());
 }
 
+namespace {
+
+// `code`'s catalog as its file has it; none where it cannot be read.
+std::optional<Catalog> read_catalog(const QString& code) {
+    Catalog read;
+    read.language = code;
+    const std::filesystem::path file =
+        resource_folder() / "translations" / platform::path_from_text((code + ".json").toStdString());
+    try {
+        const std::optional<std::string> text = platform::read_file(file);
+        if (!text) {
+            throw std::runtime_error("unreadable");
+        }
+        const nlohmann::json data = nlohmann::json::parse(*text);
+        if (!data.is_object()) {
+            throw std::runtime_error("not an object");
+        }
+        if (const auto strings = data.find("strings"); strings != data.end() && strings->is_object()) {
+            for (auto item = strings->begin(); item != strings->end(); ++item) {
+                if (item->is_string() && !item->get_ref<const std::string&>().empty()) {
+                    read.strings.insert(QString::fromStdString(item.key()),
+                                        QString::fromStdString(item->get<std::string>()));
+                }
+            }
+        }
+        if (const auto plurals = data.find("plurals"); plurals != data.end() && plurals->is_object()) {
+            for (auto item = plurals->begin(); item != plurals->end(); ++item) {
+                if (!item->is_array() || item->empty()) {
+                    continue;
+                }
+                QStringList forms;
+                for (const nlohmann::json& form : *item) {
+                    forms.append(form.is_string() ? QString::fromStdString(form.get<std::string>()) : QString());
+                }
+                read.plurals.insert(QString::fromStdString(item.key()), forms);
+            }
+        }
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+    return read;
+}
+
+}  // namespace
+
 QString set_language(const QString& code) {
     Catalog chosen;
     const bool known = std::any_of(all_languages.begin(), all_languages.end(),
                                    [&code](const Language& language) { return language.code == code; });
     if (code == long_text_language) {
-        chosen.language = code;  // English, stretched (stretched)
-    } else if (code != "en" && known) {
+        // English, stretched (stretched), for every text a translation has:
+        // a catalog's keys, each its own translation, so that an engine's
+        // message a catalog lists whole (tr_message) is stretched too, not
+        // only the templates. Every catalog has every key
+        // (scripts/i18n_catalog.py check): the first that can be read.
         chosen.language = code;
-        const std::filesystem::path file =
-            resource_folder() / "translations" / platform::path_from_text((code + ".json").toStdString());
-        try {
-            const std::optional<std::string> text = platform::read_file(file);
-            if (!text) {
-                throw std::runtime_error("unreadable");
+        for (const Language& language : all_languages) {
+            if (language.code == "en") {
+                continue;
             }
-            const nlohmann::json data = nlohmann::json::parse(*text);
-            if (!data.is_object()) {
-                throw std::runtime_error("not an object");
-            }
-            if (const auto strings = data.find("strings"); strings != data.end() && strings->is_object()) {
-                for (auto item = strings->begin(); item != strings->end(); ++item) {
-                    if (item->is_string() && !item->get_ref<const std::string&>().empty()) {
-                        chosen.strings.insert(QString::fromStdString(item.key()),
-                                              QString::fromStdString(item->get<std::string>()));
-                    }
+            if (const std::optional<Catalog> other = read_catalog(language.code)) {
+                for (auto key = other->strings.keyBegin(); key != other->strings.keyEnd(); ++key) {
+                    chosen.strings.insert(*key, *key);
                 }
+                break;
             }
-            if (const auto plurals = data.find("plurals"); plurals != data.end() && plurals->is_object()) {
-                for (auto item = plurals->begin(); item != plurals->end(); ++item) {
-                    if (!item->is_array() || item->empty()) {
-                        continue;
-                    }
-                    QStringList forms;
-                    for (const nlohmann::json& form : *item) {
-                        forms.append(form.is_string() ? QString::fromStdString(form.get<std::string>()) : QString());
-                    }
-                    chosen.plurals.insert(QString::fromStdString(item.key()), forms);
-                }
-            }
-        } catch (const std::exception&) {
-            chosen = Catalog();  // English
         }
+        for (const QString& shape : message_templates()) {
+            chosen.strings.insert(shape, shape);
+        }
+    } else if (code != "en" && known) {
+        if (std::optional<Catalog> read = read_catalog(code)) {
+            chosen = std::move(*read);
+        }  // else English
     }
     catalog = std::move(chosen);
     const std::lock_guard lock(translated_mutex);

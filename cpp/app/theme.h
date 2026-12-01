@@ -25,6 +25,7 @@
 #include <vector>
 
 class QBoxLayout;
+class QComboBox;
 class QPixmap;
 class QFrame;
 class QMargins;
@@ -175,6 +176,13 @@ public:
 // current one in the accent (and its QTabWidget's too: no frame). On a
 // label, "notice": a note set apart, a tinted strip.
 void set_role(QWidget* widget, const char* role);
+
+// The text a drop-down's field shows (its choice's, or its placeholder),
+// cut with "…" where the field is too narrow for it, as every drop-down in
+// the app draws it once the appearance is applied (apply_appearance): the
+// whole text is then in its tooltip, above the tooltip it has. An editable
+// one's whole text.
+QString combo_field_text(const QComboBox& combo);
 
 // A gap between a toolbar's groups of controls: a thin upright line of the
 // border colour (the "separator" role).

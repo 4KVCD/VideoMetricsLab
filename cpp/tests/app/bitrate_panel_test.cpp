@@ -145,7 +145,7 @@ TEST_F(BitratePanelTest, AFileReadFillsItsRowAndEachGraph) {
     EXPECT_EQ(items.actions()[0]->text().toStdString(), "Graph as PNG...");
     EXPECT_EQ(items.actions()[1]->text().toStdString(), "Bitrate data as JSON...");
     EXPECT_EQ(items.actions()[2]->text().toStdString(), "Bitrate data as CSV...");
-    EXPECT_EQ(panel->graph_save->parentWidget(), panel->chart->parentWidget());  // the graph's card
+    EXPECT_TRUE(panel->chart->parentWidget()->isAncestorOf(panel->graph_save));  // in the graph's card
 
     analyzed(*panel, path, two_seconds(path));
     EXPECT_EQ(cell(*panel, 0, col_duration).toStdString(), "0:00:02.00");

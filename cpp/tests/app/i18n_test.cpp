@@ -175,6 +175,11 @@ TEST(I18n, TheLongTextLanguageStretchesEachText) {
     EXPECT_EQ(tr_message("Paused").toStdString(), "[Paused \u00B7\u00B7]");
     EXPECT_EQ(tr_message("4/4 streams").toStdString(), "[4/4 streams \u00B7\u00B7\u00B7\u00B7]");
     EXPECT_EQ(tr_message("VK_ERROR_INCOMPATIBLE_DRIVER").toStdString(), "VK_ERROR_INCOMPATIBLE_DRIVER");
+    // A text the catalogs have whole that is no template: tr_message
+    // translates it in every language, so it is stretched too (it came
+    // through as it was, as if no language had it).
+    EXPECT_EQ(tr_message("No video selected.").toStdString(),
+              "[No video selected. \u00B7\u00B7\u00B7\u00B7\u00B7\u00B7\u00B7]");
     set_language("en");
     EXPECT_EQ(tr("Close").toStdString(), "Close");
 }
