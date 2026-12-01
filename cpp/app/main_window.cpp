@@ -932,6 +932,8 @@ void MainWindow::build_ui() {
         },
         hosts_->chart_exports);
     bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir);
+    // Its Add videos greyed or not as runs finish or go, the tab open.
+    connect(graph_panel_, &GraphPanel::lines_changed, bd_rate_panel_, &BdRatePanel::scored_videos_changed);
     tabs_->addTab(new ScrollingPage(bd_rate_panel_), app::tr("BD-rate"));
     saved_results_panel_ = new SavedResultsPanel(settings_, dialogs_, *file_writes_, hosts_->saved_results);
     connect(saved_results_panel_, &SavedResultsPanel::listed, this, [this] { hosts_->saved_results.forget_videos(); });

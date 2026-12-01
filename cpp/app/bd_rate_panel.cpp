@@ -57,6 +57,8 @@ constexpr int visible_result_rows = 20;
 const char* const add_videos_tooltip =
     N_("Add videos scored in this session. Each one's sequence is its reference's file name, and its bitrate is "
        "the video's own.");
+// Add videos' tooltip while it is greyed: nothing is scored in the session.
+const char* const nothing_scored_tooltip = N_("Score videos on the Videos tab first.");
 const char* const import_tooltip =
     N_("Add encodes from a CSV file with a row per encode (columns sequence, kbps, and a column per metric key: "
        "vmaf, psnr, ssim...), or from a JSON file: results as Export results or the command line's --json write "
@@ -204,6 +206,7 @@ BdRatePanel::BdRatePanel(std::function<std::vector<GraphPanel::Run>()> runs, Pan
     add_results(root);
     add_chart(root);
     root->addStretch(1);
+    refresh_add_videos(runs_());
     // The columns, the chart's metric list and the results in the metrics'
     // new order, the chart keeping its metric.
     connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] {
@@ -241,10 +244,39 @@ QGroupBox* BdRatePanel::build_side(Side& side, const QString& title) {
     side.sequences->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     side.sequences->setMaximumHeight(160);
     layout->addWidget(side.sequences);
+    // While it has no sequences, the table says why and how to fill it
+    // (issue #239's "Can't start yet": in place of a dialog at Add videos),
+    // centred in its rows' room, under its heading.
+    side.empty_note = new QWidget;
+    side.empty_note->setObjectName("bdRateNothingScored");
+    side.empty_note->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* note_layout = new QVBoxLayout(side.empty_note);
+    note_layout->addStretch(1);
+    auto* empty_heading = new QLabel(app::tr("Nothing scored yet"));
+    empty_heading->setAlignment(Qt::AlignCenter);
+    note_layout->addWidget(empty_heading);
+    auto* empty_text = new QLabel(app::tr("Score videos on the Videos tab and they can be added here, or import a "
+                                          "CSV or JSON file."));
+    empty_text->setWordWrap(true);
+    empty_text->setAlignment(Qt::AlignCenter);
+    // A few short lines, not one across the card: centred between stretches,
+    // as wide as the room up to this (an alignment would give it its size
+    // hint's width, and its lines no room below).
+    empty_text->setMaximumWidth(theme::scaled(420));
+    theme::set_role(empty_text, "hint");
+    auto* text_row = new QHBoxLayout;
+    text_row->addStretch(0);
+    text_row->addWidget(empty_text, 1);
+    text_row->addStretch(0);
+    note_layout->addLayout(text_row);
+    note_layout->addStretch(1);
+    auto* viewport_layout = new QVBoxLayout(side.sequences->viewport());
+    viewport_layout->setSizeConstraint(QLayout::SetNoConstraint);  // never sizes the table
+    viewport_layout->setContentsMargins(0, 0, 0, 0);
+    viewport_layout->addWidget(side.empty_note);
 
     auto* buttons = new QHBoxLayout;
-    side.add_videos_button = new QPushButton(app::tr("Add videos\xE2\x80\xA6"));
-    side.add_videos_button->setToolTip(app::tr(add_videos_tooltip));
+    side.add_videos_button = new QPushButton(app::tr("Add videos\xE2\x80\xA6"));  // its tooltip: refresh_add_videos
     side.import_button = new QPushButton(app::tr("Import CSV/JSON\xE2\x80\xA6"));
     side.import_button->setToolTip(app::tr(import_tooltip));
     side.clear_button = new QPushButton(app::tr("Clear"));
@@ -404,9 +436,8 @@ void BdRatePanel::refresh_theme() {
 
 void BdRatePanel::on_add_videos(Side& side) {
     const std::vector<GraphPanel::Run> runs = runs_();
-    if (runs.empty()) {
-        dialogs.inform(app::tr("No scored videos"),
-                       app::tr("Score videos on the Videos tab first, or import a CSV file."));
+    if (runs.empty()) {  // gone since the button was enabled: greyed now, saying why
+        refresh_add_videos(runs);
         return;
     }
     QStringList items;
@@ -464,8 +495,22 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
     side_changed(side);
 }
 
+void BdRatePanel::refresh_add_videos(const std::vector<GraphPanel::Run>& runs) {
+    for (Side* side : {&anchor, &test}) {
+        side->add_videos_button->setEnabled(!runs.empty());
+        side->add_videos_button->setToolTip(app::tr(runs.empty() ? nothing_scored_tooltip : add_videos_tooltip));
+    }
+}
+
+void BdRatePanel::scored_videos_changed() {
+    if (isVisible()) {
+        refresh_add_videos(runs_());
+    }
+}
+
 void BdRatePanel::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
+    refresh_add_videos(runs_());
     bring_videos_up_to_date();
 }
 
@@ -723,6 +768,7 @@ void BdRatePanel::refresh_side_table(Side& side) {
                                       {{"sequences", static_cast<long long>(by_name.size())},
                                        {"encodes", static_cast<long long>(all.encodes.size())}}));
     side.clear_button->setEnabled(!side.sources.empty());
+    side.empty_note->setVisible(by_name.empty());
 }
 
 // None, then the anchor's text columns; the choice kept while it is there.

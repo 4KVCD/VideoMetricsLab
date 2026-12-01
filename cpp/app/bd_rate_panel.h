@@ -57,6 +57,10 @@ public:
     // had, which are still its: a list is often cleared between the anchor's
     // videos and the test's.
     void bring_videos_up_to_date();
+    // The session's scored videos changed (a run finished, a line went):
+    // Add videos greyed while there are none (issue #239). Hidden, the
+    // panel leaves this for when it is shown.
+    void scored_videos_changed();
 
     // Its questions and messages; the tests answer them.
     Dialogs dialogs;
@@ -76,6 +80,9 @@ public:
         QLineEdit* name_edit = nullptr;
         QLabel* count_label = nullptr;
         QTableWidget* sequences = nullptr;
+        // In the sequences table while it has none: "Nothing scored yet",
+        // and the ways to fill it (issue #239).
+        QWidget* empty_note = nullptr;
         QPushButton* add_videos_button = nullptr;
         QPushButton* import_button = nullptr;
         QPushButton* clear_button = nullptr;
@@ -138,6 +145,9 @@ private:
     void fill_metric_combo();
 
     void on_add_videos(Side& side);
+    // Both sides' Add videos enabled where `runs` has a video, greyed with
+    // why where not.
+    void refresh_add_videos(const std::vector<GraphPanel::Run>& runs);
     // bring_videos_up_to_date for a side: whether anything changed, and the
     // videos whose scores no longer have a bitrate, which leave.
     bool update_videos_of(Side& side, const std::vector<GraphPanel::Run>& runs, std::vector<LeftOut>& without_rate);

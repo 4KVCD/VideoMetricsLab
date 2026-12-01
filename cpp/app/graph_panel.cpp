@@ -2130,6 +2130,7 @@ void GraphPanel::series_changed() {
     apply_order();
     refresh_shown_names();
     view_changed();
+    emit lines_changed();
 }
 
 void GraphPanel::view_changed() {
@@ -2294,6 +2295,7 @@ void GraphPanel::remove_runs(const std::vector<int>& series_ids) {
     }
     refresh_shown_names();
     view_changed();
+    emit lines_changed();
 }
 
 void GraphPanel::set_video_name_rule(const VideoNameRule& rule) {
