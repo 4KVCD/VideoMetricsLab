@@ -9,12 +9,16 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <variant>
 #include <vector>
 
+#include "vml/bitrate_store.h"
+#include "vml/file_fingerprint.h"
 #include "vml/session.h"
 
 namespace vml {
@@ -75,6 +79,52 @@ TEST(ComparisonRun, ACancelledRunCountsNoSavedResult) {
     run_comparisons(session, std::move(request), [&](const RunEvent& event) { told.push_back(event.index()); }, cancel);
     EXPECT_EQ(told, std::vector<std::size_t>{RunEvent(run_events::RunCancelled{}).index()});
     EXPECT_FALSE(std::filesystem::exists(saved_in));
+}
+
+// #365's review: saved scores of a part whose packets give it no rate
+// (read, none in the part) are saved with a rate of 0, which BD-rate refuses
+// as before, and are not read again at each load (a film read whole over a
+// share: half a minute). Its packets here are the Bitrate Viewer's, saved.
+TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
+    const std::filesystem::path base = std::filesystem::path(testing::TempDir()) / "part with no rate";
+    std::filesystem::remove_all(base);
+    std::filesystem::create_directories(base);
+    const std::filesystem::path file = base / "test.mkv";
+    std::ofstream(file, std::ios::binary) << std::string(4096, 'v');
+    const std::optional<std::string> content = sampled_file_hash(file);
+    ASSERT_TRUE(content);
+    auto result = std::make_shared<ComparisonResult>();
+    result->source_info.path = "C:/no such folder/reference.mkv";
+    result->distorted_info.path = file.string();
+    result->distorted_info.fps = 10;
+    result->distorted_info.duration = 10;
+    result->test_lead_frames = 50;  // no scores: the part is the test's frames after its lead
+    SavedBitrate saved;
+    saved.info = result->distorted_info;
+    saved.data.path = file;
+    for (int frame = 0; frame < 5; ++frame) {  // packets of its first half-second alone
+        saved.data.times.push_back(frame / 10.0);
+        saved.data.durations.push_back(0.1);
+        saved.data.sizes.push_back(1000);
+        saved.data.keyframes.push_back(frame == 0);
+    }
+    save_bitrate(base, *content, saved);
+    Session session;
+    RunRequest request;
+    request.environment.ffprobe = "C:/no such folder/ffprobe.exe";
+    request.saved_bitrate_folder = base;
+    request.saved.push_back({result, SaveTarget{base / "saved", file, {}, "test", {}}});
+    std::optional<long long> rate;
+    run_comparisons(
+        session, std::move(request),
+        [&](const RunEvent& event) {
+            if (const auto* counted = std::get_if<run_events::SavedCounted>(&event)) {
+                rate = counted->scored_bit_rate;
+            }
+        },
+        CancelToken());
+    EXPECT_EQ(rate, 0);
+    std::filesystem::remove_all(base);
 }
 
 // A video to fake a run of: its PSNR to calculate, and its SSIM saved from

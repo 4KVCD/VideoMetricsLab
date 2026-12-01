@@ -531,6 +531,10 @@ std::optional<std::pair<long long, long long>> scored_test_frames(const Comparis
     if (result.resample_target) {
         return std::nullopt;
     }
+    return frames_scored_of_test(result);
+}
+
+std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result) {
     // Each metric judged by its own range, in the test video's frames (scores_cover_whole_test); with no
     // scores, by the leads alone.
     const long long shift = result.test_lead_frames - result.source_lead_frames;
@@ -605,13 +609,14 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
     long long frames = 0;
     std::optional<double> earliest;
     std::optional<double> latest;
+    // Counted once, not per packet (#365's review: a whole film's packets made that quadratic).
+    const long long hidden = fps > 0 ? 0
+                                     : static_cast<long long>(std::ranges::count_if(
+                                           data.times, [base](double time) { return time < base; }));
     for (std::size_t i = 0; i < data.times.size(); ++i) {
         // The packet's frame: by its time where the rate is known, else by its place after the hidden ones.
-        const long long frame = fps > 0 ? std::llround((data.times[i] - base) * fps)
-                                        : static_cast<long long>(i) -
-                                              static_cast<long long>(std::count_if(
-                                                  data.times.begin(), data.times.end(),
-                                                  [base](double time) { return time < base; }));
+        const long long frame =
+            fps > 0 ? std::llround((data.times[i] - base) * fps) : static_cast<long long>(i) - hidden;
         if (frame < first || frame >= end) {
             continue;
         }

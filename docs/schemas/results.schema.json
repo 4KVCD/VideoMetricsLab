@@ -172,7 +172,7 @@
           "type": "string"
         },
         "scored_bit_rate": {
-          "description": "Scores of a part of the test video (whole_file false): the bits per second of that part's video packets, which BD-rate rates them by; null where not read. Absent otherwise.",
+          "description": "Scores of a part of the test video (whole_file false): the bits per second of that part's video packets, which BD-rate rates them by; 0 where read and the part has no packets to rate it by; null where not read. Absent otherwise.",
           "type": ["integer", "null"]
         },
         "lead_frames": {

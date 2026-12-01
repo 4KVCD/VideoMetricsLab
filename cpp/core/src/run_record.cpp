@@ -347,7 +347,9 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
         // test video is the reference's own. A range of all of the test
         // video's frames (scores_cover_whole_test: a pair lined up by
         // content, its shorter test video scored in full) is its whole file.
-        entry["whole_file"] = !scored_test_frames(*result).has_value();
+        // A resolution test's scores too (frames_scored_of_test): BD-rate leaves it out, but its scores
+        // may be of a range (#365's review).
+        entry["whole_file"] = !frames_scored_of_test(*result).has_value();
         if (const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result)) {
             // A part of it (a range, or its lead: KI-31): the bits per second of that part's video
             // packets, which BD-rate rates it by; null where they were not read.

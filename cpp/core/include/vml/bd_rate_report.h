@@ -93,7 +93,7 @@ std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 enum class RateRefusal {
     none,
     resolution_test,  // its test video is the reference resized, with no file or bitrate of its own
-    range,            // scored over part of its length (scored_test_frames), that part's bitrate not read (yet)
+    range,            // scored over part of its length (scored_test_frames), that part's bitrate not read (yet), or 0
     no_bitrate,       // its test video's bitrate is not known
 };
 RateRefusal rate_refusal(const ComparisonResult& result);
@@ -126,6 +126,9 @@ long long rate_of_scores(const ComparisonResult& result);
 // they are of the whole test video (scores_cover_whole_test, no lead), or of
 // a resolution test.
 std::optional<std::pair<long long, long long>> scored_test_frames(const ComparisonResult& result);
+// The same, a resolution test's too: whether the scores are of all of the
+// test video (the results JSON's "whole_file"), whatever BD-rate rates.
+std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result);
 
 // The bits per second of the video packets of frames [first, end) (in
 // presentation order, counted from 0) of a stream read as the Bitrate Viewer

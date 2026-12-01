@@ -395,13 +395,16 @@ private:
     // The bits per second of the test video's frames [first, end): its packets
     // as the Bitrate Viewer saved them where they are, else read with ffprobe
     // and saved (KI-31). A raw stream is always read, as the Bitrate Viewer
-    // reads it.
+    // reads it. Read, with no packets of the part to rate it by: 0, saved as
+    // such, so that the file isn't read again at each load (#365's review: a
+    // film read whole over a share takes half a minute). A read that fails
+    // (BitrateError: the file away, a share dropped) is tried again.
     std::optional<long long> part_rate(const VideoInfo& test, long long first, long long end,
                                        const CancelToken& cancel) const {
         const std::string content = test.is_raw_stream() ? std::string() : sampled_file_hash(test.path).value_or("");
         if (!bitrate_folder_.empty() && read_saved_bitrate_ && !content.empty()) {
             if (std::optional<SavedBitrate> kept = load_saved_bitrate(bitrate_folder_, content, test.path)) {
-                return part_bit_rate(kept->data, first, end, test.fps);
+                return part_bit_rate(kept->data, first, end, test.fps).value_or(0);
             }
         }
         // Only the part's packets, with a margin, after the first ones (where the first frame is): a run of ten
@@ -422,12 +425,12 @@ private:
                     return std::llround((time - base) * test.fps) <= first;
                 });
                 if (reached || from <= 0) {
-                    return part_bit_rate(part, first, end, test.fps, base);
+                    return part_bit_rate(part, first, end, test.fps, base).value_or(0);
                 }
             }
         }
         const BitrateData data = analyze_video_bitrate(environment_.ffprobe, test, cancel);
-        return part_bit_rate(data, first, end, test.fps);
+        return part_bit_rate(data, first, end, test.fps).value_or(0);
     }
 
     // The counts files state, always (they cost nothing); whole files read

@@ -7,6 +7,7 @@
 #include "vml/frame_range.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
+#include "vml/run_record.h"
 
 #include <gtest/gtest.h>
 
@@ -204,6 +205,24 @@ TEST(BdRate, TakesARangeOfTheWholeTestVideoAsTheWholeVideo) {
     EXPECT_EQ(rate_refusal(scored("[10,390]")), RateRefusal::range);
     EXPECT_TRUE(scores_cover_whole_test(scored("[0,390]")));
     EXPECT_FALSE(scores_cover_whole_test(scored("[0,300]")));
+}
+
+// #365's review: a resolution test scored over a range is no whole file in the
+// results JSON, though BD-rate, leaving resolution tests out, rates no part of it.
+TEST(BdRate, AResolutionTestOfARangeIsNoWholeFileInTheResults) {
+    ComparisonResult result;
+    result.distorted_info.fps = 10;
+    result.distorted_info.duration = 39;
+    result.distorted_info.nb_frames = 390;
+    FrameMetricResult part{"psnr", {100, 101}, {10.0, 10.1}, {40.0F, 41.0F}, {}};
+    part.provenance.parameters["range_frames"] = "[100,200]";
+    result.metric_results.add(part);
+    result.resample_target = ResampleTarget{1280, "720p"};
+    EXPECT_FALSE(scored_test_frames(result));
+    nlohmann::ordered_json entry;
+    add_video_record(entry, nullptr, &result, {});
+    EXPECT_EQ(entry["whole_file"], false);
+    EXPECT_FALSE(entry.contains("scored_bit_rate"));
 }
 
 // KI-31 part 2: scores of a part of the test video (a range, or its lead) are rated by that part's own
