@@ -391,13 +391,13 @@ TEST_F(CantStartTest, FromAnotherTabTheVideosTabIsShown) {
 // counts down as videos are read, and the run starts by itself once the last
 // is.
 TEST_F(CantStartTest, AClickWhileVideosAreReadStartsTheRunOnceTheyAre) {
+    fake_the_run();  // first: the reference read again would look up saved scores
     set_reference(640, 360);
     int batch = 0;
     ReadAnswers answers = start_fake_read(batch);
     add_unread_row("C:/clips/crf20.mkv", batch);
     add_unread_row("C:/clips/crf22.mkv", batch);
     reference_read_again();  // as a reference read after the videos were added does
-    fake_the_run();
     run_button()->click();
     EXPECT_EQ(Callout::current(), nullptr);  // nothing to say "no" to
     EXPECT_FALSE(run_started());
