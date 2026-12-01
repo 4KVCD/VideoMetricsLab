@@ -362,6 +362,11 @@ TEST(GpuFrames, TellsFfmpegsTimestampWarningsFromItsNoteOfNone) {
         "[framecrc @ 000001] Timestamps are unset in a packet for stream 0. This is deprecated and will stop "
         "working in the future. Fix your code to set the timestamps properly"));
     EXPECT_FALSE(warns_of_changed_timestamps("Stream #0:0: Video: hevc (Main 10), yuv420p10le"));
+    // The MP4 reader's edit-list notes (a VVenC MP4's), not a rewrite
+    EXPECT_FALSE(warns_of_changed_timestamps(
+        "[in#0 @ 000001] st: 0 edit list: 1 Missing key frame while searching for timestamp: 2560"));
+    EXPECT_FALSE(warns_of_changed_timestamps(
+        "[in#0 @ 000001] st: 0 edit list 1 Cannot find an index entry before timestamp: 2560."));
 }
 
 // Each video by its GPU's decoder or the software decoder, as the Python app

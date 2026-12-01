@@ -1755,9 +1755,14 @@ bool warns_of_changed_timestamps(std::string_view line) {
     static const std::regex warning(R"(timestamp|\bdts\b|\bpts\b|monoton)",
                                     std::regex::ECMAScript | std::regex::icase);
     // framecrc's note for each packet with no timestamps: the reader refuses
-    // such a packet itself, unless it passes it over.
+    // such a packet itself, unless it passes it over. The MP4 reader's notes
+    // as it reads an edit list into its index (a VVenC MP4's: its first
+    // keyframe is shown after leading pictures): they change what the
+    // listing and FFmpeg's decoding both read, alike, not the copy.
     return std::regex_search(line.begin(), line.end(), warning) &&
-           line.find("Timestamps are unset in a packet") == std::string_view::npos;
+           line.find("Timestamps are unset in a packet") == std::string_view::npos &&
+           line.find("Missing key frame while searching for timestamp") == std::string_view::npos &&
+           line.find("Cannot find an index entry before timestamp") == std::string_view::npos;
 }
 
 namespace {
