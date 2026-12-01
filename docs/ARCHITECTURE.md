@@ -425,6 +425,14 @@ not the first. Each rule here is one a reviewer can check.
   the left, the indicator's own limit on the right).
 - **An action that can't run yet is disabled**, its tooltip saying why, rather
   than enabled and then refusing in a window.
+- **A click that can't do what it asks is answered where it was made**
+  (issue #239): a `Callout` (`app/callout.h`) over the control clicked, its
+  arrow pointing at it, says why in a bold line and a line of text and offers
+  the fix as its button where there is one (Browse..., Check all, Add/remove
+  metrics). The control that needs attention is edged in the accent while it
+  is open. It is a popup: a click elsewhere or Esc closes it, and nothing
+  waits on it. Calculate metrics' "no reference", "no test video checked"
+  and "no metrics", Add resolution test's and Test both's are said so.
 - **A destructive action that can be redone is clicked twice**
   (`ClickTwice`, `app/click_twice.h`): the first click arms the button in the
   danger colour and puts a line beside it saying what the second click does;

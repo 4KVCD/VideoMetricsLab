@@ -1568,6 +1568,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     add_files_button_ = add_button;
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_distorted(); });
     auto* add_resample_button = new QPushButton(app::tr("Add resolution test"));
+    add_resample_button_ = add_resample_button;
     add_resample_button->setToolTip(
         app::tr("Calculates selected metrics for downscaling the reference to a lower resolution and scaling it back "
                 "up -- no separate test file needed."));

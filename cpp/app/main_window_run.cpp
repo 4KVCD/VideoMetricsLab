@@ -182,26 +182,26 @@ void MainWindow::on_run_clicked() {
 // Whether a run of the `checked` rows can start: the reference read, a row
 // checked, a metric chosen for each, and the GPU checks the run needs done
 // (else they are waited for, and the run starts by itself once they are).
-// Says why not, where it cannot.
+// Says why not, where it cannot: over Calculate metrics, with the fix
+// (issue #239).
 bool MainWindow::ready_to_run(const std::vector<int>& checked) {
     if (reading_videos(source_read_)) {  // until its answer has been taken
         dialogs_.inform(app::tr("Still reading reference"), app::tr("Wait for the reference video to finish loading."));
         return false;
     }
     if (!rows_.reference()) {
-        dialogs_.warn(app::tr("No reference"), app::tr("Select a reference video."));
+        call_for_reference(run_button_);
         return false;
     }
     if (checked.empty()) {
-        dialogs_.warn(app::tr("No test videos"), app::tr("Check at least one test video to calculate metrics."));
+        call_for_checks();
         return false;
     }
-    if (std::any_of(checked.begin(), checked.end(), [this](int row) {
+    if (const auto unchosen = std::find_if(checked.begin(), checked.end(), [this](int row) {
             return requested_metrics(*rows_[static_cast<std::size_t>(row)]).empty();
-        })) {
-        dialogs_.warn(app::tr("No metrics selected"),
-                      app::tr("Select at least one metric for every checked video, or uncheck videos you do "
-                              "not want to calculate."));
+        });
+        unchosen != checked.end()) {
+        call_for_metrics(*unchosen);
         return false;
     }
     // Asked at the click, not seconds later once the GPU checks are done.
@@ -306,6 +306,76 @@ void MainWindow::stop_showing_waiting_to_run(const QString& text) {
     if (status_label_->full_text() == text) {
         show_status(status_before_waiting_);
     }
+}
+
+// ------------------------------------------- what stops a click, where it is
+
+Callout* MainWindow::call_out(QWidget* anchor, const QString& title, const QString& text,
+                              std::optional<Callout::Action> action, std::vector<Callout::Outlined> outlined) {
+    // A shortcut (Calculate metrics' key) works from every tab: the answer is
+    // said on the Videos tab, where its controls are.
+    if (!anchor->isVisible()) {
+        tabs_->setCurrentIndex(tab_videos);
+    }
+    return Callout::open(anchor, title, text, std::move(action), std::move(outlined));
+}
+
+void MainWindow::call_for_reference(QWidget* anchor) {
+    call_out(anchor, app::tr("Choose a reference video first"), app::tr("Each test video is scored against it."),
+             Callout::Action{app::tr("Browse..."), [this] { on_browse_source(); }}, {{source_edit_}});
+}
+
+void MainWindow::call_for_checks() {
+    if (distorted_table_->rowCount() == 0) {
+        // Nothing to check: the videos are added first.
+        call_out(run_button_, app::tr("Add a test video first"),
+                 app::tr("Add the videos to score against the reference."),
+                 Callout::Action{app::tr("Add files"), [this] { on_add_distorted(); }}, {{add_files_button_}});
+        return;
+    }
+    // The tick boxes, the first column's cells from the first row to the
+    // last that is seen.
+    const auto boxes = [this] {
+        QRect area;
+        for (int row = 0; row < distorted_table_->rowCount(); ++row) {
+            area |= distorted_table_->visualRect(distorted_table_->model()->index(row, col_check));
+        }
+        return area;
+    };
+    call_out(run_button_, app::tr("No test video is checked"),
+             app::tr("Check the videos to calculate, in the first column."),
+             Callout::Action{app::tr("Check all"), [this] { check_all_rows(); }},
+             {{distorted_table_->viewport(), boxes}});
+}
+
+void MainWindow::check_all_rows() {
+    if (run_active_) {
+        return;  // the ticks are the run's
+    }
+    for (int row = 0; row < distorted_table_->rowCount(); ++row) {
+        distorted_table_->item(row, col_check)->setCheckState(Qt::Checked);
+    }
+}
+
+void MainWindow::call_for_metrics(int row) {
+    // The video named as the table names it, without its extension (the
+    // title says "has no metrics chosen" of it); its row edged, wherever it
+    // is by the time the edge is drawn.
+    const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
+    const QString name = QFileInfo(distorted_table_->item(row, col_path)->text()).completeBaseName();
+    const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
+        const std::shared_ptr<RowData> held = video.lock();
+        const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
+        if (!at) {
+            return QRect();
+        }
+        const QRect cell = distorted_table_->visualRect(distorted_table_->model()->index(*at, col_check));
+        return QRect(0, cell.top(), distorted_table_->viewport()->width(), cell.height());
+    };
+    call_out(run_button_, app::tr("{name} has no metrics chosen", {{"name", name}}),
+             app::tr("Choose its metrics, or uncheck it to calculate the others."),
+             Callout::Action{app::tr("Add/remove metrics"), [this] { metrics_button_->click(); }},
+             {{distorted_table_->viewport(), row_area}});
 }
 
 // Nothing to run: each of the `checked` rows (`count` of them) has every
