@@ -1089,6 +1089,9 @@ void WorstFramesTab::refresh_chart() {
         connect(chart_, &ChartWidget::hovered, this, [this](double time, double) { hover_at(time); });
         connect(chart_, &ChartWidget::left, this, [this] { hover_left(); });
         offer_menu(chart_, [this](QMenu* menu) { fill_graph_menu(menu); });
+        // Tab reaches it where it is read: after its card's Save graph,
+        // before the lists under it. Made after them, it came after both.
+        QWidget::setTabOrder(saves_.front(), chart_);
         if (chart_focused) {
             chart_->show();  // now: Qt would show it only later, and a hidden widget takes no focus
             chart_->setFocus(Qt::OtherFocusReason);

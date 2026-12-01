@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "chart.h"
+#include "dev_tools.h"
 #include "fake_hosts.h"
 #include "graph_legend.h"
 #include "in_place_name.h"
@@ -953,6 +954,41 @@ TEST(WorstFramesTab, TabGoesThroughTheConditionsWhereTheyAreShown) {
     }
     EXPECT_EQ(order.join(" | ").toStdString(),
               "VMAF v0.6.1 | is below | QDoubleSpinBox | Remove | Add condition | any condition holds");
+}
+
+// Tab goes down the graph's card as it is read: its ⓘ, Save graph, then the
+// graph, before the lists under it. The graph is made when a video is
+// shown, after the lists, and came after both; one made anew for another
+// metric keeps its place.
+TEST(WorstFramesTab, TabReachesTheGraphBeforeTheListsUnderIt) {
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.resize(1400, 900);
+    tab.show();
+    auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
+    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
+                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    tab.set_videos({{"run:1", "b", both}});
+    QApplication::processEvents();
+    QPushButton* save_graph = nullptr;
+    for (QPushButton* button : tab.findChildren<QPushButton*>()) {
+        save_graph = button->text() == "Save graph" ? button : save_graph;
+    }
+    ASSERT_NE(save_graph, nullptr);
+    for (const int metric : {1, 0}) {  // SSIMULACRA2, then VMAF: the graph made anew
+        tab.metric_bar()->setCurrentIndex(metric);
+        QApplication::processEvents();
+        ASSERT_NE(tab.chart(), nullptr);
+        const std::vector<QWidget*> stops = dev::tab_stops(&tab);
+        const auto graph = std::find(stops.begin(), stops.end(), tab.chart());
+        ASSERT_NE(graph, stops.end()) << "the graph is a Tab stop";
+        ASSERT_GE(graph - stops.begin(), 2);
+        ASSERT_NE(graph + 1, stops.end());
+        EXPECT_EQ(*(graph - 2), tab.legend_button());
+        EXPECT_EQ(*(graph - 1), save_graph);
+        EXPECT_EQ(*(graph + 1), tab.count_combo()) << "the Worst frames list's dips, next";
+    }
 }
 
 }  // namespace

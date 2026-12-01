@@ -567,8 +567,8 @@ TEST_F(KeyboardInWindow, TabFromTheTabsGoesIntoSettings) {
     QApplication::processEvents();
     QWidget* settings = tabs->widget(tabs->count() - 1);
     // The Tab stops, as Qt's Tab goes through the window's focus chain
-    // (visible, enabled, taking Tab): the first after the tab bar and its
-    // own scroll arrows is Settings'.
+    // (visible, enabled, taking Tab): the first after the tab bar, its own
+    // scroll arrows and its row's right end (Export) is Settings'.
     std::vector<QWidget*> stops;
     for (QWidget* widget = window_->nextInFocusChain(); widget != window_; widget = widget->nextInFocusChain()) {
         if ((widget->focusPolicy() & Qt::TabFocus) != 0 && widget->focusProxy() == nullptr && widget->isVisible() &&
@@ -578,12 +578,50 @@ TEST_F(KeyboardInWindow, TabFromTheTabsGoesIntoSettings) {
     }
     auto next = std::find(stops.begin(), stops.end(), tabs->tabBar());
     ASSERT_NE(next, stops.end());
-    while (next != stops.end() && (*next == tabs->tabBar() || tabs->tabBar()->isAncestorOf(*next))) {
+    const QWidget* corner = tabs->cornerWidget(Qt::TopRightCorner);
+    while (next != stops.end() && (*next == tabs->tabBar() || tabs->tabBar()->isAncestorOf(*next) ||
+                                   (corner != nullptr && corner->isAncestorOf(*next)))) {
         ++next;
     }
     ASSERT_NE(next, stops.end());
     EXPECT_TRUE(settings->isAncestorOf(*next)) << (*next)->metaObject()->className() << " "
                                                << (*next)->objectName().toStdString();
+    tabs->setCurrentIndex(0);
+}
+
+// Tab goes as the window is read, on every tab: the tab bar, then the right
+// end of its row (Export, after the title bar's buttons where the app has
+// no bar of its own), then the tab's own controls. Export was the last stop.
+TEST_F(KeyboardInWindow, ExportFollowsTheTabBarOnEveryTab) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    auto* export_button = window_->findChild<QPushButton*>("tabExportButton");
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(export_button, nullptr);
+    const QWidget* corner = tabs->cornerWidget(Qt::TopRightCorner);
+    for (int tab = 0; tab < tabs->count(); ++tab) {
+        tabs->setCurrentIndex(tab);
+        QApplication::processEvents();
+        const QWidget* page = tabs->currentWidget();
+        const std::vector<QWidget*> stops = dev::tab_stops(window_);
+        const auto bar = std::find(stops.begin(), stops.end(), tabs->tabBar());
+        const auto exported = std::find(stops.begin(), stops.end(), export_button);
+        ASSERT_NE(bar, stops.end()) << tab;
+        ASSERT_NE(exported, stops.end()) << tab;
+        ASSERT_LT(bar, exported) << tab;
+        for (auto stop = stops.begin(); stop != bar; ++stop) {
+            EXPECT_FALSE(page->isAncestorOf(*stop)) << tab << " " << (*stop)->metaObject()->className();
+        }
+        for (auto stop = bar + 1; stop != exported; ++stop) {  // the bar's scroll arrows, the corner's
+            EXPECT_TRUE(tabs->tabBar()->isAncestorOf(*stop) || corner->isAncestorOf(*stop))
+                << tab << " " << (*stop)->metaObject()->className();
+        }
+        // Then the page's own, where it has any (Worst Frames has none with no video scored).
+        const auto in_page = [page](const QWidget* stop) { return page->isAncestorOf(stop); };
+        if (std::any_of(stops.begin(), stops.end(), in_page)) {
+            ASSERT_NE(exported + 1, stops.end()) << tab;
+            EXPECT_TRUE(in_page(*(exported + 1))) << tab << " " << (*(exported + 1))->metaObject()->className();
+        }
+    }
     tabs->setCurrentIndex(0);
 }
 
