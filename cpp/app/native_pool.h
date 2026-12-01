@@ -100,11 +100,13 @@ public:
     // Selects a test video: keeps the decoders still needed, stops the
     // others and starts the missing ones.
     void sync(int selected);
-    // Plays `series` instead: the same pairs, their black bars' crops alone
-    // changed (VideoCompareView::load sees to it), with `selected` shown.
-    // The decoders whose frames stay the same go on, and the frame shown is
-    // drawn again with the new crops.
-    void set_series(std::vector<FrameComparison> series, int selected);
+    // Plays `series` instead, with `selected` shown. `previous` gives each
+    // of its pairs' place in the series playing, if it was there, played
+    // alike but for its black bars' crops (VideoCompareView::matched_pairs).
+    // The decoders of the pairs kept go on, so test videos removed or added
+    // leave the others playing, and the frame shown is drawn again with its
+    // new crops.
+    void set_series(std::vector<FrameComparison> series, int selected, const std::vector<std::optional<int>>& previous);
     void seek(int position_ms);
     void set_playing(bool playing);
     void show_source(bool showing);
@@ -133,6 +135,9 @@ private:
     friend class NativePoolTest;
 
     void launch_missing();
+    // set_series' first step: the test videos' decoders and frames moved to
+    // their places in the new series (`previous`), the others stopped.
+    void renumber_test_videos(const std::vector<std::optional<int>>& previous);
     // poll's steps.
     long long shown_reach() const;
     void take_frames(const std::string& key, NativeVideo& player, long long target, long long reach);

@@ -296,8 +296,10 @@ void NativePool::sync(int selected) {
     choose_pair(frame_);
 }
 
-void NativePool::set_series(std::vector<FrameComparison> series, int selected) {
+void NativePool::set_series(std::vector<FrameComparison> series, int selected,
+                            const std::vector<std::optional<int>>& previous) {
     const std::string source_before = source_key_;
+    renumber_test_videos(previous);
     series_ = std::move(series);
     sync(selected);
     if (source_key_ != source_before) {
@@ -312,6 +314,65 @@ void NativePool::set_series(std::vector<FrameComparison> series, int selected) {
     // would not show until playing on.
     if (pair_ && pair_index_ == selected_) {
         present(showing_source_);
+    }
+}
+
+void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& previous) {
+    // The test videos' decoders are kept by their place in the series
+    // (distorted_key): each kept one moves to its new place, with its frames
+    // and what is known of it; the others stop. Into new maps, as a video
+    // can move to a place another one still holds.
+    std::map<std::string, std::string> moved;  // old key -> new key
+    for (std::size_t index = 0; index < previous.size(); ++index) {
+        if (previous[index]) {
+            moved[distorted_key(*previous[index])] = distorted_key(static_cast<int>(index));
+        }
+    }
+    // A test video's new key, or none if it is no longer played; any other
+    // key (the source's) stays.
+    const auto new_key = [this, &moved](const std::string& key) -> std::optional<std::string> {
+        if (!key.starts_with("d:")) {
+            return key;
+        }
+        const auto found = moved.find(key);
+        return found == moved.end() ? std::nullopt : std::optional(found->second);
+    };
+    const auto renumbered = [&new_key](auto& keyed) {
+        std::remove_reference_t<decltype(keyed)> kept;
+        for (auto& [key, value] : keyed) {
+            if (const std::optional<std::string> key_now = new_key(key)) {
+                kept.emplace(*key_now, std::move(value));
+            }
+        }
+        keyed = std::move(kept);
+    };
+    for (const auto& [key, video] : entries_) {
+        if (!new_key(key)) {
+            retire_video(video);
+        }
+    }
+    renumbered(entries_);
+    renumbered(frames_);
+    renumbered(shadings_);
+    renumbered(status_details_);
+    std::set<std::string> ended;
+    for (const std::string& key : eos_) {
+        if (const std::optional<std::string> key_now = new_key(key)) {
+            ended.insert(*key_now);
+        }
+    }
+    eos_ = std::move(ended);
+    // The pair on screen, at its new place; gone with its test video, the
+    // pair wanted is waited for (the frame drawn last stays until then).
+    if (pair_index_) {
+        const auto place = std::find(previous.begin(), previous.end(), std::optional<int>(*pair_index_));
+        if (place != previous.end()) {
+            pair_index_ = static_cast<int>(place - previous.begin());
+        } else {
+            pair_.reset();
+            pair_index_.reset();
+            shown_ = false;
+        }
     }
 }
 

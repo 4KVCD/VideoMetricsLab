@@ -462,23 +462,29 @@ bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparis
     return alike == a;
 }
 
-bool VideoCompareView::only_crops_differ(const std::vector<FrameComparison>& playing,
-                                         const std::vector<FrameComparison>& wanted) {
-    if (playing.size() != wanted.size()) {
-        return false;
-    }
-    for (std::size_t index = 0; index < playing.size(); ++index) {
-        // The pair wanted with the crops playing: every other field compared,
-        // those added later too.
-        FrameComparison uncropped = wanted[index];
-        uncropped.source_crop = playing[index].source_crop;
-        uncropped.distorted_crop = playing[index].distorted_crop;
-        uncropped.auto_crop_pending = playing[index].auto_crop_pending;
-        if (!plays_alike(uncropped, playing[index])) {
-            return false;
+std::vector<std::optional<int>> VideoCompareView::matched_pairs(const std::vector<FrameComparison>& playing,
+                                                                const std::vector<FrameComparison>& wanted) {
+    std::vector<std::optional<int>> places(wanted.size());
+    std::vector<bool> taken(playing.size(), false);
+    for (std::size_t index = 0; index < wanted.size(); ++index) {
+        for (std::size_t place = 0; place < playing.size(); ++place) {
+            if (taken[place]) {
+                continue;
+            }
+            // The pair wanted with the crops playing: every other field
+            // compared, those added later too.
+            FrameComparison uncropped = wanted[index];
+            uncropped.source_crop = playing[place].source_crop;
+            uncropped.distorted_crop = playing[place].distorted_crop;
+            uncropped.auto_crop_pending = playing[place].auto_crop_pending;
+            if (plays_alike(uncropped, playing[place])) {
+                taken[place] = true;
+                places[index] = static_cast<int>(place);
+                break;
+            }
         }
     }
-    return true;
+    return places;
 }
 
 int VideoCompareView::position() const {
@@ -580,18 +586,23 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
         return true;
     }
 #ifdef VML_NATIVE_PLAYBACK
-    if (native_pool_ && colors_ == colors && comparison_ && source_native_ == source_native &&
-        only_crops_differ(series_, played)) {
-        // Black bars found (or others) for the pairs playing: natively the
-        // crops are drawn, so the decoders go on. The view first: the pool's
-        // drawing and the zoom read what it plays.
+    std::vector<std::optional<int>> previous;
+    if (native_pool_ && colors_ == colors && comparison_ && source_native_ == source_native) {
+        previous = matched_pairs(series_, played);
+    }
+    if (!previous.empty() && previous[static_cast<std::size_t>(selected)]) {
+        // The pair to show playing already, natively: test videos removed or
+        // added, or black bars found (or others; the crops are drawn), keep
+        // the decoders of the pairs still played going. Loaded afresh, the
+        // view would stay black while every decoder started again. The view
+        // first: the pool's drawing and the zoom read what it plays.
         const int timestamp = position();
         series_ = played;
         selected_ = selected;
         comparison_ = series_[static_cast<std::size_t>(selected)];
         frame_ = static_cast<long long>(std::nearbyint(timestamp / 1000.0 * comparison.fps));
         try {
-            native_pool_->set_series(played, selected);
+            native_pool_->set_series(played, selected, previous);
         } catch (const std::exception& error) {
             native_failed(error);
             return true;

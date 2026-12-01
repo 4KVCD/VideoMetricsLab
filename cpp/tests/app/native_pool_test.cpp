@@ -332,6 +332,31 @@ TEST_F(NativePoolTest, BlackBarsFoundKeepTheDecodersAndDrawTheNewCrop) {
     EXPECT_EQ(presented_.back().placement.source, (std::array<int, 4>{0, 1, 16, 10}));
 }
 
+// Another test video removed from the series (on the Videos tab) keeps the
+// pair shown playing: its decoders go on at their new place, the frame shown
+// is drawn again at once, and only the removed video's decoder stops.
+// (Brian: back on Video Compare after removing one, it was black while every
+// decoder started again.)
+TEST_F(NativePoolTest, ATestVideoRemovedKeepsThePairShownPlaying) {
+    pool_ = make_pool(2);
+    const NativeFramePtr s10 = frame(), d10 = frame(), other10 = frame();
+    source_frames(*pool_) = {{10, s10}};
+    frames(*pool_, "d:0") = {{10, d10}};
+    ASSERT_TRUE(choose_pair(*pool_, 10));
+    pool_->sync(0);  // a pair shown: the other test video's decoder starts too
+    frames(*pool_, "d:1") = {{10, other10}};
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, series_, true));  // the second test video shown
+    ASSERT_EQ(presented_.back().frame, other10);
+    const std::size_t made = videos_.size();
+    ASSERT_EQ(pool_->decoders(), 3U);
+
+    ASSERT_TRUE(view_->load(series_[1], 400, false, {}, {series_[1]}, true));  // the first one removed
+    EXPECT_EQ(videos_.size(), made) << "the decoders were started again";
+    EXPECT_EQ(pool_->decoders(), 2U) << "the removed video's decoder still runs";
+    EXPECT_EQ(presented_.back().frame, other10);
+    EXPECT_EQ(frames(*pool_, "d:0").at(10), other10);
+}
+
 // A source played scaled down to a smaller test video (source_native off) is
 // decoded cropped: new black bars start its decoder again, and only its.
 TEST_F(NativePoolTest, NewBlackBarsStartAScaledDownSourceAgainAndNothingElse) {

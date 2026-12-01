@@ -122,17 +122,18 @@ public:
     // their bit rates, level, writing library and encoder, and a container
     // that changes neither whether it is a raw stream nor rawvideo.
     static bool plays_alike(const FrameComparison& a, const FrameComparison& b);
-    // Whether `wanted` is `playing`, pair for pair, but for their black bars'
-    // crops (found since, or other ones).
-    static bool only_crops_differ(const std::vector<FrameComparison>& playing,
-                                  const std::vector<FrameComparison>& wanted);
+    // For each pair of `wanted`, its place in `playing` if it is there, the
+    // same but for its black bars' crops (found since, or other ones); each
+    // pair of `playing` counts once.
+    static std::vector<std::optional<int>> matched_pairs(const std::vector<FrameComparison>& playing,
+                                                         const std::vector<FrameComparison>& wanted);
 
     // Shows `comparison` (one of `series`, the pairs that can play) at
     // `position_ms`. Another test video of the same series keeps the
     // decoders running; so does a series whose black bars, found since,
-    // change nothing (crops_change_nothing), and, played natively, one whose
-    // crops alone changed (NativePool::set_series). False when it cannot be
-    // played.
+    // change nothing (crops_change_nothing), and, played natively, one with
+    // `comparison` playing already, whose other test videos or crops changed
+    // (NativePool::set_series). False when it cannot be played.
     bool load(const FrameComparison& comparison, int position_ms, bool playing, const PreviewColorSettings& colors,
               const std::vector<FrameComparison>& series, bool source_native);
     // Stops playback and shows nothing.
