@@ -1433,7 +1433,9 @@ by the Export panel, the right-click menus or after each run. Tick:
   [RESULTS_JSON.md](RESULTS_JSON.md#worst-frames-as-json-and-csv));
 - **Weak segments**: by the profile in use: a video's
   (`<video>.<metrics>.segments.json`, `.csv`), or every video's in one
-  report. Nothing while the profile has no condition.
+  report. With no condition on the metrics scored (the Default profile has
+  none), the condition the Worst Frames tab starts from is taken, and a
+  note beside **Saved** says so.
 
 **In** chooses the formats results, per-frame scores, worst frames and weak
 segments are written in:
@@ -1520,10 +1522,17 @@ when every condition must hold; the JSON lists it under `left_out`.
 - **Settings > Storage > After each run** saves each video's segments as
   `<video>.<metrics>.segments.json` and `.csv` once its run ends, with the
   rest that Exports include (see [Saving and
-  exporting](#saving-and-exporting)). Nothing is saved while no
-  condition is set. A profile with no condition on the video's metrics
-  takes one on the metric shown, as the Worst Frames tab starts, and its
-  own are listed as left out.
+  exporting](#saving-and-exporting)). A profile with no condition on the
+  video's metrics (the Default profile has none) takes one on the metric
+  shown, as the Worst Frames tab starts, and its own are listed as left
+  out.
+
+Every weak segments export and report, from the window or the command line,
+takes that starting condition where the profile has no condition on the
+metrics scored: below the metric's first band of worse frames
+(`psnr<35`, `vmaf<85`), on the metric Metric Graphs shows where it is
+scored, else the first. A note says so beside **Saved**, as
+`--segments saved` says it on the command line.
 
 Every weak segments JSON tells, as the Worst Frames tab shows them:
 

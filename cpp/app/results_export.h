@@ -88,12 +88,21 @@ QString export_action_text(ExportScope scope, const std::vector<std::string>& it
 QString export_item_title(const std::string& key);
 
 // Why an export cannot be made, said on the greyed item or icon before the
-// click (its tooltip), or on the indicator: no test video scored yet; weak
-// segments by rules without a condition; graphs or weak segments of test
-// videos of several references.
+// click (its tooltip), or on the indicator: no test video scored yet; graphs
+// or weak segments of test videos of several references.
 QString nothing_scored_text();
-QString no_conditions_text();
 QString one_reference_text();
+
+// The condition weak segments of `results` are found by where none of
+// `rules`' conditions is on a metric any of them has scores of (a profile
+// with no condition included): the starting condition on Settings'
+// graph_metric where scored, else on the first (starting_condition_for, as
+// the command line's --segments saved takes it). Nothing where one is.
+std::optional<WeakCondition> report_starting_condition(const Settings& settings, const SegmentRules& rules,
+                                                       const std::vector<const ComparisonResult*>& results);
+// The note said with an export's files where its weak segments took
+// `condition` (report_starting_condition), in the command line's words.
+QString starting_condition_text(const QString& name, const WeakCondition& condition);
 
 // Whether a row's run is one to export (MainWindow::scored_video): each of
 // the metrics `requested` (ticked) has its score from the run (`kept`) or
@@ -156,12 +165,13 @@ std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vec
 // dips each: listed empty, and in `frames` to be made later), and the weak
 // segments by `rules` of the one video, or (`several`) a report of all of
 // `videos`; each video's per-frame scores ("<video> - frames", named as its
-// graphs are) in `frames`, made later. Weak segments need a condition in
-// `rules`: without one there are none, and `segments_skipped` is set.
+// graphs are) in `frames`, made later. Where none of `rules`' conditions is
+// on a metric scored, the weak segments take the starting condition
+// (report_starting_condition), put in `taken`.
 std::vector<BundleFile> export_files(const Settings& settings, const std::vector<BundleVideo>& videos,
                                      const std::filesystem::path& reference,
                                      const std::function<nlohmann::ordered_json()>& document,
                                      const SegmentRules& rules, bool several, const QString& name,
-                                     std::vector<FrameFiles>& frames, bool& segments_skipped);
+                                     std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken);
 
 }  // namespace vml::app

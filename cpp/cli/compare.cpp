@@ -2965,9 +2965,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                           " is left out: its metric is not compared (-m)");
     }
     if (saved_fallback) {
-        progress->message("note: --segments " + segments_source(arguments) +
-                          ": the profile has no condition on the metrics compared, so " + saved_fallback->text() +
-                          " is taken, as the Worst Frames tab starts (a condition given after it takes its place)");
+        progress->message(starting_condition_note(arguments, *saved_fallback));
     }
     // Every comparison's jobs in one run: one start of the GPU's work for all.
     std::vector<VmafJob> jobs;

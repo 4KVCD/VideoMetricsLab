@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -172,13 +173,13 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     ASSERT_FALSE(rules.conditions.empty());
     std::vector<FrameFiles> frames;
     const auto names = [&](const std::vector<BundleVideo>& videos, bool several) {
-        bool skipped = true;
+        std::optional<WeakCondition> taken;
         std::vector<std::string> found;
         for (const BundleFile& file : export_files(settings, videos, "r.mkv", [&document] { return document; }, rules,
-                                                   several, QStringLiteral("a"), frames, skipped)) {
+                                                   several, QStringLiteral("a"), frames, taken)) {
             found.push_back(file.first);
         }
-        EXPECT_FALSE(skipped);
+        EXPECT_FALSE(taken);
         return found;
     };
     using Names = std::vector<std::string>;
@@ -210,10 +211,10 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     // per-frame scores are: a 2-hour video's took a tenth of a second on
     // the window's thread, before the save dialog.
     settings.export_items = {"results", "worst_frames"};
-    bool skipped = false;
+    std::optional<WeakCondition> taken;
     const std::vector<BundleFile> listed =
         export_files(settings, {one[0], {result, QStringLiteral("b"), "b.mkv"}}, "r.mkv",
-                     [&document] { return document; }, rules, true, QStringLiteral("a"), frames, skipped);
+                     [&document] { return document; }, rules, true, QStringLiteral("a"), frames, taken);
     Names listed_names;
     for (const BundleFile& file : listed) {
         listed_names.push_back(file.first);
@@ -280,11 +281,13 @@ TEST(ResultsExport, WeakSegmentsOfAProfileOnNoneOfTheVideosMetrics) {
     rules.conditions = {*parse_weak_condition("cvvdp<9")};
     rules.min_frames = 1;
     std::vector<FrameFiles> frames;
-    bool skipped = true;
+    std::optional<WeakCondition> taken;
     const nlohmann::ordered_json document;
     const std::vector<BundleFile> files =
         export_files(settings, {{result, QStringLiteral("a"), "a.mkv"}}, "r.mkv", [&document] { return document; },
-                     rules, false, QStringLiteral("a"), frames, skipped);
+                     rules, false, QStringLiteral("a"), frames, taken);
+    ASSERT_TRUE(taken);  // said by the caller
+    EXPECT_EQ(taken->text(), "vmaf<85");
     ASSERT_EQ(files.size(), 1U);
     EXPECT_EQ(files[0].first, "a.vmaf.segments.json");
     const nlohmann::json json = nlohmann::json::parse(files[0].second);
@@ -297,7 +300,7 @@ TEST(ResultsExport, WeakSegmentsOfAProfileOnNoneOfTheVideosMetrics) {
     // review).
     const std::vector<BundleFile> report =
         export_files(settings, {{result, QStringLiteral("a"), "a.mkv"}, {result, QStringLiteral("b"), "b.mkv"}},
-                     "r.mkv", [&document] { return document; }, rules, true, QStringLiteral("both"), frames, skipped);
+                     "r.mkv", [&document] { return document; }, rules, true, QStringLiteral("both"), frames, taken);
     ASSERT_EQ(report.size(), 1U);
     EXPECT_EQ(report[0].first, "both - weak segments.vmaf.segments.json");
     const nlohmann::json reported = nlohmann::json::parse(report[0].second);
@@ -386,12 +389,12 @@ TEST(ResultsExport, WeakSegmentsLeaveOutAMetricNotScored) {
     settings.export_formats = {"json"};
     SegmentRules rules{{{"vmaf", '<', 90.0}, {"cvvdp", '<', 9.0}}};
     rules.all = true;
-    bool skipped = true;
+    std::optional<WeakCondition> taken;
     std::vector<FrameFiles> frames;
     const std::vector<BundleFile> files =
         export_files(settings, {{result, QStringLiteral("a"), "a.mkv"}}, "r.mkv",
-                     [] { return nlohmann::ordered_json::object(); }, rules, false, QStringLiteral("a"), frames, skipped);
-    EXPECT_FALSE(skipped);
+                     [] { return nlohmann::ordered_json::object(); }, rules, false, QStringLiteral("a"), frames, taken);
+    EXPECT_FALSE(taken);
     ASSERT_EQ(files.size(), 1U);
     EXPECT_EQ(files[0].first, "a.vmaf.segments.json");  // as the dialog names it
     const nlohmann::ordered_json json = nlohmann::ordered_json::parse(files[0].second);

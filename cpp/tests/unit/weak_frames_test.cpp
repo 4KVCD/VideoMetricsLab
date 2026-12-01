@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -460,6 +461,23 @@ TEST(WeakFrames, ScoreAtLastFrameAndDefaultCondition) {
             EXPECT_NE(default_weak_condition(metric).threshold, 9.0) << metric.key;  // CVVDP's JOD alone
         }
     }
+}
+
+// KI-34: the one choice of the window's exports and the command line's
+// --segments saved where a profile has no condition on the metrics scored,
+// none at all included: the metric shown's starting condition where it is
+// scored, else the first scored's; nothing where one of the profile's is.
+TEST(WeakFrames, StartingConditionIsTakenWhereNoConditionIsOnAMetricScored) {
+    const auto taken = [](const std::vector<WeakCondition>& conditions, const std::vector<std::string>& keys) {
+        const std::optional<WeakCondition> start = starting_condition_for(conditions, keys, "vmaf");
+        return start ? start->text() : std::string("none");
+    };
+    EXPECT_EQ(taken({}, {"psnr", "ssim"}), "psnr<35");
+    EXPECT_EQ(taken({}, {"psnr", "vmaf"}), "vmaf<85");
+    EXPECT_EQ(taken({{"cvvdp", '<', 9.0}}, {"psnr"}), "psnr<35");
+    EXPECT_EQ(taken({{"cvvdp", '<', 9.0}, {"psnr", '<', 30.0}}, {"psnr"}), "none");
+    EXPECT_EQ(taken({}, {}), "none");
+    EXPECT_EQ(taken({}, {"no_such_metric"}), "none");
 }
 
 }  // namespace

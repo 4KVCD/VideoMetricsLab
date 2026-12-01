@@ -205,16 +205,19 @@ void Exports::save_run_files(const std::vector<std::pair<const ComparisonResult*
 }
 
 void Exports::save_text_file(const QString& title, const QString& suggested, const QString& filter,
-                             const std::function<std::string(const QString& path)>& bytes) {
+                             const std::function<std::string(const QString& path)>& bytes, const QString& note) {
     const QString path = dialogs_.save_file(title, suggested, filter);
     if (path.isEmpty()) {
         return;
     }
     // Made now, while the results are the window's; written on the worker.
-    submit(app::tr("export {name}", {{"name", name_of(path_of(path))}}), [bytes = bytes(path), out = path_of(path)] {
-        write_file_whole(out, bytes);
-        return QStringList{text_of(out)};
-    });
+    submit(
+        app::tr("export {name}", {{"name", name_of(path_of(path))}}),
+        [bytes = bytes(path), out = path_of(path)] {
+            write_file_whole(out, bytes);
+            return QStringList{text_of(out)};
+        },
+        false, note);
 }
 
 void Exports::save_per_frame_files(
@@ -249,13 +252,12 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
                             const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
                             bool several, const QString& name) {
     Plan plan{std::move(videos), reference, {}, {}, ticked(exported_items(settings_), "graphs"), several, name};
-    bool segments_skipped = false;
-    plan.files =
-        export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, segments_skipped);
-    if (segments_skipped) {
-        logger.info("No weak segments exported for " + name.toStdString() + ": the rules have no condition");
-        plan.note = app::tr("{name}'s weak segments weren't exported: no condition is set in Settings > Weak segments.",
-                            {{"name", name}});
+    std::optional<WeakCondition> taken;
+    plan.files = export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, taken);
+    if (taken) {
+        logger.info("Weak segments of " + name.toStdString() + " by " + taken->text() +
+                    ": the profile has no condition on the metrics scored");
+        plan.note = starting_condition_text(name, *taken);
     }
     if (plan.videos.empty()) {
         plan.graphs = false;  // a run's results without a scored video of the reference
@@ -265,14 +267,10 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
 
 void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic) {
     if (plan.files.empty() && plan.frames.empty() && !plan.graphs) {
-        // The note says why, where it is what was left out: the user's own
-        // export is refused with it; after a run it is said plainly, fading,
-        // as nothing failed.
+        // The user's own export is refused; after a run, nothing is said.
         if (!automatic) {
-            const QString nothing = app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.");
-            report(refused_export(plan.note.isEmpty() ? nothing : nothing + ' ' + plan.note));
-        } else if (!plan.note.isEmpty()) {
-            indicator_.show_note(plan.note, ExportIndicator::Note::info);
+            report(
+                refused_export(app::tr("Nothing that Settings > Storage > Exports include ticks could be exported.")));
         }
         return;
     }
@@ -437,16 +435,26 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
         return;
     }
     case Export::segments: {
-        if (set.rules.conditions.empty()) {
-            report(refused_export(no_conditions_text()));
-            return;
-        }
+        // By the starting condition where none of the rules' is on a metric
+        // scored (or they have none), as the exports and the command line's
+        // --segments saved take it, said with the file.
         std::vector<SegmentsReportVideo> report_videos;
+        std::vector<const ComparisonResult*> results;
         for (const ExportItem& item : set.items) {
             report_videos.push_back({item.video.label.toStdString(), platform::path_text(item.video.result->distorted),
                                      platform::path_text(item.video.result->source), item.video.result.get()});
+            results.push_back(item.video.result.get());
         }
-        const SegmentRules& rules = set.rules;
+        SegmentRules rules = set.rules;
+        QString note;
+        if (const std::optional<WeakCondition> taken = report_starting_condition(settings_, rules, results)) {
+            rules.conditions = {*taken};
+            note = starting_condition_text(name, *taken);
+        }
+        if (rules.conditions.empty()) {
+            report(refused_export(nothing_scored_text()));  // no metric scored: nothing to find segments by
+            return;
+        }
         save_text_file(app::tr("Export weak segments report"),
                        file_safe(text_of(first.reference.stem()) + QStringLiteral(" - weak segments")) + "." +
                            qt_text(segments_file_suffix(rules)) + ".json",
@@ -454,7 +462,8 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
                            return path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive)
                                       ? segments_report_csv(report_videos, rules)
                                       : python_json_dumps(segments_report_json(report_videos, rules)) + "\n";
-                       });
+                       },
+                       note);
         return;
     }
     }

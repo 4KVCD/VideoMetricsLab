@@ -270,9 +270,8 @@ void MainWindow::fill_videos_quick_menu(QMenu& menu) {
     // row, as they are when one is clicked (export_menu_rows: the menu's own
     // event loop delivers a run's results while it is open). The archive is
     // the tab bar's Export panel's, and the table's right-click's.
-    SavedResultsPanel::add_quick_grabs(
-        menu, !export_menu_rows().empty(), [this](SavedResultsPanel::Export kind) { export_rows_as(kind); },
-        videos_refused());
+    SavedResultsPanel::add_quick_grabs(menu, !export_menu_rows().empty(),
+                                       [this](SavedResultsPanel::Export kind) { export_rows_as(kind); });
 }
 
 QString MainWindow::rows_save_text() const {
@@ -295,14 +294,6 @@ void MainWindow::save_rows_results() {
     const QString name = rows.size() == 1 ? rows_[static_cast<std::size_t>(rows.front())]->completed_run->label
                                           : text_of(rows_.reference()->path.stem());
     exports_->quick_save_results(export_document(rows_.reference(), runs_of(rows), current_machine()), name);
-}
-
-std::map<SavedResultsPanel::Export, QString> MainWindow::videos_refused() const {
-    std::map<SavedResultsPanel::Export, QString> refused;
-    if (saved_weak_rules().conditions.empty()) {
-        refused[SavedResultsPanel::Export::segments] = no_conditions_text();
-    }
-    return refused;
 }
 
 void MainWindow::export_rows(const std::optional<std::filesystem::path>& folder) {

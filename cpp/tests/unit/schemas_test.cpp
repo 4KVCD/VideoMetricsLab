@@ -369,7 +369,10 @@ TEST(Schemas, SavedSegmentsOfScoresAreTakenAsCompareTakesThem) {
     EXPECT_EQ(output.segments[0].key, "vmaf");
     ASSERT_EQ(notes.size(), 2U);
     EXPECT_NE(notes[0].find("ssimulacra2<70 is left out"), std::string::npos) << notes[0];
-    EXPECT_NE(notes[1].find("the profile has no condition on the metrics here"), std::string::npos) << notes[1];
+    EXPECT_NE(notes[1].find("weak segments use vmaf<85, Worst Frames' default: the profile has no condition on the "
+                            "metrics scored"),
+              std::string::npos)
+        << notes[1];
 }
 
 // --stills picks each metric's worst dips (a frame two metrics chose once),

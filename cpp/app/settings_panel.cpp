@@ -656,7 +656,8 @@ QWidget* SettingsPanel::build_export_choices() {
          app::tr("Weak segments by the rules the Export panel's Weak segments by picks (the profile in use, "
                  "Settings > Weak segments, until another is picked; after each run, always that profile), in "
                  "the formats ticked: a video's (<video>.vmaf.segments.json), or all the videos' in one report. "
-                 "Nothing is saved while the rules have no condition.")},
+                 "With no condition on the metrics scored, the condition the Worst Frames tab starts from is "
+                 "taken.")},
     };
     for (const std::string& key : export_item_keys()) {
         const QString name = export_item_title(key);
