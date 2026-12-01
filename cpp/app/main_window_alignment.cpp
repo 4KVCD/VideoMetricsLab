@@ -62,6 +62,11 @@ bool same_crops(const CropChoice& one, const CropChoice& other) {
 }  // namespace
 
 void MainWindow::start_alignment_checks() {
+    if (closing_) {
+        // The window is going (closeEvent, ~MainWindow): no check starts, nor one put off for a run
+        // starts again as the run's end is told; those under way are cancelled with tasks_.
+        return;
+    }
     alignment_setting_ = settings_.align_by_content;
     std::vector<int> cleared;
     std::vector<std::pair<int, ComparedRange>> to_apply;
@@ -126,6 +131,9 @@ void MainWindow::start_alignment_checks() {
 }
 
 void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data) {
+    if (closing_) {
+        return;  // every way in (restart_stopped_alignments too): nothing new starts as the window goes
+    }
     PairAlignmentRequest request;
     request.ffmpeg = tools_status_.ffmpeg.path;
     request.ffprobe = tools_status_.ffprobe.path;
@@ -219,7 +227,8 @@ bool MainWindow::alignment_range_kept(const RowData& row_data) const {
     }
     const double fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     const std::optional<ComparedRange> now = range_in_unit(row_data.options.compared_range(), true, fps);
-    return now && *now == *range_in_unit(*applied, true, fps);
+    const std::optional<ComparedRange> set = range_in_unit(*applied, true, fps);
+    return now && set && *now == *set;
 }
 
 MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) const {

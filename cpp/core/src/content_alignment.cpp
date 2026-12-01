@@ -560,7 +560,7 @@ std::optional<double> luma_psnr(const Fingerprints& test, const Fingerprints& re
 FingerprintSpansReader read_each(FingerprintReader read) {
     return [read = std::move(read)](AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
                                     const std::function<bool(const Fingerprints&)>& enough,
-                                    const std::function<void(double)>& progress) {
+                                    const std::function<void(double)>& progress, const CancelToken&) {
         std::vector<Fingerprints> got;
         for (std::size_t i = 0; i < spans.size(); ++i) {
             got.push_back(read(side, spans[i].first, spans[i].max_frames, width, height,
@@ -609,18 +609,19 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     std::mutex ends_mutex;
     std::optional<long long> reference_end;
     std::optional<long long> test_end;
-    const auto read_spans = [&](AlignSide side, std::vector<FrameSpan> spans, int width, int height,
-                                const std::function<bool(const Fingerprints&)>& enough) {
-        cancel.throw_if_cancelled();
+    // `token`: `cancel`, or the end chain's own (end_cancel).
+    const auto read_spans = [&](const CancelToken& token, AlignSide side, std::vector<FrameSpan> spans, int width,
+                                int height, const std::function<bool(const Fingerprints&)>& enough) {
+        token.throw_if_cancelled();
         for (FrameSpan& span : spans) {
             span.first = std::max(0LL, span.first);
             span.max_frames = std::max(1LL, span.max_frames);
         }
         const int slot = reads.begin();
-        std::vector<Fingerprints> got = read_frames(side, spans, width, height, enough,
-                                                    [&reads, slot](double share) { reads.at(slot, share); });
+        std::vector<Fingerprints> got = read_frames(
+            side, spans, width, height, enough, [&reads, slot](double share) { reads.at(slot, share); }, token);
         reads.at(slot, 1.0);
-        cancel.throw_if_cancelled();
+        token.throw_if_cancelled();
         const std::lock_guard lock(ends_mutex);
         for (const Fingerprints& prints : got) {
             if (prints.reached_end && prints.count() > 0) {
@@ -630,9 +631,9 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         }
         return got;
     };
-    const auto read = [&](AlignSide side, long long first, long long max_frames, int width, int height,
-                          const std::function<bool(const Fingerprints&)>& enough) {
-        return read_spans(side, {{first, max_frames}}, width, height, enough).front();
+    const auto read = [&](const CancelToken& token, AlignSide side, long long first, long long max_frames, int width,
+                          int height, const std::function<bool(const Fingerprints&)>& enough) {
+        return read_spans(token, side, {{first, max_frames}}, width, height, enough).front();
     };
     // The reference's frames a test window [t0, t1) is looked for in, around `center`, `range` either way.
     const auto reference_span = [](long long t0, long long t1, long long center, long long range) {
@@ -648,14 +649,14 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     const auto match_at = [&](const std::string& place, const Fingerprints& block, long long t0, long long t1,
                               long long center, long long range) {
         const FrameSpan span = reference_span(t0, t1, center, range);
-        const Fingerprints reference = read(AlignSide::reference, span.first, span.max_frames, w, h, nullptr);
+        const Fingerprints reference = read(cancel, AlignSide::reference, span.first, span.max_frames, w, h, nullptr);
         return match_in(place, block, t0, t1, reference, center, range);
     };
 
     // The start: past black and stills to content, then a window.
     const auto start_chain = [&] {
         std::optional<long long> found;
-        const Fingerprints block = read(AlignSide::test, 0, skip + window, w, h, [&](const Fingerprints& so_far) {
+        const Fingerprints block = read(cancel, AlignSide::test, 0, skip + window, w, h, [&](const Fingerprints& so_far) {
             if (so_far.count() % run != 0) {  // once a second of frames: each look prepares the block again
                 return false;
             }
@@ -672,6 +673,8 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     // The end (back past black and stills from the shorter length's end), and the middle windows, each video
     // read once for all of them: a video read from its start for want of a seek is decoded once.
     std::vector<WindowMatch> interior;
+    // Its own token: where the start chain fails, its reads are ended, not waited for to the end.
+    CancelToken end_cancel = cancel.child();
     const auto end_chain = [&] {
         // Bounded: an estimate far too short does not read the rest of a film into memory; a test longer
         // than the reference is read to the reference's length, where the two have pictures in common.
@@ -687,12 +690,12 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
                 spans.push_back({t0, window});
             }
         }
-        std::vector<Fingerprints> blocks = read_spans(AlignSide::test, spans, w, h, nullptr);
+        std::vector<Fingerprints> blocks = read_spans(end_cancel, AlignSide::test, spans, w, h, nullptr);
         if (blocks.front().count() < window && first > 0) {  // the estimate was long: from further back
             reads.plan_more(1);
             first = std::max(0LL, first - window - skip);
-            blocks.front() = read(AlignSide::test, first, test_frames > shorter ? shorter - first : end_reach, w,
-                                  h, nullptr);
+            blocks.front() = read(end_cancel, AlignSide::test, first,
+                                  test_frames > shorter ? shorter - first : end_reach, w, h, nullptr);
         }
         const Fingerprints& block = blocks.front();
         const long long t1 = content_end(block, run, options).value_or(block.end());
@@ -701,7 +704,7 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         for (std::size_t i = 1; i < blocks.size(); ++i) {
             wanted.push_back(reference_span(blocks[i].first, blocks[i].end(), 0, reach));
         }
-        const std::vector<Fingerprints> references = read_spans(AlignSide::reference, wanted, w, h, nullptr);
+        const std::vector<Fingerprints> references = read_spans(end_cancel, AlignSide::reference, wanted, w, h, nullptr);
         for (std::size_t i = 1; i < blocks.size(); ++i) {
             interior.push_back(match_in(middles[i - 1].first, blocks[i], blocks[i].first, blocks[i].end(),
                                         references[i], 0, reach));
@@ -715,6 +718,7 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     try {
         start = start_chain();
     } catch (...) {
+        end_cancel.cancel();  // its FFmpeg ended: an error here is not waited out for the end's reads
         try {
             static_cast<void>(end_future.get());
         } catch (...) {
@@ -738,7 +742,7 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     const auto probe = [&](const std::string& place, double share, long long center) {
         reads.plan_more(2);
         const long long t0 = std::llround(share * static_cast<double>(shorter_now));
-        const Fingerprints block = read(AlignSide::test, t0, window, w, h, nullptr);
+        const Fingerprints block = read(cancel, AlignSide::test, t0, window, w, h, nullptr);
         WindowMatch match = match_at(place, block, block.first, block.end(), center, reach);
         alignment.windows.push_back(match);
         tell(describe(match));
@@ -814,7 +818,7 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         for (int i = 0; i < options.drift_probes && high - low > 2 * short_window; ++i) {
             reads.plan_more(2);
             const long long middle = (low + high) / 2;
-            const Fingerprints block = read(AlignSide::test, middle, short_window, w, h, nullptr);
+            const Fingerprints block = read(cancel, AlignSide::test, middle, short_window, w, h, nullptr);
             WindowMatch match =
                 match_at("drift " + time_text(middle, fps), block, block.first, block.end(), center, range);
             alignment.windows.push_back(match);
@@ -853,9 +857,9 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             test_spans.push_back({match.confirm_first, frames});
             reference_spans.push_back({match.confirm_first - match.offset - 1, frames + 2});
         }
-        const std::vector<Fingerprints> tests = read_spans(AlignSide::test, test_spans, confirm_width,
+        const std::vector<Fingerprints> tests = read_spans(cancel, AlignSide::test, test_spans, confirm_width,
                                                            confirm_height, nullptr);
-        const std::vector<Fingerprints> references = read_spans(AlignSide::reference, reference_spans,
+        const std::vector<Fingerprints> references = read_spans(cancel, AlignSide::reference, reference_spans,
                                                                 confirm_width, confirm_height, nullptr);
         for (std::size_t i = 0; i < to_confirm.size(); ++i) {
             const WindowMatch& match = to_confirm[i];
@@ -1042,9 +1046,10 @@ std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& 
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                            const VideoInfo& reference, const VideoInfo& test,
                                            const std::optional<CropBox>& reference_crop,
-                                           const std::optional<CropBox>& test_crop, const CancelToken& cancel) {
+                                           const std::optional<CropBox>& test_crop) {
     return [=](AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
-               const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress) {
+               const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress,
+               const CancelToken& cancel) {
         const VideoInfo& info = side == AlignSide::reference ? reference : test;
         const std::optional<CropBox>& crop = side == AlignSide::reference ? reference_crop : test_crop;
         if (info.is_raw_stream()) {
@@ -1148,7 +1153,7 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     }
     width = std::max(16, width / 2 * 2);
     height = std::max(16, height / 2 * 2);
-    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop, cancel), fps,
+    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop), fps,
                       reference.estimated_frame_count(), test.estimated_frame_count(), width, height, options, cancel,
                       say, progress);
 }
@@ -1316,6 +1321,10 @@ std::string alignment_key(const std::string& reference_hash, const std::string& 
     }
     text << "|";
     for (const double share : options.end_probes) {
+        text << format_fixed(share, 4) << ",";
+    }
+    text << "|";
+    for (const double share : options.interior_probes) {
         text << format_fixed(share, 4) << ",";
     }
     text << "|" << options.drift_probes << "|" << options.confirm_frames << "|" << options.confirm_width << "|"

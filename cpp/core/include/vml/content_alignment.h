@@ -246,8 +246,9 @@ struct FrameSpan {
 };
 using FingerprintSpansReader = std::function<std::vector<Fingerprints>(
     AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
-    const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress)>;
-// A spans reader reading each run with `read`, one after another.
+    const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress,
+    const CancelToken& cancel)>;
+// A spans reader reading each run with `read`, one after another (`cancel` is read's own).
 FingerprintSpansReader read_each(FingerprintReader read);
 
 // The alignment of two videos of `fps` and about `reference_frames` and
@@ -266,11 +267,12 @@ Alignment align_with(const FingerprintSpansReader& read, double fps, long long r
 // `ffprobe`); the runs it cannot seek to are decoded in one pass from the
 // start, the frames between them dropped by number. A read FFmpeg ends with
 // an error is not taken as the video's end. Throws std::runtime_error where
-// FFmpeg fails with nothing read, Cancelled.
+// FFmpeg fails with nothing read, Cancelled (each read by the token it is
+// given: align_with stops one chain's reads when the other fails).
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                       const VideoInfo& reference, const VideoInfo& test,
                                       const std::optional<CropBox>& reference_crop,
-                                      const std::optional<CropBox>& test_crop, const CancelToken& cancel);
+                                      const std::optional<CropBox>& test_crop);
 
 // align_with by FFmpeg (lengths_alone_differ is the caller's). The confirming
 // PSNR is at the test's cropped shape.

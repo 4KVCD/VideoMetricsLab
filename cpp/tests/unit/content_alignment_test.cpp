@@ -4,12 +4,17 @@
 #include "vml/content_alignment.h"
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <random>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -340,12 +345,48 @@ TEST(ContentAlignment, TheSavedResultIsReadBackAsItWasAndFiledByEverythingThatCh
     AlignmentOptions wider = options;
     wider.max_offset_seconds = 10;
     EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(), wider));
+    AlignmentOptions fewer_middles = options;  // #363's review: these were left out
+    fewer_middles.interior_probes = {0.50};
+    EXPECT_NE(key, alignment_key("aaa", "bbb", CropChoice(), fewer_middles));
 }
 
 // Found by an independent review (2026-12-01): each failed at 5ac29381.
 
 // Finding: a read that starts past the reference's end hands back no frames with reached_end set, and
 // align_with takes the read's first frame as the reference's length ("counted").
+// #363's review: where the start's chain fails, the end's reads (FFmpeg
+// reading the test's end and the middles, a long film's minutes) are ended,
+// not waited for to their end. The end's read here holds until it is
+// cancelled; the 10 s is only there so that a failure doesn't hang.
+TEST(ContentAlignment, AStartThatFailsEndsTheEndsReadsRatherThanWaitingForThem) {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool end_reading = false;
+    bool end_cancelled = false;
+    const FingerprintSpansReader reader = [&](AlignSide side, const std::vector<FrameSpan>& spans, int, int,
+                                              const std::function<bool(const Fingerprints&)>&,
+                                              const std::function<void(double)>&, const CancelToken& cancel) {
+        std::unique_lock lock(mutex);
+        if (side == AlignSide::test && spans.front().first == 0) {  // the start's: fails once the end reads
+            changed.wait(lock, [&] { return end_reading; });
+            throw std::runtime_error("the start can't be read");
+        }
+        end_reading = true;
+        changed.notify_all();
+        lock.unlock();
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (!cancel.cancelled() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        lock.lock();
+        end_cancelled = cancel.cancelled();
+        cancel.throw_if_cancelled();
+        return std::vector<Fingerprints>(spans.size());
+    };
+    EXPECT_THROW(align_with(reader, fps, 400, 390, 32, 18, small_options(), CancelToken()), std::runtime_error);
+    EXPECT_TRUE(end_cancelled);
+}
+
 TEST(ContentAlignment, AReadPastTheReferencesEndIsNotItsLength) {
     const Alignment alignment = align(film(0, 100), film(0, 400));
     EXPECT_EQ(alignment.reference_frames, 100) << "counted=" << alignment.reference_counted;

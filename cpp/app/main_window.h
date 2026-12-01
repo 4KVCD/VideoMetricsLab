@@ -1209,13 +1209,15 @@ private:
     ExportQueue* export_queue_ = nullptr;
     ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)
     JobLines job_lines_;  // one line per running video, under the Run button
+    // The alignment checks, one at a time: each reads both videos at two
+    // places at once, and a share serving a long reference takes few readers.
+    // Before tasks_, so that it outlives them: tasks_ goes first and cancels
+    // its checks, so a check still queued never runs and one under way ends
+    // its FFmpeg, rather than the pool running them to the end as it goes.
+    TaskPool alignment_pool_{1};
     // Last, so that it goes first: no read's or lookup's answer reaches a
     // window being destroyed.
     BackgroundTasks tasks_;
-    // The alignment checks, one at a time: each reads both videos at two
-    // places at once, and a share serving a long reference takes few readers.
-    // After tasks_: ended (its thread joined) before the tasks it posts to.
-    TaskPool alignment_pool_{1};
     int next_alignment_id_ = 0;
     bool alignment_setting_ = true;  // Settings' align_by_content as last followed
 };

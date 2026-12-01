@@ -328,6 +328,7 @@ MainWindow::MainWindow(Settings settings, Session& session)
 }
 
 MainWindow::~MainWindow() {
+    closing_ = true;  // also when destroyed without a close (closeEvent): nothing new starts from here
     on_vship_probe_finished(nullptr);  // the window is going: a check finishing now has nothing to tell
     if (open_videos_lookup_) {
         const std::lock_guard lock(open_videos_lookup_->mutex);

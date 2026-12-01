@@ -364,6 +364,14 @@ protected:
     static RowAlignment::State alignment_state(int row) {
         return window_->rows_[static_cast<std::size_t>(row)]->alignment->state;
     }
+    static RowAlignment& alignment_of(int row) { return *window_->rows_[static_cast<std::size_t>(row)]->alignment; }
+    // The run's end told while the window closes (~MainWindow's set_run_ui_active(false)), checks
+    // looked at again as it does.
+    static void run_end_told_while_closing() {
+        window_->closing_ = true;
+        window_->start_alignment_checks();
+        window_->closing_ = false;
+    }
 
     static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
@@ -610,6 +618,19 @@ TEST_F(CantStartTest, CancelStopsTheAlignmentCheckTheRunWaitsFor) {
     EXPECT_EQ(alignment_state(row), RowAlignment::State::stopped);
     EXPECT_TRUE(media_info(row).endsWith("alignment check stopped")) << media_info(row).toStdString();
     no_fake_run();
+}
+
+// A check put off for a run doesn't start again as the window closes: the
+// run's end, told from ~MainWindow, would start it on alignment_pool_ with
+// nothing to cancel it, and keep the app running, hidden, until FFmpeg ends
+// (#363's review).
+TEST_F(CantStartTest, ACheckPutOffForARunDoesNotStartAgainAsTheWindowCloses) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::stopped);
+    alignment_of(row).waiting_for_run = true;
+    const int id = alignment_of(row).id;
+    run_end_told_while_closing();
+    EXPECT_EQ(alignment_of(row).id, id);
+    EXPECT_EQ(alignment_state(row), RowAlignment::State::stopped);
 }
 
 // Not sure it lines up: Calculate metrics asks over itself, its row edged,
