@@ -82,6 +82,18 @@ constexpr int release_after_ms = 30'000;
 constexpr int retry_unload_ms = 2'000;
 #endif
 
+// Logs the tab's videos going off screen or coming back, with how long they
+// were off screen if given: a reload seen on return is then told from the
+// release after release_after_ms.
+void log_off_screen(const std::string& what, std::optional<qint64> off_screen_ms = std::nullopt) {
+    std::string line = "Video Compare: " + what;
+    if (off_screen_ms) {
+        line += " (off screen " + QString::number(static_cast<double>(*off_screen_ms) / 1000.0, 'f', 1).toStdString() +
+                " s)";
+    }
+    app_log::write(app_log::Level::info, "vml.playback", line);
+}
+
 // Black bars' mode for a pair: Source only where the test video keeps its
 // full frame (`test_full_frame`), else Auto.
 CropMode crop_mode(bool test_full_frame) { return test_full_frame ? CropMode::source_only : CropMode::automatic; }
@@ -707,6 +719,10 @@ void FrameComparePanel::make_timers() {
 // still frames first, then the GPU's device, tried again until it can go.
 void FrameComparePanel::release_held() {
     if (release_stage_ == ReleaseStage::everything) {
+        if (off_screen_since_.isValid() && !videos_released_) {
+            videos_released_ = true;
+            log_off_screen("its videos are let go of", off_screen_since_.elapsed());
+        }
         if (video_view != nullptr) {
             video_view->clear();
         }
@@ -942,6 +958,11 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     on_screen_ = true;
     release_timer_->stop();
+    if (off_screen_since_.isValid()) {
+        log_off_screen(videos_released_ ? "shown again; its videos load again" : "shown again; its videos were kept",
+                       off_screen_since_.elapsed());
+        off_screen_since_.invalidate();
+    }
     if (!window_filters_installed_) {
         QWidget* top = window();
         top->installEventFilter(this);
@@ -1005,6 +1026,15 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     on_screen_ = false;
     if (video_view != nullptr) {
         video_view->set_playing(false);
+    }
+    videos_released_ = false;
+    if (is_video_mode() && video_view != nullptr) {
+        off_screen_since_.start();
+        const std::string release_note =
+            "; its videos are let go of after " + std::to_string(release_after_ms / 1000) + " s off screen";
+        log_off_screen((event->spontaneous() ? "hidden with the window" : "left") + release_note);
+    } else {
+        off_screen_since_.invalidate();
     }
     release_stage_ = ReleaseStage::everything;
     release_timer_->start(release_after_ms);

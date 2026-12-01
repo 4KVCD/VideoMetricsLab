@@ -6,6 +6,7 @@
 // that cannot play show as still frames.
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPixmap>
 #include <QPoint>
@@ -531,6 +532,11 @@ private:
     std::string missing_watched_;      // the identity of the pair it watches
     enum class ReleaseStage { everything, device };
     ReleaseStage release_stage_ = ReleaseStage::everything;
+    // For the log: since when the tab is off screen with its videos (valid
+    // from hideEvent to showEvent), and whether they were let go of since.
+    // Not release_stage_: prepare_playback resets it while off screen.
+    QElapsedTimer off_screen_since_;
+    bool videos_released_ = false;
     // Shown and not hidden since (showEvent, hideEvent): a minimized window
     // hides it too, though isVisible() stays true.
     bool on_screen_ = false;
