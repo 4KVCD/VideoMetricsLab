@@ -1637,7 +1637,6 @@
   "{count} score of this metric is saved: choose the one used in the details, opened by the button above.": [
    "この指標には {count} 件のスコアが保存されています。上のボタンで開く詳細で、使うものを選んでください。"
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["もう一度「すべて削除」をクリックすると {count} 本の動画を削除します。保存済みの結果は残ります。"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["もう一度「最初からやり直す」をクリックすると参照動画をクリアし、{count} 本の動画を削除します。保存済みの結果は残ります。"],
   "{count} shown": ["{count} 個を表示"],
   "{count} ticked": ["{count} 個にチェック"],

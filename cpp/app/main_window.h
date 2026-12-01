@@ -520,8 +520,8 @@ private:
     // frozen columns' own view too.
     void repaint_row_marks();
     void on_remove_all_distorted();
-    // The footer's note: Remove all's or Start over's line while one is
-    // armed (click_twice_), else the length note.
+    // The footer's note: Start over's line while it is armed
+    // (click_twice_), else the length note.
     void show_footer_note();
     // The rows all removed, and (Start over) the reference cleared too: the
     // window as it starts, but for its settings.
@@ -1111,7 +1111,7 @@ private:
     // reference's: said until the table next changes.
     QString removed_note_;
     QString removed_note_tip_;
-    // Remove all and Start over are clicked twice (click_twice.h).
+    // Start over is clicked twice (click_twice.h).
     ClickTwice* click_twice_ = nullptr;
     QCheckBox* highlight_check_ = nullptr;
     std::vector<QWidget*> file_action_widgets_;

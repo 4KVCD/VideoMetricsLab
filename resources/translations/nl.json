@@ -1646,7 +1646,6 @@
    "{count} score van deze metriek is opgeslagen: kies de gebruikte in de details, geopend met de knop hierboven.",
    "{count} scores van deze metriek zijn opgeslagen: kies de gebruikte in de details, geopend met de knop hierboven."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Klik nogmaals op 'Alles verwijderen' om {count} video te verwijderen. Opgeslagen resultaten blijven bewaard.", "Klik nogmaals op 'Alles verwijderen' om alle {count} video's te verwijderen. Opgeslagen resultaten blijven bewaard."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Klik nogmaals op 'Opnieuw beginnen' om de referentie leeg te maken en {count} video te verwijderen. Opgeslagen resultaten blijven bewaard.", "Klik nogmaals op 'Opnieuw beginnen' om de referentie leeg te maken en alle {count} video's te verwijderen. Opgeslagen resultaten blijven bewaard."],
   "{count} shown": ["{count} getoond", "{count} getoond"],
   "{count} ticked": ["{count} aangevinkt", "{count} aangevinkt"],

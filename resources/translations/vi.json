@@ -1637,7 +1637,6 @@
   "{count} score of this metric is saved: choose the one used in the details, opened by the button above.": [
    "Đã lưu {count} điểm của chỉ số này: chọn điểm được dùng trong phần chi tiết, mở bằng nút phía trên."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Nhấp \"Xóa tất cả\" lần nữa để xóa cả {count} video. Kết quả đã lưu vẫn còn."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Nhấp \"Bắt đầu lại\" lần nữa để xóa video tham chiếu và cả {count} video. Kết quả đã lưu vẫn còn."],
   "{count} shown": ["Đang hiện {count}"],
   "{count} ticked": ["Đã đánh dấu {count}"],

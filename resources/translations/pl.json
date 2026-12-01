@@ -1655,7 +1655,6 @@
    "Zapisano {count} oceny tej metryki: wybierz używaną w szczegółach, otwieranych przyciskiem powyżej.",
    "Zapisano {count} ocen tej metryki: wybierz używaną w szczegółach, otwieranych przyciskiem powyżej."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Kliknij ponownie „Usuń wszystkie”, aby usunąć {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Usuń wszystkie”, aby usunąć wszystkie {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Usuń wszystkie”, aby usunąć wszystkie {count} wideo. Zapisane wyniki zostają."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć wszystkie {count} wideo. Zapisane wyniki zostają.", "Kliknij ponownie „Zacznij od nowa”, aby wyczyścić wideo referencyjne i usunąć wszystkie {count} wideo. Zapisane wyniki zostają."],
   "{count} shown": ["{count} pokazana", "{count} pokazane", "{count} pokazanych"],
   "{count} ticked": ["{count} zaznaczona", "{count} zaznaczone", "{count} zaznaczonych"],

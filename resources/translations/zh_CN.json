@@ -1637,7 +1637,6 @@
   "{count} score of this metric is saved: choose the one used in the details, opened by the button above.": [
    "此指标已保存 {count} 个分数：请在详细信息中选择所用的那个，可由上方的按钮打开。"
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["再次单击“全部移除”以移除全部 {count} 个视频。已保存的结果会保留。"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["再次单击“重新开始”以清除参考视频并移除全部 {count} 个视频。已保存的结果会保留。"],
   "{count} shown": ["已显示 {count} 个"],
   "{count} ticked": ["已勾选 {count} 个"],

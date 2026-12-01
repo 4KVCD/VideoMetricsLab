@@ -1637,7 +1637,6 @@
   "{count} score of this metric is saved: choose the one used in the details, opened by the button above.": [
    "บันทึกคะแนนของเมตริกนี้ไว้ {count} ชุด: เลือกชุดที่ใช้ในรายละเอียด ซึ่งเปิดด้วยปุ่มด้านบน"
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["คลิก \"นำออกทั้งหมด\" อีกครั้งเพื่อนำวิดีโอ {count} รายการออก ผลลัพธ์ที่บันทึกยังคงอยู่"],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["คลิก \"เริ่มใหม่\" อีกครั้งเพื่อล้างวิดีโออ้างอิงและนำวิดีโอ {count} รายการออก ผลลัพธ์ที่บันทึกยังคงอยู่"],
   "{count} shown": ["แสดง {count}"],
   "{count} ticked": ["ทำเครื่องหมาย {count}"],

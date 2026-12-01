@@ -1655,7 +1655,6 @@
    "Pro tuto metriku jsou uložena {count} skóre: použité vyberte v podrobnostech, otevíraných tlačítkem výše.",
    "Pro tuto metriku je uloženo {count} skóre: použité vyberte v podrobnostech, otevíraných tlačítkem výše."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Dalším kliknutím na „Odebrat vše“ odeberete {count} video. Uložené výsledky zůstanou.", "Dalším kliknutím na „Odebrat vše“ odeberete všechna {count} videa. Uložené výsledky zůstanou.", "Dalším kliknutím na „Odebrat vše“ odeberete všech {count} videí. Uložené výsledky zůstanou."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete {count} video. Uložené výsledky zůstanou.", "Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete všechna {count} videa. Uložené výsledky zůstanou.", "Dalším kliknutím na „Začít znovu“ vymažete referenci a odeberete všech {count} videí. Uložené výsledky zůstanou."],
   "{count} shown": ["{count} zobrazena", "{count} zobrazeny", "{count} zobrazeno"],
   "{count} ticked": ["{count} zaškrtnuta", "{count} zaškrtnuty", "{count} zaškrtnuto"],

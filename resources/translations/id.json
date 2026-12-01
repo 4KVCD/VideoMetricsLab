@@ -1637,7 +1637,6 @@
   "{count} score of this metric is saved: choose the one used in the details, opened by the button above.": [
    "{count} skor metrik ini tersimpan: pilih yang dipakai di detail, yang dibuka dengan tombol di atas."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Klik \"Hapus semua\" lagi untuk menghapus {count} video. Hasil tersimpan tetap ada."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Klik \"Mulai ulang\" lagi untuk mengosongkan referensi dan menghapus {count} video. Hasil tersimpan tetap ada."],
   "{count} shown": ["{count} ditampilkan"],
   "{count} ticked": ["{count} dicentang"],

@@ -1,4 +1,4 @@
-// Remove all and Start over are clicked twice in place of a window asking
+// Start over and Delete (a profile, a preset) are clicked twice in place of a window asking
 // (click_twice.h): the second click confirms, however soon (a double-click's), and
 // arming another button or letting go starts again.
 #include <gtest/gtest.h>
@@ -18,17 +18,17 @@ namespace {
 // ignored, the button left armed until a third (the user, 2026-11-25).
 TEST(ClickTwice, TheSecondClickConfirms) {
     ClickTwice guard(nullptr);
-    QPushButton remove("Remove all");
+    QPushButton remove("Delete");
     remove.setProperty("vmlRole", "quiet");
     int changes = 0;
     QObject::connect(&guard, &ClickTwice::changed, [&changes] { ++changes; });
 
-    EXPECT_FALSE(guard.click(&remove, "Click Remove all again"));  // armed
+    EXPECT_FALSE(guard.click(&remove, "Click Delete again"));  // armed
     EXPECT_EQ(guard.armed(), &remove);
-    EXPECT_EQ(guard.line(), "Click Remove all again");
+    EXPECT_EQ(guard.line(), "Click Delete again");
     EXPECT_EQ(remove.property("vmlRole").toString(), "danger");
 
-    EXPECT_TRUE(guard.click(&remove, "Click Remove all again"));
+    EXPECT_TRUE(guard.click(&remove, "Click Delete again"));
     EXPECT_EQ(guard.armed(), nullptr);
     EXPECT_TRUE(guard.line().isEmpty());
     EXPECT_EQ(remove.property("vmlRole").toString(), "quiet");  // its own role back
@@ -37,7 +37,7 @@ TEST(ClickTwice, TheSecondClickConfirms) {
 
 TEST(ClickTwice, ArmingAnotherOrLettingGoStartsAgain) {
     ClickTwice guard(nullptr);
-    QPushButton remove("Remove all");
+    QPushButton remove("Delete");
     QPushButton start_over("Start over");
 
     guard.click(&remove, "remove");

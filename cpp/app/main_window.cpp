@@ -1603,7 +1603,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     start_over_button_->setToolTip(app::tr("Clears the reference and removes every test video, for a new "
                                            "comparison. Saved results are kept."));
     connect(start_over_button_, &QPushButton::clicked, this, [this] { on_start_over(); });
-    // Remove all's and Start over's line when one is armed (confirm_click),
+    // Start over's line while it is armed (click_twice_),
     // else the resolution tests a new reference removed. (The videos that do
     // not last as long as the reference are a warning on Calculate metrics'
     // line: run_notice_.)
@@ -1639,7 +1639,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     buttons->addWidget(footer_note_, 1);
     // Any other of the footer's buttons is another decision: an armed one is
     // let go.
-    for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button}) {
+    for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button, remove_all_button_}) {
         connect(other, &QPushButton::clicked, click_twice_, &ClickTwice::disarm);
     }
     connect(comparison_menu, &QMenu::aboutToShow, click_twice_, &ClickTwice::disarm);

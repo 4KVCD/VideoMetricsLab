@@ -443,7 +443,7 @@ not the first. Each rule here is one a reviewer can check.
 - **A destructive action that can be redone is clicked twice**
   (`ClickTwice`, `app/click_twice.h`): the first click arms the button in the
   danger colour and puts a line beside it saying what the second click does;
-  the second, while armed, does it (Remove all, Start over, Delete profile,
+  the second, while armed, does it (Start over, Delete profile,
   Delete preset). Saved scores are kept by such actions, so they can be had
   again; a profile or a preset is made again from its values.
 - **A modal only where the action can't go on without an answer:** a
@@ -480,10 +480,12 @@ control's words, colour and question follow from which of the three it is:
   Videos row (imported there, or opened from Saved Results) has the ✕
   (issue #257); a Videos row's line is hidden with its tick box and goes
   with its row. Its cell is drawn empty (`RemoveMarkDelegate::absent`), so
-  the column keeps its width and place.
-- **Clears the session** (Remove all, Start over): everything in the window
-  at once, still nothing on disk. The `danger` role, clicked twice
-  (`ClickTwice`, "Asking and telling the user").
+  the column keeps its width and place. Remove all is the same for every
+  test video, one click too (the user, 2026-12-01): the scores stay saved,
+  so a video added again shows them at once.
+- **Clears the session** (Start over): everything in the window, the
+  reference too, at once, still nothing on disk. The `danger` role, clicked
+  twice (`ClickTwice`, "Asking and telling the user").
 - **Deletes files** (saved results): what is deleted must be scored again,
   and some can't be (their reference video is gone). The `danger` role on
   every such button, and a `danger` message before it runs, Cancel Enter's

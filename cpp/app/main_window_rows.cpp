@@ -1545,14 +1545,8 @@ void MainWindow::on_remove_all_distorted() {
     if (rows_.empty()) {
         return;
     }
-    // Clicked twice, because it can take a lot of completed work from the
-    // table at once. The saved scores themselves are kept.
-    if (!click_twice_->click(remove_all_button_,
-                       ntr("Click Remove all again to remove {count} video. Saved results are kept.",
-                           "Click Remove all again to remove all {count} videos. Saved results are kept.",
-                           static_cast<long long>(rows_.size())))) {
-        return;
-    }
+    // One click: the saved scores are kept, so each video added again shows
+    // its scores at once.
     remove_all_rows();
 }
 

@@ -1646,7 +1646,6 @@
    "Ennek a metrikának {count} pontszáma van mentve: a használtat a fenti gombbal megnyitott részleteknél válassza ki.",
    "Ennek a metrikának {count} pontszáma van mentve: a használtat a fenti gombbal megnyitott részleteknél válassza ki."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Kattintson ismét az „Összes eltávolítása” gombra {count} videó eltávolításához. A mentett eredmények megmaradnak.", "Kattintson ismét az „Összes eltávolítása” gombra mind a(z) {count} videó eltávolításához. A mentett eredmények megmaradnak."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Kattintson ismét az „Újrakezdés” gombra a referencia törléséhez és {count} videó eltávolításához. A mentett eredmények megmaradnak.", "Kattintson ismét az „Újrakezdés” gombra a referencia törléséhez és mind a(z) {count} videó eltávolításához. A mentett eredmények megmaradnak."],
   "{count} shown": ["{count} látható", "{count} látható"],
   "{count} ticked": ["{count} bejelölve", "{count} bejelölve"],

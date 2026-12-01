@@ -833,7 +833,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     weak_profile_delete->setToolTip(app::tr("Delete this profile, clicked twice. Default is used in its place."));
     connect(weak_profile_delete, &QPushButton::clicked, this, [this] { on_weak_profile_delete_clicked(); });
     profile_row->addWidget(weak_profile_delete);
-    // Clicked twice, as Remove all: the line under the row says what the
+    // Clicked twice, as Start over: the line under the row says what the
     // second click deletes. Another button, or another profile picked, lets
     // go. It is the line a name typed in the field is refused on: the two
     // never show at once (New and Rename let go), and the row keeps one

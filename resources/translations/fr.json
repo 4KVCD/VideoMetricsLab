@@ -1646,7 +1646,6 @@
    "{count} score de cette métrique est enregistré : choisissez celui utilisé dans les détails, ouverts par le bouton ci-dessus.",
    "{count} scores de cette métrique sont enregistrés : choisissez celui utilisé dans les détails, ouverts par le bouton ci-dessus."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Cliquez de nouveau sur « Tout retirer » pour retirer {count} vidéo. Les résultats enregistrés sont conservés.", "Cliquez de nouveau sur « Tout retirer » pour retirer les {count} vidéos. Les résultats enregistrés sont conservés."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Cliquez de nouveau sur « Recommencer » pour vider la référence et retirer {count} vidéo. Les résultats enregistrés sont conservés.", "Cliquez de nouveau sur « Recommencer » pour vider la référence et retirer les {count} vidéos. Les résultats enregistrés sont conservés."],
   "{count} shown": ["{count} affichée", "{count} affichées"],
   "{count} ticked": ["{count} cochée", "{count} cochées"],

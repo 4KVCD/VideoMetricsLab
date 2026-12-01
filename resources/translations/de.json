@@ -1646,7 +1646,6 @@
    "{count} Wert dieser Metrik ist gespeichert: Wählen Sie den verwendeten in den Details, geöffnet über die Schaltfläche oben.",
    "{count} Werte dieser Metrik sind gespeichert: Wählen Sie den verwendeten in den Details, geöffnet über die Schaltfläche oben."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Klicken Sie erneut auf „Alle entfernen“, um {count} Video zu entfernen. Gespeicherte Ergebnisse bleiben erhalten.", "Klicken Sie erneut auf „Alle entfernen“, um alle {count} Videos zu entfernen. Gespeicherte Ergebnisse bleiben erhalten."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Klicken Sie erneut auf „Neu beginnen“, um die Referenz zu leeren und {count} Video zu entfernen. Gespeicherte Ergebnisse bleiben erhalten.", "Klicken Sie erneut auf „Neu beginnen“, um die Referenz zu leeren und alle {count} Videos zu entfernen. Gespeicherte Ergebnisse bleiben erhalten."],
   "{count} shown": ["{count} angezeigt", "{count} angezeigt"],
   "{count} ticked": ["{count} angehakt", "{count} angehakt"],

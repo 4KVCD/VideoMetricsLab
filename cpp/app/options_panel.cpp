@@ -477,7 +477,7 @@ void OptionsPanel::build_cvvdp(QFormLayout* form) {
     for (QPushButton* button : {cvvdp_add_button, cvvdp_edit_button, cvvdp_delete_button}) {
         buttons->addWidget(button);
     }
-    // Clicked twice, as Remove all: the line under the buttons says what
+    // Clicked twice, as Start over: the line under the buttons says what
     // the second click deletes. Another button, or another preset chosen,
     // lets go.
     cvvdp_delete_guard_ = new ClickTwice(this);

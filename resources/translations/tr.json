@@ -1646,7 +1646,6 @@
    "Bu metriğin {count} puanı kayıtlı: kullanılacak olanı yukarıdaki düğmeyle açılan ayrıntılarda seçin.",
    "Bu metriğin {count} puanı kayıtlı: kullanılacak olanı yukarıdaki düğmeyle açılan ayrıntılarda seçin."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["{count} videoyu kaldırmak için \"Tümünü kaldır\"a tekrar tıklayın. Kaydedilen sonuçlar korunur.", "{count} videonun tümünü kaldırmak için \"Tümünü kaldır\"a tekrar tıklayın. Kaydedilen sonuçlar korunur."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Referansı temizleyip {count} videoyu kaldırmak için \"Baştan başla\"ya tekrar tıklayın. Kaydedilen sonuçlar korunur.", "Referansı temizleyip {count} videonun tümünü kaldırmak için \"Baştan başla\"ya tekrar tıklayın. Kaydedilen sonuçlar korunur."],
   "{count} shown": ["{count} gösteriliyor", "{count} gösteriliyor"],
   "{count} ticked": ["{count} işaretli", "{count} işaretli"],

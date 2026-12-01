@@ -867,7 +867,7 @@ void MainWindow::set_run_ui_active(bool active) {
     run_active_ = active;
     if (active) {
         if (click_twice_ != nullptr) {
-            click_twice_->disarm();  // Remove all and Start over are frozen for the run
+            click_twice_->disarm();  // Start over is frozen for the run
         }
     } else {
         show_progress_badge();  // how the run ended (on_all_finished)

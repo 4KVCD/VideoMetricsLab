@@ -1646,7 +1646,6 @@
    "Di questa metrica è salvato {count} punteggio: scegli quello usato nei dettagli, aperti dal pulsante sopra.",
    "Di questa metrica sono salvati {count} punteggi: scegli quello usato nei dettagli, aperti dal pulsante sopra."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Fai di nuovo clic su «Rimuovi tutti» per rimuovere {count} video. I risultati salvati vengono mantenuti.", "Fai di nuovo clic su «Rimuovi tutti» per rimuovere tutti i {count} video. I risultati salvati vengono mantenuti."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Fai di nuovo clic su «Ricomincia» per svuotare il riferimento e rimuovere {count} video. I risultati salvati vengono mantenuti.", "Fai di nuovo clic su «Ricomincia» per svuotare il riferimento e rimuovere tutti i {count} video. I risultati salvati vengono mantenuti."],
   "{count} shown": ["{count} mostrata", "{count} mostrate"],
   "{count} ticked": ["{count} spuntata", "{count} spuntate"],

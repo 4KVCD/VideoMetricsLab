@@ -1646,7 +1646,6 @@
    "{count} pontuação desta métrica está salva: escolha a usada nos detalhes, abertos pelo botão acima.",
    "{count} pontuações desta métrica estão salvas: escolha a usada nos detalhes, abertos pelo botão acima."
   ],
-  "Click Remove all again to remove {count} video. Saved results are kept.": ["Clique em “Remover todos” de novo para remover {count} vídeo. Os resultados salvos são mantidos.", "Clique em “Remover todos” de novo para remover todos os {count} vídeos. Os resultados salvos são mantidos."],
   "Click Start over again to clear the reference and remove {count} video. Saved results are kept.": ["Clique em “Recomeçar” de novo para limpar a referência e remover {count} vídeo. Os resultados salvos são mantidos.", "Clique em “Recomeçar” de novo para limpar a referência e remover todos os {count} vídeos. Os resultados salvos são mantidos."],
   "{count} shown": ["{count} exibida", "{count} exibidas"],
   "{count} ticked": ["{count} marcada", "{count} marcadas"],

@@ -147,7 +147,7 @@ public:
     void load_weak_preset(std::string_view key);
     void rename_weak_profile();
     // Deletes the profile in use: what Delete's second click does (it is
-    // clicked twice, as Remove all: on_weak_profile_delete_clicked).
+    // clicked twice, as Start over: on_weak_profile_delete_clicked).
     void delete_weak_profile();
     void on_weak_profile_delete_clicked();
 
