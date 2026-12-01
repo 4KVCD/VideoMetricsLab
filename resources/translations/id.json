@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Preset CVVDP \"{name}\" disimpan. Video yang ditambahkan mulai sekarang memakainya (ubah di Pengaturan); pilih dari menu Layar CVVDP untuk memakainya pada video yang dipilih.",
   "Deleted the CVVDP preset \"{name}\".": "Preset CVVDP \"{name}\" dihapus.",
   "Select VMAF model file (.json)": "Pilih file model VMAF (.json)",
-  "Still reading reference": "Referensi masih dibaca",
-  "Wait for the reference video to finish loading.": "Tunggu hingga video referensi selesai dimuat.",
-  "Still reading videos": "Video masih dibaca",
-  "Wait for every checked test video to finish loading before running.": "Tunggu hingga semua video uji yang dicentang selesai dimuat sebelum memulai.",
   "Queued": "Dalam antrean",
   "Canceling...": "Membatalkan...",
   "Resume": "Lanjutkan",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["Menghitung frame {count} video yang sudah dinilai…"],
   "Replace the {count} video with the comparison's?": ["Ganti {count} video dengan video dari perbandingan?"],
   "Replace the reference and the {count} video with the comparison's?": ["Ganti referensi dan {count} video dengan yang dari perbandingan?"],
-  "Not reopened: {names} is no longer there.": ["Tidak dibuka ulang: {names} sudah tidak ada."]
+  "Not reopened: {names} is no longer there.": ["Tidak dibuka ulang: {names} sudah tidak ada."],
+  "Starts by itself once {count} video is read": ["Mulai sendiri setelah {count} video selesai dibaca"]
  }
 }

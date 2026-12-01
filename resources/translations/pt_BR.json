@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "A predefinição do CVVDP \"{name}\" foi salva. Os vídeos adicionados de agora em diante a usam (altere isso em Configurações); escolha-a na lista Tela do CVVDP para usá-la nos vídeos selecionados.",
   "Deleted the CVVDP preset \"{name}\".": "A predefinição do CVVDP \"{name}\" foi excluída.",
   "Select VMAF model file (.json)": "Selecionar arquivo de modelo VMAF (.json)",
-  "Still reading reference": "Ainda lendo a referência",
-  "Wait for the reference video to finish loading.": "Aguarde o vídeo de referência terminar de carregar.",
-  "Still reading videos": "Ainda lendo vídeos",
-  "Wait for every checked test video to finish loading before running.": "Aguarde todos os vídeos de teste marcados terminarem de carregar antes de executar.",
   "Queued": "Na fila",
   "Canceling...": "Cancelando...",
   "Resume": "Continuar",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Contando os quadros do {count} vídeo já pontuado…", "Contando os quadros dos {count} vídeos já pontuados…"],
   "Replace the {count} video with the comparison's?": ["Substituir o {count} vídeo pelos da comparação?", "Substituir os {count} vídeos pelos da comparação?"],
   "Replace the reference and the {count} video with the comparison's?": ["Substituir a referência e o {count} vídeo pelos da comparação?", "Substituir a referência e os {count} vídeos pelos da comparação?"],
-  "Not reopened: {names} is no longer there.": ["Não reaberto: {names} não existe mais.", "Não reabertos: {names} não existem mais."]
+  "Not reopened: {names} is no longer there.": ["Não reaberto: {names} não existe mais.", "Não reabertos: {names} não existem mais."],
+  "Starts by itself once {count} video is read": ["Começa sozinho assim que {count} vídeo for lido", "Começa sozinho assim que {count} vídeos forem lidos"]
  }
 }

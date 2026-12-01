@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Předvolba CVVDP „{name}“ byla uložena. Videa přidaná od teď ji používají (změníte v Nastavení); zvolte ji v nabídce Displej CVVDP, chcete-li ji použít pro vybraná videa.",
   "Deleted the CVVDP preset \"{name}\".": "Předvolba CVVDP „{name}“ byla odstraněna.",
   "Select VMAF model file (.json)": "Vyberte soubor modelu VMAF (.json)",
-  "Still reading reference": "Reference se stále načítá",
-  "Wait for the reference video to finish loading.": "Počkejte, až se referenční video načte.",
-  "Still reading videos": "Videa se stále načítají",
-  "Wait for every checked test video to finish loading before running.": "Před spuštěním počkejte, až se načtou všechna zaškrtnutá testovací videa.",
   "Queued": "Ve frontě",
   "Canceling...": "Rušení...",
   "Resume": "Pokračovat",
@@ -1801,6 +1797,7 @@
   "Counting the frames of the {count} video scored already…": ["Počítají se snímky {count} již ohodnoceného videa…", "Počítají se snímky {count} již ohodnocených videí…", "Počítají se snímky {count} již ohodnocených videí…"],
   "Replace the {count} video with the comparison's?": ["Nahradit {count} video videi z porovnání?", "Nahradit {count} videa videi z porovnání?", "Nahradit {count} videí videi z porovnání?"],
   "Replace the reference and the {count} video with the comparison's?": ["Nahradit referenci a {count} video těmi z porovnání?", "Nahradit referenci a {count} videa těmi z porovnání?", "Nahradit referenci a {count} videí těmi z porovnání?"],
-  "Not reopened: {names} is no longer there.": ["Znovu neotevřeno: {names} už neexistuje.", "Znovu neotevřeno: {names} už neexistují.", "Znovu neotevřeno: {names} už neexistují."]
+  "Not reopened: {names} is no longer there.": ["Znovu neotevřeno: {names} už neexistuje.", "Znovu neotevřeno: {names} už neexistují.", "Znovu neotevřeno: {names} už neexistují."],
+  "Starts by itself once {count} video is read": ["Spustí se samo, až se načte {count} video", "Spustí se samo, až se načtou {count} videa", "Spustí se samo, až se načte {count} videí"]
  }
 }

@@ -668,10 +668,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "CVVDP 사전 설정 \"{name}\"을(를) 저장했습니다. 이제부터 추가하는 영상에 사용됩니다([설정]에서 변경 가능). 선택한 영상에 쓰려면 [CVVDP 디스플레이] 목록에서 고르세요.",
   "Deleted the CVVDP preset \"{name}\".": "CVVDP 사전 설정 \"{name}\"을(를) 삭제했습니다.",
   "Select VMAF model file (.json)": "VMAF 모델 파일(.json) 선택",
-  "Still reading reference": "참조 영상을 아직 읽는 중",
-  "Wait for the reference video to finish loading.": "참조 영상 로드가 끝날 때까지 기다려 주세요.",
-  "Still reading videos": "영상을 아직 읽는 중",
-  "Wait for every checked test video to finish loading before running.": "실행하기 전에 체크한 모든 테스트 영상의 로드가 끝날 때까지 기다려 주세요.",
   "Queued": "대기열에 있음",
   "Canceling...": "취소하는 중...",
   "Resume": "다시 시작",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["이미 채점한 영상 {count}개의 프레임 수를 세는 중…"],
   "Replace the {count} video with the comparison's?": ["영상 {count}개를 비교 파일의 영상으로 바꿀까요?"],
   "Replace the reference and the {count} video with the comparison's?": ["참조 영상과 영상 {count}개를 비교 파일의 것으로 바꿀까요?"],
-  "Not reopened: {names} is no longer there.": ["다시 열지 못함: {names}이(가) 더 이상 없습니다."]
+  "Not reopened: {names} is no longer there.": ["다시 열지 못함: {names}이(가) 더 이상 없습니다."],
+  "Starts by itself once {count} video is read": ["영상 {count}개를 다 읽으면 자동으로 시작합니다"]
  }
 }

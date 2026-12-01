@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "บันทึกพรีเซ็ต CVVDP \"{name}\" แล้ว วิดีโอที่เพิ่มหลังจากนี้จะใช้พรีเซ็ตนี้ (เปลี่ยนได้ในการตั้งค่า) เลือกจากเมนูจอแสดงผล CVVDP เพื่อใช้กับวิดีโอที่เลือก",
   "Deleted the CVVDP preset \"{name}\".": "ลบพรีเซ็ต CVVDP \"{name}\" แล้ว",
   "Select VMAF model file (.json)": "เลือกไฟล์โมเดล VMAF (.json)",
-  "Still reading reference": "ยังอ่านวิดีโออ้างอิงอยู่",
-  "Wait for the reference video to finish loading.": "รอจนวิดีโออ้างอิงโหลดเสร็จ",
-  "Still reading videos": "ยังอ่านวิดีโออยู่",
-  "Wait for every checked test video to finish loading before running.": "รอจนวิดีโอทดสอบที่ทำเครื่องหมายทั้งหมดโหลดเสร็จก่อนเริ่ม",
   "Queued": "อยู่ในคิว",
   "Canceling...": "กำลังยกเลิก...",
   "Resume": "ทำต่อ",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["กำลังนับเฟรมของวิดีโอที่ให้คะแนนแล้ว {count} รายการ…"],
   "Replace the {count} video with the comparison's?": ["แทนที่วิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
   "Replace the reference and the {count} video with the comparison's?": ["แทนที่วิดีโออ้างอิงและวิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
-  "Not reopened: {names} is no longer there.": ["ไม่ได้เปิดอีกครั้ง: {names} ไม่มีอยู่แล้ว"]
+  "Not reopened: {names} is no longer there.": ["ไม่ได้เปิดอีกครั้ง: {names} ไม่มีอยู่แล้ว"],
+  "Starts by itself once {count} video is read": ["จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"]
  }
 }

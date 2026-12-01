@@ -668,10 +668,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "CVVDP プリセット「{name}」を保存しました。今後追加する動画はこれを使います（［設定］で変更できます）。選択した動画に使うには［CVVDP ディスプレイ］の一覧で選んでください。",
   "Deleted the CVVDP preset \"{name}\".": "CVVDP プリセット「{name}」を削除しました。",
   "Select VMAF model file (.json)": "VMAF モデルファイル (.json) を選択",
-  "Still reading reference": "参照動画を読み込み中です",
-  "Wait for the reference video to finish loading.": "参照動画の読み込みが終わるまでお待ちください。",
-  "Still reading videos": "動画を読み込み中です",
-  "Wait for every checked test video to finish loading before running.": "実行する前に、チェックを入れたすべてのテスト動画の読み込みが終わるまでお待ちください。",
   "Queued": "待機中",
   "Canceling...": "キャンセル中...",
   "Resume": "再開",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["採点済みの {count} 本の動画のフレームを数えています…"],
   "Replace the {count} video with the comparison's?": ["{count} 本の動画を比較ファイルのものに置き換えますか？"],
   "Replace the reference and the {count} video with the comparison's?": ["参照動画と {count} 本の動画を比較ファイルのものに置き換えますか？"],
-  "Not reopened: {names} is no longer there.": ["再度開きませんでした: {names} はもう存在しません。"]
+  "Not reopened: {names} is no longer there.": ["再度開きませんでした: {names} はもう存在しません。"],
+  "Starts by itself once {count} video is read": ["{count} 本の動画を読み込み終えると自動で始まります"]
  }
 }

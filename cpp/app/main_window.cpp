@@ -448,6 +448,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         if (run_waits_for_saved_scores_) {
             stop_waiting_for_saved_scores();
         }
+        if (run_waits_for_reads_) {
+            stop_waiting_for_reads();
+        }
         frame_compare_panel_->cancel();
         bitrate_panel_->cancel();
         // An export waiting for the bitrate the Bitrate tab was reading is
@@ -1679,6 +1682,11 @@ QWidget* MainWindow::build_run_panel() {
     run_row->addWidget(run_button_);
     run_row->addWidget(pause_button_);
     run_row->addWidget(cancel_button_);
+    // A click on Calculate metrics kept while the videos are read: that the
+    // run will start by itself (wait_for_reads). Hidden otherwise.
+    reads_note_ = new WaitingNote;
+    run_row->addSpacing(8);
+    run_row->addWidget(reads_note_);
     // What stops Calculate metrics, said where it is clicked (the length
     // note): the app's warning glyph and the text in the attention colour.
     // It was a muted line beside Start over with the font's warning sign,

@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "CVVDP-voorinstelling \"{name}\" opgeslagen. Video's die vanaf nu worden toegevoegd, gebruiken die (wijzigen in Instellingen); kies hem in het menu CVVDP-scherm om hem voor de geselecteerde video's te gebruiken.",
   "Deleted the CVVDP preset \"{name}\".": "CVVDP-voorinstelling \"{name}\" verwijderd.",
   "Select VMAF model file (.json)": "VMAF-modelbestand kiezen (.json)",
-  "Still reading reference": "Referentie wordt nog gelezen",
-  "Wait for the reference video to finish loading.": "Wacht tot de referentievideo is geladen.",
-  "Still reading videos": "Video's worden nog gelezen",
-  "Wait for every checked test video to finish loading before running.": "Wacht tot alle aangevinkte testvideo's zijn geladen voordat u start.",
   "Queued": "In wachtrij",
   "Canceling...": "Annuleren...",
   "Resume": "Hervatten",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["De frames van de {count} al gescoorde video worden geteld…", "De frames van de {count} al gescoorde video's worden geteld…"],
   "Replace the {count} video with the comparison's?": ["De {count} video vervangen door die van de vergelijking?", "De {count} video's vervangen door die van de vergelijking?"],
   "Replace the reference and the {count} video with the comparison's?": ["De referentie en de {count} video vervangen door die van de vergelijking?", "De referentie en de {count} video's vervangen door die van de vergelijking?"],
-  "Not reopened: {names} is no longer there.": ["Niet opnieuw geopend: {names} bestaat niet meer.", "Niet opnieuw geopend: {names} bestaan niet meer."]
+  "Not reopened: {names} is no longer there.": ["Niet opnieuw geopend: {names} bestaat niet meer.", "Niet opnieuw geopend: {names} bestaan niet meer."],
+  "Starts by itself once {count} video is read": ["Start vanzelf zodra {count} video gelezen is", "Start vanzelf zodra {count} video's gelezen zijn"]
  }
 }

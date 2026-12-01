@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Đã lưu cài đặt sẵn CVVDP \"{name}\". Video thêm từ bây giờ sẽ dùng nó (đổi trong Cài đặt); chọn nó trong menu Màn hình CVVDP để dùng cho các video đã chọn.",
   "Deleted the CVVDP preset \"{name}\".": "Đã xóa cài đặt sẵn CVVDP \"{name}\".",
   "Select VMAF model file (.json)": "Chọn tệp mô hình VMAF (.json)",
-  "Still reading reference": "Vẫn đang đọc video tham chiếu",
-  "Wait for the reference video to finish loading.": "Hãy đợi video tham chiếu tải xong.",
-  "Still reading videos": "Vẫn đang đọc video",
-  "Wait for every checked test video to finish loading before running.": "Hãy đợi mọi video thử đã đánh dấu tải xong trước khi chạy.",
   "Queued": "Đang xếp hàng",
   "Canceling...": "Đang hủy...",
   "Resume": "Tiếp tục",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["Đang đếm khung hình của {count} video đã chấm…"],
   "Replace the {count} video with the comparison's?": ["Thay {count} video bằng các video của so sánh?"],
   "Replace the reference and the {count} video with the comparison's?": ["Thay video tham chiếu và {count} video bằng các video của so sánh?"],
-  "Not reopened: {names} is no longer there.": ["Chưa mở lại: {names} không còn nữa."]
+  "Not reopened: {names} is no longer there.": ["Chưa mở lại: {names} không còn nữa."],
+  "Starts by itself once {count} video is read": ["Tự bắt đầu khi đã đọc xong {count} video"]
  }
 }

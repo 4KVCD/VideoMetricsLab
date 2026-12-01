@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "\"{name}\" CVVDP ön ayarı kaydedildi. Bundan sonra eklenen videolar bunu kullanır (Ayarlar'dan değiştirilebilir); seçili videolar için kullanmak üzere CVVDP ekranı listesinden seçin.",
   "Deleted the CVVDP preset \"{name}\".": "\"{name}\" CVVDP ön ayarı silindi.",
   "Select VMAF model file (.json)": "VMAF model dosyasını seçin (.json)",
-  "Still reading reference": "Referans hâlâ okunuyor",
-  "Wait for the reference video to finish loading.": "Referans videonun yüklenmesinin bitmesini bekleyin.",
-  "Still reading videos": "Videolar hâlâ okunuyor",
-  "Wait for every checked test video to finish loading before running.": "Çalıştırmadan önce işaretli tüm test videolarının yüklenmesinin bitmesini bekleyin.",
   "Queued": "Sırada",
   "Canceling...": "İptal ediliyor...",
   "Resume": "Sürdür",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Zaten puanlanmış {count} videonun kareleri sayılıyor…", "Zaten puanlanmış {count} videonun kareleri sayılıyor…"],
   "Replace the {count} video with the comparison's?": ["{count} video, karşılaştırmanınkilerle değiştirilsin mi?", "{count} video, karşılaştırmanınkilerle değiştirilsin mi?"],
   "Replace the reference and the {count} video with the comparison's?": ["Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?", "Referans ve {count} video, karşılaştırmanınkilerle değiştirilsin mi?"],
-  "Not reopened: {names} is no longer there.": ["Yeniden açılmadı: {names} artık yok.", "Yeniden açılmadı: {names} artık yok."]
+  "Not reopened: {names} is no longer there.": ["Yeniden açılmadı: {names} artık yok.", "Yeniden açılmadı: {names} artık yok."],
+  "Starts by itself once {count} video is read": ["{count} video okununca kendiliğinden başlar", "{count} video okununca kendiliğinden başlar"]
  }
 }

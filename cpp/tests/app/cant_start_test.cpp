@@ -1,7 +1,9 @@
 // "Can't start yet" (issue #239): a click that can't do what it asks is
 // answered where it was made, by a callout over the control clicked with the
-// fix, the control that needs attention edged in the accent. No dialog: the
-// harness (main.cpp) fails a test in which one opens.
+// fix, the control that needs attention edged in the accent; one that only
+// came too early, while the videos are read, is kept, and the run starts by
+// itself once they are. No dialog: the harness (main.cpp) fails a test in
+// which one opens.
 #include <QApplication>
 #include <QComboBox>
 #include <QLineEdit>
@@ -18,6 +20,8 @@
 #include "options_panel.h"
 #include "test_session.h"
 #include "vml/metrics.h"
+#include "vml/video_reader.h"
+#include "waiting_note.h"
 #include "widgets.h"
 
 namespace vml::app {
@@ -133,6 +137,7 @@ protected:
         ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
         window_->tabs_->setCurrentIndex(tab_videos);
         dialogs_ = window_->dialogs_;
+        use_cache_ = window_->settings_.use_cache;
     }
     void TearDown() override {
         if (Callout* open = Callout::current()) {
@@ -142,9 +147,15 @@ protected:
             popup->close();
         }
         settle();
+        if (window_->run_ != nullptr) {
+            window_->run_->cancel();
+        }
+        EXPECT_TRUE(QTest::qWaitFor([] { return window_->run_ == nullptr; }));  // its end told, its threads joined
+        window_->read_batches_.clear();
         window_->remove_all_rows();
         window_->rows_.clear_reference();
         window_->dialogs_ = dialogs_;
+        window_->settings_.use_cache = use_cache_;
     }
 
     static void set_reference(int width, int height) {
@@ -195,10 +206,63 @@ protected:
     static void test_both() { window_->add_opposite_scale_direction_rows({}); }
     static Dialogs& dialogs() { return window_->dialogs_; }
     static void show_tab(int tab) { window_->tabs_->setCurrentIndex(tab); }
+    static QPushButton* cancel_button() { return window_->cancel_button_; }
+    static WaitingNote* reads_note() { return window_->reads_note_; }
+
+    // A test video's row as it is added, before it is read (`answers` reads
+    // it: start_fake_read), asking for PSNR
+    // alone (no GPU check to wait for).
+    static int add_unread_row(const char* path, int batch) {
+        window_->read_batches_[batch].unread.insert(QString::fromUtf8(path));
+        const int row = window_->add_table_row(path);
+        window_->set_row_status(row, RowState::reading);
+        RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
+        for (const MetricDefinition& metric : metrics()) {
+            if (metric.ffmpeg_binding) {
+                data.options.set_metric_enabled(metric.key, metric.key == "psnr");
+            }
+        }
+        data.extra_metric_keys.clear();
+        data.options.vmaf_on_gpu = false;
+        data.options.gpu_decode = false;  // no asking FFmpeg which GPU decoders it has
+        return row;
+    }
+    // A read of videos under way, as start_read lists one: its answers are
+    // the test's to give, through what the window makes of them.
+    static ReadAnswers start_fake_read(int& batch) {
+        batch = window_->next_read_batch_++;
+        window_->read_batches_[batch].reads = test_session().videos().read({}, ReadRules{});
+        return window_->batch_answers(batch, {.probed = [](const Probed& probed) { window_->on_probed(probed); },
+                                              .lane_probed = [] { window_->on_lane_probed(); }});
+    }
+    // The reference read again: every unscored row's state is reset, the
+    // rows still being read included.
+    static void reference_read_again() { window_->check_rows_against_new_source(window_->rows_.reference()->path); }
+    // `path` read as the reference's size; or not read, with `error`.
+    static Probed read(const char* path, const QString& error = QString()) {
+        Probed probed{QString::fromUtf8(path), std::nullopt, error};
+        if (error.isEmpty()) {
+            VideoInfo info = *window_->rows_.reference();
+            info.path = path;
+            probed.info = info;
+        }
+        return probed;
+    }
+    // Whether a run has started, and with how many videos.
+    // The next run faked (nothing scored), with no saved scores looked up
+    // before it (each video read is looked up again: a wait of its own).
+    static void fake_the_run() {
+        window_->fake_run_ = FakeRun::endless;
+        window_->settings_.use_cache = false;
+    }
+    static void no_fake_run() { window_->fake_run_ = FakeRun::none; }
+    static bool run_started() { return window_->run_ != nullptr; }
+    static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
     static int shown_tab() { return window_->tabs_->currentIndex(); }
 
     static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
+    bool use_cache_ = true;  // and Settings' saved scores
 };
 
 MainWindow* CantStartTest::window_ = nullptr;
@@ -320,6 +384,87 @@ TEST_F(CantStartTest, FromAnotherTabTheVideosTabIsShown) {
     ASSERT_NE(Callout::current(), nullptr);
     EXPECT_EQ(shown_tab(), tab_videos);
     EXPECT_TRUE(run_button()->isVisible());
+}
+
+// Calculate metrics while a checked video is still read: the click is kept,
+// said beside the buttons with the count, Calculate grayed and Cancel not; it
+// counts down as videos are read, and the run starts by itself once the last
+// is.
+TEST_F(CantStartTest, AClickWhileVideosAreReadStartsTheRunOnceTheyAre) {
+    set_reference(640, 360);
+    int batch = 0;
+    ReadAnswers answers = start_fake_read(batch);
+    add_unread_row("C:/clips/crf20.mkv", batch);
+    add_unread_row("C:/clips/crf22.mkv", batch);
+    reference_read_again();  // as a reference read after the videos were added does
+    fake_the_run();
+    run_button()->click();
+    EXPECT_EQ(Callout::current(), nullptr);  // nothing to say "no" to
+    EXPECT_FALSE(run_started());
+    EXPECT_TRUE(reads_note()->isVisible());
+    EXPECT_EQ(reads_note()->text(), "Starts by itself once 2 videos are read");
+    EXPECT_FALSE(run_button()->isEnabled());
+    EXPECT_TRUE(cancel_button()->isEnabled());
+
+    answers.probed(read("C:/clips/crf20.mkv"));
+    settle();
+    EXPECT_EQ(reads_note()->text(), "Starts by itself once 1 video is read");
+    EXPECT_FALSE(run_started());
+
+    answers.probed(read("C:/clips/crf22.mkv"));
+    answers.lane_probed();
+    settle();
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(run_videos(), 2U);
+    EXPECT_FALSE(reads_note()->isVisible());
+}
+
+// Cancel while it waits: the run asked for is dropped, and the videos read
+// afterwards start nothing.
+TEST_F(CantStartTest, CancelDropsTheRunThatWaitsForTheVideos) {
+    set_reference(640, 360);
+    int batch = 0;
+    ReadAnswers answers = start_fake_read(batch);
+    add_unread_row("C:/clips/crf20.mkv", batch);
+    fake_the_run();
+    run_button()->click();
+    ASSERT_TRUE(reads_note()->isVisible());
+    cancel_button()->click();
+    EXPECT_FALSE(reads_note()->isVisible());
+    EXPECT_TRUE(run_button()->isEnabled());
+    EXPECT_FALSE(cancel_button()->isEnabled());
+
+    answers.probed(read("C:/clips/crf20.mkv"));
+    answers.lane_probed();
+    settle();
+    EXPECT_FALSE(run_started());
+    no_fake_run();
+}
+
+// A video that can't be read: once the reads are done, the run starts with
+// the others, the unreadable one left out as plan_jobs leaves one out (asked
+// about, as it is when the click comes after the reads).
+TEST_F(CantStartTest, AVideoThatCannotBeReadIsLeftOutOfTheRunThatWaited) {
+    set_reference(640, 360);
+    int batch = 0;
+    ReadAnswers answers = start_fake_read(batch);
+    add_unread_row("C:/clips/crf20.mkv", batch);
+    add_unread_row("C:/clips/broken.mkv", batch);
+    QStringList asked;
+    dialogs().ask = [&asked](const QString& title, const QString& text) {
+        asked << title + ": " + text;
+        return true;  // Calculate the rest
+    };
+    fake_the_run();
+    run_button()->click();
+    answers.probed(read("C:/clips/crf20.mkv"));
+    answers.probed(read("C:/clips/broken.mkv", "Invalid data found when processing input"));
+    answers.lane_probed();
+    settle();
+    ASSERT_EQ(asked.size(), 1);
+    EXPECT_TRUE(asked.front().contains("broken.mkv")) << asked.front().toStdString();
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(run_videos(), 1U);
 }
 
 }  // namespace vml::app

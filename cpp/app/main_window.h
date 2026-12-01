@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "callout.h"
+#include "waiting_note.h"
 #include "dialogs.h"
 #include "export_indicator.h"
 #include "export_panel.h"
@@ -461,6 +462,9 @@ private:
     // Starts reading `paths` as `scan` says (read_batches_), with `answers`;
     // returns the read's number, by which it is found while it runs.
     int start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers);
+    // `answers` as read `batch` gives them: its state in read_batches_ kept,
+    // and a run waiting for the videos told (reads_progressed).
+    ReadAnswers batch_answers(int batch, ReadAnswers answers);
     // Whether any read, or read `batch`, still reads videos (not only their
     // rates); and that read cancelled, if it still runs.
     bool reading_videos() const;
@@ -851,6 +855,17 @@ private:
     // before the run. False when the question was cancelled: the run does not start.
     bool settle_frame_rates(const std::vector<int>& checked);
     bool wait_for_saved_scores();
+    // Whether the run waits for videos still being read: the reference, or a
+    // checked row's video (being_read: one its read has still to answer
+    // for), videos_awaited of them, said beside
+    // the buttons; reads_progressed starts the run once none is left, and
+    // stop_waiting_for_reads drops the run asked for.
+    bool wait_for_reads(const std::vector<int>& checked);
+    bool being_read(const RowData& row_data) const;
+    int videos_awaited(const std::vector<int>& checked) const;
+    void show_videos_awaited(int count);
+    void reads_progressed();
+    void stop_waiting_for_reads();
     void stop_waiting_for_saved_scores();
     // While a run waits for something before it starts: Run off, Cancel on,
     // and the status line saying what (put back after, unless it changed).
@@ -916,9 +931,12 @@ private:
     // The reads of videos under way (start_read), by number, each until its
     // last answer; and whether every video of it has been read (its lane
     // taken), after which it only samples rates, which nothing waits for.
+    // The videos it has still to answer for (as start_read was given them):
+    // what a run waits for (being_read).
     struct ReadBatch {
         std::shared_ptr<VideoReads> reads;
         bool lane_taken = false;
+        std::set<QString> unread;
     };
     std::map<int, ReadBatch> read_batches_;
     int next_read_batch_ = 0;
@@ -1120,6 +1138,10 @@ private:
     // Whether a run asked for waits for the saved scores of rows whose film
     // grain choice changed (settle_film_grain).
     bool run_waits_for_saved_scores_ = false;
+    // A run asked for while the videos it needs were still being read, and
+    // the line beside the buttons that says it will start (wait_for_reads).
+    bool run_waits_for_reads_ = false;
+    WaitingNote* reads_note_ = nullptr;
     // The Settings tab, and the latest check of FFmpeg, which it shows.
     SavedResultsPanel* saved_results_panel_ = nullptr;
     // Built when first wanted (settings_panel()): nullptr until then. What

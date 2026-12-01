@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Il preset CVVDP \"{name}\" è stato salvato. I video aggiunti da ora lo usano (modificabile nelle Impostazioni); sceglilo nell'elenco Display CVVDP per usarlo per i video selezionati.",
   "Deleted the CVVDP preset \"{name}\".": "Il preset CVVDP \"{name}\" è stato eliminato.",
   "Select VMAF model file (.json)": "Seleziona file di modello VMAF (.json)",
-  "Still reading reference": "Lettura del riferimento in corso",
-  "Wait for the reference video to finish loading.": "Attendi che il video di riferimento finisca di caricarsi.",
-  "Still reading videos": "Lettura dei video in corso",
-  "Wait for every checked test video to finish loading before running.": "Attendi che tutti i video di prova spuntati finiscano di caricarsi prima di avviare.",
   "Queued": "In coda",
   "Canceling...": "Annullamento...",
   "Resume": "Riprendi",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Conteggio dei fotogrammi del {count} video già valutato…", "Conteggio dei fotogrammi dei {count} video già valutati…"],
   "Replace the {count} video with the comparison's?": ["Sostituire il {count} video con quelli del confronto?", "Sostituire i {count} video con quelli del confronto?"],
   "Replace the reference and the {count} video with the comparison's?": ["Sostituire il riferimento e il {count} video con quelli del confronto?", "Sostituire il riferimento e i {count} video con quelli del confronto?"],
-  "Not reopened: {names} is no longer there.": ["Non riaperto: {names} non esiste più.", "Non riaperti: {names} non esistono più."]
+  "Not reopened: {names} is no longer there.": ["Non riaperto: {names} non esiste più.", "Non riaperti: {names} non esistono più."],
+  "Starts by itself once {count} video is read": ["Parte da solo appena sarà letto {count} video", "Parte da solo appena saranno letti {count} video"]
  }
 }

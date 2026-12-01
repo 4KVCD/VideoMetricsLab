@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Zapisano profil CVVDP „{name}”. Wideo dodawane od teraz go używają (można to zmienić w Ustawieniach); wybierz go na liście Wyświetlacz CVVDP, aby użyć go dla zaznaczonych wideo.",
   "Deleted the CVVDP preset \"{name}\".": "Usunięto profil CVVDP „{name}”.",
   "Select VMAF model file (.json)": "Wybierz plik modelu VMAF (.json)",
-  "Still reading reference": "Referencja jest jeszcze wczytywana",
-  "Wait for the reference video to finish loading.": "Poczekaj, aż wideo referencyjne się wczyta.",
-  "Still reading videos": "Wideo są jeszcze wczytywane",
-  "Wait for every checked test video to finish loading before running.": "Przed uruchomieniem poczekaj, aż wszystkie zaznaczone wideo testowe się wczytają.",
   "Queued": "W kolejce",
   "Canceling...": "Anulowanie...",
   "Resume": "Wznów",
@@ -1801,6 +1797,7 @@
   "Counting the frames of the {count} video scored already…": ["Liczenie klatek {count} już ocenionego wideo…", "Liczenie klatek {count} już ocenionych wideo…", "Liczenie klatek {count} już ocenionych wideo…"],
   "Replace the {count} video with the comparison's?": ["Zastąpić {count} wideo tym z porównania?", "Zastąpić {count} wideo tymi z porównania?", "Zastąpić {count} wideo tymi z porównania?"],
   "Replace the reference and the {count} video with the comparison's?": ["Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?"],
-  "Not reopened: {names} is no longer there.": ["Nie otwarto ponownie: {names} już nie istnieje.", "Nie otwarto ponownie: {names} już nie istnieją.", "Nie otwarto ponownie: {names} już nie istnieją."]
+  "Not reopened: {names} is no longer there.": ["Nie otwarto ponownie: {names} już nie istnieje.", "Nie otwarto ponownie: {names} już nie istnieją.", "Nie otwarto ponownie: {names} już nie istnieją."],
+  "Starts by itself once {count} video is read": ["Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo"]
  }
 }
