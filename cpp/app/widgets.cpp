@@ -178,12 +178,17 @@ void CheckableHeaderView::mouseDoubleClickEvent(QMouseEvent* event) {
 // the viewport is nothing: the cells on screen would go stale. Its heading is
 // a FrozenHeader of its own, over the table's header.
 //
-// It only shows: whatever is done over it (presses, drags, drops, the wheel,
+// It only shows: whatever is done over it (presses, mouse moves, the wheel,
 // a context menu, a tooltip) is passed on to the table, at the same place in
 // the table's viewport, and the table then finds the cell drawn here
 // (indexAt, visualRect). One view then holds the selection's anchor, the
 // pressed cell and the drag, wherever the user clicks. Its own hover stays
 // its own, for the cells it draws; a mouse move passed on brings the table's.
+// Drags and drops it does not take at all: Qt hands them to the first widget
+// under the mouse that takes them, the table, at its own coordinates. Passed
+// on, they came straight back: Qt sends a drag's moves and its drop to the
+// widget that took its start, which was this view, and the app overflowed
+// its stack and closed.
 class FrozenColumnsView : public QTableView {
 public:
     explicit FrozenColumnsView(FillColumnTable& table) : QTableView(table.viewport()), table_(table) {}
@@ -222,27 +227,6 @@ protected:
                 QHelpEvent moved(help->type(), to_table(help->pos()), help->globalPos());
                 return pass_on(event, moved);
             }
-            case QEvent::DragEnter: {
-                auto* drag = static_cast<QDragEnterEvent*>(event);
-                QDragEnterEvent moved(drag_to_table(drag), drag->possibleActions(), drag->mimeData(),
-                                      drag->buttons(), drag->modifiers());
-                return pass_on_drop(drag, moved);
-            }
-            case QEvent::DragMove: {
-                auto* drag = static_cast<QDragMoveEvent*>(event);
-                QDragMoveEvent moved(drag_to_table(drag), drag->possibleActions(), drag->mimeData(),
-                                     drag->buttons(), drag->modifiers());
-                return pass_on_drop(drag, moved);
-            }
-            case QEvent::Drop: {
-                auto* drop = static_cast<QDropEvent*>(event);
-                QDropEvent moved(to_table(drop->position()), drop->possibleActions(), drop->mimeData(),
-                                 drop->buttons(), drop->modifiers());
-                return pass_on_drop(drop, moved);
-            }
-            case QEvent::DragLeave:  // no position
-                QCoreApplication::sendEvent(table_.viewport(), event);
-                return true;
             default:
                 return QTableView::viewportEvent(event);
         }
@@ -258,33 +242,11 @@ private:
     QPointF to_table(QPointF position) const { return position + viewport()->mapTo(table_.viewport(), QPoint()); }
     QPoint to_table(QPoint position) const { return position + viewport()->mapTo(table_.viewport(), QPoint()); }
 
-    // A drag's point, on the table's viewport. The drag events are made from
-    // a QPointF since Qt 6.12, which deprecates the QPoint they took before.
-    // The return type is named: clang does not take a deduced one in
-    // viewportEvent, above its definition.
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-    using DragPoint = QPointF;
-#else
-    using DragPoint = QPoint;
-#endif
-    DragPoint drag_to_table(const QDropEvent* drag) const {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
-        return to_table(drag->position());
-#else
-        return to_table(drag->position().toPoint());
-#endif
-    }
-
     // Sends `moved`, the table's copy of `event`, to the table's viewport,
     // and gives `event` its answer.
     bool pass_on(QEvent* event, QEvent& moved) {
         QCoreApplication::sendEvent(table_.viewport(), &moved);
         event->setAccepted(moved.isAccepted());
-        return true;
-    }
-    bool pass_on_drop(QDropEvent* event, QDropEvent& moved) {
-        pass_on(event, moved);
-        event->setDropAction(moved.dropAction());  // the drag shows it, and the drop reports it
         return true;
     }
 
@@ -642,9 +604,8 @@ void FillColumnTable::freeze_leading_columns(int count) {
     // has the focus.
     view->setFocusPolicy(Qt::NoFocus);
     view->setFocusProxy(this);
-    // Drops and hovering reach frozen_'s viewport first (FrozenColumnsView).
-    view->setAcceptDrops(true);
-    view->viewport()->setAcceptDrops(true);
+    // Hovering reaches frozen_'s viewport first (FrozenColumnsView); drags
+    // pass through it to the table.
     view->viewport()->setAttribute(Qt::WA_Hover, viewport()->testAttribute(Qt::WA_Hover));
     view->viewport()->setMouseTracking(viewport()->hasMouseTracking());
 

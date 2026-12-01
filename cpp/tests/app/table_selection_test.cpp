@@ -483,5 +483,38 @@ TEST_F(VideosHeading, AQuickSecondClickSortsAgain) {
     EXPECT_EQ(names(), descending);              // and nothing sorted
 }
 
+// Files dragged over the frozen columns (the tick box and File name) and
+// dropped there are dropped on the table. The frozen view took the drag and
+// passed it on, and Qt handed each of its moves straight back to the view,
+// the widget that took its start: the app overflowed its stack and closed,
+// on any drag over File name, a test video's row or a file from outside.
+TEST(TableSelection, FilesDroppedOnTheFrozenColumnsReachTheTable) {
+    FillColumnTable table(4, frozen_test_columns, 1, all_but_the_file_name());
+    table.setDragEnabled(true);  // as MainWindow sets up the Videos table
+    table.setDragDropMode(QAbstractItemView::DragDrop);
+    set_up_like_the_videos_table(table, QSize(500, 200));
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&table));
+    auto* frozen = table.findChild<QTableView*>(QStringLiteral("frozenColumns"));
+    ASSERT_NE(frozen, nullptr);
+    QSignalSpy dropped(&table, &FillColumnTable::filesDropped);
+    QMimeData files;
+    files.setUrls({QUrl::fromLocalFile(QCoreApplication::applicationFilePath())});
+    // Over a File name cell, sent where the system's drag sends it: the
+    // widget under the mouse, which hands it up to the one that takes drops.
+    const QPointF name = frozen->viewport()->mapFrom(
+        table.viewport(), table.visualRect(table.model()->index(1, 1)).center());
+    QDragEnterEvent enter(name, Qt::CopyAction, &files, Qt::NoButton, {});
+    QCoreApplication::sendEvent(frozen->viewport(), &enter);
+    EXPECT_TRUE(enter.isAccepted());
+    QDragMoveEvent move(name, Qt::CopyAction, &files, Qt::NoButton, {});
+    QCoreApplication::sendEvent(frozen->viewport(), &move);
+    EXPECT_TRUE(move.isAccepted());
+    QDropEvent drop(name, Qt::CopyAction, &files, Qt::NoButton, {});
+    QCoreApplication::sendEvent(frozen->viewport(), &drop);
+    EXPECT_TRUE(drop.isAccepted());
+    QCoreApplication::processEvents();  // said once the drop has returned (issue #202)
+    EXPECT_EQ(dropped.count(), 1);
+}
+
 }  // namespace
 }  // namespace vml::app
