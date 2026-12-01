@@ -87,6 +87,10 @@ protected:
         return panel.chart->series_.at(entry(panel, row).series).marks.size();
     }
     static QCheckBox* frame_types_box(const BitratePanel& panel) { return panel.frame_types_box; }
+    // The row's line as drawn now: gone once the lines are drawn again (refresh_plot).
+    static std::weak_ptr<const void> drawn_line(const BitratePanel& panel, std::size_t row) {
+        return panel.chart->series_.at(entry(panel, row).series).owner;
+    }
     static void mark_reference(BitratePanel& panel, std::size_t row) { panel.entries_.at(row).second.reference = true; }
     static QString export_title(const BitratePanel& panel) { return panel.export_title(); }
     static ExportTable export_table(const BitratePanel& panel) { return panel.export_table(); }
@@ -794,6 +798,46 @@ TEST_F(BitratePanelTest, AFileReadBeforeIsShownAsSavedNotReadAgain) {
     EXPECT_EQ(entry(*panel, 0).state, BitrateState::complete) << entry(*panel, 0).error.toStdString();
     ASSERT_TRUE(entry(*panel, 0).data);
     EXPECT_EQ(cell(*panel, 0, col_average).toStdString(), "16 kb/s");
+}
+
+// Every saved-scores lookup hands each row's files over again
+// (MainWindow::on_saved_found): the files listed and read already are not
+// read or drawn again, and a new file adds its row, with no line until read.
+TEST_F(BitratePanelTest, ALookupOverFilesListedDrawsNoLineAgain) {
+    VideoColors colors;
+    auto panel = make_panel(colors, "no-such-ffprobe");
+    const test::Folder folder;
+    std::vector<VideoInfo> infos;
+    for (const char* name : {"reference.mkv", "crf20.mkv", "crf22.mkv"}) {
+        VideoInfo info;
+        info.path = folder / name;
+        std::ofstream(info.path) << "an encode";
+        infos.push_back(info);
+    }
+    panel->add_files({infos[0].path, infos[1].path, infos[2].path});
+    for (const VideoInfo& info : infos) {
+        analyzed(*panel, info.path, two_seconds(info.path));
+    }
+    const std::weak_ptr<const void> line = drawn_line(*panel, 0);
+    ASSERT_FALSE(line.expired());
+
+    panel->add_and_analyze({infos[0], infos[1]});  // a row read
+    panel->add_and_analyze({infos[0]});            // a row not read yet: its file without details
+    panel->add_files({infos[2].path}, {}, true);
+    EXPECT_FALSE(line.expired());
+    EXPECT_TRUE(idle(*panel));  // nothing read again
+
+    panel->add_and_analyze({infos[0]});
+    panel->add_files({folder / "crf24.mkv"}, {}, true);
+    EXPECT_EQ(panel->table->rowCount(), 4);
+    EXPECT_FALSE(line.expired());
+    const QDeadlineTimer deadline(10'000);  // a safeguard: the failed read takes milliseconds
+    while (!idle(*panel) && !deadline.hasExpired()) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(1);
+    }
+    QApplication::processEvents();
+    EXPECT_TRUE(line.expired());  // drawn again once crf24.mkv was tried (on_failed)
 }
 
 }  // namespace vml::app
