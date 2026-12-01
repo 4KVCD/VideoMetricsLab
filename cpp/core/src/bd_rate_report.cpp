@@ -10,6 +10,7 @@
 #include "vml/bd_rate.h"
 #include "vml/build_info.h"
 #include "vml/csv_rows.h"
+#include "vml/frame_range.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
@@ -294,16 +295,20 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
         const auto found = video.find(key);
         return found != video.end() && !found->is_null();
     };
-    if (const auto whole = video.find("whole_file"); whole != video.end() && *whole == false) {
+    const auto whole = video.find("whole_file");
+    const bool whole_said = whole != video.end() && whole->is_boolean();
+    if (whole_said && *whole == false) {
         return std::nullopt;
     }
     if (marked("resolution_test") || marked("variant_of")) {
         return std::nullopt;
     }
     if (const auto settings = video.find("settings"); settings != video.end() && settings->is_object()) {
-        // {"whole": true, ...} for the whole file; a part's has "whole": false.
-        if (const auto range = settings->find("range");
-            range != settings->end() && range->is_object() && !range->value("whole", true)) {
+        // {"whole": true, ...} for the whole file; a part's has "whole": false. An entry's own
+        // whole_file says it first: a range of all of the test video's frames is its whole file
+        // (scores_cover_whole_test).
+        if (const auto range = settings->find("range"); !whole_said && range != settings->end() &&
+                                                         range->is_object() && !range->value("whole", true)) {
             return std::nullopt;
         }
         if (const auto scaling = settings->find("scaling");
@@ -461,11 +466,56 @@ std::string rate_table_csv(const RateTable& table) {
     return text;
 }
 
+bool metric_covers_whole_test(const ComparisonResult& result, const std::string& key) {
+    // The metric's frames (range_frames: [start, end], null to the end) from the test video's first to its
+    // last within durations_match's tolerance (a tenth of a second or two frames): an aligned pair's common
+    // length, where the test is the shorter video, is all of it. CVVDP scores whole seconds, so its part of
+    // that range ends at the nearest second (cvvdp_seconds), as in a run with no range: that is all of it too.
+    const FrameMetricResult* scored = result.metric_results.frame(key);
+    const SequenceMetricResult* whole = scored == nullptr ? result.metric_results.sequence(key) : nullptr;
+    if (scored == nullptr && whole == nullptr) {
+        return false;
+    }
+    const MetricProvenance& provenance = scored != nullptr ? scored->provenance : whole->provenance;
+    const auto marked = provenance.parameters.find("range_frames");
+    if (marked == provenance.parameters.end()) {
+        return true;  // the whole video
+    }
+    const VideoInfo& test = result.distorted_info;
+    const double fps = test.fps > 0 ? test.fps : result.fps;
+    const nlohmann::json range = nlohmann::json::parse(marked->second, nullptr, false);
+    if (fps <= 0 || !range.is_array() || range.size() != 2 || !range[0].is_number_integer() ||
+        range[0].get<long long>() != 0) {
+        return false;
+    }
+    if (!range[1].is_number_integer()) {
+        return true;  // to the end
+    }
+    const long long frames = test.estimated_frame_count();
+    long long end = frames;
+    if (key == "cvvdp") {
+        const auto [first, seconds_end] = compared_frames(cvvdp_seconds(ComparedRange{0, frames, true}, fps, frames),
+                                                          fps);
+        end = std::min(frames, seconds_end.value_or(frames));
+    }
+    const long long tolerance = std::max(2LL, std::llround(0.1 * fps));
+    return range[1].get<long long>() >= end - tolerance;
+}
+
+bool scores_cover_whole_test(const ComparisonResult& result) {
+    const std::vector<std::string> keys = result.metric_results.keys();
+    return !keys.empty() && std::ranges::all_of(keys, [&result](const std::string& key) {
+        return metric_covers_whole_test(result, key);
+    });
+}
+
 RateRefusal rate_refusal(const ComparisonResult& result) {
     if (result.resample_target) {
         return RateRefusal::resolution_test;
     }
-    if (scores_of_a_range(result)) {
+    // Each metric judged by its own range (CVVDP's whole seconds): one run's scores are of one range, so
+    // a score of only a part of the video makes the result a part's, as a whole.
+    if (scores_of_a_range(result) && !scores_cover_whole_test(result)) {
         return RateRefusal::range;
     }
     return result.distorted_info.bit_rate > 0 ? RateRefusal::none : RateRefusal::no_bitrate;

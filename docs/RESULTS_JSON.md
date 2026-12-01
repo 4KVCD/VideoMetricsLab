@@ -136,7 +136,7 @@ the `low` or `high` ones, and its `bands`.
 | `vmaf_model` | The VMAF model the result records. |
 | `reference_crop`, `test_crop` | The picture compared in each video (`x`, `y`, `width`, `height`), or `null` for the whole frame. |
 | `metrics` | Each metric's score and statistics (below). |
-| `whole_file` | Whether the scores are of the whole videos (`false` for a range), as the scores record it, so known for a saved run loaded into the window too. Only scores of the whole file go with its `bit_rate`. |
+| `whole_file` | Whether the scores are of the whole test video (`false` for a range, but `true` for a range of all of its frames: a pair lined up by content whose shorter test video is scored in full), as the scores record it, so known for a saved run loaded into the window too. Only scores of the whole file go with its `bit_rate`. |
 | `resolution_test` | For a resolution test, what the reference was scaled to and back (`label`, `width`, `scaler`); else `null`. Its `bit_rate` is the reference's. |
 | `variant_of` | For an entry that scores another entry's file another way, that file: the window's film grain twin, "Test both" companion or CVVDP on a further display listed apart; the command line's second comparison of a file with `--scale-to both` or `--film-grain both`. Else `null`. |
 | `cvvdp_display`, `cvvdp_displays` | The display CVVDP's score is for, and every display CVVDP was asked on or scored on: `display`, `score`, `display_parameters`, `cvvdp` (its full summary), `from_saved_scores` (with a score), for a further display its own `timings`, and on the command line `error` and `error_code` where it has no score. |

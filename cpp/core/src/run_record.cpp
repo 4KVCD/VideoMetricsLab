@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "vml/bd_rate_report.h"
 #include "vml/analysis_request.h"
 #include "vml/compared_range.h"
 #include "vml/metrics.h"
@@ -343,8 +344,10 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
         // From the scores themselves, so known without the run's settings
         // too: whether they are of the whole videos (rate_of_scores pairs
         // only those with the file's bitrate), and a resolution test, whose
-        // test video is the reference's own.
-        entry["whole_file"] = !scores_of_a_range(*result);
+        // test video is the reference's own. A range of all of the test
+        // video's frames (scores_cover_whole_test: a pair lined up by
+        // content, its shorter test video scored in full) is its whole file.
+        entry["whole_file"] = !scores_of_a_range(*result) || scores_cover_whole_test(*result);
         entry["resolution_test"] = result->resample_target ? Json{{"label", result->resample_target->label},
                                                                    {"width", result->resample_target->width},
                                                                    {"scaler", result->resample_target->scaler}}
