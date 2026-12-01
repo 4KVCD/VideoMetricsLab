@@ -38,7 +38,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--scaler {bicubic,lanczos,bilinear,spline}]
                                    [--resolution-test WIDTH[:SCALER]]
                                    [--duration SECONDS | --range START-END |
-                                   --frames FIRST-LAST]
+                                   --frames FIRST-LAST] [--align {auto,off}]
                                    [--colour {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
                                    [--fps RATE]
@@ -88,6 +88,39 @@ const char* const bitrate_usage = R"(usage: VideoMetricsLab-cli bitrate [-h] [--
                                    [--settings FILE | --no-settings]
                                    [--cache-dir FOLDER] [--no-save | --no-cache]
                                    VIDEO [VIDEO ...]
+)";
+
+const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
+                                 [--json FILE] [-q]
+                                 [--settings FILE | --no-settings]
+                                 [--cache-dir FOLDER] [--no-save | --no-cache]
+                                 REFERENCE TEST
+)";
+
+const char* const align_sections = R"(
+Lines TEST up with REFERENCE by their content, as compare --align auto does for a pair whose lengths differ: a window near each end of TEST is looked for in REFERENCE, offsets up to 30 s either way, past black and still frames, further windows by a share of the running time where an end says nothing sure, and each offset found confirmed by PSNR. Says whether they line up from the start (their common length can be scored), are offset, drift (frames dropped or added partway), or are not found, in a plain sentence and a table of the windows. The result is saved with the saved scores, so a pair is checked once.
+
+positional arguments:
+  REFERENCE             the reference video
+  TEST                  the test video
+
+options:
+  -h, --help            show this help message and exit
+  --black-bars {auto,source,none}
+                        how black bars are cut before comparing, as compare's
+                        (default auto)
+  --json FILE           also write the result as JSON to FILE; - prints the
+                        JSON instead of the text
+  -q, --quiet           no progress, only the result
+  --settings FILE       read the settings (FFmpeg's folder, the saved results'
+                        folder) from FILE in place of the app's
+  --no-settings         every setting at its default, whatever the app's say
+  --cache-dir FOLDER    the saved results' folder, in place of the settings'
+  --no-save             a saved result is read, a new one not saved
+  --no-cache            no saved result is read or saved
+
+exit codes: 0 they line up from the start, 1 anything else (offset, drift, not
+sure, no match) or the check failed, 2 a wrong command, 4 a video not read.
 )";
 
 const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--json FILE]
@@ -200,6 +233,7 @@ positional arguments:
     report    report the scores of run files (.metrics.json)
     target    find the rate or CRF at which encodes reach a score
     diff      how two runs' scores and weak segments differ
+    align     whether a test video lines up with its reference, by content
 
 options:
   -h, --help  show this help message and exit
@@ -281,6 +315,15 @@ options:
                         videos' end. CVVDP scores whole seconds: its part of
                         frames, or of a time not in whole seconds, is rounded
                         to the nearest seconds
+  --align {auto,off}    with auto, a test video whose length differs from the
+                        reference's (and nothing else: frame rates equal) is
+                        first lined up with it by content, as the align
+                        command does: lined up from the start, their common
+                        length is compared (a range of frames); offset,
+                        drifting, not sure or not found, it is not compared,
+                        and its error says what was found. With off, such a
+                        pair is refused as before (default: the app's, auto
+                        unless changed)
   --colour, --color {pq-bt2020,hlg-bt2020,bt709}
                         the colours of a video with no colour tags (y4m, say):
                         pq-bt2020 (HDR10), hlg-bt2020 or bt709 (SDR). A tagged
@@ -1657,6 +1700,7 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) {
                    parsed.scaler = choice(value, std::vector<std::string>(scalers.begin(), scalers.end()));
                }),
+        option({"--align"}, [&parsed](const std::string& value) { parsed.align = choice(value, {"auto", "off"}); }),
         option({"--duration"}, [&parsed](const std::string& value) { parsed.duration_ms = duration_ms(value); }),
         option({"--range"}, [&parsed](const std::string& value) { parsed.range_ms = time_range_ms(value); }),
         option({"--frames"}, [&parsed](const std::string& value) { parsed.frames = frame_span(value); }),
@@ -2112,7 +2156,8 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
              std::string command;
              try {
                  command = choice(values.front(),
-                                  {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff"});
+                                  {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff",
+                                   "align"});
              } catch (const ArgumentError& error) {
                  throw ArgumentError{"argument COMMAND: " + error.message};
              }
@@ -2183,6 +2228,25 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                      throw UsageError(std::string(diff_usage) + prog + ": error: argument " + *option +
                                       ": only with --segments, whose segments it shapes");
                  }
+             } else if (command == "align") {
+                 parsed.command = Command::align;
+                 AlignArguments& align = parsed.align;
+                 Parser parser;
+                 parser.actions = {
+                     help(std::string(align_usage) + align_sections),
+                     {{}, "REFERENCE", Nargs::one, true,
+                      [&align](const std::vector<std::string>& values) { align.reference = values.front(); }},
+                     {{}, "TEST", Nargs::one, true,
+                      [&align](const std::vector<std::string>& values) { align.test = values.front(); }},
+                     option({"--black-bars"},
+                            [&align](const std::string& value) {
+                                align.black_bars = choice(value, black_bars_words());
+                            }),
+                     option({"--json"}, [&align](const std::string& value) { align.json_path = value; }),
+                     flag({"-q", "--quiet"}, align.quiet),
+                 };
+                 add_profile_options(parser, align.profile, true);
+                 command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest);
              } else if (command == "bdrate") {
                  parsed.command = Command::bdrate;
                  const Parser parser = bdrate_parser(parsed.bdrate);

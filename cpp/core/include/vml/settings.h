@@ -157,6 +157,11 @@ struct Settings {
     // this, a file that states none is read through to count them. Off by
     // default: minutes for a film on a network drive.
     bool check_frame_counts = false;
+    // A test video whose length differs from the reference's (and nothing
+    // else) is lined up with it by content as it is added
+    // (pair_alignment.h): lined up from the start, its common length is
+    // scored. The command line's --align auto (its default) does the same.
+    bool align_by_content = true;
 
     bool check_for_updates = true;
     // Whether closing the window during a run asks first (the run stops):

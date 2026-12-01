@@ -127,6 +127,7 @@ the `low` or `high` ones, and its `bands`.
 | `gate` | Command line with `--require` or `--fail-on-segments` only: the video's quality gate. `passed` (whether no check failed) and `checks`, one for each `--require` rule in order, then `no weak segments`: `rule` (as written back, `vmaf.worst_1_percent>=90`), `metric` and `statistic` (not for the weak segments' check), `value` (the video's figure, or its number of weak segments; `null` where it has none), `passed` (`true`, `false`, or `null` for a metric that does not apply to the video, which does not fail the gate), and `why` where it failed with no value or does not apply. |
 | `failed_metrics`, `failed_metric_codes` | Each metric that failed and why, and (command line only) its [code](#codes). |
 | `from_saved_scores` | Whether the scores came from saved scores; `null` where the window does not know (a saved run). |
+| `alignment` | Command line only, `--align auto` (the default), for a test video whose length differs from the reference's (frame rates equal, no range given): how the two line up by content, as the `align` command finds it: `outcome` (`aligned`, `offset`, `drift`, `uncertain`, `no_match`), the plain `message`, `common_length_safe` (an `uncertain` one whose common length could be scored all the same: `--frames 0-N`, as its error says), the `offset` (test frame minus reference frame of one picture) and, for a drift, `end_offset` and `drift_between_test_frames`, each video's frames (`*_counted`: read to its end), `common_frames`, the `windows` tried and the PSNR `checks`, and `from_saved` (read from the saved results: checked before). `aligned`: the video is compared over `[0, common_frames)` (`settings`' range, in frames) and has the note `aligned_by_content`; any other outcome: not compared, `error_code` `not_aligned`. |
 | `stills` | Command line only, with `--stills`: each frame it made stills of, in frame order: `frame`, `time`, `from` (`"worst"` or `"segment"`), the `metrics` that chose it, the first one's `score` there, the weak `segment`'s index (in `weak_segments`' list) for `"segment"`, and the paths of its `reference`, `test` and `side_by_side` PNGs. |
 | `csv`, `frames_json`, `run_file`, `segment_files` | Command line only: where `--csv`, `--frames-json`, `--run-dir` and `--segments-dir` wrote this video's files (the `.<metrics>.segments.json`, then the `.csv`), for a script to find them under the names they were given (`--name`, or a number after a name taken). A further CVVDP display's entry in `cvvdp_displays` has its own `csv` and `run_file`. |
 | `width` ... `encoder_settings` | The test video's details (see [File details](#file-details)). |
@@ -259,6 +260,7 @@ does not know as the general case (an error, a failure, a note).
 | `unreadable` | `error_code` | FFmpeg could not read the video (no such file, or not a video). |
 | `no_metric` | `error_code` | None of the metrics asked for can be calculated for the video. |
 | `not_comparable` | `error_code` | The two videos cannot be compared as asked (their lengths differ, say). |
+| `not_aligned` | `error_code` | Its length differs from the reference's and, lined up by content (`--align auto`), it does not line up from the start: offset, drifting, not sure or not found (`alignment` says which), or the check failed. |
 | `run_failed` | `error_code` | The video's run failed as a whole. |
 | `timed_out` | `error_code`, `failed_metric_codes`, `metric_status` | `--video-timeout` stopped the video's run: what it had not finished. |
 | `reference_unreadable` | `error_code` | The reference could not be read. |
@@ -272,6 +274,7 @@ does not know as the general case (an error, a failure, a note).
 | `no_saved_score` | `metric_status` | Window only, not run: a video shown from saved scores that has none for the metric. |
 | `hdr_vmaf_colours` | `metric_status` | Not applicable: HDR VMAF scores PQ (HDR10) video, with colours libvmaf converts, only. |
 | `hdr_vmaf_resolution_test` | `metric_status` | Not applicable: HDR VMAF is not calculated in resolution tests. |
+| `aligned_by_content` | `note_codes` | Its length differs from the reference's, it lines up from the start (`alignment`), and its common length was compared. |
 | `gpu_fallback` | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship. |
 | `metric_left_out` | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
 | `not_applicable` | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |

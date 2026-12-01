@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/align.schema.json",
+  "title": "VideoMetricsLab alignment (align-1)",
+  "description": "align --json: whether a test video lines up with its reference by content (the alignment compare --align auto makes of a pair whose lengths differ).",
+  "type": "object",
+  "required": [
+    "app",
+    "version",
+    "commit",
+    "format",
+    "reference",
+    "test",
+    "black_bars",
+    "common_range_frames",
+    "alignment"
+  ],
+  "properties": {
+    "app": {
+      "const": "VideoMetricsLab"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "format": {
+      "const": "align-1"
+    },
+    "reference": {
+      "$ref": "#/$defs/video"
+    },
+    "test": {
+      "$ref": "#/$defs/video"
+    },
+    "black_bars": {
+      "enum": [
+        "auto",
+        "source",
+        "none"
+      ]
+    },
+    "common_range_frames": {
+      "description": "Lined up from the start: the frames compare --align auto compares, [first, end). Null otherwise.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "integer"
+      }
+    },
+    "alignment": {
+      "$ref": "#/$defs/alignment"
+    }
+  },
+  "$defs": {
+    "video": {
+      "type": "object",
+      "required": [
+        "path",
+        "width",
+        "height",
+        "fps",
+        "length_s",
+        "frames_estimated"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "fps": {
+          "type": "number"
+        },
+        "length_s": {
+          "type": "number"
+        },
+        "frames_estimated": {
+          "type": "integer"
+        }
+      }
+    },
+    "alignment": {
+      "type": "object",
+      "required": [
+        "outcome",
+        "message",
+        "common_length_safe",
+        "offset",
+        "end_offset",
+        "drift_between_test_frames",
+        "fps",
+        "reference_frames",
+        "reference_frames_counted",
+        "test_frames",
+        "test_frames_counted",
+        "common_frames",
+        "windows",
+        "checks",
+        "seconds",
+        "from_saved"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "aligned",
+            "offset",
+            "drift",
+            "uncertain",
+            "no_match"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "common_length_safe": {
+          "type": "boolean"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "end_offset": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "drift_between_test_frames": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer"
+          }
+        },
+        "fps": {
+          "type": "number"
+        },
+        "reference_frames": {
+          "type": "integer"
+        },
+        "reference_frames_counted": {
+          "type": "boolean"
+        },
+        "test_frames": {
+          "type": "integer"
+        },
+        "test_frames_counted": {
+          "type": "boolean"
+        },
+        "common_frames": {
+          "type": "integer"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "place",
+              "test_frames",
+              "reference_frames",
+              "offsets",
+              "verdict",
+              "offset",
+              "score",
+              "spatial",
+              "temporal",
+              "runner_up",
+              "runner_up_offset",
+              "neighbour",
+              "overlap",
+              "content_share"
+            ],
+            "properties": {
+              "place": {
+                "type": "string"
+              },
+              "test_frames": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "reference_frames": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "offsets": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "verdict": {
+                "enum": [
+                  "trusted",
+                  "ambiguous",
+                  "no_match",
+                  "no_content"
+                ]
+              },
+              "offset": {
+                "type": "integer"
+              },
+              "score": {
+                "type": "number"
+              },
+              "spatial": {
+                "type": "number"
+              },
+              "temporal": {
+                "type": "number"
+              },
+              "runner_up": {
+                "type": "number"
+              },
+              "runner_up_offset": {
+                "type": "integer"
+              },
+              "neighbour": {
+                "type": "number"
+              },
+              "overlap": {
+                "type": "integer"
+              },
+              "content_share": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "place",
+              "offset",
+              "test_first",
+              "frames",
+              "psnr_y",
+              "psnr_y_offset_minus_1",
+              "psnr_y_offset_plus_1",
+              "passed"
+            ],
+            "properties": {
+              "place": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer"
+              },
+              "test_first": {
+                "type": "integer"
+              },
+              "frames": {
+                "type": "integer"
+              },
+              "psnr_y": {
+                "type": "number"
+              },
+              "psnr_y_offset_minus_1": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "psnr_y_offset_plus_1": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "passed": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "seconds": {
+          "type": "number"
+        },
+        "from_saved": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "align.h"
 #include "bdrate.h"
 #include "bitrate.h"
 #include "devices.h"
@@ -537,6 +538,55 @@ TEST(Schemas, DiffTakesSavedSegmentsAsSavedShowDoes) {
     arguments.output.quiet = true;
     EXPECT_THROW(diff(arguments, Settings{}), UsageError);
     std::filesystem::remove_all(folder);
+}
+
+// A pair lined up by content: align's JSON (lined up, and not) and compare's
+// video with its alignment, each holding to its schema.
+TEST(Schemas, AlignmentsHoldToTheirSchemas) {
+    Alignment alignment;
+    alignment.outcome = Alignment::Outcome::aligned;
+    alignment.fps = 24;
+    alignment.reference_frames = 1872;
+    alignment.test_frames = 1848;
+    alignment.reference_counted = alignment.test_counted = true;
+    alignment.common_frames = 1848;
+    WindowMatch start;
+    start.place = "start";
+    start.test_end = 480;
+    start.reference_end = 1200;
+    start.offset_min = -720;
+    start.offset_max = 720;
+    start.verdict = WindowMatch::Verdict::trusted;
+    start.score = 1.0;
+    alignment.windows = {start};
+    alignment.checks = {{"start", 0, 216, 48, 39.5, 24.4, std::nullopt, true}};
+    VideoInfo reference;
+    reference.path = "Y:/vml-test/align-step1/reference.mkv";
+    reference.fps = 24;
+    reference.duration = 78;
+    VideoInfo test = reference;
+    test.path = "Y:/vml-test/align-step1/aligned_short_end.mkv";
+    test.duration = 77;
+    PairAlignment found{alignment, true, ComparedRange{0, 1848, true}, alignment_message(alignment)};
+    const nlohmann::ordered_json lined_up = align_document(reference, test, "auto", found);
+    EXPECT_EQ(lined_up["common_range_frames"], nlohmann::ordered_json::array({0, 1848}));
+    EXPECT_EQ(lined_up["alignment"]["from_saved"], true);
+    EXPECT_EQ(schema_errors("align", lined_up), std::vector<std::string>{});
+    alignment.outcome = Alignment::Outcome::drift;
+    alignment.end_offset = -12;
+    alignment.drift_between = std::pair(672LL, 1272LL);
+    alignment.common_frames = 0;
+    const nlohmann::ordered_json drift =
+        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, ""});
+    EXPECT_TRUE(drift["common_range_frames"].is_null());
+    EXPECT_EQ(schema_errors("align", drift), std::vector<std::string>{});
+
+    std::vector<TestVideo> videos{scored_video()};
+    videos[0].alignment = alignment_json(found.alignment);
+    videos[0].alignment["from_saved"] = false;
+    const nlohmann::ordered_json results = results_document(VideoInfo{}, videos, summarize(videos), false);
+    EXPECT_EQ(results["videos"][0]["alignment"]["outcome"], "aligned");
+    EXPECT_EQ(schema_errors("results", results), std::vector<std::string>{});
 }
 
 }  // namespace

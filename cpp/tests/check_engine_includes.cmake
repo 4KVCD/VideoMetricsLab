@@ -22,6 +22,7 @@ set(allowed
     "crop_detect cli/compare.cpp"
     "ffprobe app/bitrate_panel.cpp"
     "ffprobe app/dialogs.cpp"
+    "ffprobe cli/align.cpp"
     "ffprobe cli/arguments.cpp"
     "ffprobe cli/bitrate.cpp"
     "ffprobe cli/compare.cpp"

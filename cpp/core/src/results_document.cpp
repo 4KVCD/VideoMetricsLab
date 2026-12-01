@@ -136,6 +136,9 @@ Json results_entry(const ResultsEntry& video) {
         }
         entry["segment_files"] = files;
     }
+    if (!video.alignment.is_null()) {
+        entry["alignment"] = video.alignment;
+    }
     if (!video.stills.is_null()) {
         entry["stills"] = video.stills;
     }

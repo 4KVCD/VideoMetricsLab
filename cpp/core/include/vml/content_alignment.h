@@ -1,0 +1,312 @@
+// Lining up a reference and a test video whose lengths differ, by their
+// content (KI-28's first step): whether the two show the same pictures at the
+// same frame numbers from their start, so that the length they have in
+// common can be scored as a range of frames. Other outcomes (an offset, a
+// drift, no match) are found and said, not scored.
+//
+// A short window of the test video (20 s) near its start, and another near its
+// end, is looked for in the reference over a generous range of offsets (30 s
+// either way). Each frame is reduced to a fingerprint: its luma, cropped as
+// the pair is compared (so a letterboxed reference meets an encode cut to its
+// picture) and scaled to 64x36 (so a 4K reference meets a 1080p encode). Two
+// frames' likeness is 2 a.b / (|a|^2 + |b|^2) of their fingerprints less their
+// means (the picture: "spatial") and of their differences from the frame
+// before (the motion: "temporal"), summed over the window weighted by
+// energy: 1 for the same pictures, about 0 for unrelated ones. The temporal
+// part is sharp to the frame where there is motion and a cut; the spatial
+// part says whether the pictures are the same at all.
+//
+// An offset is trusted where its score is good in absolute terms and clearly
+// ahead of the best offset more than a few frames away (a static shot, a
+// logo, credits or a repeating pattern score alike at many offsets). An end
+// that is not trusted (black, logos, credits, or nothing found) tries further
+// windows placed by a share of the running time (10 % then 25 % for the
+// start, 90 % then 75 % for the end), even when neither end found anything.
+// Both ends in step is not enough (a frame dropped and another repeated later
+// leave them so): windows at 25, 50 and 75 % of the shorter length must not
+// be trusted at another offset. The offsets found are confirmed by PSNR of
+// the luma at that offset, taken where the window moves most, which must be a
+// peak against its two neighbours. All windows lie in the length both videos
+// have; a video read from its start for want of a seek is decoded once for
+// its end and middle windows, and once for the PSNR checks' frames.
+//
+// Offsets count frames as the runs do (frame_sync.h: from each video's first
+// frame): test frame number minus reference frame number of one picture. A
+// test with 36 frames more at its start has offset +36; a test cut 48 frames
+// into the reference's start has offset -48. A window read from partway into
+// a video is numbered as a run numbers it: from a seek only where the file
+// proves its pictures' numbers (ffmpeg_range_seek, range_seek.h), otherwise
+// decoded from the video's start, never guessed from a seek's timestamps.
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "vml/cancel.h"
+#include "vml/compared_range.h"
+#include "vml/video.h"
+
+namespace vml {
+
+// What an alignment looks at and how sure it must be. The thresholds are in
+// the units of WindowMatch's scores.
+struct AlignmentOptions {
+    double window_seconds = 20.0;      // each window of the test video
+    double max_offset_seconds = 30.0;  // offsets looked at, either way
+    double skip_seconds = 30.0;        // black or still frames looked past at either end
+    int fingerprint_width = 64;
+    int fingerprint_height = 36;
+    std::vector<double> start_probes{0.10, 0.25};  // shares of the running time tried when the start says nothing sure
+    std::vector<double> end_probes{0.90, 0.75};
+    // Where an alignment found at both ends is looked for again before it is
+    // trusted (shares of the shorter video's frames): a frame dropped and
+    // another repeated later leave the two ends in step and the middle not.
+    std::vector<double> interior_probes{0.25, 0.50, 0.75};
+    int drift_probes = 6;              // windows to narrow down where a drift happens
+    int confirm_frames = 48;
+    int confirm_width = 640;           // the confirming PSNR's picture width, at most
+
+    // Trusted: the best score at least `good`, and `margin` ahead of the best
+    // offset `far_frames` or more from it. Promising: at least `promising`.
+    // Measured on the prototype (2026-11-30): true matches 0.930 (a grainy
+    // 1080p film's end against its HEVC encode) to 1.000, the best offset
+    // away from them at most 0.684; unrelated films at most 0.053; a window
+    // whose first 8 of 20 s were shared, then other content, 0.778; a
+    // periodic pattern (scrolling stripes) 1.000 with its next best 0.960.
+    double good = 0.85;
+    double margin = 0.10;
+    double promising = 0.45;
+    int far_frames = 3;
+    // A frame is content (not black, not a still): its luma's standard
+    // deviation at least `detail` and its RMS change from the frame before at
+    // least `motion` (8-bit levels at the fingerprint's size), for half of a
+    // second's frames.
+    double detail = 6.0;
+    double motion = 0.6;
+    // The confirming PSNR (dB, of the luma at confirm_width) must be at least
+    // this, and `confirm_peak` above both neighbouring offsets'. Measured: true
+    // offsets 28.4 to 78 dB, their neighbours 3.7 to 34.4 dB and at least
+    // 6.0 dB below.
+    double confirm_psnr = 22.0;
+    double confirm_peak = 0.5;
+};
+
+// Fingerprints of a run of a video's frames, from frame `first`.
+struct Fingerprints {
+    int width = 0;
+    int height = 0;
+    long long first = 0;
+    std::vector<std::uint8_t> luma;  // width x height bytes a frame
+    bool reached_end = false;        // the video ended before the frames asked for
+
+    long long count() const {
+        const long long size = static_cast<long long>(width) * height;
+        return size > 0 ? static_cast<long long>(luma.size()) / size : 0;
+    }
+    long long end() const { return first + count(); }
+    const std::uint8_t* frame(long long number) const {
+        return luma.data() + (number - first) * static_cast<long long>(width) * height;
+    }
+};
+
+// How one window of the test video matched the reference.
+struct WindowMatch {
+    enum class Verdict { trusted, ambiguous, no_match, no_content };
+    std::string place;                 // "start", "end", "10%"...
+    long long test_first = 0;          // the window's frames in the test video, [first, end)
+    long long test_end = 0;
+    long long reference_first = 0;     // the reference's frames looked in
+    long long reference_end = 0;
+    long long offset_min = 0;          // the offsets looked at
+    long long offset_max = 0;
+    Verdict verdict = Verdict::no_match;
+    long long offset = 0;              // the best (test minus reference)
+    double score = 0.0;                // its combined score
+    double spatial = 0.0;
+    double temporal = 0.0;
+    double runner_up = 0.0;            // the best `far_frames` or more away
+    long long runner_up_offset = 0;
+    double neighbour = 0.0;            // the better of the two offsets beside the best
+    long long overlap = 0;             // frames compared at the best
+    double content_share = 0.0;        // of the window's frames that are content
+    // Where its PSNR check is taken: the confirm_frames of the window with the
+    // most motion (a still has the same PSNR at every offset). Not in the JSON.
+    long long confirm_first = 0;
+};
+
+// PSNR of the luma at an offset and its neighbours.
+struct AlignmentCheck {
+    std::string place;
+    long long offset = 0;
+    long long test_first = 0;
+    long long frames = 0;
+    double psnr = 0.0;
+    std::optional<double> psnr_before;  // at offset - 1
+    std::optional<double> psnr_after;   // at offset + 1
+    bool passed = false;
+};
+
+struct Alignment {
+    // aligned: the same pictures at the same frame numbers at both ends
+    // (offset 0); offset: one other offset at both ends; drift: the offset
+    // changes between them; uncertain: something matched, not enough to be
+    // sure; no_match: nothing did.
+    enum class Outcome { aligned, offset, drift, uncertain, no_match };
+    Outcome outcome = Outcome::no_match;
+    long long offset = 0;                     // the start's (aligned: 0); uncertain: the one found, if any
+    std::optional<long long> end_offset;      // drift: the end's
+    // drift: the test frames between which the offset changes: from the start
+    // of the last window still at the start's offset to the end of the
+    // first at the end's.
+    std::optional<std::pair<long long, long long>> drift_between;
+    long long reference_frames = 0;           // as found (counted at the end, else estimated)
+    long long test_frames = 0;
+    bool reference_counted = false;           // its end was reached
+    bool test_counted = false;
+    // The frames both have from the start, [0, common_frames) of each:
+    // aligned only (and uncertain where common_length_safe), else 0.
+    long long common_frames = 0;
+    double fps = 0.0;
+    std::vector<WindowMatch> windows;         // in the order tried
+    std::vector<AlignmentCheck> checks;
+    double seconds = 0.0;                     // wall time; 0 for one read back from the saved results
+};
+
+std::string_view outcome_word(Alignment::Outcome outcome);  // "aligned", "offset"...
+std::string_view verdict_word(WindowMatch::Verdict verdict);
+
+// The decisions, one rule for the window and the command line ---------------
+
+// Whether two videos differ in length and in nothing else that stops a run of
+// their whole lengths (frame rates known, equal and constant): the pairs an
+// alignment check is made for.
+bool lengths_alone_differ(const VideoInfo& reference, const VideoInfo& test);
+
+// Whether scoring the common length is safe for an uncertain alignment, as
+// "Score the common length anyway" offers it: what matched matched at offset
+// 0 and was confirmed, nothing matched at another offset, and no check
+// failed. Always true of `aligned`, false of every other outcome.
+bool common_length_safe(const Alignment& alignment);
+
+// The range of frames that scores the common length: [0, end) in frames, the
+// end the frames both have (Alignment::common_frames), at most the shorter
+// video's frames as its length holds them (estimated_frame_count, which
+// pair_problem holds a range to). Nothing where common_length_safe is not.
+std::optional<ComparedRange> common_length_range(const Alignment& alignment, const VideoInfo& reference,
+                                                 const VideoInfo& test);
+
+// What was found, in a plain sentence or two for the user (the window
+// translates it: tr_message; the command line prints it as it is).
+std::string alignment_message(const Alignment& alignment);
+
+// The pieces, pure, for tests ---------------------------------------------
+
+// The best offset of the test frames [test_first, test_end) of `test` in
+// `reference`, over offsets [offset_min, offset_max], judged by `options`.
+WindowMatch match_window(const Fingerprints& test, long long test_first, long long test_end,
+                         const Fingerprints& reference, long long offset_min, long long offset_max,
+                         const AlignmentOptions& options);
+
+// Whether each frame of `prints` is content (AlignmentOptions::detail, motion).
+std::vector<bool> content_frames(const Fingerprints& prints, const AlignmentOptions& options);
+// The first frame from which content runs (half of a `run` frames content),
+// and the frame after the last such; nothing where there is none.
+std::optional<long long> content_start(const Fingerprints& prints, long long run, const AlignmentOptions& options);
+std::optional<long long> content_end(const Fingerprints& prints, long long run, const AlignmentOptions& options);
+
+// PSNR (dB) of the luma of the test's frames [test_first, test_first + frames)
+// against the reference's at `offset`; nothing where they do not overlap. 100
+// for identical pictures.
+std::optional<double> luma_psnr(const Fingerprints& test, const Fingerprints& reference, long long test_first,
+                                long long frames, long long offset);
+
+// Reads the fingerprints of `max_frames` frames of a video from `first`
+// (at `width` x `height`), stopping early once `enough` says so, and telling
+// `progress` the share of the read done (0 to 1) as it goes.
+enum class AlignSide { reference, test };
+using FingerprintReader = std::function<Fingerprints(
+    AlignSide side, long long first, long long max_frames, int width, int height,
+    const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress)>;
+
+// Several runs of frames of one video at once, [first, first + max_frames)
+// each (in any order; they may overlap), each read as FingerprintReader reads
+// one: a video read from its start for want of a seek is then decoded once
+// for all of them. `enough` is of a single run only.
+struct FrameSpan {
+    long long first = 0;
+    long long max_frames = 0;
+};
+using FingerprintSpansReader = std::function<std::vector<Fingerprints>(
+    AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
+    const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress)>;
+// A spans reader reading each run with `read`, one after another.
+FingerprintSpansReader read_each(FingerprintReader read);
+
+// The alignment of two videos of `fps` and about `reference_frames` and
+// `test_frames` frames, read by `read`. `say` is told what it does (a line at
+// a time), `progress` how far it is (0 to 1, never back). Throws Cancelled.
+Alignment align_with(const FingerprintSpansReader& read, double fps, long long reference_frames, long long test_frames,
+                     int confirm_width, int confirm_height, const AlignmentOptions& options, const CancelToken& cancel,
+                     const std::function<void(const std::string&)>& say = {},
+                     const std::function<void(double)>& progress = {});
+
+// With FFmpeg --------------------------------------------------------------
+
+// A FingerprintSpansReader decoding with `ffmpeg`, each video cropped by its
+// crop (none: the whole frame). A run read from partway in seeks only where
+// the file proves its pictures' numbers (ffmpeg_range_seek, which reads with
+// `ffprobe`); the runs it cannot seek to are decoded in one pass from the
+// start, the frames between them dropped by number. A read FFmpeg ends with
+// an error is not taken as the video's end. Throws std::runtime_error where
+// FFmpeg fails with nothing read, Cancelled.
+FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
+                                      const VideoInfo& reference, const VideoInfo& test,
+                                      const std::optional<CropBox>& reference_crop,
+                                      const std::optional<CropBox>& test_crop, const CancelToken& cancel);
+
+// align_with by FFmpeg (lengths_alone_differ is the caller's). The confirming
+// PSNR is at the test's cropped shape.
+Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, const VideoInfo& reference,
+                     const VideoInfo& test, const std::optional<CropBox>& reference_crop,
+                     const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
+                     const CancelToken& cancel, const std::function<void(const std::string&)>& say = {},
+                     const std::function<void(double)>& progress = {});
+
+// JSON --------------------------------------------------------------------
+
+// The alignment as JSON (the align command's "alignment", compare's, the
+// saved result's), with its plain message.
+nlohmann::ordered_json alignment_json(const Alignment& alignment);
+// Read back; nothing where it is not one.
+std::optional<Alignment> alignment_from_json(const nlohmann::json& json);
+
+// The saved result -----------------------------------------------------------
+
+// The version of the alignment's rules: a saved result of another is not used.
+inline constexpr int alignment_rules_version = 1;
+
+// What a pair's saved alignment is filed under: the two files by their
+// content (sampled_file_hash: renamed, moved or copied they keep it), the
+// black bars they are cut by, the rules' version and the options.
+std::string alignment_key(const std::string& reference_hash, const std::string& test_hash,
+                          const CropChoice& crops, const AlignmentOptions& options);
+
+// <base>/alignment, beside the saved scores' v2 folder (metric_cache.h).
+std::filesystem::path alignment_store_folder(const std::filesystem::path& base);
+
+// The alignment saved under `key`; nothing where none is, or it cannot be read.
+std::optional<Alignment> load_saved_alignment(const std::filesystem::path& base, const std::string& key);
+
+// Saves `alignment` under `key` (written whole, then renamed into place).
+// Throws std::runtime_error where it cannot be written.
+void save_alignment(const std::filesystem::path& base, const std::string& key, const Alignment& alignment);
+
+}  // namespace vml
