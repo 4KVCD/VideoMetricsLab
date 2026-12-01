@@ -544,7 +544,7 @@ bool FfmpegSoundtrack::Player::open_file() {
     const AVCodec* decoder = nullptr;
     reader_.stream = av_find_best_stream(reader_.format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
     if (reader_.stream < 0 || decoder == nullptr) {
-        fail(QStringLiteral("the reference has no audio track VideoMetricsLab plays"));
+        fail(qt_text(no_audio_track_reason));
         return false;
     }
     reader_.video = av_find_best_stream(reader_.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);

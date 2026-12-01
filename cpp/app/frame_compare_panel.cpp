@@ -1443,7 +1443,9 @@ QString FrameComparePanel::concise_playback_status() const {
     // No soundtrack: "audio unavailable", then why (NativePool::
     // description). Not an error of the pictures', so left out of the check
     // below; said as "No sound: why" while Audio is ticked (issue #204: it
-    // was said nowhere but Advanced info). Nor is a way of decoding that
+    // was said nowhere but Advanced info), or as just "No audio track" when
+    // the reference has none, there and in the full line of an error (its
+    // reason in full stays in Advanced info). Nor is a way of decoding that
     // failed before the one now playing ("retry: " and its error, said in
     // Advanced info), or why native playback did not start ("native
     // fallback: ", while FFmpeg's decoders start): taken for one, the whole status, FFmpeg's error text
@@ -1454,6 +1456,7 @@ QString FrameComparePanel::concise_playback_status() const {
     // address and all.
     static const QStringList playing_anyway{QStringLiteral("CPU fallback (GPU processing unavailable)"),
                                             QStringLiteral("SDR preview (native playback unavailable)")};
+    const QString no_audio_track = qt_text(no_audio_track_reason);
     QString no_sound;
     QStringList others;
     QStringList said;  // all but the retries' errors, if it is an error
@@ -1462,14 +1465,18 @@ QString FrameComparePanel::concise_playback_status() const {
         if (all[i].startsWith(QStringLiteral("retry: ")) || all[i].startsWith(QStringLiteral("native fallback: "))) {
             continue;
         }
-        said.append(all[i]);
         if (all[i] == QStringLiteral("audio unavailable")) {
-            if (i + 1 < all.size()) {
-                no_sound = all[++i];
+            no_sound = i + 1 < all.size() ? all[i + 1] : QString();
+            if (no_sound != no_audio_track) {
+                said.append(all[i]);  // without a track, "No audio track" alone says it
+            }
+            if (!no_sound.isEmpty()) {
                 said.append(no_sound);
+                ++i;
             }
             continue;
         }
+        said.append(all[i]);
         if (!playing_anyway.contains(all[i])) {
             others.append(all[i]);
         }
@@ -1480,7 +1487,7 @@ QString FrameComparePanel::concise_playback_status() const {
         problem.contains("unavailable")) {
         QStringList parts;
         for (const QString& part : said) {
-            parts.append(tr_message(part));
+            parts.append(part == no_audio_track ? app::tr("No audio track") : tr_message(part));
         }
         return parts.join(separator);
     }
@@ -1495,7 +1502,9 @@ QString FrameComparePanel::concise_playback_status() const {
         }
     }
     if (!no_sound.isEmpty() && audio_checkbox->isChecked()) {
-        parts.append(app::tr("No sound: {reason}", {{"reason", tr_message(no_sound)}}));
+        parts.append(no_sound == no_audio_track
+                         ? app::tr("No audio track")
+                         : app::tr("No sound: {reason}", {{"reason", tr_message(no_sound)}}));
     }
     return parts.join(separator);
 }

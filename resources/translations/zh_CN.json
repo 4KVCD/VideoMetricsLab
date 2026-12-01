@@ -1008,6 +1008,7 @@
   "the sound device can't play": "声音设备无法播放",
   "the video plays slower than real time": "视频播放慢于实时",
   "No sound: {reason}": "无声音：{reason}",
+  "No audio track": "无音轨",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "硬件解码 + GPU 色调映射/RGB（主机传输）",
   "software decode + GPU tone mapping/RGB": "软件解码 + GPU 色调映射/RGB",
   "CPU fallback (GPU processing unavailable)": "CPU 备用（GPU 处理不可用）",

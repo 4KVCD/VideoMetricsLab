@@ -1008,6 +1008,7 @@
   "the sound device can't play": "le périphérique audio ne peut pas lire",
   "the video plays slower than real time": "la vidéo est lue plus lentement qu'en temps réel",
   "No sound: {reason}": "Pas de son : {reason}",
+  "No audio track": "Aucune piste audio",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "décodage matériel + mappage des tons/RVB sur GPU (transfert vers l'hôte)",
   "software decode + GPU tone mapping/RGB": "décodage logiciel + mappage des tons/RVB sur GPU",
   "CPU fallback (GPU processing unavailable)": "Repli CPU (traitement GPU indisponible)",

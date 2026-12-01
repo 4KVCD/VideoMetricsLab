@@ -20,6 +20,12 @@ inline QString qt_text(std::string_view text) {
     return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
 }
 
+// Why Video Compare plays no sound for a reference without an audio track
+// (or with none FFmpeg decodes), in native playback's words
+// (native_soundtrack.cpp) and FFmpeg playback's (video_compare_view.cpp).
+// The frame line says just "No audio track"; Advanced info says it in full.
+inline constexpr std::string_view no_audio_track_reason = "the reference has no audio track VideoMetricsLab plays";
+
 // A steady clock in seconds: for the differences between two readings.
 inline double seconds_now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();

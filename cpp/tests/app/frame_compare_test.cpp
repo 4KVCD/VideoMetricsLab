@@ -626,7 +626,7 @@ TEST_F(FramePanelTest, PlayAndPauseKeepTheStatusDetailsInTheFrameLine) {
     panel->show();  // played once shown
     QCoreApplication::processEvents();
     ASSERT_EQ(shown_page(*panel), &view);
-    const std::string no_sound = " \xC2\xB7 No sound: the reference has no audio track VideoMetricsLab plays";
+    const std::string no_sound = " \xC2\xB7 No audio track";  // the reason in full in Advanced info
     for (const bool playing : {true, false, true}) {
         view.set_playing(playing);
         ASSERT_EQ(view.playback_requested(), playing);

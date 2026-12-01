@@ -1008,6 +1008,7 @@
   "the sound device can't play": "zvukové zařízení nemůže přehrávat",
   "the video plays slower than real time": "video se přehrává pomaleji než v reálném čase",
   "No sound: {reason}": "Bez zvuku: {reason}",
+  "No audio track": "Žádná zvuková stopa",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "Hardwarové dekódování + mapování tónů/RGB na GPU (přenos přes hostitele)",
   "software decode + GPU tone mapping/RGB": "Softwarové dekódování + mapování tónů/RGB na GPU",
   "CPU fallback (GPU processing unavailable)": "Záloha CPU (zpracování na GPU není k dispozici)",

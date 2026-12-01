@@ -1008,6 +1008,7 @@
   "the sound device can't play": "het geluidsapparaat kan niet afspelen",
   "the video plays slower than real time": "de video speelt langzamer dan realtime af",
   "No sound: {reason}": "Geen geluid: {reason}",
+  "No audio track": "Geen audiospoor",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "Hardwaredecodering + tone mapping/RGB op de GPU (overdracht via host)",
   "software decode + GPU tone mapping/RGB": "Softwaredecodering + tone mapping/RGB op de GPU",
   "CPU fallback (GPU processing unavailable)": "CPU-terugval (GPU-verwerking niet beschikbaar)",

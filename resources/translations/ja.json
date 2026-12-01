@@ -1008,6 +1008,7 @@
   "the sound device can't play": "サウンドデバイスで再生できません",
   "the video plays slower than real time": "動画の再生が実時間より遅れています",
   "No sound: {reason}": "音声なし：{reason}",
+  "No audio track": "音声トラックなし",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "ハードウェアデコード + GPU トーンマッピング/RGB（ホスト転送）",
   "software decode + GPU tone mapping/RGB": "ソフトウェアデコード + GPU トーンマッピング/RGB",
   "CPU fallback (GPU processing unavailable)": "CPU 代替手段（GPU 処理は使用不可）",

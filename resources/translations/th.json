@@ -1008,6 +1008,7 @@
   "the sound device can't play": "อุปกรณ์เสียงเล่นไม่ได้",
   "the video plays slower than real time": "วิดีโอเล่นช้ากว่าเวลาจริง",
   "No sound: {reason}": "ไม่มีเสียง: {reason}",
+  "No audio track": "ไม่มีแทร็กเสียง",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "ถอดรหัสด้วยฮาร์ดแวร์ + โทนแมปปิง/RGB บน GPU (ส่งผ่านโฮสต์)",
   "software decode + GPU tone mapping/RGB": "ถอดรหัสด้วยซอฟต์แวร์ + โทนแมปปิง/RGB บน GPU",
   "CPU fallback (GPU processing unavailable)": "ทางสำรอง CPU (ประมวลผลบน GPU ไม่ได้)",

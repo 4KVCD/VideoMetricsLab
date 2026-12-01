@@ -1008,6 +1008,7 @@
   "the sound device can't play": "звуковое устройство не может воспроизводить",
   "the video plays slower than real time": "видео воспроизводится медленнее реального времени",
   "No sound: {reason}": "Нет звука: {reason}",
+  "No audio track": "Нет звуковой дорожки",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "аппаратное декодирование + тональная компрессия/RGB на GPU (передача через хост)",
   "software decode + GPU tone mapping/RGB": "программное декодирование + тональная компрессия/RGB на GPU",
   "CPU fallback (GPU processing unavailable)": "Запасной вариант на CPU (обработка на GPU недоступна)",

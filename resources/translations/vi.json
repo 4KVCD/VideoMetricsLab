@@ -1008,6 +1008,7 @@
   "the sound device can't play": "thiết bị âm thanh không phát được",
   "the video plays slower than real time": "video phát chậm hơn thời gian thực",
   "No sound: {reason}": "Không có âm thanh: {reason}",
+  "No audio track": "Không có bản âm thanh",
   "hardware decode + GPU tone mapping/RGB (host transfer)": "Giải mã phần cứng + tone mapping/RGB trên GPU (chuyển qua host)",
   "software decode + GPU tone mapping/RGB": "Giải mã phần mềm + tone mapping/RGB trên GPU",
   "CPU fallback (GPU processing unavailable)": "Dự phòng CPU (không xử lý được trên GPU)",
