@@ -306,6 +306,14 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     connect(delete_button_, &QPushButton::clicked, this, [this] { delete_selected(); });
     buttons->addWidget(delete_button_);
     layout->addLayout(buttons);
+    // Tab in reading order: the top row, the list, then the Saved scores
+    // column beside it (its ⓘ first, as its heading's), then the buttons
+    // under both. Left to the layout, the column came before the list.
+    const std::vector<QWidget*> order{filter_,         refresh_button, save_button_, table_,
+                                      details_button_, scroll,         open_button_, delete_button_};
+    for (std::size_t i = 1; i < order.size(); ++i) {
+        QWidget::setTabOrder(order[i - 1], order[i]);
+    }
 
     show_details();
     update_buttons();
@@ -848,6 +856,7 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
     // several of a metric, a radio button on each picks the one used.
     const bool each = settings_.saved_score_versions == "each";
     int placed = 0;
+    QWidget* last_pick = nullptr;
     for (const std::string& key : in_order_shown(saved.keys())) {
         const std::optional<std::filesystem::path> used = used_file(saved, key);
         std::vector<const SavedScoreFile*> files;
@@ -903,6 +912,12 @@ void SavedResultsPanel::show_scores(const SavedComparison& saved) {
             details_grid_->addWidget(make_tile(key, name, value, line, badge, tip), placed / tiles_a_row,
                                      placed % tiles_a_row);
             ++placed;
+            if (picks) {
+                // In the column, as its cards are read: made after the rest
+                // of the window, a card's pick came last, after Export.
+                QWidget::setTabOrder(last_pick != nullptr ? last_pick : details_scroll_, name);
+                last_pick = name;
+            }
         }
     }
 }

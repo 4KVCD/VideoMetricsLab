@@ -973,7 +973,7 @@ void MainWindow::build_ui() {
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     build_tab_corner();
     make_title_buttons();
-    put_tab_order_ends_last();
+    put_tab_order_ends();
     // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
     // once. Left to Qt, the window's first control took it, VML Modern's
     // title bar progress button, outside the tabs: Ctrl+Tab did nothing
@@ -1116,22 +1116,24 @@ SettingsPanel& MainWindow::settings_panel() {
     settings_panel_->set_run_active(run_active_);
     settings_page_->setWidget(settings_panel_);  // the placeholder deleted
     // Built after the rest of the window, its controls came last in the Tab
-    // order, after the status line and the tab bar's corner, where every
-    // other tab has its own before them.
-    put_tab_order_ends_last();
+    // order, after the status line, where every other tab has its own
+    // before it.
+    put_tab_order_ends();
     settings_panel_->setAutoFillBackground(false);  // the tab's pane behind it, as ScrollingPage makes its page
     return *settings_panel_;
 }
 
-void MainWindow::put_tab_order_ends_last() {
-    // Tab goes through a tab's own controls first, then the status line's
-    // indicator (its links), then the tab bar's corner (Export, the title
-    // bar's buttons). Both are built before the tabs' pages (the indicator)
-    // or a page built when first wanted (Settings), so they are moved to the
-    // end of the window's focus chain, in that order.
+void MainWindow::put_tab_order_ends() {
+    // Tab goes in reading order: the title bar's buttons (built first), the
+    // tab bar, then the tab bar's corner (the title bar's buttons when the
+    // app has no bar of its own, then Export) on the same row, then the
+    // tab's own controls, and last the status line's indicator (its links).
+    // The corner and the indicator are built before the tabs' pages, or a
+    // page is built when first wanted (Settings), so both are moved here.
     // (QWidget::setTabOrder moves only controls that take focus.)
     std::vector<QWidget*> status;
     std::vector<QWidget*> corner;
+    std::vector<QWidget*> export_button;
     QWidget* last = nullptr;  // the last control that takes focus, of neither
     for (QWidget* widget = nextInFocusChain(); widget != this; widget = widget->nextInFocusChain()) {
         if (widget->focusPolicy() == Qt::NoFocus) {
@@ -1140,19 +1142,30 @@ void MainWindow::put_tab_order_ends_last() {
         if (export_indicator_->isAncestorOf(widget)) {
             status.push_back(widget);
         } else if (tab_corner_->isAncestorOf(widget)) {
-            corner.push_back(widget);
+            // As laid out: the title bar's buttons where put here (made
+            // after Export), then Export.
+            const bool title = title_buttons_ != nullptr && title_buttons_->isAncestorOf(widget);
+            (title ? corner : export_button).push_back(widget);
         } else {
             last = widget;
         }
     }
-    std::vector<QWidget*> ends = std::move(status);
-    append(ends, corner);
-    for (QWidget* widget : ends) {
-        if (last != nullptr) {
-            QWidget::setTabOrder(last, widget);
+    append(corner, export_button);
+    const auto chain = [](QWidget* after, const std::vector<QWidget*>& widgets) {
+        for (QWidget* widget : widgets) {
+            if (after != nullptr) {
+                QWidget::setTabOrder(after, widget);
+            }
+            after = widget;
         }
-        last = widget;
+    };
+    chain(last, status);
+    // After the tab bar's own scroll arrows, which follow it.
+    QWidget* bar = tabs_->tabBar();
+    while (bar->nextInFocusChain() != this && tabs_->tabBar()->isAncestorOf(bar->nextInFocusChain())) {
+        bar = bar->nextInFocusChain();
     }
+    chain(bar, corner);
 }
 
 void MainWindow::show_theme_in_title() {
@@ -1174,8 +1187,8 @@ void MainWindow::make_title_buttons() {
 #endif
     if (title_buttons_ == nullptr) {
         // No bar of the app's own (another system, or a contrast theme): at
-        // the tab bar's right end, before Export, so that Export is last as
-        // it is under the app's bar (build_tab_corner).
+        // the tab bar's right end, before Export, so that Export is the
+        // row's last as it is under the app's bar (build_tab_corner).
         title_buttons_ = new TitleButtons;
         static_cast<QBoxLayout*>(tab_corner_->layout())->insertWidget(0, title_buttons_);
         tab_corner_->layout()->setAlignment(title_buttons_, Qt::AlignBottom);  // as the corner alone: on the tab pane

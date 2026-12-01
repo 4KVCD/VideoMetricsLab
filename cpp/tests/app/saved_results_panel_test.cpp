@@ -32,9 +32,11 @@
 #include <string>
 #include <vector>
 
+#include "dev_tools.h"
 #include "dialogs.h"
 #include "saved_results_panel.h"
 #include "fake_hosts.h"
+#include "quick_save.h"
 #include "saved_score_details.h"
 #include "test_names.h"
 #include "test_videos.h"
@@ -809,6 +811,55 @@ TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     const QList<QRadioButton*> again = panel.findChildren<QRadioButton*>("pick_vmaf");
     ASSERT_EQ(again.size(), 2);
     EXPECT_TRUE(again[0]->isChecked());
+}
+
+// Tab goes as the tab is read: the top row, the list, then the Saved scores
+// column beside it, its ⓘ first and then its cards (each card's pick), then
+// the buttons under both. The column came before the list, and its ⓘ was
+// never reached.
+TEST(SavedResultsPanel, TabGoesInReadingOrder) {
+    TwoOfVmaf saved;
+    saved.settings.saved_score_versions = "each";  // a pick on each of VMAF's cards
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FileWrites writes(test_session().writes());
+    FakeSavedResultsHost host;
+    host.formats = {"csv"};  // Save results enabled
+    SavedResultsPanel panel(saved.settings, dialogs, writes, host);
+    panel.show_list(list_saved_comparisons(saved.folder / "cache"));
+    panel.resize(1200, 800);
+    panel.show();
+    panel.table()->selectRow(0);
+    panel.wait_for_details();
+    QCoreApplication::processEvents();
+    const auto button = [&](const QString& text) {
+        QPushButton* found = nullptr;
+        for (QPushButton* each : panel.findChildren<QPushButton*>()) {
+            found = each->text() == text ? each : found;
+        }
+        return found;
+    };
+    const QList<QRadioButton*> picks = panel.findChildren<QRadioButton*>("pick_vmaf");
+    ASSERT_EQ(picks.size(), 2);
+    std::vector<QWidget*> expected{panel.filter(), button("Refresh"), panel.findChild<SaveButton*>(), panel.table(),
+                                   panel.details_button(), panel.findChild<QScrollArea*>()};
+    expected.insert(expected.end(), picks.begin(), picks.end());
+    expected.push_back(button("Open in Metric Graphs"));
+    expected.push_back(button("Delete..."));
+    const auto name = [](const QWidget* widget) {
+        const QVariant text = widget->property("text");
+        return widget->metaObject()->className() + std::string(" ") +
+               (text.isValid() ? text.toString() : widget->objectName()).toStdString();
+    };
+    std::vector<std::string> wanted;
+    std::vector<std::string> stops;
+    for (const QWidget* widget : expected) {
+        ASSERT_NE(widget, nullptr);
+        wanted.push_back(name(widget));
+    }
+    for (const QWidget* widget : dev::tab_stops(&panel)) {
+        stops.push_back(name(widget));
+    }
+    EXPECT_EQ(stops, wanted);
 }
 
 // The column is as wide as three cards and keeps every score, however many:
