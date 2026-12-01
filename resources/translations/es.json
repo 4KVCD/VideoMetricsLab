@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Se guardó el preajuste de CVVDP \"{name}\". Los videos que agregues a partir de ahora lo usan (puedes cambiarlo en Configuración); elígelo en la lista Pantalla de CVVDP para usarlo en los videos seleccionados.",
   "Deleted the CVVDP preset \"{name}\".": "Se eliminó el preajuste de CVVDP \"{name}\".",
   "Select VMAF model file (.json)": "Seleccionar archivo de modelo VMAF (.json)",
-  "Still reading reference": "Todavía se está leyendo la referencia",
-  "Wait for the reference video to finish loading.": "Espera a que termine de cargarse el video de referencia.",
-  "Still reading videos": "Todavía se están leyendo videos",
-  "Wait for every checked test video to finish loading before running.": "Espera a que terminen de cargarse todos los videos de prueba marcados antes de ejecutar.",
   "Queued": "En cola",
   "Canceling...": "Cancelando...",
   "Resume": "Reanudar",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Contando los fotogramas del {count} video ya puntuado…", "Contando los fotogramas de los {count} videos ya puntuados…"],
   "Replace the {count} video with the comparison's?": ["¿Reemplazar el {count} video por los de la comparación?", "¿Reemplazar los {count} videos por los de la comparación?"],
   "Replace the reference and the {count} video with the comparison's?": ["¿Reemplazar la referencia y el {count} video por los de la comparación?", "¿Reemplazar la referencia y los {count} videos por los de la comparación?"],
-  "Not reopened: {names} is no longer there.": ["No se volvió a abrir: {names} ya no existe.", "No se volvieron a abrir: {names} ya no existen."]
+  "Not reopened: {names} is no longer there.": ["No se volvió a abrir: {names} ya no existe.", "No se volvieron a abrir: {names} ya no existen."],
+  "Starts by itself once {count} video is read": ["Empieza solo en cuanto se lea {count} video", "Empieza solo en cuanto se lean {count} videos"]
  }
 }

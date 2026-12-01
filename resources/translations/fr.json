@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Le préréglage CVVDP « {name} » a été enregistré. Les vidéos ajoutées désormais l'utilisent (modifiable dans Paramètres) ; choisissez-le dans la liste Écran CVVDP pour l'utiliser pour les vidéos sélectionnées.",
   "Deleted the CVVDP preset \"{name}\".": "Le préréglage CVVDP « {name} » a été supprimé.",
   "Select VMAF model file (.json)": "Sélectionner un fichier de modèle VMAF (.json)",
-  "Still reading reference": "Lecture de la référence en cours",
-  "Wait for the reference video to finish loading.": "Attendez la fin du chargement de la vidéo de référence.",
-  "Still reading videos": "Lecture des vidéos en cours",
-  "Wait for every checked test video to finish loading before running.": "Attendez que toutes les vidéos de test cochées soient chargées avant de lancer.",
   "Queued": "En file d'attente",
   "Canceling...": "Annulation...",
   "Resume": "Reprendre",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Comptage des images de la {count} vidéo déjà notée…", "Comptage des images des {count} vidéos déjà notées…"],
   "Replace the {count} video with the comparison's?": ["Remplacer la {count} vidéo par celles de la comparaison ?", "Remplacer les {count} vidéos par celles de la comparaison ?"],
   "Replace the reference and the {count} video with the comparison's?": ["Remplacer la référence et la {count} vidéo par celles de la comparaison ?", "Remplacer la référence et les {count} vidéos par celles de la comparaison ?"],
-  "Not reopened: {names} is no longer there.": ["Non rouvert : {names} n'existe plus.", "Non rouverts : {names} n'existent plus."]
+  "Not reopened: {names} is no longer there.": ["Non rouvert : {names} n'existe plus.", "Non rouverts : {names} n'existent plus."],
+  "Starts by itself once {count} video is read": ["Démarre tout seul une fois {count} vidéo lue", "Démarre tout seul une fois {count} vidéos lues"]
  }
 }

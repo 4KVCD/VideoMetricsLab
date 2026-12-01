@@ -433,6 +433,13 @@ not the first. Each rule here is one a reviewer can check.
   is open. It is a popup: a click elsewhere or Esc closes it, and nothing
   waits on it. Calculate metrics' "no reference", "no test video checked"
   and "no metrics", Add resolution test's and Test both's are said so.
+- **A click that only came too early is kept** (issue #239): Calculate
+  metrics while the reference or a checked video is still being read waits
+  for them, as it waits for the GPU checks and the saved scores: the button
+  grayed, Cancel dropping the run asked for, and a line beside the buttons
+  (`WaitingNote`, `app/waiting_note.h`) counting the videos left. The run
+  then starts by itself, a video that could not be read left out as it is
+  at any start.
 - **A destructive action that can be redone is clicked twice**
   (`ClickTwice`, `app/click_twice.h`): the first click arms the button in the
   danger colour and puts a line beside it saying what the second click does;

@@ -179,14 +179,13 @@ void MainWindow::on_run_clicked() {
     start_run(std::move(*jobs));
 }
 
-// Whether a run of the `checked` rows can start: the reference read, a row
-// checked, a metric chosen for each, and the GPU checks the run needs done
-// (else they are waited for, and the run starts by itself once they are).
-// Says why not, where it cannot: over Calculate metrics, with the fix
-// (issue #239).
+// Whether a run of the `checked` rows can start: the reference and the
+// checked videos read, a row checked, a metric chosen for each, and the GPU
+// checks the run needs done (the reads and the checks are waited for, and
+// the run starts by itself once they are done). Says why not, where it
+// cannot: over Calculate metrics, with the fix (issue #239).
 bool MainWindow::ready_to_run(const std::vector<int>& checked) {
-    if (reading_videos(source_read_)) {  // until its answer has been taken
-        dialogs_.inform(app::tr("Still reading reference"), app::tr("Wait for the reference video to finish loading."));
+    if (wait_for_reads(checked)) {
         return false;
     }
     if (!rows_.reference()) {
@@ -207,6 +206,70 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
     // Asked at the click, not seconds later once the GPU checks are done.
     return settle_frame_rates(checked) && settle_film_grain(checked) && !wait_for_saved_scores() &&
            !wait_for_gpu_checks(checked);
+}
+
+bool MainWindow::being_read(const RowData& row_data) const {
+    // By the reads themselves: a row's state says "reading" only until
+    // something else is said of it (a new reference resets every unscored
+    // row's), while its read goes on.
+    const QString path = text_of(row_data.path);
+    return !row_data.video_info && std::any_of(read_batches_.begin(), read_batches_.end(), [&path](const auto& item) {
+               return item.second.unread.contains(path);
+           });
+}
+
+int MainWindow::videos_awaited(const std::vector<int>& checked) const {
+    int count = reading_videos(source_read_) ? 1 : 0;  // until its answer has been taken
+    for (const int row : checked) {
+        count += being_read(*rows_[static_cast<std::size_t>(row)]) ? 1 : 0;
+    }
+    return count;
+}
+
+bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
+    // The click is kept: Calculate metrics waits, Cancel drops the run asked
+    // for, and the run starts by itself once the reference and the checked
+    // videos are read (reads_progressed), as it does once the GPU checks
+    // are done. A video that cannot be read is then left out, as plan_jobs
+    // leaves one out (issue #239).
+    const int awaited = videos_awaited(checked);
+    if (awaited == 0) {
+        return false;
+    }
+    if (!run_waits_for_reads_) {
+        run_waits_for_reads_ = true;
+        run_button_->setEnabled(false);
+        cancel_button_->setEnabled(true);
+    }
+    show_videos_awaited(awaited);
+    return true;
+}
+
+void MainWindow::show_videos_awaited(int count) {
+    reads_note_->show_text(ntr("Starts by itself once {count} video is read",
+                               "Starts by itself once {count} videos are read", count));
+}
+
+void MainWindow::reads_progressed() {
+    // A video read (or not), or a read's videos all done: the run waiting for
+    // them counts down, and starts once none is left, checked again from the
+    // start (on_run_clicked): the videos read may have more to settle.
+    if (!run_waits_for_reads_) {
+        return;
+    }
+    if (const int awaited = videos_awaited(checked_rows()); awaited > 0) {
+        show_videos_awaited(awaited);
+        return;
+    }
+    stop_waiting_for_reads();
+    on_run_clicked();
+}
+
+void MainWindow::stop_waiting_for_reads() {
+    run_waits_for_reads_ = false;
+    reads_note_->hide();
+    run_button_->setEnabled(true);
+    cancel_button_->setEnabled(false);
 }
 
 bool MainWindow::wait_for_saved_scores() {
@@ -281,8 +344,11 @@ void MainWindow::drop_waiting_run() {
     // start does not start by itself on others, nor say why it cannot. As
     // Cancel, with the indicator saying why: the status line is the new
     // reference's "Reading..." at once.
-    if (gpu_check_watcher_ == nullptr && !run_waits_for_saved_scores_) {
+    if (gpu_check_watcher_ == nullptr && !run_waits_for_saved_scores_ && !run_waits_for_reads_) {
         return;
+    }
+    if (run_waits_for_reads_) {
+        stop_waiting_for_reads();
     }
     if (gpu_check_watcher_ != nullptr) {
         stop_waiting_for_gpu_checks();
@@ -404,11 +470,10 @@ std::optional<std::vector<VmafJob>> MainWindow::plan_jobs(const std::vector<int>
     for (const int row : rows) {
         const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
         if (!row_data->video_info) {
-            // Until every read's videos have been told: a read whose lane is
-            // taken only samples rates now.
-            if (reading_videos()) {
-                dialogs_.inform(app::tr("Still reading videos"),
-                                app::tr("Wait for every checked test video to finish loading before running."));
+            // A run waits for the videos still being read (wait_for_reads):
+            // one now is one the developers' faked run (main_window_dev.cpp)
+            // asked for before it was read.
+            if (being_read(*row_data)) {
                 return std::nullopt;
             }
             skipped.emplace_back(row_data, N_("It could not be read. Remove it or add the file again to retry."));
@@ -897,6 +962,10 @@ void MainWindow::set_run_ui_active(bool active) {
 }
 
 void MainWindow::on_cancel_clicked() {
+    if (run_waits_for_reads_) {
+        stop_waiting_for_reads();  // nothing started yet: the run is not
+        return;
+    }
     if (gpu_check_watcher_ != nullptr) {
         stop_waiting_for_gpu_checks();  // nothing started yet: the run is not
         return;

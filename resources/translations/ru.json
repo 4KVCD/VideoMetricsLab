@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Пресет CVVDP «{name}» сохранён. Видео, добавленные с этого момента, используют его (можно изменить в настройках); выберите его в списке «Дисплей CVVDP», чтобы использовать для выбранных видео.",
   "Deleted the CVVDP preset \"{name}\".": "Пресет CVVDP «{name}» удалён.",
   "Select VMAF model file (.json)": "Выберите файл модели VMAF (.json)",
-  "Still reading reference": "Эталон ещё читается",
-  "Wait for the reference video to finish loading.": "Дождитесь окончания загрузки эталонного видео.",
-  "Still reading videos": "Видео ещё читаются",
-  "Wait for every checked test video to finish loading before running.": "Дождитесь окончания загрузки всех отмеченных тестовых видео перед запуском.",
   "Queued": "В очереди",
   "Canceling...": "Отмена...",
   "Resume": "Продолжить",
@@ -1801,6 +1797,7 @@
   "Counting the frames of the {count} video scored already…": ["Подсчёт кадров {count} уже оценённого видео…", "Подсчёт кадров {count} уже оценённых видео…", "Подсчёт кадров {count} уже оценённых видео…"],
   "Replace the {count} video with the comparison's?": ["Заменить {count} видео на видео из сравнения?", "Заменить {count} видео на видео из сравнения?", "Заменить {count} видео на видео из сравнения?"],
   "Replace the reference and the {count} video with the comparison's?": ["Заменить эталон и {count} видео на те, что в сравнении?", "Заменить эталон и {count} видео на те, что в сравнении?", "Заменить эталон и {count} видео на те, что в сравнении?"],
-  "Not reopened: {names} is no longer there.": ["Не открыто повторно: {names} больше нет.", "Не открыты повторно: {names} больше нет.", "Не открыты повторно: {names} больше нет."]
+  "Not reopened: {names} is no longer there.": ["Не открыто повторно: {names} больше нет.", "Не открыты повторно: {names} больше нет.", "Не открыты повторно: {names} больше нет."],
+  "Starts by itself once {count} video is read": ["Начнётся само, когда будет прочитано {count} видео", "Начнётся само, когда будут прочитаны {count} видео", "Начнётся само, когда будет прочитано {count} видео"]
  }
 }

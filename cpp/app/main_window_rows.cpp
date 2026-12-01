@@ -903,13 +903,40 @@ ReadRules MainWindow::read_rules(StreamScan scan) const {
 
 int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswers answers) {
     const int batch = next_read_batch_++;
-    answers.lane_probed = [this, batch, then = std::move(answers.lane_probed)] {
+    // Its answers come later, on this thread: the batch is listed by then.
+    read_batches_[batch].unread = std::set<QString>(paths.begin(), paths.end());
+    read_batches_[batch].reads = read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(),
+                                             batch_answers(batch, std::move(answers)));
+    return batch;
+}
+
+ReadAnswers MainWindow::batch_answers(int batch, ReadAnswers answers) {
+    // A run waiting for the videos counts each one read, and starts once
+    // they are (reads_progressed): after the window has taken the answer,
+    // and not from inside it, as the run's start can ask questions.
+    const auto progressed = [this] {
+        if (run_waits_for_reads_) {
+            QTimer::singleShot(0, this, [this] { reads_progressed(); });
+        }
+    };
+    answers.probed = [this, batch, progressed, then = std::move(answers.probed)](const Probed& probed) {
+        if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
+            found->second.unread.erase(probed.path);
+        }
+        if (then) {
+            then(probed);
+        }
+        progressed();
+    };
+    answers.lane_probed = [this, batch, progressed, then = std::move(answers.lane_probed)] {
         if (const auto found = read_batches_.find(batch); found != read_batches_.end()) {
             found->second.lane_taken = true;
+            found->second.unread.clear();  // cancelled ones too
         }
         if (then) {
             then();
         }
+        progressed();
     };
     answers.finished = [this, batch, then = std::move(answers.finished)] {
         read_batches_.erase(batch);
@@ -917,10 +944,7 @@ int MainWindow::start_read(const QStringList& paths, StreamScan scan, ReadAnswer
             then();
         }
     };
-    // Its answers come later, on this thread: the batch is listed by then.
-    read_batches_[batch].reads =
-        read_videos(paths, session_.videos(), read_rules(scan), tasks_.post(), std::move(answers));
-    return batch;
+    return answers;
 }
 
 bool MainWindow::reading_videos() const {

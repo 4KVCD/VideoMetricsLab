@@ -65,6 +65,7 @@ add_library(vml_app STATIC
     popup_panel.cpp
     progress_panel.cpp
     callout.cpp
+    waiting_note.cpp
     ffmpeg_setup_dialog.cpp
     in_place_name.cpp
     graph_legend.cpp

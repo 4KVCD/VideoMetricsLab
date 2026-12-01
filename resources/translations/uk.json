@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Пресет CVVDP «{name}» збережено. Відео, додані відтепер, використовують його (змінити можна в «Налаштуваннях»); виберіть його в меню «Дисплей CVVDP», щоб застосувати до вибраних відео.",
   "Deleted the CVVDP preset \"{name}\".": "Пресет CVVDP «{name}» видалено.",
   "Select VMAF model file (.json)": "Виберіть файл моделі VMAF (.json)",
-  "Still reading reference": "Еталон ще читається",
-  "Wait for the reference video to finish loading.": "Зачекайте, доки еталонне відео завантажиться.",
-  "Still reading videos": "Відео ще читаються",
-  "Wait for every checked test video to finish loading before running.": "Зачекайте, доки всі позначені тестові відео завантажаться, перш ніж запускати.",
   "Queued": "У черзі",
   "Canceling...": "Скасування...",
   "Resume": "Продовжити",
@@ -1801,6 +1797,7 @@
   "Counting the frames of the {count} video scored already…": ["Підрахунок кадрів {count} вже оціненого відео…", "Підрахунок кадрів {count} вже оцінених відео…", "Підрахунок кадрів {count} вже оцінених відео…"],
   "Replace the {count} video with the comparison's?": ["Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?"],
   "Replace the reference and the {count} video with the comparison's?": ["Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?"],
-  "Not reopened: {names} is no longer there.": ["Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає."]
+  "Not reopened: {names} is no longer there.": ["Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає."],
+  "Starts by itself once {count} video is read": ["Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео"]
  }
 }

@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "Die CVVDP-Vorlage „{name}“ wurde gespeichert. Ab jetzt hinzugefügte Videos verwenden sie (änderbar in den Einstellungen); wählen Sie sie in der Liste „CVVDP-Anzeige“, um sie für die ausgewählten Videos zu verwenden.",
   "Deleted the CVVDP preset \"{name}\".": "Die CVVDP-Vorlage „{name}“ wurde gelöscht.",
   "Select VMAF model file (.json)": "VMAF-Modelldatei auswählen (.json)",
-  "Still reading reference": "Referenz wird noch gelesen",
-  "Wait for the reference video to finish loading.": "Warten Sie, bis das Referenzvideo fertig geladen ist.",
-  "Still reading videos": "Videos werden noch gelesen",
-  "Wait for every checked test video to finish loading before running.": "Warten Sie vor dem Start, bis alle angehakten Testvideos fertig geladen sind.",
   "Queued": "In der Warteschlange",
   "Canceling...": "Wird abgebrochen...",
   "Resume": "Fortsetzen",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["Die Frames des {count} bereits bewerteten Videos werden gezählt…", "Die Frames der {count} bereits bewerteten Videos werden gezählt…"],
   "Replace the {count} video with the comparison's?": ["Das {count} Video durch die des Vergleichs ersetzen?", "Die {count} Videos durch die des Vergleichs ersetzen?"],
   "Replace the reference and the {count} video with the comparison's?": ["Die Referenz und das {count} Video durch die des Vergleichs ersetzen?", "Die Referenz und die {count} Videos durch die des Vergleichs ersetzen?"],
-  "Not reopened: {names} is no longer there.": ["Nicht erneut geöffnet: {names} ist nicht mehr vorhanden.", "Nicht erneut geöffnet: {names} sind nicht mehr vorhanden."]
+  "Not reopened: {names} is no longer there.": ["Nicht erneut geöffnet: {names} ist nicht mehr vorhanden.", "Nicht erneut geöffnet: {names} sind nicht mehr vorhanden."],
+  "Starts by itself once {count} video is read": ["Startet von selbst, sobald {count} Video gelesen ist", "Startet von selbst, sobald {count} Videos gelesen sind"]
  }
 }

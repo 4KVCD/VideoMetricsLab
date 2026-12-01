@@ -670,10 +670,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "CVVDP-előbeállítás mentve: „{name}”. Mostantól a hozzáadott videók ezt használják (a Beállításokban módosítható); a kijelölt videókhoz válassza ki a CVVDP-kijelző menüben.",
   "Deleted the CVVDP preset \"{name}\".": "CVVDP-előbeállítás törölve: „{name}”.",
   "Select VMAF model file (.json)": "VMAF-modellfájl kiválasztása (.json)",
-  "Still reading reference": "A referencia olvasása folyamatban",
-  "Wait for the reference video to finish loading.": "Várja meg, amíg a referenciavideó betöltődik.",
-  "Still reading videos": "A videók olvasása folyamatban",
-  "Wait for every checked test video to finish loading before running.": "Futtatás előtt várja meg, amíg minden bejelölt tesztvideó betöltődik.",
   "Queued": "Sorban áll",
   "Canceling...": "Megszakítás...",
   "Resume": "Folytatás",
@@ -1766,6 +1762,7 @@
   "Counting the frames of the {count} video scored already…": ["A már pontozott videó ({count}) képkockáinak számlálása…", "A(z) {count} már pontozott videó képkockáinak számlálása…"],
   "Replace the {count} video with the comparison's?": ["Lecseréli a videót ({count}) az összehasonlítás videóira?", "Lecseréli a(z) {count} videót az összehasonlítás videóira?"],
   "Replace the reference and the {count} video with the comparison's?": ["Lecseréli a referenciát és a videót ({count}) az összehasonlításéira?", "Lecseréli a referenciát és a(z) {count} videót az összehasonlításéira?"],
-  "Not reopened: {names} is no longer there.": ["Nincs újra megnyitva: {names} már nem létezik.", "Nincsenek újra megnyitva: {names} már nem léteznek."]
+  "Not reopened: {names} is no longer there.": ["Nincs újra megnyitva: {names} már nem létezik.", "Nincsenek újra megnyitva: {names} már nem léteznek."],
+  "Starts by itself once {count} video is read": ["Magától indul, amint {count} videó beolvasása kész", "Magától indul, amint {count} videó beolvasása kész"]
  }
 }

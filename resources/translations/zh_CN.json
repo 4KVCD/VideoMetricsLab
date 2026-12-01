@@ -668,10 +668,6 @@
   "Saved the CVVDP preset \"{name}\". Videos added from now on use it (change that in Settings); choose it in the CVVDP display list to use it for the selected videos.": "已保存 CVVDP 预设“{name}”。之后添加的视频将使用它（可在“设置”中更改）；在“CVVDP 显示器”列表中选择它即可用于所选视频。",
   "Deleted the CVVDP preset \"{name}\".": "已删除 CVVDP 预设“{name}”。",
   "Select VMAF model file (.json)": "选择 VMAF 模型文件 (.json)",
-  "Still reading reference": "仍在读取参考视频",
-  "Wait for the reference video to finish loading.": "请等待参考视频加载完成。",
-  "Still reading videos": "仍在读取视频",
-  "Wait for every checked test video to finish loading before running.": "请等待所有勾选的测试视频加载完成后再运行。",
   "Queued": "排队中",
   "Canceling...": "正在取消...",
   "Resume": "继续",
@@ -1731,6 +1727,7 @@
   "Counting the frames of the {count} video scored already…": ["正在统计 {count} 个已评分视频的帧数…"],
   "Replace the {count} video with the comparison's?": ["要用比较文件中的视频替换这 {count} 个视频吗？"],
   "Replace the reference and the {count} video with the comparison's?": ["要用比较文件中的内容替换参考视频和这 {count} 个视频吗？"],
-  "Not reopened: {names} is no longer there.": ["未重新打开：{names} 已不存在。"]
+  "Not reopened: {names} is no longer there.": ["未重新打开：{names} 已不存在。"],
+  "Starts by itself once {count} video is read": ["读取完 {count} 个视频后自动开始"]
  }
 }
