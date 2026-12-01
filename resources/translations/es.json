@@ -1596,7 +1596,35 @@
   "No smaller size to test": "No hay un tamaño menor que probar",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Esta referencia ya es tan pequeña como la prueba de resolución más pequeña ({width} píxeles de ancho).",
   "Add a test video first": "Primero agrega un video de prueba",
-  "Add the videos to score against the reference.": "Agrega los videos que quieras puntuar frente a la referencia."
+  "Add the videos to score against the reference.": "Agrega los videos que quieras puntuar frente a la referencia.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "No se pudieron alinear: las imágenes del video de prueba no aparecen en la referencia. Sin puntuar.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Fotogramas añadidos en el video de prueba entre {start} y {end}: a partir de ahí ya no coinciden. Sin puntuar.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Fotogramas perdidos en el video de prueba entre {start} y {end}: a partir de ahí ya no coinciden. Sin puntuar.",
+  "Line up test videos of a different length by their content": "Alinear por su contenido los videos de prueba de otra duración",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Coincide con la referencia desde el principio y dura {seconds} más que ella. Se puntúa la duración común: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Coincide con la referencia desde el principio. Se puntúa la duración común: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Coincide con la referencia desde el principio; la referencia dura {seconds} más. Se puntúa la duración común: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "No es seguro cómo coinciden: no se encontró un desfase en ambos extremos. Sin puntuar.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "No es seguro que coincidan: un extremo coincide desde el principio, el otro no se pudo comprobar (negro, créditos o una imagen fija). Sin puntuar, salvo que puntúes igualmente la duración común.",
+  "Score the common length anyway": "Puntuar igualmente la duración común",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Empieza {seconds} antes que la referencia: los desfases llegarán en una versión posterior. Sin puntuar.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Empieza {seconds} después que la referencia: los desfases llegarán en una versión posterior. Sin puntuar.",
+  "Uncheck it to calculate the others.": "Desmárcalo para calcular los demás.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Cuando un video de prueba es más largo o más corto que la referencia, VideoMetricsLab busca su principio y su final en la referencia. Si ambos muestran las mismas imágenes desde el principio, se puntúa la duración que tienen en común. Si no, la fila dice qué se encontró (un desfase, fotogramas perdidos por el camino o ninguna coincidencia) y el video no se puntúa.\n\nLa comprobación se hace una vez por pareja y se guarda con los resultados guardados. Lee unas pocas partes cortas de cada video, pero un video entero cuando sus fotogramas no se pueden encontrar saltando.\n\nSi está desactivado, ese video necesita un rango dentro de ambos videos.",
+  "alignment check failed": "falló la alineación",
+  "alignment check stopped": "alineación detenida",
+  "checking alignment...": "comprobando la alineación...",
+  "lined up: common length": "alineado: duración común",
+  "not lined up": "no alineado",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} dura {difference} más que la referencia ({length}): comprobando cómo coinciden por su contenido ({percent} %).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} dura {difference} menos que la referencia ({length}): comprobando cómo coinciden por su contenido ({percent} %).",
+  "{name} may not line up with the reference": "Puede que {name} no coincida con la referencia",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: su duración no es la de la referencia, y se detuvo la comprobación de cómo coinciden. Calcular métricas lo comprueba de nuevo.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: su duración no es la de la referencia, y falló la alineación: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: no es seguro que coincida con la referencia; su duración común se puntúa igualmente.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "no es seguro: duración común",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "No es seguro cómo coinciden: las imágenes coinciden, pero la comprobación fotograma a fotograma no lo confirmó. Sin puntuar."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo no añadido: no se conoce su tasa de bits.", "{count} vídeos no añadidos: no se conoce su tasa de bits."],
@@ -1769,6 +1797,9 @@
   "Replace the {count} video with the comparison's?": ["¿Reemplazar el {count} video por los de la comparación?", "¿Reemplazar los {count} videos por los de la comparación?"],
   "Replace the reference and the {count} video with the comparison's?": ["¿Reemplazar la referencia y el {count} video por los de la comparación?", "¿Reemplazar la referencia y los {count} videos por los de la comparación?"],
   "Not reopened: {names} is no longer there.": ["No se volvió a abrir: {names} ya no existe.", "No se volvieron a abrir: {names} ya no existen."],
-  "Starts by itself once {count} video is read": ["Empieza solo en cuanto se lea {count} video", "Empieza solo en cuanto se lean {count} videos"]
+  "Starts by itself once {count} video is read": ["Empieza solo en cuanto se lea {count} video", "Empieza solo en cuanto se lean {count} videos"],
+  "Starts by itself once {count} video is lined up with the reference": ["Empieza solo cuando {count} video esté alineado con la referencia", "Empieza solo cuando {count} videos estén alineados con la referencia"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Comprobando cómo coincide {count} video de prueba con la referencia ({percent} %).", "Comprobando cómo coinciden {count} videos de prueba con la referencia ({percent} %)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video de prueba coincide con la referencia desde el principio: se puntúa su duración común.", "{count} videos de prueba coinciden con la referencia desde el principio: se puntúa la duración común de cada uno."]
  }
 }

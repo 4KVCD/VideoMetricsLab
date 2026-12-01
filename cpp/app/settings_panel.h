@@ -203,6 +203,7 @@ public:
     QCheckBox* use_cache = nullptr;
     QCheckBox* recognise_remuxes = nullptr;
     QCheckBox* check_frame_counts = nullptr;
+    QCheckBox* align_by_content = nullptr;
     QLabel* log_label = nullptr;
     QPushButton* copy_log_button = nullptr;
     QPushButton* export_log_button = nullptr;

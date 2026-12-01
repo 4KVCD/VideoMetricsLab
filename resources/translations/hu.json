@@ -1596,7 +1596,35 @@
   "No smaller size to test": "Nincs kisebb méret a teszthez",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Ez a referencia már olyan kicsi, mint a legkisebb felbontásteszt ({width} képpont széles).",
   "Add a test video first": "Előbb adjon hozzá egy tesztvideót",
-  "Add the videos to score against the reference.": "Adja hozzá a referenciához mérendő videókat."
+  "Add the videos to score against the reference.": "Adja hozzá a referenciához mérendő videókat.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Nem illeszthetők: a tesztvideó képei nem találhatók a referenciában. Nincs pontozva.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Képkockák kerültek a tesztvideóba {start} és {end} között: onnantól a kettő már nem illeszkedik. Nincs pontozva.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Képkockák estek ki a tesztvideóból {start} és {end} között: onnantól a kettő már nem illeszkedik. Nincs pontozva.",
+  "Line up test videos of a different length by their content": "Más hosszúságú tesztvideók illesztése tartalom alapján",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Az elejétől illeszkedik a referenciához, és {seconds} értékkel tovább tart nála. A közös hossz pontozva: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Az elejétől illeszkedik a referenciához. A közös hossz pontozva: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Az elejétől illeszkedik a referenciához; a referencia {seconds} értékkel tovább tart. A közös hossz pontozva: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Nem biztos, hogyan illeszkednek: egyik végén sem található eltolás. Nincs pontozva.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Nem biztos, hogy illeszkednek: az egyik vég az elejétől egyezik, a másik nem volt megállapítható (fekete, stáblista vagy állókép). Nincs pontozva, hacsak nem pontozza mégis a közös hosszt.",
+  "Score the common length anyway": "A közös hossz pontozása mégis",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "{seconds} értékkel korábban kezdődik, mint a referencia: az eltolások egy későbbi verzióban jönnek. Nincs pontozva.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "{seconds} értékkel később kezdődik, mint a referencia: az eltolások egy későbbi verzióban jönnek. Nincs pontozva.",
+  "Uncheck it to calculate the others.": "Törölje a jelölését a többi kiszámításához.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Ha egy tesztvideó hosszabb vagy rövidebb a referenciánál, a VideoMetricsLab megkeresi az elejét és a végét a referenciában. Ha a kettő az elejétől ugyanazokat a képeket mutatja, a közös hossz kerül pontozásra. Egyébként a sor megmondja, mit talált (eltolást, közben kiesett képkockákat vagy egyezés hiányát), és a videó nincs pontozva.\n\nAz ellenőrzés páronként egyszer történik, és a mentett eredményekkel együtt mentődik. Minden videóból néhány rövid részt olvas, de egy teljes videót, ha a képkockái ugrással nem találhatók meg.\n\nHa ez ki van kapcsolva, egy ilyen videónak mindkét videón belüli tartomány kell.",
+  "alignment check failed": "illesztés sikertelen",
+  "alignment check stopped": "illesztés leállítva",
+  "checking alignment...": "illesztés ellenőrzése...",
+  "lined up: common length": "illesztve: közös hossz",
+  "not lined up": "nincs illesztve",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} {difference} értékkel hosszabb a referenciánál ({length}): a tartalom alapján ellenőrzi, hogyan illeszkednek ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} {difference} értékkel rövidebb a referenciánál ({length}): a tartalom alapján ellenőrzi, hogyan illeszkednek ({percent}%).",
+  "{name} may not line up with the reference": "Lehet, hogy {name} nem illeszkedik a referenciához",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: a hossza eltér a referenciáétól, és az illeszkedés ellenőrzése leállt. A metrikák kiszámítása újra ellenőrzi.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: a hossza eltér a referenciáétól, és az illesztés sikertelen: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: nem biztos, hogy illeszkedik a referenciához; a közös hossza mégis pontozva van.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "bizonytalan: közös hossz",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Nem biztos, hogyan illeszkednek: a képek egyeznek, de a képkockánkénti ellenőrzés nem erősítette meg. Nincs pontozva."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1769,6 +1797,9 @@
   "Replace the {count} video with the comparison's?": ["Lecseréli a videót ({count}) az összehasonlítás videóira?", "Lecseréli a(z) {count} videót az összehasonlítás videóira?"],
   "Replace the reference and the {count} video with the comparison's?": ["Lecseréli a referenciát és a videót ({count}) az összehasonlításéira?", "Lecseréli a referenciát és a(z) {count} videót az összehasonlításéira?"],
   "Not reopened: {names} is no longer there.": ["Nincs újra megnyitva: {names} már nem létezik.", "Nincsenek újra megnyitva: {names} már nem léteznek."],
-  "Starts by itself once {count} video is read": ["Magától indul, amint {count} videó beolvasása kész", "Magától indul, amint {count} videó beolvasása kész"]
+  "Starts by itself once {count} video is read": ["Magától indul, amint {count} videó beolvasása kész", "Magától indul, amint {count} videó beolvasása kész"],
+  "Starts by itself once {count} video is lined up with the reference": ["Magától indul, amint {count} videó illeszkedett a referenciához", "Magától indul, amint {count} videó illeszkedett a referenciához"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Ellenőrzés: hogyan illeszkedik {count} tesztvideó a referenciához ({percent}%).", "Ellenőrzés: hogyan illeszkedik {count} tesztvideó a referenciához ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} tesztvideó az elejétől illeszkedik a referenciához: a közös hossza pontozva.", "{count} tesztvideó az elejétől illeszkedik a referenciához: mindegyik közös hossza pontozva."]
  }
 }

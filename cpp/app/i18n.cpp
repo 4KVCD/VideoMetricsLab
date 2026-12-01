@@ -363,6 +363,22 @@ const char* const templates[] = {
     "Frame rates do not match ({source} vs {test} fps).",
     "Durations do not match ({source} vs {test} seconds). Set a range within both files if comparing only a part "
     "they share.",
+    // Lining up by content (content_alignment.h's alignment_message).
+    "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is "
+    "scored: {length}.",
+    "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: "
+    "{length}.",
+    "Lines up with the reference from the start. The common length is scored: {length}.",
+    "Starts {seconds} later than the reference: offsets come in a later version. Not scored.",
+    "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.",
+    "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
+    "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
+    "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a "
+    "still). Not scored unless you score the common length anyway.",
+    "Not sure how these line up: no offset was found at both ends. Not scored.",
+    "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not "
+    "scored.",
+    "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.",
     "The range extends beyond the end of one of the videos.",
     "The range ends before it starts.",
     "A range needs the videos' frame rates, which are not known.",

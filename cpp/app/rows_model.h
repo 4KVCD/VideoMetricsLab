@@ -18,9 +18,11 @@
 #include <vector>
 
 #include "row_state.h"
+#include "vml/cancel.h"
 #include "vml/compared_range.h"
 #include "vml/cvvdp.h"
 #include "vml/options.h"
+#include "vml/pair_alignment.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
 #include "vml/video.h"
@@ -64,6 +66,33 @@ struct CompletedRun {
 };
 
 // One row of the test-video table: the video, its options and its results.
+// A test video whose length differs from the reference's, lined up with it
+// by content (pair_alignment.h; MainWindow::start_alignment_checks): the
+// check under way, or what it found, for the reference it was made against.
+struct RowAlignment {
+    enum class State { checking, done, failed, stopped };
+    State state = State::checking;
+    std::filesystem::path reference;  // the reference file it is of
+    int id = 0;                       // the check's: an answer of an older one is dropped
+    int percent = 0;
+    std::optional<PairAlignment> found;  // done
+    QString error;                       // failed: why
+    CropChoice crops;                    // the black bars it was checked with
+    // Stopped for a run (start_alignment_checks), not by the user's Cancel:
+    // started again once the run ends.
+    bool waiting_for_run = false;
+    // The range it set the row to, its common length (once: a range the user
+    // changes afterwards stays theirs; cleared with a new reference while
+    // the row still has it).
+    std::optional<ComparedRange> applied;
+    // Cancels the check when the row, or this, goes.
+    struct Stopper {
+        CancelToken cancel;
+        ~Stopper() { cancel.cancel(); }
+    };
+    std::shared_ptr<Stopper> stopper;
+};
+
 struct RowData {
     std::filesystem::path path;
     // The file actually decoded, when `path` is a made-up stand-in (a "Test
@@ -130,6 +159,8 @@ struct RowData {
     // Not kept when the app closes: after a restart the other recipes' scores
     // answer them again, which are the same scores.
     std::map<std::string, std::set<std::string>> forgotten_metrics;
+    // Its length differs from the reference's: lined up by content, or being.
+    std::optional<RowAlignment> alignment;
 
     // The file the saved scores are looked up under: the real file when the
     // row's own path is a made-up stand-in.

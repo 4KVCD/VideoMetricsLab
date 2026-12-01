@@ -1060,7 +1060,8 @@ WarningNote::WarningNote(QWidget* parent) : QWidget(parent) {
     // By its name: a label's sheet without a selector is its tooltip's too
     // (Qt gives a tooltip its widget's sheet), which came out amber and bold.
     text_->setObjectName("warningNoteText");
-    theme::style(text_, "#warningNoteText { color: {stale}; font-weight: 600; }");
+    theme::style(text_, "#warningNoteText { color: {stale}; font-weight: 600; } "
+                        "#warningNoteText[plain=\"true\"] { color: {muted}; font-weight: 400; }");
     row->addWidget(glyph_, 0, Qt::AlignVCenter);
     row->addWidget(text_, 1, Qt::AlignVCenter);
     // Empty, it stays in its line, an empty space there: hidden, it left the
@@ -1068,14 +1069,19 @@ WarningNote::WarningNote(QWidget* parent) : QWidget(parent) {
     glyph_->setVisible(false);
 }
 
-void WarningNote::set_text(const QString& text, const QString& tooltip) {
+void WarningNote::set_text(const QString& text, const QString& tooltip, bool warning) {
     if (text.isEmpty()) {
         clear();
         return;
     }
+    if (text_->property("plain").toBool() == warning) {
+        text_->setProperty("plain", !warning);
+        text_->style()->unpolish(text_);  // the sheet's [plain] rule, again
+        text_->style()->polish(text_);
+    }
     text_->set_text(text, tooltip);
     glyph_->setToolTip(text_->toolTip());
-    glyph_->setVisible(true);
+    glyph_->setVisible(warning);
 }
 
 void WarningNote::clear() {

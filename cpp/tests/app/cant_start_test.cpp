@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include "callout.h"
+#include "vml/content_alignment.h"
 #include "main_window.h"
 #include "options_panel.h"
 #include "test_session.h"
@@ -138,6 +139,7 @@ protected:
         window_->tabs_->setCurrentIndex(tab_videos);
         dialogs_ = window_->dialogs_;
         use_cache_ = window_->settings_.use_cache;
+        align_by_content_ = window_->settings_.align_by_content;
     }
     void TearDown() override {
         if (Callout* open = Callout::current()) {
@@ -156,6 +158,7 @@ protected:
         window_->rows_.clear_reference();
         window_->dialogs_ = dialogs_;
         window_->settings_.use_cache = use_cache_;
+        window_->settings_.align_by_content = align_by_content_;
     }
 
     static void set_reference(int width, int height) {
@@ -260,9 +263,112 @@ protected:
     static std::size_t run_videos() { return window_->run_book_.jobs().size(); }
     static int shown_tab() { return window_->tabs_->currentIndex(); }
 
+    // Lining up by content (main_window_alignment.cpp): a reference of 40 s at 10 fps, and a
+    // test video's row of `seconds`, read, asking for PSNR alone; its alignment as `state`,
+    // with `found` (none: the check under way), as a check of this reference leaves it. No
+    // check of the window's own is started: the row has one.
+    static int add_shorter_row(const char* path, double seconds, RowAlignment::State state,
+                               std::optional<Alignment> found = std::nullopt) {
+        VideoInfo reference;
+        reference.path = "C:/clips/reference.mkv";
+        reference.width = 640;
+        reference.height = 360;
+        reference.fps = reference.nominal_fps = reference.average_fps = 10;
+        reference.duration = 40;
+        reference.codec_name = "h264";
+        reference.format_name = "matroska,webm";
+        window_->rows_.set_reference(reference);
+        window_->settings_.align_by_content = true;
+        const int row = add_unread_row(path, -1);
+        window_->read_batches_.erase(-1);
+        RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
+        RowAlignment alignment;
+        alignment.state = state;
+        alignment.reference = reference.path;
+        alignment.id = ++window_->next_alignment_id_;
+        if (found) {
+            alignment.found = pair_of(*found);
+        }
+        data.alignment = alignment;  // before it is read: no check is started for it
+        VideoInfo info = reference;
+        info.path = path;
+        info.duration = seconds;
+        window_->set_row_info(row, info);
+        window_->set_row_status(row, RowState::not_calculated);
+        return row;
+    }
+    static PairAlignment pair_of(const Alignment& alignment) {
+        PairAlignment pair;
+        pair.alignment = alignment;
+        pair.message = alignment_message(alignment);
+        if (alignment.outcome == Alignment::Outcome::aligned) {
+            pair.common = ComparedRange{0, alignment.common_frames, true};
+        }
+        return pair;
+    }
+    // A made-up alignment of the 40 s reference and a 39 s test video.
+    static Alignment found(Alignment::Outcome outcome, bool safe = false) {
+        Alignment alignment;
+        alignment.outcome = outcome;
+        alignment.fps = 10;
+        alignment.reference_frames = 400;
+        alignment.test_frames = 390;
+        WindowMatch start;
+        start.place = "start";
+        start.verdict = outcome == Alignment::Outcome::uncertain && !safe ? WindowMatch::Verdict::ambiguous
+                                                                           : WindowMatch::Verdict::trusted;
+        start.offset = outcome == Alignment::Outcome::offset ? 136 : 0;
+        alignment.windows.push_back(start);
+        alignment.offset = start.offset;
+        if (start.verdict == WindowMatch::Verdict::trusted) {
+            alignment.checks.push_back({"start", start.offset, 0, 48, 40.0, 10.0, 10.0, true});
+        }
+        if (common_length_safe(alignment)) {
+            alignment.common_frames = 390;
+        }
+        return alignment;
+    }
+    static void end_alignment(int row, const Alignment& alignment) {
+        const std::shared_ptr<RowData>& data = window_->rows_[static_cast<std::size_t>(row)];
+        window_->on_alignment_ended(data, data->alignment->id, pair_of(alignment), {}, false);
+    }
+    static ComparedRange range_of(int row) {
+        return window_->rows_[static_cast<std::size_t>(row)]->options.compared_range();
+    }
+    static QString media_info(int row) { return window_->distorted_table_->item(row, col_info)->text(); }
+    static QString length_note() { return window_->length_note_; }
+    static bool length_note_plain() { return window_->length_note_plain_; }
+    static void set_range(int row, const ComparedRange& range) {
+        window_->rows_[static_cast<std::size_t>(row)]->options.set_compared_range(range);
+    }
+    static void refresh_length_note() { window_->refresh_length_note(); }
+    // A test video of the reference's length, read, asking for PSNR alone.
+    static int add_psnr_row(const char* path) {
+        const int row = add_unread_row(path, -1);
+        window_->read_batches_.erase(-1);
+        VideoInfo info = *window_->rows_.reference();
+        info.path = path;
+        window_->set_row_info(row, info);
+        window_->set_row_status(row, RowState::not_calculated);
+        return row;
+    }
+    static void remove_all_rows() { window_->remove_all_rows(); }
+    // Another reference, as one read: the rows' checks of the last are dropped.
+    static void another_reference() {
+        VideoInfo other = *window_->rows_.reference();
+        other.path = "C:/clips/other_reference.mkv";
+        window_->settings_.align_by_content = false;  // no check of the window's own (no FFmpeg here)
+        window_->rows_.set_reference(other);
+        window_->refresh_length_note();
+    }
+    static RowAlignment::State alignment_state(int row) {
+        return window_->rows_[static_cast<std::size_t>(row)]->alignment->state;
+    }
+
     static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
     bool use_cache_ = true;  // and Settings' saved scores
+    bool align_by_content_ = true;  // and lining up by content
 };
 
 MainWindow* CantStartTest::window_ = nullptr;
@@ -465,6 +571,121 @@ TEST_F(CantStartTest, AVideoThatCannotBeReadIsLeftOutOfTheRunThatWaited) {
     EXPECT_TRUE(asked.front().contains("broken.mkv")) << asked.front().toStdString();
     EXPECT_TRUE(run_started());
     EXPECT_EQ(run_videos(), 1U);
+}
+
+// A video whose length alone differs, lined up by content (KI-28): the row
+// and the note say a check is under way; a click on Calculate metrics waits
+// for it as for a read, and once it lines up from the start, its common
+// length is the row's range and the run starts with it.
+TEST_F(CantStartTest, AClickWhileAVideoIsLinedUpWaitsAndScoresItsCommonLength) {
+    fake_the_run();
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    refresh_length_note();
+    EXPECT_TRUE(media_info(row).endsWith("checking alignment...")) << media_info(row).toStdString();
+    EXPECT_TRUE(length_note().startsWith("short.mkv is 1.000 s shorter than the reference (") &&
+                length_note().endsWith("): checking how they line up, by their content (0%)."))
+        << length_note().toStdString();
+    run_button()->click();
+    EXPECT_EQ(Callout::current(), nullptr);
+    EXPECT_FALSE(run_started());
+    EXPECT_EQ(reads_note()->text(), "Starts by itself once 1 video is lined up with the reference");
+    end_alignment(row, found(Alignment::Outcome::aligned));
+    settle();
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
+    EXPECT_TRUE(length_note().startsWith("short.mkv: Lines up with the reference from the start"))
+        << length_note().toStdString();
+}
+
+// Cancel while the run waits for a check stops it too; the next click
+// checks it again.
+TEST_F(CantStartTest, CancelStopsTheAlignmentCheckTheRunWaitsFor) {
+    fake_the_run();
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    run_button()->click();
+    ASSERT_TRUE(reads_note()->isVisible());
+    cancel_button()->click();
+    EXPECT_FALSE(reads_note()->isVisible());
+    EXPECT_EQ(alignment_state(row), RowAlignment::State::stopped);
+    EXPECT_TRUE(media_info(row).endsWith("alignment check stopped")) << media_info(row).toStdString();
+    no_fake_run();
+}
+
+// Not sure it lines up: Calculate metrics asks over itself, its row edged,
+// with "Score the common length anyway" only where what matched matched from
+// the start; else uncheck it.
+TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
+    const int row = add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done,
+                                    found(Alignment::Outcome::uncertain, true));
+    run_button()->click();
+    Callout* callout = Callout::current();
+    ASSERT_NE(callout, nullptr);
+    EXPECT_EQ(callout->title(), "unsure may not line up with the reference");
+    ASSERT_NE(callout->action_button(), nullptr);
+    EXPECT_EQ(callout->action_button()->text(), "Score the common length anyway");
+    ASSERT_EQ(callout->outlines().size(), 2U);
+    callout->action_button()->click();
+    settle();
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    EXPECT_EQ(length_note(),
+              "unsure.mkv: not sure it lines up with the reference; its common length is scored anyway.");
+
+    remove_all_rows();
+    add_shorter_row("C:/clips/unsure.mkv", 39, RowAlignment::State::done, found(Alignment::Outcome::uncertain));
+    run_button()->click();
+    callout = Callout::current();
+    ASSERT_NE(callout, nullptr);
+    EXPECT_EQ(callout->action_button(), nullptr);
+    EXPECT_TRUE(callout->text().endsWith("Uncheck it to calculate the others.")) << callout->text().toStdString();
+}
+
+// An offset (or anything not lined up from the start) is not scored: left
+// out as any pair that cannot be compared, saying what was found.
+TEST_F(CantStartTest, AnOffsetIsLeftOutSayingWhatWasFound) {
+    const int row = add_shorter_row("C:/clips/offset.mkv", 39, RowAlignment::State::done,
+                                    found(Alignment::Outcome::offset));
+    EXPECT_TRUE(range_of(row).whole());
+    EXPECT_TRUE(media_info(row).endsWith("not lined up")) << media_info(row).toStdString();
+    add_psnr_row("C:/clips/crf20.mkv");  // of the reference's length: calculated
+    QStringList asked;
+    dialogs().ask = [&asked](const QString& title, const QString& text) {
+        asked << title + ": " + text;
+        return false;
+    };
+    fake_the_run();
+    run_button()->click();
+    settle();
+    ASSERT_EQ(asked.size(), 1);
+    EXPECT_TRUE(asked.front().contains("Starts 13.6 s later than the reference: offsets come in a later version."))
+        << asked.front().toStdString();
+    EXPECT_FALSE(run_started());
+    no_fake_run();
+}
+
+// The range a check set is that pair's: another reference takes it back,
+// unless it was changed by hand since.
+TEST_F(CantStartTest, AnotherReferenceTakesBackTheCommonLengthItsCheckSet) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    end_alignment(row, found(Alignment::Outcome::aligned));
+    ASSERT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    another_reference();
+    EXPECT_TRUE(range_of(row).whole());
+}
+
+// Found by an independent review (2026-12-01): a pair that lined up is said
+// plainly, not as a warning; its range switched to Time is still the range
+// its check set, so the cell keeps saying so (and a new reference would take
+// it back).
+TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    end_alignment(row, found(Alignment::Outcome::aligned));
+    EXPECT_TRUE(length_note_plain());
+    set_range(row, ComparedRange{0, 39, false});  // the same 390 frames, in seconds
+    refresh_length_note();
+    EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
+    another_reference();
+    EXPECT_TRUE(range_of(row).whole());
 }
 
 }  // namespace vml::app

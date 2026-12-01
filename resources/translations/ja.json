@@ -1596,7 +1596,35 @@
   "No smaller size to test": "テストできる小さいサイズがありません",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "この参照動画は、すでに最小の解像度テスト (幅 {width} ピクセル) と同じ小ささです。",
   "Add a test video first": "先にテスト動画を追加してください",
-  "Add the videos to score against the reference.": "参照動画と比べて採点する動画を追加してください。"
+  "Add the videos to score against the reference.": "参照動画と比べて採点する動画を追加してください。",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "位置を合わせられません: テスト動画の映像がリファレンスに見つかりません。スコアは付けていません。",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "テスト動画の {start} から {end} の間でフレームが追加されています: それ以降は一致しません。スコアは付けていません。",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "テスト動画の {start} から {end} の間でフレームが抜けています: それ以降は一致しません。スコアは付けていません。",
+  "Line up test videos of a different length by their content": "長さの違うテスト動画を内容で位置合わせする",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "最初からリファレンスと一致し、リファレンスより {seconds} 長く続きます。共通の長さをスコア化します: {length}。",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "最初からリファレンスと一致します。共通の長さをスコア化します: {length}。",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "最初からリファレンスと一致します。リファレンスが {seconds} 長く続きます。共通の長さをスコア化します: {length}。",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "どう一致するか不明です: 両端でずれが見つかりませんでした。スコアは付けていません。",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "一致するか不明です: 片方の端は最初から一致しましたが、もう一方は判断できませんでした（黒画面、クレジット、静止画）。共通の長さをあえてスコア化しない限り、スコアは付けません。",
+  "Score the common length anyway": "それでも共通の長さをスコア化",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "リファレンスより {seconds} 早く始まります: ずれへの対応は今後のバージョンで行います。スコアは付けていません。",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "リファレンスより {seconds} 遅く始まります: ずれへの対応は今後のバージョンで行います。スコアは付けていません。",
+  "Uncheck it to calculate the others.": "チェックを外して他の動画を計算してください。",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "テスト動画がリファレンスより長いか短い場合、VideoMetricsLab はその始まりと終わりをリファレンスの中で探します。両方が最初から同じ映像なら、共通の長さをスコア化します。そうでなければ、行に見つかった内容（ずれ、途中で抜けたフレーム、一致なし）が表示され、その動画はスコア化されません。\n\n確認はペアごとに一度行い、保存済みの結果と一緒に保存します。各動画の短い部分をいくつか読みますが、シークでフレームを見つけられない動画は全体を読みます。\n\nオフにすると、そのような動画には両方の動画に収まる範囲が必要です。",
+  "alignment check failed": "位置合わせに失敗",
+  "alignment check stopped": "位置合わせを中止",
+  "checking alignment...": "位置合わせを確認中...",
+  "lined up: common length": "位置合わせ済み: 共通の長さ",
+  "not lined up": "位置が合っていません",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} はリファレンス（{length}）より {difference} 長いです: 内容でどう一致するか確認しています（{percent}%）。",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} はリファレンス（{length}）より {difference} 短いです: 内容でどう一致するか確認しています（{percent}%）。",
+  "{name} may not line up with the reference": "{name} はリファレンスと一致しないかもしれません",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: 長さがリファレンスと違い、一致の確認は中止されました。指標の計算で再度確認します。",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: 長さがリファレンスと違い、位置合わせに失敗しました: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: リファレンスと一致するか不明ですが、共通の長さをスコア化します。",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "不確か: 共通の長さ",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "どう一致するか不明です: 映像は一致しましたが、フレームごとの確認で裏付けられませんでした。スコアは付けていません。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1734,6 +1762,9 @@
   "Replace the {count} video with the comparison's?": ["{count} 本の動画を比較ファイルのものに置き換えますか？"],
   "Replace the reference and the {count} video with the comparison's?": ["参照動画と {count} 本の動画を比較ファイルのものに置き換えますか？"],
   "Not reopened: {names} is no longer there.": ["再度開きませんでした: {names} はもう存在しません。"],
-  "Starts by itself once {count} video is read": ["{count} 本の動画を読み込み終えると自動で始まります"]
+  "Starts by itself once {count} video is read": ["{count} 本の動画を読み込み終えると自動で始まります"],
+  "Starts by itself once {count} video is lined up with the reference": ["{count} 本の動画がリファレンスと位置合わせされると自動で開始します"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["{count} 本のテスト動画がリファレンスとどう一致するか確認しています（{percent}%）。"],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 本のテスト動画が最初からリファレンスと一致します: それぞれの共通の長さをスコア化します。"]
  }
 }

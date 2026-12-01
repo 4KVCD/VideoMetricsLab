@@ -493,7 +493,48 @@ private:
     // mark, found again from the rows and the reference as they are now:
     // after videos are added or removed, a new reference, a range edited, or
     // a run.
-    void refresh_length_note();
+    // `whole` false: the note alone, for a check's progress (its rows' cells and the checks as they were).
+    void refresh_length_note(bool whole = true);
+    bool length_note_plain_ = false;  // the length note says only what went well (refresh_length_note)
+    // Lining up by content (main_window_alignment.cpp, KI-28): each row whose
+    // length alone differs from the reference's (alignment_due) is checked
+    // in the background, once for that reference; a check of another
+    // reference, or for a row now not due, is stopped. Called from
+    // refresh_length_note, as the rows and the reference change.
+    void start_alignment_checks();
+    bool alignment_due(const RowData& row_data) const;
+    void start_alignment_check(const std::shared_ptr<RowData>& row_data);
+    void on_alignment_progress(const std::weak_ptr<RowData>& row, int id, double share);
+    void on_alignment_ended(const std::weak_ptr<RowData>& row, int id, std::optional<PairAlignment> found,
+                            const QString& error, bool cancelled);
+    // Its common length set as the row's range, its scores looked up again.
+    void apply_common_length(int row, const ComparedRange& range);
+    // What the length note and the Media info cell say of a row's alignment;
+    // empty where it has none for this reference.
+    QString alignment_line(const RowData& row_data) const;
+    // The same line, and what kind of thing it says: a check under way, what went well (said plainly), or a
+    // warning.
+    struct AlignmentNote {
+        enum class Kind { none, checking, good, warning };
+        QString text;
+        Kind kind = Kind::none;
+    };
+    AlignmentNote alignment_note(const RowData& row_data) const;
+    // Whether the row's range is still the one its check set, in either unit.
+    bool alignment_range_kept(const RowData& row_data) const;
+    QString alignment_mark(const RowData& row_data) const;
+    // Whether a row's alignment is of this reference and still checked.
+    bool being_aligned(const RowData& row_data) const;
+    // The checks of `checked` rows stopped (Cancel while a run waited for
+    // them) are started again: a click on Calculate metrics asks for them.
+    void restart_stopped_alignments(const std::vector<int>& checked);
+    // Cancel while a run waits for the checks of `checked` rows stops them.
+    void stop_alignments(const std::vector<int>& checked);
+    // A checked row whose alignment is not sure: said over Calculate metrics,
+    // with "Score the common length anyway" where that is safe. Whether one was.
+    bool call_for_alignment(const std::vector<int>& checked);
+    // Why a row whose alignment found no common length is not compared; empty otherwise.
+    QString alignment_refusal(const RowData& row_data) const;
     // By how much a row's video is longer (above 0) or shorter than the
     // reference, where a run of the whole videos needs their lengths to
     // match and they do not (durations_match); nothing otherwise (no range
@@ -1171,6 +1212,12 @@ private:
     // Last, so that it goes first: no read's or lookup's answer reaches a
     // window being destroyed.
     BackgroundTasks tasks_;
+    // The alignment checks, one at a time: each reads both videos at two
+    // places at once, and a share serving a long reference takes few readers.
+    // After tasks_: ended (its thread joined) before the tasks it posts to.
+    TaskPool alignment_pool_{1};
+    int next_alignment_id_ = 0;
+    bool alignment_setting_ = true;  // Settings' align_by_content as last followed
 };
 
 }  // namespace vml::app

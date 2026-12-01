@@ -1746,6 +1746,9 @@ void MainWindow::on_default_settings_changed() {
     // During a run (Settings stays open), the rows and the panel are left as
     // they are until it ends (on_all_finished).
     defaults_changed_in_run_ = run_active_;
+    if (alignment_setting_ != settings_.align_by_content) {
+        refresh_length_note();  // checks started, or those under way stopped (start_alignment_checks)
+    }
     if (!run_active_) {
         start_cache_lookup(apply_film_grain_default());
         show_panel_film_grain();

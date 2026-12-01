@@ -1104,7 +1104,7 @@ void MainWindow::ask_new_frame_rates() {
     }
 }
 
-void MainWindow::refresh_length_note() {
+void MainWindow::refresh_length_note(bool whole) {
     // Told as the videos are added, not only when Calculate metrics refuses
     // them (pair_problem), on Calculate metrics' line rather than in a
     // window: it is found again from the rows as they are, so it goes once
@@ -1117,18 +1117,47 @@ void MainWindow::refresh_length_note() {
     // only "1 test video does not last as long as the reference", which did
     // not say which of several, nor how far apart (a frame, or ten seconds),
     // and said "not as long" of a longer one too.
-    refused_note_.clear();
-    refused_note_tip_.clear();
+    //
+    // A video whose length alone differs is lined up by content first
+    // (start_alignment_checks): its line says how far that is, then what
+    // was found, in place of its length.
+    if (whole) {
+        refused_note_.clear();  // a progress tick keeps Calculate metrics' refusal, which answers a click
+        refused_note_tip_.clear();
+        start_alignment_checks();
+    }
     const QString length = rows_.reference() ? length_string(*rows_.reference()) : QString();
     QStringList lines;
     std::optional<std::pair<QString, double>> only;  // the one video, while there is one
+    QString only_aligned;                               // the one video's alignment line, while it has one
+    bool any_length = false;  // a video whose length differs and is not lined up by content
+    // Of the videos lined up by content: how many are being checked (and the least done), went well, or not.
+    int checking = 0;
+    int checked_percent = 100;
+    int good = 0;
+    int warned = 0;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        mark_row_length(row);
+        if (whole) {
+            mark_row_length(row);
+        }
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        if (const AlignmentNote aligned = alignment_note(row_data); !aligned.text.isEmpty()) {
+            lines.append(aligned.text);
+            only_aligned = lines.size() == 1 ? aligned.text : QString();
+            only.reset();
+            checking += aligned.kind == AlignmentNote::Kind::checking ? 1 : 0;
+            good += aligned.kind == AlignmentNote::Kind::good ? 1 : 0;
+            warned += aligned.kind == AlignmentNote::Kind::warning ? 1 : 0;
+            if (aligned.kind == AlignmentNote::Kind::checking) {
+                checked_percent = std::min(checked_percent, row_data.alignment->percent);
+            }
+            continue;
+        }
         const std::optional<double> apart = length_mismatch(row_data);
         if (!apart) {
             continue;
         }
+        any_length = true;
         const QString name = name_of(row_data.path);
         const std::vector<app::NamedValue> values = {{"name", name},
                                                      {"video_length", length_string(*row_data.video_info)},
@@ -1136,10 +1165,28 @@ void MainWindow::refresh_length_note() {
         lines.append(*apart < 0 ? app::tr("{name}: {video_length}, {difference} shorter", values)
                                 : app::tr("{name}: {video_length}, {difference} longer", values));
         only = lines.size() == 1 ? std::optional(std::pair(name, *apart)) : std::nullopt;
+        only_aligned.clear();
     }
+    // What went well is said plainly, the rest as a warning.
+    length_note_plain_ = !any_length && warned == 0 && checking == 0 && good > 0;
     if (lines.isEmpty()) {
         length_note_.clear();
         length_note_tip_.clear();
+    } else if (!only_aligned.isEmpty()) {
+        length_note_ = only_aligned;
+        length_note_tip_ = only_aligned;
+    } else if (!any_length && warned == 0) {
+        // Several videos lined up by content, or being: how far the checks are, or that all lined up.
+        length_note_ = checking > 0
+                           ? ntr("Checking how {count} test video lines up with the reference ({percent}%).",
+                                 "Checking how {count} test videos line up with the reference ({percent}%).",
+                                 checking, {{"percent", checked_percent}})
+                           : ntr("{count} test video lines up with the reference from the start: its common length "
+                                 "is scored.",
+                                 "{count} test videos line up with the reference from the start: each one's common "
+                                 "length is scored.",
+                                 good);
+        length_note_tip_ = lines.join("\n");
     } else {
         if (only) {
             const QString difference = length_difference_string(std::abs(only->second));
@@ -1153,9 +1200,12 @@ void MainWindow::refresh_length_note() {
                                    "info.",
                                    {{"length", length}});
         }
-        length_note_tip_ = lines.join("\n") +
-                           app::tr("\n\nCalculating metrics needs a range within both videos (Range, under Video "
-                                   "preparation). Video Compare shows the part they share.");
+        // How to compare a video of another length, while one is not lined up by content.
+        length_note_tip_ = lines.join("\n");
+        if (any_length) {
+            length_note_tip_ += app::tr("\n\nCalculating metrics needs a range within both videos (Range, under Video "
+                                        "preparation). Video Compare shows the part they share.");
+        }
     }
     show_footer_note();
 }
@@ -1186,7 +1236,22 @@ void MainWindow::mark_row_length(int row) {
     if (const QString grain = film_grain_note(*row_data.video_info); !grain.isEmpty()) {
         tip.append(grain);
     }
-    const std::optional<double> apart = length_mismatch(row_data);
+    // Lined up by content (main_window_alignment.cpp): said first, and marked on the cell's text.
+    const QString aligned = alignment_line(row_data);
+    const QString mark = alignment_mark(row_data);
+    const QString length = length_string(*row_data.video_info);
+    const QString text = media_info_string(*row_data.video_info) +
+                         (length.isEmpty() ? QString() : "  (" + length + ")") +
+                         (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
+    if (!row_data.options.resample_test && item->text() != text) {  // a resolution test's cell says its sizes
+        item->setText(text);
+        fit_columns({col_info});
+    }
+    const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
+    const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
+    if (!aligned.isEmpty()) {
+        tip.prepend(aligned);
+    }
     if (apart) {
         const std::vector<app::NamedValue> values = {{"video_length", length_string(*row_data.video_info)},
                                                      {"difference", length_difference_string(std::abs(*apart))},
@@ -1198,8 +1263,9 @@ void MainWindow::mark_row_length(int row) {
     item->setToolTip(tip.join("\n\n"));
     // The app's warning glyph (warning_icon); a screen reader still reads
     // the sign ("warning sign") first.
-    item->setIcon(apart ? warning_icon() : QIcon());
-    item->setData(Qt::AccessibleTextRole, apart ? QString::fromUtf8("\xE2\x9A\xA0 ") + item->text() : QVariant());
+    const bool warned = apart || (!aligned.isEmpty() && !lined_up);
+    item->setIcon(warned ? warning_icon() : QIcon());
+    item->setData(Qt::AccessibleTextRole, warned ? QString::fromUtf8("\xE2\x9A\xA0 ") + item->text() : QVariant());
 }
 
 void MainWindow::show_footer_note() {
@@ -1209,7 +1275,8 @@ void MainWindow::show_footer_note() {
     if (run_notice_ != nullptr) {
         // Calculate metrics' refusal first: it answers the click.
         const bool refused = !refused_note_.isEmpty();
-        run_notice_->set_text(refused ? refused_note_ : length_note_, refused ? refused_note_tip_ : length_note_tip_);
+        run_notice_->set_text(refused ? refused_note_ : length_note_, refused ? refused_note_tip_ : length_note_tip_,
+                              refused || !length_note_plain_);
     }
     if (footer_note_ == nullptr) {
         return;  // the footer is not built yet

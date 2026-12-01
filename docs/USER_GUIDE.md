@@ -363,8 +363,59 @@ fails the self-test the app runs on it when it starts. Without a GPU, everything
 is calculated on the CPU.
 
 The files must describe corresponding frames. The app rejects several timing
-and geometry mismatches; this is not automatic content alignment. A source with
-a different cut, opening sequence or frame offset must be aligned first.
+and geometry mismatches. A source with a different cut, opening sequence or
+frame offset must be aligned first; the app lines up only a pair that matches
+from the start (below).
+
+### Videos of different lengths
+
+When a test video is longer or shorter than the reference, and nothing else
+about their timing differs (the same constant frame rate), the app checks how
+the two line up by their content as the video is added. It looks for the test
+video's start and end in the reference, over offsets of up to 30 seconds either
+way, past black and still frames at either end; where an end says nothing
+sure (credits, logos, a still), it tries further places at a share of the
+running time (10 % and 25 %, 90 % and 75 %). Matching ends are not enough: three
+windows in the middle (at 25, 50 and 75 % of the shorter length) must not be
+found at another offset, so a frame dropped and another repeated later is
+caught, unless both fall between two of those windows. Each match is confirmed
+by PSNR, where its pictures move.
+While it checks, the row's **Media info** cell says *checking alignment...*
+and the note beside **Calculate metrics** says by how much the lengths differ
+and how far the check is. Then:
+
+- **Lines up from the start** (the same pictures at the same frame numbers at
+  both ends, one video simply running longer): the length they have in common
+  becomes the row's **Range**, in frames, and is scored. The cell says *lined
+  up: common length*, and the note says which video runs on and by how much.
+- **Anything else** is not scored, and the row says what was found: that the
+  test video starts some seconds earlier or later than the reference
+  (offsets come in a later version), that frames were dropped or added between
+  two times, or that its pictures aren't in the reference at all.
+  **Calculate metrics** leaves it out as it leaves out any pair it can't
+  compare, saying why.
+- **Not sure** (one end matched from the start, the other couldn't be told):
+  **Calculate metrics** asks, over itself, with **Score the common length
+  anyway** when what matched matched from the start; otherwise uncheck the
+  video to calculate the others.
+
+**Calculate metrics** clicked while a check is under way waits for it, as it
+waits for videos being read; **Cancel** stops the checks it waits for, and the
+next click starts them again. Each pair is checked once: the result is kept
+with the saved results (its files known by their content, so a renamed or
+moved file keeps it), and the command line reads it too. A check reads a few
+short parts of each video where its frames can be found by seeking (the same
+proof a range late in a video uses); a file that can't prove its frames'
+numbers is decoded from its start to each part, which takes as long as
+decoding it. **Settings > Storage > Line up test videos of a different
+length by their content** turns it off; such a video then needs a range
+within both videos, as before. On the command line, `compare --align auto`
+does the same (left out, as this setting says), and `align` checks a pair
+alone.
+
+A video scored over its common length counts as the whole video in BD-rate
+when that length is all of the test video (it is the shorter one), as its
+bitrate is the whole file's.
 
 Frames are compared in order: frame 1,000 of the test video with frame 1,000
 of the reference. If the test video has a few more or fewer frames than the
@@ -809,6 +860,7 @@ $run.videos[0].metrics.vmaf.score
 | `--resolution-test WIDTH[:SCALER]` | Compare the reference with itself scaled down to WIDTH and back up, as the window's **Add resolution test**, scaled by SCALER (`bicubic`, `lanczos`, `bilinear` or `spline`; default `bicubic`): how much a smaller encode would lose to its size alone. May be given more than once; with it, TEST may be left out. The width is made even and kept within the widths the reference can have, said in a note where it changes. Its scores are saved under the reference, as the window's are. |
 | `--duration SECONDS` | Compare only the first SECONDS of each video, in seconds or H:MM:SS, to the millisecond (`90`, `1.5`, `1:30.25`), as the window's range. |
 | `--range START-END` | Compare only that part of each video, from START to END, each as `--duration` reads it (`1:00-1:30.5`); without END, to the videos' end. CVVDP scores whole seconds: a time not in whole seconds is rounded to the nearest seconds for it. |
+| `--align auto\|off` | auto: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`. Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. Left out: as **Settings > Storage > Line up test videos of a different length by their content** (on unless changed). |
 | `--colour pq-bt2020\|hlg-bt2020\|bt709` | The colours of a video with no colour tags (y4m, say); a tagged video keeps its own. Left out, such a video takes the other video's tags when that one has them (a y4m encode of a tagged HDR10 source is read as HDR10), and is otherwise taken as SDR, which changes CVVDP, SSIMULACRA2 and Butteraugli. Scores with colours given are not saved. |
 | `--film-grain with\|without\|both` | Score with the film grain a video's stream asks the player to add, as players show it, or without it, the coded pictures only. Left out: as Settings' **Film grain** default says; with, where it asks. `both`: a test video with grain is compared with it and without it, as the window's second row of the other film grain choice, the second named `[with film grain]` or `[without film grain]`. |
 | `--fps RATE` | The frame rate of a raw video stream or raw YUV file (below), such as `24000/1001`, `23.976` or `60`, in place of a rate the stream stores. Required for a raw YUV file and for a raw stream that stores none, when the reference or a test video is one. A raw test stream's scores are saved under this rate; a raw reference's are not saved. |
@@ -906,6 +958,7 @@ started, then what the event says:
 | `event` | What it says |
 | --- | --- |
 | `note` | A note on how videos are scored (as their JSON's `notes`): `code`, `text`, and the `videos` it is of. Notes found while the videos are read come before `run_started`. |
+| `alignment` | A test video whose length differs is lined up by content (`--align auto`), before `run_started` (Ctrl+C, the end of the standard input and `--timeout` cancel a check as they cancel the run, the results still given; `--video-timeout` is of the run only): its `path` and `state`, `checking` as it starts, then `done` with its `outcome`, `message` and `from_saved` (its note or error says the same). |
 | `run_started` | The run starts: how many `jobs` (a job is a video, or a further `--cvvdp-display` of one). |
 | `video_started` | A job starts: its `job` (from 0) and its video's `path` (and `cvvdp_display` for a further display). |
 | `progress` | A job's figures, at most once a second: `job`, `path` and its `tasks`, each with its `metrics`, `state` (`starting`, `waiting`, `running`, `done`, `failed`), the frames `done` of `total` and `fps`. |
@@ -1087,7 +1140,9 @@ A JSON file is either results as `compare --json` (a `--batch`'s too) and
 Export results write them, an encode for each video, or a run file
 (`.metrics.json`), the encode of its video. Each encode's sequence is its
 reference's file name without its extension, its rate the test video's
-bitrate, and its scores the video's. A video scored over a range, a
+bitrate, and its scores the video's. A video scored over a range (unless
+the range is all of the test video: a pair lined up by content whose test
+video is the shorter, `whole_file` true), a
 resolution test, failed or cancelled, or of no known bitrate is left out, as
 is a row that scores another row's file another way (a film grain twin, a
 "Test both" companion, CVVDP on a further display): that file's own entry is
@@ -1137,6 +1192,27 @@ clips\sintel.mkv,x264\sintel_crf*.mkv,animation
 The rate is each test video's bitrate as the Videos table shows it: where the
 file does not record the video's own, an estimate (the file's bitrate less
 its other streams and the container's bytes, marked ≈).
+
+### Lining up two videos: align
+
+`align REFERENCE TEST` says whether TEST lines up with REFERENCE by content,
+as `compare --align auto` checks a pair whose lengths differ
+([Videos of different lengths](#videos-of-different-lengths)): its outcome
+(`aligned`, `offset`, `drift`, `uncertain` or `no_match`) and a plain sentence,
+then the windows tried (where in the test video, the best offset, its score
+against the next best) and the PSNR checks, and each video's frames (counted
+where its end was read). The result is saved with the saved scores, so a pair
+is checked once (`--no-cache`, `--no-save` and `--cache-dir` as `compare`'s).
+`--black-bars` cuts the bars as `compare`'s does. `--json FILE` writes it as
+JSON (`-` prints the JSON only; `docs/schemas/align.schema.json`), with
+`common_range_frames`, the frames `compare` compares where they line up. The
+exit code is 0 when they line up from the start, 1 otherwise (or when the
+check fails), 2 for a wrong command and 4 when a video can't be read.
+
+```powershell
+.\VideoMetricsLab-cli.exe align reference.mkv encode.mkv
+.\VideoMetricsLab-cli.exe align reference.mkv encode.mkv --json - -q
+```
 
 ### Encoding loops: target and diff
 

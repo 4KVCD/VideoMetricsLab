@@ -1596,7 +1596,35 @@
   "No smaller size to test": "ไม่มีขนาดที่เล็กกว่าให้ทดสอบ",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "วิดีโออ้างอิงนี้เล็กเท่ากับการทดสอบความละเอียดที่เล็กที่สุดแล้ว (กว้าง {width} พิกเซล)",
   "Add a test video first": "เพิ่มวิดีโอทดสอบก่อน",
-  "Add the videos to score against the reference.": "เพิ่มวิดีโอที่จะให้คะแนนโดยเทียบกับวิดีโออ้างอิง"
+  "Add the videos to score against the reference.": "เพิ่มวิดีโอที่จะให้คะแนนโดยเทียบกับวิดีโออ้างอิง",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "จัดแนวไม่ได้: ไม่พบภาพของวิดีโอทดสอบในต้นฉบับ ไม่ได้ให้คะแนน",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "มีเฟรมเพิ่มในวิดีโอทดสอบระหว่าง {start} ถึง {end}: หลังจากนั้นทั้งสองไม่ตรงกันอีก ไม่ได้ให้คะแนน",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "มีเฟรมหายจากวิดีโอทดสอบระหว่าง {start} ถึง {end}: หลังจากนั้นทั้งสองไม่ตรงกันอีก ไม่ได้ให้คะแนน",
+  "Line up test videos of a different length by their content": "จัดแนววิดีโอทดสอบที่ยาวต่างกันตามเนื้อหา",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "ตรงกับต้นฉบับตั้งแต่ต้น และยาวกว่าต้นฉบับ {seconds} ให้คะแนนช่วงที่มีร่วมกัน: {length}",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "ตรงกับต้นฉบับตั้งแต่ต้น ให้คะแนนช่วงที่มีร่วมกัน: {length}",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "ตรงกับต้นฉบับตั้งแต่ต้น ต้นฉบับยาวกว่า {seconds} ให้คะแนนช่วงที่มีร่วมกัน: {length}",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "ไม่แน่ใจว่าตรงกันอย่างไร: ไม่พบการเลื่อนที่ปลายทั้งสองด้าน ไม่ได้ให้คะแนน",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "ไม่แน่ใจว่าตรงกัน: ปลายด้านหนึ่งตรงกันตั้งแต่ต้น อีกด้านบอกไม่ได้ (ภาพดำ เครดิต หรือภาพนิ่ง) ไม่ได้ให้คะแนน เว้นแต่คุณจะให้คะแนนช่วงที่มีร่วมกันอยู่ดี",
+  "Score the common length anyway": "ให้คะแนนช่วงที่มีร่วมกันอยู่ดี",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "เริ่มก่อนต้นฉบับ {seconds}: การเลื่อนจะมีในเวอร์ชันถัดไป ไม่ได้ให้คะแนน",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "เริ่มหลังต้นฉบับ {seconds}: การเลื่อนจะมีในเวอร์ชันถัดไป ไม่ได้ให้คะแนน",
+  "Uncheck it to calculate the others.": "ยกเลิกเครื่องหมายเพื่อคำนวณรายการอื่น",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "เมื่อวิดีโอทดสอบยาวหรือสั้นกว่าต้นฉบับ VideoMetricsLab จะค้นหาตอนต้นและตอนท้ายของมันในต้นฉบับ ถ้าทั้งสองแสดงภาพเดียวกันตั้งแต่ต้น จะให้คะแนนช่วงที่มีร่วมกัน มิฉะนั้นแถวจะบอกสิ่งที่พบ (การเลื่อน เฟรมที่หายระหว่างทาง หรือไม่ตรงกัน) และวิดีโอจะไม่ได้รับคะแนน\n\nการตรวจทำครั้งเดียวต่อหนึ่งคู่และบันทึกไว้กับผลลัพธ์ที่บันทึก จะอ่านช่วงสั้น ๆ ไม่กี่ช่วงของแต่ละวิดีโอ แต่จะอ่านทั้งวิดีโอเมื่อหาเฟรมด้วยการข้ามไปไม่ได้\n\nเมื่อปิดไว้ วิดีโอแบบนี้ต้องมีช่วงที่อยู่ภายในทั้งสองวิดีโอ",
+  "alignment check failed": "จัดแนวไม่สำเร็จ",
+  "alignment check stopped": "หยุดการจัดแนวแล้ว",
+  "checking alignment...": "กำลังตรวจการจัดแนว...",
+  "lined up: common length": "จัดแนวแล้ว: ช่วงร่วมกัน",
+  "not lined up": "ไม่ได้จัดแนว",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} ยาวกว่าต้นฉบับ ({length}) อยู่ {difference}: กำลังตรวจว่าตรงกันอย่างไรตามเนื้อหา ({percent}%)",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} สั้นกว่าต้นฉบับ ({length}) อยู่ {difference}: กำลังตรวจว่าตรงกันอย่างไรตามเนื้อหา ({percent}%)",
+  "{name} may not line up with the reference": "{name} อาจไม่ตรงกับต้นฉบับ",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: ความยาวต่างจากต้นฉบับ และการตรวจว่าตรงกันอย่างไรถูกหยุด คำนวณเมตริกจะตรวจอีกครั้ง",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: ความยาวต่างจากต้นฉบับ และจัดแนวไม่สำเร็จ: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: ไม่แน่ใจว่าตรงกับต้นฉบับ แต่ยังให้คะแนนช่วงที่มีร่วมกัน",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "ไม่แน่ใจ: ช่วงร่วมกัน",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "ไม่แน่ใจว่าตรงกันอย่างไร: ภาพตรงกัน แต่การตรวจทีละเฟรมไม่ยืนยัน ไม่ได้ให้คะแนน"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1734,6 +1762,9 @@
   "Replace the {count} video with the comparison's?": ["แทนที่วิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
   "Replace the reference and the {count} video with the comparison's?": ["แทนที่วิดีโออ้างอิงและวิดีโอ {count} รายการด้วยของการเปรียบเทียบหรือไม่"],
   "Not reopened: {names} is no longer there.": ["ไม่ได้เปิดอีกครั้ง: {names} ไม่มีอยู่แล้ว"],
-  "Starts by itself once {count} video is read": ["จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"]
+  "Starts by itself once {count} video is read": ["จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"],
+  "Starts by itself once {count} video is lined up with the reference": ["เริ่มเองเมื่อจัดแนววิดีโอ {count} รายการกับต้นฉบับแล้ว"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["กำลังตรวจว่าวิดีโอทดสอบ {count} รายการตรงกับต้นฉบับอย่างไร ({percent}%)"],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["วิดีโอทดสอบ {count} รายการตรงกับต้นฉบับตั้งแต่ต้น: ให้คะแนนช่วงที่มีร่วมกันของแต่ละรายการ"]
  }
 }
