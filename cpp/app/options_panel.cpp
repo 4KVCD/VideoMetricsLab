@@ -379,6 +379,10 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     form->addRow(app::tr("Film grain:"), film_grain_combo);
 }
 
+void OptionsPanel::show_test_both(const QString& refusal) {
+    set_choice_refused(scale_direction_combo, scale_direction_combo->count() - 1, refusal);  // "Test both", last
+}
+
 void OptionsPanel::show_film_grain(const std::vector<FilmGrainVideo>& videos) {
     const FilmGrainControl control = film_grain_control(videos);
     const QSignalBlocker blocker(film_grain_combo);

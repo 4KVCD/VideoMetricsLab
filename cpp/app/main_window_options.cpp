@@ -5,11 +5,13 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QSet>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -104,6 +106,9 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
         selected.push_back(options);
     }
     options_panel_->show_options(options, selected);
+    // Each time the selection, its rows or the reference change, as each
+    // of those shows the panel again.
+    options_panel_->show_test_both(test_both_refusal());
     const auto any_row_can_change = [this](const QString& field) {
         return panel_target_rows_.empty() || std::any_of(panel_target_rows_.begin(), panel_target_rows_.end(), [&](int row) {
                    return !field_is_fixed_for(*rows_[static_cast<std::size_t>(row)], field);
@@ -379,6 +384,8 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
         return;
     }
     on_panel_field_edited("scale_direction");
+    // The row the other way is another one now: "Test both" may add it.
+    options_panel_->show_test_both(test_both_refusal());
 }
 
 ComparisonEntry MainWindow::entry_of(const RowData& row_data) {
@@ -463,32 +470,28 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
         QTimer::singleShot(0, this, [this] { call_for_reference(options_panel_->scale_direction_combo); });
         return;
     }
+    const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
     int added = 0;
     // By value: adding rows does not change these, but the selection can.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (!row_data.video_info) {
-            continue;  // not read yet
+        // None for a row not read yet, a resolution test (it scales the
+        // reference itself, in no direction), a row scoring another display
+        // (its own row is the one to test both ways), a companion already
+        // (the row it was made from is the other direction: without this,
+        // "Test both" on a companion adds a needless third row named
+        // "x [upscale-...] [downscale-...]"), a video of the reference's size
+        // (both directions are alike), or one added already.
+        const RowAddition companion =
+            opposite_direction_addition(entry_of(row_data), row_data.video_info, *rows_.reference(), in_list);
+        if (companion.entry) {
+            add_companion_row(row, *companion.entry);
+            ++added;
         }
-        // None for a resolution test (it scales the reference itself, in no
-        // direction), a row scoring another display (its own row is the one
-        // to test both ways), a companion already (the row it was made from
-        // is the other direction: without this, "Test both" on a companion
-        // adds a needless third row named "x [upscale-...] [downscale-...]"),
-        // or a video of the reference's size (both directions are alike).
-        const std::optional<ComparisonEntry> companion =
-            opposite_direction_entry(entry_of(row_data), *row_data.video_info, *rows_.reference());
-        if (!companion || row_index_of_path(companion->path)) {
-            continue;  // or already added
-        }
-        add_companion_row(row, *companion);
-        ++added;
     }
     if (added == 0) {
-        dialogs_.inform(
-            app::tr("Nothing to add"),
-            app::tr("Each selected row already has a matching opposite row, has the same resolution as the reference, "
-                    "or is not a normal test video (a resolution test, for example)."));
+        // The list shows "Test both" disabled, with why, when it would add
+        // nothing (test_both_refusal).
         return;
     }
     notify_done(ntr("Added {count} row testing the opposite scaling direction -- check it and click Calculate "
@@ -496,6 +499,29 @@ void MainWindow::add_opposite_scale_direction_rows(const std::vector<int>& rows)
                     "Added {count} rows testing the opposite scaling direction -- check them and click Calculate "
                     "metrics.",
                     added));
+}
+
+InList MainWindow::rows_in_list() const {
+    auto paths = std::make_shared<QSet<QString>>();
+    for (const std::shared_ptr<RowData>& row_data : rows_) {
+        paths->insert(same_path_key(row_data->path));
+    }
+    return [paths](const std::filesystem::path& path) { return paths->contains(same_path_key(path)); };
+}
+
+QString MainWindow::test_both_refusal() const {
+    if (!rows_.reference() || panel_target_rows_.empty()) {
+        return {};
+    }
+    const InList in_list = rows_in_list();
+    std::vector<RowAddition> additions;
+    for (const int row : panel_target_rows_) {
+        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        additions.push_back(
+            opposite_direction_addition(entry_of(row_data), row_data.video_info, *rows_.reference(), in_list));
+    }
+    const char* refusal = refusal_of(additions);
+    return refusal != nullptr ? app::tr(refusal) : QString();
 }
 
 // --------------------------------------------------------------- CVVDP's display
@@ -755,9 +781,23 @@ void MainWindow::on_cvvdp_other_display_requested() {
     if (panel_target_rows_.empty() || run_active_) {
         return;
     }
+    // A display that would add no row for any selected row is shown
+    // disabled, with why beside it. The menu opens with every display so,
+    // too: it says why there is nothing to add.
     QMenu menu(this);
+    const InList in_list = rows_in_list();
     for (const CvvdpPreset& preset : cvvdp_presets(settings_.cvvdp_presets_json)) {
-        menu.addAction(preset_label(preset))->setData(QString::fromStdString(preset.name));
+        std::vector<RowAddition> additions;
+        for (const int row : panel_target_rows_) {
+            const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+            additions.push_back(cvvdp_display_addition(entry_of(row_data), row_data.video_info.has_value(), preset,
+                                                       in_list));
+        }
+        if (const char* refusal = refusal_of(additions)) {
+            add_refused_action(&menu, preset_label(preset), app::tr(refusal));
+        } else {
+            menu.addAction(preset_label(preset))->setData(QString::fromStdString(preset.name));
+        }
     }
     const QPushButton* button = options_panel_->cvvdp_other_button;
     const QAction* chosen = menu.exec(button->mapToGlobal(QPoint(0, button->height())));
@@ -775,31 +815,25 @@ void MainWindow::add_cvvdp_display_rows(const std::vector<int>& rows, const Cvvd
     // the other metrics stay the row's own, calculated once. Its saved scores
     // are its display's, as every row's, so a display added to a finished run
     // calculates only that display.
+    const InList in_list = [this](const std::filesystem::path& path) { return row_index_of_path(path).has_value(); };
     int added = 0;
     // By value: adding rows does not change these, but the selection can.
     for (const int row : std::vector<int>(rows)) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (!row_data.video_info) {
-            // Not read (yet): its display row would copy no video, and stay
-            // "Probe failed" when it is read. As "Test both" leaves it.
-            continue;
+        // Whether the video fills the display stays the row's own. None for
+        // a row not read (yet: its display row would copy no video, and stay
+        // "Probe failed" when it is read), a display row already, the row's
+        // own display, or one added already.
+        const RowAddition display_row =
+            cvvdp_display_addition(entry_of(row_data), row_data.video_info.has_value(), preset, in_list);
+        if (display_row.entry) {
+            add_companion_row(row, *display_row.entry);
+            ++added;
         }
-        // Whether the video fills the display stays the row's own. None for a
-        // display row already or the row's own display.
-        const std::optional<ComparisonEntry> display_row =
-            cvvdp_display_entry(entry_of(row_data), preset.name, preset.settings.display);
-        if (!display_row || row_index_of_path(display_row->path)) {
-            continue;  // or one added already
-        }
-        add_companion_row(row, *display_row);
-        ++added;
     }
     const QString display = preset_label(preset);
     if (added == 0) {
-        dialogs_.inform(app::tr("Nothing to add"),
-                        app::tr("The selected rows already score CVVDP on {display}, or have not been read.",
-                                {{"display", display}}));
-        return;
+        return;  // the menu shows such a display disabled, with why
     }
     notify_done(ntr("Added {count} row scoring CVVDP on {display} -- click Calculate metrics.",
                     "Added {count} rows scoring CVVDP on {display} -- click Calculate metrics.", added,

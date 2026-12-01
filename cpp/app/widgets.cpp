@@ -5,6 +5,7 @@
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QWheelEvent>
+#include <QWidgetAction>
 #include <QTextDocument>
 #include <QApplication>
 #include <QComboBox>
@@ -22,6 +23,7 @@
 #include <QImage>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
@@ -37,6 +39,7 @@
 #include <QShowEvent>
 #include <QSizePolicy>
 #include <QStyle>
+#include <QStandardItemModel>
 #include <QStyleOption>
 #include <QStyleOptionButton>
 #include <QStyleOptionHeader>
@@ -2148,6 +2151,122 @@ bool WrapLongToolTips::eventFilter(QObject* watched, QEvent* event) {
         return true;
     }
     return false;
+}
+
+// ------------------------------------------------- entries that would do nothing
+
+namespace {
+
+// A reason's font: a size smaller than the entry's, as #239's mockups draw
+// it (12 px beside 13).
+QFont note_font(QFont font) {
+    if (font.pointSizeF() > 0) {
+        font.setPointSizeF(font.pointSizeF() * 12.0 / 13.0);
+    } else if (font.pixelSize() > 0) {
+        font.setPixelSize(std::max(1, font.pixelSize() * 12 / 13));
+    }
+    return font;
+}
+
+// The room between an entry's text and its reason, at 100 % text size.
+constexpr int note_gap = 12;
+// A drop-down entry's room at each side: the style sheet's
+// "QComboBox QAbstractItemView::item" padding (theme.cpp).
+constexpr int list_item_padding = 6;
+// A menu entry's room at the left and right: the sheet's QMenu::item
+// padding, 5px 24px 5px 20px.
+constexpr int menu_item_left = 20;
+constexpr int menu_item_right = 24;
+constexpr int menu_item_height_padding = 10;
+
+QColor note_colour() { return theme::modern_colour("text_muted", theme::is_dark()); }
+
+// A menu entry that cannot be chosen, drawn with its reason (add_refused_action).
+class RefusedEntry : public QWidget {
+public:
+    RefusedEntry(const QString& text, const QString& note) : text_(text), note_(note) {
+        setAccessibleName(text);
+        setAccessibleDescription(note);
+    }
+
+    QSize sizeHint() const override {
+        const QFontMetrics metrics(font());
+        const QFontMetrics note_metrics(note_font(font()));
+        return {theme::scaled(menu_item_left + note_gap + menu_item_right) + metrics.horizontalAdvance(text_) +
+                    note_metrics.horizontalAdvance(note_),
+                std::max(metrics.height(), note_metrics.height()) + theme::scaled(menu_item_height_padding)};
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        const bool right_to_left = layoutDirection() == Qt::RightToLeft;
+        QRect room = rect();
+        room.adjust(theme::scaled(right_to_left ? menu_item_right : menu_item_left), 0,
+                    -theme::scaled(right_to_left ? menu_item_left : menu_item_right), 0);
+        painter.setPen(theme::modern_colour("disabled", theme::is_dark()));
+        painter.drawText(room, QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft | Qt::AlignVCenter), text_);
+        painter.setFont(note_font(font()));
+        painter.setPen(note_colour());
+        painter.drawText(room, QStyle::visualAlignment(layoutDirection(), Qt::AlignRight | Qt::AlignVCenter), note_);
+    }
+
+private:
+    QString text_;
+    QString note_;
+};
+
+}  // namespace
+
+void ChoiceNoteDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    const QString note = index.data(choice_note_role).toString();
+    if (note.isEmpty()) {
+        QStyledItemDelegate::paint(painter, option, index);
+        return;
+    }
+    QStyleOptionViewItem plain(option);
+    plain.state &= ~(QStyle::State_MouseOver | QStyle::State_Selected | QStyle::State_HasFocus);
+    QStyledItemDelegate::paint(painter, plain, index);
+    painter->save();
+    painter->setFont(note_font(option.font));
+    painter->setPen(note_colour());
+    const int inset = theme::scaled(list_item_padding);
+    painter->drawText(option.rect.adjusted(inset, 0, -inset, 0),
+                      QStyle::visualAlignment(option.direction, Qt::AlignRight | Qt::AlignVCenter), note);
+    painter->restore();
+}
+
+QSize ChoiceNoteDelegate::sizeHint(const QStyleOptionViewItem& option, const QModelIndex& index) const {
+    QSize size = QStyledItemDelegate::sizeHint(option, index);
+    const QString note = index.data(choice_note_role).toString();
+    if (!note.isEmpty()) {
+        size.rwidth() += theme::scaled(note_gap) + QFontMetrics(note_font(option.font)).horizontalAdvance(note);
+    }
+    return size;
+}
+
+void set_choice_refused(QComboBox* combo, int index, const QString& note) {
+    auto* model = qobject_cast<QStandardItemModel*>(combo->model());
+    QStandardItem* item = model != nullptr ? model->item(index, combo->modelColumn()) : nullptr;
+    if (item == nullptr) {
+        return;
+    }
+    if (dynamic_cast<ChoiceNoteDelegate*>(combo->itemDelegate()) == nullptr) {
+        combo->setItemDelegate(new ChoiceNoteDelegate(combo));
+    }
+    item->setEnabled(note.isEmpty());
+    item->setData(note.isEmpty() ? QVariant() : QVariant(note), choice_note_role);
+    // What a screen reader says after the entry's name.
+    item->setData(note.isEmpty() ? QVariant() : QVariant(note), Qt::AccessibleDescriptionRole);
+}
+
+QAction* add_refused_action(QMenu* menu, const QString& text, const QString& note) {
+    auto* action = new QWidgetAction(menu);
+    action->setText(text);
+    action->setDefaultWidget(new RefusedEntry(text, note));
+    action->setEnabled(false);
+    menu->addAction(action);
+    return action;
 }
 
 }  // namespace vml::app

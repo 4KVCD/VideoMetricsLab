@@ -1,17 +1,25 @@
 // The Options panel's Performance box as each system has it: the GPU decoder
 // choice, the tooltips about where VMAF and the decoding run, and the GPUs
 // found; and its Range row in seconds or frames.
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QImage>
 #include <QLabel>
+#include <QMenu>
+#include <QPainter>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTimeEdit>
+#include <QWidgetAction>
 
 #include <gtest/gtest.h>
 
+#include <utility>
+
 #include "options_panel.h"
+#include "widgets.h"
 #include "vml/cvvdp.h"
 #include "vml/options.h"
 
@@ -203,6 +211,85 @@ TEST(OptionsPanel, DeletePresetIsClickedTwice) {
     panel.cvvdp_delete_button->click();
     EXPECT_EQ(deleted.count(), 1);
     EXPECT_TRUE(panel.cvvdp_delete_line->text().isEmpty());
+}
+
+// The pixels drawn in the right half of `image` (filled white first): a
+// reason beside an entry is drawn there, the entry's own text at the left.
+int drawn_at_right(const QImage& image) {
+    int drawn = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = image.width() / 2; x < image.width(); ++x) {
+            drawn += image.pixel(x, y) != qRgb(255, 255, 255) ? 1 : 0;
+        }
+    }
+    return drawn;
+}
+
+// "Test both (adds a row)" that would add nothing is disabled, its reason
+// drawn beside it in the open list, and offered again (no reason) when the
+// panel is shown for rows it adds one for: the window shows the panel again
+// on each change of the selection, its rows or the reference.
+TEST(OptionsPanel, TestBothSaysWhyItAddsNothing) {
+    OptionsPanel panel({});
+    QComboBox* combo = panel.scale_direction_combo;
+    const int both = combo->count() - 1;
+    const auto enabled = [combo, both] {
+        return (combo->model()->index(both, 0).flags() & Qt::ItemIsEnabled) != 0;
+    };
+    const auto drawn = [combo, both] {
+        const QModelIndex index = combo->model()->index(both, 0);
+        QStyleOptionViewItem option;
+        option.initFrom(combo->view());
+        option.font = combo->font();
+        const QSize hint = combo->itemDelegate()->sizeHint(option, index);
+        QImage image(hint.width() * 2, hint.height(), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        option.rect = image.rect();
+        option.state &= ~QStyle::State_Enabled;
+        QPainter painter(&image);
+        combo->itemDelegate()->paint(&painter, option, index);
+        painter.end();
+        return std::pair(hint.width(), drawn_at_right(image));
+    };
+    EXPECT_TRUE(enabled());
+
+    panel.show_test_both(QStringLiteral("already added"));
+    EXPECT_FALSE(enabled());
+    EXPECT_EQ(combo->itemData(both, choice_note_role).toString(), QStringLiteral("already added"));
+    const auto [width_with_note, with_note] = drawn();
+    EXPECT_GT(with_note, 0);
+
+    panel.show_test_both(QString());  // another selection, which it adds a row for
+    EXPECT_TRUE(enabled());
+    EXPECT_FALSE(combo->itemData(both, choice_note_role).isValid());
+    const auto [width, without_note] = drawn();
+    EXPECT_EQ(without_note, 0);
+    EXPECT_GT(width_with_note, width);  // the open list is widened for the reason
+}
+
+// "Also score CVVDP on"'s menu: a display that would add nothing is an
+// entry the keyboard passes over, its name and reason drawn by its widget.
+TEST(OptionsPanel, AMenuEntryThatAddsNothingSaysWhy) {
+    QMenu menu;
+    menu.addAction(QStringLiteral("30-inch 4K HDR monitor, dim room"));
+    QAction* own = add_refused_action(&menu, QStringLiteral("30-inch 4K monitor, office"),
+                                      QStringLiteral("its own display"));
+    EXPECT_FALSE(own->isEnabled());
+    EXPECT_EQ(own->text(), QStringLiteral("30-inch 4K monitor, office"));
+    auto* entry = qobject_cast<QWidgetAction*>(own)->defaultWidget();
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->accessibleDescription(), QStringLiteral("its own display"));
+    const QSize hint = entry->sizeHint();
+    EXPECT_GT(hint.width(), entry->fontMetrics().horizontalAdvance(own->text()) +
+                                entry->fontMetrics().horizontalAdvance(QStringLiteral("its own display")) * 9 / 10);
+    menu.show();  // as it opens: the entry's widget is drawn in it
+    const QRect place = menu.actionGeometry(own);
+    EXPECT_GE(place.width(), hint.width());
+    QImage image(place.size(), QImage::Format_RGB32);
+    image.fill(Qt::white);
+    entry->render(&image, {}, {}, QWidget::DrawChildren);
+    menu.hide();
+    EXPECT_GT(drawn_at_right(image), 0);
 }
 
 }  // namespace

@@ -833,10 +833,18 @@ void MainWindow::on_add_resample_test() {
     }
     // The Options' scaling algorithm first, which made every test before tests
     // had one of their own.
-    ResampleTargetDialog dialog(reference, default_options_.scale_algorithm, this);
+    // The tests the reference has are offered disabled, "already added".
+    ResampleTargetDialog dialog(reference, default_options_.scale_algorithm, this,
+                                [this](const ResampleTarget& target) { return resample_test_added(target); });
     if (dialog.exec() == QDialog::Accepted) {
         add_resample_test(dialog.target());
     }
+}
+
+bool MainWindow::resample_test_added(const ResampleTarget& target) const {
+    return rows_.reference() &&
+           row_index_of_path(
+               resolution_test_entry(ComparisonEntry{}, *rows_.reference(), target.width, target.scaler).entry.path);
 }
 
 void MainWindow::add_resample_test(const ResampleTarget& target) {
@@ -844,7 +852,9 @@ void MainWindow::add_resample_test(const ResampleTarget& target) {
     // dialog's: an even width it can have), by the command line's rule.
     const ComparisonEntry entry =
         resolution_test_entry(ComparisonEntry{}, *rows_.reference(), target.width, target.scaler).entry;
-    if (row_index_of_path(entry.path)) {
+    if (resample_test_added(target)) {
+        // The dialog offers no test the reference has (resample_test_added),
+        // so this is not reached from it; kept for any other way in.
         dialogs_.inform(app::tr("Already added"),
                         app::tr("A {label} resolution test for this reference is already in the list.",
                                 {{"label", QString::fromStdString(target.label + " " + target.scaler)}}));
