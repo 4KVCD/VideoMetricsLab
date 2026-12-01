@@ -43,11 +43,12 @@ std::optional<std::string> frame_rate_problem(const VideoInfo& source, const Vid
 // Why the two videos' frame rates or durations do not allow a comparison of
 // `range` (seconds or frames; an end of 0: to the end).
 std::optional<std::string> timeline_problem(const VideoInfo& source, const VideoInfo& distorted,
-                                            const ComparedRange& given) {
+                                            const ComparedRange& given, long long source_lead, long long test_lead) {
     if (given.end > 0 && given.end <= given.start) {
         return "The range ends before it starts.";
     }
-    if (!given.whole() && (source.fps <= 0 || distorted.fps <= 0)) {
+    const bool leads = source_lead > 0 || test_lead > 0;
+    if ((!given.whole() || leads) && (source.fps <= 0 || distorted.fps <= 0)) {
         return "A range needs the videos' frame rates, which are not known.";  // its seconds count frames
     }
     // Milliseconds as the frames they cover.
@@ -71,15 +72,36 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         // end within the shorter video's last, partial second compares to
         // its end (0-13 for a 300-frame encode, 12.5 s), where every route
         // stops: the two videos' frames are paired until either ends.
-        const long long shorter_frames =
-            std::min(source.estimated_frame_count(), distorted.estimated_frame_count());
+        // Each from its lead on (frame_range.h): the frames paired. A range
+        // counts the reference's frames, where the test video's end is moved
+        // by the leads.
+        const long long source_frames = source.estimated_frame_count() - source_lead;
+        const long long test_frames = distorted.estimated_frame_count() - test_lead;
+        if (leads && (source_frames <= 0 || test_frames <= 0)) {
+            return "The lead passes the end of one of the videos.";
+        }
+        const long long shorter_frames = source_lead + std::min(source_frames, test_frames);
+        // The pairs start at the reference's lead: a range that ends there or before has none.
+        if (leads && range_end > 0 &&
+            (range.in_frames ? range_end : first_frame_of_second(range_end, source.fps)) <= source_lead) {
+            return "The range contains no frame of the videos.";
+        }
         // Where a range may end: a frame, or a second, past the last.
         const long long last_end = range.in_frames ? shorter_frames : end_second_of(shorter_frames, source.fps);
         if (range_start > 0 && range_start >= last_end) {
             return "The range starts after the end of one of the videos.";
         }
         if (range_end <= 0) {
-            if (!durations_match(source, distorted)) {
+            // With leads, the frames each has after its lead, to within
+            // durations_match's tolerance.
+            const double fps = std::max({source.fps, distorted.fps, 1.0});
+            if (leads && std::abs(source_frames - test_frames) > std::max(2.0, 0.1 * fps)) {
+                return "Durations after the leads do not match (" +
+                       format_fixed(static_cast<double>(source_frames) / fps, 3) + " vs " +
+                       format_fixed(static_cast<double>(test_frames) / fps, 3) +
+                       " seconds). Set a range within both files if comparing only a part they share.";
+            }
+            if (!leads && !durations_match(source, distorted)) {
                 return "Durations do not match (" + format_fixed(source.length_seconds(), 3) + " vs " +
                        format_fixed(distorted.length_seconds(), 3) +
                        " seconds). Set a range within both files if comparing only a part they share.";
@@ -293,6 +315,11 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
 
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range) {
+    return pair_problem(source, distorted, range, 0, 0);
+}
+
+std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
+                                        const ComparedRange& range, long long source_lead, long long test_lead) {
     if (source.rotation != distorted.rotation) {
         return "The two videos are stored at different rotations: reference " + std::to_string(source.rotation) +
                " degrees versus test video " + std::to_string(distorted.rotation) +
@@ -304,7 +331,7 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
             return frame_rate_unknown_problem(*video);
         }
     }
-    return timeline_problem(source, distorted, range);
+    return timeline_problem(source, distorted, range, std::max(0LL, source_lead), std::max(0LL, test_lead));
 }
 
 std::string frame_rate_unknown_problem(const VideoInfo& video) {

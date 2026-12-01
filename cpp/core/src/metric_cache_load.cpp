@@ -478,6 +478,15 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
                                      ? algorithm.get<std::string>()
                                      : recipe.scale_algorithm;
         result.resample_target = recipe.resample_test;
+        // Each video's lead: the recipe's, else as the context recorded it
+        // (a saved comparison read without one).
+        result.source_lead_frames = recipe.source_lead;
+        result.test_lead_frames = recipe.test_lead;
+        if (const nlohmann::json saved = context.value("recipe", nlohmann::json());
+            saved.is_object() && saved.contains("lead_frames") && saved["lead_frames"].is_object()) {
+            result.source_lead_frames = std::max(0LL, saved["lead_frames"].value("source", 0LL));
+            result.test_lead_frames = std::max(0LL, saved["lead_frames"].value("distorted", 0LL));
+        }
         if (const nlohmann::json target = context.value("resample_target", nlohmann::json()); python_truthy(target)) {
             result.resample_target = resample_target_from_dict(target);
         }
@@ -490,6 +499,10 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         }
         result.compared_frame_count = context.value("compared_frame_count", 0LL);
         result.frames_short = frames_short_from_json(context.value("frames_short", nlohmann::json()));
+        if (const nlohmann::json rate = context.value("scored_bit_rate", nlohmann::json());
+            rate.is_number_integer() && rate.get<long long>() > 0) {
+            result.scored_bit_rate = rate.get<long long>();
+        }
         const auto optional_string = [&context](const char* name) -> std::optional<std::string> {
             const nlohmann::json value = context.value(name, nlohmann::json());
             if (!value.is_string()) {
@@ -523,9 +536,13 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
 // counts them all).
 long long range_frame_count(const ComparisonResult& result, const ComparisonRecipe& recipe) {
     const double fps = result.source_info.fps;
+    // The reference's frames (frame_range.h): the pairs start at its lead and end where either video does,
+    // the test video's end moved by the leads.
     const long long video_frames =
-        std::min(result.source_info.estimated_frame_count(), result.distorted_info.estimated_frame_count());
-    const auto [start, end] = compared_frames(recipe.compared_range(), fps);
+        std::min(result.source_info.estimated_frame_count(),
+                 result.distorted_info.estimated_frame_count() - recipe.test_lead + recipe.source_lead);
+    const auto [range_start, end] = compared_frames(recipe.compared_range(), fps);
+    const long long start = std::max(range_start, recipe.source_lead);
     return std::max(0LL, std::min(end.value_or(video_frames), video_frames) - start);
 }
 
@@ -667,6 +684,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     if (found && !automatic) {
         found->first.compared_frame_count = range_frame_count(found->first, recipe);
         found->first.frames_short.reset();  // the whole videos' (frame_pairing.h), not a range's
+        found->first.scored_bit_rate.reset();  // read for the range's frames as it ends
     }
     return found;
 }

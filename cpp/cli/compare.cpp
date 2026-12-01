@@ -436,6 +436,8 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
             options.crop_mode = mode.value;
         }
     }
+    options.source_lead_frames = arguments.source_lead.value_or(0);
+    options.test_lead_frames = arguments.test_lead.value_or(0);
     if (arguments.source_crop || arguments.test_crop) {
         options.crop_mode = CropMode::manual;
         options.manual_source_crop = arguments.source_crop.value_or(CropEdges{});
@@ -845,7 +847,14 @@ public:
     }
     void operator()(const run_events::RunCancelled&) {}  // said as the run ends
     void operator()(const run_events::CountingSaved&) {}
-    void operator()(const run_events::SavedCounted& event) { saved_[event.saved]->result->frames_short = event.counts; }
+    void operator()(const run_events::SavedCounted& event) {
+        if (event.counts) {
+            saved_[event.saved]->result->frames_short = event.counts;
+        }
+        if (event.scored_bit_rate) {
+            saved_[event.saved]->result->scored_bit_rate = event.scored_bit_rate;
+        }
+    }
 
 private:
     TestVideo& video(std::size_t index) const { return *targets_[index]; }
@@ -1668,7 +1677,9 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     }
     std::optional<ComparisonEntry> aligned;
     const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "auto";
-    if (aligning && progress_ != nullptr &&
+    // Leads given (--source-lead, --test-lead) say how the two line up: no check.
+    if (aligning && progress_ != nullptr && !arguments_.source_lead && !arguments_.test_lead &&
+        !entry.options.has_lead() &&
         needs_alignment_check(source_, *video.info, entry.options.compared_range(),
                               entry.options.resample_test.has_value())) {
         aligned = aligned_entry(video, entry, ffmpeg);
@@ -1743,6 +1754,8 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
         if (found.common) {
             ComparisonEntry common = entry;
             common.options.set_compared_range(*found.common);
+            common.options.source_lead_frames = found.leads.source;
+            common.options.test_lead_frames = found.leads.test;
             video.note(codes::aligned_by_content, found.message);
             return common;
         }
@@ -2955,6 +2968,11 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             progress->problem(*problem);
         }
     }
+    if ((arguments.source_lead || arguments.test_lead) && !arguments.resolution_tests.empty()) {
+        print_error("--source-lead and --test-lead cannot be given with --resolution-test: a resolution test has one "
+                    "video, the reference.");
+        return exit_usage;
+    }
     if (arguments.black_bars_given && (arguments.source_crop || arguments.test_crop)) {
         print_error("--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
                     "black bars are detected.");
@@ -3100,8 +3118,11 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             continue;
         }
         for (TestVideo& video : comparison->planner->videos) {
-            if (video.from_cache && video.result && video.result->frames_short &&
-                !video.result->frames_short->counted()) {
+            // Its frames to count, or the bitrate of the part its scores are of to read (KI-31).
+            const bool to_count = video.result && video.result->frames_short && !video.result->frames_short->counted();
+            const bool rate_to_read =
+                video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
+            if (video.from_cache && (to_count || rate_to_read)) {
                 saved_runs.push_back(
                     {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in)});
                 saved_targets.push_back(&video);
@@ -3139,6 +3160,10 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         request.gpu_metrics_together =
             arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together;
         request.read_whole_files = read_whole_files;
+        // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
+        // scores are (bitrate's own saved packets read where saved ones are).
+        request.saved_bitrate_folder = saved.save ? cache_folder : std::filesystem::path();
+        request.read_saved_bitrate = saved.read;
         if (arguments.video_timeout) {
             request.video_timeout = static_cast<double>(*arguments.video_timeout);
         }

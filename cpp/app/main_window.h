@@ -508,7 +508,7 @@ private:
     void on_alignment_ended(const std::weak_ptr<RowData>& row, int id, std::optional<PairAlignment> found,
                             const QString& error, bool cancelled);
     // Its common length set as the row's range, its scores looked up again.
-    void apply_common_length(int row, const ComparedRange& range);
+    void apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads);
     // What the length note and the Media info cell say of a row's alignment;
     // empty where it has none for this reference.
     QString alignment_line(const RowData& row_data) const;

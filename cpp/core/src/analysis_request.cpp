@@ -85,6 +85,10 @@ nlohmann::json ComparisonRecipe::identity() const {
     if (monochrome_h264) {
         identity["monochrome_h264"] = true;
     }
+    if ((source_lead > 0 || test_lead > 0) && !resample_test) {
+        // Only here: no comparison with a lead was saved before.
+        identity["lead_frames"] = {{"source", source_lead}, {"distorted", test_lead}};
+    }
     if (test_raw) {
         // Only here: no comparison of a raw stream was saved before.
         identity["test_rate"] = std::round(test_rate * 1000.0) / 1000.0;
@@ -117,6 +121,10 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     // The whole videos are one comparison however a range would be counted.
     request.recipe.range_in_frames = options.range_in_frames && !options.compared_range().whole();
     request.recipe.range_in_milliseconds = options.compared_range().in_milliseconds && !options.compared_range().whole();
+    if (!options.resample_test) {
+        request.recipe.source_lead = std::max(0LL, options.source_lead_frames);
+        request.recipe.test_lead = std::max(0LL, options.test_lead_frames);
+    }
     if (options.crop_mode == CropMode::manual) {
         request.recipe.manual_source_crop = options.manual_source_crop;
         request.recipe.manual_test_crop = options.manual_test_crop;

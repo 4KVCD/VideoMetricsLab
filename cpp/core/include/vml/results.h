@@ -167,6 +167,11 @@ struct ComparisonResult {
     // A resolution test's target; its test video is made from the source.
     std::optional<ResampleTarget> resample_target;
     long long compared_frame_count = 0;
+    // Each video's lead (VmafOptions::source_lead_frames, test_lead_frames):
+    // the scores' frame N is the source's, compared with the test video's
+    // N - source_lead_frames + test_lead_frames. Both 0: frame N of both.
+    long long source_lead_frames = 0;
+    long long test_lead_frames = 0;
     std::optional<std::string> model_choice;
     std::string model_v1;
     std::optional<std::string> model_choice_v1;
@@ -180,8 +185,14 @@ struct ComparisonResult {
     // Set when the run scored fewer pairs than the videos' lengths hold and
     // they were not counted, or counted and found to differ (frame_pairing.h).
     std::optional<FramesShort> frames_short;
+    // Scores of a part of the test video (a range, or a lead: scored_test_frames
+    // in bd_rate_report.h): the bits per second of that part's video packets,
+    // which BD-rate rates them by (rate_of_scores). Nothing where the scores are
+    // of the whole video, or the part's packets were not read.
+    std::optional<long long> scored_bit_rate;
 
     bool has_metric(const std::string& key) const { return metric_results.has(key); }
+    bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }
 };
 
 }  // namespace vml

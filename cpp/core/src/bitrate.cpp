@@ -535,10 +535,14 @@ BitrateData PacketList::finish(const std::filesystem::path& path) const {
 
 // ------------------------------------------------------------- reading a video
 
-std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info) {
+std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info,
+                                         const std::string& read_intervals) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
     const std::vector<std::string> input = info.probe_options();
     append(command, input);
+    if (!read_intervals.empty()) {
+        command.insert(command.end(), {"-read_intervals", read_intervals});
+    }
     command.insert(command.end(), {"-select_streams", std::string(video_stream), "-show_packets", "-show_entries",
                                    "packet=pts_time,dts_time,duration_time,size,pos,flags", "-of",
                                    "compact=p=0:nk=0", platform::path_text(info.path)});
@@ -594,7 +598,8 @@ BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
 }  // namespace
 
 BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& info, const CancelToken& cancel,
-                                  const std::function<void(long long, long long)>& on_progress) {
+                                  const std::function<void(long long, long long)>& on_progress,
+                                  const std::string& read_intervals) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(info.path, error)) {
         throw BitrateError("Video file is missing: " + platform::path_text(info.path));
@@ -620,7 +625,7 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
     };
     std::optional<platform::ChildProcess> process;
     try {
-        process.emplace(platform::ChildProcess::start(bitrate_command(ffprobe, info), options));
+        process.emplace(platform::ChildProcess::start(bitrate_command(ffprobe, info, read_intervals), options));
     } catch (const platform::ProcessError& failure) {
         throw BitrateError(std::string("Could not start ffprobe: ") + failure.what());
     }

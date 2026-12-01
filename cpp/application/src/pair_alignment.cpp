@@ -28,8 +28,11 @@ PairAlignment taken(const Alignment& alignment, const PairAlignmentRequest& requ
     pair.alignment = alignment;
     pair.from_saved = from_saved;
     pair.message = alignment_message(alignment);
-    if (alignment.outcome == Alignment::Outcome::aligned) {
-        pair.common = common_length_range(alignment, request.reference, request.test);
+    if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
+        pair.common = aligned_range(alignment, request.reference, request.test);
+        if (pair.common) {
+            pair.leads = *leads;
+        }
     }
     return pair;
 }

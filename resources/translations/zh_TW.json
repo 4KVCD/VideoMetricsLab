@@ -1607,10 +1607,15 @@
   "Not sure how these line up: no offset was found at both ends. Not scored.": "不確定如何對齊：兩端都沒有找到偏移。未評分。",
   "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "不確定是否對齊：一端從開頭起吻合，另一端無法判斷（黑畫面、片尾字幕或靜止畫面）。除非仍對共同長度評分，否則不評分。",
   "Score the common length anyway": "仍對共同長度評分",
-  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "比參考影片早 {seconds} 開始：偏移將在之後的版本中支援。未評分。",
-  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "比參考影片晚 {seconds} 開始：偏移將在之後的版本中支援。未評分。",
+  "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines up. The common length is scored: {length}.": "比參考影片早 {seconds} 開始：略過參考影片開頭的影格，其餘部分對齊。對共同長度評分：{length}。",
+  "The lead passes the end of one of the videos.": "開頭略過超出了其中一部影片的結尾。",
+  "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if comparing only a part they share.": "略過開頭後的長度不一致（{source} 秒對 {test} 秒）。如果只比較共同的部分，請設定一個在兩個檔案之內的範圍。",
+  "lined up: offset": "已對齊：偏移",
+  "Lead (frames):": "開頭略過（影格）：",
+  "The frames passed over at the start of each video before the two are compared: a test video that starts 36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the range, the scores and Video Compare. A test video of another length is lined up by its content, which sets it.": "比較兩部影片之前，每部影片開頭略過的影格數：比參考影片晚 36 格開始的測試影片，開頭略過為 36。影格仍依參考影片的編號計算：範圍、分數和 Video Compare。長度不同的測試影片會依內容對齊，並由此設定這個值。",
+  "Starts {seconds} later than the reference: its first frames are passed over, and the rest lines up. The common length is scored: {length}.": "比參考影片晚 {seconds} 開始：略過它開頭的影格，其餘部分對齊。對共同長度評分：{length}。",
   "Uncheck it to calculate the others.": "取消勾選以計算其他影片。",
-  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "當測試影片比參考影片長或短時，VideoMetricsLab 會在參考影片中尋找它的開頭與結尾。如果兩者從開頭起顯示相同的畫面，就對它們的共同長度評分。否則該列會說明發現了什麼（偏移、中途掉格或沒有符合），且不對該影片評分。\n\n每組影片只檢查一次，並隨已儲存的結果一起儲存。它會讀取每部影片的幾小段，但無法透過跳轉找到影格的影片會被完整讀取。\n\n關閉後，這樣的影片需要一個位於兩部影片之內的範圍。",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, or from an offset (one starts later), the length they have in common is scored, the offset passed over. Otherwise the row says what was found (frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "當測試影片比參考影片長或短時，VideoMetricsLab 會在參考影片中尋找它的開頭與結尾。如果兩者從開頭起，或在一段偏移（其中一部開始得晚）之後顯示相同的畫面，就略過偏移，對它們的共同長度評分。否則該列會說明發現了什麼（中途掉格或沒有符合），且不對該影片評分。\n\n每組影片只檢查一次，並隨已儲存的結果一起儲存。它會讀取每部影片的幾小段，但無法透過跳轉找到影格的影片會被完整讀取。\n\n關閉後，這樣的影片需要一個位於兩部影片之內的範圍。",
   "alignment check failed": "對齊失敗",
   "alignment check stopped": "對齊已停止",
   "checking alignment...": "正在檢查對齊...",
@@ -1629,8 +1634,8 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
   "{count} video taken out: its bitrate is no longer known.": ["已移出 {count} 部影片：位元率已無法得知。"],
-  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} 部影片未加入：僅對其部分長度評分，而 BD-rate 需要整部影片的分數。"],
-  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["已移出 {count} 部影片：現在僅對其部分長度評分，而 BD-rate 需要整部影片的分數。"],
+  "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 部影片未加入：只在部分長度上評分，而該部分的位元率尚未讀取。"],
+  "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} 部影片已移出：現在只在部分長度上評分，而該部分的位元率尚未讀取。"],
   "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["{count} 部影片未加入：它是解析度測試（縮放後的參考影片），沒有自己的位元率。"],
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["已移出 {count} 部影片：它現在是解析度測試（縮放後的參考影片），沒有自己的位元率。"],
   "{count} video not added; hover here for why.": ["{count} 部影片未加入；將指標停在此處以查看原因。"],
@@ -1765,6 +1770,6 @@
   "Starts by itself once {count} video is read": ["讀取完 {count} 部影片後自動開始"],
   "Starts by itself once {count} video is lined up with the reference": ["{count} 部影片與參考影片對齊後自動開始"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["正在檢查 {count} 部測試影片與參考影片如何對齊（{percent}%）。"],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 部測試影片從開頭起與參考影片對齊：對每部影片的共同長度評分。"]
+  "{count} test video lines up with the reference: its common length is scored.": ["{count} 部測試影片與參考影片對齊：對每部影片的共同長度評分。"]
  }
 }

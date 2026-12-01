@@ -539,15 +539,16 @@ QString BdRatePanel::left_out_text(RateRefusal reason, long long count, bool tak
     // rate_refusal_reason's words in a sentence (the tests hold them to it).
     switch (reason) {
         case RateRefusal::range:
-            return taken_out ? ntr("{count} video taken out: it is now scored over part of its length, and BD-rate "
-                                   "needs the whole video's scores.",
+            // A part is rated by its own bitrate (KI-31): left out only where its packets could not be read.
+            return taken_out ? ntr("{count} video taken out: it is now scored over part of its length, and that "
+                                   "part's bitrate has not been read.",
                                    "{count} videos taken out: they are now scored over part of their length, and "
-                                   "BD-rate needs the whole videos' scores.",
+                                   "those parts' bitrates have not been read.",
                                    count)
-                             : ntr("{count} video not added: it was scored over part of its length, and BD-rate "
-                                   "needs the whole video's scores.",
-                                   "{count} videos not added: they were scored over part of their length, and "
-                                   "BD-rate needs the whole videos' scores.",
+                             : ntr("{count} video not added: it was scored over part of its length, and that part's "
+                                   "bitrate has not been read.",
+                                   "{count} videos not added: they were scored over part of their length, and those "
+                                   "parts' bitrates have not been read.",
                                    count);
         case RateRefusal::resolution_test:
             return taken_out ? ntr("{count} video taken out: it is now a resolution test, the reference resized, "

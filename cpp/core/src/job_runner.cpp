@@ -1,3 +1,4 @@
+#include "vml/bd_rate_report.h"
 #include "vml/job_runner.h"
 
 #include <algorithm>
@@ -384,6 +385,7 @@ private:
     // counted (RunEvents::count_frames, which may read whole files) without
     // mutex_ held. A cancelled run checks nothing: the saved result's verdict.
     std::optional<FramesShort> check_frame_pairing();
+    std::optional<long long> rate_of_the_part();
     ComparisonResult execute_task(std::size_t task);
     PerceptualTaskOutput execute_perceptual(std::size_t task);
     void report_progress(std::size_t task, long long current, long long total, double fps);
@@ -618,7 +620,12 @@ std::string JobRun::describe() const {
                                        ? "manual (source " + crop_edges_text(options.manual_source_crop) + ", test " +
                                              crop_edges_text(options.manual_test_crop) + ")"
                                        : crop_mode_text(options.crop_mode);
-    std::string settings = "black bars " + black_bars + ", range " + range +
+    const std::string leads =
+        options.has_lead() && !options.resample_test
+            ? ", lead reference " + std::to_string(options.source_lead_frames) + " frames, test " +
+                  std::to_string(options.test_lead_frames) + " frames"
+            : std::string();
+    std::string settings = "black bars " + black_bars + ", range " + range + leads +
                            ", resolution mismatch " +
                            scale_direction_value(options.scale_direction) + " (" + options.scale_algorithm +
                            "), VMAF v0.6.1 model " + options.model_choice + ", VMAF v1 model " +
@@ -914,7 +921,8 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
             return std::nullopt;
         }
         const std::optional<FramesShort> seen =
-            frames_short_of_lengths(*result, options_.range_start == 0 && options_.range_end == 0);
+            frames_short_of_lengths(*result, options_.range_start == 0 && options_.range_end == 0 &&
+                                                 !options_.has_lead());
         if (!seen) {
             return std::nullopt;
         }
@@ -941,8 +949,50 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
     }
 }
 
+// The bitrate of the part of the test video the scores are of, where they are
+// of a part (KI-31): the saved result's where it has one for the same frames,
+// else read from its packets.
+std::optional<long long> JobRun::rate_of_the_part() {
+    std::optional<ComparisonResult> result;
+    {
+        const std::lock_guard lock(mutex_);
+        if (scheduler_.cancel.cancelled()) {
+            return job_.cached_result ? job_.cached_result->scored_bit_rate : std::nullopt;
+        }
+        result = merged();
+    }
+    if (!result) {
+        return std::nullopt;
+    }
+    const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result);
+    if (!part) {
+        return std::nullopt;
+    }
+    if (job_.cached_result && job_.cached_result->scored_bit_rate &&
+        scored_test_frames(*job_.cached_result) == part) {
+        return job_.cached_result->scored_bit_rate;
+    }
+    if (!scheduler_.events.part_bit_rate) {
+        return std::nullopt;
+    }
+    try {
+        const std::optional<long long> rate =
+            scheduler_.events.part_bit_rate(job_.distorted_info, part->first, part->second, scheduler_.cancel);
+        if (rate) {
+            logger.info(name() + ": the test video's frames " + std::to_string(part->first) + " to " +
+                        std::to_string(part->second - 1) + ", scored, have " + std::to_string(*rate / 1000) +
+                        " kb/s of video");
+        }
+        return rate;
+    } catch (const std::exception& error) {
+        logger.warning(name() + ": the bitrate of the part scored could not be read: " + error.what());
+        return std::nullopt;
+    }
+}
+
 void JobRun::finish() {
     const std::optional<FramesShort> frames_short = check_frame_pairing();
+    const std::optional<long long> part_rate = rate_of_the_part();
     const std::lock_guard lock(mutex_);
     finalized_ = true;
     const RunEvents& events = scheduler_.events;
@@ -1000,6 +1050,7 @@ void JobRun::finish() {
     }
     if (result) {
         result->frames_short = frames_short;  // a saved result's own replaced (kept when cancelled)
+        result->scored_bit_rate = part_rate;
         if (frames_short && !frames_short->in_step()) {
             logger.warning(name() + ": " + frames_short_text(*frames_short));
         } else if (frames_short && *frames_short->source_frames == *frames_short->test_frames) {
@@ -1491,6 +1542,10 @@ std::optional<ComparisonResult> JobRun::merged() const {
             result->scale_direction = options_.scale_direction;
             result->scale_algorithm = options_.scale_algorithm;
             result->compared_frame_count = perceptual->compared_frame_count;
+            if (!options_.resample_test) {
+                result->source_lead_frames = std::max(0LL, options_.source_lead_frames);
+                result->test_lead_frames = std::max(0LL, options_.test_lead_frames);
+            }
             if (options_.resample_test) {  // as resample_test_on_gpu's, named by the job where it is
                 result->distorted = job_.result_distorted_path.value_or(
                     synthetic_resample_distorted_path(job_.source_info.path, *options_.resample_test));

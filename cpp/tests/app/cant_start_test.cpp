@@ -16,11 +16,13 @@
 #include <gtest/gtest.h>
 
 #include "callout.h"
+#include "frame_compare_panel.h"
 #include "vml/content_alignment.h"
 #include "main_window.h"
 #include "options_panel.h"
 #include "test_session.h"
 #include "vml/metrics.h"
+#include "vml/run_file.h"
 #include "vml/video_reader.h"
 #include "waiting_note.h"
 #include "widgets.h"
@@ -301,8 +303,9 @@ protected:
         PairAlignment pair;
         pair.alignment = alignment;
         pair.message = alignment_message(alignment);
-        if (alignment.outcome == Alignment::Outcome::aligned) {
+        if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
             pair.common = ComparedRange{0, alignment.common_frames, true};
+            pair.leads = *leads;
         }
         return pair;
     }
@@ -335,6 +338,7 @@ protected:
     static ComparedRange range_of(int row) {
         return window_->rows_[static_cast<std::size_t>(row)]->options.compared_range();
     }
+    static const VmafOptions& options_of(int row) { return window_->rows_[static_cast<std::size_t>(row)]->options; }
     static QString media_info(int row) { return window_->distorted_table_->item(row, col_info)->text(); }
     static QString length_note() { return window_->length_note_; }
     static bool length_note_plain() { return window_->length_note_plain_; }
@@ -360,6 +364,21 @@ protected:
         window_->settings_.align_by_content = false;  // no check of the window's own (no FFmpeg here)
         window_->rows_.set_reference(other);
         window_->refresh_length_note();
+    }
+    // Review (step 2): what Video Compare is given for a row, and a run file imported.
+    static std::optional<FrameComparisonEntry> review_frame_entry(int row) {
+        return window_->frame_comparison_entry(*window_->rows_[static_cast<std::size_t>(row)]);
+    }
+    static VmafOptions& review_options(int row) { return window_->rows_[static_cast<std::size_t>(row)]->options; }
+    static void review_start_alignment_checks() { window_->start_alignment_checks(); }
+    static bool review_has_alignment(int row) {
+        return window_->rows_[static_cast<std::size_t>(row)]->alignment.has_value();
+    }
+    static void review_set_reference(const VideoInfo& reference) { window_->rows_.set_reference(reference); }
+    static void review_import(const std::filesystem::path& path) { window_->load_saved_run(path); }
+    static int review_row_count() { return static_cast<int>(window_->rows_.size()); }
+    static std::shared_ptr<CompletedRun> review_run(int row) {
+        return window_->rows_[static_cast<std::size_t>(row)]->completed_run;
     }
     static RowAlignment::State alignment_state(int row) {
         return window_->rows_[static_cast<std::size_t>(row)]->alignment->state;
@@ -661,27 +680,24 @@ TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
     EXPECT_TRUE(callout->text().endsWith("Uncheck it to calculate the others.")) << callout->text().toStdString();
 }
 
-// An offset (or anything not lined up from the start) is not scored: left
-// out as any pair that cannot be compared, saying what was found.
-TEST_F(CantStartTest, AnOffsetIsLeftOutSayingWhatWasFound) {
-    const int row = add_shorter_row("C:/clips/offset.mkv", 39, RowAlignment::State::done,
-                                    found(Alignment::Outcome::offset));
+// An offset found at both ends and confirmed is scored with the lead it
+// gives (step 2): the test's first 136 frames passed over, the 254 frames
+// both have after it as the row's range; another reference takes both back.
+TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
+    const int row = add_shorter_row("C:/clips/offset.mkv", 39, RowAlignment::State::checking);
+    Alignment offset = found(Alignment::Outcome::offset);
+    offset.common_frames = 254;
+    end_alignment(row, offset);
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 254, true}));
+    const VmafOptions& options = options_of(row);
+    EXPECT_EQ(options.source_lead_frames, 0);
+    EXPECT_EQ(options.test_lead_frames, 136);
+    EXPECT_TRUE(media_info(row).endsWith("lined up: offset")) << media_info(row).toStdString();
+    EXPECT_TRUE(length_note_plain());
+    EXPECT_TRUE(length_note().contains("Starts 13.6 s later than the reference")) << length_note().toStdString();
+    another_reference();
     EXPECT_TRUE(range_of(row).whole());
-    EXPECT_TRUE(media_info(row).endsWith("not lined up")) << media_info(row).toStdString();
-    add_psnr_row("C:/clips/crf20.mkv");  // of the reference's length: calculated
-    QStringList asked;
-    dialogs().ask = [&asked](const QString& title, const QString& text) {
-        asked << title + ": " + text;
-        return false;
-    };
-    fake_the_run();
-    run_button()->click();
-    settle();
-    ASSERT_EQ(asked.size(), 1);
-    EXPECT_TRUE(asked.front().contains("Starts 13.6 s later than the reference: offsets come in a later version."))
-        << asked.front().toStdString();
-    EXPECT_FALSE(run_started());
-    no_fake_run();
+    EXPECT_EQ(options.test_lead_frames, 0);
 }
 
 // The range a check set is that pair's: another reference takes it back,
@@ -707,6 +723,92 @@ TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
     EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
     another_reference();
     EXPECT_TRUE(range_of(row).whole());
+}
+
+
+// ---------------------------------------------------------------------------
+// Found by an independent review of step 2 (2026-12-01).
+
+// UI choice 5 of the PR: "A lead set by hand stops the check for that row (the
+// user's lead is kept)". Set while the row's check is still under way, the
+// check's own range and lead replace it when it ends.
+TEST_F(CantStartTest, Review2ALeadSetByHandWhileItsCheckRunsIsKept) {
+    const int row = add_shorter_row("C:/clips/offset.mkv", 39, RowAlignment::State::checking);
+    review_options(row).test_lead_frames = 5;  // by hand (Options > Lead), the check not yet done
+    review_start_alignment_checks();           // as the refresh after an edit makes
+    Alignment offset = found(Alignment::Outcome::offset);
+    offset.common_frames = 254;
+    if (review_has_alignment(row)) {
+        end_alignment(row, offset);
+    }
+    EXPECT_EQ(options_of(row).test_lead_frames, 5) << "the lead typed was replaced by the check's";
+    EXPECT_TRUE(range_of(row).whole()) << "and its range set";
+}
+
+// Frames are the reference's: with a reference lead of 10, the pair's frames
+// are 10 to 399 of the 400-frame reference (390 pairs). Video Compare's last
+// frame (frame_count - 1) must reach 399.
+TEST_F(CantStartTest, Review2VideoCompareReachesTheLastFrameWithAReferenceLead) {
+    const int row = add_shorter_row("C:/clips/early.mkv", 39, RowAlignment::State::done,
+                                    found(Alignment::Outcome::aligned));
+    review_options(row).source_lead_frames = 10;
+    review_options(row).set_compared_range(ComparedRange{10, 400, true});
+    const std::optional<FrameComparisonEntry> entry = review_frame_entry(row);
+    ASSERT_TRUE(entry.has_value());
+    EXPECT_EQ(entry->comparison.source_lead, 10);
+    EXPECT_GE(entry->comparison.frame_count, 400)
+        << "the reference's frames 390 to 399, scored, cannot be reached in Video Compare";
+}
+
+// A run file of a pair scored with a lead, imported: the row's options must
+// carry the lead its scores were made with (as they carry its range), or the
+// Options panel says 0 and a later Calculate metrics on the row scores, and
+// saves, without it.
+TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
+    remove_all_rows();
+    VideoInfo reference;
+    reference.path = "C:/clips/reference.mkv";
+    reference.width = 640;
+    reference.height = 360;
+    reference.fps = reference.nominal_fps = reference.average_fps = 10;
+    reference.duration = 40;
+    reference.codec_name = "h264";
+    reference.format_name = "matroska,webm";
+    review_set_reference(reference);
+    ComparisonResult result;
+    result.source = reference.path;
+    result.source_info = reference;
+    result.distorted = "C:/clips/late.mkv";
+    result.distorted_info = reference;
+    result.distorted_info.path = result.distorted;
+    result.distorted_info.duration = 43.6;
+    result.fps = 10;
+    result.compared_frame_count = 400;
+    result.test_lead_frames = 36;
+    result.scale_algorithm = "bicubic";
+    result.model = "version=vmaf_v0.6.1";
+    FrameMetricResult psnr;
+    psnr.key = "psnr";
+    for (int frame = 0; frame < 400; ++frame) {
+        psnr.frame.push_back(frame);
+        psnr.time.push_back(frame / 10.0);
+        psnr.values.push_back(40.0F);
+    }
+    psnr.provenance.parameters["range_frames"] = "[0, 400]";
+    result.metric_results.add(std::move(psnr));
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "vml-review2-import.json";
+    save_run(result, file, "late");
+    const int before = review_row_count();
+    review_import(file);
+    settle();
+    ASSERT_EQ(review_row_count(), before + 1);
+    const int row = before;
+    ASSERT_NE(review_run(row), nullptr);
+    EXPECT_EQ(review_run(row)->result.test_lead_frames, 36) << "the run file's own lead, read back";
+    EXPECT_EQ(options_of(row).test_lead_frames, 36) << "the row's options say no lead for scores made with one";
+    remove_all_rows();
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
 }
 
 }  // namespace vml::app

@@ -9,10 +9,12 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "vml/bitrate.h"
 #include "vml/results.h"
 
 namespace vml {
@@ -70,7 +72,8 @@ std::string rate_table_csv(const RateTable& table);
 
 // A scored comparison as an encode of its test video: the sequence is the
 // reference's file name without its extension, the rate the test video's
-// bitrate (VideoInfo::bit_rate, in kb/s), and each metric's score the one the
+// bitrate (VideoInfo::bit_rate, in kb/s; for scores of a part of it, that
+// part's: ComparisonResult::scored_bit_rate), and each metric's score the one the
 // app shows (a frame metric's aggregate, CVVDP's score). None where the
 // test video's bitrate is not known.
 std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result);
@@ -90,7 +93,7 @@ std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 enum class RateRefusal {
     none,
     resolution_test,  // its test video is the reference resized, with no file or bitrate of its own
-    range,            // scored over part of its length (scores_cover_whole_test): its bitrate is the whole file's
+    range,            // scored over part of its length (scored_test_frames), that part's bitrate not read (yet)
     no_bitrate,       // its test video's bitrate is not known
 };
 RateRefusal rate_refusal(const ComparisonResult& result);
@@ -111,9 +114,34 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
 std::string rate_refusal_reason(RateRefusal refusal);
 
 // The bits per second that go with `result`'s scores: its test video's bitrate,
-// which is of the whole file, or 0 where they have none (rate_refusal: scores
-// of only a part of it, of no file of its own, or a bitrate not known).
+// which is of the whole file, or for scores of a part of it that part's
+// (ComparisonResult::scored_bit_rate); 0 where they have none (rate_refusal:
+// a part whose bitrate was not read, no file of its own, a bitrate not known).
 long long rate_of_scores(const ComparisonResult& result);
+
+// The test video's own frames, [first, end), that `result`'s scores are of
+// where they are of a part of it (KI-31): a range's frames (its frame
+// metrics', else CVVDP's whole seconds), moved on by the test video's lead;
+// an end of the test video's frames for a range to the end. Nothing where
+// they are of the whole test video (scores_cover_whole_test, no lead), or of
+// a resolution test.
+std::optional<std::pair<long long, long long>> scored_test_frames(const ComparisonResult& result);
+
+// The bits per second of the video packets of frames [first, end) (in
+// presentation order, counted from 0) of a stream read as the Bitrate Viewer
+// reads it: their bytes over their durations. Nothing where the stream has
+// none of them.
+// Each packet is the frame its time is at (fps), counted from the first frame
+// shown at `first_frame_time` (none: first_frame_time(data)), so that packets
+// a file hides before its first frame (an MP4 cut by stream copy) and a read
+// of only some of its packets count right. Without a frame rate, by place.
+std::optional<long long> part_bit_rate(const BitrateData& data, long long first, long long end, double fps = 0,
+                                       std::optional<double> first_frame_time = std::nullopt);
+
+// The time of the first frame a stream shows, from its first packets: the
+// first at 0 or after where some come before (a file's hidden packets have
+// negative times), else the first.
+double first_frame_time(const BitrateData& data);
 
 // The text columns a group can be taken from: the table's columns other than
 // sequence, kbps and the metrics', in its order.

@@ -159,10 +159,10 @@ TEST(BdRate, SaysWhyAScoredVideoGivesNoEncode) {
     FrameMetricResult part{"ssim", {0, 1}, {0.0, 0.04}, {0.9F, 0.9F}, {}};
     part.provenance.parameters["range_frames"] = "[0,2]";
     ranged.metric_results.add(part);
-    EXPECT_EQ(rate_refusal(ranged), RateRefusal::range);  // its bitrate is known, but the whole file's
+    EXPECT_EQ(rate_refusal(ranged), RateRefusal::range);  // the whole file's bitrate known, not the part's
     EXPECT_EQ(rate_of_scores(ranged), 0);
     EXPECT_EQ(rate_refusal_reason(RateRefusal::range),
-              "it was scored over part of its length, and BD-rate needs the whole video's scores");
+              "it was scored over part of its length, and that part's bitrate has not been read");
     ComparisonResult resized = ranged;  // a resolution test first, of a range or not
     resized.resample_target = ResampleTarget{};
     EXPECT_EQ(rate_refusal(resized), RateRefusal::resolution_test);
@@ -178,7 +178,7 @@ TEST(BdRate, SaysWhyAScoredVideoGivesNoEncode) {
         ADD_FAILURE() << "a range's run file read";
     } catch (const std::runtime_error& error) {
         EXPECT_EQ(std::string(error.what()), "crf20.metrics.json: crf20.mkv not used: it was scored over part of its "
-                                             "length, and BD-rate needs the whole video's scores");
+                                             "length, and that part's bitrate has not been read");
     }
 }
 
@@ -204,6 +204,68 @@ TEST(BdRate, TakesARangeOfTheWholeTestVideoAsTheWholeVideo) {
     EXPECT_EQ(rate_refusal(scored("[10,390]")), RateRefusal::range);
     EXPECT_TRUE(scores_cover_whole_test(scored("[0,390]")));
     EXPECT_FALSE(scores_cover_whole_test(scored("[0,300]")));
+}
+
+// KI-31 part 2: scores of a part of the test video (a range, or its lead) are rated by that part's own
+// bitrate, from its packets, once read; the part is the test video's own frames, moved by the leads.
+TEST(BdRate, RatesAPartByItsOwnBitrate) {
+    ComparisonResult result;
+    result.distorted_info.fps = 10;
+    result.distorted_info.duration = 39;
+    result.distorted_info.nb_frames = 390;
+    result.distorted_info.bit_rate = 2000000;
+    result.metric_results.add(FrameMetricResult{"psnr", {0, 1}, {0.0, 0.1}, {40.0F, 41.0F}, {}});
+    EXPECT_FALSE(scored_test_frames(result));  // the whole video
+    ComparisonResult ranged = result;
+    ranged.metric_results = MetricResultSet{};
+    FrameMetricResult part{"psnr", {100, 101}, {10.0, 10.1}, {40.0F, 41.0F}, {}};
+    part.provenance.parameters["range_frames"] = "[100,200]";
+    ranged.metric_results.add(part);
+    EXPECT_EQ(scored_test_frames(ranged), (std::pair(100LL, 200LL)));
+    EXPECT_EQ(rate_refusal(ranged), RateRefusal::range);
+    ranged.scored_bit_rate = 1500000;
+    EXPECT_EQ(rate_refusal(ranged), RateRefusal::none);
+    EXPECT_EQ(rate_of_scores(ranged), 1500000);
+    ASSERT_TRUE(rate_encode(ranged));
+    EXPECT_DOUBLE_EQ(rate_encode(ranged)->kbps, 1500.0);
+    // The test video's lead: its frames from there, a part even with no range.
+    ComparisonResult led = result;
+    led.test_lead_frames = 36;
+    EXPECT_EQ(scored_test_frames(led), (std::pair(36LL, 390LL)));
+    ranged.test_lead_frames = 36;
+    EXPECT_EQ(scored_test_frames(ranged), (std::pair(136LL, 236LL)));
+    // The reference's lead alone leaves the test video whole: its file's bitrate.
+    ComparisonResult reference_led = result;
+    reference_led.source_lead_frames = 48;
+    EXPECT_FALSE(scored_test_frames(reference_led));
+    EXPECT_EQ(rate_of_scores(reference_led), 2000000);
+
+    // The bits of frames [first, end) over their durations: 1000 bytes a frame at 10 fps is 80 kb/s.
+    const BitrateData data = bitrate_data("Y:/clips/q27.mkv", {0.0, 0.1, 0.2, 0.3}, {0.1, 0.1, 0.1, 0.1},
+                                          {5000, 1000, 1000, 3000}, {true, false, false, false});
+    EXPECT_EQ(part_bit_rate(data, 1, 3), 80000);
+    EXPECT_EQ(part_bit_rate(data, 0, 10), 200000);  // cut at the stream's end
+    EXPECT_FALSE(part_bit_rate(data, 4, 6));
+    // By the packets' times: those a file hides before its first frame (an MP4 cut by stream copy) are not its
+    // frames, and a read of only some packets counts from the first frame's time given.
+    const BitrateData cut = bitrate_data("Y:/clips/cut.mp4", {-0.2, -0.1, 0.0, 0.1, 0.2, 0.3},
+                                         {0.1, 0.1, 0.1, 0.1, 0.1, 0.1}, {9000, 9000, 1000, 1000, 2000, 3000},
+                                         {true, false, false, false, false, false});
+    EXPECT_DOUBLE_EQ(first_frame_time(cut), 0.0);
+    EXPECT_EQ(part_bit_rate(cut, 0, 2, 10.0), 80000);
+    EXPECT_EQ(part_bit_rate(cut, 0, 2), 80000);  // by place, past the hidden ones
+    const BitrateData some = bitrate_data("Y:/clips/q27.mkv", {10.2, 10.3}, {0.1, 0.1}, {1000, 3000}, {true, false});
+    EXPECT_EQ(part_bit_rate(some, 102, 103, 10.0, 0.0), 80000);
+
+    // A results document's entry of a part, rated by its scored_bit_rate.
+    const nlohmann::json video = {{"path", "Y:/encodes/park_q27.mkv"}, {"reference", "Y:/clips/park_joy_1080p.y4m"},
+                                  {"status", "ok"},  {"bit_rate", 4250500}, {"bit_rate_of", "file"},
+                                  {"whole_file", false}, {"scored_bit_rate", 3000000},
+                                  {"metrics", {{"psnr", {{"score", 41.5}}}}}};
+    const RateTable table = read_rate_file(nlohmann::json{{"format", 2}, {"videos", {video}}}.dump(), "r.json");
+    ASSERT_EQ(table.encodes.size(), 1U);
+    EXPECT_DOUBLE_EQ(table.encodes[0].kbps, 3000.0);
+    EXPECT_TRUE(table.encodes[0].whole_file_video.empty());  // the part's video packets alone
 }
 
 // A JSON file's encodes: a results document's videos (the command line's

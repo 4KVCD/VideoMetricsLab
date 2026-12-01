@@ -200,7 +200,10 @@ private:
 // one's times, size, position and flags; a timed raw stream at its frame
 // rate (VideoInfo::probe_options), which ffprobe would otherwise take as 25
 // frames a second.
-std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info);
+// `read_intervals`: ffprobe's -read_intervals, to read some of the packets
+// only (empty: all).
+std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info,
+                                         const std::string& read_intervals = {});
 
 // Reads the first video stream's packets with `ffprobe`, ordered by
 // presentation time; `on_progress` hears the packets read so far and the
@@ -209,6 +212,7 @@ std::vector<std::string> bitrate_command(const std::string& ffprobe, const Video
 // (av2_stream.h). Throws BitrateError when they cannot be read, Cancelled
 // once `cancel` is.
 BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& info, const CancelToken& cancel,
-                                  const std::function<void(long long, long long)>& on_progress = nullptr);
+                                  const std::function<void(long long, long long)>& on_progress = nullptr,
+                                  const std::string& read_intervals = {});
 
 }  // namespace vml

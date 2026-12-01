@@ -132,6 +132,12 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
 // The same for a range of seconds or of frames.
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range);
+// The same with each video's lead (VmafOptions::source_lead_frames,
+// test_lead_frames): the frames after the leads, paired from there, must
+// hold the range, and for no range end last as long (durations_match's
+// tolerance, in frames).
+std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
+                                        const ComparedRange& range, long long source_lead, long long test_lead);
 
 // Whether two videos last as long, to within a tenth of a second or two
 // frames: compared to their end, neither has frames the other lacks. A run

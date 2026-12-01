@@ -388,16 +388,34 @@ and how far the check is. Then:
   both ends, one video simply running longer): the length they have in common
   becomes the row's **Range**, in frames, and is scored. The cell says *lined
   up: common length*, and the note says which video runs on and by how much.
-- **Anything else** is not scored, and the row says what was found: that the
-  test video starts some seconds earlier or later than the reference
-  (offsets come in a later version), that frames were dropped or added between
-  two times, or that its pictures aren't in the reference at all.
+- **Lines up at an offset** (the test video starts some seconds earlier or
+  later than the reference, by the same number of frames at both ends and in
+  the middle): the frames before the offset are passed over as that video's
+  **Lead** (Options), the length the two have in common after it becomes the
+  row's **Range** (the reference's frames), and it is scored. The cell says *lined up: offset*, and the
+  note says by how much it starts earlier or later.
+- **Anything else** is not scored, and the row says what was found: that
+  frames were dropped or added between two times, or that its pictures aren't
+  in the reference at all.
   **Calculate metrics** leaves it out as it leaves out any pair it can't
   compare, saying why.
 - **Not sure** (one end matched from the start, the other couldn't be told):
   **Calculate metrics** asks, over itself, with **Score the common length
   anyway** when what matched matched from the start; otherwise uncheck the
   video to calculate the others.
+
+**Lead** (Options, in frames, for the reference and for the test video) is
+the number of frames passed over at the start of each video before the two
+are paired: with a test lead of 36, the test video's frame 36 is compared with
+the reference's first. Frames are still counted as the reference's, in the
+range, the scores, Metric Graphs, Worst Frames and Video Compare, so test
+videos with different leads line up on one timeline; with a reference lead of
+48, the scores start at the reference's frame 48. A lead set by hand is kept:
+such a row is not checked by content. Its
+scores are saved apart from the same videos' without it. BD-rate rates scores
+of a part of the test video (a range, or a test lead) by that part's own
+bitrate, from its packets, which are read as the run ends (or as
+**Calculate metrics** is clicked for scores saved before).
 
 **Calculate metrics** clicked while a check is under way waits for it, as it
 waits for videos being read; **Cancel** stops the checks it waits for, and the
@@ -860,7 +878,8 @@ $run.videos[0].metrics.vmaf.score
 | `--resolution-test WIDTH[:SCALER]` | Compare the reference with itself scaled down to WIDTH and back up, as the window's **Add resolution test**, scaled by SCALER (`bicubic`, `lanczos`, `bilinear` or `spline`; default `bicubic`): how much a smaller encode would lose to its size alone. May be given more than once; with it, TEST may be left out. The width is made even and kept within the widths the reference can have, said in a note where it changes. Its scores are saved under the reference, as the window's are. |
 | `--duration SECONDS` | Compare only the first SECONDS of each video, in seconds or H:MM:SS, to the millisecond (`90`, `1.5`, `1:30.25`), as the window's range. |
 | `--range START-END` | Compare only that part of each video, from START to END, each as `--duration` reads it (`1:00-1:30.5`); without END, to the videos' end. CVVDP scores whole seconds: a time not in whole seconds is rounded to the nearest seconds for it. |
-| `--align auto\|off` | auto: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`. Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. Left out: as **Settings > Storage > Line up test videos of a different length by their content** (on unless changed). |
+| `--align auto\|off` | auto: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`; lined up at an offset, the same after the lead the offset gives (`--source-lead` or `--test-lead`). Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. Left out: as **Settings > Storage > Line up test videos of a different length by their content** (on unless changed). |
+| `--source-lead FRAMES`, `--test-lead FRAMES` | The frames passed over at the start of the reference, or of each test video, before the two are paired, as the Options panel's **Lead**: with `--test-lead 36`, a test video's frame 36 is compared with the reference's first. A range (`--frames`...), the scores and their frame numbers stay the reference's (with `--source-lead 48`, from its frame 48); the JSON's `lead_frames` says it. Given, no alignment check is made. Not with `--resolution-test`. |
 | `--colour pq-bt2020\|hlg-bt2020\|bt709` | The colours of a video with no colour tags (y4m, say); a tagged video keeps its own. Left out, such a video takes the other video's tags when that one has them (a y4m encode of a tagged HDR10 source is read as HDR10), and is otherwise taken as SDR, which changes CVVDP, SSIMULACRA2 and Butteraugli. Scores with colours given are not saved. |
 | `--film-grain with\|without\|both` | Score with the film grain a video's stream asks the player to add, as players show it, or without it, the coded pictures only. Left out: as Settings' **Film grain** default says; with, where it asks. `both`: a test video with grain is compared with it and without it, as the window's second row of the other film grain choice, the second named `[with film grain]` or `[without film grain]`. |
 | `--fps RATE` | The frame rate of a raw video stream or raw YUV file (below), such as `24000/1001`, `23.976` or `60`, in place of a rate the stream stores. Required for a raw YUV file and for a raw stream that stores none, when the reference or a test video is one. A raw test stream's scores are saved under this rate; a raw reference's are not saved. |
@@ -1199,15 +1218,16 @@ its other streams and the container's bytes, marked ≈).
 as `compare --align auto` checks a pair whose lengths differ
 ([Videos of different lengths](#videos-of-different-lengths)): its outcome
 (`aligned`, `offset`, `drift`, `uncertain` or `no_match`) and a plain sentence,
-then the windows tried (where in the test video, the best offset, its score
+what `compare --align auto` would compare (the frames, and the lead an offset
+gives, as `--source-lead` or `--test-lead`), then the windows tried (where in the test video, the best offset, its score
 against the next best) and the PSNR checks, and each video's frames (counted
 where its end was read). The result is saved with the saved scores, so a pair
 is checked once (`--no-cache`, `--no-save` and `--cache-dir` as `compare`'s).
 `--black-bars` cuts the bars as `compare`'s does. `--json FILE` writes it as
 JSON (`-` prints the JSON only; `docs/schemas/align.schema.json`), with
-`common_range_frames`, the frames `compare` compares where they line up. The
-exit code is 0 when they line up from the start, 1 otherwise (or when the
-check fails), 2 for a wrong command and 4 when a video can't be read.
+`common_range_frames` and `lead_frames`, the frames `compare` compares where
+they line up and each video's lead. The exit code is 0 when they line up (from
+the start or at an offset), 1 otherwise (or when the check fails), 2 for a wrong command and 4 when a video can't be read.
 
 ```powershell
 .\VideoMetricsLab-cli.exe align reference.mkv encode.mkv

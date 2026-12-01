@@ -518,13 +518,17 @@ private:
 // pass is then made again without decoding here (remade_vship_pass).
 class NativeFrameStream : public FrameRing {
 public:
+    // `range`: this video's own frames (video_frames: moved by `lead`, how far
+    // its numbers are from the reference's), whose every `step`-th frame of
+    // the reference's numbering is kept.
     NativeFrameStream(const VshipLibrary& library, std::size_t frame_bytes, std::unique_ptr<GpuFrameStream> decoder,
-                      int step, const FrameRange& range, int gpu_id)
+                      int step, const FrameRange& range, long long lead, int gpu_id)
         : FrameRing(library, frame_bytes, gpu_id),
           decoder_(std::move(decoder)),
           frame_bytes_(frame_bytes),
           step_(step),
-          range_(range) {}
+          range_(range),
+          lead_(lead) {}
 
     ~NativeFrameStream() override { close(); }
 
@@ -580,13 +584,13 @@ private:
     enum class Taken { piped, skipped, ended };
 
     // The selection of the picture numbered `at` in the whole video
-    // (range_.decode_start is a multiple of the step, so the picked frames
-    // are a run over the whole video's).
+    // (range_.decode_start, less the lead, is a multiple of the step, so the
+    // picked frames are a run over the whole video's).
     Taken select(long long at) const {
         if (range_.decode_end && at >= *range_.decode_end) {
             return Taken::ended;
         }
-        return at % step_ == 0 ? Taken::piped : Taken::skipped;
+        return (at - lead_) % step_ == 0 ? Taken::piped : Taken::skipped;
     }
 
     // The copying thread: copies each selected picture into a free slot.
@@ -636,6 +640,7 @@ private:
     std::vector<void*> pinned_;  // the buffers CUDA page-locked or vvdec-vulkan imported, unpinned before the decoder closes
     int step_;
     FrameRange range_;
+    long long lead_ = 0;
     std::atomic<bool> stopping_{false};
     CancelToken stop_;  // set by close()
 };
@@ -1088,8 +1093,14 @@ public:
         // (frame_sync.h) and both are kept to the same range's, so they keep
         // the same frames. CVVDP looks at the frames before the one it scores.
         numbering_rate_ = frame_rate(request.distorted);
-        const long long frames =
-            std::min(request.source.estimated_frame_count(), request.distorted.estimated_frame_count());
+        // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test
+        // video's moved by the leads.
+        const long long source_lead = request.options.resample_test ? 0 : std::max(0LL, request.options.source_lead_frames);
+        const long long test_lead = request.options.resample_test ? 0 : std::max(0LL, request.options.test_lead_frames);
+        // Where the pairs end in the reference's frames: the test video's end moved by the leads.
+        const long long frames = std::max(0LL, std::min(request.source.estimated_frame_count(),
+                                                        request.distorted.estimated_frame_count() - test_lead +
+                                                            source_lead));
         const ComparedRange compared = request.options.compared_range();
         range_ = frame_range(compared, request.source.fps, step_, cvvdp_.has_value());
         cvvdp_range_ = range_;
@@ -1100,6 +1111,8 @@ public:
                                        true);
             range_ = union_of(range_, cvvdp_range_);
         }
+        range_ = with_leads(range_, source_lead, test_lead, step_);
+        cvvdp_range_ = with_leads(cvvdp_range_, source_lead, test_lead, step_);
         expected_frames_ = std::max(1LL, std::min(frames, range_.decode_end.value_or(frames)) - range_.decode_start);
         total_units_ = std::max(1LL, (expected_frames_ + step_ - 1) / step_) * step_;
         for (const std::string& key : frame_keys_) {
@@ -1288,6 +1301,12 @@ private:
         return nullptr;
     }
 
+    // A video's own frames of the range (moved by the leads) and how far they are moved.
+    FrameRange own_range(const VideoPlan& video) const {
+        return video.side == "source" ? source_frames(range_) : test_frames(range_);
+    }
+    long long own_lead(const VideoPlan& video) const { return video.side == "source" ? 0 : range_.test_shift(); }
+
     // `backend`'s decoder for the video, as plan_decode laid its frames out;
     // GpuDecodeUnavailableError where it cannot decode it.
     std::unique_ptr<GpuFrameStream> open_decoder(const VideoPlan& video, const DecodePlan& decode,
@@ -1303,7 +1322,7 @@ private:
             throw GpuDecodeUnavailableError(refusal);
         }
         DecodePlan seeking = decode;
-        plan_range_seek(seeking, video.info, range_.decode_start, request_.environment.ffmpeg,
+        plan_range_seek(seeking, video.info, own_range(video).decode_start, request_.environment.ffmpeg,
                         request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seeking.seek.has_value();
         auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device, 4, backend,
@@ -1344,7 +1363,8 @@ private:
                 said = true;
                 if (std::unique_ptr<GpuFrameStream> decoder = native_decoder(video, *backend)) {
                     return std::make_unique<NativeFrameStream>(library_, video.layout.frame_bytes, std::move(decoder),
-                                                               step_, range_, plan_.device.gpu_id);
+                                                               step_, own_range(video), own_lead(video),
+                                                               plan_.device.gpu_id);
                 }
             }
         }
@@ -1391,7 +1411,7 @@ private:
                                                           const PictureFeed* fed) {
         const std::optional<RangeSeek> seek =
             fed != nullptr ? std::nullopt
-                           : ffmpeg_range_seek(video.info, range_.decode_start, request_.environment.ffmpeg,
+                           : ffmpeg_range_seek(video.info, own_range(video).decode_start, request_.environment.ffmpeg,
                                                request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seek.has_value();
         std::vector<std::optional<std::string>> attempts{fed != nullptr ? std::nullopt : video.hwaccel};
@@ -1404,8 +1424,8 @@ private:
                 vship_filter_chain(video.info, video.crop, video.size, pixel_format, step_,
                                    request_.options.scale_algorithm, accel, numbering_rate_,
                                    video.colour.colorFamily == 0 && video.colour.range == 1);
-            if (const std::optional<std::string> trim = range_trim_filter(range_, seek)) {
-                chain = *trim + "," + chain;  // first: the frames counted as decoded
+            if (const std::optional<std::string> trim = range_trim_filter(own_range(video), seek)) {
+                chain = *trim + "," + chain;  // first: the frames counted as decoded, from the video's lead on
             }
             std::vector<std::string> command{request_.environment.ffmpeg, "-hide_banner", "-loglevel",
                                              watched_log_level, "-nostats", "-nostdin"};

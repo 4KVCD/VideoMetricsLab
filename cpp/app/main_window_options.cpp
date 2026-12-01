@@ -228,6 +228,10 @@ void MainWindow::on_panel_field_edited(const QString& field) {
             } else {
                 target.range_end = panel.range_end;
             }
+        } else if (field == "source_lead_frames") {
+            target.source_lead_frames = target.resample_test ? 0 : panel.source_lead_frames;
+        } else if (field == "test_lead_frames") {
+            target.test_lead_frames = target.resample_test ? 0 : panel.test_lead_frames;
         } else if (field == "scale_algorithm") {
             target.scale_algorithm = panel.scale_algorithm;
         } else if (field == "scale_direction") {
@@ -254,7 +258,8 @@ void MainWindow::on_panel_field_edited(const QString& field) {
     // added later, even for another reference, would be cut by them unseen
     // (issue #22).
     const bool black_bars = field == "crop_mode" || manual_crop_box_of(field).has_value();
-    const bool range = field == "range_in_frames" || field == "range_start" || field == "range_end";
+    const bool range = field == "range_in_frames" || field == "range_start" || field == "range_end" ||
+                       field == "source_lead_frames" || field == "test_lead_frames";
     if (!black_bars && !range) {
         apply(default_options_);
     }

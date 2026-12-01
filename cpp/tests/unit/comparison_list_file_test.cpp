@@ -139,5 +139,28 @@ TEST(ComparisonListFile, RefusesWhatItCannotCompare) {
     refused(json);
 }
 
+// ---------------------------------------------------------------------------
+// Found by an independent review of step 2 (2026-12-01).
+
+// A comparison list (the window's Save comparison, compare --save-list and
+// --list) keeps an entry's range but not its lead: a row lined up at an offset
+// (range 0-2159 in frames, test lead 36) reads back as that range with no
+// lead, which no alignment check looks at again (it has a range), and is
+// scored out of step.
+TEST(ComparisonListFile, Review2AnEntrysLeadReadsBackAsWritten) {
+    const VmafOptions run;
+    const VideoInfo reference = video(folder / "ref.mkv", 1920, 1080);
+    const VideoInfo test = video(folder / "late.mkv", 1920, 1080);
+    ComparisonList list{reference.path, std::nullopt, false, {}};
+    ComparisonEntry own = entry_for(test, run);
+    own.options.set_compared_range(ComparedRange{0, 2160, true});
+    own.options.test_lead_frames = 36;
+    list.entries.push_back(own);
+    const ComparisonList read = round_trip(list, run);
+    ASSERT_EQ(read.entries.size(), 1U);
+    EXPECT_EQ(read.entries[0].options.compared_range(), (ComparedRange{0, 2160, true}));
+    EXPECT_EQ(read.entries[0].options.test_lead_frames, 36) << "the lead is not in the list";
+}
+
 }  // namespace
 }  // namespace vml

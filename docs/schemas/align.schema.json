@@ -13,6 +13,7 @@
     "test",
     "black_bars",
     "common_range_frames",
+    "lead_frames",
     "alignment"
   ],
   "properties": {
@@ -41,8 +42,17 @@
         "none"
       ]
     },
+    "lead_frames": {
+      "description": "Lined up (from the start or at an offset): each video's lead compare --align auto passes over (--source-lead, --test-lead), the range counted after it. Null otherwise.",
+      "type": ["object", "null"],
+      "required": ["source", "test"],
+      "properties": {
+        "source": {"type": "integer", "minimum": 0},
+        "test": {"type": "integer", "minimum": 0}
+      }
+    },
     "common_range_frames": {
-      "description": "Lined up from the start: the frames compare --align auto compares, [first, end). Null otherwise.",
+      "description": "Lined up from the start or at an offset: the frames compare --align auto compares, [first, end), counted after lead_frames. Null otherwise.",
       "type": [
         "array",
         "null"

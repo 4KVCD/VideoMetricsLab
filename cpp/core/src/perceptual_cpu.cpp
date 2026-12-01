@@ -234,20 +234,23 @@ public:
     // The test video's chain, from FFmpeg's stream `input` to the label
     // `output`.
     std::string distorted(const std::string& input, const std::string& output) const {
-        return chain(input, output, distorted_crop_, videos_.second, distorted_target_, seeks_.distorted);
+        return chain(input, output, distorted_crop_, videos_.second, distorted_target_, seeks_.distorted,
+                     test_frames(range_));
     }
 
     // The source's chain, likewise.
     std::string source(const std::string& input, const std::string& output) const {
-        return chain(input, output, source_crop_, videos_.first, source_target_, seeks_.source);
+        return chain(input, output, source_crop_, videos_.first, source_target_, seeks_.source,
+                     source_frames(range_));
     }
 
 private:
     std::string chain(const std::string& input, const std::string& output, const std::optional<CropBox>& crop,
                       const VideoInfo& info, const std::optional<Size>& target,
-                      const std::optional<RangeSeek>& seek) const {
+                      const std::optional<RangeSeek>& seek, const FrameRange& own) const {
+        // `own`: this video's own frames of the range, moved by the leads (frame_range.h).
         std::vector<std::string> filters;
-        if (const std::optional<std::string> trim = range_trim_filter(range_, seek)) {
+        if (const std::optional<std::string> trim = range_trim_filter(own, seek)) {
             filters.push_back(*trim);
         }
         append(filters, numbering_);
@@ -431,7 +434,11 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
 }
 
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step) {
-    return frame_range(options.compared_range(), source.fps, step, false);
+    const FrameRange range = frame_range(options.compared_range(), source.fps, step, false);
+    if (options.resample_test) {
+        return range;
+    }
+    return with_leads(range, options.source_lead_frames, options.test_lead_frames, step);
 }
 
 std::string image_filtergraph(const VideoInfo& source_info, const VideoInfo& distorted_info,
@@ -516,7 +523,9 @@ int common_step(const PerceptualRequest& request, const std::vector<std::string>
 // How many frames the comparison is expected to decode: the shorter video's,
 // those of the range (cpu_range).
 long long expected_frames(const VideoInfo& source, const VideoInfo& distorted, const FrameRange& range) {
-    const long long frames = std::min(source.estimated_frame_count(), distorted.estimated_frame_count());
+    // The test video's end in the reference's frames (its leads: frame_range.h).
+    const long long frames =
+        std::min(source.estimated_frame_count(), distorted.estimated_frame_count() - range.test_shift());
     return std::max(1LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
 }
 
@@ -853,10 +862,11 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     const auto& [source_crop, distorted_crop] = crops;
     const VideoInfo distorted = with_resample_test_video(request, source_crop).distorted;
     const FrameRange range = cpu_range(options, source, step);
-    for (const auto& [video, seek] : {std::pair{&source, &options.range_seeks.source},
-                                      std::pair{&distorted, &options.range_seeks.distorted}}) {
-        *seek = ffmpeg_range_seek(*video, range.decode_start, request.environment.ffmpeg,
-                                  request.environment.ffprobe, cancel);
+    for (const auto& [video, seek, own] :
+         {std::tuple{&source, &options.range_seeks.source, source_frames(range)},
+          std::tuple{&distorted, &options.range_seeks.distorted, test_frames(range)}}) {
+        *seek = ffmpeg_range_seek(*video, own.decode_start, request.environment.ffmpeg, request.environment.ffprobe,
+                                  cancel);
     }
     const long long expected = expected_frames(source, distorted, range);
     const long long total_units = std::max(1LL, (expected + step - 1) / step) * step;

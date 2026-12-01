@@ -160,6 +160,40 @@ FrameRange frame_range(long long first_second, long long end_second, double fps,
     return frame_range(ComparedRange{first_second, end_second, false}, fps, step, looks_around);
 }
 
+FrameRange with_leads(FrameRange range, long long source_lead, long long test_lead, int step) {
+    range.source_lead = std::max(0LL, source_lead);
+    range.test_lead = std::max(0LL, test_lead);
+    if (!range.has_lead()) {
+        return range;
+    }
+    // No pair before the reference's lead; nothing decoded before the test video's first frame.
+    range.start = std::max(range.start, range.source_lead);
+    const long long every = std::max(1, step);
+    // The reference's lead: the frames before it pair with the test video's lead, or come before its first.
+    const long long first_decodable = range.source_lead;
+    if (range.decode_start < first_decodable) {
+        // A multiple of the step still, so that every route keeps the same frames.
+        range.decode_start = (first_decodable + every - 1) / every * every;
+    }
+    range.start = std::max(range.start, range.decode_start);
+    return range;
+}
+
+FrameRange video_frames(const FrameRange& range, long long shift) {
+    FrameRange own = range;
+    own.start += shift;
+    own.decode_start += shift;
+    if (own.end) {
+        *own.end += shift;
+    }
+    if (own.decode_end) {
+        *own.decode_end += shift;
+    }
+    own.source_lead = 0;
+    own.test_lead = 0;
+    return own;
+}
+
 FrameRange union_of(const FrameRange& one, const FrameRange& other) {
     FrameRange both = one;
     both.decode_start = std::min(one.decode_start, other.decode_start);

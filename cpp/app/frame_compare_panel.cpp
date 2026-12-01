@@ -1887,8 +1887,9 @@ std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSid
     const FrameComparison& comparison = entry->comparison;
     const PreviewColorSettings colors = color_settings();
     const VideoInfo& info = frame_video_info(comparison, side);
+    // The video's own frame (the leads: video_frame), so that a lead changed shows its new picture.
     return CacheKey{entry->identity,
-                    frame_,
+                    std::max(0LL, video_frame(comparison, side, frame_)),
                     static_cast<int>(side),
                     platform::path_text(info.path),
                     python_repr(info.start_offset) + " " + python_repr(comparison.fps),

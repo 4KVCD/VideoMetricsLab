@@ -467,6 +467,10 @@ nlohmann::json context_json(const ComparisonResult& result, const std::string& l
     if (result.frames_short) {
         context["frames_short"] = frames_short_json(result.frames_short);
     }
+    if (result.scored_bit_rate) {
+        // Only for scores of a part of the test video whose packets were read (KI-31).
+        context["scored_bit_rate"] = *result.scored_bit_rate;
+    }
     return context;
 }
 

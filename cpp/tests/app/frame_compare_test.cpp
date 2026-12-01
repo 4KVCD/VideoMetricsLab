@@ -1117,6 +1117,57 @@ TEST_F(FramePanelTest, ABlackBarDetectionEndsWhenItsPairIsNoLongerShown) {
     EXPECT_TRUE(under_way(*panel, second));
 }
 
+// ---------------------------------------------------------------------------
+// Found by an independent review of step 2 (2026-12-01).
+
+// A frame kept is keyed by the pair, the reference's frame number and what the
+// picture is made from, but not by the leads: after the row's lead changes
+// (lined up by content while the tab is open, or Options > Lead edited), the
+// test video's picture kept for frame N is another frame of it, and must not
+// be shown again.
+TEST_F(FramePanelTest, Review2AFrameKeptIsNotShownOnceTheLeadChanges) {
+    using Sides = std::vector<std::string>;
+    const FrameComparisonEntry pair = unscored("encode");
+    auto panel = make_panel();
+    panel->set_runs({pair});
+    QImage image(1280, 720, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    cache_frame(*panel, FrameSide::source, image);
+    cache_frame(*panel, FrameSide::distorted, image);
+    ASSERT_EQ(kept(*panel), (Sides{"source", "distorted"}));
+    FrameComparisonEntry lined_up = pair;
+    lined_up.comparison.distorted_lead = 36;  // the same pair, now with a test lead
+    panel->set_runs({lined_up});
+    EXPECT_EQ(kept(*panel), Sides{"source"})
+        << "the test video's frame 0 is still shown for the reference's frame 0, which is now its frame 36";
+}
+
+// A result scored with a reference lead of 48: its frames are the reference's
+// 48 to 167 (120 pairs). The panel's last frame must be 167.
+TEST_F(FramePanelTest, Review2AScoredPairWithAReferenceLeadReachesItsLastFrame) {
+    auto result = std::make_shared<ComparisonResult>();
+    result->source_info = video("source.mkv", 1920, 1080, 168);
+    result->distorted_info = video("early.mkv", 1920, 1080, 120);
+    result->fps = 24.0;
+    result->compared_frame_count = 120;
+    result->source_lead_frames = 48;
+    FrameMetricResult vmaf;
+    vmaf.key = "vmaf";
+    for (int frame = 48; frame < 168; ++frame) {
+        vmaf.frame.push_back(frame);
+        vmaf.time.push_back(frame / 24.0);
+        vmaf.values.push_back(90.0F);
+    }
+    result->metric_results.add(std::move(vmaf));
+    const auto panel = make_panel();
+    panel->set_runs({{"run:early", QStringLiteral("early"), FrameComparison::from_result(*result), result,
+                      "row:early"}});
+    EXPECT_EQ(panel->frame_spin->maximum(), 167) << "the last 48 scored frames cannot be reached";
+    panel->set_frame(167);
+    EXPECT_EQ(panel->frame_spin->value(), 167);
+}
+
+
 // Play / Pause: its text in the button's own font (Segoe UI Symbol, which
 // has no bold, chipped the triangle in VML Modern's semibold primary button)
 // and its symbol drawn beside it, in the text's colour; another symbol for

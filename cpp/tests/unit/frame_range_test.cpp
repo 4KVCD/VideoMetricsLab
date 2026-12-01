@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include "vml/analysis_request.h"
+#include "vml/geometry.h"
 #include "vml/options.h"
 
 namespace vml {
@@ -269,6 +270,61 @@ TEST(FrameRange, AScoresFramesSayWhetherItWasARangeOfFrames) {
     EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{101, 0, true}));
     mark_range(provenance, frame_range(2, 4, 50.0, 1, true));
     EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{2, 4, false}));
+}
+
+// Each video's lead (KI-28 step 2): frames stay the reference's; the test
+// video's own are moved by the leads' difference, and nothing is paired
+// before the reference's lead or decoded before the test video's first.
+TEST(FrameRange, LeadsKeepTheReferencesNumbers) {
+    // The test starts 36 frames later: its frame N + 36 pairs with the reference's N.
+    const FrameRange later = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 0, 36, 1);
+    EXPECT_EQ(later.start, 0);
+    EXPECT_EQ(test_frames(later).decode_start, 36);
+    EXPECT_EQ(source_frames(later).decode_start, 0);
+    // The test cut 48 frames into the reference: the reference's frame 48 pairs with its first.
+    const FrameRange earlier = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 48, 0, 1);
+    EXPECT_EQ(earlier.start, 48);
+    EXPECT_EQ(earlier.decode_start, 48);
+    EXPECT_EQ(test_frames(earlier).decode_start, 0);
+    EXPECT_EQ(test_frames(earlier).start, 0);
+    // A range of the reference's frames with VMAF's look back, every 5th frame: decoded from the test
+    // video's first at the earliest, on a multiple of the step.
+    const FrameRange ranged = with_leads(frame_range(ComparedRange{60, 100, true}, 24.0, 5, true), 48, 0, 5);
+    EXPECT_EQ(ranged.start, 60);
+    EXPECT_EQ(ranged.decode_start, 50);
+    EXPECT_EQ(*ranged.end, 100);
+    EXPECT_EQ(test_frames(ranged).decode_start, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Found by an independent review of step 2 (2026-12-01).
+
+// Both leads at once (by hand: a test video with 12 frames of its own first,
+// cut 48 frames into the reference): the pairs start at the reference's frame
+// 48, yet decoding starts at its frame 36, where the test video's first frame
+// is, so the 12 pairs before both leads (the frames the test lead passes over)
+// are fed to the metrics that look around (CVVDP, VMAF's motion, XPSNR).
+TEST(FrameRange, Review2NothingBeforeEitherLeadIsDecoded) {
+    const FrameRange range = with_leads(frame_range(ComparedRange{}, 24.0, 1, true), 48, 12, 1);
+    EXPECT_EQ(range.start, 48);
+    EXPECT_EQ(range.decode_start, 48) << "the reference's frames 36-47 are paired with the test's 0-11 as look-back";
+    EXPECT_GE(test_frames(range).decode_start, 12) << "the test video's first 12 frames are its lead";
+}
+
+// A range that ends at or before the reference's lead has no frame: it is
+// refused before the run (each route failed on it, and CVVDP "scored" 0
+// frames), in frames and in seconds.
+TEST(FrameRange, Review2ARangeBeforeTheLeadHasNoFrame) {
+    VideoInfo reference;
+    reference.fps = 24;
+    reference.duration = 78;
+    VideoInfo test = reference;
+    test.duration = 76;
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, true}, 48, 0),
+              "The range contains no frame of the videos.");
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, false}, 48, 0),
+              "The range contains no frame of the videos.");
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, true}, 48, 0), std::nullopt);  // frames 48-59
 }
 
 }  // namespace

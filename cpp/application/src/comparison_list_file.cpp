@@ -98,6 +98,11 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
                      {"unit", range.in_frames         ? frames_unit
                               : range.in_milliseconds ? milliseconds_unit
                                                       : seconds_unit}};
+    if (options.has_lead() && !options.resample_test) {
+        // Only with a lead (a pair lined up at an offset, or a lead given), so that every other list stays as
+        // it was: without it the entry would be scored out of step.
+        json["lead_frames"] = {{"source", options.source_lead_frames}, {"test", options.test_lead_frames}};
+    }
     json["black_bars"] = word_of(crop_mode_choices, options.crop_mode);
     json["source_crop"] = crop_edges_text(options.manual_source_crop);
     json["test_crop"] = crop_edges_text(options.manual_test_crop);
@@ -283,8 +288,8 @@ private:
         }
         keys_known(json,
                    {"id", "video", "other_direction", "film_grain_twin_of", "cvvdp_display_of", "metrics", "model",
-                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "black_bars", "source_crop",
-                    "test_crop", "resolution_test", "cvvdp", "film_grain"},
+                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "lead_frames", "black_bars",
+                    "source_crop", "test_crop", "resolution_test", "cvvdp", "film_grain"},
                    where);
         const long long id = number(json, "id", where);
         if (!ids_.emplace(id, before.size()).second) {
@@ -382,6 +387,23 @@ private:
         options.scale_direction =
             value_of(scale_direction_choices, text(json, "scale_to", where), where + ": scale_to");
         read_range(json, options, where);
+        options.source_lead_frames = 0;
+        options.test_lead_frames = 0;
+        if (const auto leads = json.find("lead_frames"); leads != json.end()) {
+            if (!leads->is_object()) {
+                refuse(where + ": \"lead_frames\" must be an object");
+            }
+            keys_known(*leads, {"source", "test"}, where + ": lead_frames");
+            for (auto [key, lead] : {std::pair{"source", &options.source_lead_frames},
+                                     std::pair{"test", &options.test_lead_frames}}) {
+                if (leads->contains(key)) {
+                    *lead = number(*leads, key, where);
+                    if (*lead < 0) {
+                        refuse(where + ": \"lead_frames\" are frames from 0");
+                    }
+                }
+            }
+        }
         options.crop_mode = value_of(crop_mode_choices, text(json, "black_bars", where), where + ": black_bars");
         options.manual_source_crop = crop(json, "source_crop", where);
         options.manual_test_crop = crop(json, "test_crop", where);

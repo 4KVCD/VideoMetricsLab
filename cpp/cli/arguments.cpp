@@ -39,6 +39,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--resolution-test WIDTH[:SCALER]]
                                    [--duration SECONDS | --range START-END |
                                    --frames FIRST-LAST] [--align {auto,off}]
+                                   [--source-lead FRAMES] [--test-lead FRAMES]
                                    [--colour {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
                                    [--fps RATE]
@@ -98,7 +99,7 @@ const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--blac
 )";
 
 const char* const align_sections = R"(
-Lines TEST up with REFERENCE by their content, as compare --align auto does for a pair whose lengths differ: a window near each end of TEST is looked for in REFERENCE, offsets up to 30 s either way, past black and still frames, further windows by a share of the running time where an end says nothing sure, and each offset found confirmed by PSNR. Says whether they line up from the start (their common length can be scored), are offset, drift (frames dropped or added partway), or are not found, in a plain sentence and a table of the windows. The result is saved with the saved scores, so a pair is checked once.
+Lines TEST up with REFERENCE by their content, as compare --align auto does for a pair whose lengths differ: a window near each end of TEST is looked for in REFERENCE, offsets up to 30 s either way, past black and still frames, further windows by a share of the running time where an end says nothing sure, and each offset found confirmed by PSNR. Says whether they line up from the start (their common length can be scored), are offset (the lead compare --align auto passes over, and the common length after it), drift (frames dropped or added partway), or are not found, in a plain sentence and a table of the windows. The result is saved with the saved scores, so a pair is checked once.
 
 positional arguments:
   REFERENCE             the reference video
@@ -119,8 +120,9 @@ options:
   --no-save             a saved result is read, a new one not saved
   --no-cache            no saved result is read or saved
 
-exit codes: 0 they line up from the start, 1 anything else (offset, drift, not
-sure, no match) or the check failed, 2 a wrong command, 4 a video not read.
+exit codes: 0 they line up (from the start or at an offset: compare --align
+auto compares them), 1 anything else (drift, not sure, no match) or the check
+failed, 2 a wrong command, 4 a video not read.
 )";
 
 const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--json FILE]
@@ -318,12 +320,20 @@ options:
   --align {auto,off}    with auto, a test video whose length differs from the
                         reference's (and nothing else: frame rates equal) is
                         first lined up with it by content, as the align
-                        command does: lined up from the start, their common
-                        length is compared (a range of frames); offset,
+                        command does: lined up from the start or at an
+                        offset, their common length is compared (a range of
+                        frames, after a lead of the offset's frames);
                         drifting, not sure or not found, it is not compared,
                         and its error says what was found. With off, such a
                         pair is refused as before (default: the app's, auto
                         unless changed)
+  --source-lead FRAMES  pass over the reference's first FRAMES frames before
+                        the two are paired: its frame FRAMES is compared with
+                        the test video's first. Frames, a range and the
+                        scores' frame numbers stay the reference's. Given, no
+                        alignment check is made
+  --test-lead FRAMES    the same for the test videos: a test video that starts
+                        FRAMES frames later than the reference
   --colour, --color {pq-bt2020,hlg-bt2020,bt709}
                         the colours of a video with no colour tags (y4m, say):
                         pq-bt2020 (HDR10), hlg-bt2020 or bt709 (SDR). A tagged
@@ -1509,6 +1519,17 @@ std::pair<long long, long long> frame_span(const std::string& text) {
     return {first, last + 1};
 }
 
+// A video's lead (--source-lead, --test-lead): a number of frames from 0.
+long long lead_frames(const std::string& text) {
+    static const std::regex form(R"(\s*(\d{1,12})\s*)");
+    std::smatch parts;
+    if (!std::regex_match(text, parts, form)) {
+        throw ArgumentError{"invalid lead: " + python_string_repr(text) +
+                            " (the frames passed over at the video's start, from 0)"};
+    }
+    return std::stoll(parts[1].str());
+}
+
 // A crop entered by hand (--source-crop, --test-crop): top:bottom:left:right,
 // each edge's lines taken up to an even number as the window takes them
 // (even_crop_edge), with a note in `notes` when one was odd.
@@ -1686,6 +1707,8 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
                }),
+        option({"--source-lead"}, [&parsed](const std::string& value) { parsed.source_lead = lead_frames(value); }),
+        option({"--test-lead"}, [&parsed](const std::string& value) { parsed.test_lead = lead_frames(value); }),
         option({"--test-crop"},
                [&parsed](const std::string& value) {
                    parsed.test_crop = crop_edges("--test-crop", value, parsed.notes);
@@ -1835,6 +1858,8 @@ Parser compare_parser(CompareArguments& parsed) {
                         {"--list", "--duration"},
                         {"--list", "--range"},
                         {"--list", "--frames"},
+                        {"--list", "--source-lead"},
+                        {"--list", "--test-lead"},
                         {"--list", "--film-grain"},
                         {"--list", "--cvvdp-display"},
                         {"--list", "--cvvdp-fill"},

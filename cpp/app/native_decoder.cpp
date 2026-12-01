@@ -437,10 +437,17 @@ FfmpegNativeVideo::FfmpegNativeVideo(std::shared_ptr<NativeDevice> device, Frame
     if (side_ == FrameSide::source) {
         scale_to_ = source_scaled_size(comparison_);
     }
+    // How far the test video's frames are from the reference's (the leads,
+    // side_lead): its times are counted on the reference's, the frames before
+    // the reference's first never given, those after it from their time.
+    const long long lead = side_lead(comparison_, side_);
+    if (lead != 0 && comparison_.fps > 0) {
+        lead_ns_ = std::llround(static_cast<double>(lead) * 1e9 / comparison_.fps);
+    }
     // Opened at the video's first frame, which says where frames are counted
-    // from, and then sought.
-    if (position_ms > 0) {
-        wanted_ms_ = position_ms;
+    // from, and then sought (also to 0 with a lead).
+    if (position_ms > 0 || lead_ns_ != 0) {
+        wanted_ms_ = std::max(0, position_ms);
         seeks_asked_ = 1;
     }
 }
@@ -883,6 +890,11 @@ private:
     std::optional<std::int64_t> origin_ns_;
     // Frames before this time (from the first frame) are decoded, not given.
     std::int64_t keep_from_ns_ = std::numeric_limits<std::int64_t>::min();
+    // A test video that starts later than the reference (side_lead below 0):
+    // the first frame given since the last seek, when it comes after the time
+    // sought, is given at that time, so that the video's place on the
+    // reference's timeline is never empty before its first frame.
+    bool hold_first_ = true;
     std::int64_t last_given_ns_ = -1;
     bool at_end_ = false;
     // The frame (its time from the first frame) the last seek is to reach,
@@ -1024,16 +1036,18 @@ void FfmpegNativeVideo::Session::make_seek() {
         decoding_->draining = false;
         at_end_ = false;
     } else {
-        const bool behind = target_ns - counted_time_ns(1) / 2 < counted_time_ns(*counted_);
+        // On the stream's count, from its first frame: moved by the leads.
+        const std::int64_t stream_ns = target_ns + origin_ns_.value_or(0);
+        const bool behind = stream_ns - counted_time_ns(1) / 2 < counted_time_ns(*counted_);
         // A raw VVC or HEVC stream starts again from the last keyframe before
         // the frame (raw_keyframes.h), not from its start, nor decodes on to
         // a frame far ahead; a frame a few seconds ahead is reached sooner
         // by decoding on.
-        const bool far_ahead = target_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
+        const bool far_ahead = stream_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
         std::optional<RawKeyframe> start;
         if ((behind || far_ahead) && raw_map()) {
             bool stopped = false;
-            start = raw_map_->start_for(counted_number(target_ns), [this, &stopped] {
+            start = raw_map_->start_for(counted_number(stream_ns), [this, &stopped] {
                 const std::lock_guard lock(video_.mutex_);
                 stopped = video_.cancelled_ || video_.wanted_ms_.has_value();
                 return stopped;
@@ -1059,6 +1073,7 @@ void FfmpegNativeVideo::Session::make_seek() {
     // screen at it is.
     const std::int64_t frame_ns = counted_ ? counted_time_ns(1) : decoding_->frame_ns;
     keep_from_ns_ = target_ns - frame_ns / 2;
+    hold_first_ = true;
     // As if the frame before it was the last given: where the GPU's decoder
     // fails before giving another, software goes on from the frame sought
     // (decode_on_in_software), not from before the seek.
@@ -1203,10 +1218,17 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             seek_check_ns_.reset();
         }
         if (*time - *origin_ns_ >= keep_from_ns_) {
-            if (!give(decoding_->frame, *time - *origin_ns_)) {
+            std::int64_t given_ns = *time - *origin_ns_;
+            const std::int64_t frame_ns = decoding_->frame_ns;
+            if (hold_first_ && video_.lead_ns_ < 0 && given_ns <= -video_.lead_ns_ + frame_ns / 2 &&
+                given_ns > std::max<std::int64_t>(0, keep_from_ns_ + frame_ns)) {
+                given_ns = std::max<std::int64_t>(0, keep_from_ns_ + frame_ns / 2);  // its first frame, held
+            }
+            hold_first_ = false;
+            if (!give(decoding_->frame, given_ns)) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
-                last_given_ns_ = *time - *origin_ns_;
+                last_given_ns_ = given_ns;
             }
         }
         decoding_->unref_frame();
@@ -1229,12 +1251,14 @@ std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
     } else if (!time) {
         return std::nullopt;
     }
+    // The lead moves the origin on: a frame's time counts from the lead, and
+    // those before it come before 0, never given past the seek made to 0.
     if (!origin_ns_ && counted_) {
-        origin_ns_ = 0;
+        origin_ns_ = video_.lead_ns_;
         const std::lock_guard lock(video_.mutex_);
-        video_.first_frame_ms_ = 0;
+        video_.first_frame_ms_ = static_cast<int>(video_.lead_ns_ / 1'000'000);
     } else if (!origin_ns_) {
-        origin_ns_ = *time;
+        origin_ns_ = *time + video_.lead_ns_;
         const AVFormatContext* format = decoding_->format;  // none for AV2, whose pictures start at 0
         const std::int64_t file_start = format == nullptr || format->start_time == AV_NOPTS_VALUE
                                             ? 0

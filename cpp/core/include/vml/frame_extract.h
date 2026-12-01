@@ -67,6 +67,8 @@ struct FrameComparison {
     std::string scale_algorithm = std::string(default_scaler);
     std::optional<ResampleTarget> resample_target;
     double fps = 0.0;
+    // The frames shown, [0, frame_count) of the reference's (a reference lead's
+    // frames included, before the pairs start).
     long long frame_count = 0;
     // Auto black bars are chosen but not yet detected: the frames are shown
     // uncropped, and the window says so.
@@ -74,6 +76,12 @@ struct FrameComparison {
     // Black bars detected in the source only (CropMode::source_only): the
     // test video's full frame is compared, its own bars not looked for.
     bool test_full_frame = false;
+    // Each video's lead (VmafOptions::source_lead_frames, test_lead_frames):
+    // frames are the reference's (frame_range.h), its frame N shown with the
+    // test video's N - source_lead + distorted_lead (video_frame). Frames
+    // asked for (stills, playback, seeks) are the reference's.
+    long long source_lead = 0;
+    long long distorted_lead = 0;
 
     // The geometry a finished run used, its videos read as it read them
     // (read_with_shared_colours).
@@ -96,6 +104,14 @@ Size comparison_dimensions(const FrameComparison& comparison);
 const std::filesystem::path& frame_input_path(const FrameComparison& comparison, FrameSide side);
 // The details of the video shown on `side`.
 const VideoInfo& frame_video_info(const FrameComparison& comparison, FrameSide side);
+// How far the frame numbers of the video shown on `side` are from the
+// reference's: 0 for the reference (and a resolution test), the leads'
+// difference for the test video; and the reference's frame `frame` as that
+// video's own number (below 0: before the test video's first frame).
+long long side_lead(const FrameComparison& comparison, FrameSide side);
+inline long long video_frame(const FrameComparison& comparison, FrameSide side, long long frame) {
+    return frame + side_lead(comparison, side);
+}
 
 // FFmpeg's input -ss for `frame`, counted from the video's first frame as
 // the metrics count it (the file's start can come before it), an eighth of
@@ -152,8 +168,8 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
 // compressed for a file the user keeps (9 MB for 4K, about 80 ms more).
 enum class PngEncoding { stored, compressed };
 
-// The FFmpeg command that writes frame `frame` of `side` as a PNG to its
-// standard output, its keyframes decoded `lead` seconds before they are
+// The FFmpeg command that writes frame `frame` of `side` (that video's own
+// number: video_frame) as a PNG to its standard output, its keyframes decoded `lead` seconds before they are
 // shown (keyframe_lead). Throws FrameExtractError when the video has no
 // usable frame rate, std::invalid_argument for a negative frame.
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
@@ -170,7 +186,8 @@ bool still_from_the_app(const VideoInfo& info);
 // the decoder that makes it and how it is told the grain.
 std::string still_grain(const VideoInfo& info);
 
-// Frame `frame` of `side` as PNG bytes: from the app's decoder's pictures
+// The reference's frame `frame` of `side` (the test video's own by the
+// leads: video_frame; its first where that is before it) as PNG bytes: from the app's decoder's pictures
 // (still_from_the_app), else from FFmpeg's decoding of the file
 // (build_frame_command; logged for a codec the app decodes elsewhere).
 // Throws FrameExtractError (a missing file, FFmpeg's error, no frame there,

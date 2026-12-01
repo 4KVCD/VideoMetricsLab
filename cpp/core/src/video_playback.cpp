@@ -121,6 +121,8 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     if (fps <= 0 || start_frame < 0) {
         throw std::invalid_argument("invalid playback frame rate or start frame");
     }
+    // The reference's frame as this video's own (the leads: frame_range.h); its first where it starts later.
+    start_frame = std::max(0LL, video_frame(comparison, side, start_frame));
     const Size size = playback_dimensions(comparison, maximum);
     const bool gpu = processing != PlaybackProcessing::cpu;
     const bool interop = processing == PlaybackProcessing::interop;

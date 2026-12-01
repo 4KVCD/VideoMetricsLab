@@ -2066,10 +2066,10 @@ std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long deco
 }
 
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,
-                    long long decode_start, const std::string& ffmpeg, const std::string& ffprobe,
+                    const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel) {
-    plan_range_seek(plans[0], test, decode_start, ffmpeg, ffprobe, cancel);
-    plan_range_seek(plans[1], source, decode_start, ffmpeg, ffprobe, cancel);
+    plan_range_seek(plans[0], test, test_frames(range).decode_start, ffmpeg, ffprobe, cancel);
+    plan_range_seek(plans[1], source, source_frames(range).decode_start, ffmpeg, ffprobe, cancel);
 }
 
 // ----------------------------------------------------------------- streams
@@ -2821,18 +2821,27 @@ namespace {
 // reference's ended or failed first: no pair can follow.
 struct ReferenceStopped {};
 
-// Passes over both videos' first `count` pictures (score_frame_pairs), each
-// on its own decoder at once, telling `on_skipped` how far the slower one
-// is. False when either video ends first. Should one fail or be cancelled,
-// the other is stopped before the error goes on.
-bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long count, const CancelToken& cancel,
-               const std::function<void(long long)>& on_skipped) {
+// Passes over the test video's first `test_count` pictures and the
+// reference's first `reference_count` (score_frame_pairs; they differ by the
+// videos' leads), each on its own decoder at once, telling `on_skipped` how
+// far the slower one is, in pictures short of its count. False when either
+// video ends first. Should one fail or be cancelled, the other is stopped
+// before the error goes on.
+bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long test_count, long long reference_count,
+               const CancelToken& cancel, const std::function<void(long long)>& on_skipped) {
+    // Progress counts the pictures of the longer pass over, the shorter one's
+    // as far along it.
+    const long long count = std::max(test_count, reference_count);
+    const auto scaled = [count](long long done, long long of) {
+        return of >= count || of <= 0 ? done : done + (count - of);
+    };
     std::atomic<long long> reference_skipped = 0;
     std::atomic<bool> reference_stopped = false;  // it ended or failed before its count
     CancelToken reference_cancel;                 // the reference's own, stopped with the test video's pass
     auto reference_skip = std::async(std::launch::async, [&] {
         try {
-            const bool has = reference.skip(count, reference_cancel, [&](long long done) { reference_skipped = done; });
+            const bool has = reference.skip(reference_count, reference_cancel,
+                                            [&](long long done) { reference_skipped = scaled(done, reference_count); });
             reference_stopped = !has;
             return has;
         } catch (...) {
@@ -2842,12 +2851,12 @@ bool skip_both(GpuFrameStream& test, GpuFrameStream& reference, long long count,
     });
     bool test_has = false;
     try {
-        test_has = test.skip(count, cancel, [&](long long done) {
+        test_has = test.skip(test_count, cancel, [&](long long done) {
             if (reference_stopped) {
                 throw ReferenceStopped{};
             }
             if (on_skipped) {
-                on_skipped(std::min(done, reference_skipped.load()));
+                on_skipped(std::min(scaled(done, test_count), reference_skipped.load()));
             }
         });
     } catch (const ReferenceStopped&) {
@@ -2925,11 +2934,14 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     }
     // Progress counts the frames passed over to the range too, which can be
     // most of the time a range late in a long video takes; a seek's are not.
-    const long long skipped = range.decode_start - std::min(test.seeked_over(), reference.seeked_over());
+    // Each video passes over its own frames before the range: its lead too.
+    const long long test_skip = test_frames(range).decode_start;
+    const long long reference_skip = source_frames(range).decode_start;
+    const long long skipped = std::max(test_skip - test.seeked_over(), reference_skip - reference.seeked_over());
     const long long whole = total_frames + skipped;
     FrameRate skip_rate;
-    if (range.decode_start > 0 &&
-        !skip_both(test, reference, range.decode_start, cancel, [&](long long done) {
+    if ((test_skip > 0 || reference_skip > 0) &&
+        !skip_both(test, reference, test_skip, reference_skip, cancel, [&](long long done) {
             if (on_progress) {
                 const auto now = std::chrono::steady_clock::now();
                 if (done > 0) {  // it is also called while the first frame is awaited

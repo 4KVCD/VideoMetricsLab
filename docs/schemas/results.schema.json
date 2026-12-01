@@ -171,6 +171,19 @@
         "run_file": {
           "type": "string"
         },
+        "scored_bit_rate": {
+          "description": "Scores of a part of the test video (whole_file false): the bits per second of that part's video packets, which BD-rate rates them by; null where not read. Absent otherwise.",
+          "type": ["integer", "null"]
+        },
+        "lead_frames": {
+          "description": "Each video's lead, where either has one (content alignment's offset, compare --source-lead or --test-lead): the scores' frames stay the reference's, its frame N compared with the test video's N - source + test, from frame source on. Absent otherwise.",
+          "type": "object",
+          "required": ["source", "test"],
+          "properties": {
+            "source": {"type": "integer", "minimum": 0},
+            "test": {"type": "integer", "minimum": 0}
+          }
+        },
         "alignment": {
           "description": "compare --align auto (the default), for a test video whose length differs from the reference's: how the two line up by content (the align command's \"alignment\"). Absent otherwise.",
           "type": "object",

@@ -51,14 +51,43 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
                 {"black_bars", black_bars},
                 {"common_range_frames",
                  found.common ? Json::array({found.common->start, found.common->end}) : Json(nullptr)},
+                {"lead_frames", found.common ? Json{{"source", found.leads.source}, {"test", found.leads.test}}
+                                             : Json(nullptr)},
                 {"alignment", alignment}};
 }
 
-std::string alignment_text(const Alignment& alignment) {
+std::string alignment_text(const PairAlignment& found, const std::optional<AlignmentLeads>& unchecked) {
+    const Alignment& alignment = found.alignment;
     const double fps = alignment.fps;
     std::vector<std::string> lines;
     lines.push_back("Outcome: " + std::string(outcome_word(alignment.outcome)));
     lines.push_back(alignment_message(alignment));
+    if (unchecked) {
+        // Lengths within durations_match's tolerance: compare (and the window) pair them from their first
+        // frames, with no check, whatever this one found.
+        std::string said = "Their lengths match within 2 frames, so compare compares them from their first frames, "
+                           "unchecked";
+        if (unchecked->source > 0) {
+            said += ": --source-lead " + std::to_string(unchecked->source) + " scores them at this offset";
+        } else if (unchecked->test > 0) {
+            said += ": --test-lead " + std::to_string(unchecked->test) + " scores them at this offset";
+        }
+        lines.push_back(said + ".");
+    }
+    if (found.common) {
+        // What compare --align auto would do with the pair, as options a script can give: the frames are the
+        // reference's (frame_range.h).
+        std::string applied = "compare --align auto compares frames " + std::to_string(found.common->start) + "-" +
+                              std::to_string(found.common->end - 1);
+        if (found.leads.source > 0) {
+            applied += " of the reference with the test video from its first (--source-lead " +
+                       std::to_string(found.leads.source) + ")";
+        } else if (found.leads.test > 0) {
+            applied += " with the test video's from its frame " + std::to_string(found.leads.test) +
+                       " (--test-lead " + std::to_string(found.leads.test) + ")";
+        }
+        lines.push_back(applied + ".");
+    }
     lines.emplace_back("");
     std::vector<std::vector<std::string>> rows{
         {"Window", "Test from", "Frames", "Verdict", "Offset", "Score", "Spatial", "Temporal", "Next best", "At"}};
@@ -157,12 +186,22 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     if (found.from_saved) {
         progress.message("Read from the saved results: checked before.");
     }
+    // What compare --align auto does with the pair: it checks only a pair whose lengths differ
+    // (needs_alignment_check); one within the tolerance is compared from the start whatever was found here.
+    std::optional<AlignmentLeads> unchecked;
+    if (!needs_alignment_check(reference, test, ComparedRange{}, false)) {
+        unchecked = found.leads;
+        if (found.common && found.leads != AlignmentLeads{}) {
+            found.common.reset();
+            found.leads = {};
+        }
+    }
     const Json document = align_document(reference, test, arguments.black_bars, found);
     bool ok = true;
     if (json_only) {
         ok = print_results(python_json_dumps(document) + "\n");
     } else {
-        ok = print_results(alignment_text(found.alignment));
+        ok = print_results(alignment_text(found, unchecked));
         if (arguments.json_path) {
             if (const std::optional<std::string> failure =
                     write_json_file(python_path(*arguments.json_path), document)) {
@@ -171,7 +210,8 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
             }
         }
     }
-    return found.alignment.outcome == Alignment::Outcome::aligned && ok ? exit_ok : exit_failed;
+    // 0 where compare --align auto compares the pair: lined up from the start or at an offset.
+    return found.common && ok ? exit_ok : exit_failed;
 }
 
 }  // namespace vml::cli

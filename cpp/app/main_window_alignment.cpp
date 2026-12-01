@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 #include "callout.h"
@@ -42,8 +43,9 @@ bool MainWindow::alignment_due(const RowData& row_data) const {
     // As length_mismatch: not a row compared already, a stand-in, or one with
     // a range of its own; and only where the lengths alone differ.
     const VideoInfo* reference = rows_.reference() ? &*rows_.reference() : nullptr;
+    // A lead set by hand says how the two line up already (one the check set comes with a range).
     return settings_.align_by_content && reference != nullptr && row_data.video_info && !row_data.media_path &&
-           !row_data.completed_run &&
+           !row_data.completed_run && !row_data.options.has_lead() &&
            needs_alignment_check(*reference, *row_data.video_info, row_data.options.compared_range(),
                                  row_data.options.resample_test.has_value());
 }
@@ -69,7 +71,7 @@ void MainWindow::start_alignment_checks() {
     }
     alignment_setting_ = settings_.align_by_content;
     std::vector<int> cleared;
-    std::vector<std::pair<int, ComparedRange>> to_apply;
+    std::vector<std::tuple<int, ComparedRange, AlignmentLeads>> to_apply;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         std::optional<RowAlignment>& alignment = row_data->alignment;
         const bool of_this_reference =
@@ -79,6 +81,8 @@ void MainWindow::start_alignment_checks() {
             // set it, is that pair's, not this one's.
             if (alignment_range_kept(*row_data)) {
                 row_data->options.set_compared_range(ComparedRange{});
+                row_data->options.source_lead_frames = 0;
+                row_data->options.test_lead_frames = 0;
                 if (const std::optional<int> at = row_index_of(row_data.get())) {
                     cleared.push_back(*at);
                 }
@@ -112,7 +116,8 @@ void MainWindow::start_alignment_checks() {
         } else if (alignment->state == RowAlignment::State::done && alignment->found->common && !alignment->applied) {
             if (const std::optional<int> at = row_index_of(row_data.get())) {
                 alignment->applied = alignment->found->common;
-                to_apply.emplace_back(*at, *alignment->found->common);
+                alignment->applied_leads = alignment->found->leads;
+                to_apply.emplace_back(*at, *alignment->found->common, alignment->found->leads);
             }
         }
     }
@@ -125,8 +130,8 @@ void MainWindow::start_alignment_checks() {
         }
         reload_saved_scores(cleared);
     }
-    for (const auto& [row, range] : to_apply) {
-        apply_common_length(row, range);
+    for (const auto& [row, range, leads] : to_apply) {
+        apply_common_length(row, range, leads);
     }
 }
 
@@ -207,9 +212,11 @@ void MainWindow::on_alignment_ended(const std::weak_ptr<RowData>& row, int id, s
     }
 }
 
-void MainWindow::apply_common_length(int row, const ComparedRange& range) {
+void MainWindow::apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads) {
     RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     row_data.options.set_compared_range(range);
+    row_data.options.source_lead_frames = leads.source;
+    row_data.options.test_lead_frames = leads.test;
     row_data.range_before_unit_switch.reset();
     invalidate_completed_results({row});
     if (std::ranges::find(panel_target_rows_, row) != panel_target_rows_.end()) {
@@ -228,7 +235,9 @@ bool MainWindow::alignment_range_kept(const RowData& row_data) const {
     const double fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     const std::optional<ComparedRange> now = range_in_unit(row_data.options.compared_range(), true, fps);
     const std::optional<ComparedRange> set = range_in_unit(*applied, true, fps);
-    return now && set && *now == *set;
+    const AlignmentLeads& leads = row_data.alignment->applied_leads;
+    return now && set && *now == *set && row_data.options.source_lead_frames == leads.source &&
+           row_data.options.test_lead_frames == leads.test;
 }
 
 MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) const {
@@ -314,7 +323,8 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
         return {};  // its range changed by hand since
     }
     if (row_data.alignment->found->common) {
-        return app::tr("lined up: common length");
+        return row_data.alignment->found->leads == AlignmentLeads{} ? app::tr("lined up: common length")
+                                                                    : app::tr("lined up: offset");
     }
     return kept ? app::tr("not sure: common length") : app::tr("not lined up");
 }
@@ -387,7 +397,8 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
                                          const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
                                          if (at && !run_active_ && held->alignment) {
                                              held->alignment->applied = range;
-                                             apply_common_length(*at, range);
+                                             held->alignment->applied_leads = {};
+                                             apply_common_length(*at, range, {});
                                          }
                                      }};
         } else {

@@ -272,6 +272,14 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
     payload["scale_algorithm"] = result.scale_algorithm;
     payload["resample_target"] = resample_target_to_dict(result.resample_target);
     payload["compared_frame_count"] = result.compared_frame_count;
+    if (result.scored_bit_rate) {
+        // Only for scores of a part of the test video whose packets were read (KI-31).
+        payload["scored_bit_rate"] = *result.scored_bit_rate;
+    }
+    if (result.has_lead()) {
+        // Only with a lead, so every other run file stays as it was.
+        payload["lead_frames"] = {{"source", result.source_lead_frames}, {"distorted", result.test_lead_frames}};
+    }
     payload["metric_results"] = std::move(metrics);
     // The build that saved the file (its scores say which made them)
     payload["saved_by"] = build_stamp();
@@ -343,6 +351,14 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
             result.distorted = synthetic_resample_distorted_path(result.source, *result.resample_target);
         }
         result.compared_frame_count = python_item(data, "compared_frame_count").get<long long>();
+        if (const nlohmann::json rate = data.value("scored_bit_rate", nlohmann::json());
+            rate.is_number_integer() && rate.get<long long>() > 0) {
+            result.scored_bit_rate = rate.get<long long>();
+        }
+        if (const nlohmann::json leads = data.value("lead_frames", nlohmann::json()); leads.is_object()) {
+            result.source_lead_frames = std::max(0LL, leads.value("source", 0LL));
+            result.test_lead_frames = std::max(0LL, leads.value("distorted", 0LL));
+        }
         const nlohmann::json& choice = python_item(data, "model_choice");
         result.model_choice = choice.is_null() ? std::nullopt : std::optional(choice.get<std::string>());
         const nlohmann::json model_v1 = data.value("model_v1", nlohmann::json());

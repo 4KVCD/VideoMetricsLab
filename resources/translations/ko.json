@@ -1607,10 +1607,15 @@
   "Not sure how these line up: no offset was found at both ends. Not scored.": "어떻게 맞는지 확실하지 않습니다: 양쪽 끝에서 어긋남을 찾지 못했습니다. 점수를 매기지 않았습니다.",
   "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "맞는지 확실하지 않습니다: 한쪽 끝은 처음부터 맞지만 다른 쪽은 판단할 수 없었습니다(검은 화면, 크레디트 또는 정지 화면). 그래도 공통 길이에 점수를 매기지 않는 한 점수를 매기지 않습니다.",
   "Score the common length anyway": "그래도 공통 길이에 점수 매기기",
-  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "참조 동영상보다 {seconds} 먼저 시작합니다: 어긋남 처리는 이후 버전에서 제공됩니다. 점수를 매기지 않았습니다.",
-  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "참조 동영상보다 {seconds} 늦게 시작합니다: 어긋남 처리는 이후 버전에서 제공됩니다. 점수를 매기지 않았습니다.",
+  "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines up. The common length is scored: {length}.": "참조 동영상보다 {seconds} 일찍 시작합니다: 참조 동영상의 앞쪽 프레임을 건너뛰고 나머지는 맞습니다. 공통 길이에 점수를 매깁니다: {length}.",
+  "The lead passes the end of one of the videos.": "앞부분 건너뛰기가 동영상 중 하나의 끝을 넘습니다.",
+  "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if comparing only a part they share.": "앞부분 건너뛰기 후의 길이가 맞지 않습니다({source}초 대 {test}초). 공통 부분만 비교하려면 두 파일 안의 범위를 설정하세요.",
+  "lined up: offset": "맞춤: 어긋남",
+  "Lead (frames):": "앞부분 건너뛰기(프레임):",
+  "The frames passed over at the start of each video before the two are compared: a test video that starts 36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the range, the scores and Video Compare. A test video of another length is lined up by its content, which sets it.": "두 동영상을 비교하기 전에 각 동영상의 시작에서 건너뛰는 프레임 수입니다. 참조 동영상보다 36프레임 늦게 시작하는 테스트 동영상은 앞부분 건너뛰기가 36입니다. 프레임은 계속 참조 동영상의 번호로 셉니다(범위, 점수, Video Compare). 길이가 다른 테스트 동영상은 내용으로 맞춰지며 그때 이 값이 설정됩니다.",
+  "Starts {seconds} later than the reference: its first frames are passed over, and the rest lines up. The common length is scored: {length}.": "참조 동영상보다 {seconds} 늦게 시작합니다: 앞쪽 프레임을 건너뛰고 나머지는 맞습니다. 공통 길이에 점수를 매깁니다: {length}.",
   "Uncheck it to calculate the others.": "체크를 해제하고 나머지를 계산하세요.",
-  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "테스트 동영상이 참조 동영상보다 길거나 짧으면 VideoMetricsLab이 참조 동영상에서 그 시작과 끝을 찾습니다. 둘이 처음부터 같은 화면을 보여 주면 공통 길이에 점수를 매깁니다. 그렇지 않으면 행에 찾은 내용(어긋남, 중간에 빠진 프레임 또는 일치 없음)이 표시되고 동영상에는 점수를 매기지 않습니다.\n\n확인은 쌍마다 한 번 하며 저장된 결과와 함께 저장됩니다. 각 동영상의 짧은 부분 몇 개를 읽지만, 탐색으로 프레임을 찾을 수 없는 동영상은 전체를 읽습니다.\n\n끄면 이런 동영상에는 두 동영상 안에 있는 범위가 필요합니다.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, or from an offset (one starts later), the length they have in common is scored, the offset passed over. Otherwise the row says what was found (frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "테스트 동영상이 참조 동영상보다 길거나 짧으면 VideoMetricsLab이 참조 동영상에서 그 시작과 끝을 찾습니다. 둘이 처음부터, 또는 어긋남(한쪽이 늦게 시작함) 이후부터 같은 화면을 보여 주면 어긋남을 건너뛰고 공통 길이에 점수를 매깁니다. 그렇지 않으면 행에 찾은 내용(중간에 빠진 프레임 또는 일치 없음)이 표시되고 동영상에는 점수를 매기지 않습니다.\n\n확인은 쌍마다 한 번 하며 저장된 결과와 함께 저장됩니다. 각 동영상의 짧은 부분 몇 개를 읽지만, 탐색으로 프레임을 찾을 수 없는 동영상은 전체를 읽습니다.\n\n끄면 이런 동영상에는 두 동영상 안에 있는 범위가 필요합니다.",
   "alignment check failed": "맞추기 실패",
   "alignment check stopped": "맞추기 중지됨",
   "checking alignment...": "맞춤 확인 중...",
@@ -1629,8 +1634,8 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
   "{count} video taken out: its bitrate is no longer known.": ["동영상 {count}개를 뺌: 비트레이트를 더 이상 알 수 없습니다."],
-  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["동영상 {count}개를 추가하지 않음: 길이의 일부만 채점되었고, BD-rate에는 동영상 전체의 점수가 필요합니다."],
-  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["동영상 {count}개를 뺌: 이제 길이의 일부만 채점되어 있고, BD-rate에는 동영상 전체의 점수가 필요합니다."],
+  "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["동영상 {count}개를 추가하지 않았습니다: 길이의 일부로 점수를 매겼고 그 부분의 비트레이트를 아직 읽지 않았습니다."],
+  "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["동영상 {count}개를 뺐습니다: 이제 길이의 일부로 점수를 매기며 그 부분의 비트레이트를 아직 읽지 않았습니다."],
   "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["동영상 {count}개를 추가하지 않음: 해상도 테스트(크기를 바꾼 기준 영상)라서 자체 비트레이트가 없습니다."],
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["동영상 {count}개를 뺌: 이제 해상도 테스트(크기를 바꾼 기준 영상)라서 자체 비트레이트가 없습니다."],
   "{count} video not added; hover here for why.": ["동영상 {count}개를 추가하지 않음. 이유는 여기에 포인터를 올리면 보입니다."],
@@ -1765,6 +1770,6 @@
   "Starts by itself once {count} video is read": ["영상 {count}개를 다 읽으면 자동으로 시작합니다"],
   "Starts by itself once {count} video is lined up with the reference": ["동영상 {count}개가 참조 동영상과 맞춰지면 자동으로 시작합니다"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["테스트 동영상 {count}개가 참조 동영상과 어떻게 맞는지 확인하는 중입니다({percent}%)."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["테스트 동영상 {count}개가 처음부터 참조 동영상과 맞습니다: 각각의 공통 길이에 점수를 매깁니다."]
+  "{count} test video lines up with the reference: its common length is scored.": ["테스트 동영상 {count}개가 참조 동영상과 맞습니다: 각각의 공통 길이에 점수를 매깁니다."]
  }
 }

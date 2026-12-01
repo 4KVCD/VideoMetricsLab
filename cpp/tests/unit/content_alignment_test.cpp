@@ -161,21 +161,34 @@ TEST(ContentAlignment, ALongerReferenceIsAlignedAtZeroAndItsCommonLengthScored) 
     EXPECT_EQ(common_length_range(alignment, video_of(40.0), video_of(38.9))->end, 389);
 }
 
-TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetAndNotScored) {
-    // The test with 7 frames of black first: offset +7 (the test's frame 7 is the reference's 0).
+TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetScoredWithALead) {
+    // The test with 7 frames of black first: offset +7 (the test's frame 7 is the reference's 0), scored with
+    // the test's first 7 frames passed over, over the 400 frames both have after it.
     const Alignment delayed = align(film(0, 400), with(repeat(-1, 7), film(0, 400)));
     EXPECT_EQ(delayed.outcome, Alignment::Outcome::offset) << alignment_message(delayed);
     EXPECT_EQ(delayed.offset, 7);
-    EXPECT_EQ(delayed.common_frames, 0);
-    EXPECT_FALSE(common_length_range(delayed, video_of(40.0), video_of(40.7)));
+    EXPECT_EQ(delayed.common_frames, 400);
+    EXPECT_FALSE(common_length_range(delayed, video_of(40.0), video_of(40.7)));  // not from the start
+    EXPECT_EQ(alignment_leads(delayed), (AlignmentLeads{0, 7}));
+    EXPECT_EQ(aligned_range(delayed, video_of(40.0), video_of(40.7)), (ComparedRange{0, 400, true}));
     EXPECT_EQ(alignment_message(delayed),
-              "Starts 0.700 s later than the reference: offsets come in a later version. Not scored.");
-    // The test cut 12 frames into the reference's start: offset -12.
+              "Starts 0.700 s later than the reference: its first frames are passed over, and the rest lines up. "
+              "The common length is scored: 0:00:40.000.");
+    // The test cut 12 frames into the reference's start: offset -12, the reference's first 12 passed over.
     const Alignment trimmed = align(film(0, 400), film(12, 388));
     EXPECT_EQ(trimmed.outcome, Alignment::Outcome::offset) << alignment_message(trimmed);
     EXPECT_EQ(trimmed.offset, -12);
+    EXPECT_EQ(alignment_leads(trimmed), (AlignmentLeads{12, 0}));
+    // The reference's frames: from its lead, as many as both have.
+    EXPECT_EQ(aligned_range(trimmed, video_of(40.0), video_of(38.8)), (ComparedRange{12, 400, true}));
     EXPECT_EQ(alignment_message(trimmed),
-              "Starts 1.2 s earlier than the reference: offsets come in a later version. Not scored.");
+              "Starts 1.2 s earlier than the reference: the reference's first frames are passed over, and the rest "
+              "lines up. The common length is scored: 0:00:38.800.");
+    // A drift has no leads.
+    Alignment drift = trimmed;
+    drift.outcome = Alignment::Outcome::drift;
+    EXPECT_FALSE(alignment_leads(drift));
+    EXPECT_FALSE(aligned_range(drift, video_of(40.0), video_of(38.8)));
 }
 
 TEST(ContentAlignment, FramesDroppedPartwayAreADriftAndSayWhere) {
