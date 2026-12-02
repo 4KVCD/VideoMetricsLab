@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "Thư mục FFmpeg",
   "Saved results folder": "Thư mục kết quả đã lưu",
   "Export folder": "Thư mục xuất",
-  "JSON files (*.json)": "Tệp JSON (*.json)"
+  "JSON files (*.json)": "Tệp JSON (*.json)",
+  "At the new path": "Tại đường dẫn mới",
+  "Checking file {done} of {count}...": "Đang kiểm tra tệp {done}/{count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Tệp đã di chuyển, hoặc truy cập theo cách khác (ổ đĩa đã thành thư mục chia sẻ mạng): ghi lại đường dẫn đã lưu từ thư mục này sang thư mục khác, kiểm tra từng tệp có đúng là tệp đã chấm không.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Dành cho tệp đã di chuyển, hoặc nay được truy cập theo cách khác (ổ đĩa đã thành thư mục chia sẻ mạng): các đường dẫn đã lưu trong một thư mục được ghi lại sang thư mục khác. Trước khi ghi lại bất cứ gì, từng tệp tại đường dẫn mới được kiểm tra xem có đúng là tệp đã chấm không.",
+  "Moves": "Di chuyển",
+  "New folder": "Thư mục mới",
+  "New folder:": "Thư mục mới:",
+  "No saved result has a file in that folder.": "Không kết quả đã lưu nào có tệp trong thư mục đó.",
+  "Old folder": "Thư mục cũ",
+  "Old folder:": "Thư mục cũ:",
+  "Reading the saved results...": "Đang đọc kết quả đã lưu...",
+  "Reference and test video": "Tham chiếu và video thử",
+  "Relocate files": "Đổi vị trí tệp",
+  "Relocate files...": "Đổi vị trí tệp...",
+  "Result": "Kết quả",
+  "Rewrite paths": "Ghi lại đường dẫn",
+  "Rewriting...": "Đang ghi lại...",
+  "Saved results to relocate": "Kết quả đã lưu cần đổi vị trí",
+  "Stopped.": "Đã dừng.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Thư mục mà các đường dẫn đã lưu hiện bắt đầu bằng. Gợi ý: các thư mục của tham chiếu mà Kết quả đã lưu không tìm thấy.",
+  "The same file": "Đúng tệp đó",
+  "The same files": "Đúng các tệp đó",
+  "Where the same files are now": "Nơi các tệp đó hiện nằm",
+  "another file": "tệp khác",
+  "saved before its files were recorded: can't be checked": "lưu trước khi tệp được ghi nhận: không kiểm tra được",
+  "the same file": "đúng tệp đó",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Đã ghi lại {done}; không ghi được {failed} (tệp đang được dùng?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1808,6 +1837,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Tự bắt đầu khi {count} video đã được căn chỉnh với video tham chiếu"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Đang kiểm tra cách {count} video thử khớp với video tham chiếu ({percent}%)."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video thử khớp với video tham chiếu từ đầu: độ dài chung của mỗi video được chấm điểm."],
-  "{count} setting changed.": ["Đã thay đổi {count} cài đặt."]
+  "{count} setting changed.": ["Đã thay đổi {count} cài đặt."],
+  "Rewrote {count} saved result.": ["Đã ghi lại {count} kết quả đã lưu."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} kết quả đã lưu có tệp ở đó: ghi lại được {can}."]
  }
 }

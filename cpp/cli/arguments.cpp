@@ -123,7 +123,8 @@ exit codes: 0 they line up from the start, 1 anything else (offset, drift, not
 sure, no match) or the check failed, 2 a wrong command, 4 a video not read.
 )";
 
-const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--json FILE]
+const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--dry-run]
+                                 [--json FILE]
                                  [--csv FOLDER] [--frames-json FOLDER]
                                  [--score-summary FOLDER]
                                  [--run-dir FOLDER] [--worst N]
@@ -137,7 +138,8 @@ const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filt
                                  [--stills-count N] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER]
-                                 {list,show,delete,rebuild} [ITEM ...]
+                                 {list,show,delete,rebuild,relocate}
+                                 [ITEM ...]
 )";
 
 const char* const report_usage = R"(usage: VideoMetricsLab-cli report [-h] [--json FILE] [--csv FOLDER]
@@ -653,22 +655,28 @@ The comparisons the app has saved (Settings > Saved Results > Folder, the
 Saved Results tab), without their videos: their files may be gone.
 
 positional arguments:
-  {list,show,delete,rebuild}
+  {list,show,delete,rebuild,relocate}
                         list: every saved comparison, newest first, with its
                         ID; show: the scores of those ITEM names, as compare
                         gives them; delete: those ITEM names (asks nothing);
                         rebuild: read every saved comparison's folder into
                         the index again (Settings > Saved Results > Rebuild
-                        index)
+                        index); relocate FROM TO: the saved paths under the
+                        folder FROM rewritten to TO, where the file there is
+                        the one the scores were made from (Saved Results >
+                        Relocate files)
   ITEM                  a saved comparison's ID, or the first hex digits of
                         it (at least 6; 12 to delete), or for show a test
-                        video's path: every comparison of that video
+                        video's path: every comparison of that video; for
+                        relocate, the folders FROM and TO
 
 options:
   -h, --help            show this help message and exit
   --filter TEXT         list: only those whose label, test video's or
                         reference's path has TEXT in it (as the Saved
                         Results tab's Filter)
+  --dry-run             relocate: say what would be rewritten, and rewrite
+                        nothing
   --json FILE           also write the results as JSON to FILE (compare's,
                         format 2); - prints the JSON instead of the tables
   --csv FOLDER          write each video's per-frame scores to FOLDER as
@@ -1945,13 +1953,14 @@ Parser saved_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
         help(std::string(saved_usage) + saved_sections + examples),
-        {{}, "{list,show,delete,rebuild}", Nargs::one, true,
+        {{}, "{list,show,delete,rebuild,relocate}", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) {
-             parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild"});
+             parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild", "relocate"});
          }},
         {{}, "ITEM", Nargs::one_or_more, false,
          [&parsed](const std::vector<std::string>& values) { parsed.items = values; }},
         option({"--filter"}, [&parsed](const std::string& value) { parsed.filter = value; }),
+        flag({"--dry-run"}, parsed.dry_run),
     };
     for (Action& action : saved_output_options(parsed.output)) {
         parser.actions.push_back(std::move(action));
@@ -2031,6 +2040,12 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
     if (parsed.action == "rebuild" && !parsed.items.empty()) {
         return "rebuild takes no ITEM: it reads every saved comparison";
     }
+    if (parsed.action == "relocate" && parsed.items.size() != 2) {
+        return "relocate needs two ITEMs: the folder FROM and the folder TO";
+    }
+    if (parsed.action != "relocate" && parsed.dry_run) {
+        return "argument --dry-run: only with relocate";
+    }
     if (parsed.action != "list" && parsed.action != "rebuild" && parsed.items.empty()) {
         return parsed.action + " needs at least one ITEM: a saved comparison's ID (saved list gives them)";
     }
@@ -2044,7 +2059,7 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
         return "the scores' options (--csv, --segments...) are show's";
     }
     if ((parsed.action == "delete" || parsed.action == "rebuild") && output.json_path) {
-        return "argument --json: only with list and show";
+        return "argument --json: only with list, show and relocate";
     }
     return std::nullopt;
 }

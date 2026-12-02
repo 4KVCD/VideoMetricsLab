@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "FFmpeg 폴더",
   "Saved results folder": "저장된 결과 폴더",
   "Export folder": "내보내기 폴더",
-  "JSON files (*.json)": "JSON 파일 (*.json)"
+  "JSON files (*.json)": "JSON 파일 (*.json)",
+  "At the new path": "새 경로의 파일",
+  "Checking file {done} of {count}...": "파일 확인 중 ({done}/{count})...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "이동했거나 다른 방식으로 접근하게 된 파일(네트워크 공유가 된 드라이브 등): 저장된 경로를 한 폴더에서 다른 폴더로 다시 쓰며, 각 파일이 채점한 파일인지 확인합니다.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "이동했거나 이제 다른 방식으로 접근하는 파일(네트워크 공유가 된 드라이브 등)용: 한 폴더 아래의 저장된 경로를 다른 폴더로 다시 씁니다. 다시 쓰기 전에 새 경로의 각 파일이 채점한 파일인지 확인합니다.",
+  "Moves": "이동 대상",
+  "New folder": "새 폴더",
+  "New folder:": "새 폴더:",
+  "No saved result has a file in that folder.": "그 폴더에 파일이 있는 저장된 결과가 없습니다.",
+  "Old folder": "이전 폴더",
+  "Old folder:": "이전 폴더:",
+  "Reading the saved results...": "저장된 결과를 읽는 중...",
+  "Reference and test video": "참조 영상 및 테스트 영상",
+  "Relocate files": "파일 위치 변경",
+  "Relocate files...": "파일 위치 변경...",
+  "Result": "결과",
+  "Rewrite paths": "경로 다시 쓰기",
+  "Rewriting...": "다시 쓰는 중...",
+  "Saved results to relocate": "위치를 변경할 저장된 결과",
+  "Stopped.": "중지되었습니다.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "저장된 경로가 현재 시작하는 폴더입니다. 제안: 저장된 결과에서 찾을 수 없는 참조 영상의 폴더.",
+  "The same file": "같은 파일",
+  "The same files": "같은 파일",
+  "Where the same files are now": "같은 파일이 지금 있는 위치",
+  "another file": "다른 파일",
+  "saved before its files were recorded: can't be checked": "파일이 기록되기 전에 저장됨: 확인할 수 없음",
+  "the same file": "같은 파일",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done}개를 다시 썼고 {failed}개는 쓰지 못했습니다(사용 중인 파일?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
@@ -1808,6 +1837,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["동영상 {count}개가 참조 동영상과 맞춰지면 자동으로 시작합니다"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["테스트 동영상 {count}개가 참조 동영상과 어떻게 맞는지 확인하는 중입니다({percent}%)."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["테스트 동영상 {count}개가 처음부터 참조 동영상과 맞습니다: 각각의 공통 길이에 점수를 매깁니다."],
-  "{count} setting changed.": ["설정 {count}개가 바뀌었습니다."]
+  "{count} setting changed.": ["설정 {count}개가 바뀌었습니다."],
+  "Rewrote {count} saved result.": ["저장된 결과 {count}개를 다시 썼습니다."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["저장된 결과 {count}개에 그 위치의 파일이 있습니다. 다시 쓸 수 있음: {can}개."]
  }
 }

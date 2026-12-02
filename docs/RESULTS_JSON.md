@@ -36,6 +36,7 @@ tests hold the app's output to.
 | `"bdrate-1"` | BD-rates; `anchor` and `test` say where each side's encodes are from (the command line's file, the window's encoder name), `anchor_name` and `test_name` what the program names it | `bdrate --json`, the BD-rate tab's table saved as JSON | `bdrate.schema.json` |
 | `"devices-1"` | Where each metric would be calculated | `devices --json` | `devices.schema.json` |
 | `"saved-list-1"` | The saved comparisons | `saved list --json` | `saved-list.schema.json` |
+| `"saved-relocate-1"` | Saved paths rewritten from one folder to another | `saved relocate --json` | `saved-relocate.schema.json` |
 | `"settings-export-1"` | The settings, scrubbed of this PC's or complete (never a notification key), for another PC | `settings export`, Settings > General > Export settings | none: its `settings` are settings.json's |
 | `"segment-profiles-1"` | Weak segment profiles alone | `settings profiles`, Settings > Weak segments > Export/Import | none |
 | `"comparison-list-1"` | What is compared and how ([Comparison lists](COMPARISON_LIST.md)) | `compare --save-list`, read by `compare --list` | `comparison-list.schema.json` |

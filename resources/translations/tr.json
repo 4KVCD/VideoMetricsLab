@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "FFmpeg klasörü",
   "Saved results folder": "Kaydedilen sonuçlar klasörü",
   "Export folder": "Dışa aktarma klasörü",
-  "JSON files (*.json)": "JSON dosyaları (*.json)"
+  "JSON files (*.json)": "JSON dosyaları (*.json)",
+  "At the new path": "Yeni yolda",
+  "Checking file {done} of {count}...": "Dosya denetleniyor: {done}/{count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Taşınan ya da başka yoldan erişilen dosyalar (ağ paylaşımına dönüşen bir sürücü): kaydedilen yolları bir klasörden diğerine yeniden yazar; her dosyanın puanlanan dosya olduğu denetlenir.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Taşınan ya da artık başka yoldan erişilen dosyalar için (ağ paylaşımına dönüşen bir sürücü): bir klasör altındaki kaydedilen yollar başka bir klasöre yeniden yazılır. Herhangi bir şey yeniden yazılmadan önce, yeni yoldaki her dosyanın puanlanan dosya olduğu denetlenir.",
+  "Moves": "Taşınan",
+  "New folder": "Yeni klasör",
+  "New folder:": "Yeni klasör:",
+  "No saved result has a file in that folder.": "Hiçbir kaydedilen sonucun bu klasörde dosyası yok.",
+  "Old folder": "Eski klasör",
+  "Old folder:": "Eski klasör:",
+  "Reading the saved results...": "Kaydedilen sonuçlar okunuyor...",
+  "Reference and test video": "Referans ve test videosu",
+  "Relocate files": "Dosyaların yerini güncelle",
+  "Relocate files...": "Dosyaların yerini güncelle...",
+  "Result": "Sonuç",
+  "Rewrite paths": "Yolları yeniden yaz",
+  "Rewriting...": "Yeniden yazılıyor...",
+  "Saved results to relocate": "Yeri güncellenecek kaydedilen sonuçlar",
+  "Stopped.": "Durduruldu.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Kaydedilen yolların şu an başladığı klasör. Önerilenler: Kaydedilen sonuçlar'ın bulamadığı referansların klasörleri.",
+  "The same file": "Aynı dosya",
+  "The same files": "Aynı dosyalar",
+  "Where the same files are now": "Aynı dosyaların şimdi bulunduğu yer",
+  "another file": "başka bir dosya",
+  "saved before its files were recorded: can't be checked": "dosya bilgileri tutulmadan önce kaydedilmiş: denetlenemez",
+  "the same file": "aynı dosya",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} yeniden yazıldı; {failed} yazılamadı (kullanımda bir dosya mı?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1843,6 +1872,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["{count} video referansla hizalandığında kendiliğinden başlar", "{count} video referansla hizalandığında kendiliğinden başlar"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["{count} test videosunun referansla nasıl örtüştüğü kontrol ediliyor (%{percent}).", "{count} test videosunun referansla nasıl örtüştüğü kontrol ediliyor (%{percent})."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} test videosu baştan itibaren referansla örtüşüyor: ortak uzunluğu puanlanır.", "{count} test videosu baştan itibaren referansla örtüşüyor: her birinin ortak uzunluğu puanlanır."],
-  "{count} setting changed.": ["{count} ayar değişti.", "{count} ayar değişti."]
+  "{count} setting changed.": ["{count} ayar değişti.", "{count} ayar değişti."],
+  "Rewrote {count} saved result.": ["{count} kaydedilen sonuç yeniden yazıldı.", "{count} kaydedilen sonuç yeniden yazıldı."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}.", "{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}."]
  }
 }

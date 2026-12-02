@@ -53,6 +53,7 @@ add_library(vml_app STATIC
     rows_model.cpp
     saved_lookups.cpp
     window_run.cpp
+    relocate_dialog.cpp
     resample_target_dialog.cpp
     main_window_dev.cpp
     main_window_run.cpp

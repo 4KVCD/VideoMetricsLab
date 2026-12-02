@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "Složka FFmpeg",
   "Saved results folder": "Složka uložených výsledků",
   "Export folder": "Složka exportu",
-  "JSON files (*.json)": "Soubory JSON (*.json)"
+  "JSON files (*.json)": "Soubory JSON (*.json)",
+  "At the new path": "Na nové cestě",
+  "Checking file {done} of {count}...": "Kontrola souboru {done} z {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Soubory přesunuté nebo dostupné jinak (jednotka, ze které se stala síťová sdílená složka): přepíše uložené cesty z jedné složky do jiné a u každého souboru ověří, že je to ten ohodnocený.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Pro soubory, které byly přesunuty nebo jsou nyní dostupné jinak (jednotka, ze které se stala síťová sdílená složka): uložené cesty pod jednou složkou se přepíšou na jinou. Než se cokoli přepíše, u každého souboru na nové cestě se ověří, že je to soubor, který byl ohodnocen.",
+  "Moves": "Přesouvá se",
+  "New folder": "Nová složka",
+  "New folder:": "Nová složka:",
+  "No saved result has a file in that folder.": "Žádný uložený výsledek nemá soubor v této složce.",
+  "Old folder": "Původní složka",
+  "Old folder:": "Původní složka:",
+  "Reading the saved results...": "Čtení uložených výsledků...",
+  "Reference and test video": "Reference a testovací video",
+  "Relocate files": "Přemístit soubory",
+  "Relocate files...": "Přemístit soubory...",
+  "Result": "Výsledek",
+  "Rewrite paths": "Přepsat cesty",
+  "Rewriting...": "Přepisování...",
+  "Saved results to relocate": "Uložené výsledky k přemístění",
+  "Stopped.": "Zastaveno.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Složka, kterou uložené cesty nyní začínají. Nabízeny: složky referencí, které Uložené výsledky nenacházejí.",
+  "The same file": "Stejný soubor",
+  "The same files": "Stejné soubory",
+  "Where the same files are now": "Kde jsou stejné soubory nyní",
+  "another file": "jiný soubor",
+  "saved before its files were recorded: can't be checked": "uloženo před zaznamenáváním souborů: nelze ověřit",
+  "the same file": "stejný soubor",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Přepsáno: {done}; nelze zapsat: {failed} (soubor se používá?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],
@@ -1878,6 +1907,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Spustí se samo, až bude {count} video zarovnáno s referencí", "Spustí se samo, až budou {count} videa zarovnána s referencí", "Spustí se samo, až bude {count} videí zarovnáno s referencí"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Kontroluje se, jak {count} testovací video odpovídá referenci ({percent} %).", "Kontroluje se, jak {count} testovací videa odpovídají referenci ({percent} %).", "Kontroluje se, jak {count} testovacích videí odpovídá referenci ({percent} %)."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} testovací video odpovídá referenci od začátku: hodnotí se jeho společná délka.", "{count} testovací videa odpovídají referenci od začátku: u každého se hodnotí společná délka.", "{count} testovacích videí odpovídá referenci od začátku: u každého se hodnotí společná délka."],
-  "{count} setting changed.": ["Změněno {count} nastavení.", "Změněna {count} nastavení.", "Změněno {count} nastavení."]
+  "{count} setting changed.": ["Změněno {count} nastavení.", "Změněna {count} nastavení.", "Změněno {count} nastavení."],
+  "Rewrote {count} saved result.": ["Přepsán {count} uložený výsledek.", "Přepsány {count} uložené výsledky.", "Přepsáno {count} uložených výsledků."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} uložený výsledek tam má soubor; lze přepsat: {can}.", "{count} uložené výsledky tam mají soubor; lze přepsat: {can}.", "{count} uložených výsledků tam má soubor; lze přepsat: {can}."]
  }
 }

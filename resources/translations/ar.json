@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "مجلد FFmpeg",
   "Saved results folder": "مجلد النتائج المحفوظة",
   "Export folder": "مجلد التصدير",
-  "JSON files (*.json)": "ملفات JSON (*.json)"
+  "JSON files (*.json)": "ملفات JSON (*.json)",
+  "At the new path": "في المسار الجديد",
+  "Checking file {done} of {count}...": "جارٍ التحقق من الملف {done} من {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "ملفات نُقلت، أو يُوصَل إليها بطريقة أخرى (محرك أقراص أصبح مشاركة شبكة): يعيد كتابة المسارات المحفوظة من مجلد إلى آخر، مع التحقق من أن كل ملف هو الملف الذي قُيِّم.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "للملفات التي نُقلت، أو التي يُوصَل إليها الآن بطريقة أخرى (محرك أقراص أصبح مشاركة شبكة): تُعاد كتابة المسارات المحفوظة تحت مجلد ما إلى مجلد آخر. وقبل إعادة كتابة أي شيء، يُتحقَّق من أن كل ملف في مساره الجديد هو الملف الذي قُيِّم.",
+  "Moves": "ما يُنقل",
+  "New folder": "المجلد الجديد",
+  "New folder:": "المجلد الجديد:",
+  "No saved result has a file in that folder.": "لا توجد نتيجة محفوظة لها ملف في هذا المجلد.",
+  "Old folder": "المجلد القديم",
+  "Old folder:": "المجلد القديم:",
+  "Reading the saved results...": "جارٍ قراءة النتائج المحفوظة...",
+  "Reference and test video": "المرجع وفيديو الاختبار",
+  "Relocate files": "تغيير موقع الملفات",
+  "Relocate files...": "تغيير موقع الملفات...",
+  "Result": "النتيجة",
+  "Rewrite paths": "إعادة كتابة المسارات",
+  "Rewriting...": "جارٍ إعادة الكتابة...",
+  "Saved results to relocate": "النتائج المحفوظة المراد تغيير موقعها",
+  "Stopped.": "تم الإيقاف.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "المجلد الذي تبدأ به المسارات المحفوظة الآن. المقترَح: مجلدات المراجع التي لا تجدها النتائج المحفوظة.",
+  "The same file": "الملف نفسه",
+  "The same files": "الملفات نفسها",
+  "Where the same files are now": "حيث توجد الملفات نفسها الآن",
+  "another file": "ملف آخر",
+  "saved before its files were recorded: can't be checked": "حُفظت قبل تسجيل ملفاتها: لا يمكن التحقق",
+  "the same file": "الملف نفسه",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "أُعيدت كتابة {done}؛ وتعذّرت كتابة {failed} (ملف قيد الاستخدام؟).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم تُضف {count} فيديوهات: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف."],
@@ -1983,6 +2012,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع", "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع", "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع", "يبدأ تلقائيًا بعد محاذاة {count} فيديوهات مع المرجع", "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع", "يبدأ تلقائيًا بعد محاذاة {count} فيديو مع المرجع"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%).", "جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%).", "جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%).", "جارٍ فحص تطابق {count} فيديوهات اختبار مع المرجع ({percent}%).", "جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%).", "جارٍ فحص تطابق {count} فيديو اختبار مع المرجع ({percent}%)."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["يتطابق {count} فيديو اختبار مع المرجع من البداية: يُقيَّم طوله المشترك.", "يتطابق {count} فيديو اختبار مع المرجع من البداية: يُقيَّم طوله المشترك.", "يتطابق {count} فيديو اختبار مع المرجع من البداية: يُقيَّم طوله المشترك.", "تتطابق {count} فيديوهات اختبار مع المرجع من البداية: يُقيَّم الطول المشترك لكل منها.", "يتطابق {count} فيديو اختبار مع المرجع من البداية: يُقيَّم الطول المشترك لكل منها.", "يتطابق {count} فيديو اختبار مع المرجع من البداية: يُقيَّم الطول المشترك لكل منها."],
-  "{count} setting changed.": ["تغيّر {count} إعداد.", "تغيّر {count} إعداد.", "تغيّر {count} إعداد.", "تغيّرت {count} إعدادات.", "تغيّر {count} إعدادًا.", "تغيّر {count} إعداد."]
+  "{count} setting changed.": ["تغيّر {count} إعداد.", "تغيّر {count} إعداد.", "تغيّر {count} إعداد.", "تغيّرت {count} إعدادات.", "تغيّر {count} إعدادًا.", "تغيّر {count} إعداد."],
+  "Rewrote {count} saved result.": ["أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتائج محفوظة.", "أُعيدت كتابة {count} نتيجةً محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتائج محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجةً محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}."]
  }
 }

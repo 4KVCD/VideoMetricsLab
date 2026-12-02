@@ -22,6 +22,8 @@ namespace vml::cli {
 
 // saved list --json's format.
 inline constexpr const char* saved_list_format = "saved-list-1";
+// saved relocate --json's format.
+inline constexpr const char* saved_relocate_format = "saved-relocate-1";
 
 // A saved comparison's ID: its folder's name (64 hex digits, as the results
 // cache names them).

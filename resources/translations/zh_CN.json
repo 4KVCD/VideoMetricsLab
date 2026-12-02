@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "FFmpeg 文件夹",
   "Saved results folder": "已保存结果的文件夹",
   "Export folder": "导出文件夹",
-  "JSON files (*.json)": "JSON 文件 (*.json)"
+  "JSON files (*.json)": "JSON 文件 (*.json)",
+  "At the new path": "新路径处",
+  "Checking file {done} of {count}...": "正在检查文件 {done}/{count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "文件已移动，或改用其他方式访问（变成网络共享的驱动器）：将已保存的路径从一个文件夹改写为另一个文件夹，并检查每个文件是否为评分时的文件。",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "适用于已移动或现在改用其他方式访问的文件（变成网络共享的驱动器）：将某个文件夹下已保存的路径改写为另一个文件夹。改写之前，会检查新路径上的每个文件是否为评分时的文件。",
+  "Moves": "移动内容",
+  "New folder": "新文件夹",
+  "New folder:": "新文件夹：",
+  "No saved result has a file in that folder.": "没有已保存的结果在该文件夹中有文件。",
+  "Old folder": "旧文件夹",
+  "Old folder:": "旧文件夹：",
+  "Reading the saved results...": "正在读取已保存的结果...",
+  "Reference and test video": "参考视频和测试视频",
+  "Relocate files": "重新定位文件",
+  "Relocate files...": "重新定位文件...",
+  "Result": "结果",
+  "Rewrite paths": "改写路径",
+  "Rewriting...": "正在改写...",
+  "Saved results to relocate": "要重新定位的已保存结果",
+  "Stopped.": "已停止。",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "已保存路径当前开头的文件夹。提供的选项：“已保存的结果”找不到的参考视频所在的文件夹。",
+  "The same file": "同一文件",
+  "The same files": "同一文件",
+  "Where the same files are now": "相同文件现在所在的位置",
+  "another file": "另一个文件",
+  "saved before its files were recorded: can't be checked": "保存时尚未记录其文件：无法检查",
+  "the same file": "同一文件",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "已改写 {done} 个；{failed} 个无法写入（文件正在使用？）。",
+  "{file}: {found}": "{file}：{found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}：{from}\n  -> {to}（{found}）"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],
@@ -1808,6 +1837,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["{count} 个视频与参考视频对齐后自动开始"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["正在检查 {count} 个测试视频与参考视频如何对齐（{percent}%）。"],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 个测试视频从开头起与参考视频对齐：对每个视频的共同长度评分。"],
-  "{count} setting changed.": ["已更改 {count} 项设置。"]
+  "{count} setting changed.": ["已更改 {count} 项设置。"],
+  "Rewrote {count} saved result.": ["已改写 {count} 个已保存的结果。"],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} 个已保存的结果在那里有文件：{can} 个可以改写。"]
  }
 }

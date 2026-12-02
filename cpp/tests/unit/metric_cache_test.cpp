@@ -48,6 +48,7 @@
 #include "vml/python_json.h"
 #include "vml/result_json.h"
 #include "vml/saved_index.h"
+#include "vml/saved_relocation.h"
 #include "vml/saved_results.h"
 #include "vml/bitrate_store.h"
 #include "vml/file_fingerprint.h"
@@ -3586,6 +3587,138 @@ TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
     EXPECT_EQ(saved_score_by_rule(saved, "psnr", SavedScoreRule{}, score_of), "psnr_only");
     EXPECT_TRUE(read.empty());
     EXPECT_EQ(saved_score_by_rule(saved, "ssim", SavedScoreRule{}, score_of), std::nullopt);
+}
+
+// PF-22: a folder's start replaced in a path, a whole name of it only, either
+// separator, and on Windows any case.
+TEST(MetricCache, ARelocatedPathTakesTheNewFolderForTheOld) {
+    const auto moved = [](const char* path, const char* from, const char* to) {
+        const std::optional<std::filesystem::path> found = relocated_path(path, from, to);
+        return found ? platform::path_text(*found) : std::string("-");
+    };
+#ifdef _WIN32
+    EXPECT_EQ(moved(R"(Y:\Media\a\b.mkv)", R"(Y:\Media)", R"(\192.0.2.10\share\Movies)"),
+              R"(\192.0.2.10\share\Movies\a\b.mkv)");
+    EXPECT_EQ(moved(R"(\Server\Share\Movies\b.mkv)", R"(\server\share\movies\)", R"(\10.0.0.2\share\Movies)"),
+              R"(\10.0.0.2\share\Movies\b.mkv)");
+    EXPECT_EQ(moved("Y:/Media/b.mkv", R"(Y:\Media)", R"(E:\)"), R"(E:\b.mkv)");
+    EXPECT_EQ(moved(R"(D:\b.mkv)", R"(D:\)", R"(E:\Films)"), R"(E:\Films\b.mkv)");
+    EXPECT_EQ(moved(R"(Y:\Media2\b.mkv)", R"(Y:\Media)", R"(E:\)"), "-");  // not a whole name
+    EXPECT_EQ(moved(R"(C:\Movies\b.mkv)", R"(Y:\Media)", R"(E:\)"), "-");
+    EXPECT_EQ(moved(R"(Y:\Media\b.mkv)", R"(Y:\Media)", ""), "-");  // no new folder (the command line's "")
+#else
+    EXPECT_EQ(moved("/Volumes/Old/Movies/b.mkv", "/Volumes/Old", "/Volumes/New"), "/Volumes/New/Movies/b.mkv");
+    EXPECT_EQ(moved("/Volumes/Old2/b.mkv", "/Volumes/Old", "/Volumes/New"), "-");
+    EXPECT_EQ(moved("/Volumes/old/b.mkv", "/Volumes/Old", "/Volumes/New"), "-");  // case tells names apart
+#endif
+}
+
+// PF-22: saved results whose files moved are rewritten to their new paths
+// only where the file there is the one scored (its sampled hash); one with
+// another file there is left as it is. A rewritten one keeps its saved
+// date, is listed with its reference found at its new path, and its scores
+// are found by the new paths.
+TEST(MetricCache, RelocatedResultsFollowTheirFilesWhereTheyAreTheSame) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = one_metric(request_from(stored));
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path old_folder = folder / "old";
+    const std::filesystem::path new_folder = folder / "new";
+    std::filesystem::create_directories(old_folder);
+    touch(old_folder / "r.mp4", "the reference");
+    std::map<std::string, std::filesystem::path> saved;
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        touch(old_folder / name, name);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = old_folder / "r.mp4";
+        result.distorted = old_folder / name;
+        saved[name] = store_result(cache, result.source, result.distorted, request.recipe, result, name,
+                                   request.metrics);
+    }
+    std::filesystem::create_directories(new_folder);
+    for (const char* name : {"r.mp4", "a.mp4"}) {
+        std::filesystem::copy_file(old_folder / name, new_folder / name);
+    }
+    touch(new_folder / "b.mp4", "another encode");  // not the one scored
+    std::filesystem::remove_all(old_folder);
+    const std::vector<SavedComparison> before = list_saved_comparisons(cache);
+    ASSERT_EQ(before.size(), 2u);
+
+    const std::vector<PlannedRelocation> plan = plan_relocation(before, old_folder, new_folder);
+    ASSERT_EQ(plan.size(), 2u);
+    std::map<std::string, const PlannedRelocation*> by_label;
+    for (const PlannedRelocation& planned : plan) {
+        by_label[planned.label] = &planned;
+    }
+    EXPECT_TRUE(by_label.at("a.mp4")->verified());
+    EXPECT_EQ(by_label.at("b.mp4")->reference.check, RelocationCheck::same_file);
+    EXPECT_EQ(by_label.at("b.mp4")->test.check, RelocationCheck::different_file);
+    EXPECT_FALSE(by_label.at("b.mp4")->verified());
+    const std::vector<bool> done = relocate_saved(plan);
+    for (std::size_t i = 0; i < plan.size(); ++i) {
+        EXPECT_EQ(done[i], plan[i].label == "a.mp4") << plan[i].label;
+    }
+
+    for (const SavedComparison& listed : list_saved_comparisons(cache)) {
+        const auto was = std::find_if(before.begin(), before.end(),
+                                      [&](const SavedComparison& b) { return b.folder == listed.folder; });
+        ASSERT_NE(was, before.end());
+        // Its saved date kept (to the microsecond, as the index keeps times).
+        const auto us = [](std::chrono::system_clock::time_point time) {
+            return std::chrono::floor<std::chrono::microseconds>(time);
+        };
+        EXPECT_EQ(us(listed.saved), us(was->saved)) << listed.label;
+        if (listed.label == "a.mp4") {
+            EXPECT_EQ(listed.source, new_folder / "r.mp4");
+            EXPECT_EQ(listed.distorted, new_folder / "a.mp4");
+            EXPECT_TRUE(listed.reference_found);
+        } else {
+            EXPECT_EQ(listed.source, old_folder / "r.mp4");  // left as it is
+            EXPECT_FALSE(listed.reference_found);
+        }
+    }
+    EXPECT_TRUE(load_result(cache, new_folder / "r.mp4", new_folder / "a.mp4", request.recipe, request.metrics,
+                            request.perceptual_backends));
+}
+
+// The break-it pass (2026-12-02): a relative new folder is of the current
+// folder, never written into the saved results as it is; and a file
+// replaced between the preview and the rewrite is not vouched for.
+TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = one_metric(request_from(stored));
+    const std::filesystem::path cache = folder / "cache";
+    std::filesystem::create_directories(folder / "old");
+    std::filesystem::create_directories(folder / "new");
+    for (const char* name : {"r.mp4", "a.mp4", "b.mp4"}) {
+        touch(folder / "old" / name, name);
+        std::filesystem::copy_file(folder / "old" / name, folder / "new" / name);
+    }
+    for (const char* name : {"a.mp4", "b.mp4"}) {
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / "old" / "r.mp4";
+        result.distorted = folder / "old" / name;
+        store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics);
+    }
+    const std::filesystem::path was = std::filesystem::current_path();
+    std::filesystem::current_path(folder.path());
+    const std::vector<PlannedRelocation> plan = plan_relocation(list_saved_comparisons(cache), "old", "new");
+    std::filesystem::current_path(was);
+    ASSERT_EQ(plan.size(), 2u);
+    for (const PlannedRelocation& planned : plan) {
+        EXPECT_TRUE(planned.verified()) << planned.label;
+        EXPECT_TRUE(planned.test.to.is_absolute()) << planned.label;
+    }
+    touch(folder / "new" / "b.mp4", "written again since the preview");
+    const std::vector<bool> done = relocate_saved(plan);
+    for (std::size_t i = 0; i < plan.size(); ++i) {
+        EXPECT_EQ(done[i], plan[i].label == "a.mp4") << plan[i].label;
+    }
+    for (const SavedComparison& listed : list_saved_comparisons(cache)) {
+        EXPECT_EQ(listed.distorted.parent_path(), folder / (listed.label == "a.mp4" ? "new" : "old")) << listed.label;
+    }
 }
 
 }  // namespace

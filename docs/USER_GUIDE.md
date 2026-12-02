@@ -1041,6 +1041,11 @@ be gone:
 # Read every saved comparison's folder into the index again (Settings > Saved Results > Rebuild index)
 .\VideoMetricsLab-cli.exe saved rebuild
 
+# Files moved, or reached another way: the saved paths under Y:\Media rewritten to the share,
+# where the file there is the one scored (Saved Results > Relocate files...); first, only said
+.\VideoMetricsLab-cli.exe saved relocate Y:\Media \\server\share\Movies --dry-run
+.\VideoMetricsLab-cli.exe saved relocate Y:\Media \\server\share\Movies
+
 # Run files (.metrics.json: compare --run-dir, the window's Run file (.metrics.json)...), reported the same way
 .\VideoMetricsLab-cli.exe report runs\*.metrics.json --segments saved
 ```
@@ -1060,6 +1065,21 @@ gives each comparison's `id`, `test`, `reference`, `reference_found`,
 4 for an item that names no saved comparison (or a run file that cannot be
 read), 2 for an ID too short, or one that begins more than one comparison's
 ID to delete.
+
+`saved relocate FROM TO` rewrites the saved paths of files under the folder
+FROM to the same names under TO: a drive that became a share, a server
+reached by its address. Each file at its new path is read first (a few MB:
+its size, start, end and 14 pieces between) and must be the file the scores
+were made from, as they recorded it; one not found there, another file, or a
+result saved before VideoMetricsLab recorded its files is left as it is and
+said. `--dry-run` says it all and rewrites nothing; `--json` gives each
+comparison's `reference` and `test` (`from`, `to`, `check`), `verified` and
+`rewritten` (format `saved-relocate-1`). FROM and TO are taken as absolute
+paths (a relative one is of the current folder). Each file is checked again
+as it is rewritten: one replaced since the check is left as it is. The exit
+code is 4 when no saved comparison has a file under FROM, 1 when none could
+be rewritten (or, with `--dry-run`, none would be) or one could not be
+written.
 
 ### Raw video streams
 

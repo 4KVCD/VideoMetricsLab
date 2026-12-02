@@ -1667,7 +1667,36 @@
   "FFmpeg folder": "Folder FFmpeg",
   "Saved results folder": "Folder hasil tersimpan",
   "Export folder": "Folder ekspor",
-  "JSON files (*.json)": "Berkas JSON (*.json)"
+  "JSON files (*.json)": "Berkas JSON (*.json)",
+  "At the new path": "Di jalur baru",
+  "Checking file {done} of {count}...": "Memeriksa file {done} dari {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "File dipindah, atau dijangkau dengan cara lain (drive yang menjadi share jaringan): menulis ulang jalur tersimpan dari satu folder ke folder lain, dengan memeriksa bahwa setiap file adalah file yang dinilai.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Untuk file yang dipindah, atau kini dijangkau dengan cara lain (drive yang menjadi share jaringan): jalur tersimpan di bawah satu folder ditulis ulang ke folder lain. Sebelum apa pun ditulis ulang, setiap file di jalur barunya diperiksa apakah itu file yang dinilai.",
+  "Moves": "Dipindah",
+  "New folder": "Folder baru",
+  "New folder:": "Folder baru:",
+  "No saved result has a file in that folder.": "Tidak ada hasil tersimpan yang memiliki file di folder itu.",
+  "Old folder": "Folder lama",
+  "Old folder:": "Folder lama:",
+  "Reading the saved results...": "Membaca hasil tersimpan...",
+  "Reference and test video": "Referensi dan video uji",
+  "Relocate files": "Ubah lokasi file",
+  "Relocate files...": "Ubah lokasi file...",
+  "Result": "Hasil",
+  "Rewrite paths": "Tulis ulang jalur",
+  "Rewriting...": "Menulis ulang...",
+  "Saved results to relocate": "Hasil tersimpan yang akan diubah lokasinya",
+  "Stopped.": "Dihentikan.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Folder yang kini menjadi awal jalur tersimpan. Ditawarkan: folder referensi yang tidak dapat ditemukan Hasil tersimpan.",
+  "The same file": "File yang sama",
+  "The same files": "File yang sama",
+  "Where the same files are now": "Tempat file yang sama kini berada",
+  "another file": "file lain",
+  "saved before its files were recorded: can't be checked": "disimpan sebelum filenya dicatat: tidak dapat diperiksa",
+  "the same file": "file yang sama",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} ditulis ulang; {failed} tidak dapat ditulis (file sedang dipakai?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1808,6 +1837,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Mulai dengan sendirinya setelah {count} video diselaraskan dengan referensi"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Memeriksa keselarasan {count} video uji dengan referensi ({percent}%)."],
   "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video uji selaras dengan referensi sejak awal: durasi bersama masing-masing diberi skor."],
-  "{count} setting changed.": ["{count} pengaturan diubah."]
+  "{count} setting changed.": ["{count} pengaturan diubah."],
+  "Rewrote {count} saved result.": ["{count} hasil tersimpan ditulis ulang."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} hasil tersimpan punya file di sana: {can} dapat ditulis ulang."]
  }
 }
