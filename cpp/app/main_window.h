@@ -1083,6 +1083,7 @@ private:
     // What it says is wrong, from tools_status_.
     QString ffmpeg_setup_text(const ToolsStatus& status) const;
     QuietTabWidget* tabs_ = nullptr;
+    int shown_tab_ = tab_videos;  // the tab open before on_tab_changed's (the window opens on Videos)
     QGroupBox* files_box_ = nullptr;
     QLineEdit* source_edit_ = nullptr;
     QPushButton* source_browse_button_ = nullptr;

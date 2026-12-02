@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <atomic>
 #include <string>
+#include <utility>
 
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
@@ -25,6 +26,18 @@ std::string new_graph_identity() {
 }
 
 void MainWindow::on_tab_changed(int index) {
+    // Video Compare left: the tab opened is drawn now, before anything else.
+    // Its video is a native window over the window's own picture, which is
+    // not drawn under it: there, the picture still held the tab open before
+    // Video Compare. The tab switch has hidden that window already, and
+    // until the new tab was drawn at the next pass of the event loop, the
+    // old tab showed through for a frame or two (KI-24).
+    const int left = std::exchange(shown_tab_, index);
+    if (left == tab_frame_compare && index != tab_frame_compare) {
+        if (QWidget* page = tabs_->currentWidget()) {
+            page->repaint();
+        }
+    }
     // The tab just opened, brought up to date.
     if (index == tab_graph) {
         sync_graph();
