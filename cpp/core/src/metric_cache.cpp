@@ -1865,10 +1865,25 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
 // moved file keeps its size and time: the folder whose name, made again with
 // the paths its context.json saved and the sizes and times of the files now,
 // is its own name. A file that cannot be read (no size or time) matches none.
+// The name was made from each path as file_identity resolves it, which
+// context.json did not always save (a path through a link, as macOS's
+// /var and /tmp are): both texts are tried.
 std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList& recorded_list,
                                                               const std::filesystem::path& source,
                                                               const std::filesystem::path& distorted,
                                                               const nlohmann::json& identity) {
+    // A saved path's folder resolved as file_identity resolves it (identity_path), once a lookup for each folder:
+    // the saved paths of many comparisons share a few folders, and the file itself has moved.
+    std::map<std::string, std::filesystem::path> resolved_folders;
+    const auto resolved_text = [&resolved_folders](const std::string& saved) {
+        const std::filesystem::path path = platform::path_from_text(saved);
+        const std::string folder = platform::path_text(path.parent_path());
+        auto found = resolved_folders.find(folder);
+        if (found == resolved_folders.end()) {
+            found = resolved_folders.emplace(folder, identity_path(path.parent_path())).first;
+        }
+        return platform::path_text(found->second / path.filename());
+    };
     // file_identity's ":<size>:<time>" after the path, once a lookup.
     const auto size_and_time = [](const std::filesystem::path& file) -> std::optional<std::string> {
         const std::string text = file_identity(file);
@@ -1892,9 +1907,17 @@ std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList
         if (!*source_tail || !*distorted_tail) {
             return std::nullopt;
         }
-        const std::string name = hash_of(recorded->saved_source + **source_tail,
-                                         recorded->saved_distorted + **distorted_tail, identity);
-        if (name == platform::path_text(recorded->folder.filename())) {
+        const std::string folder_name = platform::path_text(recorded->folder.filename());
+        const auto named_by = [&](const std::string& source_path, const std::string& distorted_path) {
+            return hash_of(source_path + **source_tail, distorted_path + **distorted_tail, identity) == folder_name;
+        };
+        if (named_by(recorded->saved_source, recorded->saved_distorted)) {
+            return *recorded;
+        }
+        const std::string source_resolved = resolved_text(recorded->saved_source);
+        const std::string distorted_resolved = resolved_text(recorded->saved_distorted);
+        if ((source_resolved != recorded->saved_source || distorted_resolved != recorded->saved_distorted) &&
+            named_by(source_resolved, distorted_resolved)) {
             return *recorded;
         }
     }

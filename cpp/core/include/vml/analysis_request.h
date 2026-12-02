@@ -129,9 +129,13 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
 // calculates the ticked metrics, and Recalculate clears those.
 std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& options, const CvvdpSettings& cvvdp);
 
-// A file's identity in the saved scores: its full path (resolved, as
-// Python's Path.resolve() gives it), its size and its modification time in
-// nanoseconds, "path:size:mtime"; -1 for both when it cannot be read.
+// The full path file_identity names a file by: absolute, with the links of
+// the part of it that exists resolved (as Python's Path.resolve() gives it).
+std::filesystem::path identity_path(const std::filesystem::path& path);
+
+// A file's identity in the saved scores: its full path (identity_path), its
+// size and its modification time in nanoseconds, "path:size:mtime"; -1 for
+// both when it cannot be read.
 std::string file_identity(const std::filesystem::path& path);
 
 }  // namespace vml

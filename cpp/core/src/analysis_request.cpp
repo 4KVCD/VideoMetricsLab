@@ -230,13 +230,16 @@ std::vector<MetricRequestSpec> displayable_metric_specs(const VmafOptions& optio
     return specs;
 }
 
-std::string file_identity(const std::filesystem::path& path) {
+std::filesystem::path identity_path(const std::filesystem::path& path) {
     std::error_code error;
     const std::filesystem::path absolute = std::filesystem::absolute(path, error);
-    std::filesystem::path resolved = std::filesystem::weakly_canonical(error ? path : absolute, error);
-    if (error) {
-        resolved = absolute;
-    }
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(error ? path : absolute, error);
+    return error ? absolute : resolved;
+}
+
+std::string file_identity(const std::filesystem::path& path) {
+    const std::filesystem::path resolved = identity_path(path);
+    std::error_code error;
     const auto size = std::filesystem::file_size(resolved, error);
     const std::optional<long long> modified = platform::modified_ns(resolved);
     const bool read = !error && modified;
