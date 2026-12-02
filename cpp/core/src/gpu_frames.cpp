@@ -2915,6 +2915,11 @@ private:
     std::optional<std::pair<Clock::time_point, long long>> first_;
 };
 
+// "1.2 s": a span of the pass's start for the log.
+std::string seconds_text(std::chrono::steady_clock::duration span) {
+    return format_fixed(std::chrono::duration<double>(span).count(), 1) + " s";
+}
+
 }  // namespace
 
 void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const FrameRange& range,
@@ -2932,6 +2937,10 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     // most of the time a range late in a long video takes; a seek's are not.
     const long long skipped = range.decode_start - std::min(test.seeked_over(), reference.seeked_over());
     const long long whole = total_frames + skipped;
+    // The start of the pass is logged in steps (the decoders' first pictures,
+    // the first pair's scoring, the pairs until the first progress report
+    // after it), for a slow start to show where its time went.
+    auto started = std::chrono::steady_clock::now();
     FrameRate skip_rate;
     if (range.decode_start > 0 &&
         !skip_both(test, reference, range.decode_start, cancel, [&](long long done) {
@@ -2945,11 +2954,18 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         })) {
         return;  // the videos end before the range
     }
+    if (range.decode_start > 0) {
+        const auto now = std::chrono::steady_clock::now();
+        logger.info("Passed over the frames before the range in " + seconds_text(now - started));
+        started = now;
+    }
     const std::optional<long long> limit =
         range.decode_end ? std::optional(*range.decode_end - range.decode_start) : std::nullopt;
     auto reported = std::chrono::steady_clock::now();
     long long reported_count = -1;  // the count last reported, so the last one is not sent twice
     FrameRate rate;
+    std::chrono::steady_clock::time_point first_pair;  // when the first pair came
+    bool start_logged = false;  // the pairs until the first report after the first pair
     long long count = 0;
     while (!limit || count < *limit) {
         const std::optional<GpuFrameStream::Picture> test_picture = test.next(cancel);
@@ -2961,14 +2977,17 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
             release.test(test_picture->slot);
             break;
         }
-        if (count == 0 && on_progress) {
-            // The first pair is decoded: scoring starts now. The run times the
-            // pass's fps from its first report (job_runner), so this one must
-            // not wait for the interval below, or the frames scored meanwhile
-            // would count without their time.
-            reported = std::chrono::steady_clock::now();
-            reported_count = skipped;
-            on_progress(skipped, whole, 0.0);
+        if (count == 0) {
+            first_pair = std::chrono::steady_clock::now();
+            if (on_progress) {
+                // The first pair is decoded: scoring starts now. The run times the
+                // pass's fps from its first report (job_runner), so this one must
+                // not wait for the interval below, or the frames scored meanwhile
+                // would count without their time.
+                reported = first_pair;
+                reported_count = skipped;
+                on_progress(skipped, whole, 0.0);
+            }
         }
         score(test_picture->slot, reference_picture->slot);
         release.test(test_picture->slot);
@@ -2977,8 +2996,16 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
         const auto now = std::chrono::steady_clock::now();
         if (count == 1) {
             rate.first(now, skipped + count);
+            logger.info("The decoders gave their first pictures " + seconds_text(first_pair - started) +
+                        (range.decode_start > 0 ? " after the frames before the range" : " after they started") +
+                        "; the first pair was scored in " + seconds_text(now - first_pair));
         }
         if (on_progress && now - reported >= std::chrono::milliseconds(250)) {
+            if (!start_logged) {
+                start_logged = true;
+                logger.info(std::to_string(count) + " pairs scored in the " + seconds_text(now - first_pair) +
+                            " after the first came");
+            }
             reported = now;
             reported_count = skipped + count;
             on_progress(skipped + count, whole, rate.fps(now, skipped + count));

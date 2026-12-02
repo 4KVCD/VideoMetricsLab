@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <deque>
@@ -1414,6 +1415,9 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
                            (gpu_decoder(test_backend).cuda_copies || plan.backend == "vulkan");
     std::optional<BesideScorer> beside;
     start_beside(beside, plan, n_subsample, may_share ? &test : nullptr);
+    // The scorers' making (their GPU pipelines compiled where the driver has
+    // not kept them) is logged with its time, for a slow start to show it.
+    const auto making = std::chrono::steady_clock::now();
     // Declared after the streams so that it goes first: it holds on to the
     // decoders' memory.
     std::optional<MultiScorer> scorer;
@@ -1487,6 +1491,9 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     if (!on_gpu) {
         pairs.emplace(reference, plans[1], test, plans[0]);
     }
+    logger.info("The GPU's scorers were made in " +
+                format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - making).count(), 1) +
+                " s");
     test.start();
     reference.start();
     SlotReleases releases;
