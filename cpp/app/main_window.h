@@ -669,7 +669,7 @@ private:
     // The Worst Frames tab given the graph's lines and its highlighted
     // frames, as they are now.
     void sync_worst_frames();
-    void open_or_update_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs, bool show = true);
+    void add_to_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs);
     // Video Compare at `frame` of the pair `identity` (a graph line's), or
     // why it cannot show it; with Worst frames' `list` to step through, if
     // opened from it.

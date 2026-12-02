@@ -82,16 +82,13 @@ void MainWindow::sync_graph() {
     graph_panel_->add_runs(runs);
 }
 
-void MainWindow::open_or_update_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs, bool show) {
-    // The runs on the graph; with `show`, the tab brought to the front.
+void MainWindow::add_to_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs) {
+    // The runs on the graph; the tab open stays.
     std::vector<GraphPanel::Run> lines;
     for (const std::shared_ptr<CompletedRun>& run : runs) {
         lines.push_back({std::shared_ptr<const ComparisonResult>(run, &run->result), run->label, run->graph_identity});
     }
     graph_panel_->add_runs(lines);
-    if (show) {
-        tabs_->setCurrentIndex(tab_graph);
-    }
 }
 
 void MainWindow::show_in_video_compare(const std::string& identity, int frame, const WorstFrameList& list) {
