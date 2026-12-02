@@ -996,7 +996,8 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
         } done{index->db};
         std::vector<IndexedRecord> found;
         const std::string select =
-            "SELECT comparison.name, record.recipe, record.identity FROM comparison JOIN record ON "
+            "SELECT comparison.name, record.recipe, record.identity, comparison.source, comparison.distorted "
+            "FROM comparison JOIN record ON "
             "record.comparison = comparison.id LEFT JOIN folder_state ON folder_state.name = comparison.name "
             "WHERE coalesce(folder_state.open, 0) = 0";
         if (names.size() > 64) {
@@ -1005,14 +1006,14 @@ std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& b
             Statement rows(index->db, select.c_str());
             while (rows.step()) {
                 if (std::string name = rows.text(0); wanted.contains(name)) {
-                    found.push_back({std::move(name), rows.text(1), rows.text(2)});
+                    found.push_back({std::move(name), rows.text(1), rows.text(2), rows.text(3), rows.text(4)});
                 }
             }
         } else {
             Statement row(index->db, (select + " AND comparison.name = ?1").c_str());
             for (const std::string& name : names) {
                 if (row.bind(1, name).step()) {
-                    found.push_back({name, row.text(1), row.text(2)});
+                    found.push_back({name, row.text(1), row.text(2), row.text(3), row.text(4)});
                 }
                 row.reset();
             }

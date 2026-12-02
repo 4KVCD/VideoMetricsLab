@@ -2046,11 +2046,20 @@ public:
         a = platform::path_text(store("s.mkv", "t.mkv").filename());
         const std::string c = platform::path_text(store("s2.mkv", "t.mkv").filename());
         const std::filesystem::path d = store("s.mkv", "g.mkv");
+        // Saved before identity.json was recorded, its two files moved since
+        // (a move keeps their sizes and times): known by its folder's name.
+        touch(folder / "s3.mkv", std::string(5300, '3'));
+        touch(folder / "t3.mkv", std::string(4300, 'u'));
+        const std::filesystem::path e = store("s3.mkv", "t3.mkv");
+        std::filesystem::remove(e / "identity.json");
         // The index made (no references looked for: quicker).
-        EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 3U);
+        EXPECT_EQ(saved_index::comparisons(cache).value_or(std::vector<IndexedComparison>{}).size(), 4U);
         std::filesystem::remove_all(d);
-        std::filesystem::copy_file(folder / "t.mkv", folder / "t renamed.mkv");
         std::filesystem::create_directories(folder / "moved");
+        std::filesystem::rename(folder / "s3.mkv", folder / "moved" / "s3.mkv");
+        std::filesystem::rename(folder / "t3.mkv", folder / "moved" / "t3.mkv");
+        touch(folder / "t3 other.mkv", std::string(4400, 'u'));
+        std::filesystem::copy_file(folder / "t.mkv", folder / "t renamed.mkv");
         std::filesystem::copy_file(folder / "s.mkv", folder / "moved" / "s.mkv");
         std::filesystem::copy_file(folder / "t.mkv", folder / "moved" / "t.mkv");
         std::filesystem::copy_file(folder / "s2.mkv", folder / "s2 copy.mkv");
@@ -2064,9 +2073,12 @@ public:
             {folder / "s2 copy.mkv", folder / "t renamed.mkv", c},
             {folder / "s.mkv", folder / "g renamed.mkv", ""},
             {folder / "other.mp4", folder / "t.mkv", ""},
+            {folder / "moved" / "s3.mkv", folder / "moved" / "t3.mkv", platform::path_text(e.filename())},
+            {folder / "moved" / "s3.mkv", folder / "t3 other.mkv", ""},
         };
         files = copy("files", false);
         held = copy("held", true);
+        indexed = copy("indexed", true);
         set_video_fingerprinter(nullptr);
     }
 
@@ -2078,7 +2090,7 @@ public:
         return found;
     }
     // What the lookups (the first `count` of them) find in `base`.
-    std::vector<std::string> found_in(const std::filesystem::path& base, std::size_t count = 6) const {
+    std::vector<std::string> found_in(const std::filesystem::path& base, std::size_t count = SIZE_MAX) const {
         std::vector<std::string> found;
         for (std::size_t i = 0; i < count && i < lookups_.size(); ++i) {
             const Lookup& lookup = lookups_[i];
@@ -2102,8 +2114,9 @@ public:
     const test::Folder folder;
     const std::filesystem::path cache = folder / "cache";
     std::string a;  // s.mkv against t.mkv
-    // Copies of the cache: without its index, and with it (for one test to change).
-    std::filesystem::path files, held;
+    // Copies of the cache: without its index, and with it (one for a test to
+    // change, one to read through the index).
+    std::filesystem::path files, held, indexed;
 
 private:
     struct Lookup {
@@ -2140,6 +2153,7 @@ SameFilesSaved* SavedLookups::saved = nullptr;
 TEST_F(SavedLookups, ThroughTheIndexFindWhatTheFilesFind) {
     EXPECT_EQ(saved->found_in(saved->cache), saved->expected());
     EXPECT_EQ(saved->found_in(saved->files), saved->expected());
+    EXPECT_EQ(saved->found_in(saved->indexed), saved->expected());
     EXPECT_FALSE(std::filesystem::exists(saved_index::file(saved->files)));  // a lookup makes none
 }
 

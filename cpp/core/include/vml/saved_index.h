@@ -68,6 +68,9 @@ struct IndexedRecord {
     std::string name;      // its folder's name, under <base>/v2
     std::string recipe;    // context.json's "recipe"
     std::string identity;  // identity.json, whole
+    // context.json's paths of the files, as the app reads them
+    // (saved_comparison); empty where it cannot read the comparison.
+    std::string source, distorted;
 };
 
 namespace saved_index {

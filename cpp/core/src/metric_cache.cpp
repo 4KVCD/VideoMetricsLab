@@ -1244,6 +1244,11 @@ struct RecordedComparison {
     std::string source_path, source_sampled, source_video;
     std::string distorted_path, distorted_sampled;
     std::string distorted_rate, distorted_head, distorted_stream;
+    // One saved before identity.json was recorded (before 2026-11-18): only
+    // its recipe and the paths its context.json saved, the other texts
+    // empty (folder_named_by_saved_paths).
+    bool named_by_paths = false;
+    std::string saved_source, saved_distorted;
     // Its folder's time when it was read (as_read).
     std::filesystem::file_time_type folder_time{};
 };
@@ -1486,13 +1491,30 @@ bool stream_of_this_format(const nlohmann::json& data) {
 }
 
 // What the comparison in `folder` (whose time is `folder_time`) recorded in
-// its identity.json and context.json: nothing where either is missing or
-// cannot be read (saved before identity.json was recorded: nothing to know
-// it by).
+// its identity.json and context.json. Saved before identity.json was
+// recorded, only its recipe and the paths its context.json saved
+// (`saved_source`, `saved_distorted`), to know it by its folder's name
+// (folder_named_by_saved_paths). Nothing where context.json has no recipe or
+// cannot be read.
 ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time,
-                           const std::optional<nlohmann::json>& identity, const std::optional<nlohmann::json>& recipe) {
+                           const std::optional<nlohmann::json>& identity, const std::optional<nlohmann::json>& recipe,
+                           const std::string& saved_source, const std::string& saved_distorted) {
     ReadComparison read{folder_time, nullptr};
-    if (identity && identity->is_object() && recipe) {
+    if (!recipe || recipe->is_null()) {
+        return read;
+    }
+    if (!identity) {
+        if (!saved_source.empty() && !saved_distorted.empty()) {
+            RecordedComparison recorded{folder, *recipe};
+            recorded.named_by_paths = true;
+            recorded.saved_source = saved_source;
+            recorded.saved_distorted = saved_distorted;
+            recorded.folder_time = folder_time;
+            read.recorded = std::make_shared<const RecordedComparison>(std::move(recorded));
+        }
+        return read;
+    }
+    if (identity->is_object()) {
         RecordedComparison recorded{folder,
                                     *recipe,
                                     text_at(*identity, "source", "path"),
@@ -1516,10 +1538,25 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
 // Its folder's files read.
 ReadComparison read_comparison(const std::filesystem::path& folder, std::filesystem::file_time_type folder_time) {
     const std::optional<nlohmann::json> context = read_json(folder / "context.json");
-    return recorded_as(folder, folder_time, read_json(folder / "identity.json"),
+    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    // The saved paths as the index takes them (saved_index.cpp), only where
+    // they are needed: reading the whole comparison takes longer. Not for an
+    // identity.json there and unreadable (held open by another program): a
+    // save may be changing it.
+    std::string saved_source, saved_distorted;
+    std::error_code error;
+    if (!identity && context && context->is_object() &&
+        !std::filesystem::exists(folder / "identity.json", error) && !error) {
+        if (const auto saved = saved_comparison(*context)) {
+            saved_source = platform::path_text(saved->first.source);
+            saved_distorted = platform::path_text(saved->first.distorted);
+        }
+    }
+    return recorded_as(folder, folder_time, identity,
                        context && context->is_object()
                            ? std::optional(context->value("recipe", nlohmann::json()))
-                           : std::nullopt);
+                           : std::nullopt,
+                       saved_source, saved_distorted);
 }
 
 // As the index (saved_index.h) recorded them: the same, without reading the
@@ -1533,10 +1570,13 @@ ReadComparison indexed_comparison(const std::filesystem::path& folder, std::file
         nlohmann::json json = nlohmann::json::parse(text, nullptr, false);
         return json.is_discarded() ? std::nullopt : std::optional(std::move(json));
     };
-    return recorded_as(folder, folder_time, parsed(record.identity), parsed(record.recipe));
+    return recorded_as(folder, folder_time, parsed(record.identity), parsed(record.recipe), record.source,
+                       record.distorted);
 }
 
-// Every comparison under `base` with an identity.json. Issue #136: the
+// Every comparison under `base` with an identity.json, or with a recipe and
+// the paths its context.json saved (one saved before identity.json was
+// recorded: recorded_as). Issue #136: the
 // whole folder was listed at every lookup or save whose own folder is
 // missing, which with thousands of comparisons, or a cache on a network
 // share, held up every new row and every first save.
@@ -1676,14 +1716,19 @@ std::shared_ptr<const RecordedList> recorded_comparisons(const std::filesystem::
 }
 
 // Whether the comparison `recorded`, of a kept listing, is still as it was
-// read: its identity.json there, its folder's time the same. Where it is
-// not (deleted or saved again by another process), it is read again at the
-// next lookup (recorded_comparisons).
+// read: its identity.json there (one named by its paths: its context.json
+// there, still without identity.json), its folder's time the same. Where it
+// is not (deleted or saved again by another process), it is read again at
+// the next lookup (recorded_comparisons).
 bool as_read(const RecordedComparison& recorded) {
     std::error_code error;
     const std::filesystem::file_time_type time = std::filesystem::last_write_time(recorded.folder, error);
-    if (!error && time == recorded.folder_time &&
-        std::filesystem::is_regular_file(recorded.folder / "identity.json", error)) {
+    const bool files_as_read =
+        recorded.named_by_paths
+            ? std::filesystem::is_regular_file(recorded.folder / "context.json", error) &&
+                  !std::filesystem::exists(recorded.folder / "identity.json", error) && !error
+            : std::filesystem::is_regular_file(recorded.folder / "identity.json", error);
+    if (!error && time == recorded.folder_time && files_as_read) {
         return true;
     }
     recorded_changed(recorded.folder);
@@ -1811,6 +1856,48 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     return std::nullopt;
 }
 
+// The comparison of `recorded_list` saved before identity.json was recorded
+// for the files `source` and `distorted` moved or renamed since. Its folder's
+// name is made of its files' paths, sizes and times (recipe_directory), and a
+// moved file keeps its size and time: the folder whose name, made again with
+// the paths its context.json saved and the sizes and times of the files now,
+// is its own name. A file that cannot be read (no size or time) matches none.
+std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList& recorded_list,
+                                                              const std::filesystem::path& source,
+                                                              const std::filesystem::path& distorted,
+                                                              const nlohmann::json& identity) {
+    // file_identity's ":<size>:<time>" after the path, once a lookup.
+    const auto size_and_time = [](const std::filesystem::path& file) -> std::optional<std::string> {
+        const std::string text = file_identity(file);
+        const std::size_t time = text.rfind(':');
+        const std::size_t size =
+            time == std::string::npos || time == 0 ? std::string::npos : text.rfind(':', time - 1);
+        if (size == std::string::npos || text.ends_with(":-1")) {
+            return std::nullopt;
+        }
+        return text.substr(size);
+    };
+    std::optional<std::optional<std::string>> source_tail, distorted_tail;
+    for (const std::shared_ptr<const RecordedComparison>& recorded : recorded_list) {
+        if (!recorded->named_by_paths || recorded->recipe != identity) {
+            continue;
+        }
+        if (!source_tail) {
+            source_tail = size_and_time(source);
+            distorted_tail = size_and_time(distorted);
+        }
+        if (!*source_tail || !*distorted_tail) {
+            return std::nullopt;
+        }
+        const std::string name = hash_of(recorded->saved_source + **source_tail,
+                                         recorded->saved_distorted + **distorted_tail, identity);
+        if (name == platform::path_text(recorded->folder.filename())) {
+            return *recorded;
+        }
+    }
+    return std::nullopt;
+}
+
 // The comparison of `recorded_list` saved for the same files under other
 // paths.
 std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& recorded_list,
@@ -1840,6 +1927,10 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
         if (!same.empty()) {
             return same.front();
         }
+    }
+    if (std::optional<RecordedComparison> named = folder_named_by_saved_paths(recorded_list, source, distorted,
+                                                                               identity)) {
+        return named;
     }
     // Not this file: perhaps its stream in another (a remux).
     return folder_of_same_stream(recorded_list, source, distorted, recipe);
