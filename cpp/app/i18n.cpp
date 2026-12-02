@@ -373,6 +373,29 @@ const char* const templates[] = {
     "common length is scored: {length}.",
     "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines "
     "up. The common length is scored: {length}.",
+    "Its opening, up to {time}, doesn't line up with the reference's (another logo, or frames added or dropped) and "
+    "is left out; after it, it lines up with the reference. The rest is scored: {length}.",
+    "Its ending, from {time}, doesn't line up with the reference's (another ending, or frames added or dropped) and "
+    "is left out; before it, it lines up with the reference. The rest is scored: {length}.",
+    "Its opening, up to {time}, and its ending, from {end}, don't line up with the reference's and are left out; "
+    "between them it lines up with the reference. The rest is scored: {length}.",
+    "Its opening, up to {time}, doesn't line up with the reference's (another logo, or frames added or dropped) and "
+    "is left out; after it, it lines up with the reference. The rest is scored: {length}. Its pictures differ more "
+    "than an encode's would: another release, it seems, so the scores compare the two masters.",
+    "Its ending, from {time}, doesn't line up with the reference's (another ending, or frames added or dropped) and "
+    "is left out; before it, it lines up with the reference. The rest is scored: {length}. Its pictures differ more "
+    "than an encode's would: another release, it seems, so the scores compare the two masters.",
+    "Its opening, up to {time}, and its ending, from {end}, don't line up with the reference's and are left out; "
+    "between them it lines up with the reference. The rest is scored: {length}. Its pictures differ more than an "
+    "encode's would: another release, it seems, so the scores compare the two masters.",
+    "Lines up with the reference from the start, but its pictures differ more than an encode's would: another "
+    "release, it seems, so the scores compare the two masters. The common length is scored: {length}.",
+    "Starts {seconds} later than the reference and lines up after that, but its pictures differ more than an "
+    "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
+    "scored: {length}.",
+    "Starts {seconds} earlier than the reference and lines up after that, but its pictures differ more than an "
+    "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
+    "scored: {length}.",
     "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
     "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
     "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a "

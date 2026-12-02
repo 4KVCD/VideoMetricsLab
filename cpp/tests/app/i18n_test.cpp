@@ -72,6 +72,49 @@ struct InEnglishAfter {
     ~InEnglishAfter() { set_language("en"); }
 };
 
+// Content alignment, step 3: each new sentence, its times filled in, is found among the templates and said in
+// every language, the times kept.
+TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {
+    const InEnglishAfter english;
+    const std::string masters =
+        " Its pictures differ more than an encode's would: another release, it seems, so the scores compare the two "
+        "masters.";
+    const std::string opening =
+        "Its opening, up to 0:00:18.0, doesn't line up with the reference's (another logo, or frames added or "
+        "dropped) and is left out; after it, it lines up with the reference. The rest is scored: 0:12:00.000.";
+    const std::string ending =
+        "Its ending, from 1:35:19.0, doesn't line up with the reference's (another ending, or frames added or "
+        "dropped) and is left out; before it, it lines up with the reference. The rest is scored: 1:35:18.000.";
+    const std::string both =
+        "Its opening, up to 0:01:51.0, and its ending, from 1:45:00.0, don't line up with the reference's and are "
+        "left out; between them it lines up with the reference. The rest is scored: 1:43:09.000.";
+    const std::vector<std::string> lines{
+        opening, ending, both, opening + masters, ending + masters, both + masters,
+        "Lines up with the reference from the start, but its pictures differ more than an encode's would: another "
+        "release, it seems, so the scores compare the two masters. The common length is scored: 2:22:06.000.",
+        "Starts 1.0 s later than the reference and lines up after that, but its pictures differ more than an "
+        "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
+        "scored: 2:22:06.000.",
+        "Starts 11.0 s earlier than the reference and lines up after that, but its pictures differ more than an "
+        "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
+        "scored: 0:11:59.000."};
+    for (const Language& language : languages()) {
+        if (language.code == "en" || language.code == long_text_language) {
+            continue;
+        }
+        ASSERT_EQ(set_language(language.code), language.code);
+        for (const std::string& line : lines) {
+            const std::string said = tr_message(QString::fromStdString(line)).toStdString();
+            EXPECT_NE(said, line) << language.code.toStdString() << ": not translated: " << line;
+            for (const char* time : {"0:00:18.0", "1:35:19.0", "0:01:51.0", "1:45:00.0", "11.0", "0:11:59.000"}) {
+                if (line.find(time) != std::string::npos) {
+                    EXPECT_NE(said.find(time), std::string::npos) << language.code.toStdString() << ": " << said;
+                }
+            }
+        }
+    }
+}
+
 TEST(I18n, WindowsLanguagesMapToTheTranslations) {
     const Json reference = test::load_reference("i18n.json");
     Differences differences;

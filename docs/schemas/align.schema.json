@@ -169,6 +169,14 @@
         "common_frames": {
           "type": "integer"
         },
+        "head_frames": {
+          "description": "Aligned and offset: the test video's first frames left out, their pictures not the reference's (another opening or logo).",
+          "type": "integer"
+        },
+        "tail_frames": {
+          "description": "Aligned and offset: the test video's last frames left out (another ending, or frames added or dropped near its end).",
+          "type": "integer"
+        },
         "windows": {
           "type": "array",
           "items": {
@@ -292,6 +300,14 @@
                 ]
               },
               "passed": {
+                "type": "boolean"
+              },
+              "by_agreement": {
+                "description": "Passed on its peak alone, below an encode's PSNR, the windows agreeing on one offset: two releases' masters.",
+                "type": "boolean"
+              },
+              "flat": {
+                "description": "No peak either way (a logo, a still): says nothing.",
                 "type": "boolean"
               }
             }

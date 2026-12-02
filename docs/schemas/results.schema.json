@@ -201,6 +201,8 @@
             "test_frames": {"type": "integer"},
             "test_frames_counted": {"type": "boolean"},
             "common_frames": {"type": "integer"},
+            "head_frames": {"type": "integer"},
+            "tail_frames": {"type": "integer"},
             "windows": {"type": "array", "items": {"type": "object"}},
             "checks": {"type": "array", "items": {"type": "object"}},
             "seconds": {"type": "number"},
