@@ -87,6 +87,7 @@ add_library(vml_app STATIC
     self_test.cpp
     series_colors.cpp
     settings_panel.cpp
+    settings_panel_transfer.cpp
     shortcuts.cpp
     shortcuts_page.cpp
     settings_appearance.cpp

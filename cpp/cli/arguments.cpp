@@ -157,6 +157,13 @@ const char* const report_usage = R"(usage: VideoMetricsLab-cli report [-h] [--js
                                   RUNFILE [RUNFILE ...]
 )";
 
+const char* const settings_usage = R"(usage: VideoMetricsLab-cli settings [-h] [--complete]
+                                    [--profiles-only]
+                                    [--on-conflict {replace,keep-both,skip}]
+                                    [--settings FILE | --no-settings]
+                                    {export,profiles,import} FILE [NAME ...]
+)";
+
 const char* const target_usage = R"(usage: VideoMetricsLab-cli target [-h] --scores FILE --metric KEY --value N
                                   [--by COLUMN] [--stat STAT]
                                   [--sequence NAME] [--json FILE] [-q]
@@ -222,6 +229,10 @@ const char* const examples = R"(examples:
       the rate at which each sequence's encodes reach VMAF 95
   VideoMetricsLab-cli diff old.metrics.json new.metrics.json --segments "vmaf<90"
       each score's change, and which weak segments were fixed or are new
+  VideoMetricsLab-cli settings export settings.json
+      the settings for another PC, without this PC's folders, GPU and window
+  VideoMetricsLab-cli settings import settings.json --on-conflict keep-both
+      another PC's settings taken in; a profile name taken here kept twice
 )";
 
 const char* const top_sections = R"(
@@ -236,6 +247,8 @@ positional arguments:
     target    find the rate or CRF at which encodes reach a score
     diff      how two runs' scores and weak segments differ
     align     whether a test video lines up with its reference, by content
+    settings  export the settings or weak segment profiles to a file, or
+              import one
 
 options:
   -h, --help  show this help message and exit
@@ -703,6 +716,42 @@ options:
   --no-settings         every setting at its default, whatever the app's say
   --cache-dir FOLDER    the saved results in FOLDER, in place of the
                         settings' folder (compare --cache-dir's)
+)";
+
+const char* const settings_sections = R"(
+Carries the settings to another PC or profile, as Settings > General >
+Export settings and Import settings do, and the weak segment profiles alone,
+as Settings > Weak segments' Export and Import do. No export holds a
+notification service's key, webhook or token: enter them again after an
+import. Close the window before importing: it saves its own settings over
+an import made while it is open.
+
+positional arguments:
+  {export,profiles,import}
+                        export: the settings to FILE, without this PC's
+                        folders, FFmpeg's folder, GPU and window (--complete:
+                        with them); profiles: the weak segment profiles NAME
+                        names (Default for Default; every one where none is
+                        named) to FILE; import: FILE's settings or profiles
+                        into the app's settings (or --settings FILE's)
+  FILE                  the file to write or read (.json)
+  NAME                  profiles: a weak segment profile's name
+
+options:
+  -h, --help            show this help message and exit
+  --complete            export: this PC's folders, GPU and window too, for
+                        PCs that share their storage and FFmpeg's place
+  --profiles-only       import: a settings file's weak segment profiles
+                        alone, its other settings left out (Import
+                        profiles... in Settings > Weak segments)
+  --on-conflict {replace,keep-both,skip}
+                        import: what to do with a profile whose name is
+                        taken here with other rules (asked for when there
+                        is one): replace it, keep both (the file's renamed
+                        as Name (2)) or skip it
+  --settings FILE       read the settings from FILE in place of the app's;
+                        import writes FILE
+  --no-settings         export: every setting at its default
 )";
 
 const char* const report_sections = R"(
@@ -1940,6 +1989,48 @@ Parser saved_parser(SavedArguments& parsed) {
     return parser;
 }
 
+// The settings command's parser.
+Parser settings_parser(SettingsArguments& parsed) {
+    Parser parser;
+    parser.actions = {
+        help(std::string(settings_usage) + settings_sections + examples),
+        {{}, "{export,profiles,import}", Nargs::one, true,
+         [&parsed](const std::vector<std::string>& values) {
+             parsed.action = choice(values.front(), {"export", "profiles", "import"});
+         }},
+        {{}, "FILE", Nargs::one_or_more, true,
+         [&parsed](const std::vector<std::string>& values) { parsed.items = values; }},
+        flag({"--complete"}, parsed.complete),
+        flag({"--profiles-only"}, parsed.profiles_only),
+        option({"--on-conflict"},
+               [&parsed](const std::string& value) {
+                   parsed.on_conflict = choice(value, {"replace", "keep-both", "skip"});
+               }),
+    };
+    add_profile_options(parser, parsed.profile, false);
+    return parser;
+}
+
+// Why the settings command's options do not fit its action, or nothing.
+std::optional<std::string> settings_misuse(const SettingsArguments& parsed) {
+    if (parsed.action != "profiles" && parsed.items.size() > 1) {
+        return parsed.action + " takes one FILE";
+    }
+    if (parsed.action != "export" && parsed.complete) {
+        return "argument --complete: only with export";
+    }
+    if (parsed.action != "import" && parsed.profiles_only) {
+        return "argument --profiles-only: only with import";
+    }
+    if (parsed.action != "import" && parsed.on_conflict) {
+        return "argument --on-conflict: only with import";
+    }
+    if (parsed.action == "import" && parsed.profile.no_settings) {
+        return "argument --no-settings: not with import, which writes the settings";
+    }
+    return std::nullopt;
+}
+
 // The report command's parser.
 Parser report_parser(SavedArguments& parsed) {
     Parser parser;
@@ -2182,7 +2273,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
              try {
                  command = choice(values.front(),
                                   {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff",
-                                   "align"});
+                                   "align", "settings"});
              } catch (const ArgumentError& error) {
                  throw ArgumentError{"argument COMMAND: " + error.message};
              }
@@ -2272,6 +2363,14 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  };
                  add_profile_options(parser, align.profile, true);
                  command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest);
+             } else if (command == "settings") {
+                 parsed.command = Command::settings;
+                 const Parser parser = settings_parser(parsed.settings);
+                 const std::string prog = std::string(program) + " settings";
+                 command_extras = parse_command(parser, settings_usage, prog, rest);
+                 if (const std::optional<std::string> misuse = settings_misuse(parsed.settings)) {
+                     throw UsageError(std::string(settings_usage) + prog + ": error: " + *misuse);
+                 }
              } else if (command == "bdrate") {
                  parsed.command = Command::bdrate;
                  const Parser parser = bdrate_parser(parsed.bdrate);

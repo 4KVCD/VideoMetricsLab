@@ -196,6 +196,23 @@ Video Compare's **Test video** list always shows whole names, and the title
 over the video shows the whole name where it fits, the shortened one only
 where it doesn't. Tooltips, exports and file names always keep the whole name.
 
+**Settings > General > Settings file** carries the settings to another PC
+or profile. **Export settings** saves them as a JSON file, **Scrubbed**
+(without what belongs to this PC: its folders, FFmpeg's folder, the GPU
+chosen, the window's size and place, and the videos it reopens) or
+**Complete** (with those, for PCs that share their storage and keep FFmpeg
+in the same place). Neither ever holds a notification service's key,
+webhook or token, how this PC stores them, or which services are on and
+where they send (a server, a chat): each PC's **Notifications** stay as
+they were set up there, so a key is never sent to another PC's server. A
+file exported scrubbed brings none of this PC's own settings on import,
+whatever it holds. **Import settings...** asks first, then
+takes the file's settings in place of these and adds its weak segment
+profiles (a name already here, with other rules, is asked about:
+**Replace**, **Keep both**, the file's named "Name (2)", or **Skip**), says
+what it did (a folder the file names that isn't on this PC, say) and
+restarts the app to apply them. It waits while metrics are calculated.
+
 **Settings > Appearance** chooses how the window looks; nothing else changes
 with it. The window is VML Modern: boxes as cards, each tab's main action
 (**Calculate metrics**, **Open in Metric Graphs**, **Play**, **Calculate
@@ -1303,6 +1320,41 @@ differ). The exit code is 0; 1 when the JSON file could not be written; 2
 for a wrong command; 4 when a run cannot be read (`error_code`
 `run_unreadable`).
 
+### Settings files: settings
+
+`settings` carries the settings to another PC or profile, as **Settings >
+General > Settings file** does, and the weak segment profiles alone, as
+**Settings > Weak segments > Export/Import** does.
+
+```powershell
+# The settings, without this PC's folders, FFmpeg's folder, GPU and window
+.\VideoMetricsLab-cli.exe settings export settings.json
+# With them, for a PC that shares this one's storage and FFmpeg's place
+.\VideoMetricsLab-cli.exe settings export settings.json --complete
+
+# Two weak segment profiles alone (every one where none is named)
+.\VideoMetricsLab-cli.exe settings profiles anime.json Anime Default
+
+# Another PC's settings, or a profiles file, taken in; a profile name taken here kept twice
+.\VideoMetricsLab-cli.exe settings import settings.json --on-conflict keep-both
+```
+
+No export holds a notification service's key, webhook or token, how this
+PC stores them, or which services are on and where they send; `import`
+takes none of them, nor, from a scrubbed file, any of this PC's own
+settings (format `settings-export-1`, its `export` `scrubbed` or
+`complete` and its `settings` as settings.json keeps them; a profiles file
+is format `segment-profiles-1`). `import` writes the app's settings, or
+those of `--settings FILE`; close the window first, which saves its own
+settings over an import made while it is open. A profile whose name is
+taken here with other rules needs `--on-conflict replace`, `keep-both` (the
+file's named "Name (2)") or `skip`: without it, nothing is imported and the
+exit code is 2. `--profiles-only` takes a settings file's weak segment
+profiles alone, as **Import profiles...** does. A setting of the wrong type
+in the file is left as it is here. It says what it did, and each folder the file names that is
+not on this PC. The exit code is 0; 1 when a file could not be written; 2 as
+above; 4 when FILE can't be imported, or names a profile there is none of.
+
 ## Saved results and caches
 
 Save portable results as `.metrics.json` (the Videos card's **Save
@@ -1601,6 +1653,12 @@ a preset as `--segments preset:KEY`.) Any condition makes a frame weak:
 | Grainy film (`grainy-film`) | VMAF < 85, SSIMULACRA2 < 55 | 6 | 12 | Grain lowers the scores of frames whose look is kept, so lower thresholds, and grain alone is not weak. |
 | HDR (`hdr`) | CVVDP < 9 JOD | 1 | 24 | CVVDP models HDR displays; VMAF's models are for SDR video. CVVDP must be scored. |
 | Low-bitrate preview (`preview`) | VMAF < 70, SSIMULACRA2 < 40 | 12 | 24 | Only severe breakdowns, for encodes not meant to look like the source. |
+
+**Export/Import** beside the profile shares profiles without the other
+settings: **Export this profile...** or **Export every profile...** saves
+them as a JSON file, and **Import profiles...** adds those of a profiles
+file, or of a settings file (its other settings left out), asking about a
+name already here as Import settings does.
 
 The thresholds are starting points on each metric's scale: VMAF's 0-100
 (90 and above is a good encode), SSIMULACRA2's (70 and above high quality,

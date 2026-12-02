@@ -29,6 +29,7 @@
 #include "devices.h"
 #include "loop.h"
 #include "saved.h"
+#include "settings_command.h"
 #include "vml/app_log.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
@@ -66,6 +67,8 @@ int main(int argc, char** argv) {
                                                        arguments.command == cli::Command::report ||
                                                        arguments.command == cli::Command::diff
                                                    ? &arguments.saved.profile
+                                               : arguments.command == cli::Command::settings
+                                                   ? &arguments.settings.profile
                                                    : nullptr;
         cli::ChosenSettings chosen;
         if (profile != nullptr) {
@@ -116,6 +119,8 @@ int main(int argc, char** argv) {
                 return cli::align(arguments.align, chosen);
             case cli::Command::devices:
                 return cli::devices(chosen.settings, arguments.devices.json_path);
+            case cli::Command::settings:
+                return cli::settings_command(arguments.settings, chosen);
             case cli::Command::none:
                 platform::write_text(platform::Stream::output, cli::top_help());
                 return cli::exit_usage;

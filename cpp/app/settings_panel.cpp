@@ -210,7 +210,8 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
         page_layout->addStretch(1);
         sections->addTab(page, name);
     };
-    add_section(app::tr("General"), {build_ffmpeg_box(), build_window_box(), build_compare_box()});
+    add_section(app::tr("General"),
+                {build_ffmpeg_box(), build_window_box(), build_compare_box(), build_transfer_box()});
     // The keys and the mouse (key_bindings.h), and whether the shortcuts work.
     sections->addTab(new ShortcutsPage(settings_, {keyboard_shortcuts, shortcuts_list_button}, [this] { on_edited(); }),
                      app::tr("Shortcuts"));
@@ -846,6 +847,7 @@ QGroupBox* SettingsPanel::build_weak_segments_box() {
     weak_profile_delete->setToolTip(app::tr("Delete this profile, clicked twice. Default is used in its place."));
     connect(weak_profile_delete, &QPushButton::clicked, this, [this] { on_weak_profile_delete_clicked(); });
     profile_row->addWidget(weak_profile_delete);
+    profile_row->addWidget(build_profile_transfer_button());
     // Clicked twice, as Start over: the line under the row says what the
     // second click deletes. Another button, or another profile picked, lets
     // go. It is the line a name typed in the field is refused on: the two
