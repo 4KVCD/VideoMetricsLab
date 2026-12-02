@@ -77,6 +77,7 @@ add_library(vml_core
     src/run_line.cpp
     src/run_record.cpp
     src/saved_index.cpp
+    src/saved_relocation.cpp
     src/saved_results.cpp
     src/score_summary.cpp
     src/score_logs.cpp

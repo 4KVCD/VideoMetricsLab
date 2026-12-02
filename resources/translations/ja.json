@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "FFmpeg フォルダー",
   "Saved results folder": "保存済みの結果のフォルダー",
   "Export folder": "エクスポート先",
-  "JSON files (*.json)": "JSON ファイル (*.json)"
+  "JSON files (*.json)": "JSON ファイル (*.json)",
+  "At the new path": "新しいパスにあるファイル",
+  "Checking file {done} of {count}...": "ファイルを確認しています ({done}/{count})...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "移動したファイルや、別の経路で参照するようになったファイル（ネットワーク共有になったドライブなど）: 保存済みのパスをあるフォルダーから別のフォルダーに書き換えます。各ファイルが採点したファイルと同じかどうかを確認します。",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "移動したファイルや、別の経路で参照するようになったファイル（ネットワーク共有になったドライブなど）向け: あるフォルダー以下の保存済みのパスを別のフォルダーに書き換えます。書き換える前に、新しいパスの各ファイルが採点したファイルと同じであることを確認します。",
+  "Moves": "移動するファイル",
+  "New folder": "新しいフォルダー",
+  "New folder:": "新しいフォルダー：",
+  "No saved result has a file in that folder.": "そのフォルダーにファイルがある保存済みの結果はありません。",
+  "Old folder": "元のフォルダー",
+  "Old folder:": "元のフォルダー：",
+  "Reading the saved results...": "保存済みの結果を読み込んでいます...",
+  "Reference and test video": "参照動画とテスト動画",
+  "Relocate files": "ファイルの場所を変更",
+  "Relocate files...": "ファイルの場所を変更...",
+  "Result": "結果",
+  "Rewrite paths": "パスを書き換え",
+  "Rewriting...": "書き換えています...",
+  "Saved results to relocate": "場所を変更する保存済みの結果",
+  "Stopped.": "停止しました。",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "保存済みのパスが現在始まっているフォルダー。候補: [保存済みの結果] で見つからない参照動画のフォルダー。",
+  "The same file": "同じファイル",
+  "The same files": "同じファイル",
+  "Where the same files are now": "同じファイルが現在ある場所",
+  "another file": "別のファイル",
+  "saved before its files were recorded: can't be checked": "ファイルが記録される前に保存されたため確認できません",
+  "the same file": "同じファイル",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} 件を書き換えました。{failed} 件は書き込めませんでした（使用中のファイル?）。",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1818,7 +1847,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["{count} 本の動画がリファレンスと位置合わせされると自動で開始します"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["{count} 本のテスト動画がリファレンスとどう一致するか確認しています（{percent}%）。"],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} 本のテスト動画がリファレンスと一致します: それぞれの共通の長さをスコア化します。"],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 本のテスト動画が最初からリファレンスと一致します: それぞれの共通の長さをスコア化します。"],
-  "{count} setting changed.": ["{count} 件の設定を変更しました。"]
+  "{count} setting changed.": ["{count} 件の設定を変更しました。"],
+  "Rewrote {count} saved result.": ["保存済みの結果 {count} 件を書き換えました。"],
+  "{count} saved result has a file there: {can} can be rewritten.": ["そこにファイルがある保存済みの結果: {count} 件（書き換え可能: {can} 件）。"]
  }
 }

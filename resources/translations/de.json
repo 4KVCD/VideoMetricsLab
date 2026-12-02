@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "FFmpeg-Ordner",
   "Saved results folder": "Ordner der gespeicherten Ergebnisse",
   "Export folder": "Exportordner",
-  "JSON files (*.json)": "JSON-Dateien (*.json)"
+  "JSON files (*.json)": "JSON-Dateien (*.json)",
+  "At the new path": "Am neuen Pfad",
+  "Checking file {done} of {count}...": "Datei {done} von {count} wird geprüft...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Dateien verschoben oder anders erreichbar (ein Laufwerk, das zu einer Netzwerkfreigabe wurde): schreibt die gespeicherten Pfade von einem Ordner auf einen anderen um und prüft bei jeder Datei, ob sie die bewertete ist.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Für Dateien, die verschoben wurden oder jetzt anders erreichbar sind (ein Laufwerk, das zu einer Netzwerkfreigabe wurde): Die gespeicherten Pfade unter einem Ordner werden auf einen anderen umgeschrieben. Bevor etwas umgeschrieben wird, wird jede Datei am neuen Pfad geprüft, ob sie die bewertete Datei ist.",
+  "Moves": "Verschoben",
+  "New folder": "Neuer Ordner",
+  "New folder:": "Neuer Ordner:",
+  "No saved result has a file in that folder.": "Kein gespeichertes Ergebnis hat eine Datei in diesem Ordner.",
+  "Old folder": "Alter Ordner",
+  "Old folder:": "Alter Ordner:",
+  "Reading the saved results...": "Gespeicherte Ergebnisse werden gelesen...",
+  "Reference and test video": "Referenz und Testvideo",
+  "Relocate files": "Dateien verlagern",
+  "Relocate files...": "Dateien verlagern...",
+  "Result": "Ergebnis",
+  "Rewrite paths": "Pfade umschreiben",
+  "Rewriting...": "Wird umgeschrieben...",
+  "Saved results to relocate": "Zu verlagernde gespeicherte Ergebnisse",
+  "Stopped.": "Angehalten.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Der Ordner, mit dem die gespeicherten Pfade jetzt beginnen. Angeboten: die Ordner von Referenzen, die „Gespeicherte Ergebnisse“ nicht findet.",
+  "The same file": "Dieselbe Datei",
+  "The same files": "Dieselben Dateien",
+  "Where the same files are now": "Wo dieselben Dateien jetzt liegen",
+  "another file": "eine andere Datei",
+  "saved before its files were recorded: can't be checked": "gespeichert, bevor seine Dateien erfasst wurden: nicht prüfbar",
+  "the same file": "dieselbe Datei",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} umgeschrieben; {failed} konnten nicht geschrieben werden (Datei in Verwendung?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} Video nicht hinzugefügt: seine Bitrate ist unbekannt.", "{count} Videos nicht hinzugefügt: ihre Bitrate ist unbekannt."],
@@ -1853,7 +1882,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Startet von selbst, sobald {count} Video an der Referenz ausgerichtet ist", "Startet von selbst, sobald {count} Videos an der Referenz ausgerichtet sind"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Es wird geprüft, wie {count} Testvideo zur Referenz passt ({percent} %).", "Es wird geprüft, wie {count} Testvideos zur Referenz passen ({percent} %)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} Testvideo passt zur Referenz: Seine gemeinsame Länge wird bewertet.", "{count} Testvideos passen zur Referenz: Die gemeinsame Länge jedes Videos wird bewertet."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} Testvideo passt von Anfang an zur Referenz: Seine gemeinsame Länge wird bewertet.", "{count} Testvideos passen von Anfang an zur Referenz: Die gemeinsame Länge jedes Videos wird bewertet."],
-  "{count} setting changed.": ["{count} Einstellung geändert.", "{count} Einstellungen geändert."]
+  "{count} setting changed.": ["{count} Einstellung geändert.", "{count} Einstellungen geändert."],
+  "Rewrote {count} saved result.": ["{count} gespeichertes Ergebnis umgeschrieben.", "{count} gespeicherte Ergebnisse umgeschrieben."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} gespeichertes Ergebnis hat dort eine Datei; umschreibbar: {can}.", "{count} gespeicherte Ergebnisse haben dort eine Datei; umschreibbar: {can}."]
  }
 }

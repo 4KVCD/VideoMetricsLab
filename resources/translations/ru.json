@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "Папка FFmpeg",
   "Saved results folder": "Папка сохранённых результатов",
   "Export folder": "Папка экспорта",
-  "JSON files (*.json)": "Файлы JSON (*.json)"
+  "JSON files (*.json)": "Файлы JSON (*.json)",
+  "At the new path": "По новому пути",
+  "Checking file {done} of {count}...": "Проверка файла {done} из {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Файлы перемещены или доступны иначе (диск, ставший сетевой папкой): переписывает сохранённые пути с одной папки на другую, проверяя, что каждый файл — тот, что оценивался.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Для файлов, которые были перемещены или теперь доступны иначе (диск, ставший сетевой папкой): сохранённые пути в одной папке переписываются на другую. Прежде чем что-либо переписать, каждый файл по новому пути проверяется: тот ли это файл, что оценивался.",
+  "Moves": "Перемещается",
+  "New folder": "Новая папка",
+  "New folder:": "Новая папка:",
+  "No saved result has a file in that folder.": "Ни у одного сохранённого результата нет файла в этой папке.",
+  "Old folder": "Старая папка",
+  "Old folder:": "Старая папка:",
+  "Reading the saved results...": "Чтение сохранённых результатов...",
+  "Reference and test video": "Эталон и тестовое видео",
+  "Relocate files": "Изменить расположение файлов",
+  "Relocate files...": "Изменить расположение файлов...",
+  "Result": "Результат",
+  "Rewrite paths": "Переписать пути",
+  "Rewriting...": "Перезапись...",
+  "Saved results to relocate": "Сохранённые результаты для переноса",
+  "Stopped.": "Остановлено.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Папка, с которой сейчас начинаются сохранённые пути. Предлагаются: папки эталонов, которые «Сохранённые результаты» не могут найти.",
+  "The same file": "Тот же файл",
+  "The same files": "Те же файлы",
+  "Where the same files are now": "Где теперь находятся те же файлы",
+  "another file": "другой файл",
+  "saved before its files were recorded: can't be checked": "сохранён до того, как стали записываться сведения о файлах: проверить нельзя",
+  "the same file": "тот же файл",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Переписано: {done}; не удалось записать: {failed} (файл занят?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],
@@ -1888,7 +1917,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Начнётся само, когда {count} видео будет сопоставлено с эталоном", "Начнётся само, когда {count} видео будут сопоставлены с эталоном", "Начнётся само, когда {count} видео будут сопоставлены с эталоном"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Проверяется, как {count} тестовое видео совпадает с эталоном ({percent}%).", "Проверяется, как {count} тестовых видео совпадают с эталоном ({percent}%).", "Проверяется, как {count} тестовых видео совпадают с эталоном ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} тестовое видео совпадает с эталоном: оценивается его общая длина.", "{count} тестовых видео совпадают с эталоном: у каждого оценивается общая длина.", "{count} тестовых видео совпадают с эталоном: у каждого оценивается общая длина."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} тестовое видео совпадает с эталоном с начала: оценивается его общая длина.", "{count} тестовых видео совпадают с эталоном с начала: у каждого оценивается общая длина.", "{count} тестовых видео совпадают с эталоном с начала: у каждого оценивается общая длина."],
-  "{count} setting changed.": ["Изменена {count} настройка.", "Изменены {count} настройки.", "Изменено {count} настроек."]
+  "{count} setting changed.": ["Изменена {count} настройка.", "Изменены {count} настройки.", "Изменено {count} настроек."],
+  "Rewrote {count} saved result.": ["Переписан {count} сохранённый результат.", "Переписано {count} сохранённых результата.", "Переписано {count} сохранённых результатов."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} сохранённый результат имеет там файл; можно переписать: {can}.", "{count} сохранённых результата имеют там файл; можно переписать: {can}.", "{count} сохранённых результатов имеют там файл; можно переписать: {can}."]
  }
 }

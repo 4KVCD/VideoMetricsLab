@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "Folder FFmpeg",
   "Saved results folder": "Folder zapisanych wyników",
   "Export folder": "Folder eksportu",
-  "JSON files (*.json)": "Pliki JSON (*.json)"
+  "JSON files (*.json)": "Pliki JSON (*.json)",
+  "At the new path": "Pod nową ścieżką",
+  "Checking file {done} of {count}...": "Sprawdzanie pliku {done} z {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Pliki przeniesione lub dostępne inaczej (dysk, który stał się udziałem sieciowym): przepisuje zapisane ścieżki z jednego folderu na inny, sprawdzając, czy każdy plik to ten oceniony.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Dla plików, które przeniesiono lub które są teraz dostępne inaczej (dysk, który stał się udziałem sieciowym): zapisane ścieżki w jednym folderze są przepisywane na inny. Zanim cokolwiek zostanie przepisane, każdy plik pod nową ścieżką jest sprawdzany, czy to ten sam plik, który oceniono.",
+  "Moves": "Przenoszone",
+  "New folder": "Nowy folder",
+  "New folder:": "Nowy folder:",
+  "No saved result has a file in that folder.": "Żaden zapisany wynik nie ma pliku w tym folderze.",
+  "Old folder": "Stary folder",
+  "Old folder:": "Stary folder:",
+  "Reading the saved results...": "Odczytywanie zapisanych wyników...",
+  "Reference and test video": "Referencja i wideo testowe",
+  "Relocate files": "Zmień lokalizację plików",
+  "Relocate files...": "Zmień lokalizację plików...",
+  "Result": "Wynik",
+  "Rewrite paths": "Przepisz ścieżki",
+  "Rewriting...": "Przepisywanie...",
+  "Saved results to relocate": "Zapisane wyniki do zmiany lokalizacji",
+  "Stopped.": "Zatrzymano.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Folder, od którego zaczynają się teraz zapisane ścieżki. Proponowane: foldery referencji, których Zapisane wyniki nie mogą znaleźć.",
+  "The same file": "Ten sam plik",
+  "The same files": "Te same pliki",
+  "Where the same files are now": "Gdzie są teraz te same pliki",
+  "another file": "inny plik",
+  "saved before its files were recorded: can't be checked": "zapisany przed rejestrowaniem plików: nie można sprawdzić",
+  "the same file": "ten sam plik",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Przepisano: {done}; nie udało się zapisać: {failed} (plik w użyciu?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
@@ -1888,7 +1917,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Uruchomi się samo, gdy {count} wideo zostanie dopasowane do referencyjnego", "Uruchomi się samo, gdy {count} wideo zostaną dopasowane do referencyjnego", "Uruchomi się samo, gdy {count} wideo zostanie dopasowanych do referencyjnego"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Sprawdzanie, jak {count} wideo testowe pasuje do referencyjnego ({percent}%).", "Sprawdzanie, jak {count} wideo testowe pasują do referencyjnego ({percent}%).", "Sprawdzanie, jak {count} wideo testowych pasuje do referencyjnego ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} wideo testowe pasuje do referencyjnego: oceniana jest jego wspólna długość.", "{count} wideo testowe pasują do referencyjnego: oceniana jest wspólna długość każdego.", "{count} wideo testowych pasuje do referencyjnego: oceniana jest wspólna długość każdego."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} wideo testowe pasuje do referencyjnego od początku: oceniana jest jego wspólna długość.", "{count} wideo testowe pasują do referencyjnego od początku: oceniana jest wspólna długość każdego.", "{count} wideo testowych pasuje do referencyjnego od początku: oceniana jest wspólna długość każdego."],
-  "{count} setting changed.": ["Zmieniono {count} ustawienie.", "Zmieniono {count} ustawienia.", "Zmieniono {count} ustawień."]
+  "{count} setting changed.": ["Zmieniono {count} ustawienie.", "Zmieniono {count} ustawienia.", "Zmieniono {count} ustawień."],
+  "Rewrote {count} saved result.": ["Przepisano {count} zapisany wynik.", "Przepisano {count} zapisane wyniki.", "Przepisano {count} zapisanych wyników."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} zapisany wynik ma tam plik; można przepisać: {can}.", "{count} zapisane wyniki mają tam plik; można przepisać: {can}.", "{count} zapisanych wyników ma tam plik; można przepisać: {can}."]
  }
 }

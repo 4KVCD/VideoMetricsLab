@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "Тека FFmpeg",
   "Saved results folder": "Тека збережених результатів",
   "Export folder": "Тека експорту",
-  "JSON files (*.json)": "Файли JSON (*.json)"
+  "JSON files (*.json)": "Файли JSON (*.json)",
+  "At the new path": "За новим шляхом",
+  "Checking file {done} of {count}...": "Перевірка файлу {done} з {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Файли переміщено або вони доступні інакше (диск, що став мережевою папкою): переписує збережені шляхи з однієї теки на іншу, перевіряючи, що кожен файл — той, що оцінювався.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Для файлів, які переміщено або які тепер доступні інакше (диск, що став мережевою папкою): збережені шляхи в одній теці переписуються на іншу. Перш ніж щось переписати, кожен файл за новим шляхом перевіряється: чи це той файл, що оцінювався.",
+  "Moves": "Переміщується",
+  "New folder": "Нова тека",
+  "New folder:": "Нова тека:",
+  "No saved result has a file in that folder.": "Жоден збережений результат не має файлу в цій теці.",
+  "Old folder": "Стара тека",
+  "Old folder:": "Стара тека:",
+  "Reading the saved results...": "Читання збережених результатів...",
+  "Reference and test video": "Еталон і тестове відео",
+  "Relocate files": "Змінити розташування файлів",
+  "Relocate files...": "Змінити розташування файлів...",
+  "Result": "Результат",
+  "Rewrite paths": "Переписати шляхи",
+  "Rewriting...": "Перезапис...",
+  "Saved results to relocate": "Збережені результати для перенесення",
+  "Stopped.": "Зупинено.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Тека, з якої зараз починаються збережені шляхи. Пропонуються: теки еталонів, які «Збережені результати» не можуть знайти.",
+  "The same file": "Той самий файл",
+  "The same files": "Ті самі файли",
+  "Where the same files are now": "Де тепер ті самі файли",
+  "another file": "інший файл",
+  "saved before its files were recorded: can't be checked": "збережено до того, як почали записуватися відомості про файли: перевірити не можна",
+  "the same file": "той самий файл",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Переписано: {done}; не вдалося записати: {failed} (файл зайнятий?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} відео не додано: його бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий."],
@@ -1888,7 +1917,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Почнеться саме, коли {count} відео буде зіставлено з еталоном", "Почнеться саме, коли {count} відео буде зіставлено з еталоном", "Почнеться саме, коли {count} відео буде зіставлено з еталоном"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Перевіряється, як {count} тестове відео збігається з еталоном ({percent}%).", "Перевіряється, як {count} тестові відео збігаються з еталоном ({percent}%).", "Перевіряється, як {count} тестових відео збігаються з еталоном ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} тестове відео збігається з еталоном: оцінюється його спільна довжина.", "{count} тестові відео збігаються з еталоном: у кожного оцінюється спільна довжина.", "{count} тестових відео збігаються з еталоном: у кожного оцінюється спільна довжина."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} тестове відео збігається з еталоном від початку: оцінюється його спільна довжина.", "{count} тестові відео збігаються з еталоном від початку: у кожного оцінюється спільна довжина.", "{count} тестових відео збігаються з еталоном від початку: у кожного оцінюється спільна довжина."],
-  "{count} setting changed.": ["Змінено {count} налаштування.", "Змінено {count} налаштування.", "Змінено {count} налаштувань."]
+  "{count} setting changed.": ["Змінено {count} налаштування.", "Змінено {count} налаштування.", "Змінено {count} налаштувань."],
+  "Rewrote {count} saved result.": ["Переписано {count} збережений результат.", "Переписано {count} збережені результати.", "Переписано {count} збережених результатів."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} збережений результат має там файл; можна переписати: {can}.", "{count} збережені результати мають там файл; можна переписати: {can}.", "{count} збережених результатів мають там файл; можна переписати: {can}."]
  }
 }

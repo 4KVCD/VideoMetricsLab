@@ -844,6 +844,7 @@ TEST(SavedResultsPanel, TabGoesInReadingOrder) {
                                    panel.details_button(), panel.findChild<QScrollArea*>()};
     expected.insert(expected.end(), picks.begin(), picks.end());
     expected.push_back(button("Open in Metric Graphs"));
+    expected.push_back(button("Relocate files..."));
     expected.push_back(button("Delete..."));
     const auto name = [](const QWidget* widget) {
         const QVariant text = widget->property("text");

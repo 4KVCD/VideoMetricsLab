@@ -44,6 +44,7 @@
 
 #include "i18n.h"
 #include "metric_order.h"
+#include "relocate_dialog.h"
 #include "results_export.h"
 #include "saved_deletion.h"
 #include "stay_open_menu.h"
@@ -290,6 +291,13 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     theme::set_role(open_button_, "primary");  // the tab's own action (VML Modern)
     connect(open_button_, &QPushButton::clicked, this, [this] { emit open_requested(selected_results()); });
     buttons->addWidget(open_button_);
+    relocate_button_ = new QPushButton(app::tr("Relocate files..."));
+    relocate_button_->setObjectName(QStringLiteral("savedRelocateButton"));
+    relocate_button_->setToolTip(app::tr("Files moved, or reached another way (a drive that became a network share): "
+                                         "rewrite the saved paths from one folder to another, each file checked to "
+                                         "be the one scored."));
+    connect(relocate_button_, &QPushButton::clicked, this, [this] { relocate_files(); });
+    buttons->addWidget(relocate_button_);
     buttons->addStretch(1);
     delete_note_ = new QLabel;
     delete_note_->setObjectName("savedDeleteNote");
@@ -310,7 +318,8 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     // column beside it (its ⓘ first, as its heading's), then the buttons
     // under both. Left to the layout, the column came before the list.
     const std::vector<QWidget*> order{filter_,         refresh_button, save_button_, table_,
-                                      details_button_, scroll,         open_button_, delete_button_};
+                                      details_button_, scroll,         open_button_, relocate_button_,
+                                      delete_button_};
     for (std::size_t i = 1; i < order.size(); ++i) {
         QWidget::setTabOrder(order[i - 1], order[i]);
     }
@@ -1167,6 +1176,35 @@ void SavedResultsPanel::add_run_folders(const std::vector<std::filesystem::path>
 bool SavedResultsPanel::locked_by_run(const SavedComparison& saved) const {
     return run_active_ && (!run_folders_known_ || run_pairs_.contains(pair_key(saved.source, saved.distorted)) ||
                            run_folders_.contains(run_key(saved.folder)));
+}
+
+void SavedResultsPanel::relocate_files() {
+    // The old folder offered: those of the references not found, the most
+    // results first.
+    std::map<QString, int> missing;
+    for (const SavedComparison& saved : list_) {
+        if (saved.reference_checked && !saved.reference_found && !saved.source.empty()) {
+            ++missing[text_of(saved.source.parent_path())];
+        }
+    }
+    std::vector<std::pair<QString, int>> folders(missing.begin(), missing.end());
+    std::stable_sort(folders.begin(), folders.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    QStringList suggested;
+    for (const auto& [folder, count] : folders) {
+        suggested << folder;
+    }
+    RelocateDialog dialog(this, base(), suggested,
+                          [this](const std::filesystem::path& folder) {
+                              const auto found = std::find_if(list_.begin(), list_.end(), [&folder](const auto& saved) {
+                                  return saved.folder == folder;
+                              });
+                              return found != list_.end() && locked_by_run(*found);
+                          },
+                          dialogs_.choose_folder);
+    dialog.exec();
+    if (dialog.rewritten() > 0) {
+        refresh();
+    }
 }
 
 void SavedResultsPanel::update_buttons() {

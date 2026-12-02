@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "Dossier de FFmpeg",
   "Saved results folder": "Dossier des résultats enregistrés",
   "Export folder": "Dossier d'export",
-  "JSON files (*.json)": "Fichiers JSON (*.json)"
+  "JSON files (*.json)": "Fichiers JSON (*.json)",
+  "At the new path": "Au nouveau chemin",
+  "Checking file {done} of {count}...": "Vérification du fichier {done} sur {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Fichiers déplacés, ou accessibles autrement (un disque devenu un partage réseau) : réécrit les chemins enregistrés d'un dossier vers un autre, en vérifiant que chaque fichier est bien celui qui a été noté.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Pour les fichiers déplacés, ou désormais accessibles autrement (un disque devenu un partage réseau) : les chemins enregistrés sous un dossier sont réécrits vers un autre. Avant toute réécriture, on vérifie que chaque fichier à son nouveau chemin est bien celui qui a été noté.",
+  "Moves": "Déplacé",
+  "New folder": "Nouveau dossier",
+  "New folder:": "Nouveau dossier :",
+  "No saved result has a file in that folder.": "Aucun résultat enregistré n'a de fichier dans ce dossier.",
+  "Old folder": "Ancien dossier",
+  "Old folder:": "Ancien dossier :",
+  "Reading the saved results...": "Lecture des résultats enregistrés...",
+  "Reference and test video": "Référence et vidéo de test",
+  "Relocate files": "Relocaliser les fichiers",
+  "Relocate files...": "Relocaliser les fichiers...",
+  "Result": "Résultat",
+  "Rewrite paths": "Réécrire les chemins",
+  "Rewriting...": "Réécriture...",
+  "Saved results to relocate": "Résultats enregistrés à relocaliser",
+  "Stopped.": "Arrêté.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "Le dossier par lequel commencent actuellement les chemins enregistrés. Proposés : les dossiers des références que Résultats enregistrés ne trouve pas.",
+  "The same file": "Le même fichier",
+  "The same files": "Les mêmes fichiers",
+  "Where the same files are now": "Où se trouvent maintenant les mêmes fichiers",
+  "another file": "un autre fichier",
+  "saved before its files were recorded: can't be checked": "enregistré avant que ses fichiers soient consignés : vérification impossible",
+  "the same file": "le même fichier",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} réécrits ; échec d'écriture pour {failed} (un fichier en cours d'utilisation ?).",
+  "{file}: {found}": "{file} : {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file} : {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vidéo non ajoutée : son débit est inconnu.", "{count} vidéos non ajoutées : leur débit est inconnu."],
@@ -1853,7 +1882,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Démarre tout seul une fois {count} vidéo alignée sur la référence", "Démarre tout seul une fois {count} vidéos alignées sur la référence"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Vérification de l'alignement de {count} vidéo de test sur la référence ({percent} %).", "Vérification de l'alignement de {count} vidéos de test sur la référence ({percent} %)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} vidéo de test est alignée sur la référence : sa durée commune est évaluée.", "{count} vidéos de test sont alignées sur la référence : la durée commune de chacune est évaluée."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} vidéo de test est alignée sur la référence dès le début : sa durée commune est évaluée.", "{count} vidéos de test sont alignées sur la référence dès le début : la durée commune de chacune est évaluée."],
-  "{count} setting changed.": ["{count} paramètre modifié.", "{count} paramètres modifiés."]
+  "{count} setting changed.": ["{count} paramètre modifié.", "{count} paramètres modifiés."],
+  "Rewrote {count} saved result.": ["{count} résultat enregistré réécrit.", "{count} résultats enregistrés réécrits."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} résultat enregistré a un fichier à cet endroit ; réécrivables : {can}.", "{count} résultats enregistrés ont un fichier à cet endroit ; réécrivables : {can}."]
  }
 }

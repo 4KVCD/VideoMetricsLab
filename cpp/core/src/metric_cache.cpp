@@ -2683,6 +2683,43 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
     return recorded.empty() || recorded == file_identity(path);
 }
 
+void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
+                         const std::optional<std::filesystem::path>& distorted) {
+    const std::filesystem::path context_file = folder / "context.json";
+    const std::filesystem::path identity_file = folder / "identity.json";
+    std::optional<nlohmann::json> context = read_json(context_file);
+    std::optional<nlohmann::json> identity = read_json(identity_file);
+    if (!context || !context->is_object() || !identity || !identity->is_object()) {
+        throw std::runtime_error("The saved result's files could not be read: " + platform::path_text(folder));
+    }
+    const auto rewrite = [&](const std::optional<std::filesystem::path>& path, const char* side, const char* info) {
+        if (!path) {
+            return;
+        }
+        const std::string text = python_path_text(*path);
+        (*context)[side] = text;
+        if (auto found = context->find(info); found != context->end() && found->is_object()) {
+            (*found)["path"] = text;
+        }
+        auto& recorded = (*identity)[side];
+        if (!recorded.is_object()) {
+            recorded = nlohmann::json::object();
+        }
+        recorded["path"] = file_identity(*path);
+    };
+    rewrite(source, "source", "source_info");
+    rewrite(distorted, "distorted", "distorted_info");
+    // The saved date is context.json's time (dates_saved_comparison): kept.
+    std::error_code error;
+    const std::filesystem::file_time_type context_time = std::filesystem::last_write_time(context_file, error);
+    write_atomically(identity_file, python_json_compact(*identity));
+    write_atomically(context_file, python_json_compact(*context));
+    if (!error) {
+        std::filesystem::last_write_time(context_file, context_time, error);
+    }
+    recorded_changed(folder);
+}
+
 std::string saved_content_hash(const std::filesystem::path& folder, bool reference) {
     const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
     return identity && identity->is_object() ? text_at(*identity, reference ? "source" : "distorted", "sampled")

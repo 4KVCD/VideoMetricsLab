@@ -185,6 +185,8 @@ public:
     // not be read.
     const SavedScore* read_score(const std::filesystem::path& file) const;
     void delete_selected();
+    // Relocate files...: the saved paths of files that moved rewritten (RelocateDialog).
+    void relocate_files();
     // The table's right-click menu: the selected comparisons' export, of
     // what Settings' Exports include and named after it ("this video's"
     // with one, "the selected videos'" with several); none with none. The
@@ -329,6 +331,7 @@ private:
     QString rules_choice_ = QStringLiteral("in-use");
     QPushButton* open_button_ = nullptr;
     QPushButton* delete_button_ = nullptr;
+    QPushButton* relocate_button_ = nullptr;
     // Beside it: the comparisons the last Delete could not delete, in the
     // failure colour, until the next Delete; empty when it deleted them all.
     QLabel* delete_note_ = nullptr;

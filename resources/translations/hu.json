@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "FFmpeg mappája",
   "Saved results folder": "Mentett eredmények mappája",
   "Export folder": "Exportálási mappa",
-  "JSON files (*.json)": "JSON-fájlok (*.json)"
+  "JSON files (*.json)": "JSON-fájlok (*.json)",
+  "At the new path": "Az új elérési úton",
+  "Checking file {done} of {count}...": "Fájl ellenőrzése: {done} / {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Áthelyezett vagy másként elérhető fájlok (egy meghajtó, amelyből hálózati megosztás lett): a mentett elérési utakat egyik mappáról a másikra írja át, és minden fájlnál ellenőrzi, hogy az a pontozott fájl-e.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Áthelyezett vagy most másként elérhető fájlokhoz (egy meghajtó, amelyből hálózati megosztás lett): az egyik mappa alatti mentett elérési utak egy másik mappára íródnak át. Mielőtt bármi átíródna, minden fájlról ellenőrizzük az új elérési úton, hogy az a pontozott fájl-e.",
+  "Moves": "Áthelyeződik",
+  "New folder": "Új mappa",
+  "New folder:": "Új mappa:",
+  "No saved result has a file in that folder.": "Egyik mentett eredménynek sincs fájlja abban a mappában.",
+  "Old folder": "Régi mappa",
+  "Old folder:": "Régi mappa:",
+  "Reading the saved results...": "Mentett eredmények beolvasása...",
+  "Reference and test video": "Referencia és tesztvideó",
+  "Relocate files": "Fájlhelyek frissítése",
+  "Relocate files...": "Fájlhelyek frissítése...",
+  "Result": "Eredmény",
+  "Rewrite paths": "Elérési utak átírása",
+  "Rewriting...": "Átírás...",
+  "Saved results to relocate": "Frissítendő mentett eredmények",
+  "Stopped.": "Leállítva.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "A mappa, amellyel a mentett elérési utak most kezdődnek. Felkínálva: azon referenciák mappái, amelyeket a Mentett eredmények nem talál.",
+  "The same file": "Ugyanaz a fájl",
+  "The same files": "Ugyanazok a fájlok",
+  "Where the same files are now": "Ahol most ugyanezek a fájlok vannak",
+  "another file": "egy másik fájl",
+  "saved before its files were recorded: can't be checked": "a fájljai rögzítése előtt mentve: nem ellenőrizhető",
+  "the same file": "ugyanaz a fájl",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "Átírva: {done}; nem írható: {failed} (használatban lévő fájl?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1853,7 +1882,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Magától indul, amint {count} videó illeszkedett a referenciához", "Magától indul, amint {count} videó illeszkedett a referenciához"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Ellenőrzés: hogyan illeszkedik {count} tesztvideó a referenciához ({percent}%).", "Ellenőrzés: hogyan illeszkedik {count} tesztvideó a referenciához ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} tesztvideó illeszkedik a referenciához: a közös hossza pontozva.", "{count} tesztvideó illeszkedik a referenciához: mindegyik közös hossza pontozva."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} tesztvideó az elejétől illeszkedik a referenciához: a közös hossza pontozva.", "{count} tesztvideó az elejétől illeszkedik a referenciához: mindegyik közös hossza pontozva."],
-  "{count} setting changed.": ["{count} beállítás módosult.", "{count} beállítás módosult."]
+  "{count} setting changed.": ["{count} beállítás módosult.", "{count} beállítás módosult."],
+  "Rewrote {count} saved result.": ["{count} mentett eredmény átírva.", "{count} mentett eredmény átírva."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} mentett eredménynek van ott fájlja; átírható: {can}.", "{count} mentett eredménynek van ott fájlja; átírható: {can}."]
  }
 }

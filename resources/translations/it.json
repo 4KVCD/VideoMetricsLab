@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "Cartella di FFmpeg",
   "Saved results folder": "Cartella dei risultati salvati",
   "Export folder": "Cartella di esportazione",
-  "JSON files (*.json)": "File JSON (*.json)"
+  "JSON files (*.json)": "File JSON (*.json)",
+  "At the new path": "Al nuovo percorso",
+  "Checking file {done} of {count}...": "Verifica del file {done} di {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "File spostati, o raggiunti in altro modo (un'unità diventata una condivisione di rete): riscrive i percorsi salvati da una cartella a un'altra, verificando che ogni file sia quello valutato.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Per i file spostati, o ora raggiunti in altro modo (un'unità diventata una condivisione di rete): i percorsi salvati sotto una cartella vengono riscritti verso un'altra. Prima di riscrivere qualsiasi cosa, si verifica che ogni file al nuovo percorso sia quello valutato.",
+  "Moves": "Si sposta",
+  "New folder": "Nuova cartella",
+  "New folder:": "Nuova cartella:",
+  "No saved result has a file in that folder.": "Nessun risultato salvato ha un file in quella cartella.",
+  "Old folder": "Vecchia cartella",
+  "Old folder:": "Vecchia cartella:",
+  "Reading the saved results...": "Lettura dei risultati salvati...",
+  "Reference and test video": "Riferimento e video di prova",
+  "Relocate files": "Ricolloca file",
+  "Relocate files...": "Ricolloca file...",
+  "Result": "Risultato",
+  "Rewrite paths": "Riscrivi percorsi",
+  "Rewriting...": "Riscrittura...",
+  "Saved results to relocate": "Risultati salvati da ricollocare",
+  "Stopped.": "Fermato.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "La cartella con cui iniziano ora i percorsi salvati. Proposte: le cartelle dei riferimenti che Risultati salvati non trova.",
+  "The same file": "Lo stesso file",
+  "The same files": "Gli stessi file",
+  "Where the same files are now": "Dove si trovano ora gli stessi file",
+  "another file": "un altro file",
+  "saved before its files were recorded: can't be checked": "salvato prima che i suoi file venissero registrati: non verificabile",
+  "the same file": "lo stesso file",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} riscritti; {failed} non è stato possibile scriverli (un file in uso?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video non aggiunto: il suo bitrate non è noto.", "{count} video non aggiunti: il loro bitrate non è noto."],
@@ -1853,7 +1882,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Parte da solo quando {count} video è allineato al riferimento", "Parte da solo quando {count} video sono allineati al riferimento"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Verifica dell'allineamento di {count} video di prova al riferimento ({percent}%).", "Verifica dell'allineamento di {count} video di prova al riferimento ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} video di prova è allineato al riferimento: si valuta la sua durata comune.", "{count} video di prova sono allineati al riferimento: si valuta la durata comune di ciascuno."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video di prova è allineato al riferimento dall'inizio: si valuta la sua durata comune.", "{count} video di prova sono allineati al riferimento dall'inizio: si valuta la durata comune di ciascuno."],
-  "{count} setting changed.": ["{count} impostazione modificata.", "{count} impostazioni modificate."]
+  "{count} setting changed.": ["{count} impostazione modificata.", "{count} impostazioni modificate."],
+  "Rewrote {count} saved result.": ["{count} risultato salvato riscritto.", "{count} risultati salvati riscritti."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} risultato salvato ha un file lì; riscrivibili: {can}.", "{count} risultati salvati hanno un file lì; riscrivibili: {can}."]
  }
 }

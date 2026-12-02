@@ -319,6 +319,18 @@ std::string saved_content_hash(const std::filesystem::path& folder, bool referen
 // was recorded), false where no file is there.
 bool saved_file_at(const std::filesystem::path& folder, bool reference, const std::filesystem::path& path);
 
+// Records that the reference (`source`) and/or the test video (`distorted`)
+// of the comparison saved in `folder` are now at another path, the same
+// files (saved_relocation.h checks that first): its context.json's paths and
+// its identity.json's path identities are rewritten, nothing else of what
+// they recorded (sampled hashes, fingerprints). context.json keeps its time,
+// so the comparison keeps its saved date. The caller tells the index
+// (saved_index::Change). Throws std::runtime_error (or a
+// filesystem_error) where a file cannot be read or written; a comparison
+// without an identity.json cannot be told to be the same files, and throws.
+void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
+                         const std::optional<std::filesystem::path>& distorted);
+
 // How many comparisons are saved under `base`, and the bytes their files
 // and the saved bitrate (bitrate_store.h) take, for Settings; and each
 // comparison's folder, when it was last saved (its newest file's time, as

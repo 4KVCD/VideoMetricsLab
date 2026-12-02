@@ -1,0 +1,212 @@
+#include "vml/saved_relocation.h"
+
+#include <algorithm>
+#include <exception>
+#include <map>
+#include <system_error>
+#include <utility>
+
+#include "vml/analysis_request.h"
+#include "vml/file_fingerprint.h"
+#include "vml/metric_cache.h"
+#include "vml/platform/system.h"
+#include "vml/saved_index.h"
+#include "vml/text_case.h"
+
+namespace vml {
+
+namespace {
+
+#ifdef _WIN32
+constexpr char separator = '\\';
+#else
+constexpr char separator = '/';
+#endif
+
+// A path's text with every separator the platform's, and none at its end
+// (but a root's own: "C:\", "/").
+std::string path_text_of(const std::filesystem::path& path) {
+    std::string text = platform::path_text(path);
+#ifdef _WIN32
+    std::replace(text.begin(), text.end(), '/', '\\');
+#endif
+    while (text.size() > 1 && text.back() == separator && !(text.size() == 3 && text[1] == ':')) {
+        text.pop_back();
+    }
+    return text;
+}
+
+// A text as names are compared: on Windows, case folded.
+std::string compared(std::string_view text) {
+#ifdef _WIN32
+    return case_folded(text);
+#else
+    return std::string(text);
+#endif
+}
+
+}  // namespace
+
+std::optional<std::filesystem::path> relocated_path(const std::filesystem::path& path,
+                                                    const std::filesystem::path& from,
+                                                    const std::filesystem::path& to) {
+    const std::string text = path_text_of(path);
+    const std::string folder = path_text_of(from);
+    std::string target = path_text_of(to);
+    if (folder.empty() || target.empty() || text.size() < folder.size()) {
+        return std::nullopt;
+    }
+    // The whole of `from`'s names: the path is it, or goes on with a separator
+    // (or `from` is a root, ending in one).
+    const bool whole = text.size() == folder.size() || text[folder.size()] == separator ||
+                       folder.back() == separator;
+    if (!whole || compared(text.substr(0, folder.size())) != compared(folder)) {
+        return std::nullopt;
+    }
+    std::string rest = text.substr(folder.size());
+    if (!rest.empty() && rest.front() != separator && target.back() != separator) {
+        target += separator;
+    } else if (!rest.empty() && rest.front() == separator && target.back() == separator) {
+        rest.erase(0, 1);
+    }
+    return platform::path_from_text(target + rest);
+}
+
+bool PlannedRelocation::verified() const {
+    const auto ok = [](const RelocationSide& side) { return !side.moves || side.check == RelocationCheck::same_file; };
+    return (reference.moves || test.moves) && ok(reference) && ok(test);
+}
+
+std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
+                                               const std::filesystem::path& from_folder,
+                                               const std::filesystem::path& to_folder,
+                                               const std::function<bool()>& stopped,
+                                               const std::function<void(int, int)>& progress) {
+    const auto absolute = [](const std::filesystem::path& folder) {
+        std::error_code ignored;
+        return folder.empty() ? folder : std::filesystem::absolute(folder, ignored);
+    };
+    const std::filesystem::path from = absolute(from_folder);
+    const std::filesystem::path to = absolute(to_folder);
+    std::vector<PlannedRelocation> plan;
+    for (const SavedComparison& comparison : saved) {
+        PlannedRelocation planned;
+        planned.folder = comparison.folder;
+        planned.label = comparison.label;
+        for (auto [side, path] : {std::pair(&planned.reference, &comparison.source),
+                                  std::pair(&planned.test, &comparison.distorted)}) {
+            if (std::optional<std::filesystem::path> moved = relocated_path(*path, from, to);
+                moved && path_text_of(*moved) != path_text_of(*path)) {
+                side->moves = true;
+                side->from = *path;
+                side->to = std::move(*moved);
+            }
+        }
+        if (planned.reference.moves || planned.test.moves) {
+            plan.push_back(std::move(planned));
+        }
+    }
+    // Each new file read once (a reference is often shared by many), with
+    // its identity as it was read.
+    struct Read {
+        std::optional<std::string> hash;
+        std::string identity;
+    };
+    std::map<std::string, Read> hashes;
+    for (const PlannedRelocation& planned : plan) {
+        for (const RelocationSide* side : {&planned.reference, &planned.test}) {
+            if (side->moves) {
+                hashes.emplace(path_text_of(side->to), Read{});
+            }
+        }
+    }
+    const int total = static_cast<int>(hashes.size());
+    int done = 0;
+    for (auto& [text, read] : hashes) {
+        if (stopped && stopped()) {
+            return {};
+        }
+        std::error_code error;
+        const std::filesystem::path file = platform::path_from_text(text);
+        if (std::filesystem::is_regular_file(file, error)) {
+            // A file written while it is read is no file to vouch for.
+            const std::string before = file_identity(file);
+            read.hash = sampled_file_hash(file);
+            read.identity = file_identity(file);
+            if (read.identity != before) {
+                read.hash.reset();
+            }
+        }
+        if (progress) {
+            progress(++done, total);
+        }
+    }
+    for (PlannedRelocation& planned : plan) {
+        for (auto [side, reference] : {std::pair(&planned.reference, true), std::pair(&planned.test, false)}) {
+            if (!side->moves) {
+                continue;
+            }
+            const Read& read = hashes.at(path_text_of(side->to));
+            const std::optional<std::string>& found = read.hash;
+            side->identity = read.identity;
+            const std::string recorded = saved_content_hash(planned.folder, reference);
+            side->check = !found              ? RelocationCheck::not_found
+                          : recorded.empty()  ? RelocationCheck::not_recorded
+                          : *found == recorded ? RelocationCheck::same_file
+                                               : RelocationCheck::different_file;
+        }
+    }
+    return plan;
+}
+
+std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
+    std::vector<bool> done(chosen.size(), false);
+    std::vector<std::filesystem::path> folders;
+    for (const PlannedRelocation& planned : chosen) {
+        if (planned.verified()) {
+            folders.push_back(planned.folder);
+        }
+    }
+    if (folders.empty()) {
+        return done;
+    }
+    const saved_index::Change change(folders);
+    for (std::size_t i = 0; i < chosen.size(); ++i) {
+        const PlannedRelocation& planned = chosen[i];
+        if (!planned.verified()) {
+            continue;
+        }
+        // Still the files the preview read: one replaced since is not vouched for.
+        const auto unchanged = [](const RelocationSide& side) {
+            return !side.moves || file_identity(side.to) == side.identity;
+        };
+        if (!unchanged(planned.reference) || !unchanged(planned.test)) {
+            continue;
+        }
+        try {
+            rewrite_saved_paths(planned.folder,
+                                planned.reference.moves ? std::optional(planned.reference.to) : std::nullopt,
+                                planned.test.moves ? std::optional(planned.test.to) : std::nullopt);
+            done[i] = true;
+        } catch (const std::exception&) {
+            // Left as it was: its row says so.
+        }
+    }
+    return done;
+}
+
+const char* relocation_check_text(RelocationCheck check) {
+    switch (check) {
+        case RelocationCheck::same_file:
+            return "same file";
+        case RelocationCheck::not_found:
+            return "not found";
+        case RelocationCheck::different_file:
+            return "another file";
+        case RelocationCheck::not_recorded:
+            return "not recorded";
+    }
+    return "";
+}
+
+}  // namespace vml

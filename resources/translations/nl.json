@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "FFmpeg-map",
   "Saved results folder": "Map met opgeslagen resultaten",
   "Export folder": "Exportmap",
-  "JSON files (*.json)": "JSON-bestanden (*.json)"
+  "JSON files (*.json)": "JSON-bestanden (*.json)",
+  "At the new path": "Op het nieuwe pad",
+  "Checking file {done} of {count}...": "Bestand {done} van {count} controleren...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "Bestanden verplaatst, of anders bereikbaar (een schijf die een netwerkshare werd): herschrijft de opgeslagen paden van de ene map naar een andere en controleert of elk bestand het gescoorde is.",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "Voor bestanden die zijn verplaatst of nu anders bereikbaar zijn (een schijf die een netwerkshare werd): de opgeslagen paden onder een map worden herschreven naar een andere. Voordat er iets wordt herschreven, wordt van elk bestand op het nieuwe pad gecontroleerd of het het gescoorde bestand is.",
+  "Moves": "Verplaatst",
+  "New folder": "Nieuwe map",
+  "New folder:": "Nieuwe map:",
+  "No saved result has a file in that folder.": "Geen opgeslagen resultaat heeft een bestand in die map.",
+  "Old folder": "Oude map",
+  "Old folder:": "Oude map:",
+  "Reading the saved results...": "Opgeslagen resultaten lezen...",
+  "Reference and test video": "Referentie en testvideo",
+  "Relocate files": "Bestandslocaties bijwerken",
+  "Relocate files...": "Bestandslocaties bijwerken...",
+  "Result": "Resultaat",
+  "Rewrite paths": "Paden herschrijven",
+  "Rewriting...": "Herschrijven...",
+  "Saved results to relocate": "Opgeslagen resultaten om bij te werken",
+  "Stopped.": "Gestopt.",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "De map waarmee de opgeslagen paden nu beginnen. Aangeboden: de mappen van referenties die Opgeslagen resultaten niet kan vinden.",
+  "The same file": "Hetzelfde bestand",
+  "The same files": "Dezelfde bestanden",
+  "Where the same files are now": "Waar dezelfde bestanden nu staan",
+  "another file": "een ander bestand",
+  "saved before its files were recorded: can't be checked": "opgeslagen voordat de bestanden werden vastgelegd: niet te controleren",
+  "the same file": "hetzelfde bestand",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "{done} herschreven; {failed} konden niet worden geschreven (een bestand in gebruik?).",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1853,7 +1882,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["Start vanzelf zodra {count} video is uitgelijnd met de referentie", "Start vanzelf zodra {count} video's zijn uitgelijnd met de referentie"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["Controleren hoe {count} testvideo gelijkloopt met de referentie ({percent}%).", "Controleren hoe {count} testvideo's gelijklopen met de referentie ({percent}%)."],
   "{count} test video lines up with the reference: its common length is scored.": ["{count} testvideo loopt gelijk met de referentie: de gemeenschappelijke lengte wordt beoordeeld.", "{count} testvideo's lopen gelijk met de referentie: van elk wordt de gemeenschappelijke lengte beoordeeld."],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} testvideo loopt vanaf het begin gelijk met de referentie: de gemeenschappelijke lengte wordt beoordeeld.", "{count} testvideo's lopen vanaf het begin gelijk met de referentie: van elk wordt de gemeenschappelijke lengte beoordeeld."],
-  "{count} setting changed.": ["{count} instelling gewijzigd.", "{count} instellingen gewijzigd."]
+  "{count} setting changed.": ["{count} instelling gewijzigd.", "{count} instellingen gewijzigd."],
+  "Rewrote {count} saved result.": ["{count} opgeslagen resultaat herschreven.", "{count} opgeslagen resultaten herschreven."],
+  "{count} saved result has a file there: {can} can be rewritten.": ["{count} opgeslagen resultaat heeft daar een bestand; te herschrijven: {can}.", "{count} opgeslagen resultaten hebben daar een bestand; te herschrijven: {can}."]
  }
 }

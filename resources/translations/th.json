@@ -1677,7 +1677,36 @@
   "FFmpeg folder": "โฟลเดอร์ FFmpeg",
   "Saved results folder": "โฟลเดอร์ผลลัพธ์ที่บันทึก",
   "Export folder": "โฟลเดอร์ส่งออก",
-  "JSON files (*.json)": "ไฟล์ JSON (*.json)"
+  "JSON files (*.json)": "ไฟล์ JSON (*.json)",
+  "At the new path": "ที่พาธใหม่",
+  "Checking file {done} of {count}...": "กำลังตรวจสอบไฟล์ {done} จาก {count}...",
+  "Files moved, or reached another way (a drive that became a network share): rewrite the saved paths from one folder to another, each file checked to be the one scored.": "ไฟล์ที่ย้ายไป หรือเข้าถึงด้วยวิธีอื่น (ไดรฟ์ที่กลายเป็นเครือข่ายที่แชร์): เขียนพาธที่บันทึกไว้ใหม่จากโฟลเดอร์หนึ่งไปอีกโฟลเดอร์ โดยตรวจสอบว่าแต่ละไฟล์เป็นไฟล์ที่ให้คะแนนไว้",
+  "For files that moved, or are now reached another way (a drive that became a network share): the saved paths under one folder are rewritten to another. Each file at its new path is checked to be the file that was scored before anything is rewritten.": "สำหรับไฟล์ที่ย้ายไป หรือตอนนี้เข้าถึงด้วยวิธีอื่น (ไดรฟ์ที่กลายเป็นเครือข่ายที่แชร์): พาธที่บันทึกไว้ใต้โฟลเดอร์หนึ่งจะถูกเขียนใหม่เป็นอีกโฟลเดอร์ ก่อนเขียนสิ่งใดใหม่ จะตรวจสอบว่าแต่ละไฟล์ที่พาธใหม่เป็นไฟล์ที่ให้คะแนนไว้",
+  "Moves": "สิ่งที่ย้าย",
+  "New folder": "โฟลเดอร์ใหม่",
+  "New folder:": "โฟลเดอร์ใหม่:",
+  "No saved result has a file in that folder.": "ไม่มีผลลัพธ์ที่บันทึกใดมีไฟล์ในโฟลเดอร์นั้น",
+  "Old folder": "โฟลเดอร์เดิม",
+  "Old folder:": "โฟลเดอร์เดิม:",
+  "Reading the saved results...": "กำลังอ่านผลลัพธ์ที่บันทึก...",
+  "Reference and test video": "วิดีโออ้างอิงและวิดีโอทดสอบ",
+  "Relocate files": "เปลี่ยนตำแหน่งไฟล์",
+  "Relocate files...": "เปลี่ยนตำแหน่งไฟล์...",
+  "Result": "ผลลัพธ์",
+  "Rewrite paths": "เขียนพาธใหม่",
+  "Rewriting...": "กำลังเขียนใหม่...",
+  "Saved results to relocate": "ผลลัพธ์ที่บันทึกที่จะเปลี่ยนตำแหน่ง",
+  "Stopped.": "หยุดแล้ว",
+  "The folder the saved paths begin with now. Offered: the folders of references Saved Results can't find.": "โฟลเดอร์ที่พาธที่บันทึกไว้ขึ้นต้นอยู่ในตอนนี้ ตัวเลือกที่เสนอ: โฟลเดอร์ของวิดีโออ้างอิงที่ผลลัพธ์ที่บันทึกหาไม่พบ",
+  "The same file": "ไฟล์เดียวกัน",
+  "The same files": "ไฟล์เดียวกัน",
+  "Where the same files are now": "ตำแหน่งปัจจุบันของไฟล์เดียวกัน",
+  "another file": "ไฟล์อื่น",
+  "saved before its files were recorded: can't be checked": "บันทึกไว้ก่อนมีการบันทึกข้อมูลไฟล์: ตรวจสอบไม่ได้",
+  "the same file": "ไฟล์เดียวกัน",
+  "{done} rewritten; {failed} could not be written (a file in use?).": "เขียนใหม่แล้ว {done} รายการ เขียนไม่ได้ {failed} รายการ (ไฟล์กำลังถูกใช้อยู่?)",
+  "{file}: {found}": "{file}: {found}",
+  "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1818,7 +1847,8 @@
   "Starts by itself once {count} video is lined up with the reference": ["เริ่มเองเมื่อจัดแนววิดีโอ {count} รายการกับต้นฉบับแล้ว"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["กำลังตรวจว่าวิดีโอทดสอบ {count} รายการตรงกับต้นฉบับอย่างไร ({percent}%)"],
   "{count} test video lines up with the reference: its common length is scored.": ["วิดีโอทดสอบ {count} รายการตรงกับต้นฉบับ: ให้คะแนนช่วงที่มีร่วมกันของแต่ละรายการ"],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["วิดีโอทดสอบ {count} รายการตรงกับต้นฉบับตั้งแต่ต้น: ให้คะแนนช่วงที่มีร่วมกันของแต่ละรายการ"],
-  "{count} setting changed.": ["เปลี่ยนการตั้งค่า {count} รายการ"]
+  "{count} setting changed.": ["เปลี่ยนการตั้งค่า {count} รายการ"],
+  "Rewrote {count} saved result.": ["เขียนผลลัพธ์ที่บันทึกใหม่แล้ว {count} รายการ"],
+  "{count} saved result has a file there: {can} can be rewritten.": ["ผลลัพธ์ที่บันทึก {count} รายการมีไฟล์อยู่ที่นั่น: เขียนใหม่ได้ {can} รายการ"]
  }
 }

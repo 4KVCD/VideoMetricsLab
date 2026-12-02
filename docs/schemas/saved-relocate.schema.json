@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/saved-relocate.schema.json",
+  "title": "VideoMetricsLab saved paths rewritten (saved-relocate-1)",
+  "description": "saved relocate --json: each saved comparison with a file under from, its new paths under to, what was found there, and whether it was rewritten.",
+  "type": "object",
+  "required": [
+    "app",
+    "version",
+    "commit",
+    "format",
+    "from",
+    "to",
+    "dry_run",
+    "comparisons"
+  ],
+  "properties": {
+    "app": {
+      "const": "VideoMetricsLab"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "format": {
+      "const": "saved-relocate-1"
+    },
+    "from": {
+      "type": "string"
+    },
+    "to": {
+      "type": "string"
+    },
+    "dry_run": {
+      "type": "boolean"
+    },
+    "comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "verified",
+          "rewritten",
+          "reference",
+          "test"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "rewritten": {
+            "type": "boolean"
+          },
+          "reference": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "from",
+              "to",
+              "check"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "check": {
+                "enum": [
+                  "same file",
+                  "not found",
+                  "another file",
+                  "not recorded"
+                ]
+              }
+            }
+          },
+          "test": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "from",
+              "to",
+              "check"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "check": {
+                "enum": [
+                  "same file",
+                  "not found",
+                  "another file",
+                  "not recorded"
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

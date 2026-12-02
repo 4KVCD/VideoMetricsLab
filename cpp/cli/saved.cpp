@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 #include "common.h"
@@ -19,6 +20,7 @@
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/saved_index.h"
+#include "vml/saved_relocation.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/console.h"
@@ -311,6 +313,90 @@ std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
     return load_saved_comparison(comparison, chosen, read);
 }
 
+// saved relocate FROM TO: each saved comparison with a file under FROM, the
+// file at its path under TO checked, and those found the same rewritten
+// (none with --dry-run). Exit 0; 1 where one could not be written; 4 where
+// no saved comparison has a file under FROM.
+int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>& all) {
+    // As absolute paths, as the plan takes them (a relative TO is of this folder).
+    std::error_code ignored;
+    const std::filesystem::path from = std::filesystem::absolute(python_path(arguments.items[0]), ignored);
+    const std::filesystem::path to = arguments.items[1].empty()
+                                         ? std::filesystem::path()
+                                         : std::filesystem::absolute(python_path(arguments.items[1]), ignored);
+    std::vector<PlannedRelocation> plan = plan_relocation(all, from, to);
+    if (plan.empty()) {
+        print_error("No saved comparison has a file in " + platform::path_text(from) + ".");
+        return exit_input;
+    }
+    std::vector<bool> rewritten(plan.size(), false);
+    if (!arguments.dry_run) {
+        rewritten = relocate_saved(plan);
+    }
+    bool failed = false;
+    std::string text;
+    Json list = Json::array();
+    int count = 0;
+    int verified = 0;
+    for (std::size_t i = 0; i < plan.size(); ++i) {
+        const PlannedRelocation& planned = plan[i];
+        const std::string id = planned.folder.filename().string();
+        verified += planned.verified() ? 1 : 0;
+        count += rewritten[i] ? 1 : 0;
+        const bool unwritten = !arguments.dry_run && planned.verified() && !rewritten[i];
+        failed = failed || unwritten;
+        text += id.substr(0, 12) + "  " + planned.label +
+                (unwritten                 ? "  (not rewritten: a file changed since it was read, or is in use)"
+                 : !planned.verified()     ? "  (left as it is)"
+                 : arguments.dry_run       ? "  (would be rewritten)"
+                                           : "  (rewritten)") +
+                "\n";
+        Json item{{"id", id}, {"label", planned.label}, {"verified", planned.verified()}, {"rewritten", rewritten[i]}};
+        for (const auto& [side, name, key] : {std::tuple(&planned.reference, "reference", "reference"),
+                                              std::tuple(&planned.test, "test video", "test")}) {
+            if (!side->moves) {
+                item[key] = nullptr;
+                continue;
+            }
+            text += std::string("    ") + name + ": " + platform::path_text(side->from) + " -> " +
+                    platform::path_text(side->to) + " (" + relocation_check_text(side->check) + ")\n";
+            item[key] = Json{{"from", platform::path_text(side->from)},
+                             {"to", platform::path_text(side->to)},
+                             {"check", relocation_check_text(side->check)}};
+        }
+        list.push_back(std::move(item));
+    }
+    const long long planned_count = static_cast<long long>(plan.size());
+    const std::string comparisons = planned_count == 1 ? " saved comparison" : " saved comparisons";
+    text += arguments.dry_run
+                ? with_thousands(verified) + " of " + with_thousands(planned_count) + comparisons +
+                      " would be rewritten (--dry-run: none was).\n"
+                : with_thousands(count) + " of " + with_thousands(planned_count) + comparisons + " rewritten.\n";
+    if (verified < planned_count) {
+        text += "Left as it is: a file at its new path that is not found, another file, or one saved before its "
+                "files were recorded.\n";
+    }
+    // Nothing that could be rewritten is a relocation that failed at its job.
+    failed = failed || (arguments.dry_run ? verified == 0 : count == 0);
+    Json json = document_head(saved_relocate_format);
+    json["from"] = platform::path_text(from);
+    json["to"] = platform::path_text(to);
+    json["dry_run"] = arguments.dry_run;
+    json["comparisons"] = std::move(list);
+    const std::optional<std::string>& json_path = arguments.output.json_path;
+    if (json_path && *json_path == "-") {
+        return print_results(python_json_dumps(json) + "\n") && !failed ? exit_ok : exit_failed;
+    }
+    bool ok = print_results(text);
+    if (json_path) {
+        if (const std::optional<std::string> failure = write_json_file(python_path(*json_path), json)) {
+            print_error("The JSON file could not be written: " + *failure);
+            ok = false;
+        }
+    }
+    return ok && !failed ? exit_ok : exit_failed;
+}
+
 }  // namespace
 
 ComparisonResult read_comparison(const std::string& item, const std::filesystem::path& folder,
@@ -392,6 +478,9 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
                    : exit_failed;
     }
     const std::vector<SavedComparison> all = list_saved_comparisons(folder);
+    if (arguments.action == "relocate") {
+        return relocate(arguments, all);
+    }
     if (arguments.action == "list") {
         std::vector<const SavedComparison*> shown;
         const SavedFilter filter(arguments.filter.value_or(""));  // the Saved Results tab's
