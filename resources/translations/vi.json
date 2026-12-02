@@ -488,6 +488,8 @@
   "Keep running": "Tiếp tục chạy",
   "Ask before closing the window during a run": "Hỏi trước khi đóng cửa sổ trong lúc chạy",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Đóng cửa sổ sẽ dừng lượt chạy đang diễn ra. Khi được chọn, cửa sổ sẽ hỏi trước.",
+  "Synchronize metric focus across tabs": "Đồng bộ chỉ số được chọn giữa các thẻ",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Đồng bộ (đã chọn): chỉ số được chọn trong \"Biểu đồ chỉ số\" hoặc \"Khung tệ nhất\" là chỉ số cả hai thẻ hiển thị; chọn chỉ số ở một thẻ cũng đổi thẻ còn lại, nếu thẻ đó có điểm của chỉ số này. Độc lập (bỏ chọn): mỗi thẻ giữ chỉ số được chọn trên thẻ đó, và chọn ở một thẻ không làm thay đổi thẻ kia.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Một lần khi khởi động, hỏi danh sách phát hành công khai trên GitHub xem có phiên bản mới hơn không, và chỉ báo cho bạn nếu có. Không gửi gì ngoài chính yêu cầu đó; GitHub thấy địa chỉ của bạn như với bất kỳ trang web nào.",
   "FFmpeg {version} and ffprobe found.": "Đã tìm thấy FFmpeg {version} và ffprobe.",
   "Settings saved.": "Đã lưu cài đặt.",

@@ -862,11 +862,27 @@ void MainWindow::build_ui() {
     connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
         settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
         settings_changed();
+        if (settings_.sync_metric_across_tabs && worst_tab_ != nullptr) {
+            worst_tab_->prefer_metric(settings_.graph_metric);
+        }
     });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
     // Worst Frames: a video's worst frames and weak segments (issue #24).
     worst_tab_ = new WorstFramesTab(dialogs_, hosts_->chart_exports);
     worst_tab_->set_worst_count(settings_.graph_worst_frames);
+    if (settings_.sync_metric_across_tabs) {
+        worst_tab_->prefer_metric(settings_.graph_metric);
+    }
+    // A metric chosen on Worst Frames, with Synchronize metric focus across
+    // tabs: Metric Graphs' too (shown there where a line has it), and the one
+    // shown next time.
+    connect(worst_tab_, &WorstFramesTab::metric_chosen, this, [this](const std::string& key) {
+        if (settings_.sync_metric_across_tabs) {
+            settings_.graph_metric = key;
+            settings_changed();
+            graph_panel_->set_preferred_metric(key);
+        }
+    });
     worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
     connect(worst_tab_, &WorstFramesTab::rules_saved, this, [this](const std::string& profile, const SegmentRules& rules) {
         store_segment_profile(settings_, profile, rules);
@@ -1117,6 +1133,9 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
+    // Turned on: Worst Frames takes Metric Graphs' metric (the one remembered).
+    connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this,
+            [this] { worst_tab_->prefer_metric(settings_.graph_metric); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
     // Built from the settings as they are now; a run under way locks what it
     // uses, as set_run_ui_active does for a panel built already.

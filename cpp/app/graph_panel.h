@@ -583,6 +583,7 @@ private:
     RemoveMarkDelegate* remove_marks_ = nullptr;  // the remove column's, moved to it as columns change
     QTabWidget* tabs_ = nullptr;
     TabPills* metric_pills_ = nullptr;  // tabs_' tabs, in rows that wrap (its own bar hidden)
+    QLabel* metric_label_ = nullptr;    // "Metric", before the pills, shown with them
     bool metrics_named_ = false;  // show_metric_names: none named until a line has scores
     bool run_active_ = false;     // set_run_active
     std::map<std::string, MetricPage*> pages_;

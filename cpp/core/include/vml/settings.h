@@ -118,6 +118,10 @@ struct Settings {
     std::string graph_metric = "vmaf";
     // How many dips the Worst Frames tab's Worst frames list shows (10, 25, 50, or Custom...'s number up to 999).
     int graph_worst_frames = 10;
+    // The metric chosen on Metric Graphs or Worst Frames shown on the other
+    // too, where it has scores (graph_metric holds it); off, each tab keeps
+    // its own.
+    bool sync_metric_across_tabs = true;
     // Metric Graphs' Weak segments, as last set there (saved_segment_rules,
     // weak_frames.h): its conditions as the command line's --segments writes
     // them ("vmaf<90"; none: the metric shown, from its first band of worse

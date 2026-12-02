@@ -249,6 +249,7 @@ public:
     QCheckBox* check_updates = nullptr;
     QCheckBox* confirm_close = nullptr;
     QCheckBox* keyboard_shortcuts = nullptr;
+    QCheckBox* sync_metric = nullptr;  // Settings.sync_metric_across_tabs
     QPushButton* shortcuts_list_button = nullptr;
     // Notifications (settings_notifications.cpp): when, the services and
     // their keys, how the keys are stored, and the message's templates with
@@ -319,6 +320,9 @@ signals:
     void shortcuts_requested();
     // Enable keyboard shortcuts was ticked or unticked (saved).
     void keyboard_shortcuts_changed();
+    // Synchronize metric focus across tabs ticked and applied: the tabs brought
+    // into step now, not at the next choice.
+    void metric_sync_turned_on();
 
 private:
     QGroupBox* build_ffmpeg_box();

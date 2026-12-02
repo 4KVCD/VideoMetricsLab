@@ -823,6 +823,34 @@ TEST(WorstFramesTab, KeepsTheChosenVideoWhenItIsScoredAgain) {
     EXPECT_EQ(tab.chosen_video()->identity, "run:6");
 }
 
+// A metric chosen on Metric Graphs (Synchronize metric focus across tabs) is
+// shown where the video has it, and on the videos chosen after; a metric
+// chosen here is said, for Metric Graphs, and one preferred is not.
+TEST(WorstFramesTab, AMetricPreferredIsShownWhereAVideoHasIt) {
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    std::vector<std::string> chosen;
+    QObject::connect(&tab, &WorstFramesTab::metric_chosen, [&chosen](const std::string& key) { chosen.push_back(key); });
+    auto both = std::make_shared<ComparisonResult>(*vmaf_result("b.mkv", {95, 55, 95}));
+    both->metric_results.add(FrameMetricResult{"ssimulacra2", {0, 1, 2}, {0.0, 1.0 / 30, 2.0 / 30}, {80, 30, 80},
+                                               current_ffmpeg_provenance("ssimulacra2", "9.0.1")});
+    tab.set_videos({{"run:1", "a", vmaf_result("a.mkv", {95, 40, 95})}, {"run:2", "b", both}});
+    tab.videos_table()->setCurrentCell(0, 0);
+    tab.prefer_metric("ssimulacra2");
+    ASSERT_NE(tab.shown_metric(), nullptr);
+    EXPECT_EQ(std::string(tab.shown_metric()->key), "vmaf");  // a has none
+    tab.videos_table()->setCurrentCell(1, 0);
+    EXPECT_EQ(std::string(tab.shown_metric()->key), "ssimulacra2");
+    EXPECT_TRUE(chosen.empty());
+
+    tab.metric_bar()->setCurrentIndex(0);  // VMAF, chosen here
+    EXPECT_EQ(chosen, (std::vector<std::string>{"vmaf"}));
+    tab.prefer_metric("ssimulacra2");
+    EXPECT_EQ(std::string(tab.shown_metric()->key), "ssimulacra2");
+    EXPECT_EQ(chosen.size(), 1U);
+}
+
 // The chart made anew for another metric (the one shown dropped by a run)
 // takes over the focus the old one had, ringed: Tab reaches the graph, for
 // its keys, and the focus stays there.

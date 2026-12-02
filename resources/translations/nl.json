@@ -488,6 +488,8 @@
   "Keep running": "Laten doorlopen",
   "Ask before closing the window during a run": "Vragen voordat het venster tijdens een run wordt gesloten",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Het venster sluiten stopt een lopende run. Aangevinkt vraagt het venster het eerst.",
+  "Synchronize metric focus across tabs": "Gekozen metriek tussen tabbladen synchroniseren",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Gesynchroniseerd (aangevinkt): de metriek die in ‘Metriekgrafieken’ of ‘Slechtste frames’ is gekozen, tonen beide tabbladen; een keuze op het ene tabblad zet ook het andere om, waar dat er scores voor heeft. Onafhankelijk (uitgevinkt): elk tabblad houdt de daarop gekozen metriek, en een keuze op het ene tabblad laat het andere zoals het was.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Vraagt bij het starten één keer aan de openbare releaselijst van GitHub of er een nieuwere versie is, en meldt het alleen als die er is. Er wordt niets verstuurd behalve het verzoek zelf; GitHub ziet uw adres zoals bij elke webpagina.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} en ffprobe gevonden.",
   "Settings saved.": "Instellingen opgeslagen.",

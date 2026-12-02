@@ -73,6 +73,7 @@ const std::unordered_map<std::string, Field>& fields() {
         {"film_grain_default", &Settings::film_grain_default},
         {"graph_metric", &Settings::graph_metric},
         {"graph_worst_frames", &Settings::graph_worst_frames},
+        {"sync_metric_across_tabs", &Settings::sync_metric_across_tabs},
         {"weak_segment_conditions", &Settings::weak_segment_conditions},
         {"weak_segments_all", &Settings::weak_segments_all},
         {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
@@ -581,6 +582,7 @@ std::string Settings::text() const {
     data["film_grain_default"] = film_grain_default;
     data["graph_metric"] = graph_metric;
     data["graph_worst_frames"] = graph_worst_frames;
+    data["sync_metric_across_tabs"] = sync_metric_across_tabs;
     data["weak_segment_conditions"] = weak_segment_conditions;
     data["weak_segments_all"] = weak_segments_all;
     data["weak_segment_min_frames"] = weak_segment_min_frames;

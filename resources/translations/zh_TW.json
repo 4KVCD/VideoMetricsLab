@@ -483,6 +483,8 @@
   "Keep running": "繼續執行",
   "Ask before closing the window during a run": "執行期間關閉視窗前詢問",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "關閉視窗會停止進行中的執行。勾選後，視窗會先詢問。",
+  "Synchronize metric focus across tabs": "在分頁之間同步所選指標",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "同步（勾選）：在「指標圖表」或「最差影格」中選擇的指標會在兩個分頁上顯示；在任一分頁上選擇指標，另一個分頁在有該指標分數時也會切換。獨立（不勾選）：每個分頁保留在其上選擇的指標，在一個分頁上選擇不會改變另一個。",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "只在啟動時查詢一次 GitHub 的公開發行列表，只有在有新版本時才提示。除了請求本身不會傳送任何內容；GitHub 會看到你的位址，與瀏覽任何網頁相同。",
   "FFmpeg {version} and ffprobe found.": "已找到 FFmpeg {version} 和 ffprobe。",
   "Settings saved.": "設定已儲存。",

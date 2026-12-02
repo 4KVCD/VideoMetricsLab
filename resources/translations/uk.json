@@ -488,6 +488,8 @@
   "Keep running": "Продовжити запуск",
   "Ask before closing the window during a run": "Питати перед закриттям вікна під час запуску",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Закриття вікна зупиняє запуск, що триває. Якщо позначено, вікно спершу запитає.",
+  "Synchronize metric focus across tabs": "Синхронізувати вибрану метрику між вкладками",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Синхронно (позначено): метрика, вибрана в «Графіки метрик» або «Найгірші кадри», показується на обох вкладках; вибір на одній вкладці перемикає й іншу, якщо для цієї метрики є оцінки. Незалежно (не позначено): кожна вкладка зберігає вибрану на ній метрику, і вибір на одній вкладці не змінює іншу.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Один раз під час запуску запитує в списку публічних випусків GitHub, чи є новіша версія, і повідомляє лише тоді, коли вона є. Нічого не надсилається, крім самого запиту; GitHub бачить вашу адресу, як і для будь-якої вебсторінки.",
   "FFmpeg {version} and ffprobe found.": "Знайдено FFmpeg {version} і ffprobe.",
   "Settings saved.": "Налаштування збережено.",

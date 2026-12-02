@@ -103,6 +103,10 @@ public:
     // The metric shown. Not named metric(): that would hide QWidget's virtual metric(PaintDeviceMetric), which
     // clang's -Woverloaded-virtual turns into an error on macOS.
     const MetricDefinition* shown_metric() const { return metric_; }
+    // The metric to show where a video has it, now and for the videos chosen
+    // after (Settings.sync_metric_across_tabs: Metric Graphs' choice).
+    // Without it, the one shown stays.
+    void prefer_metric(const std::string& key);
     const std::vector<WeakSegment>& segments() const { return segments_; }
     // Worst frames' list as shown, for Video Compare to step through.
     WorstFrameList shown_list() const;
@@ -144,6 +148,9 @@ signals:
     // Default) and rules_to_save(), for Settings.
     void rules_saved(const std::string& profile, const vml::SegmentRules& rules);
     void count_changed(int count);
+    // A metric chosen in the bar by the user (not by prefer_metric, nor a
+    // video's metrics changing).
+    void metric_chosen(const std::string& key);
 
 protected:
     // The work area resized (by the window or the divider): the lists arranged for its width.
@@ -272,6 +279,9 @@ private:
     std::filesystem::path wanted_reference_;
     std::vector<std::string> keys_;  // the chosen video's metrics with scores, in the app's order
     const MetricDefinition* metric_ = nullptr;
+    // The metric last chosen, here or by prefer_metric: shown where a video
+    // has it, rather than the one shown before.
+    std::string preferred_;
     std::optional<std::pair<int, int>> range_;
     int count_ = worst_frame_counts.front();
     std::vector<SegmentProfile> profiles_;

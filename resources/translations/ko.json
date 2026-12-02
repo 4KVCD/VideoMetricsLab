@@ -483,6 +483,8 @@
   "Keep running": "계속 실행",
   "Ask before closing the window during a run": "실행 중 창을 닫기 전에 확인",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "창을 닫으면 진행 중인 실행이 중지됩니다. 선택하면 먼저 확인합니다.",
+  "Synchronize metric focus across tabs": "탭 간 선택한 지표 동기화",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "동기화(선택): '지표 그래프' 또는 '가장 나쁜 프레임'에서 선택한 지표를 두 탭 모두에 표시합니다. 한 탭에서 지표를 선택하면 해당 점수가 있는 경우 다른 탭도 바뀝니다. 독립(선택 해제): 각 탭은 그 탭에서 선택한 지표를 유지하며, 한 탭에서 선택해도 다른 탭은 그대로입니다.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "시작할 때 한 번 GitHub의 공개 릴리스 목록에 새 버전이 있는지 묻고, 있을 때만 알려 줍니다. 요청 외에는 아무것도 보내지 않으며, GitHub에는 다른 웹 페이지와 마찬가지로 사용자의 주소가 보입니다.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} 및 ffprobe를 찾았습니다.",
   "Settings saved.": "설정을 저장했습니다.",
