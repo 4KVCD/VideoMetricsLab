@@ -1505,7 +1505,11 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
     }
     if (!identity) {
         if (!saved_source.empty() && !saved_distorted.empty()) {
-            RecordedComparison recorded{folder, *recipe};
+            // Field by field: clang's -Wmissing-field-initializers (an error on the Mac) refuses a brace list that
+            // leaves fields out.
+            RecordedComparison recorded;
+            recorded.folder = folder;
+            recorded.recipe = *recipe;
             recorded.named_by_paths = true;
             recorded.saved_source = saved_source;
             recorded.saved_distorted = saved_distorted;
@@ -1515,19 +1519,18 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
         return read;
     }
     if (identity->is_object()) {
-        RecordedComparison recorded{folder,
-                                    *recipe,
-                                    text_at(*identity, "source", "path"),
-                                    text_at(*identity, "source", "sampled"),
-                                    text_at(*identity, "source", "video"),
-                                    text_at(*identity, "distorted", "path"),
-                                    text_at(*identity, "distorted", "sampled"),
-                                    text_at(*identity, "distorted", "rate"),
-                                    text_at(*identity, "distorted", "stream_head"),
-                                    text_at(*identity, "distorted", "stream")};
-        if (!stream_of_this_format(*identity)) {
-            recorded.distorted_head.clear();
-            recorded.distorted_stream.clear();
+        RecordedComparison recorded;
+        recorded.folder = folder;
+        recorded.recipe = *recipe;
+        recorded.source_path = text_at(*identity, "source", "path");
+        recorded.source_sampled = text_at(*identity, "source", "sampled");
+        recorded.source_video = text_at(*identity, "source", "video");
+        recorded.distorted_path = text_at(*identity, "distorted", "path");
+        recorded.distorted_sampled = text_at(*identity, "distorted", "sampled");
+        recorded.distorted_rate = text_at(*identity, "distorted", "rate");
+        if (stream_of_this_format(*identity)) {
+            recorded.distorted_head = text_at(*identity, "distorted", "stream_head");
+            recorded.distorted_stream = text_at(*identity, "distorted", "stream");
         }
         recorded.folder_time = folder_time;
         read.recorded = std::make_shared<const RecordedComparison>(std::move(recorded));
