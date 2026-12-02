@@ -576,6 +576,38 @@ TEST_F(Appearance, ATabSwitchedToLeavesTheControlItHandsTheFocusToUnringed) {
     tabs->setCurrentIndex(0);
 }
 
+// KI-24: Video Compare's video is a native window over the window's own
+// picture, which is not drawn under it, so there the picture still held the
+// tab open before it. Leaving Video Compare hides that window at once; the
+// tab opened was drawn only at the next pass of the event loop, and for a
+// frame or two (5 to 34 ms, measured on screen) the old tab showed through.
+// The tab opened is drawn before the switch returns.
+TEST_F(Appearance, LeavingVideoCompareDrawsTheTabOpenedAtOnce) {
+    auto* tabs = window_->findChild<QTabWidget*>();
+    ASSERT_NE(tabs, nullptr);
+    tabs->setCurrentIndex(3);  // Video Compare
+    settle();
+    QWidget* graphs = tabs->widget(1);
+    struct Paints : QObject {
+        QWidget* page = nullptr;
+        int count = 0;
+        bool eventFilter(QObject* watched, QEvent* event) override {
+            auto* widget = qobject_cast<QWidget*>(watched);
+            if (event->type() == QEvent::Paint && widget != nullptr && (widget == page || page->isAncestorOf(widget))) {
+                ++count;
+            }
+            return false;
+        }
+    } paints;
+    paints.page = graphs;
+    qApp->installEventFilter(&paints);
+    tabs->setCurrentIndex(1);  // Metric Graphs, no event loop between
+    qApp->removeEventFilter(&paints);
+    EXPECT_GT(paints.count, 0);
+    tabs->setCurrentIndex(0);
+    settle();
+}
+
 // The names of `widget`'s named parents, nearest first: where a control
 // listed without a name is.
 QString named_parents(const QWidget* widget) {
