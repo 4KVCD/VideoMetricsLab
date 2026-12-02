@@ -1,5 +1,6 @@
 #include "vml/run_json.h"
 
+#include <algorithm>
 #include <fstream>
 
 #include "vml/film_grain_detect.h"
@@ -284,6 +285,11 @@ nlohmann::json options_json(const VmafOptions& options) {
             text["compute_" + std::string(metric.key)] = true;
         }
     }
+    if (options.has_lead()) {
+        // Only with a lead: a run without one is written as before.
+        text["source_lead_frames"] = options.source_lead_frames;
+        text["test_lead_frames"] = options.test_lead_frames;
+    }
     return text;
 }
 
@@ -332,6 +338,8 @@ VmafOptions options_from(const nlohmann::json& text) {
     // Absent from runs saved before manual crops
     options.manual_source_crop = edges_from(text.value("manual_source_crop", nlohmann::json()));
     options.manual_test_crop = edges_from(text.value("manual_test_crop", nlohmann::json()));
+    options.source_lead_frames = std::max(0LL, text.value("source_lead_frames", 0LL));
+    options.test_lead_frames = std::max(0LL, text.value("test_lead_frames", 0LL));
     for (const MetricDefinition& metric : metrics()) {
         if (metric.is_plane()) {
             options.set_metric_enabled(metric.key, text.value("compute_" + std::string(metric.key), false));

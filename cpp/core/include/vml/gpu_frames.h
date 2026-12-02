@@ -201,9 +201,11 @@ bool range_may_seek(long long decode_start, Rational frame_rate);
 std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                                            const std::string& ffprobe, const CancelToken& cancel);
 
-// plan_range_seek for a pass's two `plans`: the test video's, then the source's.
+// plan_range_seek for a pass's two `plans`: the test video's, then the
+// source's, each where its own frames of `range` start (moved by the leads:
+// frame_range.h's video_frames).
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,
-                    long long decode_start, const std::string& ffmpeg, const std::string& ffprobe,
+                    const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel);
 
 // No more seeks in this run: one was refused (SeekRefused). trust_gpu_decoding
@@ -711,7 +713,8 @@ struct SlotReleases {
 // Scores two videos decoded in the app pair by pair, as the Python app's
 // frame_sync.decoded_frame_pairs pairs them: frame N of the test video with
 // frame N of the source, until either video ends, those `range` decodes
-// (the frames before them passed over in both videos at once; `score`
+// (the frames before them, and each video's lead, passed over in both videos
+// at once; `score`
 // counts its pairs from 0 at range.decode_start). `score` is called with each
 // pair's slots (the test video's, then the source's), which are given back
 // (`releases`) once it returns. Progress, of `total_frames` pairs and the

@@ -369,8 +369,10 @@ const char* const templates[] = {
     "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: "
     "{length}.",
     "Lines up with the reference from the start. The common length is scored: {length}.",
-    "Starts {seconds} later than the reference: offsets come in a later version. Not scored.",
-    "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.",
+    "Starts {seconds} later than the reference: its first frames are passed over, and the rest lines up. The "
+    "common length is scored: {length}.",
+    "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines "
+    "up. The common length is scored: {length}.",
     "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
     "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.",
     "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a "
@@ -383,6 +385,9 @@ const char* const templates[] = {
     "The range ends before it starts.",
     "A range needs the videos' frame rates, which are not known.",
     "The range starts after the end of one of the videos.",
+    "The lead passes the end of one of the videos.",
+    "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if "
+    "comparing only a part they share.",
     "The range contains no frame of the videos.",
     "The chosen size is not smaller than the video without its black bars.",
     "Its saved score was made with other black bars: it is calculated again on the next run.",

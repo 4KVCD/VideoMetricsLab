@@ -85,6 +85,9 @@ struct RowAlignment {
     // changes afterwards stays theirs; cleared with a new reference while
     // the row still has it).
     std::optional<ComparedRange> applied;
+    // The leads it set with that range (an offset: one video's first frames
+    // passed over), taken back with it.
+    AlignmentLeads applied_leads;
     // Cancels the check when the row, or this, goes.
     struct Stopper {
         CancelToken cancel;

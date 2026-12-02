@@ -38,6 +38,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "window_helpers.h"
+#include "vml/bd_rate_report.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
@@ -104,8 +105,13 @@ bool contains(const std::vector<std::string>& keys, const std::string& key) {
 // read.
 bool frames_to_count(const RowData& row_data) {
     const CompletedRun* run = row_data.completed_run.get();
-    return run != nullptr && run->from_saved_scores && !run->saved_keys.empty() && run->result.frames_short &&
-           !run->result.frames_short->counted() && (row_data.video_info || row_data.options.resample_test);
+    if (run == nullptr || !run->from_saved_scores || run->saved_keys.empty() ||
+        !(row_data.video_info || row_data.options.resample_test)) {
+        return false;
+    }
+    // Or the bitrate of the part its scores are of, saved before it was read (KI-31).
+    return (run->result.frames_short && !run->result.frames_short->counted()) ||
+           (!run->result.scored_bit_rate && scored_test_frames(run->result).has_value());
 }
 
 }  // namespace
@@ -583,6 +589,10 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
     request.gpu_metrics_together = settings_.gpu_metrics_together;
     // The counts files state, always; whole files read only when asked.
     request.read_whole_files = settings_.check_frame_counts;
+    // A part scored is rated by its own bitrate (KI-31): the test video's packets, from and to the saved
+    // bitrate the Bitrate Viewer keeps.
+    request.saved_bitrate_folder = settings_.use_cache ? cache_folder() : std::filesystem::path();
+    request.read_saved_bitrate = settings_.use_cache;
     request.fake = fake;
     run_ = std::make_unique<ComparisonRun>(
         session_, settings_, std::move(request),
@@ -735,7 +745,12 @@ void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
     }
     // A copy, not the result edited: the graph and the run hold this one.
     auto run = std::make_shared<CompletedRun>(*saved.counted);
-    run->result.frames_short = counted.counts;
+    if (counted.counts) {
+        run->result.frames_short = counted.counts;
+    }
+    if (counted.scored_bit_rate) {
+        run->result.scored_bit_rate = counted.scored_bit_rate;
+    }
     saved.row->completed_run = run;
     set_row_metrics(*row);
     graph_panel_->add_run(

@@ -334,6 +334,35 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_frames_note->setWordWrap(true);
     theme::style(range_frames_note, "color: {muted};");
     form->addRow(QString(), range_frames_note);
+    // Each video's lead: its first frames passed over before the two are
+    // paired, as a pair lined up at an offset is (content_alignment.h).
+    source_lead_spin = new QSpinBox;
+    test_lead_spin = new QSpinBox;
+    for (QSpinBox* spin : {source_lead_spin, test_lead_spin}) {
+        spin->setRange(0, std::numeric_limits<int>::max());
+        spin->setKeyboardTracking(false);
+    }
+    connect(source_lead_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("source_lead_frames"); });
+    connect(test_lead_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("test_lead_frames"); });
+    auto* lead_row = new FlowLayout;
+    auto* source_lead = new QHBoxLayout;
+    source_lead->addWidget(new QLabel(app::tr("Reference")));
+    source_lead->addWidget(source_lead_spin);
+    auto* test_lead = new QHBoxLayout;
+    test_lead->addWidget(new QLabel(app::tr("Test video")));
+    test_lead->addWidget(test_lead_spin);
+    lead_row->addLayout(source_lead);
+    lead_row->addLayout(test_lead);
+    auto* lead_label = new QLabel(app::tr("Lead (frames):"));
+    const QString lead_tip = app::tr(
+        "The frames passed over at the start of each video before the two are compared: a test video that starts "
+        "36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the "
+        "range, the scores and Video Compare. A test video of another length is lined up by its content, which "
+        "sets it.");
+    for (QWidget* widget : std::initializer_list<QWidget*>{lead_label, source_lead_spin, test_lead_spin}) {
+        widget->setToolTip(lead_tip);
+    }
+    form->addRow(lead_label, lead_row);
     // Seconds until a row in frames is shown. Hidden, not show_range_unit():
     // shown before the form has a parent, a field would be a window.
     for (QWidget* field : std::initializer_list<QWidget*>{range_first_spin, range_last_spin, range_frames_note}) {
@@ -747,6 +776,14 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         range_last_spin->setValue(options.range_in_frames ? static_cast<int>(options.range_end) - 1 : -1);
     }
     show_range_unit();  // the note, for times shown that are not whole seconds
+    if (can_show(source_lead_spin)) {
+        source_lead_spin->setValue(static_cast<int>(std::min<long long>(options.source_lead_frames,
+                                                                        std::numeric_limits<int>::max())));
+    }
+    if (can_show(test_lead_spin)) {
+        test_lead_spin->setValue(static_cast<int>(std::min<long long>(options.test_lead_frames,
+                                                                      std::numeric_limits<int>::max())));
+    }
 
     const auto any = [&selected](auto&& predicate) { return std::any_of(selected.begin(), selected.end(), predicate); };
     model_combo->setEnabled(any([](const VmafOptions& item) { return item.compute_vmaf; }));
@@ -913,6 +950,8 @@ VmafOptions OptionsPanel::read_options() const {
         options.set_time_range(QTime(0, 0).msecsTo(range_start_edit->time()),
                                QTime(0, 0).msecsTo(range_end_edit->time()));
     }
+    options.source_lead_frames = source_lead_spin->value();
+    options.test_lead_frames = test_lead_spin->value();
     options.gpu_decode = gpu_checkbox->isChecked();
     options.gpu_vendor = gpu_vendor_for(gpu_checkbox->isChecked(),
                                         gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]);

@@ -1608,10 +1608,15 @@
   "Not sure how these line up: no offset was found at both ends. Not scored.": "ไม่แน่ใจว่าตรงกันอย่างไร: ไม่พบการเลื่อนที่ปลายทั้งสองด้าน ไม่ได้ให้คะแนน",
   "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "ไม่แน่ใจว่าตรงกัน: ปลายด้านหนึ่งตรงกันตั้งแต่ต้น อีกด้านบอกไม่ได้ (ภาพดำ เครดิต หรือภาพนิ่ง) ไม่ได้ให้คะแนน เว้นแต่คุณจะให้คะแนนช่วงที่มีร่วมกันอยู่ดี",
   "Score the common length anyway": "ให้คะแนนช่วงที่มีร่วมกันอยู่ดี",
-  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "เริ่มก่อนต้นฉบับ {seconds}: การเลื่อนจะมีในเวอร์ชันถัดไป ไม่ได้ให้คะแนน",
-  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "เริ่มหลังต้นฉบับ {seconds}: การเลื่อนจะมีในเวอร์ชันถัดไป ไม่ได้ให้คะแนน",
+  "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines up. The common length is scored: {length}.": "เริ่มก่อนต้นฉบับ {seconds}: ข้ามเฟรมแรกๆ ของต้นฉบับ และส่วนที่เหลือตรงกัน ให้คะแนนช่วงที่มีร่วมกัน: {length}",
+  "The lead passes the end of one of the videos.": "ส่วนที่ข้ามตอนต้นเกินจุดสิ้นสุดของวิดีโอหนึ่ง",
+  "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if comparing only a part they share.": "ความยาวหลังส่วนที่ข้ามตอนต้นไม่ตรงกัน ({source} กับ {test} วินาที) ตั้งช่วงที่อยู่ภายในทั้งสองไฟล์ หากเปรียบเทียบเฉพาะส่วนที่มีร่วมกัน",
+  "lined up: offset": "จัดแนวแล้ว: เลื่อน",
+  "Lead (frames):": "ข้ามตอนต้น (เฟรม):",
+  "The frames passed over at the start of each video before the two are compared: a test video that starts 36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the range, the scores and Video Compare. A test video of another length is lined up by its content, which sets it.": "จำนวนเฟรมที่ข้ามตอนต้นของแต่ละวิดีโอก่อนเปรียบเทียบ: วิดีโอทดสอบที่เริ่มหลังต้นฉบับ 36 เฟรมมีค่าข้ามตอนต้นเป็น 36 เฟรมยังคงนับตามต้นฉบับ: ช่วง คะแนน และ Video Compare วิดีโอทดสอบที่ยาวต่างกันจะจัดแนวตามเนื้อหา ซึ่งเป็นตัวตั้งค่านี้",
+  "Starts {seconds} later than the reference: its first frames are passed over, and the rest lines up. The common length is scored: {length}.": "เริ่มหลังต้นฉบับ {seconds}: ข้ามเฟรมแรกๆ ของมัน และส่วนที่เหลือตรงกัน ให้คะแนนช่วงที่มีร่วมกัน: {length}",
   "Uncheck it to calculate the others.": "ยกเลิกเครื่องหมายเพื่อคำนวณรายการอื่น",
-  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "เมื่อวิดีโอทดสอบยาวหรือสั้นกว่าต้นฉบับ VideoMetricsLab จะค้นหาตอนต้นและตอนท้ายของมันในต้นฉบับ ถ้าทั้งสองแสดงภาพเดียวกันตั้งแต่ต้น จะให้คะแนนช่วงที่มีร่วมกัน มิฉะนั้นแถวจะบอกสิ่งที่พบ (การเลื่อน เฟรมที่หายระหว่างทาง หรือไม่ตรงกัน) และวิดีโอจะไม่ได้รับคะแนน\n\nการตรวจทำครั้งเดียวต่อหนึ่งคู่และบันทึกไว้กับผลลัพธ์ที่บันทึก จะอ่านช่วงสั้น ๆ ไม่กี่ช่วงของแต่ละวิดีโอ แต่จะอ่านทั้งวิดีโอเมื่อหาเฟรมด้วยการข้ามไปไม่ได้\n\nเมื่อปิดไว้ วิดีโอแบบนี้ต้องมีช่วงที่อยู่ภายในทั้งสองวิดีโอ",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, or from an offset (one starts later), the length they have in common is scored, the offset passed over. Otherwise the row says what was found (frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "เมื่อวิดีโอทดสอบยาวหรือสั้นกว่าต้นฉบับ VideoMetricsLab จะค้นหาตอนต้นและตอนท้ายของมันในต้นฉบับ ถ้าทั้งสองแสดงภาพเดียวกันตั้งแต่ต้น หรือหลังการเลื่อน (อันหนึ่งเริ่มทีหลัง) จะให้คะแนนช่วงที่มีร่วมกันโดยข้ามส่วนที่เลื่อน มิฉะนั้นแถวจะบอกสิ่งที่พบ (เฟรมที่หายระหว่างทาง หรือไม่ตรงกัน) และวิดีโอจะไม่ได้รับคะแนน\n\nการตรวจทำครั้งเดียวต่อหนึ่งคู่และบันทึกไว้กับผลลัพธ์ที่บันทึก จะอ่านช่วงสั้น ๆ ไม่กี่ช่วงของแต่ละวิดีโอ แต่จะอ่านทั้งวิดีโอเมื่อหาเฟรมด้วยการข้ามไปไม่ได้\n\nเมื่อปิดไว้ วิดีโอแบบนี้ต้องมีช่วงที่อยู่ภายในทั้งสองวิดีโอ",
   "alignment check failed": "จัดแนวไม่สำเร็จ",
   "alignment check stopped": "หยุดการจัดแนวแล้ว",
   "checking alignment...": "กำลังตรวจการจัดแนว...",
@@ -1630,8 +1635,8 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
   "{count} video taken out: its bitrate is no longer known.": ["นำวิดีโอ {count} รายการออก: ไม่ทราบบิตเรตอีกต่อไป"],
-  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ให้คะแนนเพียงบางส่วนของความยาว และ BD-rate ต้องใช้คะแนนของวิดีโอทั้งเรื่อง"],
-  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["นำวิดีโอ {count} รายการออก: ตอนนี้ให้คะแนนเพียงบางส่วนของความยาว และ BD-rate ต้องใช้คะแนนของวิดีโอทั้งเรื่อง"],
+  "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ให้คะแนนเพียงบางส่วนของความยาว และยังไม่ได้อ่านบิตเรตของส่วนนั้น"],
+  "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["นำวิดีโอ {count} รายการออก: ตอนนี้ให้คะแนนเพียงบางส่วนของความยาว และยังไม่ได้อ่านบิตเรตของส่วนนั้น"],
   "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: เป็นการทดสอบความละเอียด คือวิดีโออ้างอิงที่ปรับขนาด ไม่มีบิตเรตของตัวเอง"],
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["นำวิดีโอ {count} รายการออก: ตอนนี้เป็นการทดสอบความละเอียด คือวิดีโออ้างอิงที่ปรับขนาด ไม่มีบิตเรตของตัวเอง"],
   "{count} video not added; hover here for why.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ วางเมาส์ที่นี่เพื่อดูเหตุผล"],
@@ -1765,6 +1770,6 @@
   "Starts by itself once {count} video is read": ["จะเริ่มเองเมื่ออ่านวิดีโอ {count} รายการเสร็จ"],
   "Starts by itself once {count} video is lined up with the reference": ["เริ่มเองเมื่อจัดแนววิดีโอ {count} รายการกับต้นฉบับแล้ว"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["กำลังตรวจว่าวิดีโอทดสอบ {count} รายการตรงกับต้นฉบับอย่างไร ({percent}%)"],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["วิดีโอทดสอบ {count} รายการตรงกับต้นฉบับตั้งแต่ต้น: ให้คะแนนช่วงที่มีร่วมกันของแต่ละรายการ"]
+  "{count} test video lines up with the reference: its common length is scored.": ["วิดีโอทดสอบ {count} รายการตรงกับต้นฉบับ: ให้คะแนนช่วงที่มีร่วมกันของแต่ละรายการ"]
  }
 }

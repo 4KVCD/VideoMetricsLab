@@ -46,10 +46,34 @@ struct FrameRange {
     long long decode_start = 0;           // the first frame decoded
     std::optional<long long> decode_end;  // the first frame not decoded; none: to the end
 
+    // Each video's lead (VmafOptions::source_lead_frames, test_lead_frames):
+    // the frames at its start passed over before the two are paired. The
+    // frames above stay the reference's (with_leads): its frame N pairs with
+    // the test video's N - source_lead + test_lead, from the reference's lead
+    // on.
+    long long source_lead = 0;
+    long long test_lead = 0;
+
     // Whether it is the whole video, as a run without a range compares it.
     bool whole() const { return start == 0 && !end; }
+    bool has_lead() const { return source_lead != 0 || test_lead != 0; }
+    // How far the test video's frame numbers are from the reference's.
+    long long test_shift() const { return test_lead - source_lead; }
     bool operator==(const FrameRange&) const = default;
 };
+
+// `range` (the reference's frames) with each video's lead: it starts, and
+// decodes, at the reference's lead at the earliest (a multiple of `step`
+// still), so that no frame of either lead reaches the metrics that look
+// around (VMAF's motion, XPSNR, CVVDP).
+FrameRange with_leads(FrameRange range, long long source_lead, long long test_lead, int step);
+
+// One video's own frames of `range`, numbered from that video's first frame:
+// every frame of it moved on by `shift`, and no lead left. What its trim, its
+// seek and its decoder's passing over count.
+FrameRange video_frames(const FrameRange& range, long long shift);
+inline FrameRange source_frames(const FrameRange& range) { return video_frames(range, 0); }
+inline FrameRange test_frames(const FrameRange& range) { return video_frames(range, range.test_shift()); }
 
 // The frames of seconds [first_second, end_second) (end_second 0: to the
 // end) at the reference's `fps`, for a run scoring every `step`-th frame.

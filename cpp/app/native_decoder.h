@@ -155,6 +155,9 @@ private:
     // The size the source is scaled down to, when it is.
     std::optional<Size> scale_to_;
     bool gpu_decoding_ = true;
+    // How far the video's frames are from the reference's (side_lead), as a
+    // time: its frames' times are counted on the reference's.
+    std::int64_t lead_ns_ = 0;
 
     mutable std::mutex mutex_;
     std::condition_variable changed_;

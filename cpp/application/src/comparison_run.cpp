@@ -11,11 +11,15 @@
 #include <utility>
 
 #include "vml/app_log.h"
+#include "vml/bd_rate_report.h"
+#include "vml/bitrate_store.h"
 #include "vml/deadlines.h"
+#include "vml/file_fingerprint.h"
 #include "vml/frame_pairing.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/metric_cache.h"
+#include "vml/number_format.h"
 #include "vml/perceptual.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
@@ -259,6 +263,8 @@ public:
           fake_(request.fake),
           environment_(std::move(request.environment)),
           read_whole_files_(request.read_whole_files),
+          bitrate_folder_(request.saved_bitrate_folder),
+          read_saved_bitrate_(request.read_saved_bitrate),
           video_timeout_(request.video_timeout),
           count_frames_(frame_counter()),
           saved_(request.fake == FakeRun::none ? std::move(request.saved) : std::vector<SavedRun>()),
@@ -346,27 +352,85 @@ private:
             }
             const SavedRun& saved = saved_[index];
             const ComparisonResult& result = *saved.result;
-            if (!result.frames_short || result.frames_short->counted()) {
-                continue;
-            }
-            FramesShort counts;
+            SavedCounted changed{index, std::nullopt, std::nullopt};
             try {
-                counts =
-                    count_frames_short(*result.frames_short, result.source_info, result.distorted_info, count_frames_);
+                if (result.frames_short && !result.frames_short->counted()) {
+                    const FramesShort counts = count_frames_short(*result.frames_short, result.source_info,
+                                                                  result.distorted_info, count_frames_);
+                    if (counts.counted()) {  // else its files could not be read: counted again next time
+                        changed.counts = counts;
+                    }
+                }
+                // Scores of a part saved before their part's bitrate was read (KI-31).
+                if (const std::optional<std::pair<long long, long long>> part = scored_test_frames(result);
+                    part && !result.scored_bit_rate) {
+                    try {
+                        changed.scored_bit_rate = part_rate(result.distorted_info, part->first, part->second, cancel_);
+                    } catch (const BitrateError& error) {
+                        logger.warning(std::string("The bitrate of a saved run's part could not be read: ") +
+                                       error.what());
+                    }
+                }
             } catch (const Cancelled&) {
                 tell_cancelled();
                 return;
             }
-            if (!counts.counted()) {
-                continue;  // its files could not be read: counted again next time
+            if (!changed.counts && !changed.scored_bit_rate) {
+                continue;
             }
-            on_event_(SavedCounted{index, counts});
+            on_event_(changed);
             if (saved.save) {
                 auto counted = std::make_shared<ComparisonResult>(result);  // the one copy the save needs
-                counted->frames_short = counts;
+                if (changed.counts) {
+                    counted->frames_short = changed.counts;
+                }
+                if (changed.scored_bit_rate) {
+                    counted->scored_bit_rate = changed.scored_bit_rate;
+                }
                 saving_.save_quietly(*saved.save, std::move(counted));
             }
         }
+    }
+
+    // The bits per second of the test video's frames [first, end): its packets
+    // as the Bitrate Viewer saved them where they are, else read with ffprobe
+    // and saved (KI-31). A raw stream is always read, as the Bitrate Viewer
+    // reads it. Read, with no packets of the part to rate it by: 0, saved as
+    // such, so that the file isn't read again at each load (#365's review: a
+    // film read whole over a share takes half a minute). A read that fails
+    // (BitrateError: the file away, a share dropped) is tried again.
+    std::optional<long long> part_rate(const VideoInfo& test, long long first, long long end,
+                                       const CancelToken& cancel) const {
+        const std::string content = test.is_raw_stream() ? std::string() : sampled_file_hash(test.path).value_or("");
+        if (!bitrate_folder_.empty() && read_saved_bitrate_ && !content.empty()) {
+            if (std::optional<SavedBitrate> kept = load_saved_bitrate(bitrate_folder_, content, test.path)) {
+                return part_bit_rate(kept->data, first, end, test.fps).value_or(0);
+            }
+        }
+        // Only the part's packets, with a margin, after the first ones (where the first frame is): a run of ten
+        // seconds of a film does not read the whole film. A raw stream, timed by counting its packets, and AV2,
+        // read by the app, are read whole.
+        if (test.fps > 0 && !test.is_raw_stream() && test.codec_name != "av2") {
+            const BitrateData head = analyze_video_bitrate(environment_.ffprobe, test, cancel, {}, "%+#32");
+            const double base = first_frame_time(head);
+            const std::string to =
+                format_fixed(base + static_cast<double>(end) / test.fps + 2.0, 3);
+            // A seek lands on a keyframe near its time, which may come after it: from further back until the
+            // part's first frame is read, then from the start.
+            for (double back = 2.0;; back *= 4) {
+                const double from = base + static_cast<double>(first) / test.fps - back;
+                const BitrateData part = analyze_video_bitrate(environment_.ffprobe, test, cancel, {},
+                                                               (from > 0 ? format_fixed(from, 3) : "") + "%" + to);
+                const bool reached = std::ranges::any_of(part.times, [&](double time) {
+                    return std::llround((time - base) * test.fps) <= first;
+                });
+                if (reached || from <= 0) {
+                    return part_bit_rate(part, first, end, test.fps, base).value_or(0);
+                }
+            }
+        }
+        const BitrateData data = analyze_video_bitrate(environment_.ffprobe, test, cancel);
+        return part_bit_rate(data, first, end, test.fps).value_or(0);
     }
 
     // The counts files state, always (they cost nothing); whole files read
@@ -482,6 +546,10 @@ private:
         };
         events.cancelled = [this] { tell_cancelled(); };
         events.count_frames = count_frames_;
+        if (fake_ == FakeRun::none) {
+            events.part_bit_rate = [this](const VideoInfo& test, long long first, long long end,
+                                          const CancelToken& cancel) { return part_rate(test, first, end, cancel); };
+        }
         return events;
     }
 
@@ -550,6 +618,8 @@ private:
     const FakeRun fake_;
     const RunEnvironment environment_;
     const bool read_whole_files_;
+    const std::filesystem::path bitrate_folder_;  // the saved bitrate's (empty: none read or saved)
+    const bool read_saved_bitrate_;
     const std::optional<double> video_timeout_;
     const FrameCounter count_frames_;                     // before the scheduler, whose events take it
     const std::vector<SavedRun> saved_;                   // the request's

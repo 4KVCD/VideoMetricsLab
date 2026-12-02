@@ -29,8 +29,11 @@ long long whole_video_frames(const FrameComparison& comparison, VmafOptions opti
     options.range_in_frames = false;
     options.range_in_milliseconds = false;
     const bool resample = comparison.resample_target.has_value();
-    return estimate_total_frames(resample ? comparison.source_info : comparison.distorted_info, options,
-                                 resample ? nullptr : &comparison.source_info);
+    // The reference first: each video's lead is taken from its own frames. Frames are the reference's
+    // (frame_range.h): the pairs start at its lead, so the last is that many past their count.
+    const long long lead = resample ? 0 : std::max(0LL, options.source_lead_frames);
+    return lead +
+           estimate_total_frames(comparison.source_info, options, resample ? nullptr : &comparison.distorted_info);
 }
 
 }  // namespace
@@ -112,6 +115,10 @@ std::optional<FrameComparisonEntry> MainWindow::frame_comparison_entry(const Row
     comparison.frame_count = whole_video_frames(comparison, options);
     comparison.auto_crop_pending = detects_black_bars(options.crop_mode);
     comparison.test_full_frame = options.crop_mode == CropMode::source_only;
+    if (!resample) {
+        comparison.source_lead = std::max(0LL, options.source_lead_frames);
+        comparison.distorted_lead = std::max(0LL, options.test_lead_frames);
+    }
     if (options.crop_mode == CropMode::manual) {
         try {
             comparison.source_crop = box_from_edges(options.manual_source_crop, comparison.source_info, "the source");

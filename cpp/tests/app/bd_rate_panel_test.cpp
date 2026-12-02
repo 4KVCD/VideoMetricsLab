@@ -322,7 +322,7 @@ TEST(BdRatePanel, SaysWhyEachVideoIsLeftOut) {
     EXPECT_EQ(listed[3], "q42.mkv (reference clip.y4m, bitrate unknown)");
     EXPECT_TRUE(panel.anchor.sources.empty());
     EXPECT_EQ(panel.anchor.note->text(), "2 videos not added: they were scored over part of their length, and "
-                                         "BD-rate needs the whole videos' scores.");
+                                         "those parts' bitrates have not been read.");
     // The reason again (a narrow window cuts the line off), and their names
     EXPECT_EQ(panel.anchor.note->toolTip(), panel.anchor.note->text() + "\nq32.mkv\nq37.mkv");
 
@@ -339,16 +339,16 @@ TEST(BdRatePanel, SaysWhyEachVideoIsLeftOut) {
     EXPECT_EQ(panel.anchor.note->toolTip(),
               "1 video not added: it is a resolution test, the reference resized, with no bitrate of its own.\n"
               "q37.mkv\n\n"
-              "1 video not added: it was scored over part of its length, and BD-rate needs the whole video's "
-              "scores.\nq32.mkv\n\n"
+              "1 video not added: it was scored over part of its length, and that part's bitrate has not been "
+              "read.\nq32.mkv\n\n"
               "1 video not added: its bitrate is not known.\nq42.mkv");
 
     // An added video scored again over a range is taken out, saying so.
     runs[0] = of_a_range(runs[0]);
     panel.bring_videos_up_to_date();
     EXPECT_TRUE(panel.anchor.sources.empty());
-    EXPECT_EQ(panel.anchor.note->text(), "1 video taken out: it is now scored over part of its length, and BD-rate "
-                                         "needs the whole video's scores.");
+    EXPECT_EQ(panel.anchor.note->text(), "1 video taken out: it is now scored over part of its length, and that "
+                                         "part's bitrate has not been read.");
     EXPECT_EQ(panel.anchor.note->toolTip(), panel.anchor.note->text() + "\nq27.mkv");
 }
 

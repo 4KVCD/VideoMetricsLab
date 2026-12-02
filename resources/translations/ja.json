@@ -1608,10 +1608,15 @@
   "Not sure how these line up: no offset was found at both ends. Not scored.": "どう一致するか不明です: 両端でずれが見つかりませんでした。スコアは付けていません。",
   "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "一致するか不明です: 片方の端は最初から一致しましたが、もう一方は判断できませんでした（黒画面、クレジット、静止画）。共通の長さをあえてスコア化しない限り、スコアは付けません。",
   "Score the common length anyway": "それでも共通の長さをスコア化",
-  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "リファレンスより {seconds} 早く始まります: ずれへの対応は今後のバージョンで行います。スコアは付けていません。",
-  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "リファレンスより {seconds} 遅く始まります: ずれへの対応は今後のバージョンで行います。スコアは付けていません。",
+  "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines up. The common length is scored: {length}.": "リファレンスより {seconds} 早く始まります: リファレンスの最初のフレームを飛ばし、残りは一致します。共通の長さをスコア化します: {length}。",
+  "The lead passes the end of one of the videos.": "先頭スキップがいずれかの動画の終わりを超えています。",
+  "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if comparing only a part they share.": "先頭スキップ後の長さが一致しません（{source} 秒と {test} 秒）。共通部分だけを比較する場合は、両方のファイル内に収まる範囲を設定してください。",
+  "lined up: offset": "位置合わせ済み: ずれ",
+  "Lead (frames):": "先頭スキップ（フレーム）:",
+  "The frames passed over at the start of each video before the two are compared: a test video that starts 36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the range, the scores and Video Compare. A test video of another length is lined up by its content, which sets it.": "比較の前に各動画の先頭で飛ばすフレーム数です。リファレンスより 36 フレーム遅く始まるテスト動画の先頭スキップは 36 です。フレームは引き続きリファレンスの番号で数えます（範囲、スコア、Video Compare）。長さの異なるテスト動画は内容で位置合わせされ、それがこの値を設定します。",
+  "Starts {seconds} later than the reference: its first frames are passed over, and the rest lines up. The common length is scored: {length}.": "リファレンスより {seconds} 遅く始まります: 最初のフレームを飛ばし、残りは一致します。共通の長さをスコア化します: {length}。",
   "Uncheck it to calculate the others.": "チェックを外して他の動画を計算してください。",
-  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "テスト動画がリファレンスより長いか短い場合、VideoMetricsLab はその始まりと終わりをリファレンスの中で探します。両方が最初から同じ映像なら、共通の長さをスコア化します。そうでなければ、行に見つかった内容（ずれ、途中で抜けたフレーム、一致なし）が表示され、その動画はスコア化されません。\n\n確認はペアごとに一度行い、保存済みの結果と一緒に保存します。各動画の短い部分をいくつか読みますが、シークでフレームを見つけられない動画は全体を読みます。\n\nオフにすると、そのような動画には両方の動画に収まる範囲が必要です。",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, or from an offset (one starts later), the length they have in common is scored, the offset passed over. Otherwise the row says what was found (frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "テスト動画がリファレンスより長いか短い場合、VideoMetricsLab はその始まりと終わりをリファレンスの中で探します。両方が最初から、またはずれ（一方が遅れて始まる）の後から同じ映像なら、ずれを飛ばして共通の長さをスコア化します。そうでなければ、行に見つかった内容（途中で抜けたフレーム、一致なし）が表示され、その動画はスコア化されません。\n\n確認はペアごとに一度行い、保存済みの結果と一緒に保存します。各動画の短い部分をいくつか読みますが、シークでフレームを見つけられない動画は全体を読みます。\n\nオフにすると、そのような動画には両方の動画に収まる範囲が必要です。",
   "alignment check failed": "位置合わせに失敗",
   "alignment check stopped": "位置合わせを中止",
   "checking alignment...": "位置合わせを確認中...",
@@ -1630,8 +1635,8 @@
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
   "{count} video taken out: its bitrate is no longer known.": ["{count} 本の動画を外しました: ビットレートが不明になりました。"],
-  "{count} video not added: it was scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} 本の動画を追加しませんでした: 長さの一部で採点されており、BD-rate には動画全体のスコアが必要です。"],
-  "{count} video taken out: it is now scored over part of its length, and BD-rate needs the whole video's scores.": ["{count} 本の動画を外しました: 長さの一部で採点されるようになり、BD-rate には動画全体のスコアが必要です。"],
+  "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 本の動画を追加しませんでした: 長さの一部でスコア化されており、その部分のビットレートはまだ読み取っていません。"],
+  "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} 本の動画を外しました: 長さの一部でスコア化されるようになり、その部分のビットレートはまだ読み取っていません。"],
   "{count} video not added: it is a resolution test, the reference resized, with no bitrate of its own.": ["{count} 本の動画を追加しませんでした: 解像度テスト (リサイズしたリファレンス) で、独自のビットレートがありません。"],
   "{count} video taken out: it is now a resolution test, the reference resized, with no bitrate of its own.": ["{count} 本の動画を外しました: 解像度テスト (リサイズしたリファレンス) になり、独自のビットレートがありません。"],
   "{count} video not added; hover here for why.": ["{count} 本の動画を追加しませんでした。理由はここにポインターを置くと表示されます。"],
@@ -1765,6 +1770,6 @@
   "Starts by itself once {count} video is read": ["{count} 本の動画を読み込み終えると自動で始まります"],
   "Starts by itself once {count} video is lined up with the reference": ["{count} 本の動画がリファレンスと位置合わせされると自動で開始します"],
   "Checking how {count} test video lines up with the reference ({percent}%).": ["{count} 本のテスト動画がリファレンスとどう一致するか確認しています（{percent}%）。"],
-  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 本のテスト動画が最初からリファレンスと一致します: それぞれの共通の長さをスコア化します。"]
+  "{count} test video lines up with the reference: its common length is scored.": ["{count} 本のテスト動画がリファレンスと一致します: それぞれの共通の長さをスコア化します。"]
  }
 }

@@ -112,7 +112,12 @@ FrameComparison FrameComparison::from_result(const ComparisonResult& result) {
     comparison.scale_algorithm = result.scale_algorithm;
     comparison.resample_target = result.resample_target;
     comparison.fps = result.fps;
-    comparison.frame_count = result.compared_frame_count;
+    // Frames are the reference's (frame_range.h): with its lead, the pairs start there, and the last is that
+    // many past their count.
+    comparison.frame_count =
+        result.compared_frame_count + (result.resample_target ? 0 : std::max(0LL, result.source_lead_frames));
+    comparison.source_lead = result.source_lead_frames;
+    comparison.distorted_lead = result.test_lead_frames;
     read_with_shared_colours(comparison);
     return comparison;
 }
@@ -141,6 +146,13 @@ const std::filesystem::path& frame_input_path(const FrameComparison& comparison,
 const VideoInfo& frame_video_info(const FrameComparison& comparison, FrameSide side) {
     return side == FrameSide::source || comparison.resample_target ? comparison.source_info
                                                                    : comparison.distorted_info;
+}
+
+long long side_lead(const FrameComparison& comparison, FrameSide side) {
+    if (comparison.resample_target || side == FrameSide::source) {
+        return 0;
+    }
+    return std::max(0LL, comparison.distorted_lead) - std::max(0LL, comparison.source_lead);
 }
 
 double seek_seconds(const VideoInfo& info, long long frame, double fps) {
@@ -427,8 +439,10 @@ std::vector<std::string> build_frame_command(const std::string& ffmpeg, const Fr
 }
 
 std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
-                              long long frame, const CancelToken& cancel, const PreviewColorSettings& colors,
+                              long long pair_frame, const CancelToken& cancel, const PreviewColorSettings& colors,
                               PngEncoding png) {
+    // The test video's own frame; its first where the reference's is before it (a test that starts later).
+    const long long frame = pair_frame < 0 ? pair_frame : std::max(0LL, video_frame(comparison, side, pair_frame));
     const std::filesystem::path& path = frame_input_path(comparison, side);
     std::error_code error;
     if (!std::filesystem::is_regular_file(path, error)) {

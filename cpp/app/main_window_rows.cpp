@@ -1181,10 +1181,9 @@ void MainWindow::refresh_length_note(bool whole) {
                            ? ntr("Checking how {count} test video lines up with the reference ({percent}%).",
                                  "Checking how {count} test videos line up with the reference ({percent}%).",
                                  checking, {{"percent", checked_percent}})
-                           : ntr("{count} test video lines up with the reference from the start: its common length "
-                                 "is scored.",
-                                 "{count} test videos line up with the reference from the start: each one's common "
-                                 "length is scored.",
+                           : ntr("{count} test video lines up with the reference: its common length is scored.",
+                                 "{count} test videos line up with the reference: each one's common length is "
+                                 "scored.",
                                  good);
         length_note_tip_ = lines.join("\n");
     } else {

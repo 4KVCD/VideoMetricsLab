@@ -35,10 +35,13 @@ struct PairAlignmentRequest {
 struct PairAlignment {
     Alignment alignment;
     bool from_saved = false;  // read back, not checked now
-    // The range that scores the common length: aligned only. (Uncertain and
-    // common_length_safe: offered, not taken; common_length_range.)
+    // The range that scores the common length, counted after `leads`: aligned
+    // and offset (aligned_range). (Uncertain and common_length_safe: offered,
+    // not taken; common_length_range.)
     std::optional<ComparedRange> common;
     std::string message;  // alignment_message
+    // Each video's lead, with `common`: both 0 for aligned (alignment_leads).
+    AlignmentLeads leads;
 };
 
 // Whether a pair gets an alignment check before a run of its whole lengths

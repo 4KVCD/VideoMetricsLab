@@ -347,7 +347,20 @@ void add_video_record(Json& entry, const RunFacts* facts, const ComparisonResult
         // test video is the reference's own. A range of all of the test
         // video's frames (scores_cover_whole_test: a pair lined up by
         // content, its shorter test video scored in full) is its whole file.
-        entry["whole_file"] = !scores_of_a_range(*result) || scores_cover_whole_test(*result);
+        // A resolution test's scores too (frames_scored_of_test): BD-rate leaves it out, but its scores
+        // may be of a range (#365's review).
+        entry["whole_file"] = !frames_scored_of_test(*result).has_value();
+        if (const std::optional<std::pair<long long, long long>> part = scored_test_frames(*result)) {
+            // A part of it (a range, or its lead: KI-31): the bits per second of that part's video
+            // packets, which BD-rate rates it by; null where they were not read.
+            entry["scored_bit_rate"] = result->scored_bit_rate ? Json(*result->scored_bit_rate) : Json(nullptr);
+        }
+        if (result->has_lead()) {
+            // Only with a lead (content alignment's offset, --source-lead,
+            // --test-lead): the scores' frame N is the reference's, compared
+            // with the test video's N - source + test.
+            entry["lead_frames"] = Json{{"source", result->source_lead_frames}, {"test", result->test_lead_frames}};
+        }
         entry["resolution_test"] = result->resample_target ? Json{{"label", result->resample_target->label},
                                                                    {"width", result->resample_target->width},
                                                                    {"scaler", result->resample_target->scaler}}

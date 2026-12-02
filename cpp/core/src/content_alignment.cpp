@@ -307,6 +307,37 @@ std::optional<ComparedRange> common_length_range(const Alignment& alignment, con
     return ComparedRange{0, end, true};
 }
 
+std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment) {
+    if (alignment.outcome == Alignment::Outcome::aligned) {
+        return AlignmentLeads{};
+    }
+    if (alignment.outcome != Alignment::Outcome::offset || alignment.offset == 0) {
+        return std::nullopt;
+    }
+    return AlignmentLeads{std::max(0LL, -alignment.offset), std::max(0LL, alignment.offset)};
+}
+
+std::optional<ComparedRange> aligned_range(const Alignment& alignment, const VideoInfo& reference,
+                                           const VideoInfo& test) {
+    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    if (!leads) {
+        return std::nullopt;
+    }
+    const long long shorter = std::min(reference.estimated_frame_count() - leads->source,
+                                       test.estimated_frame_count() - leads->test);
+    const long long found = alignment.common_frames > 0
+                                ? alignment.common_frames
+                                : std::min(alignment.reference_frames - leads->source,
+                                           alignment.test_frames - leads->test);
+    // Never past the frames found: a run expects every frame of its range. The range counts the
+    // reference's frames (frame_range.h): from its lead.
+    const long long common = std::min(found, shorter);
+    if (common <= 0) {
+        return std::nullopt;
+    }
+    return ComparedRange{leads->source, leads->source + common, true};
+}
+
 std::string alignment_message(const Alignment& alignment) {
     // Times and numbers only in what changes, so that the window finds each sentence among its
     // translations (tr_message); the frames are in the JSON.
@@ -326,10 +357,18 @@ std::string alignment_message(const Alignment& alignment) {
             }
             return "Lines up with the reference from the start. The common length is scored: " + common + ".";
         }
-        case Alignment::Outcome::offset:
+        case Alignment::Outcome::offset: {
+            const std::string common =
+                format_hms(fps > 0 ? static_cast<double>(alignment.common_frames) / fps : 0.0, 3);
+            if (alignment.offset > 0) {
+                return "Starts " + seconds_text(alignment.offset, fps) +
+                       " later than the reference: its first frames are passed over, and the rest lines up. The "
+                       "common length is scored: " + common + ".";
+            }
             return "Starts " + seconds_text(alignment.offset, fps) +
-                   (alignment.offset > 0 ? " later" : " earlier") +
-                   " than the reference: offsets come in a later version. Not scored.";
+                   " earlier than the reference: the reference's first frames are passed over, and the rest lines "
+                   "up. The common length is scored: " + common + ".";
+        }
         case Alignment::Outcome::drift: {
             const long long change = alignment.end_offset.value_or(alignment.offset) - alignment.offset;
             const long long from = alignment.drift_between ? alignment.drift_between->first : 0;
@@ -915,6 +954,9 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     }
     if (common_length_safe(alignment)) {
         alignment.common_frames = std::max(0LL, std::min(alignment.reference_frames, alignment.test_frames));
+    } else if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
+        alignment.common_frames = std::max(
+            0LL, std::min(alignment.reference_frames - leads->source, alignment.test_frames - leads->test));
     }
     tell(alignment_message(alignment));
     alignment.seconds = seconds_since(began);

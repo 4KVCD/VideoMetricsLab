@@ -793,7 +793,7 @@ PairScores score_decoded_hdr(const VideoInfo& source, const VideoInfo& distorted
     if ((test_vvdec || reference_vvdec) && on_vvdec_opening) {
         on_vvdec_opening();
     }
-    plan_pair_seek(plans, distorted, source, range.decode_start, ffmpeg, ffprobe, cancel);
+    plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
     // AMD's decoder hands its pictures over on the GPU where nothing beside
     // reads them in system memory (pass_may_hand_over); NVIDIA's always does.
     const bool hand_over = pass_may_hand_over(plan);

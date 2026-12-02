@@ -297,7 +297,10 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
     };
     const auto whole = video.find("whole_file");
     const bool whole_said = whole != video.end() && whole->is_boolean();
-    if (whole_said && *whole == false) {
+    // A part, rated by its own bitrate where the entry has it (scored_bit_rate, KI-31).
+    const auto part_rate = video.find("scored_bit_rate");
+    const bool part_rated = part_rate != video.end() && part_rate->is_number() && part_rate->get<double>() > 0;
+    if (whole_said && *whole == false && !part_rated) {
         return std::nullopt;
     }
     if (marked("resolution_test") || marked("variant_of")) {
@@ -307,7 +310,7 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
         // {"whole": true, ...} for the whole file; a part's has "whole": false. An entry's own
         // whole_file says it first: a range of all of the test video's frames is its whole file
         // (scores_cover_whole_test).
-        if (const auto range = settings->find("range"); !whole_said && range != settings->end() &&
+        if (const auto range = settings->find("range"); !whole_said && !part_rated && range != settings->end() &&
                                                          range->is_object() && !range->value("whole", true)) {
             return std::nullopt;
         }
@@ -317,7 +320,7 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
             return std::nullopt;
         }
     }
-    const auto rate = video.find("bit_rate");
+    const auto rate = part_rated ? part_rate : video.find("bit_rate");
     const auto reference = video.find("reference");
     if (rate == video.end() || !rate->is_number() || rate->get<double>() <= 0 || reference == video.end() ||
         !reference->is_string()) {
@@ -327,7 +330,7 @@ std::optional<RateTable::Encode> document_encode(const nlohmann::json& video, co
     encode.reference = reference->get<std::string>();
     encode.sequence = platform::path_text(platform::path_from_text(encode.reference).stem());
     encode.kbps = rate->get<double>() / 1000;
-    if (video.value("bit_rate_of", nlohmann::json()) == "file") {
+    if (!part_rated && video.value("bit_rate_of", nlohmann::json()) == "file") {
         const auto path = video.find("path");
         encode.whole_file_video = path != video.end() && path->is_string()
                                       ? platform::path_text(platform::path_from_text(path->get<std::string>()).filename())
@@ -467,6 +470,7 @@ std::string rate_table_csv(const RateTable& table) {
 }
 
 bool metric_covers_whole_test(const ComparisonResult& result, const std::string& key) {
+    const long long shift = result.test_lead_frames - result.source_lead_frames;
     // The metric's frames (range_frames: [start, end], null to the end) from the test video's first to its
     // last within durations_match's tolerance (a tenth of a second or two frames): an aligned pair's common
     // length, where the test is the shorter video, is all of it. CVVDP scores whole seconds, so its part of
@@ -479,13 +483,14 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     const MetricProvenance& provenance = scored != nullptr ? scored->provenance : whole->provenance;
     const auto marked = provenance.parameters.find("range_frames");
     if (marked == provenance.parameters.end()) {
-        return true;  // the whole video
+        return shift <= 0;  // the whole video, unless the test video's lead passes over its start
     }
     const VideoInfo& test = result.distorted_info;
     const double fps = test.fps > 0 ? test.fps : result.fps;
     const nlohmann::json range = nlohmann::json::parse(marked->second, nullptr, false);
+    // The frames are the reference's: the test video's are `shift` on (its leads).
     if (fps <= 0 || !range.is_array() || range.size() != 2 || !range[0].is_number_integer() ||
-        range[0].get<long long>() != 0) {
+        range[0].get<long long>() + shift != 0) {
         return false;
     }
     if (!range[1].is_number_integer()) {
@@ -499,7 +504,7 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
         end = std::min(frames, seconds_end.value_or(frames));
     }
     const long long tolerance = std::max(2LL, std::llround(0.1 * fps));
-    return range[1].get<long long>() >= end - tolerance;
+    return range[1].get<long long>() + shift >= end - tolerance;
 }
 
 bool scores_cover_whole_test(const ComparisonResult& result) {
@@ -515,10 +520,128 @@ RateRefusal rate_refusal(const ComparisonResult& result) {
     }
     // Each metric judged by its own range (CVVDP's whole seconds): one run's scores are of one range, so
     // a score of only a part of the video makes the result a part's, as a whole.
-    if (scores_of_a_range(result) && !scores_cover_whole_test(result)) {
-        return RateRefusal::range;
+    // Of a part (a range, or a lead): rated by that part's own bitrate, where it was read.
+    if (scored_test_frames(result)) {
+        return result.scored_bit_rate.value_or(0) > 0 ? RateRefusal::none : RateRefusal::range;
     }
     return result.distorted_info.bit_rate > 0 ? RateRefusal::none : RateRefusal::no_bitrate;
+}
+
+std::optional<std::pair<long long, long long>> scored_test_frames(const ComparisonResult& result) {
+    if (result.resample_target) {
+        return std::nullopt;
+    }
+    return frames_scored_of_test(result);
+}
+
+std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result) {
+    // Each metric judged by its own range, in the test video's frames (scores_cover_whole_test); with no
+    // scores, by the leads alone.
+    const long long shift = result.test_lead_frames - result.source_lead_frames;
+    if (result.metric_results.keys().empty() ? shift <= 0 : scores_cover_whole_test(result)) {
+        return std::nullopt;
+    }
+    const VideoInfo& test = result.distorted_info;
+    const double fps = test.fps > 0 ? test.fps : result.fps;
+    const long long frames = test.estimated_frame_count();
+    // The frame metrics' range where there is one (they share it), else CVVDP's seconds.
+    std::optional<std::pair<long long, std::optional<long long>>> range;
+    for (const std::string& key : result.metric_results.keys()) {
+        const FrameMetricResult* scored = result.metric_results.frame(key);
+        const MetricProvenance& provenance =
+            scored != nullptr ? scored->provenance : result.metric_results.sequence(key)->provenance;
+        const auto marked = provenance.parameters.find("range_frames");
+        if (marked == provenance.parameters.end()) {
+            if (scored != nullptr) {
+                range = std::pair(0LL, std::nullopt);  // the whole (after the lead)
+                break;
+            }
+            continue;
+        }
+        const nlohmann::json frames_json = nlohmann::json::parse(marked->second, nullptr, false);
+        if (!frames_json.is_array() || frames_json.size() != 2 || !frames_json[0].is_number_integer()) {
+            continue;
+        }
+        const std::optional<long long> end =
+            frames_json[1].is_number_integer() ? std::optional(frames_json[1].get<long long>()) : std::nullopt;
+        if (scored != nullptr) {
+            range = std::pair(frames_json[0].get<long long>(), end);
+            break;
+        }
+        if (!range && fps > 0) {
+            if (const std::optional<std::pair<long long, long long>> seconds = scored_seconds(provenance, fps)) {
+                const auto [first, after] = compared_frames(ComparedRange{seconds->first, seconds->second}, fps);
+                range = std::pair(first, after);
+            }
+        }
+    }
+    if (!range) {
+        range = std::pair(0LL, std::nullopt);
+    }
+    // The scores' frames are the reference's: the test video's own are `shift` on (frame_range.h).
+    const long long first = std::max(0LL, range->first + shift);
+    const long long end = range->second ? *range->second + shift : frames;
+    if (end <= first) {
+        return std::nullopt;
+    }
+    return std::pair(first, frames > 0 ? std::min(end, std::max(frames, first + 1)) : end);
+}
+
+double first_frame_time(const BitrateData& data) {
+    const bool hidden = !data.times.empty() && data.times.front() < 0;
+    for (const double time : data.times) {
+        if (!hidden || time >= 0) {
+            return time;
+        }
+    }
+    return data.times.empty() ? 0.0 : data.times.front();
+}
+
+std::optional<long long> part_bit_rate(const BitrateData& data, long long first, long long end, double fps,
+                                       std::optional<double> first_frame_time_given) {
+    first = std::max(0LL, first);
+    if (end <= first) {
+        return std::nullopt;
+    }
+    const double base = first_frame_time_given.value_or(first_frame_time(data));
+    long long bytes = 0;
+    double seconds = 0;
+    long long frames = 0;
+    std::optional<double> earliest;
+    std::optional<double> latest;
+    // Counted once, not per packet (#365's review: a whole film's packets made that quadratic).
+    const long long hidden = fps > 0 ? 0
+                                     : static_cast<long long>(std::ranges::count_if(
+                                           data.times, [base](double time) { return time < base; }));
+    for (std::size_t i = 0; i < data.times.size(); ++i) {
+        // The packet's frame: by its time where the rate is known, else by its place after the hidden ones.
+        const long long frame =
+            fps > 0 ? std::llround((data.times[i] - base) * fps) : static_cast<long long>(i) - hidden;
+        if (frame < first || frame >= end) {
+            continue;
+        }
+        bytes += data.sizes[i];
+        seconds += data.durations[i];
+        ++frames;
+        earliest = std::min(earliest.value_or(data.times[i]), data.times[i]);
+        latest = std::max(latest.value_or(data.times[i]), data.times[i]);
+    }
+    if (frames == 0) {
+        return std::nullopt;
+    }
+    if (fps > 0) {
+        // The frames last a frame each: a container's durations may be rounded (Matroska holds them to the
+        // millisecond: 0.042 s for 1/24 s), which put a part's rate 0.8 % low at 24 fps.
+        seconds = static_cast<double>(frames) / fps;
+    }
+    if (seconds <= 0 && frames > 1) {
+        // No durations: from the first frame's start to the last's.
+        seconds = (*latest - *earliest) * static_cast<double>(frames) / static_cast<double>(frames - 1);
+    }
+    if (seconds <= 0) {
+        return std::nullopt;
+    }
+    return std::llround(static_cast<double>(bytes) * 8 / seconds);
 }
 
 std::string rate_refusal_reason(RateRefusal refusal) {
@@ -526,7 +649,7 @@ std::string rate_refusal_reason(RateRefusal refusal) {
         case RateRefusal::resolution_test:
             return "it is a resolution test, the reference resized, with no bitrate of its own";
         case RateRefusal::range:
-            return "it was scored over part of its length, and BD-rate needs the whole video's scores";
+            return "it was scored over part of its length, and that part's bitrate has not been read";
         case RateRefusal::no_bitrate:
             return "its bitrate is not known";
         case RateRefusal::none:
@@ -536,7 +659,10 @@ std::string rate_refusal_reason(RateRefusal refusal) {
 }
 
 long long rate_of_scores(const ComparisonResult& result) {
-    return rate_refusal(result) == RateRefusal::none ? result.distorted_info.bit_rate : 0;
+    if (rate_refusal(result) != RateRefusal::none) {
+        return 0;
+    }
+    return scored_test_frames(result) ? result.scored_bit_rate.value_or(0) : result.distorted_info.bit_rate;
 }
 
 std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
@@ -548,7 +674,8 @@ std::optional<RateTable::Encode> rate_encode(const ComparisonResult& result) {
     encode.sequence = platform::path_text(result.source.stem());
     encode.reference = platform::path_text(result.source);
     encode.kbps = static_cast<double>(bits_per_second) / 1000;
-    if (result.distorted_info.bit_rate_whole_file) {
+    // A part's rate is of its video packets alone.
+    if (result.distorted_info.bit_rate_whole_file && !scored_test_frames(result)) {
         encode.whole_file_video = platform::path_text(result.distorted.filename());
     }
     for (const MetricDefinition& metric : metrics()) {

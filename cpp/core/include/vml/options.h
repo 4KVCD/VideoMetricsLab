@@ -208,6 +208,17 @@ struct VmafOptions {
     std::optional<ResampleTarget> resample_test;
     // Not a choice of the user's: set where a run hands its two videos to FFmpeg.
     RangeSeeks range_seeks;
+    // Each video's lead: the frames at its start passed over before the two
+    // are paired, so that the test video's frame N + test_lead_frames is
+    // compared with the source's N + source_lead_frames (a test video that
+    // starts 36 frames later: test_lead_frames 36). Frames stay the
+    // reference's: the range, the scores, the graphs and the frames shown
+    // (frame_range.h's with_leads, FrameComparison). At most one is above
+    // 0 as content alignment sets them (content_alignment.h); both 0: frame N
+    // with frame N, as always. Part of the comparison's identity where above 0
+    // (ComparisonRecipe). Not with a resolution test, which has one video.
+    long long source_lead_frames = 0;
+    long long test_lead_frames = 0;
 
     ComparedRange compared_range() const {
         return {range_start, range_end, range_in_frames, range_in_milliseconds && !range_in_frames};
@@ -226,6 +237,7 @@ struct VmafOptions {
     // A time of this range (range_start or range_end, not of frames) in milliseconds.
     long long range_time_ms(long long value) const { return range_in_milliseconds ? value : value * 1000; }
     CropChoice crop_choice() const { return CropChoice(crop_mode, manual_source_crop, manual_test_crop); }
+    bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }
     // The keys of FFmpeg's metrics these options ask for, in the registry's
     // order.
     std::vector<std::string> requested_metrics() const;

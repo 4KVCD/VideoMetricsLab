@@ -75,6 +75,12 @@ struct RunRequest {
     // its files' frames counted where they state them, and with this by
     // reading those that do not (frame_pairing.h).
     bool read_whole_files = false;
+    // The saved results' folder whose saved bitrate (bitrate_store.h) a test
+    // video's packets are taken from, for the bitrate of a part of it scored
+    // (KI-31: RunEvents::part_bit_rate). Where none are saved, the part's
+    // packets alone are read. Empty: none are taken.
+    std::filesystem::path saved_bitrate_folder;
+    bool read_saved_bitrate = true;
     // --video-timeout: the seconds each video may run, its pauses not
     // counted; then it is stopped alone. None: no limit.
     std::optional<double> video_timeout;
@@ -148,9 +154,12 @@ struct CountingSaved {
 };
 // The frames of the request's saved run `saved` were counted: its
 // frames_short is now `counts`.
+// A saved run's frames counted, or the bitrate of the part of its test
+// video its scores are of read (KI-31), or both: what changed.
 struct SavedCounted {
     std::size_t saved = 0;
-    FramesShort counts;
+    std::optional<FramesShort> counts;
+    std::optional<long long> scored_bit_rate;
 };
 
 }  // namespace run_events

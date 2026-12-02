@@ -76,6 +76,10 @@ struct CompareArguments {
     // CropMode::manual.
     std::optional<CropEdges> source_crop;
     std::optional<CropEdges> test_crop;
+    // Each video's lead (--source-lead, --test-lead): its first frames passed over before the two are
+    // paired (VmafOptions::source_lead_frames, test_lead_frames). Given, no alignment check is made.
+    std::optional<long long> source_lead;
+    std::optional<long long> test_lead;
     std::vector<std::string> notes;  // said as the run starts: an odd crop edge taken up to even
     // A word of scale_direction_choices, or scale_both_word (each direction, a video of its own).
     std::string scale_to = "test";

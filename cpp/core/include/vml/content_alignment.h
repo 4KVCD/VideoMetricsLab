@@ -1,8 +1,9 @@
 // Lining up a reference and a test video whose lengths differ, by their
-// content (KI-28's first step): whether the two show the same pictures at the
-// same frame numbers from their start, so that the length they have in
-// common can be scored as a range of frames. Other outcomes (an offset, a
-// drift, no match) are found and said, not scored.
+// content (KI-28): whether the two show the same pictures at the same frame
+// numbers from their start, or from a constant offset, so that the length they
+// have in common can be scored as a range of frames, the offset passed over as
+// one video's lead (VmafOptions::source_lead_frames, test_lead_frames). Other
+// outcomes (a drift, no match, not sure) are found and said, not scored.
 //
 // A short window of the test video (20 s) near its start, and another near its
 // end, is looked for in the reference over a generous range of offsets (30 s
@@ -156,9 +157,9 @@ struct AlignmentCheck {
 
 struct Alignment {
     // aligned: the same pictures at the same frame numbers at both ends
-    // (offset 0); offset: one other offset at both ends; drift: the offset
-    // changes between them; uncertain: something matched, not enough to be
-    // sure; no_match: nothing did.
+    // (offset 0); offset: one other offset at both ends, scored with a lead
+    // (alignment_leads); drift: the offset changes between them; uncertain:
+    // something matched, not enough to be sure; no_match: nothing did.
     enum class Outcome { aligned, offset, drift, uncertain, no_match };
     Outcome outcome = Outcome::no_match;
     long long offset = 0;                     // the start's (aligned: 0); uncertain: the one found, if any
@@ -171,8 +172,9 @@ struct Alignment {
     long long test_frames = 0;
     bool reference_counted = false;           // its end was reached
     bool test_counted = false;
-    // The frames both have from the start, [0, common_frames) of each:
-    // aligned only (and uncertain where common_length_safe), else 0.
+    // The frames both have from the start, after the lead an offset gives one
+    // of them (alignment_leads): [lead, lead + common_frames) of each. Aligned
+    // and offset (and uncertain where common_length_safe), else 0.
     long long common_frames = 0;
     double fps = 0.0;
     std::vector<WindowMatch> windows;         // in the order tried
@@ -202,6 +204,24 @@ bool common_length_safe(const Alignment& alignment);
 // pair_problem holds a range to). Nothing where common_length_safe is not.
 std::optional<ComparedRange> common_length_range(const Alignment& alignment, const VideoInfo& reference,
                                                  const VideoInfo& test);
+
+// The leads that pair the two as found: for an offset, the test video's
+// first `offset` frames passed over where it is above 0 (it starts later),
+// else the reference's first -offset; both 0 where they line up from the
+// start. Nothing for a drift, no match or not sure.
+struct AlignmentLeads {
+    long long source = 0;
+    long long test = 0;
+    bool operator==(const AlignmentLeads&) const = default;
+};
+std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment);
+
+// The range that scores the frames both have after the leads (alignment_leads),
+// in the reference's frames as a range counts them (frame_range.h): from the
+// reference's lead to the end of the frames both have, held as
+// common_length_range holds it. Aligned and offset; nothing otherwise.
+std::optional<ComparedRange> aligned_range(const Alignment& alignment, const VideoInfo& reference,
+                                           const VideoInfo& test);
 
 // What was found, in a plain sentence or two for the user (the window
 // translates it: tr_message; the command line prints it as it is).
@@ -293,7 +313,8 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json);
 // The saved result -----------------------------------------------------------
 
 // The version of the alignment's rules: a saved result of another is not used.
-inline constexpr int alignment_rules_version = 1;
+// 2: an offset is scored (its common_frames counted after the lead).
+inline constexpr int alignment_rules_version = 2;
 
 // What a pair's saved alignment is filed under: the two files by their
 // content (sampled_file_hash: renamed, moved or copied they keep it), the

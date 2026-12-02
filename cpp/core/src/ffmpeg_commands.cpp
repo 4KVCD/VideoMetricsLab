@@ -180,10 +180,12 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
     };
     VideoChains chains;
     const FrameRange range = run_range(options, source);
-    if (const std::optional<std::string> trim = range_trim_filter(range, options.range_seeks.distorted)) {
+    // Each video's own frames of the range (the test video's moved by the leads): the numbering
+    // after the trims pairs them (frame_range.h).
+    if (const std::optional<std::string> trim = range_trim_filter(test_frames(range), options.range_seeks.distorted)) {
         chains.test.push_back(*trim);
     }
-    if (const std::optional<std::string> trim = range_trim_filter(range, options.range_seeks.source)) {
+    if (const std::optional<std::string> trim = range_trim_filter(source_frames(range), options.range_seeks.source)) {
         chains.source.push_back(*trim);
     }
 

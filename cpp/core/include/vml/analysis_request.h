@@ -53,6 +53,11 @@ struct ComparisonRecipe {
     // The crops entered by hand (CropMode::manual only; VmafOptions').
     CropEdges manual_source_crop;
     CropEdges manual_test_crop;
+    // Each video's lead (VmafOptions::source_lead_frames, test_lead_frames):
+    // other frames are paired. In identity() only where above 0, so that
+    // every other comparison keeps the identity it had.
+    long long source_lead = 0;
+    long long test_lead = 0;
 
     ComparedRange compared_range() const {
         return {range_start, range_end, range_in_frames, range_in_milliseconds && !range_in_frames};

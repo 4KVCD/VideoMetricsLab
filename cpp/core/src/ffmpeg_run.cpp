@@ -329,12 +329,12 @@ InputOptions run_inputs(const PairFeeds& feeds, const VideoInfo& source, const V
 // `options` with the places FFmpeg starts reading the two videos of their range.
 VmafOptions reading_near_range(const VmafOptions& options, const RunEnvironment& environment, const VideoInfo& source,
                                const VideoInfo& distorted, const CancelToken& cancel) {
-    const long long decode_start = run_range(options, source).decode_start;
+    const FrameRange range = run_range(options, source);
     VmafOptions seeking = options;
-    seeking.range_seeks.source =
-        ffmpeg_range_seek(source, decode_start, environment.ffmpeg, environment.ffprobe, cancel);
-    seeking.range_seeks.distorted =
-        ffmpeg_range_seek(distorted, decode_start, environment.ffmpeg, environment.ffprobe, cancel);
+    seeking.range_seeks.source = ffmpeg_range_seek(source, source_frames(range).decode_start, environment.ffmpeg,
+                                                   environment.ffprobe, cancel);
+    seeking.range_seeks.distorted = ffmpeg_range_seek(distorted, test_frames(range).decode_start, environment.ffmpeg,
+                                                      environment.ffprobe, cancel);
     return seeking;
 }
 
@@ -1707,7 +1707,8 @@ std::pair<std::vector<std::string>, std::vector<std::string>> metrics_on_gpu_fro
 
 void validate_video_pair(const VideoInfo& source, const VideoInfo& distorted, const VmafOptions& options) {
     if (const std::optional<std::string> problem =
-            pair_problem(source, distorted, options.compared_range())) {
+            pair_problem(source, distorted, options.compared_range(), options.source_lead_frames,
+                         options.test_lead_frames)) {
         throw VmafRunError(*problem);
     }
 }
@@ -1725,27 +1726,38 @@ FrameRange run_range(const VmafOptions& options, const VideoInfo& source) {
     const bool looks_around = options.compute_vmaf || options.compute_vmaf_neg || options.compute_vmaf_v1 ||
                               options.compute_vmaf_hdr || options.compute_vmaf_yuv_u ||
                               options.compute_vmaf_yuv_v || options.compute_xpsnr;
-    return frame_range(options.compared_range(), source.fps, options.n_subsample, looks_around);
+    const FrameRange range = frame_range(options.compared_range(), source.fps, options.n_subsample, looks_around);
+    if (options.resample_test) {
+        return range;
+    }
+    return with_leads(range, options.source_lead_frames, options.test_lead_frames, options.n_subsample);
 }
 
 namespace {
 
-// The frames of the shorter video, as far as they are known.
-long long shorter_frame_count(const VideoInfo& reference, const VideoInfo* other) {
+// Where the pairs end, as far as the lengths are known, in the reference's
+// frames: the shorter video's end, the test video's moved by the leads.
+long long shorter_frame_count(const VideoInfo& reference, const VideoInfo* other, const VmafOptions& options) {
     const long long frames = reference.estimated_frame_count();
-    return other != nullptr ? std::min(frames, other->estimated_frame_count()) : frames;
+    if (other == nullptr) {
+        return frames;
+    }
+    const long long shift = options.resample_test ? 0
+                                                  : std::max(0LL, options.test_lead_frames) -
+                                                        std::max(0LL, options.source_lead_frames);
+    return std::max(0LL, std::min(frames, other->estimated_frame_count() - shift));
 }
 
 }  // namespace
 
 long long estimate_total_frames(const VideoInfo& reference, const VmafOptions& options, const VideoInfo* other) {
-    const long long frames = shorter_frame_count(reference, other);
+    const long long frames = shorter_frame_count(reference, other, options);
     const FrameRange range = run_range(options, reference);
     return std::max(0LL, std::min(frames, range.end.value_or(frames)) - range.start);
 }
 
 long long estimate_decoded_frames(const VideoInfo& reference, const VmafOptions& options, const VideoInfo* other) {
-    const long long frames = shorter_frame_count(reference, other);
+    const long long frames = shorter_frame_count(reference, other, options);
     const FrameRange range = run_range(options, reference);
     return std::max(0LL, std::min(frames, range.decode_end.value_or(frames)) - range.decode_start);
 }
@@ -2638,6 +2650,10 @@ ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distor
     result.distorted_info = distorted;
     result.scale_algorithm = options.scale_algorithm;
     result.compared_frame_count = total_frames;
+    if (!options.resample_test) {
+        result.source_lead_frames = std::max(0LL, options.source_lead_frames);
+        result.test_lead_frames = std::max(0LL, options.test_lead_frames);
+    }
     result.model_choice = options.model_choice;
     result.model_v1 = options.model_v1;
     if (options.compute_vmaf_v1) {

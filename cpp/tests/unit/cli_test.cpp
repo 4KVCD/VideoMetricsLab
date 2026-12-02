@@ -627,8 +627,8 @@ TEST(CommandLine, SaysWhyAVideoIsNotInTheScoresFile) {
     part.provenance.parameters["range_frames"] = "[0,2]";
     result.metric_results.add(part);
     EXPECT_EQ(not_in_scores_file("crf20.mkv", result),
-              "crf20.mkv: not in the scores file: it was scored over part of its length, and BD-rate needs the "
-              "whole video's scores");
+              "crf20.mkv: not in the scores file: it was scored over part of its length, and that part's bitrate "
+              "has not been read");
     result.resample_target = ResampleTarget{};
     EXPECT_EQ(not_in_scores_file("crf20.mkv", result), "crf20.mkv: not in the scores file: " +
                                                            rate_refusal_reason(RateRefusal::resolution_test));
