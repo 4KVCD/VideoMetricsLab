@@ -98,6 +98,7 @@ const std::unordered_map<std::string, Field>& fields() {
         {"video_names", &Settings::video_names},
         {"video_name_start", &Settings::video_name_start},
         {"video_name_end", &Settings::video_name_end},
+        {"remember_window_position", &Settings::remember_window_position},
         {"remember_window_size", &Settings::remember_window_size},
         {"window_width", &Settings::window_width},
         {"window_height", &Settings::window_height},
@@ -478,6 +479,10 @@ Settings Settings::load_from(const std::filesystem::path& path) {
             }
         }
     }
+    if (!data.contains("remember_window_position")) {
+        // One choice for both, before they were apart.
+        settings.remember_window_position = settings.remember_window_size;
+    }
     if (settings.theme == "mocha") {  // a theme before there were looks
         settings.theme = "dark";
         settings.dark_look = "mocha";
@@ -617,6 +622,7 @@ std::string Settings::text() const {
     data["video_names"] = video_names;
     data["video_name_start"] = video_name_start;
     data["video_name_end"] = video_name_end;
+    data["remember_window_position"] = remember_window_position;
     data["remember_window_size"] = remember_window_size;
     data["window_width"] = window_width;
     data["window_height"] = window_height;

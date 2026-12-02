@@ -169,13 +169,16 @@ and how many test videos Video Compare decodes), **Metrics** (the defaults for
 newly added videos, and the GPU metrics), **Weak segments**, **Storage** and
 **Notifications** (see [Notifications](#notifications)).
 
-**Settings > General > Window** chooses whether the app reopens the videos it
-had open when it was last closed (off by default), and whether **Metric
-Graphs** and **Worst Frames** keep their chosen metric in step (**Synchronize
-metric focus across tabs**, on by default). Synchronized, a metric chosen in
-either one's **Metric** pills is shown in the other too, where it has scores,
-and again at the next start. Independent (unticked), each tab keeps the metric
-chosen on it.
+**Settings > General > Window** chooses whether the window opens where it was
+last closed (**Remember last window position**: its screen and place) and at
+the size it was (**Remember last window size**: maximized if it was), both on
+by default, whether the app reopens the reference and test videos it had open
+(**Remember last open reference and test videos**, off by default), and
+whether **Metric Graphs** and **Worst Frames** keep their chosen metric in step
+(**Synchronize metric focus across tabs**, on by default). Synchronized, a
+metric chosen in either one's **Metric** pills is shown in the other too, where
+it has scores, and again at the next start. Independent (unticked), each tab
+keeps the metric chosen on it.
 
 **Video names** there sets how test videos' names are shown in Metric Graphs,
 Video Compare and the Worst Frames tab's videos list, where long names that differ only near their ends (an
@@ -200,8 +203,8 @@ bitrate**) in the accent colour, actions that delete in red, and ticked
 boxes and the selection in the accent.
 
 A new language shows when the app is next started: the app offers to
-restart now (**Restart now**, which reopens the videos open if Reopen the
-videos is ticked) or **Later**, which leaves a note on the status line until
+restart now (**Restart now**, which reopens the videos open if **Remember
+last open reference and test videos** is ticked) or **Later**, which leaves a note on the status line until
 you click it. During a run there's only the note: restarting would stop
 it.
 
@@ -1561,7 +1564,7 @@ what you never want, CSV say, and it's left out of every export. A line of a run
 export of its own (it has no row in the Videos table), but is in all the
 videos' results.
 
-**Settings > Storage > After each run > Export each video** exports each
+**Settings > Storage > After each run > Export for each video** exports each
 video as Exports include say once its run ends: **Save to** puts it next to
 the test video, or in the export folder (next to the video while none is
 set). No file is replaced: where a name is taken, the new files are

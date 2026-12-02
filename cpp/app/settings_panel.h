@@ -244,6 +244,7 @@ public:
     QWidget* video_name_ends = nullptr;
     QSpinBox* video_name_start = nullptr;
     QSpinBox* video_name_end = nullptr;
+    QCheckBox* remember_position = nullptr;  // Settings.remember_window_position
     QCheckBox* remember_size = nullptr;
     QCheckBox* remember_videos = nullptr;
     QCheckBox* check_updates = nullptr;
