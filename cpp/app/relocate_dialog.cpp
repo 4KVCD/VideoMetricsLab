@@ -157,9 +157,9 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
     theme::set_role(rewrite_button_, "primary");
     connect(rewrite_button_, &QPushButton::clicked, this, [this] { rewrite(); });
     buttons->addWidget(rewrite_button_);
-    auto* close = new QPushButton(app::tr("Close"));
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
-    buttons->addWidget(close);
+    close_button_ = new QPushButton(app::tr("Close"));
+    connect(close_button_, &QPushButton::clicked, this, &QDialog::reject);
+    buttons->addWidget(close_button_);
     outer->addLayout(buttons);
 
     planning_ = new QFutureWatcher<std::vector<PlannedRelocation>>(this);
@@ -207,6 +207,13 @@ RelocateDialog::~RelocateDialog() {
     stop_preview();
     planning_->waitForFinished();
     writing_->waitForFinished();
+}
+
+void RelocateDialog::reject() {
+    if (writing_->isRunning()) {
+        return;  // closed when the rewrite has finished and said what it did
+    }
+    AppDialog::reject();
 }
 
 void RelocateDialog::stop_preview() {
@@ -320,6 +327,10 @@ void RelocateDialog::update_buttons() {
                                                           !to_->text().trimmed().isEmpty())));
     const std::vector<bool> ticks = ticked();
     rewrite_button_->setEnabled(!planning && !writing && std::find(ticks.begin(), ticks.end(), true) != ticks.end());
+    // While rewriting: no closing (reject), and no ticks changed under the
+    // count of those that failed.
+    close_button_->setEnabled(!writing);
+    table_->setEnabled(!writing);
 }
 
 }  // namespace vml::app

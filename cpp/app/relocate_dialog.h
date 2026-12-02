@@ -47,6 +47,11 @@ public:
     void preview();
     void rewrite();
 
+    // Not while Rewrite paths runs (Close, Escape or the title bar's X):
+    // closed then, the dialog would say 0 rewritten, and Saved Results would
+    // not refresh to the new paths.
+    void reject() override;
+
 private:
     void show_plan();
     void update_buttons();
@@ -60,6 +65,7 @@ private:
     QLabel* status_ = nullptr;
     QTableWidget* table_ = nullptr;
     QPushButton* rewrite_button_ = nullptr;
+    QPushButton* close_button_ = nullptr;
     QFutureWatcher<std::vector<PlannedRelocation>>* planning_ = nullptr;
     QFutureWatcher<std::vector<bool>>* writing_ = nullptr;
     std::shared_ptr<std::atomic<bool>> stopped_;
