@@ -85,7 +85,7 @@ const app_log::Logger logger("vml.main_window");
 
 // The window's size where none was saved: 1440x900, at most 90 % of the
 // screen's room (a 1080p laptop at 150 % has about 1280x690 of it, where
-// 1440x900 opened past its edges). The least size (1050x650) still holds.
+// 1440x900 opened past its edges). The least size (1070x650) still holds.
 QSize default_window_size(const QScreen* screen) {
     const QSize preferred(1440, 900);
     if (screen == nullptr) {
@@ -306,8 +306,10 @@ MainWindow::MainWindow(Settings settings, Session& session)
         title_bar_->restore_place(settings_.window_place);
     }
 #endif
-    // At least 1050x650, and never smaller than the window's contents need.
-    setMinimumSize(QSize(1050, 650).expandedTo(minimumSizeHint()));
+    // At least 1070x650, and never smaller than the window's contents need.
+    // 1070: in a longer language (en-XL) the Videos tab's Options panel needs
+    // 1,040 px of page, which 1050 left 19 px short of (a sideways scroll bar).
+    setMinimumSize(QSize(1070, 650).expandedTo(minimumSizeHint()));
     theme_refresh_due_ = false;
     // Light or dark changed (Settings, or Windows when following it).
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { theme_changed(); });

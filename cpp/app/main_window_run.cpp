@@ -476,7 +476,7 @@ void MainWindow::show_already_scored(const std::vector<int>& checked, long long 
         }
     }
     if (!done.empty()) {
-        open_or_update_graph(done);
+        add_to_graph(done);
     }
 }
 
@@ -1590,10 +1590,10 @@ void MainWindow::on_all_finished() {
         }
     }
     if (!finished.empty()) {
-        // A cancelled run stays on the Videos tab, where Cancel was pressed
-        // and the unfinished rows are; what it finished is on the graph all
-        // the same.
-        open_or_update_graph(finished, !run_book_.cancelled());
+        // On the graph, the tab open left as it is: switching to Metric
+        // Graphs as a run ended took the window from under whoever was
+        // working in another tab (KI-42).
+        add_to_graph(finished);
     }
     if (defaults_changed_in_run_) {
         on_default_settings_changed();  // what Settings' defaults changed to during the run
