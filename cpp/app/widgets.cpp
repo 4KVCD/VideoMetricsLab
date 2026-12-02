@@ -1804,7 +1804,9 @@ int FlowLayout::lay_out(const QRect& rect, bool place) const {
         if (room < least) {
             end_line();
         }
-        end_width = std::max(least, std::min(hint, line.empty() ? area.width() : room));
+        const int line_room = line.empty() ? area.width() : area.width() - x - space;
+        const bool fills = (end_->expandingDirections() & Qt::Horizontal) != 0;
+        end_width = std::max(least, fills ? line_room : std::min(hint, line_room));
         end_here = end_;
         line_height = std::max(line_height, end_->sizeHint().height());
     }

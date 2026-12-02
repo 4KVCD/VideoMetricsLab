@@ -105,6 +105,7 @@ class Exports;
 class FrameComparePanel;
 struct FrameComparisonEntry;
 class FillColumnTable;
+class FlowLayout;
 class GraphPanel;
 class WorstFramesTab;
 class Notifier;
@@ -278,7 +279,7 @@ private:
     // list, saved; the registry's order saved as none.
     void apply_metric_order(std::vector<std::string> order);
     bool laying_out_columns_ = false;  // lay_out_metric_columns' own moves are not the user's
-    std::vector<QWidget*> add_file_buttons(QBoxLayout* buttons);
+    std::vector<QWidget*> add_file_buttons(FlowLayout* buttons);
     QWidget* build_run_panel();
     void theme_changed();
     void apply_theme_colours();

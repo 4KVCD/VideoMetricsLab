@@ -1274,12 +1274,16 @@ QWidget* MainWindow::build_files_panel() {
     build_test_table();
     table_block->addWidget(distorted_table_, 1);
     table_area->addLayout(table_block, 1);
-    QBoxLayout* footer = nullptr;
-    QWidget* footer_strip = theme::container("footer", true, &footer);
+    // The buttons under the table go on to another line where the window is
+    // too narrow for them on one (a longer language, a larger text size): on
+    // one, they made the tab wider than the window at its least width (KI-38).
+    auto* footer_strip = new WrapRow;
+    theme::set_role(footer_strip, "footer");
+    theme::modern_margins(footer_strip, QMargins(14, 8, 14, 8));  // as theme::container's footer
     footer_strip->setObjectName("testsFooter");
     tests_layout->addWidget(footer_strip);
     files_layout->addWidget(tests_card, 1);
-    const std::vector<QWidget*> file_buttons = add_file_buttons(footer);
+    const std::vector<QWidget*> file_buttons = add_file_buttons(footer_strip->flow());
 
     // Frozen during a run one control at a time. Don't disable the whole box:
     // a disabled QGroupBox disables its children, the table's scroll bar
@@ -1585,7 +1589,7 @@ void MainWindow::fit_table_columns() {
 
 // The buttons under the table, and Highlight best/worst. Returns the
 // buttons a run freezes.
-std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
+std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     auto* add_button = new QPushButton(app::tr("Add files"));
     add_files_button_ = add_button;
     connect(add_button, &QPushButton::clicked, this, [this] { on_add_distorted(); });
@@ -1631,16 +1635,26 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     comparison_menu->addAction(app::tr("Save comparison..."), this, [this] { on_save_comparison(); });
     comparison_menu->addAction(app::tr("Open comparison..."), this, [this] { on_open_comparison(); });
     comparison_button->setMenu(comparison_menu);
-    buttons->addWidget(add_button);
-    buttons->addWidget(add_resample_button);
-    buttons->addWidget(load_button_);
-    buttons->addWidget(comparison_button);
-    buttons->addWidget(theme::separator());  // adding | removing (Modern's line)
-    buttons->addWidget(remove_button);
-    buttons->addWidget(remove_all_button_);
-    buttons->addWidget(start_over_button_);
-    buttons->addSpacing(8);
-    buttons->addWidget(footer_note_, 1);
+    // In groups that stay together on a line: adding, removing, and at the
+    // right end the note and Highlight best/worst scores.
+    auto* adding = new QHBoxLayout;
+    adding->setContentsMargins(0, 0, 0, 0);
+    adding->addWidget(add_button);
+    adding->addWidget(add_resample_button);
+    adding->addWidget(load_button_);
+    adding->addWidget(comparison_button);
+    buttons->addLayout(adding);
+    buttons->add_separator(theme::separator());  // adding | removing (Modern's line), not at a line's end
+    auto* removing = new QHBoxLayout;
+    removing->setContentsMargins(0, 0, 0, 0);
+    removing->addWidget(remove_button);
+    removing->addWidget(remove_all_button_);
+    removing->addWidget(start_over_button_);
+    buttons->addLayout(removing);
+    auto* end = new QHBoxLayout;
+    end->setContentsMargins(0, 0, 0, 0);
+    end->addSpacing(8);
+    end->addWidget(footer_note_, 1);  // the room left on its line
     // Any other of the footer's buttons is another decision: an armed one is
     // let go.
     for (QPushButton* other : {add_button, add_resample_button, load_button_, remove_button, remove_all_button_}) {
@@ -1650,7 +1664,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(QBoxLayout* buttons) {
     highlight_check_ = new QCheckBox(app::tr("Highlight best/worst scores"));
     highlight_check_->setChecked(settings_.highlight_best_worst);
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
-    buttons->addWidget(highlight_check_);
+    end->addWidget(highlight_check_);
+    buttons->add_end(end);
     best_worst_timer_ = new QTimer(this);
     best_worst_timer_->setSingleShot(true);
     best_worst_timer_->setInterval(0);
