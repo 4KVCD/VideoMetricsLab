@@ -441,7 +441,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         close_clock_.start();
         // Before the cancels below: saving it can start a saved-score lookup
         // (on_default_settings_changed), which stop_background_reads ends.
-        settings_panel_->save_pending_edit();
+        // Settings is built only when its tab is first opened: with it never
+        // opened there is no edit to save.
+        if (settings_panel_ != nullptr) {
+            settings_panel_->save_pending_edit();
+        }
         if (gpu_check_watcher_ != nullptr) {
             stop_waiting_for_gpu_checks();  // a run asked for is not started now
         }
