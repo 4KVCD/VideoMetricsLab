@@ -1856,6 +1856,11 @@ TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
     add_frames(first, "butteraugli", frames, std::vector<float>(10, 0.9F));
     panel.add_run({shared(std::move(first)), "crf20", {}});
     EXPECT_TRUE(no_data_note(page(panel, "butteraugli")).isHidden());
+    // The pills say what they are, as Worst Frames' do (KI-40): "Metric".
+    const auto* label = panel.findChild<QLabel*>("graphMetricLabel");
+    ASSERT_NE(label, nullptr);
+    EXPECT_EQ(label->text(), "Metric");
+    EXPECT_TRUE(label->isVisible());
 
     // Its line removed (Remove all), then the next run's line, before any
     // scores: the page kept, empty, naming nothing.
@@ -1864,6 +1869,7 @@ TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
     EXPECT_TRUE(page(panel, "butteraugli").curves().empty());
     EXPECT_TRUE(no_data_note(page(panel, "butteraugli")).isHidden());
     EXPECT_EQ(metric_hint(panel), "Calculate metrics or import a run file to view graphs.");
+    EXPECT_FALSE(label->isVisible());  // no pills, nothing to label
     panel.set_run_active(true);
     ComparisonResult next;
     next.source = "source.mkv";

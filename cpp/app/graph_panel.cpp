@@ -1549,6 +1549,10 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     graph_save_->save = [this] { save_graph(); };
     auto* pills_row = new QHBoxLayout;
     pills_row->setContentsMargins(0, 0, 0, 6);
+    // "Metric" before the pills, as Worst Frames' bar has it; shown with them.
+    metric_label_ = new QLabel(app::tr("Metric"));
+    metric_label_->setObjectName("graphMetricLabel");
+    pills_row->addWidget(metric_label_, 0);
     pills_row->addWidget(metric_pills_, 1);
     pills_row->addStretch(0);  // the room, while the pills are hidden (show_metric_names): Save graph keeps its size
     pills_row->addWidget(graph_save_, 0, Qt::AlignTop);
@@ -1600,6 +1604,7 @@ void GraphPanel::show_metric_names(bool named) {
     }
     if (metric_pills_ != nullptr) {
         metric_pills_->setVisible(named);
+        metric_label_->setVisible(named);
     }
     for (const auto& [key, page] : pages_) {
         if (named) {
