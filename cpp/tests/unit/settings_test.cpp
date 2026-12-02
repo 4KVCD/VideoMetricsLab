@@ -147,6 +147,25 @@ TEST(Settings, ChangedSettingsNamesTheSavedKeysAnEditChanged) {
     EXPECT_EQ(changed_settings(bound, before), std::set<std::string>{"key_bindings"});
 }
 
+// The window's place and size were one choice before they were two: a file
+// that has only remember_window_size gives the place the same answer.
+TEST(Settings, TheWindowsPlaceTakesTheOldChoiceForPlaceAndSize) {
+    const test::Folder folder;
+    const auto load = [&folder](const std::string& text) {
+        std::ofstream(folder / "settings.json", std::ios::binary) << text;
+        return Settings::load_from(folder / "settings.json");
+    };
+    Settings settings = load(R"({"remember_window_size": false})");
+    EXPECT_FALSE(settings.remember_window_position);
+    EXPECT_FALSE(settings.remember_window_size);
+    settings = load(R"({"remember_window_size": false, "remember_window_position": true})");
+    EXPECT_TRUE(settings.remember_window_position);
+    EXPECT_FALSE(settings.remember_window_size);
+    settings = load("{}");
+    EXPECT_TRUE(settings.remember_window_position);
+    EXPECT_TRUE(settings.remember_window_size);
+}
+
 TEST(Settings, ExportsCarryOverTheOldAfterRunChoices) {
     const test::Folder folder;
     const auto load = [&folder](const std::string& text) {

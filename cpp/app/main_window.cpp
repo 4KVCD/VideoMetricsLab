@@ -225,16 +225,36 @@ MainWindow::MainWindow(Settings settings, Session& session)
                 ", saved results " + (settings_.use_cache ? "reused" : "not reused") + " (" +
                 (settings_.cache_dir.empty() ? std::string("default folder") : settings_.cache_dir) + ")");
     // Where it was closed, maximized if it was (shown so by main's show());
-    // Qt moves it onto a screen still there.
-    const bool restored = settings_.remember_window_size && !settings_.window_geometry.empty() &&
-                          restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
-    if (!restored) {
+    // Qt moves it onto a screen still there. The place (its screen and where
+    // on it) and the size (width and height, or maximized) each only if
+    // remembered: `restored` is both, as closed.
+    const bool position = settings_.remember_window_position;
+    const bool size = settings_.remember_window_size;
+    const bool read = (position || size) && !settings_.window_geometry.empty() &&
+                      restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
+    const bool restored = read && position && size;
+    if (read && position && !size) {
+        // Where it was, at the default size for that screen: not maximized,
+        // its corner kept.
+        setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        resize(default_window_size(screen()));
+    } else if (read && size && !position) {
+        // At its size (maximized if it was), centred in the main screen's room.
+        const Qt::WindowStates state = windowState();
+        setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        if (QScreen* room = QGuiApplication::primaryScreen(); room != nullptr) {
+            setScreen(room);
+            move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
+        }
+        setWindowState(state);
+    }
+    if (!read) {
         // Before a place was first saved, or if it cannot be read, at the
         // size it was closed at; where none was ever saved (the settings'
         // default size), or none is remembered, at the default for the
         // screen.
         const Settings defaults;
-        const bool saved_size = settings_.remember_window_size &&
+        const bool saved_size = size &&
                                 (settings_.window_width != defaults.window_width ||
                                  settings_.window_height != defaults.window_height);
         resize(saved_size ? QSize(settings_.window_width, settings_.window_height) : default_window_size(screen()));
@@ -495,8 +515,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     // Remember the window's place and size and the videos, if asked to. The
     // size kept beside the place is the window's when not maximized, which an
-    // older version reopens at.
-    if (settings_.remember_window_size) {
+    // older version reopens at. Both are kept where either is remembered: the
+    // start takes only what is asked for.
+    const bool keep_window = settings_.remember_window_position || settings_.remember_window_size;
+    if (keep_window) {
         settings_.window_geometry = saveGeometry().toBase64().toStdString();
 #ifdef _WIN32
         settings_.window_place = title_bar_ != nullptr ? title_bar_->place() : std::string();
@@ -505,7 +527,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         settings_.window_width = normal.width();
         settings_.window_height = normal.height();
     }
-    if (settings_.remember_window_size || settings_.remember_videos) {
+    if (keep_window || settings_.remember_videos) {
         store_open_videos();
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
@@ -541,7 +563,7 @@ void MainWindow::offer_restart(const QString& what) {
                        ? app::tr("Restart VideoMetricsLab now? The videos open now are opened again.")
                        : app::tr("Restart VideoMetricsLab now? The videos open now are not opened again ({setting}).",
                                  {{"setting", app::tr("Settings") + " > " + app::tr("General") + " > " +
-                                                  app::tr("Reopen the videos that were open last time")}});
+                                                  app::tr("Remember last open reference and test videos")}});
     message.buttons = {{app::tr("Restart now"), MessageButton::Role::primary},
                        {app::tr("Later"), MessageButton::Role::plain}};
     message.default_button = 0;

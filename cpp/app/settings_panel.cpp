@@ -763,7 +763,7 @@ QWidget* SettingsPanel::build_after_run_export() {
     auto* after_run = new QWidget;
     auto* row = new QHBoxLayout(after_run);
     row->setContentsMargins(0, 0, 0, 0);
-    after_run_box = new QCheckBox(app::tr("Export each video"));
+    after_run_box = new QCheckBox(app::tr("Export for each video"));
     after_run_box->setChecked(settings_.after_run_export);
     after_run_box->setToolTip(Qt::convertFromPlainText(
         app::tr("Once each video's run ends, exports what Exports include, as they say."), Qt::WhiteSpaceNormal));
@@ -1316,11 +1316,17 @@ QGroupBox* SettingsPanel::build_window_box() {
     names_row->addWidget(video_name_ends);
     names_row->addStretch(1);
     window_layout->addLayout(names_row);
-    remember_size = new QCheckBox(app::tr("Reopen where and at the size the window was last closed"));
+    remember_position = new QCheckBox(app::tr("Remember last window position"));
+    remember_position->setToolTip(app::tr("The window opens on the screen and in the place where it was last closed."));
+    remember_position->setChecked(settings_.remember_window_position);
+    connect(remember_position, &QCheckBox::toggled, this, [this] { on_edited(); });
+    window_layout->addWidget(remember_position);
+    remember_size = new QCheckBox(app::tr("Remember last window size"));
+    remember_size->setToolTip(app::tr("The window opens at the size it was last closed at, maximized if it was."));
     remember_size->setChecked(settings_.remember_window_size);
     connect(remember_size, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(remember_size);
-    remember_videos = new QCheckBox(app::tr("Reopen the videos that were open last time"));
+    remember_videos = new QCheckBox(app::tr("Remember last open reference and test videos"));
     remember_videos->setToolTip(
         app::tr("The reference and the test videos, those still there. Resolution tests are not reopened."));
     remember_videos->setChecked(settings_.remember_videos);
@@ -1765,6 +1771,7 @@ void SettingsPanel::read_controls() {
     }
     settings_.cvvdp_default_preset = cvvdp_default->currentData().toString().toStdString();
     settings_.compare_decoded_videos = decoded_videos->currentData().toInt();
+    settings_.remember_window_position = remember_position->isChecked();
     settings_.remember_window_size = remember_size->isChecked();
     settings_.remember_videos = remember_videos->isChecked();
     if (!settings_.remember_videos) {

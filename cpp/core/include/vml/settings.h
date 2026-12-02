@@ -190,6 +190,11 @@ struct Settings {
     std::string video_names = "differs";
     int video_name_start = 10;
     int video_name_end = 16;
+    // Reopen the window where it was last closed (its screen and place), and
+    // at the size it was (its width and height, or maximized). Settings saved
+    // before the two were apart had one choice for both, remember_window_size:
+    // a file without remember_window_position takes that for it.
+    bool remember_window_position = true;
     bool remember_window_size = true;
     // The size the window was closed at; these defaults stand for none saved
     // (the window then opens at its default for the screen).
