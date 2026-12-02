@@ -488,6 +488,8 @@
   "Keep running": "Pokračovat v běhu",
   "Ask before closing the window during a run": "Ptát se před zavřením okna během běhu",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Zavřením okna se probíhající běh zastaví. Je-li zaškrtnuto, okno se nejprve zeptá.",
+  "Synchronize metric focus across tabs": "Synchronizovat zvolenou metriku mezi kartami",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Synchronizováno (zaškrtnuto): metrika zvolená v „Grafy metrik“ nebo „Nejhorší snímky“ se zobrazí na obou kartách; volba na jedné kartě přepne i druhou, pokud pro ni má skóre. Nezávisle (nezaškrtnuto): každá karta si ponechá metriku zvolenou na ní a volba na jedné kartě druhou nemění.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Jednou při spuštění se zeptá seznamu veřejných vydání na GitHubu, zda existuje novější verze, a upozorní vás, jen pokud ano. Neodesílá se nic kromě samotného požadavku; GitHub vidí vaši adresu jako u každé webové stránky.",
   "FFmpeg {version} and ffprobe found.": "Nalezeny FFmpeg {version} a ffprobe.",
   "Settings saved.": "Nastavení uloženo.",

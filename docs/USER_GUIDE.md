@@ -170,7 +170,12 @@ newly added videos, and the GPU metrics), **Weak segments**, **Storage** and
 **Notifications** (see [Notifications](#notifications)).
 
 **Settings > General > Window** chooses whether the app reopens the videos it
-had open when it was last closed (off by default).
+had open when it was last closed (off by default), and whether **Metric
+Graphs** and **Worst Frames** keep their chosen metric in step (**Synchronize
+metric focus across tabs**, on by default). Synchronized, a metric chosen in
+either one's **Metric** pills is shown in the other too, where it has scores,
+and again at the next start. Independent (unticked), each tab keeps the metric
+chosen on it.
 
 **Video names** there sets how test videos' names are shown in Metric Graphs,
 Video Compare and the Worst Frames tab's videos list, where long names that differ only near their ends (an

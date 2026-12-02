@@ -483,6 +483,8 @@
   "Keep running": "実行を続ける",
   "Ask before closing the window during a run": "実行中にウィンドウを閉じる前に確認する",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "ウィンドウを閉じると実行中の処理が停止します。オンにすると、先に確認します。",
+  "Synchronize metric focus across tabs": "タブ間で選択中の指標を同期",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "同期（オン）：「指標グラフ」または「最悪のフレーム」で選んだ指標を両方のタブに表示します。どちらかのタブで選ぶと、その指標のスコアがある場合はもう一方も切り替わります。独立（オフ）：各タブはそれぞれで選んだ指標を保持し、一方のタブで選んでももう一方は変わりません。",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "起動時に 1 回だけ GitHub の公開リリース一覧に新しいバージョンがあるかを問い合わせ、ある場合だけ知らせます。問い合わせ以外は何も送信しません。GitHub にはほかのページと同様にあなたのアドレスが見えます。",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} と ffprobe が見つかりました。",
   "Settings saved.": "設定を保存しました。",

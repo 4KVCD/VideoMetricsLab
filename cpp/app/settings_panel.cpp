@@ -1338,6 +1338,15 @@ QGroupBox* SettingsPanel::build_window_box() {
     confirm_close->setChecked(settings_.confirm_close_during_run);
     connect(confirm_close, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(confirm_close);
+    sync_metric = new QCheckBox(app::tr("Synchronize metric focus across tabs"));
+    sync_metric->setObjectName("syncMetricAcrossTabs");
+    sync_metric->setToolTip(app::tr("Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is "
+                                    "the one both tabs show; choosing one on either tab switches the other too, "
+                                    "where it has scores for it. Independent (unticked): each tab keeps the metric "
+                                    "chosen on it, and choosing one on a tab leaves the other as it was."));
+    sync_metric->setChecked(settings_.sync_metric_across_tabs);
+    connect(sync_metric, &QCheckBox::toggled, this, [this] { on_edited(); });
+    window_layout->addWidget(sync_metric);
     // The window's shortcut keys on or off (shortcuts.h), and their list,
     // also F1.
     keyboard_shortcuts = new QCheckBox(app::tr("Enable keyboard shortcuts"));
@@ -1774,6 +1783,7 @@ void SettingsPanel::read_controls() {
     }
     settings_.check_for_updates = check_updates->isChecked();
     settings_.confirm_close_during_run = confirm_close->isChecked();
+    settings_.sync_metric_across_tabs = sync_metric->isChecked();
     settings_.keyboard_shortcuts = keyboard_shortcuts->isChecked();
     settings_.language = language->currentData().toString().toStdString();
     settings_.theme = theme_buttons->checkedButton()->property("value").toString().toStdString();
@@ -1826,6 +1836,9 @@ void SettingsPanel::set_run_active(bool active) {
 void SettingsPanel::apply_global_changes(const Settings& before) {
     if (settings_.keyboard_shortcuts != before.keyboard_shortcuts) {
         emit keyboard_shortcuts_changed();
+    }
+    if (settings_.sync_metric_across_tabs && !before.sync_metric_across_tabs) {
+        emit metric_sync_turned_on();
     }
     if (settings_.theme != before.theme || settings_.light_look != before.light_look ||
         settings_.dark_look != before.dark_look) {

@@ -488,6 +488,8 @@
   "Keep running": "Continua l'esecuzione",
   "Ask before closing the window during a run": "Chiedi prima di chiudere la finestra durante un'esecuzione",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Chiudere la finestra interrompe un'esecuzione in corso. Se selezionato, la finestra chiede prima.",
+  "Synchronize metric focus across tabs": "Sincronizza la metrica scelta tra le schede",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Sincronizzata (selezionata): la metrica scelta in «Grafici metriche» o «Fotogrammi peggiori» è quella mostrata da entrambe le schede; sceglierne una in una scheda cambia anche l'altra, dove ha punteggi per essa. Indipendente (deselezionata): ogni scheda mantiene la metrica scelta in essa, e sceglierne una in una scheda lascia l'altra com'era.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Una volta, all'avvio, chiede all'elenco pubblico delle versioni di GitHub se ne esiste una più recente e lo segnala solo in quel caso. Non viene inviato nulla oltre alla richiesta; GitHub vede il tuo indirizzo, come per qualsiasi pagina.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} e ffprobe trovati.",
   "Settings saved.": "Impostazioni salvate.",

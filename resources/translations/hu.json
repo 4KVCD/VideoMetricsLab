@@ -488,6 +488,8 @@
   "Keep running": "Futás folytatása",
   "Ask before closing the window during a run": "Kérdezzen az ablak bezárása előtt futás közben",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Az ablak bezárása leállítja a folyamatban lévő futást. Bejelölve az ablak előbb rákérdez.",
+  "Synchronize metric focus across tabs": "A kiválasztott metrika szinkronizálása a lapok között",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Szinkronizált (bejelölve): a „Metrikagrafikonok” vagy a „Legrosszabb képkockák” lapon választott metrikát mutatja mindkét lap; ha az egyiken választ, a másik is átvált, ahol vannak rá pontszámok. Független (nincs bejelölve): minden lap megtartja a rajta választott metrikát, és az egyik lapon választott metrika a másikat nem változtatja meg.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Indításkor egyszer megkérdezi a GitHub nyilvános kiadáslistáját, van-e újabb verzió, és csak akkor értesíti, ha van. A kérésen kívül semmit sem küld; a GitHub úgy látja a címét, mint bármely weboldalnál.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} és ffprobe megtalálva.",
   "Settings saved.": "Beállítások mentve.",

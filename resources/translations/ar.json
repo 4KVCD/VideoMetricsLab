@@ -488,6 +488,8 @@
   "Keep running": "متابعة التشغيل",
   "Ask before closing the window during a run": "السؤال قبل إغلاق النافذة أثناء التشغيل",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "إغلاق النافذة يوقف التشغيل الجاري. عند التحديد، تسأل النافذة أولًا.",
+  "Synchronize metric focus across tabs": "مزامنة المقياس المعروض بين علامات التبويب",
+  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "متزامن (محدد): المقياس المختار في «رسوم المقاييس» أو «أسوأ الإطارات» هو الذي تعرضه علامتا التبويب كلتاهما؛ واختيار مقياس في إحداهما يبدّل الأخرى أيضًا، حيث تكون لها نتائج له. مستقل (غير محدد): تحتفظ كل علامة تبويب بالمقياس المختار فيها، واختيار مقياس في إحداهما يترك الأخرى كما كانت.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "مرة واحدة عند البدء، يسأل قائمة الإصدارات العامة في GitHub عن وجود إصدار أحدث، ولا ينبّهك إلا إن وُجد. لا يُرسَل شيء سوى الطلب نفسه؛ يرى GitHub عنوانك كما في أي صفحة.",
   "FFmpeg {version} and ffprobe found.": "تم العثور على FFmpeg {version} وffprobe.",
   "Settings saved.": "حُفظت الإعدادات.",

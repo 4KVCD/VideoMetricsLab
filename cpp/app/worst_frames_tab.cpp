@@ -323,7 +323,10 @@ QWidget* WorstFramesTab::build_toolbar() {
     metric_pills_->setAccessibleName(app::tr("Metrics"));
     connect(metric_bar_, &QTabBar::currentChanged, this, [this](int index) {
         if (!building_ && index >= 0) {
-            choose_metric(metric_bar_->tabData(index).toString().toStdString());
+            const std::string key = metric_bar_->tabData(index).toString().toStdString();
+            preferred_ = key;
+            choose_metric(key);
+            emit metric_chosen(key);
         }
     });
     // The pills take the whole row. Export is in the Weak segments card,
@@ -822,10 +825,11 @@ void WorstFramesTab::choose_video(int index) {
     // a score per metric), so that Details does not grow as the pointer
     // moves from one frame to another.
     details_->setMinimumHeight(static_cast<int>(keys_.size() + 5) * details_->fontMetrics().lineSpacing());
-    // The metric shown stays where this video has it.
+    // The metric last chosen where this video has it, else the one shown
+    // stays where it has that, else its first.
     const std::string previous = metric_ != nullptr ? std::string(metric_->key) : std::string();
-    const std::string key =
-        std::find(keys_.begin(), keys_.end(), previous) != keys_.end() ? previous : keys_.empty() ? "" : keys_.front();
+    const auto has = [this](const std::string& key) { return std::find(keys_.begin(), keys_.end(), key) != keys_.end(); };
+    const std::string key = has(preferred_) ? preferred_ : has(previous) ? previous : keys_.empty() ? "" : keys_.front();
     metric_ = key.empty() ? nullptr : &metric_definition(key);
     fill_metric_bar();
     // The conditions edited here, on this video's metrics; those shown stay
@@ -909,6 +913,13 @@ void WorstFramesTab::reorder_metrics() {
     fill_metric_bar();
     editor_->set_keys(keys_);  // emits no changed
     refresh();
+}
+
+void WorstFramesTab::prefer_metric(const std::string& key) {
+    preferred_ = key;
+    if (metric_ == nullptr || metric_->key != key) {
+        choose_metric(key);  // where the video shown has it
+    }
 }
 
 void WorstFramesTab::choose_metric(const std::string& key) {
