@@ -483,7 +483,7 @@
   "Remember last window position": "Az ablak utolsó helyzetének megjegyzése",
   "The window opens on the screen and in the place where it was last closed.": "Az ablak azon a képernyőn és helyen nyílik meg, ahol legutóbb bezárták.",
   "Remember last window size": "Az ablak utolsó méretének megjegyzése",
-  "The window opens at the size it was last closed at, maximized if it was.": "Az ablak abban a méretben nyílik meg, amelyben legutóbb bezárták, teljes méretben, ha az volt.",
+  "The window opens at the size it was when last closed, including maximized.": "Az ablak abban a méretben nyílik meg, amelyben legutóbb bezárták, a teljes méretet is beleértve.",
   "Check GitHub for a newer version at startup": "Újabb verzió keresése a GitHubon indításkor",
   "A run is in progress": "Egy futás folyamatban van",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Az ablak bezárása leállítja a futást, és az éppen értékelt videók befejezetlenek maradnak.",

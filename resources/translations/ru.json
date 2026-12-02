@@ -483,7 +483,7 @@
   "Remember last window position": "Запоминать последнее положение окна",
   "The window opens on the screen and in the place where it was last closed.": "Окно открывается на том экране и в том месте, где его закрыли в последний раз.",
   "Remember last window size": "Запоминать последний размер окна",
-  "The window opens at the size it was last closed at, maximized if it was.": "Окно открывается в том размере, в каком его закрыли в последний раз, развёрнутым, если оно было развёрнуто.",
+  "The window opens at the size it was when last closed, including maximized.": "Окно открывается в том размере, в каком его закрыли в последний раз, в том числе развёрнутым.",
   "Check GitHub for a newer version at startup": "Проверять на GitHub наличие новой версии при запуске",
   "A run is in progress": "Идёт запуск",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Закрытие окна остановит запуск, а оцениваемые сейчас видео останутся незавершёнными.",

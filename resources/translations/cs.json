@@ -483,7 +483,7 @@
   "Remember last window position": "Pamatovat si poslední polohu okna",
   "The window opens on the screen and in the place where it was last closed.": "Okno se otevře na obrazovce a v místě, kde bylo naposledy zavřeno.",
   "Remember last window size": "Pamatovat si poslední velikost okna",
-  "The window opens at the size it was last closed at, maximized if it was.": "Okno se otevře ve velikosti, ve které bylo naposledy zavřeno, maximalizované, pokud bylo.",
+  "The window opens at the size it was when last closed, including maximized.": "Okno se otevře ve velikosti, kterou mělo při posledním zavření, včetně maximalizace.",
   "Check GitHub for a newer version at startup": "Při spuštění zkontrolovat novější verzi na GitHubu",
   "A run is in progress": "Probíhá běh",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Zavřením okna se běh zastaví a videa, která se právě hodnotí, zůstanou nedokončená.",

@@ -478,7 +478,7 @@
   "Remember last window position": "마지막 창 위치 기억",
   "The window opens on the screen and in the place where it was last closed.": "창을 마지막으로 닫았던 화면과 위치에서 엽니다.",
   "Remember last window size": "마지막 창 크기 기억",
-  "The window opens at the size it was last closed at, maximized if it was.": "창을 마지막으로 닫았을 때의 크기로 엽니다. 최대화되어 있었다면 최대화합니다.",
+  "The window opens at the size it was when last closed, including maximized.": "최대화 상태를 포함해 창을 마지막으로 닫았을 때의 크기로 엽니다.",
   "Check GitHub for a newer version at startup": "시작 시 GitHub에서 새 버전 확인",
   "A run is in progress": "실행 중입니다",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "창을 닫으면 실행이 중지되고, 평가 중인 동영상은 완료되지 않은 채로 남습니다.",

@@ -483,7 +483,7 @@
   "Remember last window position": "Ingat posisi jendela terakhir",
   "The window opens on the screen and in the place where it was last closed.": "Jendela dibuka di layar dan di tempat terakhir kali ditutup.",
   "Remember last window size": "Ingat ukuran jendela terakhir",
-  "The window opens at the size it was last closed at, maximized if it was.": "Jendela dibuka dengan ukuran saat terakhir kali ditutup, dimaksimalkan jika sebelumnya begitu.",
+  "The window opens at the size it was when last closed, including maximized.": "Jendela dibuka dengan ukuran saat terakhir kali ditutup, termasuk dalam keadaan dimaksimalkan.",
   "Check GitHub for a newer version at startup": "Periksa versi yang lebih baru di GitHub saat memulai",
   "A run is in progress": "Sebuah proses sedang berjalan",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Menutup jendela akan menghentikan proses, dan video yang sedang dinilai tidak akan selesai.",

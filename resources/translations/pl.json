@@ -483,7 +483,7 @@
   "Remember last window position": "Zapamiętaj ostatnie położenie okna",
   "The window opens on the screen and in the place where it was last closed.": "Okno otwiera się na ekranie i w miejscu, w którym zostało ostatnio zamknięte.",
   "Remember last window size": "Zapamiętaj ostatni rozmiar okna",
-  "The window opens at the size it was last closed at, maximized if it was.": "Okno otwiera się w rozmiarze, w jakim zostało ostatnio zamknięte, zmaksymalizowane, jeśli takie było.",
+  "The window opens at the size it was when last closed, including maximized.": "Okno otwiera się w rozmiarze, jaki miało przy ostatnim zamknięciu, łącznie ze zmaksymalizowaniem.",
   "Check GitHub for a newer version at startup": "Sprawdzaj w GitHub nowszą wersję przy uruchamianiu",
   "A run is in progress": "Trwa przebieg",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Zamknięcie okna zatrzyma przebieg, a oceniane właśnie wideo pozostaną nieukończone.",

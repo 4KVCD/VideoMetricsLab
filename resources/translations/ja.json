@@ -478,7 +478,7 @@
   "Remember last window position": "最後のウィンドウ位置を記憶",
   "The window opens on the screen and in the place where it was last closed.": "前回閉じた画面と場所でウィンドウを開きます。",
   "Remember last window size": "最後のウィンドウサイズを記憶",
-  "The window opens at the size it was last closed at, maximized if it was.": "前回閉じたときのサイズでウィンドウを開きます。最大化していた場合は最大化します。",
+  "The window opens at the size it was when last closed, including maximized.": "最大化の状態も含め、前回閉じたときのサイズでウィンドウを開きます。",
   "Check GitHub for a newer version at startup": "起動時に GitHub で新しいバージョンを確認する",
   "A run is in progress": "実行中です",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "ウィンドウを閉じると実行が停止し、評価中の動画は未完了のままになります。",

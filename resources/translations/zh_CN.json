@@ -478,7 +478,7 @@
   "Remember last window position": "记住上次的窗口位置",
   "The window opens on the screen and in the place where it was last closed.": "窗口在上次关闭时所在的屏幕和位置打开。",
   "Remember last window size": "记住上次的窗口大小",
-  "The window opens at the size it was last closed at, maximized if it was.": "窗口以上次关闭时的大小打开，若当时已最大化则最大化。",
+  "The window opens at the size it was when last closed, including maximized.": "窗口以上次关闭时的大小打开，包括最大化状态。",
   "Check GitHub for a newer version at startup": "启动时在 GitHub 上检查新版本",
   "A run is in progress": "正在运行",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "关闭窗口会停止运行，正在评分的视频将无法完成。",

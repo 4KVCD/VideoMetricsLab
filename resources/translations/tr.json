@@ -483,7 +483,7 @@
   "Remember last window position": "Son pencere konumunu hatırla",
   "The window opens on the screen and in the place where it was last closed.": "Pencere en son kapatıldığı ekranda ve yerde açılır.",
   "Remember last window size": "Son pencere boyutunu hatırla",
-  "The window opens at the size it was last closed at, maximized if it was.": "Pencere en son kapatıldığı boyutta açılır; ekranı kaplıyorsa yine kaplar.",
+  "The window opens at the size it was when last closed, including maximized.": "Pencere en son kapatıldığı boyutta açılır; ekranı kaplama durumu da buna dahildir.",
   "Check GitHub for a newer version at startup": "Başlangıçta GitHub'da daha yeni bir sürüm ara",
   "A run is in progress": "Bir çalıştırma sürüyor",
   "Closing the window stops the run, and the videos still being scored are left unfinished.": "Pencereyi kapatmak çalıştırmayı durdurur ve şu anda değerlendirilen videolar tamamlanmadan kalır.",

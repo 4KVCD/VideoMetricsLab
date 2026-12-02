@@ -1322,7 +1322,7 @@ QGroupBox* SettingsPanel::build_window_box() {
     connect(remember_position, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(remember_position);
     remember_size = new QCheckBox(app::tr("Remember last window size"));
-    remember_size->setToolTip(app::tr("The window opens at the size it was last closed at, maximized if it was."));
+    remember_size->setToolTip(app::tr("The window opens at the size it was when last closed, including maximized."));
     remember_size->setChecked(settings_.remember_window_size);
     connect(remember_size, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(remember_size);
