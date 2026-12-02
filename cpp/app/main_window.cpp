@@ -501,7 +501,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // Remember the window's place and size and the videos, if asked to. The
     // size kept beside the place is the window's when not maximized, which an
     // older version reopens at.
-    if (settings_.remember_window_size) {
+    if (settings_.remember_window_size && !restart_for_import_) {
         settings_.window_geometry = saveGeometry().toBase64().toStdString();
 #ifdef _WIN32
         settings_.window_place = title_bar_ != nullptr ? title_bar_->place() : std::string();
@@ -510,7 +510,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         settings_.window_width = normal.width();
         settings_.window_height = normal.height();
     }
-    if (settings_.remember_window_size || settings_.remember_videos) {
+    if ((settings_.remember_window_size || settings_.remember_videos) && !restart_for_import_) {
         store_open_videos();
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
@@ -1109,6 +1109,15 @@ SettingsPanel& MainWindow::settings_panel() {
     }
     settings_panel_ = new SettingsPanel(settings_, *file_writes_, dialogs_, hosts_->settings);
     connect(settings_panel_, &SettingsPanel::restart_needed, this, [this](const QString& what) { offer_restart(what); });
+    connect(settings_panel_, &SettingsPanel::import_restart_requested, this, [this] {
+        restart_for_import_ = true;
+        restart_on_close_ = true;
+        close();
+        if (!closing_) {
+            restart_for_import_ = false;  // the close was refused: the settings are saved, applied at the next start
+            restart_on_close_ = false;
+        }
+    });
     connect(settings_panel_, &SettingsPanel::defaults_changed, this, [this] { on_default_settings_changed(); });
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
             &FrameComparePanel::set_decoded_videos);

@@ -83,6 +83,7 @@ add_library(vml_core
     src/segment_presets.cpp
     src/segment_profiles.cpp
     src/settings.cpp
+    src/settings_transfer.cpp
     src/sha256.cpp
     src/size_changes.cpp
     src/soundtrack_clock.cpp

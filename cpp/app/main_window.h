@@ -303,6 +303,10 @@ private:
     void offer_restart(const QString& what);
     QString restart_note_;  // the kept note of a restart to make, taken away if the setting goes back
     bool restart_on_close_ = false;  // Restart now chosen: started again as the window closes
+    // Settings imported (Settings > General > Import settings): restarted as
+    // for Restart now, without saving the window's place, size and videos
+    // over the settings imported.
+    bool restart_for_import_ = false;
     dev::Overlay* dev_overlay_ = nullptr;  // with VML_DEV=1 only
     int dev_fake_step_ = 0;                // the faked state next (next_fake_state)
     // The next run started is faked (dev_tools.h): taken by start_run.

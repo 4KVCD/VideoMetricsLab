@@ -436,6 +436,15 @@ Settings Settings::load_from(const std::filesystem::path& path) {
                      platform::path_text(copy) + "): " + where_unreadable(text, error));
         return settings;
     }
+    return from_object_text(data.dump());
+}
+
+Settings Settings::from_object_text(const std::string& text) {
+    Settings settings = defaults();
+    Json data = Json::parse(python_json_readable(text), nullptr, false);
+    if (data.is_discarded()) {
+        return settings;
+    }
     if (!data.is_object()) {
         return settings;
     }

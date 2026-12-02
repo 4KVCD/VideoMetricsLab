@@ -347,6 +347,10 @@ struct Settings {
     // which must be there and be JSON: throws std::runtime_error saying why
     // not, where load_from() would take the defaults. Writes nothing.
     static Settings load_checked(const std::filesystem::path& file);
+    // The settings a settings.json's text holds, read as load_from reads a
+    // file: defaults for what it lacks or holds of the wrong type, and for
+    // text that is no JSON object.
+    static Settings from_object_text(const std::string& text);
     // Every setting at its default, as a new profile has them.
     static Settings defaults();
     // Where settings.json is: in app_data_folder().

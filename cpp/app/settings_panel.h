@@ -28,6 +28,7 @@
 #include "export_indicator.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/settings.h"
+#include "vml/settings_transfer.h"
 
 class QButtonGroup;
 class QCheckBox;
@@ -149,6 +150,14 @@ public:
     // Deletes the profile in use: what Delete's second click does (it is
     // clicked twice, as Start over: on_weak_profile_delete_clicked).
     void delete_weak_profile();
+    // Settings > General > Settings file, and the profiles' Export/Import (settings_panel_transfer.cpp).
+    QGroupBox* build_transfer_box();
+    QPushButton* build_profile_transfer_button();
+    void export_settings_file(SettingsExport kind);
+    void export_profiles_file(bool all);
+    // A settings file's settings and profiles (`profiles_only`: its profiles alone) taken in.
+    void import_file(bool profiles_only);
+    bool write_transfer_file(const QString& file, const nlohmann::ordered_json& document);
     void on_weak_profile_delete_clicked();
 
     // The controls, for the window's tests.
@@ -302,6 +311,9 @@ public:
     QLabel* notify_preview = nullptr;
 
 signals:
+    // Imported settings were saved: the app restarts to apply them, the
+    // window's place, size and videos not saved over them as it closes.
+    void import_restart_requested();
     // The defaults for newly added videos may have changed (any edit).
     void defaults_changed();
     // How many test videos Video Compare keeps decoding (any edit).

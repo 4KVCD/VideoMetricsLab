@@ -218,6 +218,17 @@ struct SavedArguments {
     ProfileArguments profile;  // --settings, --no-settings; saved's --cache-dir
 };
 
+// The settings command's arguments (PF-18): export the settings to a file,
+// or the weak segment profiles alone, or import a file of either.
+struct SettingsArguments {
+    std::string action;              // "export", "profiles" or "import"
+    std::vector<std::string> items;  // FILE, then (profiles) the profiles' names
+    bool complete = false;           // export --complete: this PC's folders, GPU and window too
+    bool profiles_only = false;      // import --profiles-only: a settings file's profiles alone
+    std::optional<std::string> on_conflict;  // import: "replace", "keep-both" or "skip"
+    ProfileArguments profile;        // --settings, --no-settings (import writes --settings FILE)
+};
+
 // The target command's arguments: where encodes reach a score (its
 // question), and what to write.
 struct TargetArguments : TargetQuestion {
@@ -235,7 +246,7 @@ struct AlignArguments {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align };
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, settings };
 
 struct Arguments {
     Command command = Command::none;
@@ -248,6 +259,7 @@ struct Arguments {
     BitrateArguments bitrate;
     BdrateArguments bdrate;
     AlignArguments align;
+    SettingsArguments settings;
 };
 
 // A wrong command; the message is argparse's (usage, then the error).
