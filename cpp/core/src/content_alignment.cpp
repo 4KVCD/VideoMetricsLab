@@ -1051,8 +1051,11 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     confirming(start_found);
     confirming(end_found);
     confirming(apart);
-    if (part_differs && head_differs && tail_differs) {
-        // Both ends apart from the body: a middle window confirms it.
+    // An end's window outside the part left out, checked above, says where the body is.
+    const bool end_in_body = (start_found && !in_part(*start_found)) || (end_found && !in_part(*end_found));
+    if (part_differs && !end_in_body) {
+        // No end in the body (both ends apart from it, or one apart and the other found nothing): a middle
+        // window confirms it (#369's review: one end apart and the other empty confirmed it by no check).
         for (const WindowMatch& match : interior) {
             if (trusted(match)) {
                 confirming(match);
@@ -1125,7 +1128,8 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     // another passed.
     const bool any_passed =
         std::ranges::any_of(body_checks, [&alignment](std::size_t i) { return alignment.checks[i].passed; });
-    const bool confirmed = std::ranges::all_of(body_checks, [&](std::size_t i) {
+    // No check of the body at all confirms nothing.
+    const bool confirmed = !body_checks.empty() && std::ranges::all_of(body_checks, [&](std::size_t i) {
         const AlignmentCheck& check = alignment.checks[i];
         return check.passed || (agreement && check.flat && any_passed);
     });
@@ -1194,6 +1198,10 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             read(cancel, AlignSide::reference, std::max(0LL, first - offset), count, w, h, nullptr);
         return std::pair(std::move(test_part), std::move(reference_part));
     };
+    // Where nothing was known to differ (no halving found a part), a look whose first window (the start's,
+    // or the end's) saw no run of differing frames stops there: an opening that is dim, a fade or low in
+    // detail says nothing frame by frame and never settles, and reading on window after window could take a
+    // tenth of the film, each window a read of its own (#369's review).
     const auto opening = [&](long long from, long long offset) {
         Edge edge{from, false};
         long long missing = 0;
@@ -1201,6 +1209,9 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         long long at = from;
         bool first_read = true;
         while (at < std::max(from, part) + settle) {
+            if (!first_read && from == 0 && edge.frame == from) {
+                break;  // nothing differed through the first window
+            }
             Fingerprints test_part;
             Fingerprints reference_part;
             if (first_read && start_test.count() > 0 && at >= start_test.first && at < start_test.end()) {
@@ -1242,6 +1253,9 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         bool first_read = true;
         const long long lowest = std::min(to, shorter_now - part) - settle;
         while (at > std::max(0LL, lowest)) {
+            if (!first_read && to == alignment.test_frames && edge.frame == to) {
+                break;  // nothing differed through the first window
+            }
             Fingerprints test_part;
             Fingerprints reference_part;
             if (first_read && end_test.count() > 0 && at > end_test.first && at <= end_test.end()) {

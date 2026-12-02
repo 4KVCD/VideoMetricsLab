@@ -866,5 +866,43 @@ TEST(ContentAlignment, TwoFilmsSharingLogosAreNotADrift) {
     EXPECT_NE(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
 }
 
+// #369's review: a pair lined up from the start whose opening and ending are dark (or a fade, or low in
+// detail) says nothing frame by frame, so its look never settled and read window after window, each a read
+// of its own, as far as a tenth of the film. Nothing differing through the ends' own windows ends the look
+// there: it reads no more than those windows, and the pair is scored whole.
+TEST(ContentAlignment, ADarkOpeningAndEndingEndTheFrameLookAtTheirFirstWindow) {
+    const Video video = with(with(repeat(-1, 400), film(0, 3200)), repeat(-1, 400));
+    int reads = 0;
+    const FingerprintReader reader = [&](AlignSide, long long first, long long max_frames, int width,
+                                         int height, const std::function<bool(const Fingerprints&)>& enough,
+                                         const std::function<void(double)>&) {
+        ++reads;
+        return read(video, first, max_frames, width, height, enough);
+    };
+    const Alignment alignment = align_with(read_each(reader), fps, static_cast<long long>(video.size()),
+                                           static_cast<long long>(video.size()), 32, 18, small_options(),
+                                           CancelToken(), {}, {});
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
+    EXPECT_EQ(alignment.head_frames, 0);
+    EXPECT_EQ(alignment.tail_frames, 0);
+    // The windows' and checks' reads, and none of the look's past the ends' windows: it read 40 more before.
+    EXPECT_LE(reads, 40) << reads;
+}
+
+// #369's review: another opening, a middle window trusted, and the end's window finding nothing trusted (a
+// dark ending, over the end's own window and its 90 % and 75 % ones) left the body with no check at all,
+// which confirmed it. A middle window now confirms it.
+TEST(ContentAlignment, AnotherOpeningWithAnEmptyEndingIsConfirmedByAMiddleWindow) {
+    const Video logos = film(9000, 100);
+    const Video ending = repeat(-1, 1300);
+    const Alignment alignment = align(with(with(logos, film(0, 3000)), ending),
+                                      with(with(with(logos, film(7000, 15)), film(0, 3000)), ending));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, 15);
+    EXPECT_TRUE(std::ranges::any_of(alignment.checks, [&alignment](const AlignmentCheck& check) {
+        return check.offset == alignment.offset && check.passed;
+    })) << alignment_message(alignment);
+}
+
 }  // namespace
 }  // namespace vml
