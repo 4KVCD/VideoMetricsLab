@@ -14,6 +14,7 @@ add_executable(vml_tests
     unit/cli_test.cpp
     unit/comparison_list_test.cpp
     unit/comparison_run_test.cpp
+    unit/content_alignment_test.cpp
     unit/comparison_list_file_test.cpp
     unit/metric_availability_test.cpp
     unit/cpu_pair_scorer_test.cpp

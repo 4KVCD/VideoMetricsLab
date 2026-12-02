@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Немає меншого розміру для тесту",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Цей еталон уже такий малий, як найменший тест роздільності (ширина {width} пікселів).",
   "Add a test video first": "Спершу додайте тестове відео",
-  "Add the videos to score against the reference.": "Додайте відео, які треба оцінити відносно еталона."
+  "Add the videos to score against the reference.": "Додайте відео, які треба оцінити відносно еталона.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Не вдалося зіставити: кадрів тестового відео немає в еталоні. Не оцінено.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "До тестового відео додано кадри між {start} і {end}: після цього вони більше не збігаються. Не оцінено.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "З тестового відео випали кадри між {start} і {end}: після цього вони більше не збігаються. Не оцінено.",
+  "Line up test videos of a different length by their content": "Зіставляти за вмістом тестові відео іншої довжини",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Збігається з еталоном від початку й триває на {seconds} довше за нього. Оцінюється спільна довжина: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Збігається з еталоном від початку. Оцінюється спільна довжина: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Збігається з еталоном від початку; еталон триває на {seconds} довше. Оцінюється спільна довжина: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Незрозуміло, як вони збігаються: на жодному кінці не знайдено зсуву. Не оцінено.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Незрозуміло, чи вони збігаються: один кінець збігається від початку, інший перевірити не вдалося (чорний екран, титри або стоп-кадр). Не оцінено, якщо ви все ж не оціните спільну довжину.",
+  "Score the common length anyway": "Все одно оцінити спільну довжину",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Починається на {seconds} раніше за еталон: зсуви з'являться в наступній версії. Не оцінено.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Починається на {seconds} пізніше за еталон: зсуви з'являться в наступній версії. Не оцінено.",
+  "Uncheck it to calculate the others.": "Зніміть з нього позначку, щоб обчислити інші.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Якщо тестове відео довше або коротше за еталон, VideoMetricsLab шукає його початок і кінець в еталоні. Якщо обидва від початку показують ті самі кадри, оцінюється їхня спільна довжина. Інакше рядок каже, що знайдено (зсув, кадри, що випали дорогою, або відсутність збігу), і відео не оцінюється.\n\nПеревірка виконується один раз для кожної пари й зберігається разом зі збереженими результатами. Вона читає кілька коротких фрагментів кожного відео, але все відео цілком, якщо його кадри не можна знайти переходом.\n\nКоли це вимкнено, такому відео потрібен діапазон усередині обох відео.",
+  "alignment check failed": "зіставлення не вдалося",
+  "alignment check stopped": "зіставлення зупинено",
+  "checking alignment...": "перевірка зіставлення...",
+  "lined up: common length": "зіставлено: спільна довжина",
+  "not lined up": "не зіставлено",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} довше за еталон ({length}) на {difference}: перевіряється, як вони збігаються за вмістом ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} коротше за еталон ({length}) на {difference}: перевіряється, як вони збігаються за вмістом ({percent}%).",
+  "{name} may not line up with the reference": "{name}, можливо, не збігається з еталоном",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: його довжина відрізняється від еталона, і перевірку збігу зупинено. «Обчислити метрики» перевірить його знову.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: його довжина відрізняється від еталона, і зіставити їх не вдалося: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: незрозуміло, чи воно збігається з еталоном; його спільна довжина все одно оцінюється.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "незрозуміло: спільна довжина",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Незрозуміло, як вони збігаються: кадри схожі, але покадрова перевірка цього не підтвердила. Не оцінено."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} відео не додано: його бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий."],
@@ -1804,6 +1832,9 @@
   "Replace the {count} video with the comparison's?": ["Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?", "Замінити {count} відео на відео з порівняння?"],
   "Replace the reference and the {count} video with the comparison's?": ["Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?", "Замінити еталон і {count} відео на ті, що в порівнянні?"],
   "Not reopened: {names} is no longer there.": ["Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає.", "Не відкрито повторно: {names} більше немає."],
-  "Starts by itself once {count} video is read": ["Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео"]
+  "Starts by itself once {count} video is read": ["Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео", "Почнеться саме, щойно буде прочитано {count} відео"],
+  "Starts by itself once {count} video is lined up with the reference": ["Почнеться саме, коли {count} відео буде зіставлено з еталоном", "Почнеться саме, коли {count} відео буде зіставлено з еталоном", "Почнеться саме, коли {count} відео буде зіставлено з еталоном"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Перевіряється, як {count} тестове відео збігається з еталоном ({percent}%).", "Перевіряється, як {count} тестові відео збігаються з еталоном ({percent}%).", "Перевіряється, як {count} тестових відео збігаються з еталоном ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} тестове відео збігається з еталоном від початку: оцінюється його спільна довжина.", "{count} тестові відео збігаються з еталоном від початку: у кожного оцінюється спільна довжина.", "{count} тестових відео збігаються з еталоном від початку: у кожного оцінюється спільна довжина."]
  }
 }

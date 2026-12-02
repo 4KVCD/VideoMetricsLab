@@ -3,6 +3,8 @@
 // function itself (scipy 1.17.1).
 #include "vml/bd_rate.h"
 #include "vml/bd_rate_report.h"
+#include "vml/compared_range.h"
+#include "vml/frame_range.h"
 #include "vml/platform/system.h"
 #include "vml/run_file.h"
 
@@ -180,6 +182,30 @@ TEST(BdRate, SaysWhyAScoredVideoGivesNoEncode) {
     }
 }
 
+// KI-31: scores of a range that is the whole (shorter) test video go with its bitrate; any other range not.
+TEST(BdRate, TakesARangeOfTheWholeTestVideoAsTheWholeVideo) {
+    ComparisonResult result;
+    result.distorted_info.fps = 10;
+    result.distorted_info.duration = 39;
+    result.distorted_info.nb_frames = 390;
+    result.distorted_info.bit_rate = 2000000;
+    const auto scored = [&result](const std::string& range) {
+        ComparisonResult ranged = result;
+        FrameMetricResult part{"psnr", {0, 1}, {0.0, 0.1}, {40.0F, 41.0F}, {}};
+        part.provenance.parameters["range_frames"] = range;
+        ranged.metric_results.add(part);
+        return ranged;
+    };
+    EXPECT_EQ(rate_refusal(scored("[0,390]")), RateRefusal::none);
+    EXPECT_EQ(rate_of_scores(scored("[0,390]")), 2000000);
+    EXPECT_EQ(rate_refusal(scored("[0,388]")), RateRefusal::none);  // within two frames of its length
+    EXPECT_EQ(rate_refusal(scored("[0,null]")), RateRefusal::none);
+    EXPECT_EQ(rate_refusal(scored("[0,300]")), RateRefusal::range);
+    EXPECT_EQ(rate_refusal(scored("[10,390]")), RateRefusal::range);
+    EXPECT_TRUE(scores_cover_whole_test(scored("[0,390]")));
+    EXPECT_FALSE(scores_cover_whole_test(scored("[0,300]")));
+}
+
 // A JSON file's encodes: a results document's videos (the command line's
 // --json, a --batch's, Export results'), or a run file's one video; a CSV
 // file as read_rate_table reads it.
@@ -345,6 +371,45 @@ TEST(BdRate, AScoresTableReadsBackAsWritten) {
     EXPECT_EQ(read.metric_keys, table.metric_keys);
     EXPECT_EQ(read.columns, table.columns);
     EXPECT_EQ(read.encodes, table.encodes);
+}
+
+// Found by an independent review (2026-12-01): CVVDP scores whole seconds, so
+// its range of an aligned pair's common length ends at the nearest second:
+// [0, 1920] of a 1,930-frame test video at 24 fps. That is all of it, as in a
+// run with no range; a part of it is still refused.
+TEST(BdRate, AnAlignedPairWithCvvdpIsStillTheWholeTestVideo) {
+    ComparisonResult result;
+    result.distorted_info.fps = 24;
+    result.distorted_info.duration = 1930.0 / 24;
+    result.distorted_info.nb_frames = 1930;
+    result.distorted_info.bit_rate = 2000000;
+    const ComparedRange common{0, 1930, true};  // the alignment's range
+    FrameMetricResult psnr{"psnr", {0, 1}, {0.0, 0.1}, {40.0F, 41.0F}, {}};
+    psnr.provenance.parameters["range_frames"] = "[0,1930]";
+    result.metric_results.add(psnr);
+    EXPECT_EQ(rate_refusal(result), RateRefusal::none);
+    // CVVDP's part of that range, as a run marks it.
+    const ComparedRange seconds = cvvdp_seconds(common, 24.0, 1930);
+    const auto [first, end] = compared_frames(seconds, 24.0);
+    SequenceMetricResult cvvdp;
+    cvvdp.key = "cvvdp";
+    cvvdp.score = 9.7;
+    cvvdp.provenance.parameters["range_frames"] =
+        nlohmann::json::array({first, end ? nlohmann::json(*end) : nlohmann::json(nullptr)}).dump();
+    result.metric_results.add(cvvdp);
+    EXPECT_EQ(rate_refusal(result), RateRefusal::none) << "cvvdp range_frames "
+                                                       << cvvdp.provenance.parameters["range_frames"];
+    EXPECT_TRUE(scores_cover_whole_test(result));
+    EXPECT_TRUE(metric_covers_whole_test(result, "cvvdp"));
+    // CVVDP's seconds of a part of it are a part: [0, 1800] of 1,930 frames.
+    ComparisonResult part = result;
+    SequenceMetricResult short_cvvdp = cvvdp;
+    short_cvvdp.provenance.parameters["range_frames"] = "[0,1800]";
+    part.metric_results = MetricResultSet{};
+    part.metric_results.add(psnr);
+    part.metric_results.add(short_cvvdp);
+    EXPECT_FALSE(metric_covers_whole_test(part, "cvvdp"));
+    EXPECT_EQ(rate_refusal(part), RateRefusal::range);
 }
 
 }  // namespace

@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Không có kích thước nhỏ hơn để thử",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Video tham chiếu này đã nhỏ bằng phép thử độ phân giải nhỏ nhất (rộng {width} pixel).",
   "Add a test video first": "Thêm video thử trước",
-  "Add the videos to score against the reference.": "Thêm các video cần chấm điểm so với video tham chiếu."
+  "Add the videos to score against the reference.": "Thêm các video cần chấm điểm so với video tham chiếu.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Không căn chỉnh được: không tìm thấy hình ảnh của video thử trong video tham chiếu. Không chấm điểm.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Video thử có thêm khung hình giữa {start} và {end}: sau đó hai video không còn khớp nhau. Không chấm điểm.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Video thử bị mất khung hình giữa {start} và {end}: sau đó hai video không còn khớp nhau. Không chấm điểm.",
+  "Line up test videos of a different length by their content": "Căn chỉnh theo nội dung các video thử có độ dài khác",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Khớp với video tham chiếu từ đầu và dài hơn nó {seconds}. Chấm điểm độ dài chung: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Khớp với video tham chiếu từ đầu. Chấm điểm độ dài chung: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Khớp với video tham chiếu từ đầu; video tham chiếu dài hơn {seconds}. Chấm điểm độ dài chung: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Không chắc hai video khớp thế nào: không tìm thấy độ lệch ở cả hai đầu. Không chấm điểm.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Không chắc hai video khớp nhau: một đầu khớp từ đầu, đầu kia không xác định được (màn đen, phần giới thiệu cuối hoặc ảnh tĩnh). Không chấm điểm trừ khi bạn vẫn chấm điểm độ dài chung.",
+  "Score the common length anyway": "Vẫn chấm điểm độ dài chung",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Bắt đầu sớm hơn video tham chiếu {seconds}: độ lệch sẽ có ở phiên bản sau. Không chấm điểm.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Bắt đầu muộn hơn video tham chiếu {seconds}: độ lệch sẽ có ở phiên bản sau. Không chấm điểm.",
+  "Uncheck it to calculate the others.": "Bỏ đánh dấu để tính các video khác.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Khi video thử dài hoặc ngắn hơn video tham chiếu, VideoMetricsLab tìm đoạn đầu và đoạn cuối của nó trong video tham chiếu. Nếu hai video cho thấy cùng hình ảnh từ đầu, độ dài chung của chúng được chấm điểm. Nếu không, hàng đó cho biết điều tìm thấy (một độ lệch, khung hình bị mất giữa chừng hoặc không khớp) và video không được chấm điểm.\n\nViệc kiểm tra được làm một lần cho mỗi cặp và lưu cùng các kết quả đã lưu. Nó đọc vài đoạn ngắn của mỗi video, nhưng đọc cả video khi không thể tìm khung hình của nó bằng cách nhảy tới.\n\nKhi tắt, video như vậy cần một phạm vi nằm trong cả hai video.",
+  "alignment check failed": "căn chỉnh thất bại",
+  "alignment check stopped": "đã dừng căn chỉnh",
+  "checking alignment...": "đang kiểm tra căn chỉnh...",
+  "lined up: common length": "đã căn chỉnh: độ dài chung",
+  "not lined up": "chưa căn chỉnh",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} dài hơn video tham chiếu ({length}) {difference}: đang kiểm tra cách chúng khớp theo nội dung ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} ngắn hơn video tham chiếu ({length}) {difference}: đang kiểm tra cách chúng khớp theo nội dung ({percent}%).",
+  "{name} may not line up with the reference": "{name} có thể không khớp với video tham chiếu",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: độ dài khác video tham chiếu, và việc kiểm tra cách chúng khớp đã dừng. Tính chỉ số sẽ kiểm tra lại.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: độ dài khác video tham chiếu, và căn chỉnh thất bại: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: không chắc khớp với video tham chiếu; độ dài chung vẫn được chấm điểm.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "không chắc: độ dài chung",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Không chắc hai video khớp thế nào: hình ảnh khớp, nhưng kiểm tra từng khung hình không xác nhận. Không chấm điểm."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1734,6 +1762,9 @@
   "Replace the {count} video with the comparison's?": ["Thay {count} video bằng các video của so sánh?"],
   "Replace the reference and the {count} video with the comparison's?": ["Thay video tham chiếu và {count} video bằng các video của so sánh?"],
   "Not reopened: {names} is no longer there.": ["Chưa mở lại: {names} không còn nữa."],
-  "Starts by itself once {count} video is read": ["Tự bắt đầu khi đã đọc xong {count} video"]
+  "Starts by itself once {count} video is read": ["Tự bắt đầu khi đã đọc xong {count} video"],
+  "Starts by itself once {count} video is lined up with the reference": ["Tự bắt đầu khi {count} video đã được căn chỉnh với video tham chiếu"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Đang kiểm tra cách {count} video thử khớp với video tham chiếu ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video thử khớp với video tham chiếu từ đầu: độ dài chung của mỗi video được chấm điểm."]
  }
 }

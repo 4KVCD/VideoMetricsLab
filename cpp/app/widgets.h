@@ -374,7 +374,9 @@ class WarningNote : public QWidget {
 public:
     explicit WarningNote(QWidget* parent = nullptr);
 
-    void set_text(const QString& text, const QString& tooltip = QString());
+    // `warning` false: said plainly, with no sign and in the muted color (a
+    // line that tells what went well, in a place warnings are said).
+    void set_text(const QString& text, const QString& tooltip = QString(), bool warning = true);
     void clear();
     QString text() const { return text_->full_text(); }
 

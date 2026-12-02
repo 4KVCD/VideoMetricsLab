@@ -1,0 +1,64 @@
+// A pair whose lengths differ, lined up by content (content_alignment.h) by
+// one set of rules for the window and the command line (KI-28, step 1): the
+// saved result where there is one, else the check made and saved; what it
+// found, said plainly; and, where the two line up from their start, the range
+// of frames that scores their common length.
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+
+#include "vml/cancel.h"
+#include "vml/compared_range.h"
+#include "vml/content_alignment.h"
+#include "vml/video.h"
+
+namespace vml {
+
+struct PairAlignmentRequest {
+    std::string ffmpeg;
+    std::string ffprobe;
+    VideoInfo reference;
+    VideoInfo test;
+    CropChoice crops;  // the pair's black bars, as its run cuts them
+    std::string scale_algorithm;
+    // The saved scores' folder, whose alignment folder keeps the result
+    // (alignment_store_folder); read and written as the saved scores are.
+    std::filesystem::path saved_folder;
+    bool read_saved = true;
+    bool save = true;
+    AlignmentOptions options;
+};
+
+struct PairAlignment {
+    Alignment alignment;
+    bool from_saved = false;  // read back, not checked now
+    // The range that scores the common length: aligned only. (Uncertain and
+    // common_length_safe: offered, not taken; common_length_range.)
+    std::optional<ComparedRange> common;
+    std::string message;  // alignment_message
+};
+
+// Whether a pair gets an alignment check before a run of its whole lengths
+// (lengths_alone_differ, with no range of its own and no resolution test).
+bool needs_alignment_check(const VideoInfo& reference, const VideoInfo& test, const ComparedRange& range,
+                           bool resolution_test);
+
+// What is said as the check starts: "Its length (0:00:12.000) differs from
+// the reference's (0:00:13.000): checking how they line up, by their content."
+std::string alignment_check_note(const VideoInfo& reference, const VideoInfo& test);
+
+// Lines the pair up: the saved result, or a check (its black bars found as
+// its run finds them, else none), saved once made. `say` and `progress` as
+// align_pair's. Throws Cancelled, and std::runtime_error where FFmpeg fails
+// (nothing is saved then).
+PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const CancelToken& cancel,
+                                   const std::function<void(const std::string&)>& say = {},
+                                   const std::function<void(double)>& progress = {});
+
+// The saved result alone (no check made); nothing where none is saved.
+std::optional<PairAlignment> saved_pair_alignment(const PairAlignmentRequest& request);
+
+}  // namespace vml

@@ -171,6 +171,29 @@
         "run_file": {
           "type": "string"
         },
+        "alignment": {
+          "description": "compare --align auto (the default), for a test video whose length differs from the reference's: how the two line up by content (the align command's \"alignment\"). Absent otherwise.",
+          "type": "object",
+          "required": ["outcome", "message", "common_length_safe", "offset", "common_frames", "windows", "checks", "from_saved"],
+          "properties": {
+            "outcome": {"enum": ["aligned", "offset", "drift", "uncertain", "no_match"]},
+            "message": {"type": "string"},
+            "common_length_safe": {"type": "boolean"},
+            "offset": {"type": "integer"},
+            "end_offset": {"type": ["integer", "null"]},
+            "drift_between_test_frames": {"type": ["array", "null"], "items": {"type": "integer"}},
+            "fps": {"type": "number"},
+            "reference_frames": {"type": "integer"},
+            "reference_frames_counted": {"type": "boolean"},
+            "test_frames": {"type": "integer"},
+            "test_frames_counted": {"type": "boolean"},
+            "common_frames": {"type": "integer"},
+            "windows": {"type": "array", "items": {"type": "object"}},
+            "checks": {"type": "array", "items": {"type": "object"}},
+            "seconds": {"type": "number"},
+            "from_saved": {"type": "boolean"}
+          }
+        },
         "stills": {
           "type": "array",
           "items": {

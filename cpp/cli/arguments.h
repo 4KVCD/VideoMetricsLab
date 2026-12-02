@@ -67,6 +67,10 @@ struct CompareArguments {
     std::string model_v1 = "auto";   // a word of v1_model_choices (model_select.h)
     std::string model_hdr = "auto";  // a word of hdr_model_choices
     std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
+    // --align: "auto", a pair whose lengths alone differ is lined up by content first
+    // (pair_alignment.h), its common length compared where it lines up from the start; "off";
+    // empty, not given: Settings' align_by_content.
+    std::string align;
     bool black_bars_given = false;    // --black-bars was given (refused beside a crop entered)
     // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
     // CropMode::manual.
@@ -221,7 +225,17 @@ struct TargetArguments : TargetQuestion {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff };
+// The align command's arguments.
+struct AlignArguments {
+    ProfileArguments profile;
+    std::string reference;
+    std::string test;
+    std::string black_bars = "auto";       // a word of crop_mode_choices but "manual"
+    std::optional<std::string> json_path;  // "-" prints the JSON instead of the text
+    bool quiet = false;
+};
+
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align };
 
 struct Arguments {
     Command command = Command::none;
@@ -233,6 +247,7 @@ struct Arguments {
     TargetArguments target;
     BitrateArguments bitrate;
     BdrateArguments bdrate;
+    AlignArguments align;
 };
 
 // A wrong command; the message is argparse's (usage, then the error).

@@ -346,6 +346,19 @@ QGroupBox* SettingsPanel::build_storage_box() {
     frame_count_column->addWidget(frame_count_note);
     storage_form->addRow("", frame_count_column);
 
+    align_by_content = new QCheckBox(app::tr("Line up test videos of a different length by their content"));
+    align_by_content->setToolTip(Qt::convertFromPlainText(app::tr(
+        "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the "
+        "reference. If the two show the same pictures from the start, the length they have in common is scored. "
+        "Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not "
+        "scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short "
+        "parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, "
+        "such a video needs a range within both videos."),
+        Qt::WhiteSpaceNormal));
+    align_by_content->setChecked(settings_.align_by_content);
+    connect(align_by_content, &QCheckBox::toggled, this, [this] { on_edited(); });
+    storage_form->addRow("", align_by_content);
+
     // Where each session's log goes: runs, steps and every failure in full,
     // kept after the window that showed them is closed.
     log_label = new QLabel(text_of(app_log::log_dir()));
@@ -1756,6 +1769,7 @@ void SettingsPanel::read_controls() {
     settings_.use_cache = use_cache->isChecked();
     settings_.recognise_test_remuxes = recognise_remuxes->isChecked();
     settings_.check_frame_counts = check_frame_counts->isChecked();
+    settings_.align_by_content = align_by_content->isChecked();
     settings_.default_gpu_decode = default_gpu->isChecked();
     const std::set<std::string> ticked = default_metrics->ticked();
     for (const MetricSection section : {MetricSection::general_purpose, MetricSection::specialized}) {

@@ -1597,7 +1597,35 @@
   "No smaller size to test": "没有更小的尺寸可测试",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "此参考视频已与最小的分辨率测试一样小（宽 {width} 像素）。",
   "Add a test video first": "先添加测试视频",
-  "Add the videos to score against the reference.": "请添加要与参考视频比较评分的视频。"
+  "Add the videos to score against the reference.": "请添加要与参考视频比较评分的视频。",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "无法对齐：在参考视频中找不到测试视频的画面。未评分。",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "测试视频在 {start} 到 {end} 之间多了帧：此后两者不再对齐。未评分。",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "测试视频在 {start} 到 {end} 之间丢了帧：此后两者不再对齐。未评分。",
+  "Line up test videos of a different length by their content": "按内容对齐长度不同的测试视频",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "从开头起与参考视频对齐，并比它长 {seconds}。对共同长度评分：{length}。",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "从开头起与参考视频对齐。对共同长度评分：{length}。",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "从开头起与参考视频对齐；参考视频长 {seconds}。对共同长度评分：{length}。",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "不确定如何对齐：两端都没有找到偏移。未评分。",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "不确定是否对齐：一端从开头起吻合，另一端无法判断（黑场、片尾字幕或静止画面）。除非仍对共同长度评分，否则不评分。",
+  "Score the common length anyway": "仍对共同长度评分",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "比参考视频早 {seconds} 开始：偏移将在以后的版本中支持。未评分。",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "比参考视频晚 {seconds} 开始：偏移将在以后的版本中支持。未评分。",
+  "Uncheck it to calculate the others.": "取消勾选以计算其他视频。",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "当测试视频比参考视频长或短时，VideoMetricsLab 会在参考视频中查找它的开头和结尾。如果两者从开头起显示相同的画面，就对它们的共同长度评分。否则该行会说明发现了什么（偏移、中途丢帧或没有匹配），且不对该视频评分。\n\n每对视频只检查一次，并随已保存的结果一起保存。它读取每个视频的几小段，但无法通过跳转找到帧的视频会被完整读取。\n\n关闭后，这样的视频需要一个位于两个视频之内的范围。",
+  "alignment check failed": "对齐失败",
+  "alignment check stopped": "对齐已停止",
+  "checking alignment...": "正在检查对齐...",
+  "lined up: common length": "已对齐：共同长度",
+  "not lined up": "未对齐",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} 比参考视频（{length}）长 {difference}：正在按内容检查如何对齐（{percent}%）。",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} 比参考视频（{length}）短 {difference}：正在按内容检查如何对齐（{percent}%）。",
+  "{name} may not line up with the reference": "{name} 可能与参考视频不对齐",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}：长度与参考视频不同，对齐检查已停止。计算指标时会再次检查。",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}：长度与参考视频不同，且对齐失败：{error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}：不确定是否与参考视频对齐；仍对其共同长度评分。",
+  "{name}: {found}": "{name}：{found}",
+  "not sure: common length": "不确定：共同长度",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "不确定如何对齐：画面相符，但逐帧检查未能确认。未评分。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],
@@ -1734,6 +1762,9 @@
   "Replace the {count} video with the comparison's?": ["要用比较文件中的视频替换这 {count} 个视频吗？"],
   "Replace the reference and the {count} video with the comparison's?": ["要用比较文件中的内容替换参考视频和这 {count} 个视频吗？"],
   "Not reopened: {names} is no longer there.": ["未重新打开：{names} 已不存在。"],
-  "Starts by itself once {count} video is read": ["读取完 {count} 个视频后自动开始"]
+  "Starts by itself once {count} video is read": ["读取完 {count} 个视频后自动开始"],
+  "Starts by itself once {count} video is lined up with the reference": ["{count} 个视频与参考视频对齐后自动开始"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["正在检查 {count} 个测试视频与参考视频如何对齐（{percent}%）。"],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} 个测试视频从开头起与参考视频对齐：对每个视频的共同长度评分。"]
  }
 }

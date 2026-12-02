@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Tidak ada ukuran lebih kecil untuk diuji",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Referensi ini sudah sekecil uji resolusi terkecil (lebar {width} piksel).",
   "Add a test video first": "Tambahkan video uji terlebih dahulu",
-  "Add the videos to score against the reference.": "Tambahkan video yang akan dinilai terhadap referensi."
+  "Add the videos to score against the reference.": "Tambahkan video yang akan dinilai terhadap referensi.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Tidak bisa diselaraskan: gambar video uji tidak ditemukan di referensi. Tidak diberi skor.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Bingkai ditambahkan di video uji antara {start} dan {end}: setelah itu keduanya tidak lagi selaras. Tidak diberi skor.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Bingkai hilang dari video uji antara {start} dan {end}: setelah itu keduanya tidak lagi selaras. Tidak diberi skor.",
+  "Line up test videos of a different length by their content": "Selaraskan video uji dengan durasi berbeda berdasarkan isinya",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Selaras dengan referensi sejak awal, dan berlangsung {seconds} lebih lama darinya. Durasi bersama diberi skor: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Selaras dengan referensi sejak awal. Durasi bersama diberi skor: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Selaras dengan referensi sejak awal; referensi berlangsung {seconds} lebih lama. Durasi bersama diberi skor: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Tidak pasti bagaimana keduanya selaras: tidak ada pergeseran yang ditemukan di kedua ujung. Tidak diberi skor.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Tidak pasti keduanya selaras: satu ujung cocok sejak awal, ujung lain tidak bisa dipastikan (hitam, kredit, atau gambar diam). Tidak diberi skor kecuali Anda tetap memberi skor durasi bersama.",
+  "Score the common length anyway": "Tetap beri skor durasi bersama",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Dimulai {seconds} lebih awal dari referensi: pergeseran hadir di versi berikutnya. Tidak diberi skor.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Dimulai {seconds} lebih lambat dari referensi: pergeseran hadir di versi berikutnya. Tidak diberi skor.",
+  "Uncheck it to calculate the others.": "Hapus centangnya untuk menghitung yang lain.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Jika video uji lebih panjang atau lebih pendek dari referensi, VideoMetricsLab mencari awal dan akhirnya di referensi. Jika keduanya menampilkan gambar yang sama sejak awal, durasi bersama keduanya diberi skor. Jika tidak, baris itu menyebutkan apa yang ditemukan (pergeseran, bingkai yang hilang di tengah, atau tidak ada kecocokan), dan video tidak diberi skor.\n\nPemeriksaan dilakukan sekali untuk setiap pasangan dan disimpan bersama hasil tersimpan. Pemeriksaan membaca beberapa bagian pendek tiap video, tetapi seluruh video jika bingkainya tidak bisa ditemukan dengan melompat.\n\nJika ini mati, video seperti itu memerlukan rentang di dalam kedua video.",
+  "alignment check failed": "penyelarasan gagal",
+  "alignment check stopped": "penyelarasan dihentikan",
+  "checking alignment...": "memeriksa keselarasan...",
+  "lined up: common length": "selaras: durasi bersama",
+  "not lined up": "tidak selaras",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} lebih panjang {difference} dari referensi ({length}): memeriksa keselarasan berdasarkan isinya ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} lebih pendek {difference} dari referensi ({length}): memeriksa keselarasan berdasarkan isinya ({percent}%).",
+  "{name} may not line up with the reference": "{name} mungkin tidak selaras dengan referensi",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: durasinya berbeda dari referensi, dan pemeriksaan keselarasan dihentikan. Hitung metrik memeriksanya lagi.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: durasinya berbeda dari referensi, dan penyelarasan gagal: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: tidak pasti selaras dengan referensi; durasi bersamanya tetap diberi skor.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "tidak pasti: durasi bersama",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Tidak pasti bagaimana keduanya selaras: gambarnya cocok, tetapi pemeriksaan per bingkai tidak memastikannya. Tidak diberi skor."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1734,6 +1762,9 @@
   "Replace the {count} video with the comparison's?": ["Ganti {count} video dengan video dari perbandingan?"],
   "Replace the reference and the {count} video with the comparison's?": ["Ganti referensi dan {count} video dengan yang dari perbandingan?"],
   "Not reopened: {names} is no longer there.": ["Tidak dibuka ulang: {names} sudah tidak ada."],
-  "Starts by itself once {count} video is read": ["Mulai sendiri setelah {count} video selesai dibaca"]
+  "Starts by itself once {count} video is read": ["Mulai sendiri setelah {count} video selesai dibaca"],
+  "Starts by itself once {count} video is lined up with the reference": ["Mulai dengan sendirinya setelah {count} video diselaraskan dengan referensi"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Memeriksa keselarasan {count} video uji dengan referensi ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} video uji selaras dengan referensi sejak awal: durasi bersama masing-masing diberi skor."]
  }
 }

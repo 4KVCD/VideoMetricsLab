@@ -90,10 +90,20 @@ std::vector<std::string> whole_file_rate_warnings(const RateTable& table);
 enum class RateRefusal {
     none,
     resolution_test,  // its test video is the reference resized, with no file or bitrate of its own
-    range,            // scored over part of its length: its bitrate is the whole file's
+    range,            // scored over part of its length (scores_cover_whole_test): its bitrate is the whole file's
     no_bitrate,       // its test video's bitrate is not known
 };
 RateRefusal rate_refusal(const ComparisonResult& result);
+
+// Whether scores of a range are of the whole test video all the same: from
+// its first frame to its last, within durations_match's tolerance (KI-28: a
+// pair lined up by content whose common length is the shorter test video's
+// whole length). Its bitrate, the whole file's, then goes with them, and
+// rate_refusal takes them as the whole video's. Scores with no range are too.
+bool scores_cover_whole_test(const ComparisonResult& result);
+// The same of one metric's scores: CVVDP's whole seconds of the test video
+// (cvvdp_seconds) count as all of it, as in a run with no range.
+bool metric_covers_whole_test(const ComparisonResult& result, const std::string& key);
 
 // `refusal`'s reason, of one video, as the command line says it after the
 // video's name ("crf20.mkv: not in the scores file: " + this); empty for

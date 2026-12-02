@@ -42,6 +42,7 @@ add_library(vml_app STATIC
     keyboard.cpp
     job_lines.cpp
     main_window.cpp
+    main_window_alignment.cpp
     main_window_compare.cpp
     main_window_exports.cpp
     main_window_graph.cpp

@@ -46,6 +46,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
+#include "vml/pair_alignment.h"
 #include "vml/vmaf_hdr.h"
 #include "vml/file_fingerprint.h"
 #include "vml/film_grain_detect.h"
@@ -1287,7 +1288,8 @@ public:
           // was read with, so --colour scores are neither read nor saved.
           use_saved_(saved.read && !arguments.colour),
           save_(saved.save),
-          cache_folder_(saved.folder) {
+          cache_folder_(saved.folder),
+          read_alignment_(saved.read) {
         note_argument_use(source);
     }
 
@@ -1310,6 +1312,17 @@ public:
                                          const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
     // Each job's video, once every video is planned (the lists no longer grow).
     std::vector<TestVideo*> job_targets();
+    // What --align auto checks a pair whose lengths differ with: ffprobe, where it says
+    // so, and what stops it. Unset, no pair is checked (the lengths' refusal stands).
+    // While a check runs, the command is in its run (`stage`): Ctrl+C, --cancel-on-stdin-eof and
+    // --timeout cancel it as they cancel a run, and the results are still given.
+    void use_for_alignment(std::string ffprobe, Progress* progress, CancelToken cancel,
+                           std::shared_ptr<std::atomic<RunStage>> stage) {
+        ffprobe_ = std::move(ffprobe);
+        progress_ = progress;
+        cancel_ = std::move(cancel);
+        stage_ = std::move(stage);
+    }
     // What the command asked for that no video used (--fps with no raw
     // stream, say), once every video is planned: about the command, not
     // about any video's scores, so not among its notes. Nothing when no test
@@ -1358,6 +1371,11 @@ private:
     bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
     // Marks the arguments that only some videos use as used by `video`.
     void note_argument_use(const VideoInfo& video);
+    // --align auto: a pair whose lengths alone differ, lined up by content (pair_alignment.h).
+    // The entry to plan instead (its common length) where they line up from the start; none
+    // where they do not, `video`'s error then saying what was found.
+    std::optional<ComparisonEntry> aligned_entry(TestVideo& video, const ComparisonEntry& entry,
+                                                 const std::string& ffmpeg);
 
     const CompareArguments& arguments_;
     const Settings& settings_;
@@ -1371,6 +1389,11 @@ private:
     const bool use_saved_;
     const bool save_;  // scores and records saved (not with --no-save or --no-cache)
     const std::filesystem::path cache_folder_;
+    const bool read_alignment_;  // a pair's saved alignment read (not with --no-cache; saved as save_ says)
+    std::string ffprobe_;
+    Progress* progress_ = nullptr;
+    CancelToken cancel_;
+    std::shared_ptr<std::atomic<RunStage>> stage_;
     // Each job's video: its index, and for CVVDP on a further display, which.
     std::vector<std::pair<std::size_t, std::optional<std::size_t>>> job_videos_;
     // The entries whose CVVDP is queued, by path: their videos' indexes, which
@@ -1643,8 +1666,18 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     if (const std::optional<std::string> note = sdr_display_note(arguments_, video.source, video, displays_)) {
         video.note(codes::sdr_display, *note);
     }
+    std::optional<ComparisonEntry> aligned;
+    const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "auto";
+    if (aligning && progress_ != nullptr &&
+        needs_alignment_check(source_, *video.info, entry.options.compared_range(),
+                              entry.options.resample_test.has_value())) {
+        aligned = aligned_entry(video, entry, ffmpeg);
+        if (!aligned) {
+            return std::nullopt;
+        }
+    }
     try {
-        return queue_jobs(video, entry, ffmpeg);
+        return queue_jobs(video, aligned ? *aligned : entry, ffmpeg);
     } catch (const std::exception& error) {
         video.error = error.what();
         video.error_code = codes::not_comparable;
@@ -1653,6 +1686,81 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
         }
         return std::nullopt;
     }
+}
+
+std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video, const ComparisonEntry& entry,
+                                                                const std::string& ffmpeg) {
+    // Said as it starts (the check may take a while: whole films are read where their frames'
+    // numbers cannot be proved from a seek); what it found is said as the video's note or error.
+    const std::string name = name_of(video.path);
+    progress_->message(name + ": " + alignment_check_note(source_, *video.info));
+    if (progress_->jsonl()) {
+        progress_->event({{"event", "alignment"}, {"path", platform::path_text(video.path)}, {"state", "checking"}});
+    }
+    PairAlignmentRequest request;
+    request.ffmpeg = ffmpeg;
+    request.ffprobe = ffprobe_;
+    request.reference = source_;
+    request.test = *video.info;
+    request.crops = entry.options.crop_choice();
+    request.scale_algorithm = entry.options.scale_algorithm;
+    request.saved_folder = cache_folder_;
+    request.read_saved = read_alignment_;
+    request.save = save_;
+    // Ends with the check, whichever way: back outside the run.
+    struct InRun {
+        std::atomic<RunStage>* stage;
+        explicit InRun(std::atomic<RunStage>* at) : stage(at) {
+            if (stage != nullptr) {
+                *stage = RunStage::running;
+            }
+        }
+        ~InRun() {
+            if (stage != nullptr) {
+                *stage = RunStage::outside;
+            }
+        }
+        InRun(const InRun&) = delete;
+        InRun& operator=(const InRun&) = delete;
+    };
+    try {
+        if (cancel_.cancelled()) {
+            throw Cancelled();  // cancelled during an earlier video's check: no more
+        }
+        const InRun in_run(stage_.get());
+        const PairAlignment found = check_pair_alignment(request, cancel_);
+        video.alignment = alignment_json(found.alignment);
+        video.alignment["from_saved"] = found.from_saved;
+        if (progress_->jsonl()) {
+            progress_->event({{"event", "alignment"},
+                              {"path", platform::path_text(video.path)},
+                              {"state", "done"},
+                              {"outcome", outcome_word(found.alignment.outcome)},
+                              {"message", found.message},
+                              {"from_saved", found.from_saved}});
+        }
+        // What it found is the video's note or error, said with the others' once they are planned.
+        if (found.common) {
+            ComparisonEntry common = entry;
+            common.options.set_compared_range(*found.common);
+            video.note(codes::aligned_by_content, found.message);
+            return common;
+        }
+        video.error = found.message;
+        // Not sure, but what matched matched from the start: the user may score the common length.
+        if (const std::optional<ComparedRange> anyway =
+                common_length_range(found.alignment, source_, *video.info)) {
+            video.error += " On the command line: --frames 0-" + std::to_string(anyway->end - 1) + ".";
+        }
+    } catch (const Cancelled&) {
+        // Cancelled (Ctrl+C, --timeout): this video is not compared, and the run that follows ends at once.
+        video.error = "Its length differs from the reference's, and lining them up was cancelled.";
+    } catch (const std::exception& error) {
+        video.error = std::string("Its length differs from the reference's, and lining them up failed: ") +
+                      error.what();
+    }
+    video.error_code = codes::not_aligned;
+    return std::nullopt;
 }
 
 std::optional<std::string> ComparisonPlanner::plan_resolution_tests(const std::string& ffmpeg) {
@@ -2629,7 +2737,8 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
                                    const CompareArguments& arguments, const Settings& settings,
                                    const ToolsStatus& tools, const std::vector<CvvdpDisplayChoice>& displays,
                                    const std::vector<std::string>& asked, const SavedScoresUse& saved,
-                                   Progress& progress) {
+                                   Progress& progress, const CancelToken& cancel,
+                                   const std::shared_ptr<std::atomic<RunStage>>& stage) {
     try {
         CommandRead read = reads.reference(index);
         if (!read.info) {
@@ -2649,6 +2758,7 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
     const bool metrics_named = comparison.list ? comparison.list->metrics_named : arguments.metrics.has_value();
     ComparisonPlanner& planner =
         comparison.planner.emplace(arguments, settings, comparison.source, displays, asked, metrics_named, saved);
+    planner.use_for_alignment(tools.ffprobe.path, &progress, cancel, stage);
     const auto cannot_yet = [](const std::string& missing) {
         print_error("The C++ command line cannot do this yet: " + missing + ".");
         return exit_usage;
@@ -2945,7 +3055,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         for (std::size_t index = 0; index < comparisons.size(); ++index) {
             if (const std::optional<int> wrong = plan_comparison(*comparisons[index], index, reads, arguments,
                                                                  settings, tools, displays, asked, scores,
-                                                                 *progress)) {
+                                                                 *progress, cancel, stage)) {
                 return *wrong;
             }
         }

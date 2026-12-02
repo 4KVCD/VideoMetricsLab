@@ -114,6 +114,7 @@ ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& refer
     if (!video.stills.empty()) {
         entry.stills = stills_json(video.stills);
     }
+    entry.alignment = video.alignment;
     for (const auto& [key, reason] : video.failures) {
         entry.failures.push_back({key, reason, video.failure_code(key)});
     }

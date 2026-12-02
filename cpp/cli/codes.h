@@ -14,6 +14,10 @@ namespace vml::cli::codes {
 inline constexpr const char* no_match = "no_match";            // a pattern found no file
 inline constexpr const char* unreadable = "unreadable";        // FFmpeg could not read the video
 inline constexpr const char* no_metric = "no_metric";          // none of the metrics asked for can be calculated for it
+// Its length differed from the reference's: lined up by content, its common length compared (a note); not
+// lined up from the start, not compared (an error).
+inline constexpr const char* aligned_by_content = "aligned_by_content";
+inline constexpr const char* not_aligned = "not_aligned";
 inline constexpr const char* not_comparable = "not_comparable";  // the pair cannot be compared (lengths differ...)
 inline constexpr const char* run_failed = "run_failed";        // its run failed as a whole
 inline constexpr const char* timed_out = "timed_out";          // --video-timeout stopped it (also a metric's)

@@ -7,6 +7,7 @@ add_library(vml_application STATIC
     src/comparison_run.cpp
     src/deadlines.cpp
     src/metric_availability.cpp
+    src/pair_alignment.cpp
     src/pair_job.cpp
     src/encoding_loop.cpp
     src/quality_gates.cpp

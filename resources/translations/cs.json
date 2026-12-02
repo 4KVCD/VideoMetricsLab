@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Žádná menší velikost k testu",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Tato reference je už stejně malá jako nejmenší test rozlišení (široký {width} pixelů).",
   "Add a test video first": "Nejprve přidejte testovací video",
-  "Add the videos to score against the reference.": "Přidejte videa, která se mají hodnotit vůči referenci."
+  "Add the videos to score against the reference.": "Přidejte videa, která se mají hodnotit vůči referenci.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Nelze je zarovnat: snímky testovacího videa v referenci nejsou. Nehodnoceno.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Snímky přidané v testovacím videu mezi {start} a {end}: od té chvíle si videa neodpovídají. Nehodnoceno.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Snímky vypadlé z testovacího videa mezi {start} a {end}: od té chvíle si videa neodpovídají. Nehodnoceno.",
+  "Line up test videos of a different length by their content": "Zarovnávat testovací videa jiné délky podle obsahu",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Odpovídá referenci od začátku a trvá o {seconds} déle než ona. Hodnotí se společná délka: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Odpovídá referenci od začátku. Hodnotí se společná délka: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Odpovídá referenci od začátku; reference trvá o {seconds} déle. Hodnotí se společná délka: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Není jisté, jak si odpovídají: na obou koncích nebyl nalezen posun. Nehodnoceno.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Není jisté, zda si odpovídají: jeden konec odpovídá od začátku, druhý nešlo posoudit (černá, titulky nebo statický obraz). Nehodnoceno, pokud společnou délku přesto nehodnotíte.",
+  "Score the common length anyway": "Přesto hodnotit společnou délku",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Začíná o {seconds} dříve než reference: posuny přijdou v pozdější verzi. Nehodnoceno.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Začíná o {seconds} později než reference: posuny přijdou v pozdější verzi. Nehodnoceno.",
+  "Uncheck it to calculate the others.": "Zrušte jeho zaškrtnutí a spočítejte ostatní.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Když je testovací video delší nebo kratší než reference, VideoMetricsLab hledá jeho začátek a konec v referenci. Pokud obě ukazují od začátku stejné snímky, hodnotí se jejich společná délka. Jinak řádek řekne, co se našlo (posun, snímky vypadlé cestou nebo žádná shoda), a video se nehodnotí.\n\nKontrola se dělá jednou pro každou dvojici a ukládá se s uloženými výsledky. Čte několik krátkých částí každého videa, ale celé video, když jeho snímky nelze najít skokem.\n\nKdyž je to vypnuté, takové video potřebuje rozsah uvnitř obou videí.",
+  "alignment check failed": "zarovnání selhalo",
+  "alignment check stopped": "zarovnání zastaveno",
+  "checking alignment...": "kontrola zarovnání...",
+  "lined up: common length": "zarovnáno: společná délka",
+  "not lined up": "nezarovnáno",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} je o {difference} delší než reference ({length}): kontroluje se, jak si podle obsahu odpovídají ({percent} %).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} je o {difference} kratší než reference ({length}): kontroluje se, jak si podle obsahu odpovídají ({percent} %).",
+  "{name} may not line up with the reference": "{name} možná neodpovídá referenci",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: jeho délka se liší od reference a kontrola, jak si odpovídají, byla zastavena. Výpočet metrik ji provede znovu.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: jeho délka se liší od reference a zarovnání selhalo: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: není jisté, zda odpovídá referenci; jeho společná délka se přesto hodnotí.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "nejisté: společná délka",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Není jisté, jak si odpovídají: snímky se shodují, ale kontrola snímek po snímku to nepotvrdila. Nehodnoceno."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],
@@ -1804,6 +1832,9 @@
   "Replace the {count} video with the comparison's?": ["Nahradit {count} video videi z porovnání?", "Nahradit {count} videa videi z porovnání?", "Nahradit {count} videí videi z porovnání?"],
   "Replace the reference and the {count} video with the comparison's?": ["Nahradit referenci a {count} video těmi z porovnání?", "Nahradit referenci a {count} videa těmi z porovnání?", "Nahradit referenci a {count} videí těmi z porovnání?"],
   "Not reopened: {names} is no longer there.": ["Znovu neotevřeno: {names} už neexistuje.", "Znovu neotevřeno: {names} už neexistují.", "Znovu neotevřeno: {names} už neexistují."],
-  "Starts by itself once {count} video is read": ["Spustí se samo, až se načte {count} video", "Spustí se samo, až se načtou {count} videa", "Spustí se samo, až se načte {count} videí"]
+  "Starts by itself once {count} video is read": ["Spustí se samo, až se načte {count} video", "Spustí se samo, až se načtou {count} videa", "Spustí se samo, až se načte {count} videí"],
+  "Starts by itself once {count} video is lined up with the reference": ["Spustí se samo, až bude {count} video zarovnáno s referencí", "Spustí se samo, až budou {count} videa zarovnána s referencí", "Spustí se samo, až bude {count} videí zarovnáno s referencí"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Kontroluje se, jak {count} testovací video odpovídá referenci ({percent} %).", "Kontroluje se, jak {count} testovací videa odpovídají referenci ({percent} %).", "Kontroluje se, jak {count} testovacích videí odpovídá referenci ({percent} %)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} testovací video odpovídá referenci od začátku: hodnotí se jeho společná délka.", "{count} testovací videa odpovídají referenci od začátku: u každého se hodnotí společná délka.", "{count} testovacích videí odpovídá referenci od začátku: u každého se hodnotí společná délka."]
  }
 }

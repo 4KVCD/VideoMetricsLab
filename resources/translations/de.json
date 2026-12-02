@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Keine kleinere Größe zum Testen",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Diese Referenz ist bereits so klein wie der kleinste Auflösungstest ({width} Pixel breit).",
   "Add a test video first": "Fügen Sie zuerst ein Testvideo hinzu",
-  "Add the videos to score against the reference.": "Fügen Sie die Videos hinzu, die an der Referenz gemessen werden sollen."
+  "Add the videos to score against the reference.": "Fügen Sie die Videos hinzu, die an der Referenz gemessen werden sollen.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Keine Übereinstimmung: Die Bilder des Testvideos sind in der Referenz nicht zu finden. Nicht bewertet.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Bilder im Testvideo hinzugefügt zwischen {start} und {end}: Danach passen die beiden nicht mehr zusammen. Nicht bewertet.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Bilder im Testvideo weggefallen zwischen {start} und {end}: Danach passen die beiden nicht mehr zusammen. Nicht bewertet.",
+  "Line up test videos of a different length by their content": "Testvideos anderer Länge anhand ihres Inhalts ausrichten",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Passt von Anfang an zur Referenz und läuft {seconds} länger als sie. Die gemeinsame Länge wird bewertet: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Passt von Anfang an zur Referenz. Die gemeinsame Länge wird bewertet: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Passt von Anfang an zur Referenz; die Referenz läuft {seconds} länger. Die gemeinsame Länge wird bewertet: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Unklar, wie die beiden zusammenpassen: An beiden Enden wurde kein Versatz gefunden. Nicht bewertet.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Unklar, ob die beiden zusammenpassen: Ein Ende passt von Anfang an, das andere ließ sich nicht prüfen (Schwarz, Abspann oder ein Standbild). Nicht bewertet, außer Sie bewerten die gemeinsame Länge trotzdem.",
+  "Score the common length anyway": "Gemeinsame Länge trotzdem bewerten",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Beginnt {seconds} früher als die Referenz: Versätze kommen in einer späteren Version. Nicht bewertet.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Beginnt {seconds} später als die Referenz: Versätze kommen in einer späteren Version. Nicht bewertet.",
+  "Uncheck it to calculate the others.": "Entfernen Sie seinen Haken, um die anderen zu berechnen.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Ist ein Testvideo länger oder kürzer als die Referenz, sucht VideoMetricsLab seinen Anfang und sein Ende in der Referenz. Zeigen beide von Anfang an dieselben Bilder, wird die gemeinsame Länge bewertet. Andernfalls sagt die Zeile, was gefunden wurde (ein Versatz, unterwegs weggefallene Bilder oder keine Übereinstimmung), und das Video wird nicht bewertet.\n\nDie Prüfung erfolgt einmal pro Paar und wird mit den gespeicherten Ergebnissen gespeichert. Sie liest einige kurze Teile jedes Videos, aber ein ganzes Video, wenn seine Bilder nicht per Sprung gefunden werden können.\n\nIst dies aus, braucht ein solches Video einen Bereich innerhalb beider Videos.",
+  "alignment check failed": "Ausrichtung fehlgeschlagen",
+  "alignment check stopped": "Ausrichtung angehalten",
+  "checking alignment...": "Ausrichtung wird geprüft...",
+  "lined up: common length": "ausgerichtet: gemeinsame Länge",
+  "not lined up": "nicht ausgerichtet",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} ist {difference} länger als die Referenz ({length}): Es wird anhand des Inhalts geprüft, wie die beiden zusammenpassen ({percent} %).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} ist {difference} kürzer als die Referenz ({length}): Es wird anhand des Inhalts geprüft, wie die beiden zusammenpassen ({percent} %).",
+  "{name} may not line up with the reference": "{name} passt womöglich nicht zur Referenz",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: Seine Länge weicht von der Referenz ab, und die Prüfung, wie die beiden zusammenpassen, wurde angehalten. „Metriken berechnen“ prüft es erneut.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: Seine Länge weicht von der Referenz ab, und das Ausrichten ist fehlgeschlagen: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: Unklar, ob es zur Referenz passt; seine gemeinsame Länge wird trotzdem bewertet.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "unsicher: gemeinsame Länge",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Unklar, wie die beiden zusammenpassen: Die Bilder passen, aber die Prüfung Bild für Bild hat es nicht bestätigt. Nicht bewertet."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} Video nicht hinzugefügt: seine Bitrate ist unbekannt.", "{count} Videos nicht hinzugefügt: ihre Bitrate ist unbekannt."],
@@ -1769,6 +1797,9 @@
   "Replace the {count} video with the comparison's?": ["Das {count} Video durch die des Vergleichs ersetzen?", "Die {count} Videos durch die des Vergleichs ersetzen?"],
   "Replace the reference and the {count} video with the comparison's?": ["Die Referenz und das {count} Video durch die des Vergleichs ersetzen?", "Die Referenz und die {count} Videos durch die des Vergleichs ersetzen?"],
   "Not reopened: {names} is no longer there.": ["Nicht erneut geöffnet: {names} ist nicht mehr vorhanden.", "Nicht erneut geöffnet: {names} sind nicht mehr vorhanden."],
-  "Starts by itself once {count} video is read": ["Startet von selbst, sobald {count} Video gelesen ist", "Startet von selbst, sobald {count} Videos gelesen sind"]
+  "Starts by itself once {count} video is read": ["Startet von selbst, sobald {count} Video gelesen ist", "Startet von selbst, sobald {count} Videos gelesen sind"],
+  "Starts by itself once {count} video is lined up with the reference": ["Startet von selbst, sobald {count} Video an der Referenz ausgerichtet ist", "Startet von selbst, sobald {count} Videos an der Referenz ausgerichtet sind"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Es wird geprüft, wie {count} Testvideo zur Referenz passt ({percent} %).", "Es wird geprüft, wie {count} Testvideos zur Referenz passen ({percent} %)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} Testvideo passt von Anfang an zur Referenz: Seine gemeinsame Länge wird bewertet.", "{count} Testvideos passen von Anfang an zur Referenz: Die gemeinsame Länge jedes Videos wird bewertet."]
  }
 }

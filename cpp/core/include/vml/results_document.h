@@ -73,6 +73,7 @@ struct ResultsEntry {
     std::optional<std::filesystem::path> run_file{};
     std::vector<std::filesystem::path> segment_files{};
     nlohmann::ordered_json stills = nullptr;  // --stills', null without
+    nlohmann::ordered_json alignment = nullptr;  // compare --align auto's, lengths differing; null without
     std::vector<ResultsFailure> failures{};   // in the order they failed
     const ComparisonResult* result = nullptr;
     std::optional<bool> from_saved_scores{};  // with a result: null where not known

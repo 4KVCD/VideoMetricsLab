@@ -203,6 +203,9 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         call_for_metrics(*unchosen);
         return false;
     }
+    if (call_for_alignment(checked)) {
+        return false;
+    }
     // Asked at the click, not seconds later once the GPU checks are done.
     return settle_frame_rates(checked) && settle_film_grain(checked) && !wait_for_saved_scores() &&
            !wait_for_gpu_checks(checked);
@@ -221,7 +224,9 @@ bool MainWindow::being_read(const RowData& row_data) const {
 int MainWindow::videos_awaited(const std::vector<int>& checked) const {
     int count = reading_videos(source_read_) ? 1 : 0;  // until its answer has been taken
     for (const int row : checked) {
-        count += being_read(*rows_[static_cast<std::size_t>(row)]) ? 1 : 0;
+        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        // A video read, whose length differs: its alignment check (main_window_alignment.cpp).
+        count += being_read(row_data) || being_aligned(row_data) ? 1 : 0;
     }
     return count;
 }
@@ -232,6 +237,7 @@ bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
     // videos are read (reads_progressed), as it does once the GPU checks
     // are done. A video that cannot be read is then left out, as plan_jobs
     // leaves one out (issue #239).
+    restart_stopped_alignments(checked);  // stopped by Cancel while an earlier click waited
     const int awaited = videos_awaited(checked);
     if (awaited == 0) {
         return false;
@@ -246,8 +252,16 @@ bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
 }
 
 void MainWindow::show_videos_awaited(int count) {
-    reads_note_->show_text(ntr("Starts by itself once {count} video is read",
-                               "Starts by itself once {count} videos are read", count));
+    // Reads first: a video read may need its alignment checked next.
+    const std::vector<int> checked = checked_rows();
+    const bool reading = reading_videos(source_read_) || std::ranges::any_of(checked, [this](int row) {
+                             return being_read(*rows_[static_cast<std::size_t>(row)]);
+                         });
+    reads_note_->show_text(reading ? ntr("Starts by itself once {count} video is read",
+                                         "Starts by itself once {count} videos are read", count)
+                                   : ntr("Starts by itself once {count} video is lined up with the reference",
+                                         "Starts by itself once {count} videos are lined up with the reference",
+                                         count));
 }
 
 void MainWindow::reads_progressed() {
@@ -496,6 +510,10 @@ std::optional<std::vector<VmafJob>> MainWindow::plan_jobs(const std::vector<int>
 // The job that calculates what `row_data` asks for and has not got (its
 // video read); or why the two videos cannot be compared as asked.
 std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) const {
+    // Lined up by content and found not to line up from the start: what was found, not "Durations do not match".
+    if (const QString refused = alignment_refusal(row_data); !refused.isEmpty()) {
+        return refused;
+    }
     const VideoInfo& info = *row_data.video_info;
     const std::vector<std::string> metric_keys = requested_metrics(row_data);
     const PerceptualBackends backends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
@@ -869,6 +887,7 @@ void MainWindow::set_run_ui_active(bool active) {
         if (click_twice_ != nullptr) {
             click_twice_->disarm();  // Start over is frozen for the run
         }
+        start_alignment_checks();  // the other rows' checks wait for the run's end
     } else {
         show_progress_badge();  // how the run ended (on_all_finished)
         refresh_length_note();  // the videos scored are compared already
@@ -963,7 +982,8 @@ void MainWindow::set_run_ui_active(bool active) {
 
 void MainWindow::on_cancel_clicked() {
     if (run_waits_for_reads_) {
-        stop_waiting_for_reads();  // nothing started yet: the run is not
+        stop_alignments(checked_rows());  // their checks too, started again at the next click
+        stop_waiting_for_reads();         // nothing started yet: the run is not
         return;
     }
     if (gpu_check_watcher_ != nullptr) {

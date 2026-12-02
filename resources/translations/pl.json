@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Brak mniejszego rozmiaru do testu",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Ta referencja jest już tak mała jak najmniejszy test rozdzielczości ({width} pikseli szerokości).",
   "Add a test video first": "Najpierw dodaj wideo testowe",
-  "Add the videos to score against the reference.": "Dodaj wideo, które mają być porównane z referencją."
+  "Add the videos to score against the reference.": "Dodaj wideo, które mają być porównane z referencją.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Nie da się ich dopasować: obrazów wideo testowego nie ma w wideo referencyjnym. Bez oceny.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Klatki dodane w wideo testowym między {start} a {end}: od tego miejsca już do siebie nie pasują. Bez oceny.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Klatki utracone w wideo testowym między {start} a {end}: od tego miejsca już do siebie nie pasują. Bez oceny.",
+  "Line up test videos of a different length by their content": "Dopasowuj według treści wideo testowe o innej długości",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Pasuje do wideo referencyjnego od początku i trwa o {seconds} dłużej. Oceniana jest wspólna długość: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Pasuje do wideo referencyjnego od początku. Oceniana jest wspólna długość: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Pasuje do wideo referencyjnego od początku; wideo referencyjne trwa o {seconds} dłużej. Oceniana jest wspólna długość: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Nie wiadomo, jak do siebie pasują: na obu końcach nie znaleziono przesunięcia. Bez oceny.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Nie wiadomo, czy do siebie pasują: jeden koniec pasuje od początku, drugiego nie dało się ocenić (czerń, napisy końcowe lub stopklatka). Bez oceny, chyba że mimo to ocenisz wspólną długość.",
+  "Score the common length anyway": "Mimo to oceń wspólną długość",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Zaczyna się o {seconds} wcześniej niż wideo referencyjne: przesunięcia pojawią się w późniejszej wersji. Bez oceny.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Zaczyna się o {seconds} później niż wideo referencyjne: przesunięcia pojawią się w późniejszej wersji. Bez oceny.",
+  "Uncheck it to calculate the others.": "Odznacz je, aby policzyć pozostałe.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Gdy wideo testowe jest dłuższe lub krótsze niż referencyjne, VideoMetricsLab szuka jego początku i końca w wideo referencyjnym. Jeśli oba pokazują od początku te same obrazy, oceniana jest wspólna długość. W przeciwnym razie wiersz mówi, co znaleziono (przesunięcie, klatki utracone po drodze lub brak dopasowania), a wideo nie jest oceniane.\n\nSprawdzenie odbywa się raz dla każdej pary i jest zapisywane z zapisanymi wynikami. Czyta kilka krótkich fragmentów każdego wideo, ale całe wideo, gdy jego klatek nie da się znaleźć skokiem.\n\nGdy to jest wyłączone, takie wideo wymaga zakresu mieszczącego się w obu wideo.",
+  "alignment check failed": "dopasowanie nie powiodło się",
+  "alignment check stopped": "dopasowanie zatrzymane",
+  "checking alignment...": "sprawdzanie dopasowania...",
+  "lined up: common length": "dopasowane: wspólna długość",
+  "not lined up": "niedopasowane",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} jest o {difference} dłuższe niż wideo referencyjne ({length}): sprawdzanie, jak pasują do siebie według treści ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} jest o {difference} krótsze niż wideo referencyjne ({length}): sprawdzanie, jak pasują do siebie według treści ({percent}%).",
+  "{name} may not line up with the reference": "{name} może nie pasować do wideo referencyjnego",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: jego długość różni się od referencyjnej, a sprawdzanie dopasowania zostało zatrzymane. Obliczanie metryk sprawdzi je ponownie.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: jego długość różni się od referencyjnej, a dopasowanie nie powiodło się: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: nie wiadomo, czy pasuje do wideo referencyjnego; jego wspólna długość jest mimo to oceniana.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "niepewne: wspólna długość",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Nie wiadomo, jak do siebie pasują: obrazy się zgadzają, ale sprawdzenie klatka po klatce tego nie potwierdziło. Bez oceny."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
@@ -1804,6 +1832,9 @@
   "Replace the {count} video with the comparison's?": ["Zastąpić {count} wideo tym z porównania?", "Zastąpić {count} wideo tymi z porównania?", "Zastąpić {count} wideo tymi z porównania?"],
   "Replace the reference and the {count} video with the comparison's?": ["Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?", "Zastąpić wideo referencyjne i {count} wideo tymi z porównania?"],
   "Not reopened: {names} is no longer there.": ["Nie otwarto ponownie: {names} już nie istnieje.", "Nie otwarto ponownie: {names} już nie istnieją.", "Nie otwarto ponownie: {names} już nie istnieją."],
-  "Starts by itself once {count} video is read": ["Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo"]
+  "Starts by itself once {count} video is read": ["Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo", "Uruchomi się samo po wczytaniu {count} wideo"],
+  "Starts by itself once {count} video is lined up with the reference": ["Uruchomi się samo, gdy {count} wideo zostanie dopasowane do referencyjnego", "Uruchomi się samo, gdy {count} wideo zostaną dopasowane do referencyjnego", "Uruchomi się samo, gdy {count} wideo zostanie dopasowanych do referencyjnego"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Sprawdzanie, jak {count} wideo testowe pasuje do referencyjnego ({percent}%).", "Sprawdzanie, jak {count} wideo testowe pasują do referencyjnego ({percent}%).", "Sprawdzanie, jak {count} wideo testowych pasuje do referencyjnego ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} wideo testowe pasuje do referencyjnego od początku: oceniana jest jego wspólna długość.", "{count} wideo testowe pasują do referencyjnego od początku: oceniana jest wspólna długość każdego.", "{count} wideo testowych pasuje do referencyjnego od początku: oceniana jest wspólna długość każdego."]
  }
 }

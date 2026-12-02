@@ -1597,7 +1597,35 @@
   "No smaller size to test": "Geen kleiner formaat om te testen",
   "This reference is already as small as the smallest resolution test ({width} pixels wide).": "Deze referentie is al zo klein als de kleinste resolutietest ({width} pixels breed).",
   "Add a test video first": "Voeg eerst een testvideo toe",
-  "Add the videos to score against the reference.": "Voeg de video's toe die tegen de referentie gescoord moeten worden."
+  "Add the videos to score against the reference.": "Voeg de video's toe die tegen de referentie gescoord moeten worden.",
+  "Couldn't line these up: the test video's pictures are not found in the reference. Not scored.": "Niet uit te lijnen: de beelden van de testvideo komen niet voor in de referentie. Niet beoordeeld.",
+  "Frames added in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Beelden toegevoegd in de testvideo tussen {start} en {end}: daarna lopen de twee niet meer gelijk. Niet beoordeeld.",
+  "Frames dropped in the test video between {start} and {end}: the two no longer line up after that. Not scored.": "Beelden weggevallen in de testvideo tussen {start} en {end}: daarna lopen de twee niet meer gelijk. Niet beoordeeld.",
+  "Line up test videos of a different length by their content": "Testvideo's van een andere lengte op hun inhoud uitlijnen",
+  "Lines up with the reference from the start, and goes on {seconds} longer than it. The common length is scored: {length}.": "Loopt vanaf het begin gelijk met de referentie, en duurt {seconds} langer. De gemeenschappelijke lengte wordt beoordeeld: {length}.",
+  "Lines up with the reference from the start. The common length is scored: {length}.": "Loopt vanaf het begin gelijk met de referentie. De gemeenschappelijke lengte wordt beoordeeld: {length}.",
+  "Lines up with the reference from the start; the reference goes on {seconds} longer. The common length is scored: {length}.": "Loopt vanaf het begin gelijk met de referentie; de referentie duurt {seconds} langer. De gemeenschappelijke lengte wordt beoordeeld: {length}.",
+  "Not sure how these line up: no offset was found at both ends. Not scored.": "Niet zeker hoe deze gelijklopen: aan beide uiteinden is geen verschuiving gevonden. Niet beoordeeld.",
+  "Not sure these line up: one end matched from the start, the other could not be told (black, credits or a still). Not scored unless you score the common length anyway.": "Niet zeker of deze gelijklopen: één uiteinde klopt vanaf het begin, het andere was niet te bepalen (zwart, aftiteling of een stilstaand beeld). Niet beoordeeld, tenzij u de gemeenschappelijke lengte toch beoordeelt.",
+  "Score the common length anyway": "Gemeenschappelijke lengte toch beoordelen",
+  "Starts {seconds} earlier than the reference: offsets come in a later version. Not scored.": "Begint {seconds} eerder dan de referentie: verschuivingen komen in een latere versie. Niet beoordeeld.",
+  "Starts {seconds} later than the reference: offsets come in a later version. Not scored.": "Begint {seconds} later dan de referentie: verschuivingen komen in een latere versie. Niet beoordeeld.",
+  "Uncheck it to calculate the others.": "Vink hem uit om de andere te berekenen.",
+  "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the reference. If the two show the same pictures from the start, the length they have in common is scored. Otherwise the row says what was found (an offset, frames dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, such a video needs a range within both videos.": "Is een testvideo langer of korter dan de referentie, dan zoekt VideoMetricsLab het begin en het einde ervan in de referentie. Tonen de twee vanaf het begin dezelfde beelden, dan wordt de lengte die ze gemeen hebben beoordeeld. Anders zegt de rij wat er gevonden is (een verschuiving, onderweg weggevallen beelden of geen overeenkomst) en wordt de video niet beoordeeld.\n\nDe controle gebeurt één keer per paar en wordt bij de opgeslagen resultaten bewaard. Ze leest een paar korte stukken van elke video, maar een hele video als de beelden ervan niet met een sprong te vinden zijn.\n\nStaat dit uit, dan heeft zo'n video een bereik binnen beide video's nodig.",
+  "alignment check failed": "uitlijnen mislukt",
+  "alignment check stopped": "uitlijnen gestopt",
+  "checking alignment...": "uitlijning controleren...",
+  "lined up: common length": "uitgelijnd: gemeenschappelijke lengte",
+  "not lined up": "niet uitgelijnd",
+  "{name} is {difference} longer than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} is {difference} langer dan de referentie ({length}): controleren hoe ze op inhoud gelijklopen ({percent}%).",
+  "{name} is {difference} shorter than the reference ({length}): checking how they line up, by their content ({percent}%).": "{name} is {difference} korter dan de referentie ({length}): controleren hoe ze op inhoud gelijklopen ({percent}%).",
+  "{name} may not line up with the reference": "{name} loopt misschien niet gelijk met de referentie",
+  "{name}: its length differs from the reference's, and checking how they line up was stopped. Calculate metrics checks it again.": "{name}: de lengte wijkt af van die van de referentie, en de controle hoe ze gelijklopen is gestopt. Metrieken berekenen controleert het opnieuw.",
+  "{name}: its length differs from the reference's, and lining them up failed: {error}": "{name}: de lengte wijkt af van die van de referentie, en het uitlijnen is mislukt: {error}",
+  "{name}: not sure it lines up with the reference; its common length is scored anyway.": "{name}: niet zeker of hij gelijkloopt met de referentie; de gemeenschappelijke lengte wordt toch beoordeeld.",
+  "{name}: {found}": "{name}: {found}",
+  "not sure: common length": "onzeker: gemeenschappelijke lengte",
+  "Not sure how these line up: the pictures matched, but the frame-by-frame check did not confirm it. Not scored.": "Niet zeker hoe deze gelijklopen: de beelden komen overeen, maar de controle per beeld bevestigde het niet. Niet beoordeeld."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1769,6 +1797,9 @@
   "Replace the {count} video with the comparison's?": ["De {count} video vervangen door die van de vergelijking?", "De {count} video's vervangen door die van de vergelijking?"],
   "Replace the reference and the {count} video with the comparison's?": ["De referentie en de {count} video vervangen door die van de vergelijking?", "De referentie en de {count} video's vervangen door die van de vergelijking?"],
   "Not reopened: {names} is no longer there.": ["Niet opnieuw geopend: {names} bestaat niet meer.", "Niet opnieuw geopend: {names} bestaan niet meer."],
-  "Starts by itself once {count} video is read": ["Start vanzelf zodra {count} video gelezen is", "Start vanzelf zodra {count} video's gelezen zijn"]
+  "Starts by itself once {count} video is read": ["Start vanzelf zodra {count} video gelezen is", "Start vanzelf zodra {count} video's gelezen zijn"],
+  "Starts by itself once {count} video is lined up with the reference": ["Start vanzelf zodra {count} video is uitgelijnd met de referentie", "Start vanzelf zodra {count} video's zijn uitgelijnd met de referentie"],
+  "Checking how {count} test video lines up with the reference ({percent}%).": ["Controleren hoe {count} testvideo gelijkloopt met de referentie ({percent}%).", "Controleren hoe {count} testvideo's gelijklopen met de referentie ({percent}%)."],
+  "{count} test video lines up with the reference from the start: its common length is scored.": ["{count} testvideo loopt vanaf het begin gelijk met de referentie: de gemeenschappelijke lengte wordt beoordeeld.", "{count} testvideo's lopen vanaf het begin gelijk met de referentie: van elk wordt de gemeenschappelijke lengte beoordeeld."]
  }
 }
