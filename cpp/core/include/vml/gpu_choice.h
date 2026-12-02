@@ -50,6 +50,16 @@ std::vector<std::size_t> gpus_named(const std::vector<std::string>& names, std::
 // of each would not be the same GPU.
 std::optional<std::size_t> chosen_among(const std::vector<std::string>& names, std::string_view chosen);
 
+// The GPU this process's GPU metrics run on, by name, known without a GPU
+// check (the speeds a run keeps, speed_history.h): the one of `names`
+// (DirectX's GPUs, gpu_adapters) that `chosen` (chosen_gpu: Settings' GPU or
+// --gpu) names, or `chosen` itself where the system lists none (a Mac). Left
+// automatic: the only GPU listed, or with several every one, sorted, joined
+// by " + ": each part picks the same of them (a discrete GPU first) for as
+// long as the PC has those. Empty where `chosen` names none of them (no GPU is
+// used then), or none is chosen or listed.
+std::string scoring_gpu(const std::optional<std::string>& chosen, const std::vector<std::string>& names);
+
 // Makes the GPU chosen in this process (VML_GPU) the choice text
 // (gpu_choice_texts) of the one DirectX lists that it names (chosen_among),
 // once, as the app and the

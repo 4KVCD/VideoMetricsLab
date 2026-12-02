@@ -301,6 +301,16 @@ struct SavedScore {
 };
 std::optional<SavedScore> read_saved_score(const std::filesystem::path& file);
 
+// A score file read once for Saved Results' reports (saved_audit.h): its
+// metadata whatever its format (null where the file can't be read), and its
+// score as read_saved_score gives it, the comparison's context.json given
+// (`context`, read once for all its files; null for none).
+struct SavedScoreFileRead {
+    nlohmann::json metadata;
+    std::optional<SavedScore> score;
+};
+SavedScoreFileRead read_saved_score_file(const std::filesystem::path& file, const nlohmann::json& context);
+
 // The comparison a saved folder's context.json describes: its result,
 // without scores, and its label; nothing where there is no context.json, or
 // one this app cannot read.

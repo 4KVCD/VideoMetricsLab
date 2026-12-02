@@ -6,6 +6,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/analysis_request.h"
 #include "vml/compared_range.h"
+#include "vml/gpu_choice.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
@@ -312,6 +313,16 @@ MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffm
             machine.vship_gpu = known->first->name;
             break;
         }
+    }
+    std::vector<std::string> names;
+    for (const platform::GpuAdapter& adapter : platform::gpu_adapters()) {
+        names.push_back(adapter.name);
+    }
+    machine.scoring_gpu = scoring_gpu(chosen_gpu(), names);
+    if (machine.scoring_gpu.empty() && names.empty() && !chosen_gpu()) {
+        machine.scoring_gpu = !machine.vship_gpu.empty() ? machine.vship_gpu
+                              : machine.gpus.size() == 1 ? machine.gpus.front().name
+                                                         : std::string();
     }
     return machine;
 }

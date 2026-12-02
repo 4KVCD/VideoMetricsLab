@@ -71,10 +71,14 @@ struct FakeSavedResultsHost final : SavedResultsPanel::Host {
     std::vector<std::string> formats;
     int results_saved = 0;
     int summaries_saved = 0;
+    QuickSaves saves;  // no folder, no format, written at once
+    std::vector<ExportOutcome> told;
 
     void save_results(const std::vector<LoadedSavedResult>& /*results*/) override { ++results_saved; }
     std::vector<std::string> quick_formats() const override { return formats; }
     void save_score_summary(const std::vector<LoadedSavedResult>& /*results*/) override { ++summaries_saved; }
+    QuickSaves quick_saves() const override { return saves; }
+    void report_export(const ExportOutcome& outcome) override { told.push_back(outcome); }
     // None: the newest, as Settings' rule without the Videos tab's check.
     bool videos_would_use(const SavedComparison& /*saved*/, const std::string& /*key*/,
                           const SavedScoreChoice& /*choice*/) override {

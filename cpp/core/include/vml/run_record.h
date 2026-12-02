@@ -110,10 +110,16 @@ struct MachineFacts {
     std::string vship_gpu;
     std::string ffmpeg_version;  // "9.0.1", or "unknown"
     std::string ffmpeg_path;
+    // The GPU its GPU metrics run on (gpu_choice.h's scoring_gpu), known
+    // without a probe; where the system lists no GPU and none is chosen,
+    // Vship's, else the only one Vulkan lists. Not written in a run's
+    // documents: what its speeds are kept by (speed_history.h).
+    std::string scoring_gpu{};
 };
 
 // This machine, as far as it is known now without waiting: the GPUs from
-// the last Vship probe that answered (none before one has).
+// the last Vship probe that answered (none before one has), and the GPU
+// chosen or listed (scoring_gpu).
 MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version);
 
 // The program that made a run: written "cli" or "gui".

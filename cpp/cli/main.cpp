@@ -88,9 +88,10 @@ int main(int argc, char** argv) {
         }
         // The GPU to score on: compare's --gpu, else one named in the
         // environment, else the settings' for the commands that score or list
-        // GPUs.
+        // GPUs, and saved audit's estimates (timed on the GPU a run scores on).
         const bool scores_or_lists_gpus =
-            arguments.command == cli::Command::compare || arguments.command == cli::Command::devices;
+            arguments.command == cli::Command::compare || arguments.command == cli::Command::devices ||
+            (arguments.command == cli::Command::saved && arguments.saved.action == "audit");
         const GpuChoiceSource gpu_source =
             choose_process_gpu(arguments.command == cli::Command::compare ? arguments.compare.gpu : std::nullopt,
                                scores_or_lists_gpus ? std::optional(chosen.settings.gpu) : std::nullopt);

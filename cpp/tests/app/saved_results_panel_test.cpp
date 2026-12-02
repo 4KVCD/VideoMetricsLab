@@ -34,6 +34,7 @@
 
 #include "dev_tools.h"
 #include "dialogs.h"
+#include "saved_audit_dialog.h"
 #include "saved_results_panel.h"
 #include "fake_hosts.h"
 #include "quick_save.h"
@@ -845,6 +846,7 @@ TEST(SavedResultsPanel, TabGoesInReadingOrder) {
     expected.insert(expected.end(), picks.begin(), picks.end());
     expected.push_back(button("Open in Metric Graphs"));
     expected.push_back(button("Relocate files..."));
+    expected.push_back(button("Reports..."));
     expected.push_back(button("Delete..."));
     const auto name = [](const QWidget* widget) {
         const QVariant text = widget->property("text");
@@ -987,6 +989,58 @@ TEST(SavedResultsPanel, TheColumnsAreKeptInSettings) {
     for (int column = 0; column < fitted.table()->columnCount(); ++column) {
         EXPECT_FALSE(fitted.table()->isColumnHidden(column));
     }
+}
+
+// Reports... reads the list the tab shows on a thread of its own and shows
+// both reports: a row a comparison in each, the score VMAF's rule picks (the
+// newer, 65), and the summary; unticking a wanted metric works out the gaps
+// again without reading anything. Each report's card's save button saves it
+// in the quick saves' formats; its Save as... that report or both, JSON first.
+TEST(SavedResultsPanel, ReportsShowTheListsHealthAndScores) {
+    TwoOfVmaf saved;
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    const QString exports = QString::fromStdWString((saved.folder / "exports").wstring());
+    QuickSaves saves{[exports] { return exports; }, [] { return std::vector<std::string>{"json", "csv"}; }, {}};
+    std::vector<ExportOutcome> told;
+    SavedAuditDialog reports(nullptr, list_saved_comparisons(saved.folder / "cache"), saved.settings,
+                             SegmentRules{}, dialogs, saves, [&told](const ExportOutcome& outcome) {
+                                 told.push_back(outcome);
+                             });
+    reports.wait_for_scan();
+    SaveButton* save = reports.save_button(AuditReport::health);
+    EXPECT_EQ(save->text(), "Save health report");
+    EXPECT_EQ(reports.save_button(AuditReport::card)->text(), "Save report card");
+    save->refresh();
+    ASSERT_TRUE(save->isEnabled()) << save->summary().toStdString();
+    save->save();
+    ASSERT_EQ(told.size(), 1U);
+    EXPECT_EQ(told[0].files.size(), 2);
+    EXPECT_TRUE(std::filesystem::exists(saved.folder / "exports" / "Health Report.json"));
+    EXPECT_TRUE(std::filesystem::exists(saved.folder / "exports" / "Health Report.csv"));
+    QMenu menu;
+    save->save_as(menu);
+    QStringList items;
+    for (const QAction* action : menu.actions()) {
+        if (!action->isSeparator()) {
+            items << action->text();
+        }
+    }
+    EXPECT_EQ(items, (QStringList{"Health Report as JSON...", "Health Report as CSV...", "Both reports as JSON...",
+                                  "Both reports as CSV..."}));
+    ASSERT_EQ(reports.health_table()->rowCount(), 1);
+    ASSERT_EQ(reports.card_table()->rowCount(), 1);
+    EXPECT_EQ(reports.health_table()->item(0, 8)->text(), "Here");  // the reference
+    const QTableWidget* card = reports.card_table();
+    int vmaf = -1;
+    for (int column = 0; column < card->columnCount(); ++column) {
+        vmaf = card->horizontalHeaderItem(column)->text() == "VMAF v0.6.1" ? column : vmaf;
+    }
+    ASSERT_GE(vmaf, 0);
+    EXPECT_EQ(card->item(0, vmaf)->text(), "65.00");
+    EXPECT_TRUE(reports.summary()->text().startsWith("1 saved result: ")) << reports.summary()->text().toStdString();
+    reports.set_wanted({"vmaf", "psnr"});
+    EXPECT_TRUE(reports.audit().card[0].missing.empty());
+    EXPECT_TRUE(reports.summary()->text().contains("0 missing metrics"));
 }
 
 }  // namespace

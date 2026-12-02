@@ -9,6 +9,7 @@
 // menu; both are kept in Settings.
 #pragma once
 
+#include <QPointer>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -56,6 +57,7 @@ class QFutureWatcher;
 namespace vml::app {
 
 class ElidedLabel;
+class SavedAuditDialog;
 
 // A saved comparison read back: its result, label and folder.
 struct LoadedSavedResult {
@@ -107,6 +109,11 @@ public:
         // The details panel's save button: the selected comparison's score
         // details, saved at one click in the quick saves' formats.
         virtual void save_score_summary(const std::vector<LoadedSavedResult>& results) = 0;
+        // What Reports...' save buttons save by (the export folder, the
+        // quick saves' formats, the file writer), and where a save says how
+        // it went: the window's indicator.
+        virtual QuickSaves quick_saves() const = 0;
+        virtual void report_export(const ExportOutcome& outcome) = 0;
         // Whether the Videos tab, with the settings as they are, would use
         // the saved score `choice` of `key` for `saved`'s videos (the run's
         // own check: metric_cache.h's run_takes): Settings > Saved Results'
@@ -330,6 +337,10 @@ private:
     ElidedLabel* details_name_ = nullptr;  // the comparison whose scores are shown
     QString rules_choice_ = QStringLiteral("in-use");
     QPushButton* open_button_ = nullptr;
+    // Reports...: the Health Report and the Report Card (SavedAuditDialog), one open at a time.
+    QPushButton* reports_button_ = nullptr;
+    QPointer<SavedAuditDialog> reports_;
+    void open_reports();
     QPushButton* delete_button_ = nullptr;
     QPushButton* relocate_button_ = nullptr;
     // Beside it: the comparisons the last Delete could not delete, in the
