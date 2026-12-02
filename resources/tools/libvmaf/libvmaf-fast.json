@@ -1,5 +1,5 @@
 {
-  "version": "v1.4-1-gc2b7a6c6",
+  "version": "v1.4.1",
   "commit": "c2b7a6c6d23c027a23f57c850866a0fa1f83e566",
-  "release": false
+  "release": true
 }
