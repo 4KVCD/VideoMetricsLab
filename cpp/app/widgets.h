@@ -595,7 +595,10 @@ public:
     void add_separator(QWidget* separator);
     // Controls kept at the right end of the last line (as a box layout's
     // after a stretch), added last: narrowed down to their least width
-    // before they go to a line of their own.
+    // before they go to a line of their own. A group that stretches across
+    // (one with a stretch, or a control that does) takes the whole room
+    // left on its line, as a box layout gives it: a note before a check box
+    // has that room, the box at the right end.
     void add_end(QLayout* layout);
 
     void addItem(QLayoutItem* item) override;

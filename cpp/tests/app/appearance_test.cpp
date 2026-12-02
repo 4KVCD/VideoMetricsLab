@@ -758,7 +758,11 @@ TEST_F(Appearance, TheVideosTabFitsTheWindowsLeastSize) {
     }
     ASSERT_NE(footer, nullptr);
     ASSERT_NE(options, nullptr);
-    EXPECT_LE(options->minimumSizeHint().width(), footer->minimumSizeHint().width());
+    // The footer's buttons wrap (KI-38: in en-XL, on one line, they were
+    // wider than the window), so they are never what makes the tab wider
+    // than the Options panel, which wraps its Range row the same way.
+    EXPECT_LT(footer->minimumSizeHint().width(), footer->sizeHint().width());
+    EXPECT_LE(footer->minimumSizeHint().width(), options->minimumSizeHint().width());
     const QPushButton* calculate = window_button(*window_, "Calculate metrics");
     ASSERT_NE(calculate, nullptr);
     EXPECT_FALSE(scrolling->isAncestorOf(calculate));

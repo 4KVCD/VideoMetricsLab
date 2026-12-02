@@ -3,8 +3,10 @@
 // run lines were one line, cut at the window's edge. Rows of controls do
 // the same (FlowLayout).
 #include <QApplication>
+#include <QCheckBox>
 #include <QPushButton>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QTest>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -153,6 +155,34 @@ TEST(FlowLayout, AnEndGroupStaysAtTheRightAndNarrowsBeforeItWraps) {
     QApplication::processEvents();
     EXPECT_GT(button->y(), group->geometry().bottom());
     EXPECT_EQ(button->geometry().right(), right_end());
+}
+
+// An end group that stretches (the Videos tab's footer: its note, then
+// Highlight best/worst scores) takes all the room left on its line: the note
+// that room, the box at the right end, as the box layout it was gave them.
+TEST(FlowLayout, AnEndGroupThatStretchesTakesTheRoomLeftOnItsLine) {
+    QWidget window;
+    auto* row = new FlowLayout;
+    window.setLayout(row);
+    auto* group = new QWidget;
+    group->setFixedSize(200, 20);
+    row->addWidget(group);
+    auto* end = new QHBoxLayout;
+    end->setContentsMargins(0, 0, 0, 0);
+    auto* note = new QLabel(QStringLiteral("Click Remove all again to remove every test video."));
+    note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    end->addWidget(note, 1);
+    auto* box = new QCheckBox(QStringLiteral("Highlight best/worst scores"));
+    end->addWidget(box);
+    row->add_end(end);
+    const QMargins margins = row->contentsMargins();
+    window.resize(1000, 200);
+    window.show();
+    QApplication::processEvents();
+    EXPECT_EQ(box->geometry().right(), window.width() - margins.right() - 1);
+    EXPECT_NEAR(box->geometry().center().y(), group->geometry().center().y(), 1);  // one line
+    EXPECT_GT(note->width(), 300);  // the room between the group and the box
+    EXPECT_GT(note->x(), group->geometry().right());
 }
 
 // A WrapRow tells its parent a plain height, its lines' at its width now,
