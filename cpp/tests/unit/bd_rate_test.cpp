@@ -273,6 +273,16 @@ TEST(BdRate, RatesAPartByItsOwnBitrate) {
     EXPECT_DOUBLE_EQ(first_frame_time(cut), 0.0);
     EXPECT_EQ(part_bit_rate(cut, 0, 2, 10.0), 80000);
     EXPECT_EQ(part_bit_rate(cut, 0, 2), 80000);  // by place, past the hidden ones
+    // Durations held to the millisecond (Matroska: 0.042 s for 1/24 s) don't time a part at a known rate: its
+    // frames do (#365's review of step 3, nit 14: 0.8 % low).
+    BitrateData rounded;
+    for (int frame = 0; frame < 24; ++frame) {
+        rounded.times.push_back(frame / 24.0);
+        rounded.durations.push_back(0.042);
+        rounded.sizes.push_back(1000);
+        rounded.keyframes.push_back(frame == 0);
+    }
+    EXPECT_EQ(part_bit_rate(rounded, 0, 24, 24.0), 192000);  // 24,000 bytes in one second
     const BitrateData some = bitrate_data("Y:/clips/q27.mkv", {10.2, 10.3}, {0.1, 0.1}, {1000, 3000}, {true, false});
     EXPECT_EQ(part_bit_rate(some, 102, 103, 10.0, 0.0), 80000);
 

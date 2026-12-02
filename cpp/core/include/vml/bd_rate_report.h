@@ -132,8 +132,9 @@ std::optional<std::pair<long long, long long>> frames_scored_of_test(const Compa
 
 // The bits per second of the video packets of frames [first, end) (in
 // presentation order, counted from 0) of a stream read as the Bitrate Viewer
-// reads it: their bytes over their durations. Nothing where the stream has
-// none of them.
+// reads it: their bytes over their length (at a frame rate, the frames'
+// count over it: a container's durations may be rounded; else their
+// durations). Nothing where the stream has none of them.
 // Each packet is the frame its time is at (fps), counted from the first frame
 // shown at `first_frame_time` (none: first_frame_time(data)), so that packets
 // a file hides before its first frame (an MP4 cut by stream copy) and a read

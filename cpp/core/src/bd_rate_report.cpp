@@ -629,6 +629,11 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
     if (frames == 0) {
         return std::nullopt;
     }
+    if (fps > 0) {
+        // The frames last a frame each: a container's durations may be rounded (Matroska holds them to the
+        // millisecond: 0.042 s for 1/24 s), which put a part's rate 0.8 % low at 24 fps.
+        seconds = static_cast<double>(frames) / fps;
+    }
     if (seconds <= 0 && frames > 1) {
         // No durations: from the first frame's start to the last's.
         seconds = (*latest - *earliest) * static_cast<double>(frames) / static_cast<double>(frames - 1);
