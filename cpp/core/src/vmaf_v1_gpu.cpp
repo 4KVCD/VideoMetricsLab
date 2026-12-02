@@ -1627,4 +1627,28 @@ bool v1_on_gpu(const std::string& model, std::optional<std::pair<int, int>> size
     return probe.available;
 }
 
+std::optional<std::string> vmaf_v1_size_refusal(const std::string& model, int width, int height) {
+    const std::optional<std::string_view> file = model_file_of(model);
+    if (!file) {
+        return std::nullopt;
+    }
+    Options speed;
+    try {
+        speed = model_options(platform::path_from_text(*file)).at(v1_speed);
+    } catch (const VmafV1Error&) {
+        return std::nullopt;  // not a VMAF v1 model: the run reports that where it loads it
+    }
+    if (!speed_too_small(speed, width, height)) {
+        return std::nullopt;
+    }
+    // The smallest width and height with a block, as speed_too_small counts them (an even size: 4:2:0).
+    int least = 2;
+    while (speed_too_small(speed, least, least)) {
+        least += 2;
+    }
+    return "VMAF v1 cannot score a " + std::to_string(width) + "x" + std::to_string(height) +
+           " picture: with this model its SpEED feature needs at least " + std::to_string(least) +
+           " pixels in width and height";
+}
+
 }  // namespace vml

@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <future>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -14,6 +15,10 @@
 #else
 #include <unistd.h>
 #endif
+
+#include "vml/model_select.h"
+#include "vml/platform/system.h"
+#include "vml/vmaf_v1_gpu.h"
 
 namespace vml {
 namespace {
@@ -236,6 +241,25 @@ TEST(GpuVmaf, HandsOverBesideMetricsThatTakeTheDecodersPictures) {
     EXPECT_FALSE(pass_may_hand_over_beside(plan));
     plan.beside = {"vmaf_hdr", "ssim"};
     EXPECT_FALSE(pass_may_hand_over_beside(plan));
+}
+
+// SpEED scores the 4:2:0 chroma planes scaled by the model's speed_prescale,
+// then shrunk 16 times, in 5x5 blocks: below one block libvmaf has nothing to
+// score, so the run fails VMAF v1 with the size it needs.
+TEST(GpuVmaf, VmafV1RefusesAPictureTooSmallForItsSpeedFeature) {
+    const auto model = [](const char* file) {
+        return "path=" + platform::path_text(resource_folder() / "models" / "vmaf_v1.0.16" / file);
+    };
+    const std::string full_size = model("vmaf_v1.0.16_3d0h.json");  // no prescale: 160 pixels
+    const std::optional<std::string> refusal = vmaf_v1_size_refusal(full_size, 256, 144);
+    ASSERT_TRUE(refusal);
+    EXPECT_NE(refusal->find("256x144"), std::string::npos) << *refusal;
+    EXPECT_NE(refusal->find("at least 160 pixels"), std::string::npos) << *refusal;
+    EXPECT_FALSE(vmaf_v1_size_refusal(full_size, 160, 160));
+    const std::string prescaled = model("vmaf_v1.0.16_5d0h.json");  // speed_prescale 0.6: 266 pixels
+    EXPECT_TRUE(vmaf_v1_size_refusal(prescaled, 264, 1080));
+    EXPECT_FALSE(vmaf_v1_size_refusal(prescaled, 266, 266));
+    EXPECT_FALSE(vmaf_v1_size_refusal("", 16, 16));  // Auto not resolved yet: not judged here
 }
 
 }  // namespace

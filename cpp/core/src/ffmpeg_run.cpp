@@ -2652,15 +2652,26 @@ ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distor
 
 // The run's metrics in `options` (score_pair_once's): HDR VMAF in the
 // others' pass where it can (score_hdr_beside); else a part of its own, after
-// the others (score_hdr), they scored as they would be without it.
+// the others (score_hdr), they scored as they would be without it. VMAF v1 on
+// a picture too small for its model fails alone, before anything is scored
+// (vmaf_v1_size_refusal).
 RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, const std::string& model,
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
-    VmafOptions others = options;
+    VmafOptions scored = options;
+    std::optional<std::string> v1_refusal;
+    if (options.compute_vmaf_v1) {
+        v1_refusal = vmaf_v1_size_refusal(options.model_v1, run.width, run.height);
+        if (v1_refusal) {
+            logger.error(*v1_refusal);
+            scored.compute_vmaf_v1 = false;
+        }
+    }
+    VmafOptions others = scored;
     others.compute_vmaf_hdr = false;
     const bool with_others = !others.requested_metrics().empty();
     std::optional<std::variant<GpuPlan, std::string>> hdr;
-    if (options.compute_vmaf_hdr) {
-        hdr = hdr_plan(run, options);
+    if (scored.compute_vmaf_hdr) {
+        hdr = hdr_plan(run, scored);
     }
     std::optional<RunScores> scores;
     if (with_others && hdr && std::holds_alternative<GpuPlan>(*hdr)) {
@@ -2678,7 +2689,7 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
         scores.emplace();
     }
     if (hdr_apart) {
-        VmafOptions hdr_only = options;
+        VmafOptions hdr_only = scored;
         for (const std::string& key : others.requested_metrics()) {
             hdr_only.set_metric_enabled(key, false);
         }
@@ -2688,6 +2699,11 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
             insert_hdr_key(*scores, hdr_part);
         }
         scores->parts.push_back(std::move(hdr_part));
+    }
+    if (v1_refusal) {
+        ParsedScores refused;
+        refused.failed["vmaf_v1"] = *v1_refusal;
+        scores->parts.push_back(std::move(refused));
     }
     return std::move(*scores);
 }

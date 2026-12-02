@@ -291,4 +291,12 @@ bool v1_probe_ready();
 bool v1_on_gpu(const std::string& model, std::optional<std::pair<int, int>> size, const CancelToken& cancel,
                std::string* check_failure = nullptr);
 
+// Why VMAF v1 with `model` (its "path=<file>") cannot score pictures of
+// `width` x `height`, the size compared: its SpEED feature has no block to
+// score. libvmaf refuses such a picture on every route (upstream libvmaf, as
+// FFmpeg's, reads past its buffers instead), so a run fails VMAF v1 alone
+// with this reason before scoring anything. Nothing where VMAF v1 can score
+// that size, or `model` is not a VMAF v1 model file.
+std::optional<std::string> vmaf_v1_size_refusal(const std::string& model, int width, int height);
+
 }  // namespace vml
