@@ -1226,17 +1226,23 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
             seek_check_ns_.reset();
         }
         if (*time - *origin_ns_ >= keep_from_ns_) {
-            std::int64_t given_ns = *time - *origin_ns_;
+            const std::int64_t own_ns = *time - *origin_ns_;
+            std::int64_t given_ns = own_ns;
             const std::int64_t frame_ns = decoding_->frame_ns;
-            if (hold_first_ && video_.lead_ns_ < 0 && given_ns <= -video_.lead_ns_ + frame_ns / 2 &&
-                given_ns > std::max<std::int64_t>(0, keep_from_ns_ + frame_ns)) {
+            const bool held = hold_first_ && video_.lead_ns_ < 0 && own_ns <= -video_.lead_ns_ + frame_ns / 2 &&
+                              own_ns > std::max<std::int64_t>(0, keep_from_ns_ + frame_ns);
+            if (held) {
                 given_ns = std::max<std::int64_t>(0, keep_from_ns_ + frame_ns / 2);  // its first frame, held
             }
             hold_first_ = false;
-            if (!give(decoding_->frame, given_ns)) {
+            // Held, it is given at its own time too: the window seeks to the
+            // frame before the one it shows (one kept to step back to), and
+            // a test video's first frame, held at that frame, was missing at
+            // its own; the next frame was shown there instead.
+            if (!give(decoding_->frame, given_ns) || (held && !give(decoding_->frame, own_ns))) {
                 failure = QStringLiteral("A decoded picture could not be shown");
             } else {
-                last_given_ns_ = given_ns;
+                last_given_ns_ = own_ns;
             }
         }
         decoding_->unref_frame();
