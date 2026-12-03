@@ -424,6 +424,19 @@ and how far the check is. Then:
   **Lead** (Options), the length the two have in common after it becomes the
   row's **Range** (the reference's frames), and it is scored. The cell says *lined up: offset*, and the
   note says by how much it starts earlier or later.
+- **A part of the reference** (a clip cut from it, such as a 30-second test
+  encode of minute 8): the search above looks only 30 seconds either way of
+  the start, so a clip from further in isn't found there. Then the whole
+  reference is searched: it is read once, whole, at a small size (minutes for
+  a film, more over a network share), the clip's first seconds are looked for
+  at every place in it, and the few best places are checked as above. Found,
+  the reference's frames before it become its **Lead**, the clip's length its
+  **Range**, and it is scored; the cell says *lined up: part of the
+  reference*, and the note where it starts. The whole search needs **Settings
+  > Storage > Reading videos > Align by reading whole videos where needed**;
+  without it, the row says where to look instead. Typing where the clip
+  starts as the reference's **Lead** (as a time, below) skips the search:
+  only that place is looked at, which takes seconds.
 - **Lines up, but for its opening or ending** (another studio's logo or a card
   before the film, other pictures after it, or frames out of step within the
   first or last tenth of the film): the opening and the ending are looked at
@@ -445,14 +458,21 @@ and how far the check is. Then:
   anyway** when what matched matched from the start; otherwise uncheck the
   video to calculate the others.
 
-**Lead** (Options, in frames, for the reference and for the test video) is
-the number of frames passed over at the start of each video before the two
-are paired: with a test lead of 36, the test video's frame 36 is compared with
-the reference's first. Frames are still counted as the reference's, in the
-range, the scores, Metric Graphs, Worst Frames and Video Compare, so test
-videos with different leads line up on one timeline; with a reference lead of
-48, the scores start at the reference's frame 48. A lead set by hand is kept:
-such a row is not checked by content. Its
+**Lead** (Options, for the reference and for the test video) takes frames or
+a time. In frames (a whole number), it is the number of frames passed over at
+the start of each video before the two are paired, exactly: with a test lead
+of 36, the test video's frame 36 is compared with the reference's first.
+Frames are still counted as the reference's, in the range, the scores, Metric
+Graphs, Worst Frames and Video Compare, so test videos with different leads
+line up on one timeline; with a reference lead of 48, the scores start at the
+reference's frame 48. A lead set by hand in frames is kept: such a row is not
+checked by content. Without a range, the frames both videos have after the
+leads are scored (a 30-second clip after a reference lead of 11,509 frames:
+those 30 seconds). As a time (with a colon or a decimal point: `8:00`,
+`480.5`), it is where the test video starts in the reference, roughly: the
+two are lined up by content around there, 30 seconds either way, which finds
+the frame, whatever the setting for lining up says. The field keeps the time
+typed; the row's note gives the frame found. Its
 scores are saved apart from the same videos' without it. BD-rate rates scores
 of a part of the test video (a range, or a test lead) by that part's own
 bitrate, from its packets, which are read as the run ends (or as
@@ -942,8 +962,8 @@ $run.videos[0].metrics.vmaf.score
 | `--duration SECONDS` | Compare only the first SECONDS of each video, in seconds or H:MM:SS, to the millisecond (`90`, `1.5`, `1:30.25`), as the window's range. |
 | `--range START-END` | Compare only that part of each video, from START to END, each as `--duration` reads it (`1:00-1:30.5`); without END, to the videos' end. CVVDP scores whole seconds: a time not in whole seconds is rounded to the nearest seconds for it. |
 | `--align on\|off` | on: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`; lined up at an offset, the same after the lead the offset gives (`--source-lead` or `--test-lead`). Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. `auto`, the word it took before, is on. Left out: as **Settings > Storage > Reading videos > Align test videos to the reference by content** (on unless changed). |
-| `--align-whole-video on\|off` | With `--align on`, and for `align`: on, a pair whose videos can't be read from the middle (any but H.264, HEVC and VVC in a file that proves its pictures' numbers, usually MKV or MP4) is lined up by decoding them from their start to each part checked, minutes for a film; off, such a pair isn't lined up, and its error (`not_aligned`) says why. Left out: as **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on unless changed). |
-| `--source-lead FRAMES`, `--test-lead FRAMES` | The frames passed over at the start of the reference, or of each test video, before the two are paired, as the Options panel's **Lead**: with `--test-lead 36`, a test video's frame 36 is compared with the reference's first. A range (`--frames`...), the scores and their frame numbers stay the reference's (with `--source-lead 48`, from its frame 48); the JSON's `lead_frames` says it. Given, no alignment check is made. Not with `--resolution-test`. |
+| `--align-whole-video on\|off` | With `--align on`, and for `align`: on, a pair whose videos can't be read from the middle (any but H.264, HEVC and VVC in a file that proves its pictures' numbers, usually MKV or MP4) is lined up by decoding them from their start to each part checked, minutes for a film; off, such a pair isn't lined up, and its error (`not_aligned`) says why. On, a test video far shorter than the reference that isn't found near its start (a clip cut from further in) is also looked for in the whole reference, read whole; off, its error says to give where it starts (`--source-lead 8:00`). Left out: as **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on unless changed). |
+| `--source-lead LEAD`, `--test-lead LEAD` | As the Options panel's **Lead**. In frames (a whole number): the frames passed over at the start of the reference, or of each test video, before the two are paired: with `--test-lead 36`, a test video's frame 36 is compared with the reference's first. A range (`--frames`...), the scores and their frame numbers stay the reference's (with `--source-lead 48`, from its frame 48); the JSON's `lead_frames` says it. Given in frames, no alignment check is made; without a range, the frames both have after the leads are compared. As a time (`8:00`, `480.5`): where the test video starts in the reference (or the reference in the test video), roughly; it is lined up by content around there, whatever `--align` says, and the leads found are used. A time goes with no other lead. Not with `--resolution-test`. |
 | `--colour pq-bt2020\|hlg-bt2020\|bt709` | The colours of a video with no colour tags (y4m, say); a tagged video keeps its own. Left out, such a video takes the other video's tags when that one has them (a y4m encode of a tagged HDR10 source is read as HDR10), and is otherwise taken as SDR, which changes CVVDP, SSIMULACRA2 and Butteraugli. Scores with colours given are not saved. |
 | `--film-grain with\|without\|both` | Score with the film grain a video's stream asks the player to add, as players show it, or without it, the coded pictures only. Left out: as Settings' **Film grain** default says; with, where it asks. `both`: a test video with grain is compared with it and without it, as the window's second row of the other film grain choice, the second named `[with film grain]` or `[without film grain]`. |
 | `--fps RATE` | The frame rate of a raw video stream or raw YUV file (below), such as `24000/1001`, `23.976` or `60`, in place of a rate the stream stores. Required for a raw YUV file and for a raw stream that stores none, when the reference or a test video is one. A raw test stream's scores are saved under this rate; a raw reference's are not saved. |
@@ -1323,7 +1343,7 @@ gives, as `--source-lead` or `--test-lead`), then the windows tried (where in th
 against the next best) and the PSNR checks, and each video's frames (counted
 where its end was read). The result is saved with the saved scores, so a pair
 is checked once (`--no-cache`, `--no-save` and `--cache-dir` as `compare`'s).
-`--black-bars` cuts the bars as `compare`'s does. `--align-whole-video off` refuses a pair whose videos can't be read from the middle, as the setting does, rather than decoding them from their start. `--json FILE` writes it as
+`--black-bars` cuts the bars as `compare`'s does. `--align-whole-video off` refuses a pair whose videos can't be read from the middle, as the setting does, rather than decoding them from their start. `--source-lead TIME` (or `--test-lead`) looks around where the test video starts in the reference, for a clip cut from further in; without it, such a clip is looked for in the whole reference (read whole). `--json FILE` writes it as
 JSON (`-` prints the JSON only; `docs/schemas/align.schema.json`), with
 `common_range_frames` and `lead_frames`, the frames `compare` compares where
 they line up and each video's lead. The exit code is 0 when they line up (from

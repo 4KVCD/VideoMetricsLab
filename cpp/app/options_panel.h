@@ -30,6 +30,7 @@ class QComboBox;
 class QFormLayout;
 class QLabel;
 class QPushButton;
+class QLineEdit;
 class QSpinBox;
 class QTimeEdit;
 
@@ -143,8 +144,8 @@ public:
     QLabel* range_frames_note = nullptr;
     // Each video's lead: the frames passed over at its start before the two
     // are paired (VmafOptions::source_lead_frames, test_lead_frames).
-    QSpinBox* source_lead_spin = nullptr;
-    QSpinBox* test_lead_spin = nullptr;
+    QLineEdit* source_lead_spin = nullptr;  // frames, or a time (OptionsPanel's read_options)
+    QLineEdit* test_lead_spin = nullptr;
     QComboBox* scale_algo_combo = nullptr;
     QComboBox* scale_direction_combo = nullptr;
     QComboBox* film_grain_combo = nullptr;

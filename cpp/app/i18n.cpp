@@ -373,6 +373,7 @@ const char* const templates[] = {
     "common length is scored: {length}.",
     "Starts {seconds} earlier than the reference: the reference's first frames are passed over, and the rest lines "
     "up. The common length is scored: {length}.",
+    "A part of the reference, from its {time} (frame {frame}): that part is scored: {length}.",
     "Its opening, up to {time}, doesn't line up with the reference's (another logo, or frames added or dropped) and "
     "is left out; after it, it lines up with the reference. The rest is scored: {length}.",
     "Its ending, from {time}, doesn't line up with the reference's (another ending, or frames added or dropped) and "

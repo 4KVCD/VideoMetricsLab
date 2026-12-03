@@ -343,6 +343,22 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
 // Two GPU makers' decoders are never used together.
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding);
 
+// A pair whose packets repeat timestamps (a file cut by a stream copy that left them broken): the app's own
+// decoders can't match their pictures to them and fail where they meet one, after whatever came before
+// (a whole film's start, where the other video can't be sought). Once one has, the pair's later passes in
+// this process decode through FFmpeg at once; a pass in a process of its own is told (Vship's request).
+// Not the GPU's fault: its decoding stays trusted.
+bool says_timestamps_repeat(std::string_view message);
+void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+// Whether a video's first packets repeat a timestamp (ffprobe, once per file in this process): the usual
+// mark of such a cut, seen before a decoder of the app's is opened on it (and before the other video is
+// decoded up to the range). Nothing where ffprobe can't say.
+// `ffprobe` may be FFmpeg instead (its framecrc of a stream copy), where only it is at hand.
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file);
+// Its answer where it was given already, without asking (the window's thread): nothing where it wasn't.
+std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
+
 // The app's decoder for a video FFmpeg would decode with `hwaccel`: the GPU's,
 // or the software decoder for one FFmpeg would decode in software; nothing
 // where FFmpeg decodes it.

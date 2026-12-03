@@ -84,6 +84,10 @@ enum class StatusKind {
     // metrics on the run line (TaskSnapshot::gpu_keys). The scorer logs it
     // itself, so it is neither logged nor shown.
     metrics_on_gpu,
+    // The app's decoders can't take a pair whose packets repeat timestamps (note_app_decoding_refused; the text
+    // is the source's path and the test video's, a line each): sent from a process of its own so that the run's
+    // process, and its later passes, decode the pair through FFmpeg at once. Not shown as a step.
+    app_decoding_refused,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that

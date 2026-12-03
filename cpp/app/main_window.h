@@ -541,7 +541,11 @@ private:
     // Why a row whose alignment found no common length is not compared; empty otherwise.
     // Why a pair isn't lined up when that needs whole reads, turned off (RowAlignment::State::needs_whole_read).
     QString whole_read_note() const;
+    // Said after "not found" where the whole reference wasn't searched for want of whole reads.
+    QString whole_search_note() const;
     QString alignment_refusal(const RowData& row_data) const;
+    // Whether the row's range is the one its alignment set, whatever its leads now are.
+    bool alignment_range_set(const RowData& row_data) const;
     // By how much a row's video is longer (above 0) or shorter than the
     // reference, where a run of the whole videos needs their lengths to
     // match and they do not (durations_match); nothing otherwise (no range

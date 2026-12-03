@@ -27,6 +27,7 @@
 #include "native_probe.h"
 #include "vml/av2_stream.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/platform/system.h"
 #include "vml/raw_keyframes.h"
@@ -846,7 +847,8 @@ public:
           hdr10_(video.shaded_ == NativeShading::none &&
                  hdr_kind(frame_video_info(video.comparison_, video.side_)) == "HDR10 / PQ"),
           info_(frame_video_info(video.comparison_, video.side_)),
-          grain_(video_grain_decoding(info_)) {}
+          grain_(video_grain_decoding(info_)),
+          always_counted_(!info_.is_raw_stream() && timestamps_repeat_known(path_).value_or(false)) {}
 
     // Decodes until cancelled, or until decoding fails (fail() says why).
     void run();
@@ -909,6 +911,9 @@ private:
     // stream is, so a seek decodes on to the frame, or from the stream's
     // start again to one already passed.
     std::optional<std::int64_t> counted_;
+    // A file whose packets repeat timestamps (gpu_frames.h's timestamps_repeat_early): two pictures on one time
+    // would be placed wrongly by their times, so they are counted from its start too, whatever times they have.
+    bool always_counted_ = false;
     // Its keyframes, where it is a raw VVC or HEVC stream (raw_map).
     std::shared_ptr<RawKeyframes> raw_map_;
     bool raw_map_checked_ = false;
@@ -924,6 +929,9 @@ void FfmpegNativeVideo::run() { Session(*this).run(); }
 void FfmpegNativeVideo::Session::run() {
     if (!open()) {
         return;
+    }
+    if (always_counted_) {
+        counted_ = 0;
     }
     while (!video_.cancelled()) {
         make_seek();
@@ -1242,7 +1250,7 @@ bool FfmpegNativeVideo::Session::take_frames(QString& failure) {
 // counted where the stream has none. The first frame's says where the video
 // starts. Nothing when a frame has no time though the first had one.
 std::optional<std::int64_t> FfmpegNativeVideo::Session::frame_time() {
-    std::optional<std::int64_t> time = picture_time(*decoding_, decoding_->frame);
+    std::optional<std::int64_t> time = always_counted_ ? std::nullopt : picture_time(*decoding_, decoding_->frame);
     if (!time && (!origin_ns_ || counted_)) {
         if (!counted_) {
             counted_ = 0;

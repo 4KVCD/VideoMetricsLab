@@ -4,6 +4,7 @@
 
 #include <array>
 #include <filesystem>
+#include <cmath>
 #include <optional>
 #include <set>
 #include <string>
@@ -219,6 +220,12 @@ struct VmafOptions {
     // (ComparisonRecipe). Not with a resolution test, which has one video.
     long long source_lead_frames = 0;
     long long test_lead_frames = 0;
+    // A lead given as a time (seconds, above 0), at most one: where the test starts in the reference (a sample
+    // cut from it, the reference's), or how far into the test the reference's start comes, roughly. The pair
+    // is lined up by content around it (PairAlignmentRequest::center), which sets the leads above to the
+    // frame. Not part of the comparison's identity: the leads found are.
+    double source_lead_near = 0.0;
+    double test_lead_near = 0.0;
 
     ComparedRange compared_range() const {
         return {range_start, range_end, range_in_frames, range_in_milliseconds && !range_in_frames};
@@ -238,6 +245,16 @@ struct VmafOptions {
     long long range_time_ms(long long value) const { return range_in_milliseconds ? value : value * 1000; }
     CropChoice crop_choice() const { return CropChoice(crop_mode, manual_source_crop, manual_test_crop); }
     bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }
+    // The offset (test minus reference) a lead given as a time centres lining up on, at `fps`; nothing without.
+    std::optional<long long> lead_center(double fps) const {
+        if (source_lead_near > 0 && fps > 0) {
+            return -std::llround(source_lead_near * fps);
+        }
+        if (test_lead_near > 0 && fps > 0) {
+            return std::llround(test_lead_near * fps);
+        }
+        return std::nullopt;
+    }
     // The keys of FFmpeg's metrics these options ask for, in the registry's
     // order.
     std::vector<std::string> requested_metrics() const;

@@ -386,6 +386,12 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
         if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
             turn_off_range_seek("its parent process turned them off");
         }
+        // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
+        if (request.value("app_decoding_refused", false) && request.contains("source") &&
+            request.contains("distorted")) {
+            note_app_decoding_refused(platform::path_from_text(request["source"].value("path", "")),
+                                      platform::path_from_text(request["distorted"].value("path", "")));
+        }
         nlohmann::json result;
         if (task == "vulkan-probe") {
             const VulkanProbe probe = probe_vulkan();

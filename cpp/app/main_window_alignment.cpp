@@ -43,9 +43,16 @@ bool MainWindow::alignment_due(const RowData& row_data) const {
     // As length_mismatch: not a row compared already, a stand-in, or one with
     // a range of its own; and only where the lengths alone differ.
     const VideoInfo* reference = rows_.reference() ? &*rows_.reference() : nullptr;
-    // A lead set by hand says how the two line up already (one the check set comes with a range).
-    return settings_.align_by_content && reference != nullptr && row_data.video_info && !row_data.media_path &&
-           !row_data.completed_run && !row_data.options.has_lead() &&
+    // A lead set by hand in frames says how the two line up already (one the check set comes with a range);
+    // a lead typed as a time asks for a check around it, whatever the lengths, as long as no range is set.
+    if (reference == nullptr || !row_data.video_info || row_data.media_path || row_data.completed_run ||
+        row_data.options.resample_test) {
+        return false;
+    }
+    if (row_data.options.lead_center(reference->fps)) {
+        return row_data.options.compared_range().whole() || alignment_range_kept(row_data);
+    }
+    return settings_.align_by_content && !row_data.options.has_lead() &&
            needs_alignment_check(*reference, *row_data.video_info, row_data.options.compared_range(),
                                  row_data.options.resample_test.has_value());
 }
@@ -93,11 +100,29 @@ void MainWindow::start_alignment_checks() {
         if (alignment && !alignment->applied && !same_crops(alignment->crops, row_data->options.crop_choice())) {
             alignment.reset();  // its black bars changed: checked again as they are cut now
         }
+        // Checked around another place (a lead typed as a time, changed or cleared, or frames typed for it):
+        // the range it set goes with it, and it is checked again where asked. The leads are the field's as
+        // edited (on_panel_field_edited): a new time clears them for lining up to find; frames typed stay.
+        const std::optional<long long> center =
+            rows_.reference() ? row_data->options.lead_center(rows_.reference()->fps) : std::nullopt;
+        if (alignment && alignment->center != center) {
+            if (alignment_range_set(*row_data)) {
+                row_data->options.set_compared_range(ComparedRange{});
+                if (const std::optional<int> at = row_index_of(row_data.get())) {
+                    cleared.push_back(*at);
+                }
+            }
+            alignment.reset();
+        }
         // Checked, or being, with whole reads as they were: checked again as they are now (a pair that
         // needed them lined up once they are on; a check under way that may read whole videos stopped).
+        // So is one not searched for in the whole reference for want of them (whole_search_off), once they
+        // are on.
         if (alignment && alignment->whole_reads != settings_.align_whole_video &&
             (alignment->state == RowAlignment::State::needs_whole_read ||
-             alignment->state == RowAlignment::State::checking)) {
+             alignment->state == RowAlignment::State::checking ||
+             (alignment->state == RowAlignment::State::done && alignment->found &&
+              alignment->found->whole_search_off))) {
             alignment.reset();
         }
         if (!alignment_due(*row_data)) {
@@ -159,8 +184,10 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
     request.read_saved = settings_.use_cache;
     request.save = settings_.use_cache;
     request.whole_reads = settings_.align_whole_video;
+    request.center = row_data->options.lead_center(rows_.reference()->fps);
     RowAlignment alignment;
     alignment.whole_reads = request.whole_reads;
+    alignment.center = request.center;
     alignment.reference = rows_.reference()->path;
     alignment.crops = row_data->options.crop_choice();
     alignment.id = ++next_alignment_id_;
@@ -242,6 +269,18 @@ void MainWindow::apply_common_length(int row, const ComparedRange& range, const 
     refresh_length_note();
 }
 
+bool MainWindow::alignment_range_set(const RowData& row_data) const {
+    // The range alone, whatever the leads now say: in either unit, the one the check set.
+    const std::optional<ComparedRange>& applied = row_data.alignment ? row_data.alignment->applied : std::nullopt;
+    if (!applied) {
+        return false;
+    }
+    const double fps = rows_.reference() ? rows_.reference()->fps : 0.0;
+    const std::optional<ComparedRange> now = range_in_unit(row_data.options.compared_range(), true, fps);
+    const std::optional<ComparedRange> set = range_in_unit(*applied, true, fps);
+    return now && set && *now == *set;
+}
+
 bool MainWindow::alignment_range_kept(const RowData& row_data) const {
     // The same frames in either unit: switched to Time, the range is still the one the check set.
     const std::optional<ComparedRange>& applied = row_data.alignment ? row_data.alignment->applied : std::nullopt;
@@ -310,8 +349,11 @@ MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) co
                         {{"name", name_of(row_data.path)}}),
                 AlignmentNote::Kind::good};
     }
-    return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)},
-                                        {"found", tr_message(QString::fromStdString(alignment.found->message))}}),
+    QString found = tr_message(QString::fromStdString(alignment.found->message));
+    if (alignment.found->whole_search_off) {
+        found += " " + whole_search_note();
+    }
+    return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", found}}),
             alignment.found->common ? AlignmentNote::Kind::good : AlignmentNote::Kind::warning};
 }
 
@@ -353,10 +395,19 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
         if (compares_masters(found)) {
             return app::tr("lined up: another release");
         }
+        if (part_of_reference(found)) {
+            return app::tr("lined up: part of the reference");
+        }
         return row_data.alignment->found->leads == AlignmentLeads{} ? app::tr("lined up: common length")
                                                                     : app::tr("lined up: offset");
     }
     return kept ? app::tr("not sure: common length") : app::tr("not lined up");
+}
+
+QString MainWindow::whole_search_note() const {
+    return app::tr("It may be a part of the reference from further in: type where it starts in the reference's "
+                   "Lead, as a time (8:00, say), or allow whole reads (Settings > Storage > Reading videos) to "
+                   "search the whole reference.");
 }
 
 QString MainWindow::whole_read_note() const {
@@ -366,6 +417,12 @@ QString MainWindow::whole_read_note() const {
 }
 
 QString MainWindow::alignment_refusal(const RowData& row_data) const {
+    // A lead typed as a time with a range of the user's: where to look, and what to score, both given.
+    if (rows_.reference() && row_data.options.lead_center(rows_.reference()->fps) &&
+        !row_data.options.compared_range().whole() && !alignment_range_set(row_data)) {
+        return app::tr("A lead typed as a time is where the test video starts, to be lined up around it, which "
+                       "sets the range: clear the range, or type the lead in frames.");
+    }
     // Not lined up for want of whole reads: said as the row says it, not "Durations do not match".
     if (row_data.alignment && row_data.alignment->state == RowAlignment::State::needs_whole_read &&
         row_data.options.compared_range().whole() && rows_.reference() &&
@@ -377,7 +434,11 @@ QString MainWindow::alignment_refusal(const RowData& row_data) const {
         row_data.alignment->reference != rows_.reference()->path) {
         return {};
     }
-    return tr_message(QString::fromStdString(row_data.alignment->found->message));
+    QString refused = tr_message(QString::fromStdString(row_data.alignment->found->message));
+    if (row_data.alignment->found->whole_search_off) {
+        refused += " " + whole_search_note();
+    }
+    return refused;
 }
 
 void MainWindow::restart_stopped_alignments(const std::vector<int>& checked) {

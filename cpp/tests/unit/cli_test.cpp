@@ -179,6 +179,14 @@ TEST(CommandLine, ReadingVideosOptionsTakeOnOffAndTheirOldWords) {
     EXPECT_FALSE(parsed({}).align_whole_video);
     EXPECT_THROW(parsed({"--align-whole-video", "auto"}), UsageError);
     EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--align-whole-video", "off"}).align.whole_video, "off");
+    // A lead in frames is exact; with a colon or a decimal point it's a time, roughly where.
+    EXPECT_EQ(parsed({"--source-lead", "11509"}).source_lead, 11509);
+    EXPECT_FALSE(parsed({"--source-lead", "11509"}).source_lead_near);
+    EXPECT_EQ(parsed({"--source-lead", "8:00"}).source_lead_near, 480.0);
+    EXPECT_FALSE(parsed({"--source-lead", "8:00"}).source_lead);
+    EXPECT_EQ(parsed({"--test-lead", "2.5"}).test_lead_near, 2.5);
+    EXPECT_THROW(parsed({"--source-lead", "0:00"}), UsageError);
+    EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--source-lead", "8:00"}).align.source_lead_near, 480.0);
 }
 
 // --list gives the videos and how they are measured: neither is given with

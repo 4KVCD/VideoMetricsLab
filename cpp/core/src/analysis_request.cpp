@@ -7,6 +7,7 @@
 #include <system_error>
 
 #include "vml/film_grain_scoring.h"
+#include "vml/geometry.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/score_identity.h"
@@ -112,15 +113,26 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
                                  const std::map<std::string, std::string>& perceptual_backends,
                                  const CvvdpSettings& cvvdp, const VideoInfo& source, const VideoInfo& distorted) {
     AnalysisRequest request;
+    // Leads by hand and no range: the shared frames after them are what the run scores (pair_setup), so they
+    // are what its saved scores are found by.
+    VmafOptions ranged;
+    if (!options.resample_test) {
+        if (const std::optional<ComparedRange> common = lead_common_range(
+                source, distorted, options.compared_range(), options.source_lead_frames, options.test_lead_frames)) {
+            ranged = options;
+            ranged.set_compared_range(*common);
+        }
+    }
+    const VmafOptions& used = ranged.range_end > 0 ? ranged : options;
     request.recipe.crop_mode = options.crop_mode;
     request.recipe.scale_algorithm = options.scale_algorithm;
     request.recipe.scale_direction = options.scale_direction;
-    request.recipe.range_start = options.range_start;
-    request.recipe.range_end = options.range_end;
+    request.recipe.range_start = used.range_start;
+    request.recipe.range_end = used.range_end;
     request.recipe.resample_test = options.resample_test;
     // The whole videos are one comparison however a range would be counted.
-    request.recipe.range_in_frames = options.range_in_frames && !options.compared_range().whole();
-    request.recipe.range_in_milliseconds = options.compared_range().in_milliseconds && !options.compared_range().whole();
+    request.recipe.range_in_frames = used.range_in_frames && !used.compared_range().whole();
+    request.recipe.range_in_milliseconds = used.compared_range().in_milliseconds && !used.compared_range().whole();
     if (!options.resample_test) {
         request.recipe.source_lead = std::max(0LL, options.source_lead_frames);
         request.recipe.test_lead = std::max(0LL, options.test_lead_frames);

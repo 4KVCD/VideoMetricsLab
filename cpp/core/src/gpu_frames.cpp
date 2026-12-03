@@ -14,6 +14,7 @@
 #include <future>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <mutex>
 #include <new>
 #include <numeric>
@@ -1532,6 +1533,138 @@ std::optional<std::string> decoder_here(const std::optional<std::string>& hwacce
     return decoder && !decoder->library.empty() ? std::optional(std::string(decoder->name)) : std::nullopt;
 }
 
+namespace {
+
+std::mutex refused_mutex;
+std::set<std::pair<std::filesystem::path, std::filesystem::path>>& refused_pairs() {
+    static std::set<std::pair<std::filesystem::path, std::filesystem::path>> pairs;
+    return pairs;
+}
+
+}  // namespace
+
+namespace {
+
+std::mutex repeats_mutex;
+std::map<std::filesystem::path, bool>& repeats_known() {
+    static std::map<std::filesystem::path, bool> known;
+    return known;
+}
+
+}  // namespace
+
+std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
+    const std::lock_guard lock(repeats_mutex);
+    const auto found = repeats_known().find(file);
+    return found == repeats_known().end() ? std::nullopt : std::optional(found->second);
+}
+
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file) {
+    std::mutex& mutex = repeats_mutex;
+    std::map<std::filesystem::path, bool>& known = repeats_known();
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto found = known.find(file); found != known.end()) {
+            return found->second;
+        }
+    }
+    // ffprobe's packet listing, of the times as stored. Given FFmpeg (Video Compare and stills have only it),
+    // the ffprobe beside it; with none there, FFmpeg's framecrc of a stream copy ("stream, dts, pts, duration,
+    // size, crc" a packet), whose muxing may have mended some of them. The video stream the app reads (V: not
+    // cover art).
+    std::string tool = ffprobe;
+    const std::filesystem::path given = platform::path_from_text(ffprobe);
+    const std::string program = ascii_lower(platform::path_text(given.stem()));
+    if (program.find("ffprobe") == std::string::npos && program.find("ffmpeg") != std::string::npos) {
+        std::string stem = platform::path_text(given.stem());
+        stem.replace(ascii_lower(stem).find("ffmpeg"), 6, "ffprobe");
+        const std::filesystem::path beside =
+            given.parent_path() / platform::path_from_text(stem + platform::path_text(given.extension()));
+        std::error_code missing;
+        if (given.has_parent_path() ? std::filesystem::exists(beside, missing)
+                                    : platform::find_on_path(platform::path_text(beside)).has_value()) {
+            tool = platform::path_text(beside);
+        }
+    }
+    const bool probe = ascii_lower(platform::path_text(platform::path_from_text(tool).stem())).find("ffprobe") !=
+                       std::string::npos;
+    const std::vector<std::string> command =
+        probe ? std::vector<std::string>{tool, "-v", "error", "-select_streams", std::string(video_stream),
+                                         "-read_intervals", "%+#240", "-show_entries", "packet=pts", "-of", "csv=p=0",
+                                         input_path(file)}
+              : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
+                                         "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
+                                         "framecrc", "-"};
+    const std::optional<platform::ProcessOutput> output = platform::finished_program(command, std::chrono::seconds(20));
+    if (!output || output->exit_code != 0) {
+        return false;  // no answer: asked again next time, not remembered as one
+    }
+    std::vector<long long> times;
+    std::istringstream lines(output->standard_output);
+    for (std::string line; std::getline(lines, line);) {
+        if (!probe) {
+            if (line.starts_with("#")) {
+                continue;
+            }
+            // The third field: the packet's presentation time.
+            std::size_t at = 0;
+            for (int field = 0; field < 2 && at != std::string::npos; ++field) {
+                at = line.find(',', at);
+                at = at == std::string::npos ? at : at + 1;
+            }
+            if (at == std::string::npos) {
+                continue;
+            }
+            const std::size_t end = line.find(',', at);
+            line = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        }
+        const std::string_view value = python_strip(line);
+        if (value.empty() || !std::all_of(value.begin(), value.end(), [](char c) {
+                return (c >= '0' && c <= '9') || c == '-';
+            })) {
+            continue;  // N/A: a raw stream's, or a packet without one
+        }
+        const long long time = std::stoll(std::string(value));
+        if (time != std::numeric_limits<long long>::min()) {  // framecrc's way of saying none
+            times.push_back(time);
+        }
+    }
+    // A time repeated where a frame's time is missing beside it: two pictures put on one time and the next
+    // time left empty, as a broken stream copy leaves them. Not two fields of a picture coded apart, which
+    // share a time with none missing, nor a variable frame rate, which repeats none.
+    std::ranges::sort(times);
+    bool repeats = false;
+    const auto distinct_end = std::unique(times.begin(), times.end());
+    const auto repeated = static_cast<long long>(times.size()) - (distinct_end - times.begin());
+    if (repeated > 0 && distinct_end - times.begin() >= 3) {
+        std::vector<long long> gaps;
+        for (auto it = times.begin(); it + 1 != distinct_end; ++it) {
+            gaps.push_back(*(it + 1) - *it);
+        }
+        std::vector<long long> sorted_gaps = gaps;
+        std::ranges::nth_element(sorted_gaps, sorted_gaps.begin() + static_cast<std::ptrdiff_t>(sorted_gaps.size() / 2));
+        const long long usual = sorted_gaps[sorted_gaps.size() / 2];
+        repeats = usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
+    }
+    const std::lock_guard lock(mutex);
+    known[file] = repeats;
+    return repeats;
+}
+
+bool says_timestamps_repeat(std::string_view message) {
+    return message.find("packets repeat timestamps") != std::string_view::npos;
+}
+
+void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    const std::lock_guard lock(refused_mutex);
+    refused_pairs().emplace(source, distorted);
+}
+
+bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    const std::lock_guard lock(refused_mutex);
+    return refused_pairs().contains({source, distorted});
+}
+
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding) {
     std::vector<std::string> decoders;
     for (const std::optional<std::string>& accel : {decoding.source, decoding.distorted}) {
@@ -2412,7 +2545,9 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
                 discarded = state.checks.take(pts);
             } catch (const GpuDecodeFailedError& error) {
                 release(slot);
-                throw GpuDecodeFailedError(error.what(), state.backend, state.backend != software_decoder);
+                // Repeated timestamps are the file's: the GPU's decoding stays trusted.
+                throw GpuDecodeFailedError(error.what(), state.backend,
+                                           state.backend != software_decoder && !says_timestamps_repeat(error.what()));
             }
             if (!discarded) {
                 return Picture{slot, pts};
@@ -2426,7 +2561,8 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
             try {
                 state.checks.check_end();
             } catch (const GpuDecodeFailedError& error) {
-                throw GpuDecodeFailedError(error.what(), state.backend, state.backend != software_decoder);
+                throw GpuDecodeFailedError(error.what(), state.backend,
+                                           state.backend != software_decoder && !says_timestamps_repeat(error.what()));
             }
             return std::nullopt;
         }
