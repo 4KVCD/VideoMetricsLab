@@ -83,4 +83,31 @@ DisplayHdrInfo display_hdr_from_edr(double potential_headroom, std::string devic
     return info;
 }
 
+namespace {
+
+// A template, so that the branch a library's clock does not take is never
+// compiled: file_clock::to_sys (libstdc++, libc++), else clock_cast (MSVC,
+// whose file_clock has to_utc instead), else the time's age carried over
+// from one clock's now to the other's. That last is not exact, the two nows
+// being read apart: the same time read twice can come back a microsecond off.
+template <class Clock, class Duration>
+std::chrono::system_clock::time_point on_system_clock(std::chrono::time_point<Clock, Duration> time) {
+    using std::chrono::system_clock;
+    if constexpr (requires { Clock::to_sys(time); }) {
+        return std::chrono::time_point_cast<system_clock::duration>(Clock::to_sys(time));
+    } else {
+#if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L
+        return std::chrono::time_point_cast<system_clock::duration>(std::chrono::clock_cast<system_clock>(time));
+#else
+        return system_clock::now() - std::chrono::duration_cast<system_clock::duration>(Clock::now() - time);
+#endif
+    }
+}
+
+}  // namespace
+
+std::chrono::system_clock::time_point system_time(std::filesystem::file_time_type time) {
+    return on_system_clock(time);
+}
+
 }  // namespace vml::platform

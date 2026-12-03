@@ -23,14 +23,6 @@ namespace vml {
 
 namespace {
 
-// A file's time on the system clock: file_time_type's clock is not the
-// system's everywhere, so its age is carried over.
-std::chrono::system_clock::time_point system_time(std::filesystem::file_time_type time) {
-    const auto age = std::filesystem::file_time_type::clock::now() - time;
-    return std::chrono::system_clock::now() -
-           std::chrono::duration_cast<std::chrono::system_clock::duration>(age);
-}
-
 // The metric's place in the app's order (unknown metrics last).
 std::size_t order_of(const std::string& key) {
     static const std::map<std::string, std::size_t> places = [] {
@@ -258,7 +250,7 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
             std::error_code unread;
             const std::uintmax_t bytes = file->file_size(unread);
             saved.bytes += unread ? 0 : bytes;
-            const auto when = system_time(file->last_write_time(unread));
+            const auto when = platform::system_time(file->last_write_time(unread));
             const std::string name = platform::path_text(file->path().filename());
             if (dates_saved_comparison(name)) {
                 saved.saved = std::max(saved.saved, when);
