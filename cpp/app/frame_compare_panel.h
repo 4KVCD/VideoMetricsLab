@@ -593,8 +593,10 @@ private:
     std::size_t worst_count_ = 10;
     // The scores worst_list_ and handed_ were found in: either is made again,
     // or dropped, where the pair's scores change under the same identity.
-    const ComparisonResult* made_from_ = nullptr;
-    const ComparisonResult* handed_from_ = nullptr;
+    // Weak, not raw: new scores can be allocated where freed ones were, and
+    // an address alone would then take them for the old.
+    std::weak_ptr<const ComparisonResult> made_from_;
+    std::weak_ptr<const ComparisonResult> handed_from_;
     // The pills show handed_'s metric while its pair is shown, until a metric
     // is chosen (here, or on another tab): the one preferred stays as it was.
     bool follow_handed_ = false;

@@ -330,7 +330,8 @@ void FrameComparePanel::set_worst_list(WorstFrameList list, std::size_t index) {
     }
     // The scores it was found in: the pair's now (the window opened it first).
     const FrameComparisonEntry* entry = current_entry();
-    handed_from_ = entry != nullptr && entry->identity == list.identity ? entry->scores.get() : nullptr;
+    handed_from_ = entry != nullptr && entry->identity == list.identity ? entry->scores
+                                                                        : std::shared_ptr<const ComparisonResult>();
     handed_ = std::move(list);
     worst_list_.reset();  // made again from the one handed over
     update_worst_row();
@@ -461,7 +462,7 @@ bool same_segments(const WorstFrameList& a, const WorstFrameList& b) {
 // pair's scores change, and without the stops past the tab's last frame.
 void FrameComparePanel::update_worst_row() {
     const FrameComparisonEntry* entry = current_entry();
-    if (entry != nullptr && handed_ && handed_->identity == entry->identity && handed_from_ != entry->scores.get()) {
+    if (entry != nullptr && handed_ && handed_->identity == entry->identity && handed_from_.lock() != entry->scores) {
         // New scores for the pair (a run's next piece, saved scores read):
         // the list handed over was found in the old ones.
         handed_.reset();
@@ -504,7 +505,7 @@ void FrameComparePanel::update_worst_row() {
     // The list, made again where it is another pair's, scores', metric's or kind's.
     const auto kind = segments_ ? WorstFrameList::Kind::segments : WorstFrameList::Kind::worst;
     const long long last = last_frame();
-    if (!worst_list_ || worst_list_->identity != entry->identity || made_from_ != entry->scores.get() ||
+    if (!worst_list_ || worst_list_->identity != entry->identity || made_from_.lock() != entry->scores ||
         worst_list_->key != key || worst_list_->kind != kind) {
         const bool handed = handed_ && handed_->identity == entry->identity && handed_->kind == kind;
         std::optional<WorstFrameList> before = std::move(worst_list_);
@@ -533,7 +534,7 @@ void FrameComparePanel::update_worst_row() {
             !worst_index_ && same_segments(*before, *worst_list_)) {
             worst_index_ = index_before;
         }
-        made_from_ = entry->scores.get();
+        made_from_ = entry->scores;
         fit_worst_label(key);
     }
     std::vector<int> marks;
