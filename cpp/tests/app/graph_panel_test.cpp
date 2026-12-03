@@ -201,6 +201,7 @@ protected:
     static QString shown_readout(const MetricPage& page) { return page.hover_label_->text(); }
     static const QFont& readout_font(const MetricPage& page) { return page.readout_font_; }
     static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
+    static QFont shown_font(const MetricPage& page) { return page.hover_label_->font(); }
     static QScrollArea& readout_area(MetricPage& page) { return *page.readout_area_; }
     // The crosshair's pixel column on a page's chart, if shown.
     static std::optional<int> cursor_x(MetricPage& page) { return page.chart_->cursor_pixel(); }
@@ -727,9 +728,11 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     MetricPage& vmaf = page(panel, "vmaf");
     vmaf.chart().resize(800, 400);
     const auto lines_fit = [&vmaf] {
-        // fit_hover_label's height: a line spacing a line, and 28 px of padding.
-        const qsizetype lines = shown_readout(vmaf).count(QLatin1Char('\n')) + 1;
-        return lines * QFontMetrics(readout_font(vmaf)).lineSpacing() + 28 <= readout_height(vmaf);
+        // The readout's panel fitted to its text (place_readout): the text as Qt lays it out in the font it is
+        // drawn in (readout_font_'s family at the window's size), and the label's 6 px margins above and below.
+        const QRect drawn = QFontMetrics(shown_font(vmaf))
+                                .boundingRect(QRect(0, 0, 2000, 2000), Qt::AlignLeft | Qt::AlignTop, shown_readout(vmaf));
+        return drawn.height() + 12 <= readout_height(vmaf);
     };
     vmaf.on_hover(5 / 30.0, 1000.0, entries(panel));
     EXPECT_TRUE(readout(vmaf).contains(QStringLiteral("[c]"))) << readout(vmaf).toStdString();
@@ -1740,8 +1743,9 @@ TEST_F(GraphPanelTest, TheChartKeepsTheFocusWhenARunAddsAMetric) {
 // as the table's height followed its sideways scroll bar. And the chart's
 // height changed: XPSNR's and CVVDP's note under the graph took a line the
 // others gave back, and each page's readout was as tall as its own text
-// (CVVDP's seconds have no other metrics' columns). The readout now has one
-// height on every page, and a taller one scrolls in it.
+// (CVVDP's seconds have no other metrics' columns). The readout now floats
+// over the chart while it reads a frame, as tall as its own text: it takes
+// no room from the chart, and never reaches past the plot.
 TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
     const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
     const std::string name = "Example Feature Title (2019) 2160p UHD x265 HEVC 10-bit CRF 19.5";
@@ -1784,7 +1788,6 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
         // Where the parts are with each metric chosen, in the window's
         // pixels: with the hint under the chart, then with a frame's readout.
         std::vector<std::array<int, 10>> placed;
-        std::set<bool> readout_scrolls;
         int tallest_readout = 0;
         for (const std::string& key : keys) {
             MetricPage& shown = page(panel, key);
@@ -1798,7 +1801,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
                 const QScrollArea& area = readout_area(shown);
                 placed.push_back({stats.y(), stats.height(), hint.mapTo(&window, QPoint(0, 0)).y(), hint.height(),
                                   shown.chart().mapTo(&window, QPoint(0, 0)).y(), shown.chart().height(),
-                                  area.mapTo(&window, QPoint(0, 0)).y(), area.height(),
+                                  readout ? area.mapTo(&window, QPoint(0, 0)).y() : 0, readout ? area.height() : 0,
                                   metric_hint_label(panel).mapTo(&window, QPoint(0, 0)).y(),
                                   metric_hint_label(panel).height()});
             }
@@ -1810,7 +1813,6 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
                 << key << " label " << readout_height(shown) << " viewport " << area.viewport()->height() << " box "
                 << area.widget()->height() << " max " << area.verticalScrollBar()->maximum() << " hidden "
                 << area.verticalScrollBar()->isHidden() << " area visible " << area.isVisible();
-            readout_scrolls.insert(taller);
             // Every metric's note says what it measures, as Add/remove
             // metrics does; XPSNR's and CVVDP's go on with how to read their
             // graphs. On one line: cut where it is longer, whole in its tooltip.
@@ -1825,17 +1827,17 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
             tallest_readout = std::max(tallest_readout, readout_height(shown));
             scroll_bar_shown.insert(table(panel).horizontalScrollBar()->isVisible());
         }
-        for (std::size_t i = 1; i < placed.size(); ++i) {
-            EXPECT_EQ(placed[i], placed[0])
+        // Each state as the first metric's in the same state, but for the readout's own height (its text's):
+        // it floats over the chart only while it reads a frame (hidden before), and nothing else moves.
+        for (std::size_t i = 2; i < placed.size(); ++i) {
+            std::array<int, 10> here = placed[i];
+            here[7] = placed[i % 2][7];
+            EXPECT_EQ(here, placed[i % 2])
                 << "table top, height; hint top, height; chart top, height; readout top, height; note top, height with "
                 << keys[i / 2] << (i % 2 == 1 ? ", its readout shown" : "") << " (first " << keys[0] << ")";
         }
-        // The chart has the room the tallest readout would take: that one
-        // scrolls, and the others, CVVDP's of two lines among them, fit.
-        if (width == 1366) {
-            EXPECT_LT(placed[0][7], tallest_readout);
-            EXPECT_EQ(readout_scrolls.size(), 2u) << "every readout scrolled, or none did";
-        }
+        // No readout reaches past the plot: the tallest is within the chart's height.
+        EXPECT_LE(tallest_readout, placed[0][5]);
     }
     EXPECT_EQ(scroll_bar_shown.size(), 2u) << "no metric's table scrolled, or every one's did";
 }

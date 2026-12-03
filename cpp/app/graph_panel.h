@@ -210,6 +210,8 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
+    // The chart's resizes: the readout's panel placed again.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     friend class GraphPanelTest;  // the graph's tests (tests/app)
@@ -223,6 +225,8 @@ private:
     void refresh_highlight();
     void update_no_data_label();
     void fit_hover_label();
+    // The readout's panel in the plotting area's upper left, sized to its text.
+    void place_readout();
     void fit_readout_margins();
     std::vector<QString> visible_labels() const;
     QString readout_prefix(const QString& label, int frame, double time) const;
@@ -304,7 +308,8 @@ private:
     ChartWidget* chart_ = nullptr;
     QLabel* no_data_label_ = nullptr;
     ReadoutLabel* hover_label_ = nullptr;
-    QScrollArea* readout_area_ = nullptr;  // hover_label_'s, of one height on every page
+    QScrollArea* readout_area_ = nullptr;  // hover_label_'s, in readout_panel_
+    QFrame* readout_panel_ = nullptr;      // over the chart, while it reads a frame (place_readout)
 };
 
 // The line of a run file on Metric Graphs, by the file it was read from:
@@ -577,6 +582,7 @@ private:
     // The save buttons of the statistics' card and the graph's (issue #224).
     SaveButton* stats_save_ = nullptr;
     SaveButton* graph_save_ = nullptr;
+    ElidedLabel* graph_hint_ = nullptr;  // how to read the graph, on the card's title line
 
     QLabel* stats_hint_ = nullptr;
     QTableWidget* stats_table_ = nullptr;

@@ -13,6 +13,8 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QPainter>
+#include <QPen>
 #include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
@@ -369,6 +371,34 @@ std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& se
 
 // ================================================================ a page
 
+namespace {
+
+// The readout's panel over the chart: the chart's own colours, read at each
+// paint (a theme or look changed live is followed), its background nearly
+// opaque so that the lines under it don't show through the text, a rounded
+// edge in the axes' colour. It takes no clicks or wheel turns: the pointer
+// over it still reads, zooms and drags the chart under it.
+class ReadoutPanel : public QFrame {
+public:
+    explicit ReadoutPanel(QWidget* parent) : QFrame(parent) { setAttribute(Qt::WA_TransparentForMouseEvents); }
+
+protected:
+    void paintEvent(QPaintEvent* /*event*/) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const theme::ChartColours colours = theme::chart_colours();
+        QColor fill = colours.background;
+        fill.setAlpha(240);
+        QColor edge = colours.axis;
+        edge.setAlpha(150);
+        painter.setPen(QPen(edge, 1.0));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+    }
+};
+
+}  // namespace
+
 MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     : QWidget(parent), metric_(&metric), sign_(worst_is_high(metric) ? -1.0F : 1.0F) {
     // The readout's other metrics in their new order (extra_columns).
@@ -399,10 +429,11 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     layout->addWidget(no_data_label_);
 
     // The readout, rewritten at each move of the pointer (ReadoutLabel). It
-    // is monospaced, so that its columns line up; the hint shown until the
-    // first hover keeps the window's font, as the rest of the tab does (in
-    // the readout's, it would look out of place). Its width is capped, and it
-    // scrolls in an area of a fixed height (fit_hover_label).
+    // is monospaced, so that its columns line up. It floats over the chart
+    // (readout_panel_, place_readout) only while it reads a frame: how to
+    // read the graph is the card's hint (GraphPanel's graph_hint_), and no
+    // row of the card is kept for it. Its width is capped, and it scrolls
+    // where it is taller than the plot (fit_hover_label).
     hover_label_ = new ReadoutLabel(placeholder_);
     readout_font_ = QFont(QString::fromLatin1(number_font_family));
     readout_font_.setStyleHint(QFont::Monospace);
@@ -424,11 +455,20 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     readout_area_->viewport()->setAutoFillBackground(false);
     hover_box->setAutoFillBackground(false);
     readout_area_->setWidget(hover_box);
+    readout_panel_ = new ReadoutPanel(chart_);
+    readout_panel_->setObjectName("readoutPanel");
+    auto* panel_layout = new QVBoxLayout(readout_panel_);
+    panel_layout->setContentsMargins(1, 1, 1, 1);
+    panel_layout->addWidget(readout_area_);
+    readout_panel_->hide();
+    chart_->installEventFilter(this);  // a new size: the panel placed again
     fit_readout_margins();
     fit_hover_label();
-    layout->addWidget(readout_area_);
 
-    connect(chart_, &ChartWidget::left, this, [this] { chart_->set_cursor_time(std::nullopt); });
+    connect(chart_, &ChartWidget::left, this, [this] {
+        chart_->set_cursor_time(std::nullopt);
+        readout_panel_->hide();  // nothing read now
+    });
     // GraphPanel takes the chart's hovered: the readout needs its runs.
 }
 
@@ -536,6 +576,7 @@ void MetricPage::remove_curves(const std::vector<int>& series_ids) {
     if (erase_curves(series_ids)) {
         hover_label_->set_text(placeholder_);  // it may be saying a gone line's numbers
         hover_text_.clear();
+        readout_panel_->hide();
         readout_of_ = std::monostate();
         refresh_difference();
         refresh_highlight();
@@ -752,8 +793,10 @@ void MetricPage::fit_hover_label() {
     for (const QString& line : lines) {
         width = std::max(width, metrics.horizontalAdvance(line));
     }
-    for (const QString& line : placeholder_lines) {
-        width = std::max(width, hint.horizontalAdvance(line));
+    if (!showing_readout_) {  // the label's text, until a frame is read
+        for (const QString& line : placeholder_lines) {
+            width = std::max(width, hint.horizontalAdvance(line));
+        }
     }
     // A maximum, not a fixed width: the label takes no more room than its
     // text needs, and can still shrink with the window.
@@ -767,7 +810,38 @@ void MetricPage::fit_hover_label() {
     const int hint_height = static_cast<int>(placeholder_lines.size()) * hint.lineSpacing();
     hover_label_->setFixedHeight(
         (showing_readout_ ? static_cast<int>(lines.size()) * metrics.lineSpacing() : hint_height) + padding);
-    readout_area_->setFixedHeight(std::max(hint_height, 2 * metrics.lineSpacing()) + padding);
+    place_readout();
+}
+
+void MetricPage::place_readout() {
+    // In the plotting area's upper left, as large as the text it shows now
+    // (it floats: its size moves nothing), up to the plot's size less a
+    // margin, scrolling beyond (where many lines, or the other metrics
+    // wrapped onto rows, make it taller than the plot).
+    if (readout_panel_ == nullptr) {
+        return;
+    }
+    const QRect plot = chart_->plot_rect();
+    constexpr int margin = 8;
+    constexpr int edge = 2;  // the panel's 1 px edge each side
+    // Its own text's height, not the most it could show: the label's sizeHint
+    // is never below its minimum, which fit_hover_label set to that most.
+    hover_label_->setMinimumHeight(0);
+    const QSize text = hover_label_->sizeHint();
+    hover_label_->setFixedHeight(text.height());
+    const int room_height = std::max(0, plot.height() - 2 * margin);
+    const int text_height = text.height() + edge;
+    const int scroll_bar = text_height > room_height ? readout_area_->verticalScrollBar()->sizeHint().width() : 0;
+    const int width = std::min(std::min(text.width(), hover_label_->maximumWidth()) + edge + scroll_bar,
+                               std::max(0, plot.width() - 2 * margin));
+    readout_panel_->setGeometry(plot.left() + margin, plot.top() + margin, width, std::min(text_height, room_height));
+}
+
+bool MetricPage::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == chart_ && event->type() == QEvent::Resize) {
+        place_readout();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void MetricPage::fit_readout_margins() {
@@ -949,6 +1023,7 @@ void MetricPage::resizeEvent(QResizeEvent* event) {
         fit_hover_label();
         if (showing_readout_) {
             hover_label_->set_text(wrapped(hover_text_));
+            place_readout();  // its panel fitted to the rewrapped text
         }
     }
 }
@@ -987,6 +1062,12 @@ void MetricPage::set_hover_text(const QString& text) {
             fit_hover_label();  // the readout's height, not the hint's
         }
         hover_label_->set_text(wrapped(text));
+        place_readout();  // its size follows its text
+    }
+    if (!readout_panel_->isVisible()) {
+        place_readout();
+        readout_panel_->show();
+        readout_panel_->raise();
     }
 }
 
@@ -1559,9 +1640,25 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     pills_row->addWidget(metric_pills_, 1);
     root->insertWidget(0, metric_bar);
     // The graph's save button stays the graph card's, at its top right.
+    // The card's title on its hint's line, as Series and statistics' is, and
+    // its save button at the right: one row. The hint is how to read the
+    // graph, one line, cut with "..." where narrow and whole in its tooltip;
+    // the scores at a frame float over the graph (MetricPage's readout).
+    auto* graph_title = new QLabel(app::tr("Graph"));
+    theme::set_role(graph_title, "title");
+    graph_hint_ = new ElidedLabel;
+    graph_hint_->setObjectName("graphHint");
+    theme::style(graph_hint_, "color: {muted};");
+    graph_hint_->set_text(
+        app::tr("Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, "
+                "double-click to reset."),
+        app::tr("Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are "
+                "easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset."));
     auto* graph_row = new QHBoxLayout;
     graph_row->setContentsMargins(0, 0, 0, 6);
-    graph_row->addStretch(1);
+    graph_row->addWidget(graph_title, 0, Qt::AlignTop);
+    graph_row->addSpacing(12);
+    graph_row->addWidget(graph_hint_, 1, Qt::AlignTop);
     graph_row->addWidget(graph_save_, 0, Qt::AlignTop);
     graph_layout->addLayout(graph_row);
     show_metric_names(false);  // nothing scored yet

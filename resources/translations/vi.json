@@ -1776,7 +1776,9 @@
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Đi qua khung tệ nhất của từng chỗ tụt của chỉ số đã chọn ở trên, như thẻ Khung tệ nhất tìm thấy.",
   "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Đồng bộ (đã chọn): chỉ số được chọn trong \"Biểu đồ chỉ số\", \"Khung tệ nhất\" hoặc \"So sánh video\" là chỉ số cả ba thẻ hiển thị; chọn chỉ số ở một thẻ cũng đổi các thẻ còn lại, nếu các thẻ đó có điểm của chỉ số này. Độc lập (bỏ chọn): mỗi thẻ giữ chỉ số được chọn trên thẻ đó, và chọn ở một thẻ không làm thay đổi các thẻ kia.",
   "Worst frames or weak segments": "Khung tệ nhất hoặc đoạn yếu",
-  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên."
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Rê chuột để xem điểm tại một khung. Cuộn để phóng to, kéo để di chuyển, Shift+kéo để chọn khung, nhấp đúp để đặt lại.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Rê chuột để xem điểm tại một khung: con trỏ bám vào điểm tệ nhất gần đó, để dễ trúng các chỗ tụt.\nCuộn để phóng to, kéo để di chuyển, Shift+kéo để chọn khung, nhấp đúp để đặt lại."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],

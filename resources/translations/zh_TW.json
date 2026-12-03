@@ -1776,7 +1776,9 @@
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "逐一瀏覽上方所選指標每個低谷的最差影格，與「最差影格」分頁找到的一致。",
   "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同步（勾選）：在「指標圖表」「最差影格」或「影片比較」中選擇的指標會在三個分頁上顯示；在任一分頁上選擇指標，其他分頁在有該指標分數時也會切換。獨立（不勾選）：每個分頁保留在其上選擇的指標，在一個分頁上選擇不會改變其他分頁。",
   "Worst frames or weak segments": "最差影格或弱片段",
-  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "依時間順序逐一瀏覽弱片段，每個都定位到依上方所選指標得出的最差影格。"
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "依時間順序逐一瀏覽弱片段，每個都定位到依上方所選指標得出的最差影格。",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "將游標停在圖上可查看某一影格的分數。捲動可縮放，拖曳可平移，Shift+拖曳可選取影格，按兩下可重設。",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "將游標停在圖上可查看某一影格的分數：指標會吸附到附近最差的分數，方便找到低谷。\n捲動可縮放，拖曳可平移，Shift+拖曳可選取影格，按兩下可重設。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],

@@ -1776,7 +1776,9 @@
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน ตามที่แท็บ เฟรมที่แย่ที่สุด พบ",
   "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "ซิงค์ (เลือก): เมตริกที่เลือกใน \"กราฟเมตริก\" \"เฟรมที่แย่ที่สุด\" หรือ \"เปรียบเทียบวิดีโอ\" จะแสดงในทั้งสามแท็บ การเลือกในแท็บใดแท็บหนึ่งจะเปลี่ยนแท็บอื่นด้วย หากมีคะแนนของเมตริกนั้น อิสระ (ไม่เลือก): แต่ละแท็บคงเมตริกที่เลือกไว้ในแท็บนั้น และการเลือกในแท็บหนึ่งจะไม่เปลี่ยนแท็บอื่น",
   "Worst frames or weak segments": "เฟรมที่แย่ที่สุดหรือช่วงที่อ่อน",
-  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน"
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง เลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง: ตัวชี้จะยึดกับคะแนนที่แย่ที่สุดที่อยู่ใกล้ เพื่อให้ชี้ช่วงที่คะแนนตกได้ง่าย\nเลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
