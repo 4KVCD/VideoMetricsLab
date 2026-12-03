@@ -88,14 +88,42 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     };
     const std::filesystem::path from = absolute(from_folder);
     const std::filesystem::path to = absolute(to_folder);
+#ifndef _WIN32
+    // On macOS and Linux the current folder is read with its links resolved
+    // (getcwd gives /private/var for macOS's /var), so a relative FROM, or one
+    // spelt through a link the saved paths did not take (/tmp against
+    // /private/tmp), matches no saved path as typed: a path that does not
+    // match is tried again with both sides resolved (identity_path), once for
+    // each saved folder. Not on Windows, whose absolute() keeps the text as
+    // typed, and where resolving a share that is gone can block for seconds.
+    const std::filesystem::path resolved_from = from.empty() ? from : identity_path(from);
+    std::map<std::string, std::filesystem::path> resolved_folders;
+#endif
+    const auto moved_to = [&](const std::filesystem::path& path) {
+        std::optional<std::filesystem::path> moved = relocated_path(path, from, to);
+#ifndef _WIN32
+        if (!moved && !resolved_from.empty() && path.has_parent_path()) {
+            const std::string folder = path_text_of(path.parent_path());
+            auto found = resolved_folders.find(folder);
+            if (found == resolved_folders.end()) {
+                found = resolved_folders.emplace(folder, identity_path(path.parent_path())).first;
+            }
+            moved = relocated_path(found->second / path.filename(), resolved_from, to);
+        }
+#endif
+        return moved;
+    };
     std::vector<PlannedRelocation> plan;
     for (const SavedComparison& comparison : saved) {
+        if (stopped && stopped()) {
+            return {};
+        }
         PlannedRelocation planned;
         planned.folder = comparison.folder;
         planned.label = comparison.label;
         for (auto [side, path] : {std::pair(&planned.reference, &comparison.source),
                                   std::pair(&planned.test, &comparison.distorted)}) {
-            if (std::optional<std::filesystem::path> moved = relocated_path(*path, from, to);
+            if (std::optional<std::filesystem::path> moved = moved_to(*path);
                 moved && path_text_of(*moved) != path_text_of(*path)) {
                 side->moves = true;
                 side->from = *path;

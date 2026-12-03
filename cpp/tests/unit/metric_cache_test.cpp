@@ -3717,7 +3717,10 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
         EXPECT_EQ(done[i], plan[i].label == "a.mp4") << plan[i].label;
     }
     for (const SavedComparison& listed : list_saved_comparisons(cache)) {
-        EXPECT_EQ(listed.distorted.parent_path(), folder / (listed.label == "a.mp4" ? "new" : "old")) << listed.label;
+        // As resolved: on macOS the relative "new" is written as /private/var/..., the test folder's /var/... resolved.
+        EXPECT_EQ(identity_path(listed.distorted.parent_path()),
+                  identity_path(folder / (listed.label == "a.mp4" ? "new" : "old")))
+            << listed.label;
     }
 }
 
