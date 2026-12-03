@@ -191,13 +191,6 @@ std::chrono::system_clock::time_point time_of(std::int64_t us) {
         std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::microseconds(us)));
 }
 
-// A file's time on the system clock: file_time_type's clock is not the
-// system's everywhere, so its age is carried over (as saved_results.cpp).
-std::chrono::system_clock::time_point system_time(std::filesystem::file_time_type time) {
-    const auto age = std::filesystem::file_time_type::clock::now() - time;
-    return std::chrono::system_clock::now() - std::chrono::duration_cast<std::chrono::system_clock::duration>(age);
-}
-
 std::string text_at(const nlohmann::json& data, const char* side, const char* field) {
     const nlohmann::json value = data.value(side, nlohmann::json::object()).value(field, nlohmann::json());
     return value.is_string() ? value.get<std::string>() : std::string();
@@ -247,7 +240,7 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         not_known.clear();
         const std::filesystem::file_time_type written = file->last_write_time(not_known);
         unread = unread || not_known;
-        const auto when = not_known ? std::chrono::system_clock::time_point() : system_time(written);
+        const auto when = not_known ? std::chrono::system_clock::time_point() : platform::system_time(written);
         const std::string name = platform::path_text(file->path().filename());
         if (dates_saved_comparison(name)) {
             comparison.saved = std::max(comparison.saved, when);

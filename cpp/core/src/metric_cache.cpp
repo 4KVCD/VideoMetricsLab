@@ -2522,8 +2522,6 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
     // and times on Windows: asking each file for them takes about ten times
     // as long.
     std::map<std::filesystem::path, CacheSummary::Comparison> comparisons;
-    const auto file_now = std::filesystem::file_time_type::clock::now();
-    const auto system_now = std::chrono::system_clock::now();
     std::error_code error;
     std::filesystem::recursive_directory_iterator walk(
         base / format_folder, std::filesystem::directory_options::skip_permission_denied, error);
@@ -2547,11 +2545,7 @@ CacheSummary cache_summary(const std::filesystem::path& base, const std::functio
             std::error_code untimed;
             const std::filesystem::file_time_type when = walk->last_write_time(untimed);
             if (!untimed && dates_saved_comparison(platform::path_text(walk->path().filename()))) {
-                // On the system clock, file_time_type's not being it everywhere
-                // (as list_saved_comparisons carries a file's age over).
-                comparison.saved = std::max(
-                    comparison.saved,
-                    system_now - std::chrono::duration_cast<std::chrono::system_clock::duration>(file_now - when));
+                comparison.saved = std::max(comparison.saved, platform::system_time(when));
             }
             if (walk->path().filename() == "context.json") {
                 ++summary.comparisons;

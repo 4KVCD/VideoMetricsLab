@@ -2,6 +2,7 @@
 // environment, the CPU and the GPUs.
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -118,6 +119,11 @@ std::optional<unsigned long long> total_memory();
 
 // The local time of `time` (seconds since 1970), for the log's timestamps.
 std::tm local_time(std::time_t time);
+
+// A file's time (last_write_time's) on the system clock, converted exactly:
+// the same file time always gives the same system time, as an index that
+// compares a file's time with the one it recorded needs.
+std::chrono::system_clock::time_point system_time(std::filesystem::file_time_type time);
 
 // The system, as the Python app's log names it: on Windows Python's
 // platform.platform() form, such as "Windows-11-10.0.26300-SP0"; elsewhere
