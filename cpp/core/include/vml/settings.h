@@ -164,8 +164,13 @@ struct Settings {
     // A test video whose length differs from the reference's (and nothing
     // else) is lined up with it by content as it is added
     // (pair_alignment.h): lined up from the start, its common length is
-    // scored. The command line's --align auto (its default) does the same.
+    // scored. The command line's --align on (its default) does the same.
     bool align_by_content = true;
+    // With align_by_content: a pair whose videos can't be read from the
+    // middle (content_alignment.h's whole_reads) is lined up by decoding
+    // them from their start, minutes for a film. Off: such a pair isn't lined
+    // up, and its row says why. The command line's --align-whole-video.
+    bool align_whole_video = true;
 
     bool check_for_updates = true;
     // Whether closing the window during a run asks first (the run stops):

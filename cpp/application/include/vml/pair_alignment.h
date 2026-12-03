@@ -29,6 +29,11 @@ struct PairAlignmentRequest {
     std::filesystem::path saved_folder;
     bool read_saved = true;
     bool save = true;
+    // Settings' "Align by reading whole videos where needed" (the command
+    // line's --align-whole-video): off, a pair whose videos can't be read
+    // from the middle isn't lined up (WholeReadNeeded), and nothing is saved.
+    // A result saved before is still taken: it costs no read.
+    bool whole_reads = true;
     AlignmentOptions options;
 };
 
@@ -55,8 +60,8 @@ std::string alignment_check_note(const VideoInfo& reference, const VideoInfo& te
 
 // Lines the pair up: the saved result, or a check (its black bars found as
 // its run finds them, else none), saved once made. `say` and `progress` as
-// align_pair's. Throws Cancelled, and std::runtime_error where FFmpeg fails
-// (nothing is saved then).
+// align_pair's. Throws Cancelled, WholeReadNeeded (request.whole_reads off),
+// and std::runtime_error where FFmpeg fails (nothing is saved then).
 PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const CancelToken& cancel,
                                    const std::function<void(const std::string&)>& say = {},
                                    const std::function<void(double)>& progress = {});

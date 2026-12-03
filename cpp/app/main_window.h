@@ -511,7 +511,7 @@ private:
     void start_alignment_check(const std::shared_ptr<RowData>& row_data);
     void on_alignment_progress(const std::weak_ptr<RowData>& row, int id, double share);
     void on_alignment_ended(const std::weak_ptr<RowData>& row, int id, std::optional<PairAlignment> found,
-                            const QString& error, bool cancelled);
+                            const QString& error, bool cancelled, bool whole_read_needed = false);
     // Its common length set as the row's range, its scores looked up again.
     void apply_common_length(int row, const ComparedRange& range, const AlignmentLeads& leads);
     // What the length note and the Media info cell say of a row's alignment;
@@ -539,6 +539,8 @@ private:
     // with "Score the common length anyway" where that is safe. Whether one was.
     bool call_for_alignment(const std::vector<int>& checked);
     // Why a row whose alignment found no common length is not compared; empty otherwise.
+    // Why a pair isn't lined up when that needs whole reads, turned off (RowAlignment::State::needs_whole_read).
+    QString whole_read_note() const;
     QString alignment_refusal(const RowData& row_data) const;
     // By how much a row's video is longer (above 0) or shorter than the
     // reference, where a run of the whole videos needs their lengths to
@@ -1226,6 +1228,7 @@ private:
     BackgroundTasks tasks_;
     int next_alignment_id_ = 0;
     bool alignment_setting_ = true;  // Settings' align_by_content as last followed
+    bool alignment_whole_setting_ = true;  // and its align_whole_video
 };
 
 }  // namespace vml::app

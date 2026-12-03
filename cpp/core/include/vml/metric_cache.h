@@ -70,7 +70,7 @@ void fingerprint_ahead(const std::filesystem::path& file, const CancelToken& can
 // How the saved scores recognise a test video remuxed (raw, MKV, MP4):
 // given a file, a number of packets (0: all) and what stops the read, its
 // stream_fingerprint (file_fingerprint.h). None set (the default, and
-// Settings' "Recognize test videos remuxed" off): test videos are
+// Settings' "Recognize scored test videos even after they're remuxed" off): test videos are
 // recognised by their path and sampled_file_hash only, and nothing reads
 // their streams.
 using StreamFingerprinter =

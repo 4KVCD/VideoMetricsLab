@@ -155,8 +155,8 @@ QString row_frames_short_note(const FramesShort& short_of) {
                               {{"source", *short_of.source_frames}, {"test", *short_of.test_frames}});
     }
     // The setting and the command by the names the window shows them under
-    const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " +
-                            app::tr("Read entire files to check frame counts when needed (can be slow)");
+    const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " + app::tr("Reading videos") +
+                            " > " + app::tr("Confirm \"may be out of sync\" warnings by counting frames");
     return app::tr("This video may be out of sync with the reference. Only {compared:,} frames were "
                           "compared, but videos of this length should have {length:,}. If the scores drop suddenly "
                           "partway through and stay low, this is the likely cause. To find out for sure, turn on "

@@ -67,7 +67,7 @@ struct TestVideo {
     std::optional<std::filesystem::path> run_file;  // where --run-dir wrote its result
     std::vector<std::filesystem::path> segment_files;  // where --segments-dir wrote its segments
     std::vector<VideoStill> stills;  // what --stills wrote
-    // Its length differed from the reference's: the alignment --align auto found
+    // Its length differed from the reference's: the alignment --align on found
     // (alignment_json, with "from_saved"), null without.
     nlohmann::ordered_json alignment = nullptr;
     // What its files are named after (--name's template, filled in), when not

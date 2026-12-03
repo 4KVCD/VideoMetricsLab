@@ -219,7 +219,7 @@ SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const 
     add_section(app::tr("Metrics"), {build_defaults_box(), build_gpu_box()});
     add_section(app::tr("Weak segments"), {build_weak_segments_box()});
     add_section(app::tr("Saved Results"), {build_saved_scores_box(), build_saved_results_box()});
-    add_section(app::tr("Storage"), {build_storage_box()});
+    add_section(app::tr("Storage"), {build_storage_box(), build_reading_videos_box()});
     sections->addTab(build_notifications_page(), app::tr("Notifications"));
     // The pages but the one open count for no height (OpenPageTabs).
     const auto fit_open_page = [this](int open) {
@@ -318,47 +318,6 @@ QGroupBox* SettingsPanel::build_storage_box() {
     storage_form->addRow(app::tr("After each run:"), build_after_run_export());
 
 
-    check_frame_counts = new QCheckBox(app::tr("Read entire files to check frame counts when needed (can be slow)"));
-    // As rich text, which Qt wraps (a plain tooltip is one line however long)
-    check_frame_counts->setToolTip(Qt::convertFromPlainText(app::tr(
-        "Sometimes a test video ends up with a few more or fewer frames than the reference, for example when an "
-        "encoder duplicates frames to keep a constant frame rate. Frames are then compared with the wrong reference "
-        "frames, and every score from that point on is wrong.\n\nVideoMetricsLab notices when this may have happened "
-        "and checks the frame counts that MP4 files, and MKV files made by mkvmerge, store. Many other files, "
-        "including those made by FFmpeg and HandBrake, don't store one.\n\nWhen this is on, such a file is read from "
-        "start to finish to count its frames. This happens only for a video that looks out of sync, after it has been "
-        "scored, but it can add several minutes per video for a film on a network drive. When it's off, the video is "
-        "only marked as possibly out of sync.\n\nTakes effect from the next run."),
-        Qt::WhiteSpaceNormal));
-    check_frame_counts->setChecked(settings_.check_frame_counts);
-    connect(check_frame_counts, &QCheckBox::toggled, this, [this] { on_edited(); });
-    // Said where it is seen, right under it: the time it can add comes after a video's scores
-    auto* frame_count_note = new QLabel(app::tr(
-        "When on, a video that looks out of sync can take several extra minutes to finish after it's scored, "
-        "while its files are read to count their frames."));
-    frame_count_note->setWordWrap(true);
-    // At the top of the height a wrapping label is given, not in its middle
-    frame_count_note->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    theme::style(frame_count_note, "color: {muted};");
-    auto* frame_count_column = new QVBoxLayout;
-    frame_count_column->setContentsMargins(0, 0, 0, 0);
-    frame_count_column->setSpacing(2);
-    frame_count_column->addWidget(check_frame_counts);
-    frame_count_column->addWidget(frame_count_note);
-    storage_form->addRow("", frame_count_column);
-
-    align_by_content = new QCheckBox(app::tr("Line up test videos of a different length by their content"));
-    align_by_content->setToolTip(Qt::convertFromPlainText(app::tr(
-        "When a test video is longer or shorter than the reference, VideoMetricsLab looks for its start and end in the "
-        "reference. If the two show the same pictures from the start, or from an offset (one starts later), the "
-        "length they have in common is scored, the offset passed over. Otherwise the row says what was found (frames "
-        "dropped partway, or no match), and the video is not scored.\n\nThe check is done once for each pair and saved with the saved results. It reads a few short "
-        "parts of each video, but a whole video where its frames can't be found by seeking.\n\nWhen this is off, "
-        "such a video needs a range within both videos."),
-        Qt::WhiteSpaceNormal));
-    align_by_content->setChecked(settings_.align_by_content);
-    connect(align_by_content, &QCheckBox::toggled, this, [this] { on_edited(); });
-    storage_form->addRow("", align_by_content);
 
     // Where each session's log goes: runs, steps and every failure in full,
     // kept after the window that showed them is closed.
@@ -389,6 +348,122 @@ QGroupBox* SettingsPanel::build_storage_box() {
     log_row->addWidget(export_log_button);
     storage_form->addRow(app::tr("Log files:"), log_row);
     return storage_box;
+}
+
+QGroupBox* SettingsPanel::build_reading_videos_box() {
+    // The settings that read video files beyond what scoring them reads, each a goal with a muted line under
+    // it: why to tick or untick it, then what it reads and what that costs in time and in the saved results.
+    auto* box = new QGroupBox(app::tr("Reading videos"));
+    auto* layout = new QVBoxLayout(box);
+    auto* note = new QLabel(app::tr("Each of these reads video files beyond what scoring them reads. For a long film, "
+                                    "or one on a network share, that can take minutes."));
+    note->setWordWrap(true);
+    theme::style(note, "color: {muted};");
+    layout->addWidget(note);
+    // A box and its line, the line under the box's text; `indent` puts the pair under the box above it.
+    const int text_indent = style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr, this) +
+                            style()->pixelMetric(QStyle::PM_CheckBoxLabelSpacing, nullptr, this);
+    const auto add_choice = [this, layout, text_indent](QCheckBox* check, bool on, const QString& tip,
+                                                         const QString& line, bool indent) {
+        // As rich text, which Qt wraps (a plain tooltip is one line however long)
+        check->setToolTip(Qt::convertFromPlainText(tip, Qt::WhiteSpaceNormal));
+        check->setChecked(on);
+        connect(check, &QCheckBox::toggled, this, [this] { on_edited(); });
+        auto* muted = new QLabel(line);
+        muted->setWordWrap(true);
+        // At the top of the height a wrapping label is given, not in its middle
+        muted->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        // Grayed with its box (the box under "Align test videos..." while that is off)
+        theme::style(muted, "QLabel {{ color: {muted}; }} QLabel:disabled {{ color: {dimmed}; }}");
+        muted->setContentsMargins(text_indent, 0, 0, 0);
+        auto* column = new QVBoxLayout;
+        column->setContentsMargins(indent ? text_indent : 0, 0, 0, 0);
+        column->setSpacing(2);
+        column->addWidget(check);
+        column->addWidget(muted);
+        layout->addSpacing(6);
+        layout->addLayout(column);
+        return muted;
+    };
+
+    check_frame_counts = new QCheckBox(app::tr("Confirm \"may be out of sync\" warnings by counting frames"));
+    add_choice(check_frame_counts, settings_.check_frame_counts,
+               app::tr("Sometimes a test video ends up with a few more or fewer frames than the reference, for "
+                       "example when an encoder duplicates frames to keep a constant frame rate. Frames are then "
+                       "compared with the wrong reference frames, and every score from that point on is wrong.\n\n"
+                       "VideoMetricsLab notices when this may have happened and checks the frame counts that MP4 "
+                       "files, and MKV files made by mkvmerge, store. Many other files, including those made by "
+                       "FFmpeg and HandBrake, don't store one.\n\nWhen this is on, such a file is read from start to "
+                       "finish to count its frames, after the video has been scored: its row then says whether it "
+                       "is out of sync, or that the warning was a false alarm. That can add several minutes per "
+                       "video for a film on a network drive. When it's off, the row says the video may be out of "
+                       "sync.\n\nTakes effect from the next run."),
+               app::tr("A test video that dropped or repeated a frame in encoding is scored against the wrong "
+                       "reference frames from there on, so its later scores are wrong. A run warns when it sees "
+                       "signs of this; with this on, it tells you for sure (out of sync, or a false alarm) instead "
+                       "of \"may be out of sync\". It does so by reading that video from start to finish after it's "
+                       "scored, only where its file doesn't store a frame count (most made by FFmpeg or HandBrake): "
+                       "seconds for a short clip; for a film, a few minutes on a local drive, more on a network "
+                       "share. Nothing more is stored."),
+               false);
+
+    align_by_content = new QCheckBox(app::tr("Align test videos to the reference by content"));
+    add_choice(align_by_content, settings_.align_by_content,
+               app::tr("When a test video is longer or shorter than the reference, VideoMetricsLab looks for its "
+                       "start and end in the reference. If the two show the same pictures from the start, or from "
+                       "an offset (one starts later), the length they have in common is scored, the offset passed "
+                       "over. Otherwise the row says what was found (frames dropped partway, or no match), and the "
+                       "video is not scored.\n\nThe check is done once for each pair and saved with the saved "
+                       "results. A raw stream (such as .264 or .265) can't be aligned yet.\n\nWhen this is off, such "
+                       "a video needs a range within both videos."),
+               app::tr("Lets a test video that's longer or shorter than the reference (a different release, a "
+                       "trimmed encode) be scored over the part both share, found by matching their pictures. Off: "
+                       "such a video isn't scored until you set a range within both. Finding that part takes reading "
+                       "short pieces from several points in both videos, once per pair: a few seconds for most "
+                       "videos, and about 3 KB in the saved results for each pair, so it isn't looked for again. "
+                       "Videos that can't be read from the middle need the box below."),
+               false);
+
+    align_whole_video = new QCheckBox(app::tr("Align by reading whole videos where needed"));
+    QLabel* whole_line = add_choice(
+        align_whole_video, settings_.align_whole_video,
+        app::tr("H.264, HEVC and VVC video is decoded from its start too where its film grain is added when it's "
+                "scored, or where its timestamps don't say each picture's place.\n\nA video on a network share is "
+                "read at the share's speed before any decoding: at 1 Gb/s, about 110 MB a second (a 50 GB UHD "
+                "remux: about 8 minutes).\n\nA pair aligned before is read back from the saved results either way, "
+                "which reads none of its videos."),
+        app::tr("Lets a pair be aligned even when its videos can't be read from the middle. Only H.264, HEVC and "
+                "VVC video in an MKV or MP4 file can be. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded "
+                "from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 "
+                "to 40 minutes at 2160p, depending on the PC, more on a network share. Stores no more than the box "
+                "above. Off: such a pair isn't aligned, and its row asks for a range within both videos."),
+        true);
+    // Only with the box above: grayed, line and all, while it's off.
+    const auto follow_align = [this, whole_line] {
+        align_whole_video->setEnabled(align_by_content->isChecked());
+        whole_line->setEnabled(align_by_content->isChecked());
+    };
+    connect(align_by_content, &QCheckBox::toggled, this, follow_align);
+    follow_align();
+
+    recognise_remuxes = new QCheckBox(app::tr("Recognize scored test videos even after they're remuxed"));
+    add_choice(recognise_remuxes, settings_.recognise_test_remuxes,
+               app::tr("A test video muxed or remuxed after it was scored (its raw stream into an MKV, an MKV into "
+                       "an MP4) keeps its saved scores: it is known by its coded pictures.\n\nThat takes reading "
+                       "each test video once more after its scores are saved, as long as reading the file takes (a "
+                       "few minutes for a film on a network share), in the background and never during a run; and "
+                       "a video whose stream begins as a scored one's is read whole to tell whether it is that "
+                       "video, after the other videos' saved scores are found.\n\nA remuxed reference is always "
+                       "recognized: this is about test videos.\n\nOff: test videos are known by their files only."),
+               app::tr("Keeps a test video's saved scores after it's remuxed (its raw stream into an MKV, an MKV into "
+                       "an MP4), so it isn't scored again when added from the Videos tab, a drop or the command "
+                       "line: it's known by its pictures, not its file. For that, each test video is read once more "
+                       "after its run, in the background (read, not scored), to note its pictures; and a newly "
+                       "added video whose pictures begin like a scored one's is read whole to make sure: a few "
+                       "minutes each for a film on a network share, and under 1 KB in the saved results for each "
+                       "test video. Only videos scored while this is on are noted."),
+               false);
+    return box;
 }
 
 QGroupBox* SettingsPanel::build_saved_scores_box() {
@@ -624,18 +699,11 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     use_cache->setChecked(settings_.use_cache);
     connect(use_cache, &QCheckBox::toggled, this, [this] { on_edited(); });
     saved_form->addRow("", use_cache);
-    recognise_remuxes = new QCheckBox(app::tr("Recognize test videos remuxed after scoring (reads each one again)"));
-    recognise_remuxes->setToolTip(Qt::convertFromPlainText(app::tr(
-        "A test video muxed or remuxed after it was scored (its raw stream into an MKV, an MKV into an MP4) keeps "
-        "its saved scores: it is known by its coded pictures.\n\nThat takes reading each test video once more "
-        "after its scores are saved, as long as reading the file takes (a few minutes for a film on a network "
-        "share), in the background and never during a run; and a video whose stream begins as a scored one's is "
-        "read whole to tell whether it is that video, after the other videos' saved scores are found.\n\n"
-        "Off: test videos are known by their files only."),
-        Qt::WhiteSpaceNormal));
-    recognise_remuxes->setChecked(settings_.recognise_test_remuxes);
-    connect(recognise_remuxes, &QCheckBox::toggled, this, [this] { on_edited(); });
-    saved_form->addRow("", recognise_remuxes);
+    // Where the box that was here went: with the other settings that read video files.
+    auto* remux_pointer = new QLabel(app::tr("Recognizing remuxed test videos: Settings > Storage > Reading videos."));
+    remux_pointer->setWordWrap(true);
+    theme::style(remux_pointer, "color: {muted};");
+    saved_form->addRow("", remux_pointer);
     return saved_box;
 }
 
@@ -1788,6 +1856,7 @@ void SettingsPanel::read_controls() {
     settings_.recognise_test_remuxes = recognise_remuxes->isChecked();
     settings_.check_frame_counts = check_frame_counts->isChecked();
     settings_.align_by_content = align_by_content->isChecked();
+    settings_.align_whole_video = align_whole_video->isChecked();
     settings_.default_gpu_decode = default_gpu->isChecked();
     const std::set<std::string> ticked = default_metrics->ticked();
     for (const MetricSection section : {MetricSection::general_purpose, MetricSection::specialized}) {

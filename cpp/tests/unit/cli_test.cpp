@@ -161,6 +161,26 @@ TEST(CommandLine, ReadsHdrVmafAndLeavesItOutOfAll) {
     EXPECT_THROW(parse_arguments({"compare", "ref.mkv", "a.mkv", "--model-hdr", "vmaf_v1_3d0h"}), UsageError);
 }
 
+// The settings that read videos take on|off, as the window's boxes do; the
+// words they took before (--align auto, --frame-counts check and skip) still
+// work, read as on and off.
+TEST(CommandLine, ReadingVideosOptionsTakeOnOffAndTheirOldWords) {
+    const auto parsed = [](std::initializer_list<std::string> extra) {
+        std::vector<std::string> words{"compare", "ref.mkv", "a.mkv"};
+        words.insert(words.end(), extra);
+        return parse_arguments(words).compare;
+    };
+    EXPECT_EQ(parsed({"--align", "auto"}).align, "on");
+    EXPECT_EQ(parsed({"--align", "off"}).align, "off");
+    EXPECT_EQ(parsed({"--frame-counts", "check"}).frame_counts, "on");
+    EXPECT_EQ(parsed({"--frame-counts", "skip"}).frame_counts, "off");
+    EXPECT_EQ(parsed({"--frame-counts", "on"}).frame_counts, "on");
+    EXPECT_EQ(parsed({"--align-whole-video", "off"}).align_whole_video, "off");
+    EXPECT_FALSE(parsed({}).align_whole_video);
+    EXPECT_THROW(parsed({"--align-whole-video", "auto"}), UsageError);
+    EXPECT_EQ(parse_arguments({"align", "r.mkv", "t.mkv", "--align-whole-video", "off"}).align.whole_video, "off");
+}
+
 // --list gives the videos and how they are measured: neither is given with
 // it, while where it runs is (--threads). --save-list writes one comparison.
 TEST(CommandLine, AListGivesTheVideosAndHowTheyAreMeasured) {
@@ -1367,7 +1387,7 @@ TEST(Align, APairOfOneLengthWithItsEndingLeftOutIsSaidAsComparedUnchecked) {
     EXPECT_FALSE(found.common);
     const std::string text = alignment_text(found, std::string("--frames 0-799 scores only the part that lines up"));
     EXPECT_NE(text.find("unchecked: --frames 0-799 scores only the part that lines up."), std::string::npos);
-    EXPECT_EQ(text.find("compare --align auto compares the reference's frames"), std::string::npos);
+    EXPECT_EQ(text.find("compare --align on compares the reference's frames"), std::string::npos);
 
     PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, true}, "", AlignmentLeads{}};
     whole.alignment.outcome = Alignment::Outcome::aligned;

@@ -35,7 +35,7 @@ std::filesystem::path MainWindow::cache_folder() const { return cache_folder_of(
 void MainWindow::use_saved_scores_settings() {
     // The black bars found are kept with the saved scores, in the folder
     // Settings names now, and a remuxed test video keeps its scores while
-    // Settings' "Recognize test videos remuxed" is on.
+    // Settings' "Recognize scored test videos even after they're remuxed" is on.
     session_.use_saved_scores({cache_folder()});
     session_.recognise_test_remuxes(settings_.recognise_test_remuxes);
 }
@@ -270,7 +270,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // that it is found when they move: off the window's thread and after the
     // lookup, whose numbers a 4K reference's seconds of decoding would hold up.
     // And its test stream, which no older version recorded, for a remux of it
-    // to keep these scores (with Settings' "Recognize test videos remuxed"):
+    // to keep these scores (with Settings' "Recognize scored test videos even after they're remuxed"):
     // read as after a run's save, apart from the writes; queued only where
     // none is recorded, so a video whose stream is says nothing.
     // Recorded with the test video's rate, which a remux must have to be

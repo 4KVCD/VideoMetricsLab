@@ -1,5 +1,5 @@
 // The align command: whether a test video lines up with its reference, by
-// content (pair_alignment.h), as compare --align auto checks a pair whose
+// content (pair_alignment.h), as compare --align on checks a pair whose
 // lengths differ.
 #pragma once
 
@@ -26,7 +26,7 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
                                       const PairAlignment& found);
 
 // The alignment as the command prints it: what was found, what compare
-// --align auto would compare (the range and lead), the windows tried, the PSNR
+// --align on would compare (the range and lead), the windows tried, the PSNR
 // checks and the frames.
 // `unchecked`: the pair's lengths match within the tolerance, so compare
 // pairs it from the start, unchecked; what would score what was found instead
@@ -37,7 +37,7 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
 // what the check found instead ("--test-lead 3 scores them at this offset",
 // "--frames 0-1199 scores only the part that lines up"), or empty where it
 // found them lined up from the start in full. Then `found` says no range,
-// since compare --align auto takes none.
+// since compare --align on takes none.
 std::string unchecked_options(PairAlignment& found);
 
 }  // namespace vml::cli

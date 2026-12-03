@@ -462,14 +462,21 @@ bitrate, from its packets, which are read as the run ends (or as
 waits for videos being read; **Cancel** stops the checks it waits for, and the
 next click starts them again. Each pair is checked once: the result is kept
 with the saved results (its files known by their content, so a renamed or
-moved file keeps it), and the command line reads it too. A check reads a few
-short parts of each video where its frames can be found by seeking (the same
-proof a range late in a video uses); a file that can't prove its frames'
-numbers is decoded from its start to each part, which takes as long as
-decoding it. **Settings > Storage > Line up test videos of a different
-length by their content** turns it off; such a video then needs a range
-within both videos, as before. On the command line, `compare --align auto`
-does the same (left out, as this setting says), and `align` checks a pair
+moved file keeps it, in about 3 KB), and the command line reads it too. A
+check reads a few short parts of each video where it can be read from the
+middle: H.264, HEVC and VVC video whose file proves its pictures' numbers
+(the same proof a range late in a video uses), as an MKV or MP4 file usually
+does. Any other video (MPEG-2, VC-1, AV1 or VP9, or one whose film grain is
+added when it's scored) is decoded from its start to each part, which takes
+as long as decoding it: for a 2-hour film, minutes at 1080p and more at
+2160p, and more again over a network share. **Settings > Storage > Reading
+videos > Align by reading whole videos where needed** (on by default)
+allows that; off, such a pair isn't lined up, and its row says why. A raw
+stream (`.264`, `.265`) can't be lined up yet. **Settings > Storage >
+Reading videos > Align test videos to the reference by content** turns
+lining up off; such a video then needs a range within both videos, as
+before. On the command line, `compare --align on` and `--align-whole-video`
+do the same (left out, as these settings say), and `align` checks a pair
 alone.
 
 A video scored over its common length counts as the whole video in BD-rate
@@ -496,13 +503,14 @@ video is in sync and nothing is shown.
 
 If a file doesn't store its frame count, the **⚠** says the video *may* be
 out of sync, and its tooltip says how to find out: turn on **Settings >
-Storage > Read entire files to check frame counts when needed**, then
-recalculate the video (right-click it: **Recalculate selected metrics**).
-With that setting on, such a file is read from start to finish to count its
-frames. This happens only for a video that looks out of sync, after it has
-been scored, but for a film on a network drive it can add several minutes per
-video. It's off by default; on the command line, `--frame-counts check` does
-the same for one run.
+Storage > Reading videos > Confirm "may be out of sync" warnings by counting
+frames**, then recalculate the video (right-click it: **Recalculate selected
+metrics**). With that setting on, such a file is read from start to finish
+to count its frames, and the video is then said to be out of sync, or in
+sync (a false alarm). This happens only for a video that looks out of sync,
+after it has been scored, but for a film on a network drive it can add
+several minutes per video. It's off by default; on the command line,
+`--frame-counts on` does the same for one run.
 
 Every video in a results JSON says whether its frames are in sync with the
 reference's (`frame_sync`, with a plain-language note: see
@@ -933,7 +941,8 @@ $run.videos[0].metrics.vmaf.score
 | `--resolution-test WIDTH[:SCALER]` | Compare the reference with itself scaled down to WIDTH and back up, as the window's **Add resolution test**, scaled by SCALER (`bicubic`, `lanczos`, `bilinear` or `spline`; default `bicubic`): how much a smaller encode would lose to its size alone. May be given more than once; with it, TEST may be left out. The width is made even and kept within the widths the reference can have, said in a note where it changes. Its scores are saved under the reference, as the window's are. |
 | `--duration SECONDS` | Compare only the first SECONDS of each video, in seconds or H:MM:SS, to the millisecond (`90`, `1.5`, `1:30.25`), as the window's range. |
 | `--range START-END` | Compare only that part of each video, from START to END, each as `--duration` reads it (`1:00-1:30.5`); without END, to the videos' end. CVVDP scores whole seconds: a time not in whole seconds is rounded to the nearest seconds for it. |
-| `--align auto\|off` | auto: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`; lined up at an offset, the same after the lead the offset gives (`--source-lead` or `--test-lead`). Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. Left out: as **Settings > Storage > Line up test videos of a different length by their content** (on unless changed). |
+| `--align on\|off` | on: a test video whose length differs from the reference's, and nothing else (the same constant frame rate, no range given), is first lined up with it by content, as the window does ([Videos of different lengths](#videos-of-different-lengths)), said on the progress lines as it starts. Lined up from the start: its common length is compared (`--frames 0-N`), with the note `aligned_by_content`; lined up at an offset, the same after the lead the offset gives (`--source-lead` or `--test-lead`). Otherwise it is not compared, and its error (`not_aligned`) says what was found; where it isn't sure but what matched matched from the start, the error gives the `--frames` that compares the common length anyway. The JSON's `alignment` has the details. The result is saved with the saved scores (`--no-cache`: neither read nor saved; `--no-save`: read only). off: such a pair is refused, as before. `auto`, the word it took before, is on. Left out: as **Settings > Storage > Reading videos > Align test videos to the reference by content** (on unless changed). |
+| `--align-whole-video on\|off` | With `--align on`, and for `align`: on, a pair whose videos can't be read from the middle (any but H.264, HEVC and VVC in a file that proves its pictures' numbers, usually MKV or MP4) is lined up by decoding them from their start to each part checked, minutes for a film; off, such a pair isn't lined up, and its error (`not_aligned`) says why. Left out: as **Settings > Storage > Reading videos > Align by reading whole videos where needed** (on unless changed). |
 | `--source-lead FRAMES`, `--test-lead FRAMES` | The frames passed over at the start of the reference, or of each test video, before the two are paired, as the Options panel's **Lead**: with `--test-lead 36`, a test video's frame 36 is compared with the reference's first. A range (`--frames`...), the scores and their frame numbers stay the reference's (with `--source-lead 48`, from its frame 48); the JSON's `lead_frames` says it. Given, no alignment check is made. Not with `--resolution-test`. |
 | `--colour pq-bt2020\|hlg-bt2020\|bt709` | The colours of a video with no colour tags (y4m, say); a tagged video keeps its own. Left out, such a video takes the other video's tags when that one has them (a y4m encode of a tagged HDR10 source is read as HDR10), and is otherwise taken as SDR, which changes CVVDP, SSIMULACRA2 and Butteraugli. Scores with colours given are not saved. |
 | `--film-grain with\|without\|both` | Score with the film grain a video's stream asks the player to add, as players show it, or without it, the coded pictures only. Left out: as Settings' **Film grain** default says; with, where it asks. `both`: a test video with grain is compared with it and without it, as the window's second row of the other film grain choice, the second named `[with film grain]` or `[without film grain]`. |
@@ -952,9 +961,9 @@ $run.videos[0].metrics.vmaf.score
 | `--gpu NAME` | The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP, on a PC with more than one: its name as Windows gives it, or a part of it (`radeon`, `"rtx 5090"`), with `#2` for the second of two GPUs of one name; its maker's decoder is tried first. `auto`: a discrete GPU first. A name no GPU has is refused, with the GPUs there are, and so is a part that more than one GPU's name has, with those GPUs. Left out: as Settings > Metrics > GPU metrics sets it. |
 | `--vvc-decoder gpu\|cpu` | Decode a VVC video on the GPU (vvdec-vulkan, experimental) or on the CPU (VVdeC). The scores are the same. Left out: as Settings > Metrics > GPU metrics sets it (the CPU unless changed). |
 | `--threads N` | libvmaf threads. Left out: automatic. |
-| `--frame-counts check\|skip` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. check: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; skip: don't. Default: Settings > Storage. |
+| `--frame-counts on\|off` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. on: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; off: don't. `check` and `skip`, the words it took before, are on and off. Default: **Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames**. |
 | `--recalculate` | Ignore saved scores. |
-| `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Recognize test videos remuxed after scoring** (off unless changed). |
+| `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (off unless changed). |
 | `--difference` | With exactly two test videos: the first minus the second as well, frame by frame (CVVDP second by second), paired as **Difference** in Metric Graphs pairs them. The tables end with a difference table (Score: the two scores subtracted; Mean, Min, Max: of the frames' differences; Paired: the frames, or seconds, both have), the JSON gets a `difference` section, and with `--csv` it is written as `<first>_minus_<second>.csv` (the files' names). |
 | `--csv FOLDER` | Write each video's per-frame scores as `<video>.csv`, as the window's per-frame scores export writes them. |
 | `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. |
@@ -982,7 +991,7 @@ $run.videos[0].metrics.vmaf.score
 | `-q`, `--quiet` | No progress, only the results. |
 | `-v`, `--verbose` | The app's log as well. |
 | `--progress text\|jsonl` | `text`: progress lines for a person (the default). `jsonl`: a JSON object a line on the error stream, for a program to read, `-q` or not (below). |
-| `--timeout SECONDS` | Cancel the run after SECONDS (whole seconds, or H:MM:SS) from the command's start, as Ctrl+C does: what finished is given and saved, the JSON says `"cancelled": true, "timed_out": true`, and the exit code is 124. Counting the frames of videos answered by their saved scores (`--frame-counts check`) is part of the run. Reached while the videos are read or the results written, it ends the command at once (exit code 124, no results), as Ctrl+C does then; once the results are given (a notification sent, test streams recorded), or once Ctrl+C has cancelled the run, it does nothing. |
+| `--timeout SECONDS` | Cancel the run after SECONDS (whole seconds, or H:MM:SS) from the command's start, as Ctrl+C does: what finished is given and saved, the JSON says `"cancelled": true, "timed_out": true`, and the exit code is 124. Counting the frames of videos answered by their saved scores (`--frame-counts on`) is part of the run. Reached while the videos are read or the results written, it ends the command at once (exit code 124, no results), as Ctrl+C does then; once the results are given (a notification sent, test streams recorded), or once Ctrl+C has cancelled the run, it does nothing. |
 | `--video-timeout SECONDS` | Stop a video whose run takes more than SECONDS from its start (a further `--cvvdp-display`'s run counts as its own); the other videos go on. What it had not finished fails with the code `timed_out`, and the exit code is 124. |
 | `--cancel-on-stdin-eof` | Cancel the run, as Ctrl+C does, when the standard input ends. For a program that starts this one and cannot send it Ctrl+C: it keeps the input open, and closes it to cancel. Not with an input that is empty from the start (`< NUL`), which would cancel at once. Once the results are given, its end cancels nothing: the command ends as the run did. |
 | `--settings FILE` | Read the settings from FILE (a `settings.json`, such as a copy of the app's, kept with a script) in place of the app's. Every option left out takes its value from it, as it would from the app's. It is never written; a FILE that is not there or is not JSON is an input not read (exit code 4). |
@@ -1032,7 +1041,7 @@ started, then what the event says:
 | `event` | What it says |
 | --- | --- |
 | `note` | A note on how videos are scored (as their JSON's `notes`): `code`, `text`, and the `videos` it is of. Notes found while the videos are read come before `run_started`. |
-| `alignment` | A test video whose length differs is lined up by content (`--align auto`), before `run_started` (Ctrl+C, the end of the standard input and `--timeout` cancel a check as they cancel the run, the results still given; `--video-timeout` is of the run only): its `path` and `state`, `checking` as it starts, then `done` with its `outcome`, `message` and `from_saved` (its note or error says the same). |
+| `alignment` | A test video whose length differs is lined up by content (`--align on`), before `run_started` (Ctrl+C, the end of the standard input and `--timeout` cancel a check as they cancel the run, the results still given; `--video-timeout` is of the run only): its `path` and `state`, `checking` as it starts, then `done` with its `outcome`, `message` and `from_saved` (its note or error says the same). |
 | `run_started` | The run starts: how many `jobs` (a job is a video, or a further `--cvvdp-display` of one). |
 | `video_started` | A job starts: its `job` (from 0) and its video's `path` (and `cvvdp_display` for a further display). |
 | `progress` | A job's figures, at most once a second: `job`, `path` and its `tasks`, each with its `metrics`, `state` (`starting`, `waiting`, `running`, `done`, `failed`), the frames `done` of `total` and `fps`. |
@@ -1306,15 +1315,15 @@ its other streams and the container's bytes, marked ≈).
 ### Lining up two videos: align
 
 `align REFERENCE TEST` says whether TEST lines up with REFERENCE by content,
-as `compare --align auto` checks a pair whose lengths differ
+as `compare --align on` checks a pair whose lengths differ
 ([Videos of different lengths](#videos-of-different-lengths)): its outcome
 (`aligned`, `offset`, `drift`, `uncertain` or `no_match`) and a plain sentence,
-what `compare --align auto` would compare (the frames, and the lead an offset
+what `compare --align on` would compare (the frames, and the lead an offset
 gives, as `--source-lead` or `--test-lead`), then the windows tried (where in the test video, the best offset, its score
 against the next best) and the PSNR checks, and each video's frames (counted
 where its end was read). The result is saved with the saved scores, so a pair
 is checked once (`--no-cache`, `--no-save` and `--cache-dir` as `compare`'s).
-`--black-bars` cuts the bars as `compare`'s does. `--json FILE` writes it as
+`--black-bars` cuts the bars as `compare`'s does. `--align-whole-video off` refuses a pair whose videos can't be read from the middle, as the setting does, rather than decoding them from their start. `--json FILE` writes it as
 JSON (`-` prints the JSON only; `docs/schemas/align.schema.json`), with
 `common_range_frames` and `lead_frames`, the frames `compare` compares where
 they line up and each video's lead. The exit code is 0 when they line up (from
@@ -1550,8 +1559,9 @@ date" and is not used: not opened, exported or offered to pick.
 **Settings > Saved Results** has how the tab shows several saved scores of
 a metric, the details' columns, and the saved results themselves: where they
 are kept (**Folder**), how many there are, their size and the dates they were
-saved between, **Reuse a saved result when a video is added again** and
-**Recognize test videos remuxed after scoring**.
+saved between, and **Reuse a saved result when a video is added again**.
+Recognizing remuxed test videos is in **Settings > Storage > Reading
+videos**, with the other settings that read video files.
 
 **Delete:** deletes saved results: **Every saved result** (the bitrate
 readings and the black-bar answers kept with them too), **Those saved more
@@ -1853,8 +1863,9 @@ tags, or a re-encode, is another video and is scored again. Scores found
 this way belong to the files where they are now: Video Compare plays those,
 and a run file exported from the row names them.
 
-With **Settings > Saved Results > Recognize test videos remuxed after scoring**
-(off by default; the command line's `--test-remuxes on`), a test video
+With **Settings > Storage > Reading videos > Recognize scored test videos even
+after they're remuxed** (off by default; the command line's `--test-remuxes
+on`), a test video
 remuxed (its raw stream, `.264`, `.265`, `.266` or `.obu`, muxed into MKV or
 MP4 with its audio, an MKV remuxed to MP4, a title tag edited) keeps its scores
 too, with the same reference and settings, read at the same frame rate. It

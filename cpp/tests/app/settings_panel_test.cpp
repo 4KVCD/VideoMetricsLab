@@ -232,7 +232,7 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
 }
 
 // The sub-tabs are as tall as the one open, not the tallest: General and
-// Storage fit without the tab's scrollbar at the minimum size. Both of what
+// Weak segments fit without the tab's scrollbar at the minimum size. Both of what
 // a scrolling page reads: the minimum, and the height for its width.
 TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
     Settings settings;
@@ -255,7 +255,7 @@ TEST(SettingsPanel, ASubTabIsAsTallAsItsOwnPage) {
         tallest_minimum = std::max(tallest_minimum, panel.sections->currentWidget()->minimumSizeHint().height());
         tallest_height = std::max(tallest_height, panel.heightForWidth(width));
     }
-    for (const QString& name : {QString("General"), QString("Storage")}) {
+    for (const QString& name : {QString("General"), QString("Weak segments")}) {
         open(name);
         const QWidget* page = panel.sections->currentWidget();
         ASSERT_LT(page->minimumSizeHint().height(), tallest_minimum) << name.toStdString();

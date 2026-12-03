@@ -1321,7 +1321,7 @@ public:
                                          const std::vector<std::filesystem::path>& tests, const std::string& ffmpeg);
     // Each job's video, once every video is planned (the lists no longer grow).
     std::vector<TestVideo*> job_targets();
-    // What --align auto checks a pair whose lengths differ with: ffprobe, where it says
+    // What --align on checks a pair whose lengths differ with: ffprobe, where it says
     // so, and what stops it. Unset, no pair is checked (the lengths' refusal stands).
     // While a check runs, the command is in its run (`stage`): Ctrl+C, --cancel-on-stdin-eof and
     // --timeout cancel it as they cancel a run, and the results are still given.
@@ -1380,7 +1380,7 @@ private:
     bool reads_saved(const TestVideo& video) const { return use_saved_ && video.save_scores; }
     // Marks the arguments that only some videos use as used by `video`.
     void note_argument_use(const VideoInfo& video);
-    // --align auto: a pair whose lengths alone differ, lined up by content (pair_alignment.h).
+    // --align on: a pair whose lengths alone differ, lined up by content (pair_alignment.h).
     // The entry to plan instead (its common length) where they line up from the start; none
     // where they do not, `video`'s error then saying what was found.
     std::optional<ComparisonEntry> aligned_entry(TestVideo& video, const ComparisonEntry& entry,
@@ -1676,7 +1676,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
         video.note(codes::sdr_display, *note);
     }
     std::optional<ComparisonEntry> aligned;
-    const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "auto";
+    const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "on";
     // Leads given (--source-lead, --test-lead) say how the two line up: no check.
     if (aligning && progress_ != nullptr && !arguments_.source_lead && !arguments_.test_lead &&
         !entry.options.has_lead() &&
@@ -1718,6 +1718,8 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     request.saved_folder = cache_folder_;
     request.read_saved = read_alignment_;
     request.save = save_;
+    request.whole_reads =
+        arguments_.align_whole_video ? *arguments_.align_whole_video == "on" : settings_.align_whole_video;
     // Ends with the check, whichever way: back outside the run.
     struct InRun {
         std::atomic<RunStage>* stage;
@@ -1768,6 +1770,9 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     } catch (const Cancelled&) {
         // Cancelled (Ctrl+C, --timeout): this video is not compared, and the run that follows ends at once.
         video.error = "Its length differs from the reference's, and lining them up was cancelled.";
+    } catch (const WholeReadNeeded& error) {
+        video.error = std::string("Its length differs from the reference's, and it isn't lined up: ") + error.what() +
+                      " (--align-whole-video on reads it, or give a range within both videos).";
     } catch (const std::exception& error) {
         video.error = std::string("Its length differs from the reference's, and lining them up failed: ") +
                       error.what();
@@ -2843,6 +2848,8 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.vvc_decoder || arguments.no_gpu_decode, "--vvc-decoder");
     left_out(!gpu_from_settings, "--gpu");
     left_out(arguments.frame_counts.has_value(), "--frame-counts");
+    left_out(!arguments.align.empty(), "--align");
+    left_out(arguments.align_whole_video.has_value(), "--align-whole-video");
     left_out(arguments.test_remuxes.has_value(), "--test-remuxes");
     left_out(arguments.profile.cache_dir || arguments.profile.no_cache, "--cache-dir");
     if (arguments.segments_saved && !arguments.segments_profile && !arguments.segments_preset) {
@@ -3135,7 +3142,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     // A video with fewer frame pairs scored than its length holds has its
     // files' frames counted (frame_pairing.h); whole files read only when asked.
     const bool read_whole_files =
-        arguments.frame_counts ? *arguments.frame_counts == "check" : settings.check_frame_counts;
+        arguments.frame_counts ? *arguments.frame_counts == "on" : settings.check_frame_counts;
     bool cancelled = false;
     std::vector<bool> jobs_timed_out;  // each job: whether --video-timeout stopped it
     const bool has_jobs = !jobs.empty();

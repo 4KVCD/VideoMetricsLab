@@ -44,7 +44,7 @@ public:
     // (DecodingCapabilities::remembered) are then asked again too.
     void use_tools(const std::string& ffmpeg, const std::string& ffprobe);
 
-    // Settings' "Recognize test videos remuxed" (the command line's
+    // Settings' "Recognize scored test videos even after they're remuxed" (the command line's
     // --test-remuxes). Off: no stream fingerprinter is installed, so test
     // videos are known by their files only, and nothing is remembered of a
     // file looked up meanwhile (a reader that answered nothing would have

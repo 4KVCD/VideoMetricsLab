@@ -200,8 +200,9 @@ std::string frames_short_note(const FramesShort& short_of) {
            " frames were compared, but videos of this length should have " + with_thousands(short_of.length_frames) +
            ". If the scores drop suddenly partway through and stay low, this is the likely cause. At least one of "
            "the files doesn't store its frame count, so to find out for sure it has to be read from start to "
-           "finish: use --frame-counts check, or in the app turn on Settings > Storage > Read entire files to check "
-           "frame counts when needed, then recalculate the video (right-click it > Recalculate selected metrics).";
+           "finish: use --frame-counts on, or in the app turn on Settings > Storage > Reading videos > Confirm "
+           "\"may be out of sync\" warnings by counting frames, then recalculate the video (right-click it > "
+           "Recalculate selected metrics).";
 }
 nlohmann::ordered_json frame_pairing_json(const ComparisonResult& result) {
     const auto count = [](const std::optional<long long>& value) {

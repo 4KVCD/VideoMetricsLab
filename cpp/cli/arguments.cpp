@@ -38,7 +38,8 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--scaler {bicubic,lanczos,bilinear,spline}]
                                    [--resolution-test WIDTH[:SCALER]]
                                    [--duration SECONDS | --range START-END |
-                                   --frames FIRST-LAST] [--align {auto,off}]
+                                   --frames FIRST-LAST] [--align {on,off}]
+                                   [--align-whole-video {on,off}]
                                    [--source-lead FRAMES] [--test-lead FRAMES]
                                    [--colour {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
@@ -54,7 +55,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--no-gpu-decode |
                                    --gpu-decode {auto,nvidia,intel,amd}]
                                    [--vvc-decoder {gpu,cpu}] [--gpu NAME]
-                                   [--frame-counts {check,skip}] [--recalculate]
+                                   [--frame-counts {on,off}] [--recalculate]
                                    [--difference] [--test-remuxes {on,off}]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
@@ -92,6 +93,7 @@ const char* const bitrate_usage = R"(usage: VideoMetricsLab-cli bitrate [-h] [--
 )";
 
 const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
+                                 [--align-whole-video {on,off}]
                                  [--json FILE] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER] [--no-save | --no-cache]
@@ -99,7 +101,7 @@ const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--blac
 )";
 
 const char* const align_sections = R"(
-Lines TEST up with REFERENCE by their content, as compare --align auto does for a pair whose lengths differ: a window near each end of TEST is looked for in REFERENCE, offsets up to 30 s either way, past black and still frames, further windows by a share of the running time where an end says nothing sure, and each offset found confirmed by PSNR; where every window agrees, a clear PSNR peak confirms it below an encode's PSNR (another release of the film: the scores then compare the two masters, and it says so). The opening and the ending are then looked at frame by frame: other pictures there (another logo, a card, frames out of step near an end) are left out and the rest is scored. Says whether they line up from the start (their common length can be scored), are offset (the lead compare --align auto passes over, and the common length after it), have a part left out, drift (frames dropped or added partway), or are not found, in a plain sentence and a table of the windows. The result is saved with the saved scores, so a pair is checked once.
+Lines TEST up with REFERENCE by their content, as compare --align on does for a pair whose lengths differ: a window near each end of TEST is looked for in REFERENCE, offsets up to 30 s either way, past black and still frames, further windows by a share of the running time where an end says nothing sure, and each offset found confirmed by PSNR; where every window agrees, a clear PSNR peak confirms it below an encode's PSNR (another release of the film: the scores then compare the two masters, and it says so). The opening and the ending are then looked at frame by frame: other pictures there (another logo, a card, frames out of step near an end) are left out and the rest is scored. Says whether they line up from the start (their common length can be scored), are offset (the lead compare --align on passes over, and the common length after it), have a part left out, drift (frames dropped or added partway), or are not found, in a plain sentence and a table of the windows. The result is saved with the saved scores, so a pair is checked once.
 
 positional arguments:
   REFERENCE             the reference video
@@ -110,6 +112,12 @@ options:
   --black-bars {auto,source,none}
                         how black bars are cut before comparing, as compare's
                         (default auto)
+  --align-whole-video {on,off}
+                        on: videos that can't be read from the middle (only
+                        H.264, HEVC and VVC in an MKV or MP4 file can be) are
+                        decoded from their start to each part checked,
+                        minutes for a film; off: such a pair is not lined up
+                        (default: the app's, on unless changed)
   --json FILE           also write the result as JSON to FILE; - prints the
                         JSON instead of the text
   -q, --quiet           no progress, only the result
@@ -121,7 +129,7 @@ options:
   --no-cache            no saved result is read or saved
 
 exit codes: 0 they line up (from the start or at an offset: compare --align
-auto compares them), 1 anything else (drift, not sure, no match) or the check
+on compares them), 1 anything else (drift, not sure, no match) or the check
 failed, 2 a wrong command, 4 a video not read.
 )";
 
@@ -334,7 +342,7 @@ options:
                         videos' end. CVVDP scores whole seconds: its part of
                         frames, or of a time not in whole seconds, is rounded
                         to the nearest seconds
-  --align {auto,off}    with auto, a test video whose length differs from the
+  --align {on,off}      with on, a test video whose length differs from the
                         reference's (and nothing else: frame rates equal) is
                         first lined up with it by content, as the align
                         command does: lined up from the start or at an
@@ -342,8 +350,15 @@ options:
                         frames, after a lead of the offset's frames);
                         drifting, not sure or not found, it is not compared,
                         and its error says what was found. With off, such a
-                        pair is refused as before (default: the app's, auto
-                        unless changed)
+                        pair is refused as before (default: the app's, on
+                        unless changed; auto, as before, is on)
+  --align-whole-video {on,off}
+                        with --align on: on, a pair whose videos can't be
+                        read from the middle (only H.264, HEVC and VVC in an
+                        MKV or MP4 file can be) is lined up by decoding them
+                        from their start, minutes for a film; off, such a
+                        pair is not lined up, and its error says why
+                        (default: the app's, on unless changed)
   --source-lead FRAMES  pass over the reference's first FRAMES frames before
                         the two are paired: its frame FRAMES is compared with
                         the test video's first. Frames, a range and the
@@ -444,14 +459,14 @@ R"(  --no-gpu-decode       decode the videos on the CPU
                         ("radeon"), on a PC with more than one; its maker's
                         decoder is tried first. auto: a discrete GPU first
                         (default: the app's)
-  --frame-counts {check,skip}
+  --frame-counts {on,off}
                         when a video may be out of sync with the reference
                         (fewer frames were compared than its length should
                         have), the frame counts stored in the files are
-                        checked. check: also read a file that doesn't store
-                        one from start to finish to count its frames, which
-                        can add minutes per video; skip: don't (default: the
-                        app's)
+                        checked. on: also read a file that doesn't store one
+                        from start to finish to count its frames, which can
+                        add minutes per video; off: don't (default: the
+                        app's; check and skip, as before, are on and off)
   --recalculate         calculate every metric again instead of using saved
                         scores
   --test-remuxes {on,off}
@@ -1678,6 +1693,14 @@ std::vector<std::string> model_words(const std::vector<ModelChoice>& choices) {
     return words;
 }
 
+std::string choice(const std::string& value, const std::vector<std::string>& choices);
+
+// "on" or "off", with `old_on`, the word an option took before, read as on. A wrong word is
+// refused naming on and off only.
+std::string on_off(const std::string& value, const std::string& old_on) {
+    return value == old_on ? "on" : choice(value, {"on", "off"});
+}
+
 std::string choice(const std::string& value, const std::vector<std::string>& choices) {
     if (std::find(choices.begin(), choices.end(), value) == choices.end()) {
         std::string listed;
@@ -1794,7 +1817,11 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) {
                    parsed.scaler = choice(value, std::vector<std::string>(scalers.begin(), scalers.end()));
                }),
-        option({"--align"}, [&parsed](const std::string& value) { parsed.align = choice(value, {"auto", "off"}); }),
+        // on|off, as every setting's; auto (the word before) is on.
+        option({"--align"},
+               [&parsed](const std::string& value) { parsed.align = on_off(value, "auto"); }),
+        option({"--align-whole-video"},
+               [&parsed](const std::string& value) { parsed.align_whole_video = choice(value, {"on", "off"}); }),
         option({"--duration"}, [&parsed](const std::string& value) { parsed.duration_ms = duration_ms(value); }),
         option({"--range"}, [&parsed](const std::string& value) { parsed.range_ms = time_range_ms(value); }),
         option({"--frames"}, [&parsed](const std::string& value) { parsed.frames = frame_span(value); }),
@@ -1857,8 +1884,13 @@ Parser compare_parser(CompareArguments& parsed) {
                    parsed.parallel = static_cast<int>(std::clamp<long long>(
                        *number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
                }),
+        // check and skip (the words before) are on and off.
         option({"--frame-counts"},
-               [&parsed](const std::string& value) { parsed.frame_counts = choice(value, {"check", "skip"}); }),
+               [&parsed](const std::string& value) {
+                   parsed.frame_counts = value == "check" ? "on"
+                                         : value == "skip"  ? "off"
+                                                            : choice(value, {"on", "off"});
+               }),
         flag({"--recalculate"}, parsed.recalculate),
         option({"--test-remuxes"},
                [&parsed](const std::string& value) { parsed.test_remuxes = choice(value, {"on", "off"}); }),
@@ -2404,6 +2436,10 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                      option({"--black-bars"},
                             [&align](const std::string& value) {
                                 align.black_bars = choice(value, black_bars_words());
+                            }),
+                     option({"--align-whole-video"},
+                            [&align](const std::string& value) {
+                                align.whole_video = choice(value, {"on", "off"});
                             }),
                      option({"--json"}, [&align](const std::string& value) { align.json_path = value; }),
                      flag({"-q", "--quiet"}, align.quiet),

@@ -109,11 +109,11 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
         lines.push_back(said + ".");
     }
     if (found.common) {
-        // What compare --align auto would do with the pair, as options a script can give: the frames are the
+        // What compare --align on would do with the pair, as options a script can give: the frames are the
         // reference's (frame_range.h).
         // The test video's frame beside the range's first: past its lead, and past any opening left out.
         const long long test_first = found.common->start - found.leads.source + found.leads.test;
-        std::string applied = "compare --align auto compares the reference's frames " +
+        std::string applied = "compare --align on compares the reference's frames " +
                               std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1) +
                               " with the test video's from its frame " + std::to_string(test_first);
         lines.push_back(applied + " (" + range_options(found) + ").");
@@ -211,6 +211,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.saved_folder = saved.folder;
     request.read_saved = saved.read;
     request.save = saved.save;
+    request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
     progress.message("Reference: " + name_of(reference_path) + ", " + format_hms(reference.length_seconds(), 3) +
                      " at " + format_fixed(reference.fps, 3) + " fps");
     progress.message("Test: " + name_of(test_path) + ", " + format_hms(test.length_seconds(), 3) +
@@ -219,6 +220,9 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     try {
         found = check_pair_alignment(request, CancelToken(),
                                      [&progress](const std::string& text) { progress.message(text); });
+    } catch (const WholeReadNeeded& error) {
+        print_error(std::string("Not lined up: ") + error.what() + " (--align-whole-video on reads it).");
+        return exit_failed;
     } catch (const std::exception& error) {
         print_error(std::string("The alignment check failed: ") + error.what());
         return exit_failed;
@@ -226,7 +230,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     if (found.from_saved) {
         progress.message("Read from the saved results: checked before.");
     }
-    // What compare --align auto does with the pair: it checks only a pair whose lengths differ
+    // What compare --align on does with the pair: it checks only a pair whose lengths differ
     // (needs_alignment_check); one within the tolerance is compared from the start whatever was found here.
     std::optional<std::string> unchecked;
     if (!needs_alignment_check(reference, test, ComparedRange{}, false)) {
@@ -246,7 +250,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
             }
         }
     }
-    // 0 where compare --align auto compares the pair: lined up from the start or at an offset.
+    // 0 where compare --align on compares the pair: lined up from the start or at an offset.
     return found.common && ok ? exit_ok : exit_failed;
 }
 
