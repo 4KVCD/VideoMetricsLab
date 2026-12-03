@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "align.h"
 #include "batch_file.h"
 #include "bdrate.h"
 #include "bitrate.h"
@@ -1351,6 +1352,27 @@ TEST(CommandLine, ErrorsNotesAndWhysComeWithCodes) {
     EXPECT_EQ(written["format"], "bdrate-1");
     EXPECT_EQ(written["error_code"], "rates_unreadable");
     std::filesystem::remove_all(temporary);
+}
+
+// A pair of one length with a frame dropped near its end: compare pairs it from
+// the start unchecked, so align must not say compare scores only the part
+// that lines up (as it said of a real pair of pressings).
+TEST(Align, APairOfOneLengthWithItsEndingLeftOutIsSaidAsComparedUnchecked) {
+    Alignment alignment;
+    alignment.outcome = Alignment::Outcome::aligned;
+    alignment.fps = 24.0;
+    alignment.tail_frames = 200;
+    PairAlignment found{alignment, false, ComparedRange{0, 800, true}, alignment_message(alignment)};
+    EXPECT_EQ(unchecked_options(found), "--frames 0-799 scores only the part that lines up");
+    EXPECT_FALSE(found.common);
+    const std::string text = alignment_text(found, std::string("--frames 0-799 scores only the part that lines up"));
+    EXPECT_NE(text.find("unchecked: --frames 0-799 scores only the part that lines up."), std::string::npos);
+    EXPECT_EQ(text.find("compare --align auto compares the reference's frames"), std::string::npos);
+
+    PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, true}, ""};
+    whole.alignment.outcome = Alignment::Outcome::aligned;
+    EXPECT_EQ(unchecked_options(whole), "");
+    EXPECT_TRUE(whole.common);
 }
 
 }  // namespace

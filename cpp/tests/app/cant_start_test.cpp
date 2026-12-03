@@ -725,6 +725,28 @@ TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
     EXPECT_TRUE(range_of(row).whole());
 }
 
+// Step 3: a pair lined up with its opening left out (another logo) says so in
+// its row, not "common length": its range is not the frames both have.
+TEST_F(CantStartTest, ALinedUpPairWithItsOpeningLeftOutSaysSoInItsRow) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    Alignment alignment = found(Alignment::Outcome::aligned);
+    alignment.head_frames = 20;
+    end_alignment(row, alignment);
+    EXPECT_TRUE(media_info(row).endsWith("lined up: part left out")) << media_info(row).toStdString();
+}
+
+// Step 3: confirmed by the windows agreeing, below an encode's PSNR, the pair
+// compares two releases' masters, and its row says so.
+TEST_F(CantStartTest, ALinedUpPairOfAnotherReleaseSaysSoInItsRow) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    Alignment alignment = found(Alignment::Outcome::aligned);
+    ASSERT_FALSE(alignment.checks.empty());
+    alignment.checks.front().psnr = 19.4;
+    alignment.checks.front().by_agreement = true;
+    end_alignment(row, alignment);
+    EXPECT_TRUE(media_info(row).endsWith("lined up: another release")) << media_info(row).toStdString();
+}
+
 
 // ---------------------------------------------------------------------------
 // Found by an independent review of step 2 (2026-12-01).

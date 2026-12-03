@@ -131,16 +131,26 @@ std::optional<std::pair<long long, long long>> scored_test_frames(const Comparis
 std::optional<std::pair<long long, long long>> frames_scored_of_test(const ComparisonResult& result);
 
 // The bits per second of the video packets of frames [first, end) (in
-// presentation order, counted from 0) of a stream read as the Bitrate Viewer
-// reads it: their bytes over their length (at a frame rate, the frames'
-// count over it: a container's durations may be rounded; else their
-// durations). Nothing where the stream has none of them.
-// Each packet is the frame its time is at (fps), counted from the first frame
-// shown at `first_frame_time` (none: first_frame_time(data)), so that packets
-// a file hides before its first frame (an MP4 cut by stream copy) and a read
-// of only some of its packets count right. Without a frame rate, by place.
+// presentation order, counted from 0, as scoring counts them: every frame
+// decoded, whatever its time) of a stream read as the Bitrate Viewer reads
+// it: their bytes over their length, from the first frame's time to the
+// next frame's (the last frame of the stream lasting 1/fps at a known rate,
+// else its duration: a container's durations may be rounded, its times
+// once over a part). Nothing where the stream has none of them.
+// Without `first_frame_time`, `data` is the whole stream: each packet is the
+// frame of its place in presentation order, the packets a file hides before
+// its first frame (an MP4 cut by stream copy) left out, so a variable frame
+// rate counts right. With it, `data` is some of the stream's packets: each
+// is the frame its time is at (fps), counted from that time.
 std::optional<long long> part_bit_rate(const BitrateData& data, long long first, long long end, double fps = 0,
                                        std::optional<double> first_frame_time = std::nullopt);
+
+// How many of `data`'s packets (some of the stream's: part_bit_rate with
+// `first_frame_time`) are at the times of frames [first, end) at `fps`:
+// fewer or more than end - first where frames were dropped or added there
+// (a variable frame rate), whose frames only the whole stream can number.
+long long frames_at_times(const BitrateData& data, long long first, long long end, double fps,
+                          double first_frame_time);
 
 // The time of the first frame a stream shows, from its first packets: the
 // first at 0 or after where some come before (a file's hidden packets have

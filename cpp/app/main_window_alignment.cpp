@@ -323,6 +323,15 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
         return {};  // its range changed by hand since
     }
     if (row_data.alignment->found->common) {
+        // Another opening or ending left out (Alignment::head_frames, tail_frames): not the common length.
+        const Alignment& found = row_data.alignment->found->alignment;
+        if (found.head_frames > row_data.alignment->found->leads.test || found.tail_frames > 0) {
+            return app::tr("lined up: part left out");
+        }
+        // Confirmed by the windows agreeing, below an encode's PSNR: two releases' masters (alignment_message).
+        if (compares_masters(found)) {
+            return app::tr("lined up: another release");
+        }
         return row_data.alignment->found->leads == AlignmentLeads{} ? app::tr("lined up: common length")
                                                                     : app::tr("lined up: offset");
     }

@@ -98,6 +98,27 @@ struct AlignmentOptions {
     // 6.0 dB below.
     double confirm_psnr = 22.0;
     double confirm_peak = 0.5;
+    // Another release (other masters): where `agreeing_windows` or more trusted
+    // windows, the ends' and the middle ones', agree on one offset and none is
+    // trusted at another, a check below confirm_psnr passes on its peak alone,
+    // `agreeing_peak` above both neighbours'. Measured on two pressings of a
+    // film (2026-12-01): 19.4 to 20.9 dB at the offset, its neighbours 2.2 to
+    // 4.7 dB below. A check with no peak either way (`confirm_peak` of its
+    // neighbours: a logo, a still) then doesn't count against the others.
+    int agreeing_windows = 3;
+    double agreeing_peak = 1.0;
+    // A different opening or ending (another studio's logos): where only the
+    // start's (or the end's) offset differs from the rest, and the change lies
+    // in the first (last) `part_share` of the shorter video, the frames before
+    // (after) it are left out and the rest is scored.
+    double part_share = 0.10;
+    // The opening and ending, frame by frame at the offset found (another
+    // logo, a card, other pictures): a frame matches where its fingerprint's
+    // spatial score is at least `frame_match`, and is judged only where both
+    // pictures' luma standard deviation is at least `frame_detail` (a dim
+    // scene or a fade in a low-bitrate encode is mostly its noise).
+    double frame_match = 0.70;
+    double frame_detail = 15.0;
 };
 
 // Fingerprints of a run of a video's frames, from frame `first`.
@@ -153,6 +174,8 @@ struct AlignmentCheck {
     std::optional<double> psnr_before;  // at offset - 1
     std::optional<double> psnr_after;   // at offset + 1
     bool passed = false;
+    bool by_agreement = false;  // passed on its peak alone, below confirm_psnr: the windows agree (other masters)
+    bool flat = false;          // no peak either way: says nothing (a still, a logo)
 };
 
 struct Alignment {
@@ -172,10 +195,16 @@ struct Alignment {
     long long test_frames = 0;
     bool reference_counted = false;           // its end was reached
     bool test_counted = false;
-    // The frames both have from the start, after the lead an offset gives one
-    // of them (alignment_leads): [lead, lead + common_frames) of each. Aligned
-    // and offset (and uncertain where common_length_safe), else 0.
+    // The frames scored: both have them after the lead an offset gives one of
+    // them (alignment_leads) and any opening or ending left out (head_frames,
+    // tail_frames): the test's from max(its lead, head_frames), common_frames of
+    // them, and the reference's beside them. Aligned and offset (and uncertain
+    // where common_length_safe), else 0.
     long long common_frames = 0;
+    // Aligned and offset: the test video's first and last frames left out, their
+    // pictures not the reference's (another opening or logo, another ending).
+    long long head_frames = 0;
+    long long tail_frames = 0;
     double fps = 0.0;
     std::vector<WindowMatch> windows;         // in the order tried
     std::vector<AlignmentCheck> checks;
@@ -223,6 +252,11 @@ std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment);
 std::optional<ComparedRange> aligned_range(const Alignment& alignment, const VideoInfo& reference,
                                            const VideoInfo& test);
 
+// Whether a pair lined up compares two releases' masters: a check at its
+// offset passed by agreement (below an encode's PSNR, a clear peak, the
+// windows agreeing) and none at an encode's PSNR.
+bool compares_masters(const Alignment& alignment);
+
 // What was found, in a plain sentence or two for the user (the window
 // translates it: tr_message; the command line prints it as it is).
 std::string alignment_message(const Alignment& alignment);
@@ -234,6 +268,15 @@ std::string alignment_message(const Alignment& alignment);
 WindowMatch match_window(const Fingerprints& test, long long test_first, long long test_end,
                          const Fingerprints& reference, long long offset_min, long long offset_max,
                          const AlignmentOptions& options);
+
+// Each frame of `test` against the reference's at `offset` (test minus
+// reference): 1 where the two pictures match (their fingerprints' spatial
+// score at least AlignmentOptions::frame_match), -1 where they differ (that
+// score under it, or a still or black frame against moving pictures), 0 where
+// it says nothing (the reference has no frame there, both black or still, or
+// too little detail to tell: AlignmentOptions::frame_detail).
+std::vector<signed char> frame_states(const Fingerprints& test, const Fingerprints& reference, long long offset,
+                                      const AlignmentOptions& options);
 
 // Whether each frame of `prints` is content (AlignmentOptions::detail, motion).
 std::vector<bool> content_frames(const Fingerprints& prints, const AlignmentOptions& options);
@@ -314,7 +357,9 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json);
 
 // The version of the alignment's rules: a saved result of another is not used.
 // 2: an offset is scored (its common_frames counted after the lead).
-inline constexpr int alignment_rules_version = 2;
+// 3: other releases confirmed by agreement, another opening or ending left out,
+// a drift said as one before "not sure".
+inline constexpr int alignment_rules_version = 3;
 
 // What a pair's saved alignment is filed under: the two files by their
 // content (sampled_file_hash: renamed, moved or copied they keep it), the

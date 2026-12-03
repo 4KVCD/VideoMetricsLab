@@ -56,7 +56,43 @@ nlohmann::ordered_json align_document(const VideoInfo& reference, const VideoInf
                 {"alignment", alignment}};
 }
 
-std::string alignment_text(const PairAlignment& found, const std::optional<AlignmentLeads>& unchecked) {
+namespace {
+
+// The options that give compare found.common: "--frames A-B" and the lead.
+std::string range_options(const PairAlignment& found) {
+    std::string options =
+        "--frames " + std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1);
+    if (found.leads.source > 0) {
+        options += " --source-lead " + std::to_string(found.leads.source);
+    } else if (found.leads.test > 0) {
+        options += " --test-lead " + std::to_string(found.leads.test);
+    }
+    return options;
+}
+
+}  // namespace
+
+std::string unchecked_options(PairAlignment& found) {
+    if (!found.common) {
+        return {};
+    }
+    const bool part_left_out = found.alignment.head_frames > 0 || found.alignment.tail_frames > 0;
+    std::string options;
+    if (part_left_out) {
+        options = range_options(found) + " scores only the part that lines up";
+    } else if (found.leads.source > 0) {
+        options = "--source-lead " + std::to_string(found.leads.source) + " scores them at this offset";
+    } else if (found.leads.test > 0) {
+        options = "--test-lead " + std::to_string(found.leads.test) + " scores them at this offset";
+    }
+    if (!options.empty()) {
+        found.common.reset();
+        found.leads = {};
+    }
+    return options;
+}
+
+std::string alignment_text(const PairAlignment& found, const std::optional<std::string>& unchecked) {
     const Alignment& alignment = found.alignment;
     const double fps = alignment.fps;
     std::vector<std::string> lines;
@@ -67,26 +103,20 @@ std::string alignment_text(const PairAlignment& found, const std::optional<Align
         // frames, with no check, whatever this one found.
         std::string said = "Their lengths match within 2 frames, so compare compares them from their first frames, "
                            "unchecked";
-        if (unchecked->source > 0) {
-            said += ": --source-lead " + std::to_string(unchecked->source) + " scores them at this offset";
-        } else if (unchecked->test > 0) {
-            said += ": --test-lead " + std::to_string(unchecked->test) + " scores them at this offset";
+        if (!unchecked->empty()) {
+            said += ": " + *unchecked;
         }
         lines.push_back(said + ".");
     }
     if (found.common) {
         // What compare --align auto would do with the pair, as options a script can give: the frames are the
         // reference's (frame_range.h).
-        std::string applied = "compare --align auto compares frames " + std::to_string(found.common->start) + "-" +
-                              std::to_string(found.common->end - 1);
-        if (found.leads.source > 0) {
-            applied += " of the reference with the test video from its first (--source-lead " +
-                       std::to_string(found.leads.source) + ")";
-        } else if (found.leads.test > 0) {
-            applied += " with the test video's from its frame " + std::to_string(found.leads.test) +
-                       " (--test-lead " + std::to_string(found.leads.test) + ")";
-        }
-        lines.push_back(applied + ".");
+        // The test video's frame beside the range's first: past its lead, and past any opening left out.
+        const long long test_first = found.common->start - found.leads.source + found.leads.test;
+        std::string applied = "compare --align auto compares the reference's frames " +
+                              std::to_string(found.common->start) + "-" + std::to_string(found.common->end - 1) +
+                              " with the test video's from its frame " + std::to_string(test_first);
+        lines.push_back(applied + " (" + range_options(found) + ").");
     }
     lines.emplace_back("");
     std::vector<std::vector<std::string>> rows{
@@ -106,7 +136,10 @@ std::string alignment_text(const PairAlignment& found, const std::optional<Align
             checks.push_back({check.place, signed_text(check.offset), format_fixed(check.psnr, 2),
                               check.psnr_before ? format_fixed(*check.psnr_before, 2) : "-",
                               check.psnr_after ? format_fixed(*check.psnr_after, 2) : "-",
-                              check.passed ? "yes" : "no"});
+                              check.by_agreement ? "yes (agreeing)"
+                              : check.passed     ? "yes"
+                              : check.flat       ? "no (flat)"
+                                                 : "no"});
         }
         add_table(lines, checks, false);
     }
@@ -114,6 +147,13 @@ std::string alignment_text(const PairAlignment& found, const std::optional<Align
     lines.push_back("Frames: reference " + with_thousands(alignment.reference_frames) +
                     (alignment.reference_counted ? " (counted)" : " (estimated)") + ", test " +
                     with_thousands(alignment.test_frames) + (alignment.test_counted ? " (counted)" : " (estimated)"));
+    if (alignment.head_frames > 0 || alignment.tail_frames > 0) {
+        // A part of the test video left out: its pictures are not the reference's (another opening or ending).
+        lines.push_back("Left out of the test: " +
+                        (alignment.head_frames > 0 ? "its first " + with_thousands(alignment.head_frames) + " frames" : std::string()) +
+                        (alignment.head_frames > 0 && alignment.tail_frames > 0 ? ", " : "") +
+                        (alignment.tail_frames > 0 ? "its last " + with_thousands(alignment.tail_frames) + " frames" : std::string()));
+    }
     std::string text;
     for (const std::string& line : lines) {
         text += line + "\n";
@@ -188,13 +228,9 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     }
     // What compare --align auto does with the pair: it checks only a pair whose lengths differ
     // (needs_alignment_check); one within the tolerance is compared from the start whatever was found here.
-    std::optional<AlignmentLeads> unchecked;
+    std::optional<std::string> unchecked;
     if (!needs_alignment_check(reference, test, ComparedRange{}, false)) {
-        unchecked = found.leads;
-        if (found.common && found.leads != AlignmentLeads{}) {
-            found.common.reset();
-            found.leads = {};
-        }
+        unchecked = unchecked_options(found);
     }
     const Json document = align_document(reference, test, arguments.black_bars, found);
     bool ok = true;

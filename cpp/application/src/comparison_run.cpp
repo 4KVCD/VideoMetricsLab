@@ -425,7 +425,13 @@ private:
                     return std::llround((time - base) * test.fps) <= first;
                 });
                 if (reached || from <= 0) {
-                    return part_bit_rate(part, first, end, test.fps, base).value_or(0);
+                    // A frame at each frame's time: the part's frames are those its times say. Else frames were
+                    // dropped or added there (a variable frame rate): only the whole stream numbers its frames as
+                    // scoring does (#365's review: a part where 24 fps ran at 19.2 was rated 25 % high).
+                    if (frames_at_times(part, first, end, test.fps, base) == end - first) {
+                        return part_bit_rate(part, first, end, test.fps, base).value_or(0);
+                    }
+                    break;
                 }
             }
         }

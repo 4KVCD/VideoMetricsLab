@@ -292,8 +292,8 @@ bool common_length_safe(const Alignment& alignment) {
 
 std::optional<ComparedRange> common_length_range(const Alignment& alignment, const VideoInfo& reference,
                                                  const VideoInfo& test) {
-    if (!common_length_safe(alignment)) {
-        return std::nullopt;
+    if (!common_length_safe(alignment) || alignment.head_frames > 0 || alignment.tail_frames > 0) {
+        return std::nullopt;  // a part left out: the leads' range (aligned_range)
     }
     const long long shorter = std::min(reference.estimated_frame_count(), test.estimated_frame_count());
     const long long found = alignment.common_frames > 0
@@ -323,25 +323,86 @@ std::optional<ComparedRange> aligned_range(const Alignment& alignment, const Vid
     if (!leads) {
         return std::nullopt;
     }
-    const long long shorter = std::min(reference.estimated_frame_count() - leads->source,
-                                       test.estimated_frame_count() - leads->test);
-    const long long found = alignment.common_frames > 0
-                                ? alignment.common_frames
-                                : std::min(alignment.reference_frames - leads->source,
-                                           alignment.test_frames - leads->test);
+    // From the leads, or past an opening left out: the test's frame `first`, the reference's beside it.
+    const long long first = std::max(leads->test, alignment.head_frames);
+    const long long reference_first = first - leads->test + leads->source;
+    const long long shorter = std::min(reference.estimated_frame_count() - reference_first,
+                                       test.estimated_frame_count() - first - alignment.tail_frames);
+    const long long found =
+        alignment.common_frames > 0
+            ? alignment.common_frames
+            : std::min(alignment.reference_frames - reference_first, alignment.test_frames - first);
     // Never past the frames found: a run expects every frame of its range. The range counts the
-    // reference's frames (frame_range.h): from its lead.
+    // reference's frames (frame_range.h).
     const long long common = std::min(found, shorter);
     if (common <= 0) {
         return std::nullopt;
     }
-    return ComparedRange{leads->source, leads->source + common, true};
+    return ComparedRange{reference_first, reference_first + common, true};
+}
+
+bool compares_masters(const Alignment& alignment) {
+    const bool lined_up =
+        alignment.outcome == Alignment::Outcome::aligned || alignment.outcome == Alignment::Outcome::offset;
+    const auto at_offset = [&alignment](const AlignmentCheck& check) { return check.offset == alignment.offset; };
+    return lined_up && std::ranges::any_of(alignment.checks, [&](const AlignmentCheck& check) {
+               return at_offset(check) && check.by_agreement;
+           }) && std::ranges::none_of(alignment.checks, [&](const AlignmentCheck& check) {
+               return at_offset(check) && check.passed && !check.by_agreement;
+           });
 }
 
 std::string alignment_message(const Alignment& alignment) {
     // Times and numbers only in what changes, so that the window finds each sentence among its
     // translations (tr_message); the frames are in the JSON.
     const double fps = alignment.fps;
+    const bool lined_up =
+        alignment.outcome == Alignment::Outcome::aligned || alignment.outcome == Alignment::Outcome::offset;
+    const std::string scored = format_hms(fps > 0 ? static_cast<double>(alignment.common_frames) / fps : 0.0, 3);
+    // A part left out (another opening or ending): said first, the offset is in the leads.
+    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    const long long head_left = leads && alignment.head_frames > leads->test ? alignment.head_frames : 0;
+    const long long tail_left = lined_up ? alignment.tail_frames : 0;
+    // Another release with a part left out: both said, the part first.
+    const std::string masters_said =
+        compares_masters(alignment) ? " Its pictures differ more than an encode's would: another release, it "
+                                      "seems, so the scores compare the two masters."
+                                    : "";
+    // A part's edge to a tenth of a second: half a second of other pictures is not "0:00:00".
+    const auto tenths = [fps](long long frame) {
+        return format_hms(fps > 0 ? static_cast<double>(frame) / fps : 0.0, 1);
+    };
+    if (lined_up && head_left > 0 && tail_left > 0) {
+        return "Its opening, up to " + tenths(head_left) + ", and its ending, from " +
+               tenths(alignment.test_frames - tail_left) +
+               ", don't line up with the reference's and are left out; between them it lines up with the "
+               "reference. The rest is scored: " + scored + "." + masters_said;
+    }
+    if (lined_up && head_left > 0) {
+        return "Its opening, up to " + tenths(head_left) +
+               ", doesn't line up with the reference's (another logo, or frames added or dropped) and is left "
+               "out; after it, it lines up with the reference. The rest is scored: " + scored + "." + masters_said;
+    }
+    if (lined_up && tail_left > 0) {
+        return "Its ending, from " + tenths(alignment.test_frames - tail_left) +
+               ", doesn't line up with the reference's (another ending, or frames added or dropped) and is left "
+               "out; before it, it lines up with the reference. The rest is scored: " + scored + "." + masters_said;
+    }
+    // Confirmed by the windows agreeing, below an encode's PSNR: two releases' masters, said plainly.
+    if (lined_up && compares_masters(alignment)) {
+        const std::string masters = "its pictures differ more than an encode's would: another release, it seems, "
+                                    "so the scores compare the two masters. The common length is scored: " +
+                                    scored + ".";
+        if (alignment.offset > 0) {
+            return "Starts " + seconds_text(alignment.offset, fps) +
+                   " later than the reference and lines up after that, but " + masters;
+        }
+        if (alignment.offset < 0) {
+            return "Starts " + seconds_text(alignment.offset, fps) +
+                   " earlier than the reference and lines up after that, but " + masters;
+        }
+        return "Lines up with the reference from the start, but " + masters;
+    }
     switch (alignment.outcome) {
         case Alignment::Outcome::aligned: {
             const long long tail = alignment.reference_frames - alignment.test_frames;
@@ -450,6 +511,43 @@ std::optional<long long> content_end(const Fingerprints& prints, long long run, 
         }
     }
     return std::nullopt;
+}
+
+std::vector<signed char> frame_states(const Fingerprints& test, const Fingerprints& reference, long long offset,
+                                      const AlignmentOptions& options) {
+    std::vector<signed char> states(static_cast<std::size_t>(std::max(0LL, test.count())), 0);
+    if (test.width != reference.width || test.height != reference.height || test.count() == 0) {
+        return states;
+    }
+    const Prepared t = prepare(test);
+    const Prepared r = prepare(reference);
+    const std::vector<bool> test_content = content_frames(test, options);
+    const std::vector<bool> reference_content = content_frames(reference, options);
+    const std::size_t n = t.size;
+    // Detail enough to tell pictures apart: a dim scene's or a fade's fingerprint is mostly an encode's noise.
+    const double clear = options.frame_detail * options.frame_detail * static_cast<double>(n);
+    for (long long frame = test.first; frame < test.end(); ++frame) {
+        const long long other = frame - offset;
+        if (other < reference.first || other >= reference.end()) {
+            continue;  // nothing of the reference's there
+        }
+        const auto tk = static_cast<std::size_t>(frame - test.first);
+        const auto rk = static_cast<std::size_t>(other - reference.first);
+        signed char& state = states[tk];
+        if (test_content[tk] != reference_content[rk]) {
+            // A still card or a held picture against the film's moving pictures, or the other way.
+            const bool moving_clear = test_content[tk] ? t.picture_energy[tk] >= clear : r.picture_energy[rk] >= clear;
+            state = moving_clear ? -1 : 0;
+            continue;
+        }
+        if (!test_content[tk] || t.picture_energy[tk] < clear || r.picture_energy[rk] < clear) {
+            continue;  // black, stills, or too little detail on either side: says nothing
+        }
+        const double energy = static_cast<double>(t.picture_energy[tk]) + r.picture_energy[rk];
+        const double spatial = 2.0 * dot(t.picture.data() + tk * n, r.picture.data() + rk * n, n) / energy;
+        state = spatial >= options.frame_match ? 1 : -1;
+    }
+    return states;
 }
 
 WindowMatch match_window(const Fingerprints& test, long long test_first, long long test_end,
@@ -692,7 +790,10 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         return match_in(place, block, t0, t1, reference, center, range);
     };
 
-    // The start: past black and stills to content, then a window.
+    // The start: past black and stills to content, then a window. Its fingerprints are kept: the first
+    // frames' pictures are checked one by one once the offset is known (frame_states).
+    Fingerprints start_test;
+    Fingerprints start_reference;
     const auto start_chain = [&] {
         std::optional<long long> found;
         const Fingerprints block = read(cancel, AlignSide::test, 0, skip + window, w, h, [&](const Fingerprints& so_far) {
@@ -707,11 +808,16 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         }
         const long long t0 = found.value_or(0);
         const long long t1 = std::min(t0 + window, block.end());
-        return match_at("start", block, t0, t1, 0, reach);
+        const FrameSpan span = reference_span(t0, t1, 0, reach);
+        start_reference = read(cancel, AlignSide::reference, span.first, span.max_frames, w, h, nullptr);
+        start_test = block;
+        return match_in("start", block, t0, t1, start_reference, 0, reach);
     };
     // The end (back past black and stills from the shorter length's end), and the middle windows, each video
     // read once for all of them: a video read from its start for want of a seek is decoded once.
     std::vector<WindowMatch> interior;
+    Fingerprints end_test;  // the end's read, kept as the start's is
+    Fingerprints end_reference;
     // Its own token: where the start chain fails, its reads are ended, not waited for to the end.
     CancelToken end_cancel = cancel.child();
     const auto end_chain = [&] {
@@ -744,6 +850,8 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             wanted.push_back(reference_span(blocks[i].first, blocks[i].end(), 0, reach));
         }
         const std::vector<Fingerprints> references = read_spans(end_cancel, AlignSide::reference, wanted, w, h, nullptr);
+        end_test = block;
+        end_reference = references.front();
         for (std::size_t i = 1; i < blocks.size(); ++i) {
             interior.push_back(match_in(middles[i - 1].first, blocks[i], blocks[i].first, blocks[i].end(),
                                         references[i], 0, reach));
@@ -833,6 +941,8 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     // Where the offset changes: windows between the last place in step and the first out of it, halving.
     std::optional<WindowMatch> left;
     std::optional<WindowMatch> right;
+    long long change_after = 0;   // the change's edges, as found: the first frame of the last window still at
+    long long change_before = 0;  // the left offset, and of the first at the right one
     if (start_found && apart) {
         left = start_found;
         for (const WindowMatch& match : interior) {  // the last middle window before it still in step
@@ -872,7 +982,62 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             }
         }
         alignment.drift_between = std::pair(low, high_end);
+        change_after = low;
+        change_before = high;
     }
+
+    // Another opening or ending: the middle windows all trusted at one offset (the body's), and the start's
+    // (or the end's) at another. The part before (after) the body is left out once it is found frame by
+    // frame, and the rest, in step, is what the checks confirm and what is scored.
+    std::optional<long long> middle_offset;
+    int middles_at = 0;
+    bool middles_apart = false;
+    long long first_middle = std::numeric_limits<long long>::max();
+    long long last_middle = std::numeric_limits<long long>::min();
+    for (const WindowMatch& match : interior) {
+        first_middle = std::min(first_middle, match.test_first);
+        last_middle = std::max(last_middle, match.test_first);
+        if (trusted(match)) {
+            middles_apart = middles_apart || (middle_offset && *middle_offset != match.offset);
+            middle_offset = middle_offset.value_or(match.offset);
+            ++middles_at;
+        }
+    }
+    const bool middles_agree = middle_offset && !middles_apart;
+    const bool head_differs = middles_agree && start_found && start_found->offset != *middle_offset &&
+                              start_found->test_first < first_middle;
+    const bool tail_differs = middles_agree && end_found && end_found->offset != *middle_offset &&
+                              end_found->test_first > last_middle;
+    // Both apart from the middle: two middle windows say where the body is, not one.
+    const bool part_differs = (head_differs || tail_differs) && (middles_at >= 2 || !(head_differs && tail_differs));
+    const long long body_offset = part_differs ? *middle_offset
+                                  : start_found ? start_found->offset
+                                  : end_found   ? end_found->offset
+                                                : 0;
+    // A window of the part left out: trusted at another offset than the body's, before the middle (the
+    // opening) or after it (the ending).
+    const auto in_part = [&](const WindowMatch& match) {
+        return part_differs && match.offset != body_offset &&
+               ((head_differs && match.test_first < first_middle) || (tail_differs && match.test_first > last_middle));
+    };
+    // The windows that agree on the body's offset, each place once (the 25 % and 75 % windows may be tried
+    // both as an end's further windows and as the middle's), and whether one is trusted at another.
+    std::vector<std::pair<long long, long long>> agreeing_at;
+    bool disagreeing = false;
+    for (const WindowMatch& match : alignment.windows) {
+        if (!trusted(match) || in_part(match)) {
+            continue;
+        }
+        if (match.offset != body_offset) {
+            disagreeing = true;
+        } else if (std::ranges::none_of(agreeing_at, [&match](const std::pair<long long, long long>& seen) {
+                       return match.test_first < seen.second && seen.first < match.test_end;
+                   })) {
+            agreeing_at.emplace_back(match.test_first, match.test_end);
+        }
+    }
+    const bool agreement =
+        !disagreeing && static_cast<long long>(agreeing_at.size()) >= static_cast<long long>(options.agreeing_windows);
 
     // The PSNR at each offset found, and beside it: each video's frames read once for all the checks.
     std::vector<WindowMatch> to_confirm;
@@ -886,8 +1051,20 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     confirming(start_found);
     confirming(end_found);
     confirming(apart);
-    bool confirmed = true;
+    // An end's window outside the part left out, checked above, says where the body is.
+    const bool end_in_body = (start_found && !in_part(*start_found)) || (end_found && !in_part(*end_found));
+    if (part_differs && !end_in_body) {
+        // No end in the body (both ends apart from it, or one apart and the other found nothing): a middle
+        // window confirms it (#369's review: one end apart and the other empty confirmed it by no check).
+        for (const WindowMatch& match : interior) {
+            if (trusted(match)) {
+                confirming(match);
+                break;
+            }
+        }
+    }
     bool apart_confirmed = false;
+    std::vector<std::size_t> body_checks;  // alignment.checks of the body's windows
     if (!to_confirm.empty()) {
         const long long frames = options.confirm_frames;
         std::vector<FrameSpan> test_spans;
@@ -910,39 +1087,90 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             check.psnr = luma_psnr(tests[i], references[i], check.test_first, frames, match.offset).value_or(0.0);
             check.psnr_before = luma_psnr(tests[i], references[i], check.test_first, frames, match.offset - 1);
             check.psnr_after = luma_psnr(tests[i], references[i], check.test_first, frames, match.offset + 1);
-            const double beside = std::max(check.psnr_before.value_or(0.0), check.psnr_after.value_or(0.0));
-            check.passed = check.psnr >= options.confirm_psnr && check.psnr >= beside + options.confirm_peak;
-            tell("Confirmed at " + match.place + ": PSNR " + format_fixed(check.psnr, 2) + " dB at " +
-                 signed_frames(match.offset) + " (" +
-                 (check.psnr_before ? format_fixed(*check.psnr_before, 2) : std::string("-")) + " at -1, " +
-                 (check.psnr_after ? format_fixed(*check.psnr_after, 2) : std::string("-")) + " at +1)" +
-                 (check.passed ? "" : ": not confirmed"));
+            check.passed = check.psnr >= options.confirm_psnr &&
+                           check.psnr >= std::max(check.psnr_before.value_or(0.0), check.psnr_after.value_or(0.0)) +
+                                             options.confirm_peak;
             alignment.checks.push_back(check);
             if (apart && match.place == apart->place && match.test_first == apart->test_first) {
                 apart_confirmed = check.passed;
-            } else {
-                confirmed = confirmed && check.passed;
+            } else if (!in_part(match)) {
+                body_checks.push_back(alignment.checks.size() - 1);
             }
+            // A check of the part left out (another opening or ending) says only how that part lines up.
         }
     }
+    // The windows agreeing, a check under an encode's PSNR passes on a clear peak: another release's master
+    // (compares_masters, where none passed at an encode's), or the check's frames on damage the comparison is
+    // made to find. A check with no peak either way (a logo, a still) then says nothing. Frames out of step
+    // near an end are the opening's and ending's frame by frame look's, below.
+    for (const std::size_t i : body_checks) {
+        AlignmentCheck& check = alignment.checks[i];
+        const double beside = std::max(check.psnr_before.value_or(0.0), check.psnr_after.value_or(0.0));
+        if (!check.passed && agreement && check.offset == body_offset &&
+            check.psnr >= beside + options.agreeing_peak) {
+            check.passed = true;
+            check.by_agreement = true;
+        }
+    }
+    for (AlignmentCheck& check : alignment.checks) {
+        const double beside = std::max(check.psnr_before.value_or(0.0), check.psnr_after.value_or(0.0));
+        check.flat = !check.passed && std::abs(check.psnr - beside) < options.confirm_peak;
+        tell("Confirmed at " + check.place + ": PSNR " + format_fixed(check.psnr, 2) + " dB at " +
+             signed_frames(check.offset) + " (" +
+             (check.psnr_before ? format_fixed(*check.psnr_before, 2) : std::string("-")) + " at -1, " +
+             (check.psnr_after ? format_fixed(*check.psnr_after, 2) : std::string("-")) + " at +1)" +
+             (check.by_agreement ? ": by its peak, the windows agreeing"
+              : check.passed     ? ""
+              : check.flat       ? ": not confirmed (no peak either way)"
+                                 : ": not confirmed"));
+    }
+    // The body confirmed: each of its checks passed, or, with the windows agreeing, says nothing while
+    // another passed.
+    const bool any_passed =
+        std::ranges::any_of(body_checks, [&alignment](std::size_t i) { return alignment.checks[i].passed; });
+    // No check of the body at all confirms nothing.
+    const bool confirmed = !body_checks.empty() && std::ranges::all_of(body_checks, [&](std::size_t i) {
+        const AlignmentCheck& check = alignment.checks[i];
+        return check.passed || (agreement && check.flat && any_passed);
+    });
 
     const bool any_hope = std::ranges::any_of(alignment.windows, [](const WindowMatch& match) {
         return match.verdict == WindowMatch::Verdict::trusted || match.verdict == WindowMatch::Verdict::ambiguous ||
                match.verdict == WindowMatch::Verdict::no_content;
     });
+    // A middle window trusted at one of the ends' offsets: the same film between them (two films sharing a
+    // studio's logos match at their ends alone, at offsets apart, and are no drift).
+    const bool middle_at_an_end =
+        start_found && end_found && std::ranges::any_of(interior, [&](const WindowMatch& match) {
+            return trusted(match) && (match.offset == start_found->offset || match.offset == end_found->offset);
+        });
+    const auto drift_of_the_ends = [&] {
+        alignment.outcome = Alignment::Outcome::drift;
+        alignment.offset = start_found->offset;
+        alignment.end_offset = end_found->offset;
+    };
     if (start_found && end_found && confirmed && apart && apart_confirmed) {
         // In step at both ends, out of step in the middle.
         alignment.outcome = Alignment::Outcome::drift;
         alignment.offset = left->offset;
         alignment.end_offset = apart->offset;
+    } else if (part_differs && confirmed) {
+        // Another opening or ending, the rest in step: the rest is scored, once the part is found.
+        alignment.offset = body_offset;
+        alignment.outcome = body_offset == 0 ? Alignment::Outcome::aligned : Alignment::Outcome::offset;
     } else if (start_found && end_found && confirmed && !apart) {
         alignment.offset = start_found->offset;
         if (start_found->offset == end_found->offset) {
             alignment.outcome = start_found->offset == 0 ? Alignment::Outcome::aligned : Alignment::Outcome::offset;
+        } else if (middle_at_an_end) {
+            drift_of_the_ends();
         } else {
-            alignment.outcome = Alignment::Outcome::drift;
-            alignment.end_offset = end_found->offset;
+            alignment.outcome = Alignment::Outcome::uncertain;
         }
+    } else if (start_found && end_found && start_found->offset != end_found->offset && middle_at_an_end) {
+        // Drift outranks "not sure": trusted at both ends, at offsets apart, a middle window at one of them,
+        // the two don't line up all through, whatever the checks said (a drift is not scored either way).
+        drift_of_the_ends();
     } else if (any_hope) {
         // Nothing sure, or a middle window at another offset that its check did not confirm.
         alignment.outcome = Alignment::Outcome::uncertain;
@@ -952,11 +1180,153 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     } else {
         alignment.outcome = Alignment::Outcome::no_match;
     }
-    if (common_length_safe(alignment)) {
+
+    // The opening and the ending, frame by frame at the offset found, on every pair that lines up: the
+    // frames up to the last run of frames whose pictures differ (another logo, a card, other pictures), until
+    // the two have matched for long enough to be the film's; the same from the end back. Read further than
+    // the ends' windows where it goes on, as far as part_share of the video: past that it is no opening.
+    const long long part = std::llround(options.part_share * static_cast<double>(shorter_now));
+    const long long least = std::max(3LL, run / 2);     // a run of mismatches: not a flash or damaged frames
+    const long long settle = std::max(2 * run, window / 2);  // matching that long: the film, in step
+    struct Edge {
+        long long frame = 0;   // the first frame of the body (an opening's end), or the end of it (an ending's start)
+        bool settled = false;  // the frames matched for `settle` frames after (before) it
+    };
+    const auto read_pair = [&](long long first, long long count, long long offset) {
+        Fingerprints test_part = read(cancel, AlignSide::test, first, count, w, h, nullptr);
+        Fingerprints reference_part =
+            read(cancel, AlignSide::reference, std::max(0LL, first - offset), count, w, h, nullptr);
+        return std::pair(std::move(test_part), std::move(reference_part));
+    };
+    // Where nothing was known to differ (no halving found a part), a look whose first window (the start's,
+    // or the end's) saw no run of differing frames stops there: an opening that is dim, a fade or low in
+    // detail says nothing frame by frame and never settles, and reading on window after window could take a
+    // tenth of the film, each window a read of its own (#369's review).
+    const auto opening = [&](long long from, long long offset) {
+        Edge edge{from, false};
+        long long missing = 0;
+        long long matching = 0;
+        long long at = from;
+        bool first_read = true;
+        while (at < std::max(from, part) + settle) {
+            if (!first_read && from == 0 && edge.frame == from) {
+                break;  // nothing differed through the first window
+            }
+            Fingerprints test_part;
+            Fingerprints reference_part;
+            if (first_read && start_test.count() > 0 && at >= start_test.first && at < start_test.end()) {
+                test_part = start_test;
+                reference_part = start_reference;
+            } else {
+                reads.plan_more(2);
+                std::tie(test_part, reference_part) = read_pair(at, window, offset);
+            }
+            first_read = false;
+            if (test_part.end() <= at) {
+                break;  // the video's end
+            }
+            const std::vector<signed char> states = frame_states(test_part, reference_part, offset, options);
+            for (long long frame = at; frame < test_part.end(); ++frame) {
+                const signed char state = states[static_cast<std::size_t>(frame - test_part.first)];
+                if (state > 0) {
+                    missing = 0;
+                    if (++matching >= settle) {
+                        edge.settled = true;
+                        return edge;
+                    }
+                } else if (state < 0) {
+                    matching = 0;
+                    if (++missing >= least) {
+                        edge.frame = frame + 1;
+                    }
+                }
+            }
+            at = test_part.end();
+        }
+        return edge;
+    };
+    const auto ending = [&](long long to, long long offset) {
+        Edge edge{to, false};
+        long long missing = 0;
+        long long matching = 0;
+        long long at = to;
+        bool first_read = true;
+        const long long lowest = std::min(to, shorter_now - part) - settle;
+        while (at > std::max(0LL, lowest)) {
+            if (!first_read && to == alignment.test_frames && edge.frame == to) {
+                break;  // nothing differed through the first window
+            }
+            Fingerprints test_part;
+            Fingerprints reference_part;
+            if (first_read && end_test.count() > 0 && at > end_test.first && at <= end_test.end()) {
+                test_part = end_test;
+                reference_part = end_reference;
+            } else {
+                reads.plan_more(2);
+                const long long first = std::max(0LL, at - window);
+                std::tie(test_part, reference_part) = read_pair(first, at - first, offset);
+            }
+            first_read = false;
+            if (test_part.count() == 0 || test_part.first >= at) {
+                break;
+            }
+            const std::vector<signed char> states = frame_states(test_part, reference_part, offset, options);
+            for (long long frame = std::min(at, test_part.end()) - 1; frame >= test_part.first; --frame) {
+                const signed char state = states[static_cast<std::size_t>(frame - test_part.first)];
+                if (state > 0) {
+                    missing = 0;
+                    if (++matching >= settle) {
+                        edge.settled = true;
+                        return edge;
+                    }
+                } else if (state < 0) {
+                    matching = 0;
+                    if (++missing >= least) {
+                        edge.frame = frame;
+                    }
+                }
+            }
+            at = test_part.first;
+        }
+        return edge;
+    };
+    if (alignment.outcome == Alignment::Outcome::aligned || alignment.outcome == Alignment::Outcome::offset) {
+        // Where the windows found the part at another offset and the halving narrowed it down, the part runs
+        // at least to where the halving last saw that offset: the frame by frame look starts there.
+        const bool halved = alignment.drift_between && left && right && left->offset != right->offset;
+        const long long head_from =
+            head_differs && halved && left->offset != body_offset && right->offset == body_offset ? change_after : 0;
+        const long long tail_to = std::min(
+            alignment.test_frames,
+            tail_differs && halved && left->offset == body_offset && right->offset != body_offset ? change_before
+                                                                                                  : alignment.test_frames);
+        const Edge head = opening(head_from, alignment.offset);
+        const Edge tail = ending(tail_to, alignment.offset);
+        // Found: settled, or nothing differing seen where nothing was known to (black and stills alone).
+        const bool head_found = head.settled || (head_from == 0 && head.frame == 0);
+        const bool tail_found = tail.settled || (tail_to == alignment.test_frames && tail.frame == tail_to);
+        if (!head_found || !tail_found || head.frame >= tail.frame) {
+            // Out of step further than an opening or ending goes, or the film never settled: not lined up.
+            if (start_found && end_found && start_found->offset != end_found->offset && middle_at_an_end) {
+                drift_of_the_ends();
+            } else {
+                alignment.outcome = Alignment::Outcome::uncertain;
+            }
+        } else {
+            alignment.head_frames = head.frame;
+            alignment.tail_frames = std::max(0LL, alignment.test_frames - tail.frame);
+        }
+    }
+    if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
+        // The test frames scored: after its lead and any opening left out, up to the frames both have and
+        // any ending left out.
+        const long long scored_first = std::max(leads->test, alignment.head_frames);
+        const long long scored_end = std::min(leads->test + std::min(alignment.reference_frames - leads->source,
+                                                                     alignment.test_frames - leads->test),
+                                              alignment.test_frames - alignment.tail_frames);
+        alignment.common_frames = std::max(0LL, scored_end - scored_first);
+    } else if (common_length_safe(alignment)) {
         alignment.common_frames = std::max(0LL, std::min(alignment.reference_frames, alignment.test_frames));
-    } else if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
-        alignment.common_frames = std::max(
-            0LL, std::min(alignment.reference_frames - leads->source, alignment.test_frames - leads->test));
     }
     tell(alignment_message(alignment));
     alignment.seconds = seconds_since(began);
@@ -1237,7 +1607,9 @@ nlohmann::ordered_json alignment_json(const Alignment& alignment) {
                               {"psnr_y", rounded(check.psnr, 3)},
                               {"psnr_y_offset_minus_1", optional(check.psnr_before)},
                               {"psnr_y_offset_plus_1", optional(check.psnr_after)},
-                              {"passed", check.passed}});
+                              {"passed", check.passed},
+                              {"by_agreement", check.by_agreement},
+                              {"flat", check.flat}});
     }
     return Json{{"outcome", outcome_word(alignment.outcome)},
                 {"message", alignment_message(alignment)},
@@ -1254,6 +1626,8 @@ nlohmann::ordered_json alignment_json(const Alignment& alignment) {
                 {"test_frames", alignment.test_frames},
                 {"test_frames_counted", alignment.test_counted},
                 {"common_frames", alignment.common_frames},
+                {"head_frames", alignment.head_frames},
+                {"tail_frames", alignment.tail_frames},
                 {"windows", windows},
                 {"checks", checks},
                 {"seconds", rounded(alignment.seconds, 3)}};
@@ -1291,6 +1665,8 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json) {
         alignment.test_frames = json.at("test_frames").get<long long>();
         alignment.test_counted = json.at("test_frames_counted").get<bool>();
         alignment.common_frames = json.at("common_frames").get<long long>();
+        alignment.head_frames = json.value("head_frames", 0LL);
+        alignment.tail_frames = json.value("tail_frames", 0LL);
         for (const nlohmann::json& item : json.at("windows")) {
             WindowMatch match;
             match.place = item.at("place").get<std::string>();
@@ -1333,6 +1709,8 @@ std::optional<Alignment> alignment_from_json(const nlohmann::json& json) {
                 check.psnr_after = item.at("psnr_y_offset_plus_1").get<double>();
             }
             check.passed = item.at("passed").get<bool>();
+            check.by_agreement = item.value("by_agreement", false);
+            check.flat = item.value("flat", false);
             alignment.checks.push_back(check);
         }
         return alignment;
@@ -1373,7 +1751,9 @@ std::string alignment_key(const std::string& reference_hash, const std::string& 
          << format_fixed(options.good, 4) << "|" << format_fixed(options.margin, 4) << "|"
          << format_fixed(options.promising, 4) << "|" << options.far_frames << "|" << format_fixed(options.detail, 4)
          << "|" << format_fixed(options.motion, 4) << "|" << format_fixed(options.confirm_psnr, 4) << "|"
-         << format_fixed(options.confirm_peak, 4);
+         << format_fixed(options.confirm_peak, 4) << "|" << options.agreeing_windows << "|"
+         << format_fixed(options.agreeing_peak, 4) << "|" << format_fixed(options.part_share, 4) << "|"
+         << format_fixed(options.frame_match, 4) << "|" << format_fixed(options.frame_detail, 4);
     const std::string bytes = text.str();
     Sha256 hash;
     hash.update(bytes.data(), bytes.size());

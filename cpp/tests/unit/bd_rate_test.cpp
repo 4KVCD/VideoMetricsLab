@@ -297,6 +297,30 @@ TEST(BdRate, RatesAPartByItsOwnBitrate) {
     EXPECT_TRUE(table.encodes[0].whole_file_video.empty());  // the part's video packets alone
 }
 
+// #365's review: a variable frame rate. Scoring counts every frame decoded, whatever its time; a part of a
+// test that ran at 24 fps, then dropped every fifth frame (19.2 fps), was taken by its times at 24 fps and
+// timed as its frames over 24: 25 % high where frames were dropped. Its frames are now those of their place
+// in the whole stream, timed by their times; a read of only some packets tells where its times don't hold.
+TEST(BdRate, AVariableFrameRatesPartIsRatedByItsOwnFramesAndTimes) {
+    BitrateData stream;
+    double time = 0;
+    for (int frame = 0; frame < 240; ++frame) {
+        stream.times.push_back(std::round(time * 1000) / 1000);  // Matroska's milliseconds
+        stream.durations.push_back(0.042);
+        stream.sizes.push_back(1000);
+        stream.keyframes.push_back(frame == 0);
+        // 24 fps for 120 frames, then four frames each 5/24 s (every fifth dropped): 19.2 fps.
+        time += frame < 120 ? 1.0 / 24 : 1.25 / 24;
+    }
+    // 96 frames of the slow stretch last 5 s: 96,000 bytes in 5 s.
+    EXPECT_EQ(part_bit_rate(stream, 120, 216, 24.0), 153600);
+    // At 24 fps: 24,000 bytes in 1 s.
+    EXPECT_EQ(part_bit_rate(stream, 24, 48, 24.0), 192000);
+    // A read of some packets: their times hold where the rate does, not where frames were dropped.
+    EXPECT_EQ(frames_at_times(stream, 24, 48, 24.0, 0.0), 24);
+    EXPECT_NE(frames_at_times(stream, 144, 168, 24.0, 0.0), 24);
+}
+
 // A JSON file's encodes: a results document's videos (the command line's
 // --json, a --batch's, Export results'), or a run file's one video; a CSV
 // file as read_rate_table reads it.

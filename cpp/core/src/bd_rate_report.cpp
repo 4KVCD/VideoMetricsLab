@@ -1,6 +1,7 @@
 #include "vml/bd_rate_report.h"
 
 #include <algorithm>
+#include <numeric>
 #include <cmath>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -604,44 +605,62 @@ std::optional<long long> part_bit_rate(const BitrateData& data, long long first,
         return std::nullopt;
     }
     const double base = first_frame_time_given.value_or(first_frame_time(data));
+    // The packets in presentation order (by their times), from the first frame shown.
+    std::vector<std::size_t> order(data.times.size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::ranges::stable_sort(order, [&data](std::size_t a, std::size_t b) { return data.times[a] < data.times[b]; });
+    const auto shown = std::ranges::find_if(order, [&data, base](std::size_t i) { return data.times[i] >= base; });
+    std::vector<std::size_t> frames_shown(shown, order.end());
+    // Each packet's frame: by its place (the whole stream, as scoring counts frames: a variable frame rate
+    // too), or by its time where `data` is some of the stream's packets.
+    const auto frame_of = [&](std::size_t place) {
+        return first_frame_time_given && fps > 0
+                   ? std::llround((data.times[frames_shown[place]] - base) * fps)
+                   : static_cast<long long>(place);
+    };
     long long bytes = 0;
-    double seconds = 0;
-    long long frames = 0;
-    std::optional<double> earliest;
-    std::optional<double> latest;
-    // Counted once, not per packet (#365's review: a whole film's packets made that quadratic).
-    const long long hidden = fps > 0 ? 0
-                                     : static_cast<long long>(std::ranges::count_if(
-                                           data.times, [base](double time) { return time < base; }));
-    for (std::size_t i = 0; i < data.times.size(); ++i) {
-        // The packet's frame: by its time where the rate is known, else by its place after the hidden ones.
-        const long long frame =
-            fps > 0 ? std::llround((data.times[i] - base) * fps) : static_cast<long long>(i) - hidden;
-        if (frame < first || frame >= end) {
-            continue;
+    std::optional<std::size_t> part_first;
+    std::optional<std::size_t> after_part;  // the place of the first frame after the part
+    for (std::size_t place = 0; place < frames_shown.size(); ++place) {
+        const long long frame = frame_of(place);
+        if (frame >= end) {
+            after_part = place;
+            break;
         }
-        bytes += data.sizes[i];
-        seconds += data.durations[i];
-        ++frames;
-        earliest = std::min(earliest.value_or(data.times[i]), data.times[i]);
-        latest = std::max(latest.value_or(data.times[i]), data.times[i]);
+        if (frame >= first) {
+            part_first = part_first.value_or(place);
+            bytes += data.sizes[frames_shown[place]];
+        }
     }
-    if (frames == 0) {
+    if (!part_first) {
         return std::nullopt;
     }
-    if (fps > 0) {
-        // The frames last a frame each: a container's durations may be rounded (Matroska holds them to the
-        // millisecond: 0.042 s for 1/24 s), which put a part's rate 0.8 % low at 24 fps.
-        seconds = static_cast<double>(frames) / fps;
-    }
-    if (seconds <= 0 && frames > 1) {
-        // No durations: from the first frame's start to the last's.
-        seconds = (*latest - *earliest) * static_cast<double>(frames) / static_cast<double>(frames - 1);
+    // From its first frame's time to the next frame's: a container's times may be rounded (Matroska holds them
+    // to the millisecond), once over the part, where its durations were rounded once a frame (0.042 s for
+    // 1/24 s put a part 0.8 % low). The stream's last frame lasts a frame at a known rate, else its duration.
+    const double start = data.times[frames_shown[*part_first]];
+    double seconds = 0;
+    if (after_part) {
+        seconds = data.times[frames_shown[*after_part]] - start;
+    } else {
+        const std::size_t last = frames_shown.back();
+        seconds = data.times[last] - start + (fps > 0 ? 1.0 / fps : data.durations[last]);
     }
     if (seconds <= 0) {
         return std::nullopt;
     }
     return std::llround(static_cast<double>(bytes) * 8 / seconds);
+}
+
+long long frames_at_times(const BitrateData& data, long long first, long long end, double fps,
+                          double first_frame_time) {
+    if (fps <= 0) {
+        return 0;
+    }
+    return static_cast<long long>(std::ranges::count_if(data.times, [&](double time) {
+        const long long frame = std::llround((time - first_frame_time) * fps);
+        return time >= first_frame_time && frame >= first && frame < end;
+    }));
 }
 
 std::string rate_refusal_reason(RateRefusal refusal) {

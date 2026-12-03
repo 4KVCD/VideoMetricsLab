@@ -448,5 +448,461 @@ TEST(ContentAlignment, AnAlignedLongerTestSaysTheReferencesRealLength) {
               "scored: 0:01:25.000.");
 }
 
+// Step 3: pressings, 2026-12-01's real pairs made up.
+
+// Another release's master: the test's pictures with a fixed grain of +-`grain` levels over them, as another
+// master's grading and grain differ from the reference's: the fingerprints still match, the PSNR at the offset
+// is an encode's least or lower.
+Alignment align_other_master(const Video& reference, const Video& test, int grain) {
+    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
+                                         const std::function<bool(const Fingerprints&)>& enough,
+                                         const std::function<void(double)>&) {
+        Fingerprints prints =
+            read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
+        if (side == AlignSide::test) {
+            const std::size_t size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+            for (std::size_t i = 0; i < prints.luma.size(); ++i) {
+                const std::size_t at = i % size;  // the same grain in every frame, by place in the picture
+                const int x = static_cast<int>(at % static_cast<std::size_t>(width)) * 16 / width;
+                const int y = static_cast<int>(at / static_cast<std::size_t>(width)) * 9 / height;
+                const int noise = static_cast<int>(sample(-7, x, y)) * (2 * grain + 1) / 256 - grain;
+                prints.luma[i] = static_cast<std::uint8_t>(std::clamp(prints.luma[i] + noise, 0, 255));
+            }
+        }
+        return prints;
+    };
+    return align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
+                      static_cast<long long>(test.size()), 32, 18, small_options(), CancelToken());
+}
+
+// Pair 9: another release, 12 frames later throughout (24 in the real pair), every window agreeing; its PSNR at the offset under
+// 22 dB but well above its neighbours'. Scored at the offset, and said to compare the two masters.
+TEST(ContentAlignment, AnotherReleaseAgreeingAtEveryWindowIsScoredAsComparingMasters) {
+    const Alignment alignment = align_other_master(film(0, 1200), with(film(5000, 12), film(0, 1200)), 70);
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, 12);
+    ASSERT_FALSE(alignment.checks.empty());
+    for (const AlignmentCheck& check : alignment.checks) {
+        EXPECT_LT(check.psnr, 22.0) << check.place;  // under the bar: passed by agreement
+        EXPECT_TRUE(check.passed && check.by_agreement) << check.place;
+    }
+    EXPECT_TRUE(alignment_message(alignment).starts_with(
+        "Starts 1.2 s later than the reference and lines up after that, but its pictures differ more than an "
+        "encode's would"))
+        << alignment_message(alignment);
+}
+
+// Pair 1 made up: another release with frames dropped partway: the ends trusted at offsets apart, the checks
+// under the bar and the windows not agreeing. A drift, not "not sure".
+TEST(ContentAlignment, EndsAtOffsetsApartAreADriftEvenUnconfirmed) {
+    const Alignment alignment = align_other_master(film(0, 1200), with(film(0, 600), film(612, 588)), 70);
+    EXPECT_EQ(alignment.outcome, Alignment::Outcome::drift) << alignment_message(alignment);
+    ASSERT_TRUE(alignment.end_offset);
+    EXPECT_EQ(*alignment.end_offset, -12);
+}
+
+// Pair 7: the same logos, then 15 frames the reference hasn't (another studio's card), then the film:
+// the start at offset 0, the rest at +15. The opening is left out and the rest scored at +15.
+TEST(ContentAlignment, AnotherOpeningIsLeftOutAndTheRestScored) {
+    const Video logos = film(9000, 100);
+    const Alignment alignment =
+        align(with(logos, film(0, 3000)), with(with(logos, film(7000, 15)), film(0, 3000)));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, 15);
+    EXPECT_GE(alignment.head_frames, 115);  // past the card
+    EXPECT_LE(alignment.head_frames, 310);  // within the first tenth
+    const std::optional<ComparedRange> range = aligned_range(alignment, video_of(310.0), video_of(311.5));
+    ASSERT_TRUE(range);
+    EXPECT_EQ(range->start, alignment.head_frames - 15);  // the reference's frame beside the test's first scored
+    EXPECT_EQ(range->end, 3100);
+    EXPECT_TRUE(alignment_message(alignment).starts_with("Its opening, up to "))
+        << alignment_message(alignment);
+}
+
+// Pair 5 made up: a frame dropped near the end: the rest, in step, is scored, the ending left out.
+TEST(ContentAlignment, AFrameDroppedNearTheEndLeavesOutTheEndingAndScoresTheRest) {
+    const Alignment alignment = align(film(0, 3000), with(film(0, 2850), film(2851, 149)));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
+    EXPECT_GE(alignment.tail_frames, 149);
+    EXPECT_LE(alignment.tail_frames, 300);
+    const std::optional<ComparedRange> range = aligned_range(alignment, video_of(300.0), video_of(299.9));
+    ASSERT_TRUE(range);
+    EXPECT_EQ(range->start, 0);
+    EXPECT_LE(range->end, 2850);  // no frame past the drop
+    EXPECT_FALSE(common_length_range(alignment, video_of(300.0), video_of(299.9)));
+    EXPECT_TRUE(alignment_message(alignment).starts_with("Its ending, from ")) << alignment_message(alignment);
+}
+
+// #365's review, nit 13: 6 frames of other pictures, then the reference from its frame 18 (offset -12): the 6
+// are left out, not scored against the reference's 12 to 17.
+TEST(ContentAlignment, OtherPicturesBeforeTheFilmAreLeftOutAtTheOffset) {
+    const Alignment alignment = align(film(0, 400), with(film(5000, 6), film(18, 382)));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, -12);
+    EXPECT_EQ(alignment.head_frames, 6);
+    EXPECT_EQ(aligned_range(alignment, video_of(40.0), video_of(38.8)), (ComparedRange{18, 400, true}));
+    EXPECT_TRUE(alignment_message(alignment).starts_with("Its opening, up to ")) << alignment_message(alignment);
+}
+
+// Found on the window check's clips: a logo of a repeating pattern (a test card) both have, then a card only the
+// test has: the start window says nothing sure, so the offset is found further in, and at it the logo's frames
+// match by chance. The card after them is still left out: the whole opening is looked at.
+TEST(ContentAlignment, ACardAfterALogoMatchingByChanceIsStillLeftOut) {
+    Video logo;
+    for (long long i = 0; i < 20; ++i) {
+        logo.push_back(9000 + i % 5);  // repeats every 5 frames: matches itself 15 frames on
+    }
+    const Alignment alignment =
+        align(with(logo, film(0, 1200)), with(with(logo, film(7000, 15)), film(0, 1200)));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, 15);
+    EXPECT_EQ(alignment.head_frames, 35);  // the logo's 20 and the card's 15: inside the start's read
+    EXPECT_TRUE(alignment_message(alignment).starts_with("Its opening, up to 0:00:03.5,"))
+        << alignment_message(alignment);
+}
+
+// ---------------------------------------------------------------------------
+// Found by an independent review of step 3 (2026-12-01).
+
+// The pairs a run would score for `alignment` (aligned_range and the leads): how many of them show
+// different pictures, or -1 where it gives no range. Says what it found.
+long long review3_wrong_pairs(const Video& reference, const Video& test, const Alignment& alignment,
+                              std::string* said = nullptr) {
+    const std::optional<AlignmentLeads> leads = alignment_leads(alignment);
+    const std::optional<ComparedRange> range =
+        aligned_range(alignment, video_of(static_cast<double>(reference.size()) / fps),
+                      video_of(static_cast<double>(test.size()) / fps));
+    std::string text = std::string(outcome_word(alignment.outcome)) + " offset " + std::to_string(alignment.offset) +
+                       " head " + std::to_string(alignment.head_frames) + " tail " +
+                       std::to_string(alignment.tail_frames) + " common " + std::to_string(alignment.common_frames) +
+                       ": " + alignment_message(alignment);
+    long long wrong = -1;
+    if (leads && range) {
+        wrong = 0;
+        long long first_wrong = -1;
+        for (long long r = range->start; r < range->end; ++r) {
+            const long long t = r - leads->source + leads->test;
+            const bool same = r >= 0 && t >= 0 && r < static_cast<long long>(reference.size()) &&
+                              t < static_cast<long long>(test.size()) &&
+                              reference[static_cast<std::size_t>(r)] == test[static_cast<std::size_t>(t)];
+            if (!same) {
+                ++wrong;
+                first_wrong = first_wrong < 0 ? r : first_wrong;
+            }
+        }
+        text += " | range " + std::to_string(range->start) + "-" + std::to_string(range->end) + " leads " +
+                std::to_string(leads->source) + "/" + std::to_string(leads->test) + " wrong " +
+                std::to_string(wrong) + " first at reference frame " + std::to_string(first_wrong);
+    }
+    if (said) {
+        *said = text;
+    }
+    return wrong;
+}
+
+// A reader of two videos where the frames of `dim` (by picture number) are low in contrast in both, and the
+// test's pictures have the fixed grain of align_other_master where `grain` is above 0.
+Alignment review3_align(const Video& reference, const Video& test, int grain,
+                        const std::function<bool(long long)>& dim = {}) {
+    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
+                                         const std::function<bool(const Fingerprints&)>& enough,
+                                         const std::function<void(double)>&) {
+        const Video& video = side == AlignSide::reference ? reference : test;
+        Fingerprints prints = read(video, first, max_frames, width, height, enough);
+        const std::size_t size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        for (std::size_t i = 0; i < prints.luma.size(); ++i) {
+            const long long picture = video[static_cast<std::size_t>(first) + i / size];
+            int value = prints.luma[i];
+            if (dim && picture >= 0 && dim(picture)) {
+                value = 128 + (value - 128) / 6;  // a dim scene: a standard deviation of about 12 levels
+            }
+            if (side == AlignSide::test && grain > 0) {
+                const std::size_t at = i % size;
+                const int x = static_cast<int>(at % static_cast<std::size_t>(width)) * 16 / width;
+                const int y = static_cast<int>(at / static_cast<std::size_t>(width)) * 9 / height;
+                value += static_cast<int>(sample(-7, x, y)) * (2 * grain + 1) / 256 - grain;
+            }
+            prints.luma[i] = static_cast<std::uint8_t>(std::clamp(value, 0, 255));
+        }
+        return prints;
+    };
+    return align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
+                      static_cast<long long>(test.size()), 32, 18, small_options(), CancelToken());
+}
+
+// Major 1. Another opening longer than the start's read (the start window and what is looked past
+// before it): the opening is said to end where the read ended, and the rest of it is scored against
+// the reference's other pictures. Here 10 s of other pictures, then the same film; the read is 4 s.
+TEST(ContentAlignment, Review3AnOpeningLongerThanTheStartsReadIsLeftOutToItsEnd) {
+    const Video reference = with(with(film(9000, 100), film(0, 3000)), film(8000, 20));
+    const Video test = with(film(7000, 100), film(0, 3000));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+    EXPECT_GE(alignment.head_frames, 100) << said;
+}
+
+// The same with the two openings of different lengths (11.5 s and 10 s): an offset of +15.
+TEST(ContentAlignment, Review3AnOpeningLongerThanTheStartsReadIsLeftOutToItsEndAtAnOffset) {
+    const Video reference = with(film(9000, 100), film(0, 3000));
+    const Video test = with(film(7000, 115), film(0, 3000));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+}
+
+// Major 2. An encode's own frames are taken for another opening: any run of frames in the start's
+// read whose fingerprints fall under frame_match leaves out everything before it. A dim scene 2 s in
+// (a fade), in a test whose pictures differ by +-20 levels (26.7 dB: its checks pass as an encode's).
+TEST(ContentAlignment, Review3ADimSceneOfAnEncodeIsNotAnotherOpening) {
+    const Video reference = film(0, 1200);
+    const Video test = with(film(5000, 12), film(0, 1200));
+    const Alignment alignment =
+        review3_align(reference, test, 20, [](long long picture) { return picture >= 20 && picture < 30; });
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    for (const AlignmentCheck& check : alignment.checks) {
+        EXPECT_TRUE(check.passed && !check.by_agreement) << check.place;  // an encode, by its PSNR
+    }
+    EXPECT_LE(alignment.head_frames, 12) << alignment_message(alignment);  // nothing but the lead
+    EXPECT_EQ(alignment.common_frames, 1200) << alignment_message(alignment);
+}
+
+// The same rule: 4 damaged frames 3 s into an encode (the frames a comparison is made to find) are
+// "another logo", and they and the 3 s before them are not scored.
+TEST(ContentAlignment, Review3DamagedFramesOfAnEncodeAreNotAnotherOpening) {
+    Video test = film(0, 390);
+    for (long long i = 30; i < 34; ++i) {
+        test[static_cast<std::size_t>(i)] = 5000 + i;
+    }
+    const Alignment alignment = align(film(0, 400), test);
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
+    EXPECT_EQ(alignment.head_frames, 0) << alignment_message(alignment);
+    EXPECT_EQ(alignment.common_frames, 390) << alignment_message(alignment);
+}
+
+// Major 3. With an ending left out, the opening is not looked at (differing_head is not run): other
+// pictures first, or an opening out of step, are scored. Step 3's own OtherPicturesBeforeTheFilm
+// pair with a frame dropped near the end.
+TEST(ContentAlignment, Review3TheOpeningIsLookedAtWhereAnEndingIsLeftOut) {
+    const Video reference = film(0, 3000);
+    const Video test = with(with(film(5000, 6), film(18, 2832)), film(2851, 149));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+    EXPECT_EQ(alignment.head_frames, 6) << said;
+}
+
+// The same, larger: frames added in the first 16 s (3 of black at 2.5 s, a picture held 8 frames at
+// 16 s), 9 more added near the end. Step 2's rules: a drift, not scored.
+TEST(ContentAlignment, Review3AnOpeningOutOfStepIsNotScoredWhereAnEndingIsLeftOut) {
+    const Video reference = film(0, 3168);
+    Video test = with(with(film(0, 25), repeat(-1, 3)), film(25, 137));
+    test = with(with(test, repeat(162, 8)), film(162, 2733));
+    test = with(with(test, film(60000, 9)), film(2895, 273));
+    AlignmentOptions options = small_options();
+    options.max_offset_seconds = 6;
+    const Alignment alignment = align(reference, test, options);
+    std::string said;
+    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+}
+
+// Major 4. An ending of other pictures (other logos after the film) is never left out: the end
+// window finds nothing, the window at 90 % is in step, and the pair "lines up from the start".
+TEST(ContentAlignment, Review3AnEndingOfOtherPicturesIsLeftOut) {
+    const Video reference = with(film(0, 3000), film(9000, 100));
+    const Video test = with(film(0, 3000), film(7000, 80));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+}
+
+// With another opening too (the usual pressing): step 2's rules said a drift and scored nothing;
+// now the opening is left out and "after it, it lines up", the 8 s of other pictures scored.
+TEST(ContentAlignment, Review3AnotherOpeningDoesNotScoreAnEndingOfOtherPictures) {
+    const Video logos = film(9000, 100);
+    const Video reference = with(with(logos, film(0, 3000)), film(9500, 100));
+    const Video test = with(with(with(logos, film(7000, 15)), film(0, 3000)), film(7500, 80));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_LE(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+}
+
+// Minor. Agreement counts a window twice: the 25 % and 75 % windows are tried as an end's further
+// windows and again as the middle's. Two windows trusted (black elsewhere) are "3 or more agreeing",
+// and checks at 16 dB pass.
+TEST(ContentAlignment, Review3AWindowCountsOnceAmongThoseAgreeing) {
+    Video reference = film(0, 1200);
+    for (long long i = 0; i < 1200; ++i) {
+        if (i < 240 || (i >= 560 && i < 660) || i >= 1000) {
+            reference[static_cast<std::size_t>(i)] = -1;
+        }
+    }
+    const Video test = with(repeat(-1, 12), reference);
+    const Alignment alignment = review3_align(reference, test, 70);
+    std::vector<long long> trusted_at;
+    for (const WindowMatch& match : alignment.windows) {
+        if (match.verdict == WindowMatch::Verdict::trusted &&
+            std::ranges::find(trusted_at, match.test_first) == trusted_at.end()) {
+            trusted_at.push_back(match.test_first);
+        }
+    }
+    ASSERT_EQ(trusted_at.size(), 2U);
+    for (const AlignmentCheck& check : alignment.checks) {
+        EXPECT_FALSE(check.by_agreement) << check.place << " at " << check.psnr << " dB";
+    }
+    EXPECT_EQ(alignment.outcome, Alignment::Outcome::uncertain) << alignment_message(alignment);
+}
+
+// Minor. A check that failed for the right reason passes by agreement: an encode (its other check
+// at 100 dB) with black added twice near the end, the 90 % window's check across the first of them at
+// 14.5 dB. Step 2's rules: "not sure". Now scored, the last 5 s out of step.
+// (Taken in step 3's fixes: a low check may still pass by agreement, a damaged frame being what a
+// comparison finds, but it doesn't say "another release" beside one at an encode's PSNR, and the frames
+// out of step near the end are the ending's frame by frame look's: none of them is scored.)
+TEST(ContentAlignment, Review3ACheckFarBelowTheOthersIsNotPassedByAgreement) {
+    const Video reference = film(0, 914);
+    Video test = with(with(film(0, 24), repeat(-1, 9)), film(24, 823));
+    test = with(with(test, repeat(-1, 10)), film(847, 15));
+    test = with(with(test, repeat(-1, 7)), film(862, 52));
+    AlignmentOptions options = small_options();
+    options.max_offset_seconds = 6;
+    const Alignment alignment = align(reference, test, options);
+    std::string said;
+    const long long wrong = review3_wrong_pairs(reference, test, alignment, &said);
+    EXPECT_FALSE(compares_masters(alignment)) << said;
+    EXPECT_LE(wrong, 0) << said;  // the 9 black frames in place of the film's, at most
+}
+
+// Minor. A still card (or a held picture) before the film is not left out: stills "say nothing".
+// Step 3's own OtherPicturesBeforeTheFilm pair with the 6 other frames a still.
+TEST(ContentAlignment, Review3AStillCardBeforeTheFilmIsLeftOut) {
+    const Video reference = film(0, 400);
+    const Video test = with(repeat(-2, 6), film(18, 382));
+    const Alignment alignment = align(reference, test);
+    std::string said;
+    EXPECT_EQ(review3_wrong_pairs(reference, test, alignment, &said), 0) << said;
+    EXPECT_EQ(alignment.head_frames, 6) << said;
+}
+
+// Minor. Another opening and another ending (both at offsets of their own) is a drift over the whole
+// film; the sentence for both ("Its opening, up to ..., and its ending, from ...") is never said.
+TEST(ContentAlignment, Review3AnotherOpeningAndAnotherEndingAreBothLeftOut) {
+    const Video logos = film(9000, 100);
+    const Video reference = with(logos, film(0, 3000));
+    const Video test = with(with(with(logos, film(7000, 15)), film(0, 2850)), film(2851, 149));
+    const Alignment alignment = align(reference, test);
+    EXPECT_NE(alignment.outcome, Alignment::Outcome::drift) << alignment_message(alignment);
+    EXPECT_GT(alignment.head_frames, 0);
+    EXPECT_GT(alignment.tail_frames, 0);
+}
+
+// Minor. Another opening is found only where the first halving window (beside the middle one, at
+// 50 %) is trusted: a black scene there, and the pair is a drift "between 0:00:00 and 0:05:10".
+TEST(ContentAlignment, Review3ABlackSceneAtTheMiddleDoesNotMakeAnotherOpeningADrift) {
+    const Video logos = film(9000, 100);
+    Video reference = with(logos, film(0, 3000));
+    Video test = with(with(logos, film(7000, 15)), film(0, 3000));
+    for (long long i = 1500; i < 1600; ++i) {
+        test[static_cast<std::size_t>(i)] = -1;
+        reference[static_cast<std::size_t>(i - 15)] = -1;
+    }
+    const Alignment alignment = align(reference, test);
+    EXPECT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_GT(alignment.head_frames, 0);
+}
+
+// Minor. The opening left out ends where the sixth halving window ends, a 64th of the film in, not
+// near where the pictures part: 11.5 s of opening in a 50 min film, 48.9 s left out.
+TEST(ContentAlignment, Review3TheOpeningLeftOutEndsNearWhereItDiffers) {
+    const Video logos = film(9000, 100);
+    const Alignment alignment =
+        align(with(logos, film(0, 30000)), with(with(logos, film(7000, 15)), film(0, 30000)));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_GE(alignment.head_frames, 115);
+    EXPECT_LE(alignment.head_frames, 115 + 2 * 40) << alignment_message(alignment);  // two windows' worth
+}
+
+// Nit. Another release with another opening: the message says the opening only, and nothing of the
+// scores comparing two masters (its checks passed by agreement, at 16 dB).
+TEST(ContentAlignment, Review3AnotherReleaseWithAnotherOpeningStillSaysItComparesMasters) {
+    const Video logos = film(9000, 100);
+    const Video reference = with(logos, film(0, 3000));
+    const Video test = with(with(logos, film(7000, 15)), film(0, 3000));
+    const Alignment alignment = review3_align(reference, test, 70);
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    ASSERT_TRUE(std::ranges::any_of(alignment.checks, [](const AlignmentCheck& check) { return check.by_agreement; }));
+    EXPECT_NE(alignment_message(alignment).find("another release"), std::string::npos)
+        << alignment_message(alignment);
+}
+
+// Held: a part left out, and checks by agreement or flat, read back from JSON as written.
+TEST(ContentAlignment, Review3HeldAPartLeftOutReadsBackFromJson) {
+    const Video logos = film(9000, 100);
+    const Alignment alignment =
+        review3_align(with(logos, film(0, 3000)), with(with(logos, film(7000, 15)), film(0, 3000)), 70);
+    const std::optional<Alignment> back = alignment_from_json(nlohmann::json::parse(alignment_json(alignment).dump()));
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->head_frames, alignment.head_frames);
+    EXPECT_EQ(back->tail_frames, alignment.tail_frames);
+    EXPECT_EQ(back->common_frames, alignment.common_frames);
+    ASSERT_EQ(back->checks.size(), alignment.checks.size());
+    for (std::size_t i = 0; i < back->checks.size(); ++i) {
+        EXPECT_EQ(back->checks[i].by_agreement, alignment.checks[i].by_agreement);
+        EXPECT_EQ(back->checks[i].flat, alignment.checks[i].flat);
+    }
+    EXPECT_EQ(alignment_message(*back), alignment_message(alignment));
+}
+
+// The review's unconfirmed "drift outranks not sure" on two films: the same studio's logos first and last
+// match at their ends alone, at offsets apart. Not "frames dropped": the middle is another film's.
+TEST(ContentAlignment, TwoFilmsSharingLogosAreNotADrift) {
+    const Video opening = film(9000, 60);
+    const Video closing = film(9500, 60);
+    const Video reference = with(with(opening, film(0, 1200)), closing);
+    const Video test = with(with(opening, film(20000, 1210)), closing);
+    const Alignment alignment = align(reference, test);
+    EXPECT_NE(alignment.outcome, Alignment::Outcome::drift) << alignment_message(alignment);
+    EXPECT_NE(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
+    EXPECT_NE(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+}
+
+// #369's review: a pair lined up from the start whose opening and ending are dark (or a fade, or low in
+// detail) says nothing frame by frame, so its look never settled and read window after window, each a read
+// of its own, as far as a tenth of the film. Nothing differing through the ends' own windows ends the look
+// there: it reads no more than those windows, and the pair is scored whole.
+TEST(ContentAlignment, ADarkOpeningAndEndingEndTheFrameLookAtTheirFirstWindow) {
+    const Video video = with(with(repeat(-1, 400), film(0, 3200)), repeat(-1, 400));
+    int reads = 0;
+    const FingerprintReader reader = [&](AlignSide, long long first, long long max_frames, int width,
+                                         int height, const std::function<bool(const Fingerprints&)>& enough,
+                                         const std::function<void(double)>&) {
+        ++reads;
+        return read(video, first, max_frames, width, height, enough);
+    };
+    const Alignment alignment = align_with(read_each(reader), fps, static_cast<long long>(video.size()),
+                                           static_cast<long long>(video.size()), 32, 18, small_options(),
+                                           CancelToken(), {}, {});
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::aligned) << alignment_message(alignment);
+    EXPECT_EQ(alignment.head_frames, 0);
+    EXPECT_EQ(alignment.tail_frames, 0);
+    // The windows' and checks' reads, and none of the look's past the ends' windows: it read 40 more before.
+    EXPECT_LE(reads, 40) << reads;
+}
+
+// #369's review: another opening, a middle window trusted, and the end's window finding nothing trusted (a
+// dark ending, over the end's own window and its 90 % and 75 % ones) left the body with no check at all,
+// which confirmed it. A middle window now confirms it.
+TEST(ContentAlignment, AnotherOpeningWithAnEmptyEndingIsConfirmedByAMiddleWindow) {
+    const Video logos = film(9000, 100);
+    const Video ending = repeat(-1, 1300);
+    const Alignment alignment = align(with(with(logos, film(0, 3000)), ending),
+                                      with(with(with(logos, film(7000, 15)), film(0, 3000)), ending));
+    ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
+    EXPECT_EQ(alignment.offset, 15);
+    EXPECT_TRUE(std::ranges::any_of(alignment.checks, [&alignment](const AlignmentCheck& check) {
+        return check.offset == alignment.offset && check.passed;
+    })) << alignment_message(alignment);
+}
+
 }  // namespace
 }  // namespace vml

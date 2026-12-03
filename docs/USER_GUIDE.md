@@ -419,6 +419,17 @@ and how far the check is. Then:
   **Lead** (Options), the length the two have in common after it becomes the
   row's **Range** (the reference's frames), and it is scored. The cell says *lined up: offset*, and the
   note says by how much it starts earlier or later.
+- **Lines up, but for its opening or ending** (another studio's logo or a card
+  before the film, other pictures after it, or frames out of step within the
+  first or last tenth of the film): the opening and the ending are looked at
+  frame by frame at the offset found, the part whose pictures differ is left
+  out of the **Range**, and the rest is scored. The cell says *lined up: part
+  left out*, and the note says up to (or from) when.
+- **Another release of the film** (another pressing: its own master, grading
+  or grain): where every window agrees on one offset, a clear PSNR peak
+  confirms it even below an encode's PSNR. It is scored, and the cell says
+  *lined up: another release*: the scores then compare the two masters, not
+  an encode with its source.
 - **Anything else** is not scored, and the row says what was found: that
   frames were dropped or added between two times, or that its pictures aren't
   in the reference at all.
