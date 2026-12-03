@@ -232,7 +232,7 @@ MainWindow::MainWindow(Settings settings, Session& session)
     const bool size = settings_.remember_window_size;
     const bool read = (position || size) && !settings_.window_geometry.empty() &&
                       restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
-    const bool restored = read && position && size;
+    [[maybe_unused]] const bool restored = read && position && size;  // used on Windows only
     if (read && position && !size) {
         // Where it was, at the default size for that screen: not maximized,
         // its corner kept.

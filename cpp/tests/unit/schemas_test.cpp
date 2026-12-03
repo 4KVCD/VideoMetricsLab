@@ -567,7 +567,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     VideoInfo test = reference;
     test.path = "Y:/vml-test/align-step1/aligned_short_end.mkv";
     test.duration = 77;
-    PairAlignment found{alignment, true, ComparedRange{0, 1848, true}, alignment_message(alignment)};
+    PairAlignment found{alignment, true, ComparedRange{0, 1848, true}, alignment_message(alignment), AlignmentLeads{}};
     const nlohmann::ordered_json lined_up = align_document(reference, test, "auto", found);
     EXPECT_EQ(lined_up["common_range_frames"], nlohmann::ordered_json::array({0, 1848}));
     EXPECT_EQ(lined_up["alignment"]["from_saved"], true);
@@ -577,7 +577,7 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     alignment.drift_between = std::pair(672LL, 1272LL);
     alignment.common_frames = 0;
     const nlohmann::ordered_json drift =
-        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, ""});
+        align_document(reference, test, "none", PairAlignment{alignment, false, std::nullopt, "", AlignmentLeads{}});
     EXPECT_TRUE(drift["common_range_frames"].is_null());
     EXPECT_EQ(schema_errors("align", drift), std::vector<std::string>{});
 

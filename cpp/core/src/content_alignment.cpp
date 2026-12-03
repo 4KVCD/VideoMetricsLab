@@ -35,14 +35,6 @@ using Clock = std::chrono::steady_clock;
 
 const app_log::Logger logger("vml.content_alignment");
 
-std::string with_thousands(long long number) {
-    std::string digits = std::to_string(std::llabs(number));
-    for (auto at = static_cast<long long>(digits.size()) - 3; at > 0; at -= 3) {
-        digits.insert(static_cast<std::size_t>(at), ",");
-    }
-    return (number < 0 ? "-" : "") + digits;
-}
-
 double seconds_since(Clock::time_point start) {
     return std::chrono::duration<double>(Clock::now() - start).count();
 }
