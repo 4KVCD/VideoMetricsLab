@@ -99,6 +99,12 @@ void RawKeyframes::scan_buffer(std::size_t added) {
     std::memmove(buffer_.data(), bytes + at, carried_);
 }
 
+void RawKeyframes::add_unit(std::int64_t offset, const std::vector<std::pair<int, std::uint8_t>>& nals) {
+    for (const auto& [type, first_payload_byte] : nals) {
+        on_nal(offset, type, first_payload_byte);
+    }
+}
+
 void RawKeyframes::on_nal(std::int64_t offset, int type, std::uint8_t first_payload_byte) {
     if (codec_ == RawCodec::vvc) {
         if (type == 19) {  // a picture header: a picture starts, its type comes with its first slice

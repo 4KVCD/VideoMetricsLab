@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -336,6 +337,237 @@ bool decodes_on_gpu(const AVCodec* codec) {
     }
 }
 #endif
+
+}  // namespace
+
+namespace {
+
+// The keyframes of an HEVC or VVC video in a container whose packets repeat
+// timestamps (always_counted_), whose frames are counted from its start:
+// each keyframe's place in the file, its time and the number of the first
+// frame a decoder starting there gives. Counted from the packets' NAL
+// headers, as a raw stream's are (raw_keyframes.h), without decoding; read
+// as far as a seek needs, once for the process. Without it, each seek back
+// decoded the file again from its start.
+class ContainerKeyframes {
+public:
+    struct Start {
+        std::int64_t place = 0;  // the keyframe packet's place in the file
+        std::int64_t time = 0;   // its time, in its stream's time base
+        std::int64_t first_output = 0;
+    };
+
+    ContainerKeyframes(std::filesystem::path path, RawCodec codec) : path_(std::move(path)), counting_("", codec), codec_(codec) {}
+    ~ContainerKeyframes() { close(); }
+    ContainerKeyframes(const ContainerKeyframes&) = delete;
+    ContainerKeyframes& operator=(const ContainerKeyframes&) = delete;
+
+    // The last keyframe from which decoding gives frame `frame`, reading the
+    // file's packets further as needed. Nothing when they cannot be read or
+    // counted, or `stop` says to stop (asked between packets).
+    std::optional<Start> start_for(std::int64_t frame, const std::function<bool()>& stop) {
+        const std::lock_guard lock(mutex_);
+        const auto known = [&] {
+            const std::vector<RawKeyframe>& keys = counting_.keyframes();
+            return !keys.empty() && keys.back().first_output > frame;
+        };
+        bool stopped = false;
+        while (!failed_ && !ended_ && counting_.usable() && !known()) {
+            if (stop()) {
+                stopped = true;
+                break;
+            }
+            read_packet();
+        }
+        // Open only while read: an open file could not be deleted or
+        // written again on Windows.
+        close();
+        if (stopped || failed_ || !counting_.usable()) {
+            return std::nullopt;
+        }
+        const std::vector<RawKeyframe>& keys = counting_.keyframes();
+        const auto after = std::upper_bound(keys.begin(), keys.end(), frame, [](std::int64_t number, const RawKeyframe& key) {
+            return number < key.first_output;
+        });
+        if (after == keys.begin()) {
+            return std::nullopt;
+        }
+        const RawKeyframe& key = *std::prev(after);
+        const auto time = times_.find(key.offset);
+        if (time == times_.end()) {
+            return std::nullopt;
+        }
+        return Start{key.offset, time->second, key.first_output};
+    }
+
+    // The first frame given from the keyframe packet at `place`, where it is
+    // one counted (a seek can land on an earlier keyframe than asked).
+    std::optional<std::int64_t> first_output_at(std::int64_t place) {
+        const std::lock_guard lock(mutex_);
+        const std::vector<RawKeyframe>& keys = counting_.keyframes();
+        const auto found = std::lower_bound(keys.begin(), keys.end(), place,
+                                            [](const RawKeyframe& key, std::int64_t at) { return key.offset < at; });
+        if (found == keys.end() || found->offset != place) {
+            return std::nullopt;
+        }
+        return found->first_output;
+    }
+
+private:
+    void close() {
+        av_packet_free(&packet_);
+        avformat_close_input(&format_);
+    }
+
+    // Opens the file, and where some of it was read, goes back to where
+    // that stopped: sought to the last keyframe read, then read on past
+    // the last packet counted, which must come before any other after it.
+    bool open() {
+        if (!open_file()) {
+            return false;
+        }
+        if (last_place_ < 0) {
+            return true;
+        }
+        if (av_seek_frame(format_, stream_, last_key_time_, AVSEEK_FLAG_BACKWARD) < 0) {
+            return false;
+        }
+        while (av_read_frame(format_, packet_) >= 0) {
+            const bool video = packet_->stream_index == stream_;
+            const std::int64_t place = packet_->pos;
+            av_packet_unref(packet_);
+            if (video && place == last_place_) {
+                return true;
+            }
+            if (video && place > last_place_) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    bool open_file() {
+        format_ = avformat_alloc_context();
+        if (format_ == nullptr || !restrict_probe_decoders(*format_)) {
+            return false;
+        }
+        const std::string name = platform::path_text(path_);
+        if (avformat_open_input(&format_, name.c_str(), nullptr, nullptr) < 0 ||
+            avformat_find_stream_info(format_, nullptr) < 0) {
+            return false;
+        }
+        stream_ = av_find_best_stream(format_, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (stream_ < 0) {
+            return false;
+        }
+        for (unsigned index = 0; index < format_->nb_streams; ++index) {
+            if (static_cast<int>(index) != stream_) {
+                format_->streams[index]->discard = AVDISCARD_ALL;
+            }
+        }
+        // The NAL units' length fields: their size is in the stream's
+        // configuration record (hvcC, vvcC); none means start codes, not
+        // read here.
+        const AVCodecParameters* parameters = format_->streams[stream_]->codecpar;
+        if (parameters->extradata == nullptr || parameters->extradata_size < 23) {
+            return false;
+        }
+        const std::uint8_t* record = parameters->extradata;
+        if (codec_ == RawCodec::hevc) {
+            if (record[0] != 1) {
+                return false;
+            }
+            length_size_ = (record[21] & 3) + 1;
+        } else {
+            length_size_ = ((record[0] >> 1) & 3) + 1;
+        }
+        packet_ = av_packet_alloc();
+        return packet_ != nullptr;
+    }
+
+    // Reads the next packet of the video and counts its pictures.
+    void read_packet() {
+        if (format_ == nullptr && !open()) {
+            failed_ = true;
+            return;
+        }
+        const int result = av_read_frame(format_, packet_);
+        if (result == AVERROR_EOF) {
+            ended_ = true;
+            counting_.finish();
+            return;
+        }
+        if (result < 0) {
+            failed_ = true;
+            return;
+        }
+        if (packet_->stream_index == stream_) {
+            if (packet_->pos < 0) {
+                failed_ = true;  // a keyframe could not be told when sought to
+            } else {
+                if ((packet_->flags & AV_PKT_FLAG_KEY) != 0 && packet_->pts != AV_NOPTS_VALUE) {
+                    times_[packet_->pos] = packet_->pts;
+                    last_key_time_ = packet_->pts;
+                }
+                last_place_ = packet_->pos;
+                std::vector<std::pair<int, std::uint8_t>> nals;
+                const std::uint8_t* data = packet_->data;
+                const std::size_t size = static_cast<std::size_t>(packet_->size);
+                std::size_t at = 0;
+                while (at + static_cast<std::size_t>(length_size_) <= size) {
+                    std::size_t length = 0;
+                    for (int byte = 0; byte < length_size_; ++byte) {
+                        length = length << 8 | data[at + static_cast<std::size_t>(byte)];
+                    }
+                    at += static_cast<std::size_t>(length_size_);
+                    if (length < 3 || at + length > size) {
+                        break;
+                    }
+                    // HEVC's header: forbidden zero, type (6 bits), layer and
+                    // temporal id; VVC's: forbidden zero, reserved, layer, then
+                    // type (5 bits) and temporal id. Then the payload.
+                    const int type = codec_ == RawCodec::vvc ? data[at + 1] >> 3 : (data[at] >> 1) & 0x3F;
+                    nals.emplace_back(type, data[at + 2]);
+                    at += length;
+                }
+                counting_.add_unit(packet_->pos, nals);
+            }
+        }
+        av_packet_unref(packet_);
+    }
+
+    std::filesystem::path path_;
+    std::mutex mutex_;
+    RawKeyframes counting_;
+    RawCodec codec_;
+    AVFormatContext* format_ = nullptr;
+    AVPacket* packet_ = nullptr;
+    int stream_ = -1;
+    int length_size_ = 4;
+    std::map<std::int64_t, std::int64_t> times_;  // each keyframe packet's time, by its place
+    // The last packet counted, and the time of the last keyframe at or before it, to read on from.
+    std::int64_t last_place_ = -1;
+    std::int64_t last_key_time_ = 0;
+    bool ended_ = false;
+    bool failed_ = false;
+};
+
+// The keyframes of the video at `path`, shared for the life of the process
+// by the file's path, size and time (a file written again is read again).
+std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::path& path, RawCodec codec) {
+    std::error_code ignored;
+    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, ignored)) +
+                            '|' + std::to_string(platform::modified_ns(path).value_or(0)) + '|' +
+                            std::to_string(static_cast<int>(codec));
+    static std::mutex mutex;
+    static std::map<std::string, std::shared_ptr<ContainerKeyframes>> maps;
+    const std::lock_guard lock(mutex);
+    std::shared_ptr<ContainerKeyframes>& map = maps[key];
+    if (!map) {
+        map = std::make_shared<ContainerKeyframes>(path, codec);
+    }
+    return map;
+}
 
 }  // namespace
 
@@ -863,6 +1095,8 @@ private:
     std::int64_t counted_number(std::int64_t time_ns) const;
     RawKeyframes* raw_map();
     bool start_at(const RawKeyframe& start);
+    ContainerKeyframes* container_map();
+    bool start_at_packet(const ContainerKeyframes::Start& start);
     bool take_frames(QString& failure);
     std::optional<std::int64_t> frame_time();
     bool decode_on_in_software();
@@ -917,6 +1151,9 @@ private:
     // Its keyframes, where it is a raw VVC or HEVC stream (raw_map).
     std::shared_ptr<RawKeyframes> raw_map_;
     bool raw_map_checked_ = false;
+    // Its keyframes, where its packets repeat timestamps (container_map).
+    std::shared_ptr<ContainerKeyframes> container_map_;
+    bool container_map_checked_ = false;
 
     // What the status line says about the film grain (note_film_grain).
     std::optional<QString> grain_note_;
@@ -1052,21 +1289,35 @@ void FfmpegNativeVideo::Session::make_seek() {
         // a frame far ahead; a frame a few seconds ahead is reached sooner
         // by decoding on.
         const bool far_ahead = stream_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
+        // So does a video in a container whose packets repeat timestamps,
+        // from its keyframes (container_map), where it is HEVC or VVC.
         std::optional<RawKeyframe> start;
+        std::optional<ContainerKeyframes::Start> placed;
+        bool stopped = false;
+        const auto stop = [this, &stopped] {
+            const std::lock_guard lock(video_.mutex_);
+            stopped = video_.cancelled_ || video_.wanted_ms_.has_value();
+            return stopped;
+        };
         if ((behind || far_ahead) && raw_map()) {
-            bool stopped = false;
-            start = raw_map_->start_for(counted_number(stream_ns), [this, &stopped] {
-                const std::lock_guard lock(video_.mutex_);
-                stopped = video_.cancelled_ || video_.wanted_ms_.has_value();
-                return stopped;
-            });
-            if (stopped) {
-                return;  // cancelled, or another seek asked for: made next
-            }
+            start = raw_map_->start_for(counted_number(stream_ns), stop);
+        } else if ((behind || far_ahead) && container_map()) {
+            placed = container_map_->start_for(counted_number(stream_ns), stop);
+        }
+        if (stopped) {
+            return;  // cancelled, or another seek asked for: made next
+        }
+        // A keyframe that could not be sought to left the file read
+        // elsewhere: it is decoded again from its start.
+        bool from_start = behind;
+        if (placed && (behind || placed->first_output > *counted_)) {
+            from_start = !start_at_packet(*placed);
         }
         if (start && (behind || start->first_output > *counted_)) {
             sought = start_at(*start);
-        } else if (behind) {
+        } else if (placed && !from_start) {
+            // Sought to the keyframe.
+        } else if (from_start) {
             std::unique_ptr<Decoding> again = open_video(path_, *video_.device_, decoding_->hardware, interrupt_, why_,
                                                          grain_, vvdec_missing_, info_.fps);
             sought = again != nullptr;
@@ -1131,6 +1382,57 @@ bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
     at_end_ = false;
     counted_ = start.first_output;
     return true;
+}
+
+// The keyframe map of an HEVC or VVC video in a container whose packets
+// repeat timestamps; nothing for any other video.
+ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
+    if (!container_map_checked_) {
+        container_map_checked_ = true;
+        const AVFormatContext* format = decoding_->format;
+        if (always_counted_ && format != nullptr) {
+            const AVCodecID codec = format->streams[decoding_->stream]->codecpar->codec_id;
+            if (codec == AV_CODEC_ID_HEVC) {
+                container_map_ = container_keyframes(path_, RawCodec::hevc);
+            } else if (codec == AV_CODEC_ID_VVC) {
+                container_map_ = container_keyframes(path_, RawCodec::vvc);
+            }
+        }
+    }
+    return container_map_.get();
+}
+
+// Goes on decoding from the keyframe `start`, sought by its time: the next
+// frame given is its first. The first packet read must be a keyframe the
+// map counted (the one asked for, or one before it where the file's index
+// has no entry for it); false when it is not, or FFmpeg cannot seek.
+bool FfmpegNativeVideo::Session::start_at_packet(const ContainerKeyframes::Start& start) {
+    if (av_seek_frame(decoding_->format, decoding_->stream, start.time, AVSEEK_FLAG_BACKWARD) < 0) {
+        return false;
+    }
+    decoding_->flush();
+    decoding_->draining = false;
+    at_end_ = false;
+    while (true) {
+        int result = decoding_->read(decoding_->packet);
+        if (result < 0) {
+            return false;
+        }
+        if (decoding_->packet->stream_index != decoding_->stream) {
+            av_packet_unref(decoding_->packet);
+            continue;
+        }
+        const std::optional<std::int64_t> first = container_map_->first_output_at(decoding_->packet->pos);
+        if (first && *first <= start.first_output) {
+            result = decoding_->send(decoding_->packet);
+        }
+        av_packet_unref(decoding_->packet);
+        if (!first || *first > start.first_output || result < 0) {
+            return false;
+        }
+        counted_ = *first;
+        return true;
+    }
 }
 
 // Seeks to the keyframe before `time_ns` (from the first frame). False when

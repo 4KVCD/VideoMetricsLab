@@ -25,6 +25,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace vml {
@@ -51,6 +52,18 @@ public:
     // streams in pieces (neither takes the lock start_for takes).
     void scan(const std::uint8_t* bytes, std::size_t size);
     const std::vector<RawKeyframe>& keyframes() const { return keyframes_; }
+
+    // The same counting for a stream read from a container (an MP4's or a
+    // Matroska file's packets, whose NAL units follow length fields, not
+    // start codes): one access unit's NAL units, each its type and its first
+    // byte after the NAL header, the unit known by `offset` (its packet's
+    // place in the file), which a keyframe found there takes. Then `finish`
+    // at the stream's end. Not with start_for, which reads `path` itself.
+    void add_unit(std::int64_t offset, const std::vector<std::pair<int, std::uint8_t>>& nals);
+    void finish() { close_keyframe(); }
+    // False where the stream starts with pictures a decoder drops (no
+    // keyframe first): its frames cannot be numbered from the headers.
+    bool usable() const { return usable_; }
 
 private:
     // Reads the next block of `file` and its headers: false at its end.

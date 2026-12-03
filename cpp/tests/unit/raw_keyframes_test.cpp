@@ -98,3 +98,26 @@ TEST(RawKeyframesTest, KeyframesAreNumberedAsADecoderStartingAtThemGivesFrames) 
     EXPECT_EQ(keyframes_of(hevc, RawCodec::hevc, 3),
               (std::vector<std::pair<std::int64_t, std::int64_t>>{{0, 0}, {cra, 3}, {after_end, 5}, {bla, 7}}));
 }
+
+// The same counting, fed a container's packets (each an access unit, known by
+// its place in the file), as the native player does for a file whose packets
+// repeat timestamps.
+TEST(RawKeyframesTest, AContainersPacketsAreCountedAsARawStreamIs) {
+    RawKeyframes map("", RawCodec::hevc);
+    const auto unit = [&map](std::int64_t place, std::vector<std::pair<int, std::uint8_t>> nals) {
+        map.add_unit(place, nals);
+    };
+    unit(100, {{32, 0x01}, {33, 0x01}, {21, 0x80}});  // VPS, SPS, CRA: the first keyframe
+    unit(200, {{8, 0x80}});                          // its RASL picture, which no decoder shows
+    unit(300, {{1, 0x80}, {1, 0x00}});               // a trailing picture in two slices
+    unit(400, {{35, 0x01}, {21, 0x80}});             // a delimiter, a CRA after 2 shown pictures
+    unit(500, {{9, 0x80}});                          // its RASL picture, shown before it: frame 3
+    unit(600, {{1, 0x80}});
+    map.finish();
+    std::vector<std::pair<std::int64_t, std::int64_t>> found;
+    for (const RawKeyframe& key : map.keyframes()) {
+        found.emplace_back(key.offset, key.first_output);
+    }
+    EXPECT_TRUE(map.usable());
+    EXPECT_EQ(found, (std::vector<std::pair<std::int64_t, std::int64_t>>{{100, 0}, {400, 3}}));
+}
