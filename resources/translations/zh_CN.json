@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done}/{count} 帧",
   "{time} + unknown ({metrics})": "{time} + 未知 ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "设置的下一个或上一个分区，或指标图表、最差帧或视频对比的指标",
+  "No weak segments by the rules": "按规则没有弱片段",
   "No worst frames: {metric} has no scores here": "没有最差帧：此处 {metric} 没有分数",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“上一个最差”和“下一个最差”按时间顺序逐个浏览弱片段，每个都定位到按上方所选指标得出的最差帧。这些片段来自“最差帧”标签页传来的规则，或使用中的配置文件。",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“上一个最差”和“下一个最差”逐个浏览上方所选指标每个低谷的最差帧。",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "片段 {number}/{count}：帧 {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "逐个浏览上方所选指标每个低谷的最差帧，与“最差帧”标签页找到的一致。",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同步（勾选）：在“指标图表”“最差帧”或“视频对比”中选择的指标会在三个选项卡上显示；在任一选项卡上选择指标，其他选项卡在有该指标分数时也会切换。独立（不勾选）：每个选项卡保留在其上选择的指标，在一个选项卡上选择不会改变其他选项卡。"
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同步（勾选）：在“指标图表”“最差帧”或“视频对比”中选择的指标会在三个选项卡上显示；在任一选项卡上选择指标，其他选项卡在有该指标分数时也会切换。独立（不勾选）：每个选项卡保留在其上选择的指标，在一个选项卡上选择不会改变其他选项卡。",
+  "Worst frames or weak segments": "最差帧或弱片段",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "按时间顺序逐个浏览弱片段，每个都定位到按上方所选指标得出的最差帧。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],
@@ -1916,6 +1922,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} 个已保存的结果在那里有文件：{can} 个可以改写。"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} 个已保存的结果：旧格式 {older}，将重新计算 {outdated}，已过时 {stale}，丢失 {lost}，重复 {duplicates}，缺少指标 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 个片段，{frames} 帧 ({rules})"],
+  "{count} weak segment": ["{count} 个弱片段"],
   "{count} worst frame: {metric}": ["{count} 个最差帧：{metric}"]
  }
 }

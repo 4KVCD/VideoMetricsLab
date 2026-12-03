@@ -53,6 +53,9 @@ std::vector<KeyRow> video_compare_keys() {
     if (!previous_worst.empty() && !next_worst.empty()) {
         rows.push_back({{cap(previous_worst.front()), cap(next_worst.front())}, app::tr("Previous / next worst frame")});
     }
+    if (const std::vector<QKeySequence> kind = keys_for("worst_or_segments"); !kind.empty()) {
+        rows.push_back({{cap(kind.front())}, app::tr("Worst frames or weak segments")});
+    }
     return rows;
 }
 

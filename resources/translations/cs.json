@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} z {count} snímků",
   "{time} + unknown ({metrics})": "{time} + neznámé ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Další nebo předchozí oddíl v Nastavení, nebo metrika v Grafy metrik, Nejhorší snímky nebo Porovnání videa",
+  "No weak segments by the rules": "Žádné slabé úseky podle pravidel",
   "No worst frames: {metric} has no scores here": "Žádné nejhorší snímky: {metric} tu nemá skóre",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "„Předchozí nejhorší“ a „Další nejhorší“ procházejí slabé úseky v časovém pořadí, každý na jeho nejhorším snímku podle metriky zvolené výše. Úseky jsou ty z pravidel předaných z karty Nejhorší snímky, nebo z používaného profilu.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "„Předchozí nejhorší“ a „Další nejhorší“ procházejí nejhorší snímek každého propadu metriky zvolené výše.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Úsek {number} z {count}: snímky {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Prochází nejhorší snímek každého propadu metriky zvolené výše, tak jak je najde karta Nejhorší snímky.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Synchronizováno (zaškrtnuto): metrika zvolená v „Grafy metrik“, „Nejhorší snímky“ nebo „Porovnání videa“ se zobrazí na všech třech kartách; volba na jedné z nich přepne i ostatní, pokud pro ni mají skóre. Nezávisle (nezaškrtnuto): každá karta si ponechá metriku zvolenou na ní a volba na jedné kartě ostatní nemění."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Synchronizováno (zaškrtnuto): metrika zvolená v „Grafy metrik“, „Nejhorší snímky“ nebo „Porovnání videa“ se zobrazí na všech třech kartách; volba na jedné z nich přepne i ostatní, pokud pro ni mají skóre. Nezávisle (nezaškrtnuto): každá karta si ponechá metriku zvolenou na ní a volba na jedné kartě ostatní nemění.",
+  "Worst frames or weak segments": "Nejhorší snímky nebo slabé úseky",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Prochází slabé úseky v časovém pořadí, každý na jeho nejhorším snímku podle metriky zvolené výše."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],
@@ -1986,6 +1992,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} uložený výsledek tam má soubor; lze přepsat: {can}.", "{count} uložené výsledky tam mají soubor; lze přepsat: {can}.", "{count} uložených výsledků tam má soubor; lze přepsat: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} uložený výsledek: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložené výsledky: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložených výsledků: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} úsek, {frames} snímků ({rules})", "{count} úseky, {frames} snímků ({rules})", "{count} úseků, {frames} snímků ({rules})"],
+  "{count} weak segment": ["{count} slabý úsek", "{count} slabé úseky", "{count} slabých úseků"],
   "{count} worst frame: {metric}": ["{count} nejhorší snímek: {metric}", "{count} nejhorší snímky: {metric}", "{count} nejhorších snímků: {metric}"]
  }
 }

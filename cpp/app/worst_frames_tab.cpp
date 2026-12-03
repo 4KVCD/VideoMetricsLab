@@ -1625,10 +1625,11 @@ void WorstFramesTab::header_clicked(QTableWidget* table, std::optional<ListSort>
     select_kept();  // the row selected stays selected, wherever it now is
 }
 
-void WorstFramesTab::keep_worst_frame(const std::string& identity, const std::string& metric, int frame) {
-    // Only for the list opened from here (the same video and metric): a
-    // list of another metric, from Metric Graphs, leaves the row here as it is.
-    if (kept_ && !kept_->segment && kept_->identity == identity && kept_->metric == metric) {
+void WorstFramesTab::keep_worst_frame(const std::string& identity, const std::string& metric, int frame,
+                                      bool segment) {
+    // Only for the list opened from here (the same video, kind and metric; a
+    // segment's by any metric): another list leaves the row here as it is.
+    if (kept_ && kept_->segment == segment && kept_->identity == identity && (segment || kept_->metric == metric)) {
         kept_->frame = frame;
         select_kept();
     }
@@ -1646,8 +1647,9 @@ void WorstFramesTab::select_kept() {
     int found = -1;
     for (int row = 0; row < table->rowCount() && found < 0; ++row) {
         if (kept_->segment) {
-            // The segment holding its first frame: the same one, or the one
-            // it became under rules changed since.
+            // The segment holding its frame (the one double-clicked, or the
+            // one Video Compare stepped to): the same one, or the one it
+            // became under rules changed since.
             const std::optional<std::size_t> index = segment_of_row(row);
             if (index && segments_[*index].first_frame <= kept_->frame && kept_->frame <= segments_[*index].last_frame) {
                 found = row;
@@ -1688,7 +1690,8 @@ WorstFrameList WorstFramesTab::shown_list() const {
 
 void WorstFramesTab::open_selected() {
     // The row selected in either list: a worst frame, with the list to step
-    // through; a segment's first frame.
+    // through; a segment's worst frame by the metric shown, with the
+    // segments (as the rules find them now, edits not yet saved too).
     const WeakFramesVideo* video = chosen_video();
     if (video == nullptr) {
         return;
@@ -1701,7 +1704,12 @@ void WorstFramesTab::open_selected() {
     }
     if (const QList<QTableWidgetItem*> segment = segments_table_->selectedItems(); !segment.isEmpty()) {
         if (const std::optional<std::size_t> index = segment_of_row(segment.front()->row())) {
-            emit open_requested(video->identity, segments_[*index].first_frame, {});
+            const WorstFrameList list =
+                metric_ != nullptr ? segment_list(video->identity, *video->result, rules(), std::string(metric_->key))
+                                   : WorstFrameList{};
+            const int frame = *index < list.stops.size() ? static_cast<int>(list.stops[*index].frame)
+                                                         : segments_[*index].first_frame;
+            emit open_requested(video->identity, frame, list);
         }
     }
 }

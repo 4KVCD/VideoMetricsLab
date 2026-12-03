@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} van {count} frames",
   "{time} + unknown ({metrics})": "{time} + onbekend ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken, Slechtste frames of Video vergelijken",
+  "No weak segments by the rules": "Geen zwakke segmenten volgens de regels",
   "No worst frames: {metric} has no scores here": "Geen slechtste frames: {metric} heeft hier geen scores",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "'Vorige slechtste' en 'Volgende slechtste' lopen de zwakke segmenten in tijdsvolgorde door, elk op zijn slechtste frame volgens de hierboven gekozen metriek. De segmenten zijn die van de regels die vanaf het tabblad Slechtste frames zijn doorgegeven, of van het gebruikte profiel.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "'Vorige slechtste' en 'Volgende slechtste' lopen het slechtste frame van elke dip van de hierboven gekozen metriek door.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Segment {number} van {count}: frames {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Loopt het slechtste frame van elke dip van de hierboven gekozen metriek door, zoals het tabblad Slechtste frames ze vindt.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Gesynchroniseerd (aangevinkt): de metriek die in ‘Metriekgrafieken’, ‘Slechtste frames’ of ‘Video vergelijken’ is gekozen, tonen alle drie de tabbladen; een keuze op een ervan zet ook de andere om, waar die er scores voor hebben. Onafhankelijk (uitgevinkt): elk tabblad houdt de daarop gekozen metriek, en een keuze op het ene tabblad laat de andere zoals ze waren."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Gesynchroniseerd (aangevinkt): de metriek die in ‘Metriekgrafieken’, ‘Slechtste frames’ of ‘Video vergelijken’ is gekozen, tonen alle drie de tabbladen; een keuze op een ervan zet ook de andere om, waar die er scores voor hebben. Onafhankelijk (uitgevinkt): elk tabblad houdt de daarop gekozen metriek, en een keuze op het ene tabblad laat de andere zoals ze waren.",
+  "Worst frames or weak segments": "Slechtste frames of zwakke segmenten",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Loopt de zwakke segmenten in tijdsvolgorde door, elk op zijn slechtste frame volgens de hierboven gekozen metriek."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} opgeslagen resultaat heeft daar een bestand; te herschrijven: {can}.", "{count} opgeslagen resultaten hebben daar een bestand; te herschrijven: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} opgeslagen resultaat: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken.", "{count} opgeslagen resultaten: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken."],
   "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} frames ({rules})", "{count} segmenten, {frames} frames ({rules})"],
+  "{count} weak segment": ["{count} zwak segment", "{count} zwakke segmenten"],
   "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"]
  }
 }

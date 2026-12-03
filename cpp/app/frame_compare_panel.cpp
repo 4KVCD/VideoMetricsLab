@@ -680,9 +680,11 @@ void FrameComparePanel::show_keys() {
             show_shortcut_in_tip(button, keys.front());
         }
     }
-    // The worst frames' buttons keep their tooltip, with the key under it.
+    // The worst frames' buttons and the two kinds keep their tooltip, with
+    // the key under it.
     for (const auto& [button, id] :
-         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"}}) {
+         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"},
+          std::pair{worst_frames_choice, "worst_or_segments"}, std::pair{weak_segments_choice, "worst_or_segments"}}) {
         const std::vector<QKeySequence> keys = keys_for(id);
         show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
     }
@@ -1137,21 +1139,25 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         return true;
     }
     for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "previous_worst",
-                           "next_worst", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in", "zoom_out"}) {
+                           "next_worst", "worst_or_segments", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in",
+                           "zoom_out"}) {
         if (!matches(key, id)) {
             continue;
         }
-        // The worst frames' keys while their buttons are shown (a Worst
-        // Frames list's video); else the key is left to whatever has the focus.
-        const bool worst = std::string_view(id).ends_with("_worst");
+        // The worst frames' keys while their buttons are shown (a scored
+        // pair); else the key is left to whatever has the focus.
+        const bool worst = std::string_view(id).ends_with("_worst") || std::string_view(id) == "worst_or_segments";
         if (worst && worst_row_->isHidden()) {
             return std::nullopt;
         }
         // A closed drop-down's Page Up and Down pick its previous and next
         // item: with the focus on the test video's (where a jump from Worst
         // Frames can leave it), the default keys would switch the video, not
-        // the worst frame. Text and spin boxes keep them.
-        const bool kept_by_focus = worst ? typing && qobject_cast<QComboBox*>(focus) == nullptr : typing;
+        // the worst frame. Text and spin boxes keep them; a drop-down keeps
+        // the kind's key, a letter it finds an item by.
+        const bool steps = std::string_view(id).ends_with("_worst");
+        const bool combo = qobject_cast<QComboBox*>(focus) != nullptr;
+        const bool kept_by_focus = steps ? typing && !combo : typing;
         if (kept_by_focus || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
             return false;
         }
@@ -1180,6 +1186,10 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     } else if (id == "previous_worst" || id == "next_worst") {
         if (!worst_row_->isHidden()) {  // as the buttons: only while a scored pair is shown
             step_worst(id == "previous_worst" ? -1 : 1);
+        }
+    } else if (id == "worst_or_segments") {
+        if (!worst_row_->isHidden()) {
+            set_segments_stepped(!segments_);
         }
     } else if (id == "zoom_fit") {
         apply_zoom(std::nullopt);

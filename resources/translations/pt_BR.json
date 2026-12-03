@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} de {count} quadros",
   "{time} + unknown ({metrics})": "{time} + desconhecido ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Seção seguinte ou anterior de Configurações, ou métrica de Gráficos de métricas, Piores quadros ou Comparar vídeos",
+  "No weak segments by the rules": "Nenhum segmento fraco pelas regras",
   "No worst frames: {metric} has no scores here": "Sem piores quadros: {metric} não tem pontuações aqui",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Pior anterior” e “Próximo pior” percorrem os segmentos fracos em ordem de tempo, cada um no seu pior quadro pela métrica escolhida acima. Os segmentos são os das regras repassadas da aba Piores quadros, ou os do perfil em uso.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Pior anterior” e “Próximo pior” percorrem o pior quadro de cada queda da métrica escolhida acima.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Segmento {number} de {count}: quadros {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Percorre o pior quadro de cada queda da métrica escolhida acima, como a aba Piores quadros as encontra.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Sincronizada (marcada): a métrica escolhida em “Gráficos de métricas”, “Piores quadros” ou “Comparar vídeos” é a que as três abas mostram; escolher uma em qualquer aba muda também as outras, onde elas tiverem pontuações dessa métrica. Independente (desmarcada): cada aba mantém a métrica escolhida nela, e escolher uma em uma aba deixa as outras como estavam."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Sincronizada (marcada): a métrica escolhida em “Gráficos de métricas”, “Piores quadros” ou “Comparar vídeos” é a que as três abas mostram; escolher uma em qualquer aba muda também as outras, onde elas tiverem pontuações dessa métrica. Independente (desmarcada): cada aba mantém a métrica escolhida nela, e escolher uma em uma aba deixa as outras como estavam.",
+  "Worst frames or weak segments": "Piores quadros ou segmentos fracos",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Percorre os segmentos fracos em ordem de tempo, cada um no seu pior quadro pela métrica escolhida acima."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo não adicionado: a taxa de bits não é conhecida.", "{count} vídeos não adicionados: a taxa de bits não é conhecida."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} resultado salvo tem um arquivo lá; podem ser reescritos: {can}.", "{count} resultados salvos têm um arquivo lá; podem ser reescritos: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} resultado salvo: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando.", "{count} resultados salvos: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} quadros ({rules})", "{count} segmentos, {frames} quadros ({rules})"],
+  "{count} weak segment": ["{count} segmento fraco", "{count} segmentos fracos"],
   "{count} worst frame: {metric}": ["{count} pior quadro: {metric}", "{count} piores quadros: {metric}"]
  }
 }

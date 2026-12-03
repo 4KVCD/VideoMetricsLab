@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{count} képkockából {done}",
   "{time} + unknown ({metrics})": "{time} + ismeretlen ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok, Legrosszabb képkockák vagy Videó-összehasonlítás",
+  "No weak segments by the rules": "Nincs gyenge szakasz a szabályok szerint",
   "No worst frames: {metric} has no scores here": "Nincs legrosszabb képkocka: {metric} esetén nincsenek itt pontszámok",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "Az „Előző legrosszabb” és a „Következő legrosszabb” időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján. A szakaszok a Legrosszabb képkockák lapról átadott szabályoké, vagy a használt profilé.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "Az „Előző legrosszabb” és a „Következő legrosszabb” végiglépked a fent választott metrika minden visszaesésének legrosszabb képkockáján.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Szakasz: {number} / {count}, képkockák {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Végiglépked a fent választott metrika minden visszaesésének legrosszabb képkockáján, ahogy a Legrosszabb képkockák lap megtalálja őket.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Szinkronizált (bejelölve): a „Metrikagrafikonok”, a „Legrosszabb képkockák” vagy a „Videó-összehasonlítás” lapon választott metrikát mutatja mind a három lap; ha az egyiken választ, a többi is átvált, ahol vannak rá pontszámok. Független (nincs bejelölve): minden lap megtartja a rajta választott metrikát, és az egyik lapon választott metrika a többit nem változtatja meg."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Szinkronizált (bejelölve): a „Metrikagrafikonok”, a „Legrosszabb képkockák” vagy a „Videó-összehasonlítás” lapon választott metrikát mutatja mind a három lap; ha az egyiken választ, a többi is átvált, ahol vannak rá pontszámok. Független (nincs bejelölve): minden lap megtartja a rajta választott metrikát, és az egyik lapon választott metrika a többit nem változtatja meg.",
+  "Worst frames or weak segments": "Legrosszabb képkockák vagy gyenge szakaszok",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} mentett eredménynek van ott fájlja; átírható: {can}.", "{count} mentett eredménynek van ott fájlja; átírható: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal.", "{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal."],
   "{count} segment, {frames} frames ({rules})": ["{count} szakasz, {frames} képkocka ({rules})", "{count} szakasz, {frames} képkocka ({rules})"],
+  "{count} weak segment": ["{count} gyenge szakasz", "{count} gyenge szakasz"],
   "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"]
  }
 }

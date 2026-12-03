@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{count} kareden {done}",
   "{time} + unknown ({metrics})": "{time} + bilinmiyor ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri, En kötü kareler veya Video karşılaştırma içinde metrik",
+  "No weak segments by the rules": "Kurallara göre zayıf bölüm yok",
   "No worst frames: {metric} has no scores here": "En kötü kare yok: {metric} için burada puan yok",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Önceki en kötü” ve “Sonraki en kötü”, zayıf bölümler arasında zaman sırasıyla gezinir; her biri için yukarıda seçilen metriğe göre en kötü karesine gider. Bölümler, En kötü kareler sekmesinden devredilen kurallara veya kullanılan profile aittir.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Önceki en kötü” ve “Sonraki en kötü”, yukarıda seçilen metriğin her düşüşünün en kötü karesi arasında gezinir.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Bölüm {number} / {count}: kareler {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Yukarıda seçilen metriğin her düşüşünün en kötü karesi arasında, En kötü kareler sekmesinin bulduğu şekilde gezinir.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Eşitlenmiş (işaretli): \"Metrik grafikleri\", \"En kötü kareler\" veya \"Video karşılaştırma\" sekmesinde seçilen ölçüt üç sekmede de gösterilir; birinde seçim yapmak, o ölçütün puanları varsa diğerlerini de değiştirir. Bağımsız (işaretsiz): her sekme kendisinde seçilen ölçütü korur ve bir sekmede seçim yapmak diğerlerini olduğu gibi bırakır."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Eşitlenmiş (işaretli): \"Metrik grafikleri\", \"En kötü kareler\" veya \"Video karşılaştırma\" sekmesinde seçilen ölçüt üç sekmede de gösterilir; birinde seçim yapmak, o ölçütün puanları varsa diğerlerini de değiştirir. Bağımsız (işaretsiz): her sekme kendisinde seçilen ölçütü korur ve bir sekmede seçim yapmak diğerlerini olduğu gibi bırakır.",
+  "Worst frames or weak segments": "En kötü kareler veya zayıf bölümler",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Zayıf bölümler arasında zaman sırasıyla gezinir; her biri için yukarıda seçilen metriğe göre en kötü karesine gider."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}.", "{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli.", "{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli."],
   "{count} segment, {frames} frames ({rules})": ["{count} bölüm, {frames} kare ({rules})", "{count} bölüm, {frames} kare ({rules})"],
+  "{count} weak segment": ["{count} zayıf bölüm", "{count} zayıf bölüm"],
   "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"]
  }
 }

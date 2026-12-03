@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done}/{count} khung hình",
   "{time} + unknown ({metrics})": "{time} + không rõ ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Mục tiếp theo hoặc trước đó của Cài đặt, hoặc chỉ số của Biểu đồ chỉ số, Khung tệ nhất hoặc So sánh video",
+  "No weak segments by the rules": "Không có đoạn yếu theo các quy tắc",
   "No worst frames: {metric} has no scores here": "Không có khung tệ nhất: {metric} không có điểm ở đây",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“Tệ nhất trước” và “Tệ nhất tiếp” đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên. Các đoạn là của các quy tắc được chuyển từ thẻ Khung tệ nhất, hoặc của hồ sơ đang dùng.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“Tệ nhất trước” và “Tệ nhất tiếp” đi qua khung tệ nhất của từng chỗ tụt của chỉ số đã chọn ở trên.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Đoạn {number} trên {count}: khung {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Đi qua khung tệ nhất của từng chỗ tụt của chỉ số đã chọn ở trên, như thẻ Khung tệ nhất tìm thấy.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Đồng bộ (đã chọn): chỉ số được chọn trong \"Biểu đồ chỉ số\", \"Khung tệ nhất\" hoặc \"So sánh video\" là chỉ số cả ba thẻ hiển thị; chọn chỉ số ở một thẻ cũng đổi các thẻ còn lại, nếu các thẻ đó có điểm của chỉ số này. Độc lập (bỏ chọn): mỗi thẻ giữ chỉ số được chọn trên thẻ đó, và chọn ở một thẻ không làm thay đổi các thẻ kia."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Đồng bộ (đã chọn): chỉ số được chọn trong \"Biểu đồ chỉ số\", \"Khung tệ nhất\" hoặc \"So sánh video\" là chỉ số cả ba thẻ hiển thị; chọn chỉ số ở một thẻ cũng đổi các thẻ còn lại, nếu các thẻ đó có điểm của chỉ số này. Độc lập (bỏ chọn): mỗi thẻ giữ chỉ số được chọn trên thẻ đó, và chọn ở một thẻ không làm thay đổi các thẻ kia.",
+  "Worst frames or weak segments": "Khung tệ nhất hoặc đoạn yếu",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1916,6 +1922,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} kết quả đã lưu có tệp ở đó: ghi lại được {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kết quả đã lưu: {older} định dạng cũ, {outdated} được tính lại, {stale} lỗi thời, {lost} thất lạc, {duplicates} bản trùng, {gaps} thiếu chỉ số."],
   "{count} segment, {frames} frames ({rules})": ["{count} đoạn, {frames} khung hình ({rules})"],
+  "{count} weak segment": ["{count} đoạn yếu"],
   "{count} worst frame: {metric}": ["{count} khung tệ nhất: {metric}"]
  }
 }

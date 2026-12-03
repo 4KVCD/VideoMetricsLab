@@ -120,7 +120,9 @@ calculated in resolution tests.
    and **Next worst** follow Worst frames as it is sorted.
 
    Click a row to mark it on the graph; double-click it to see it in Video
-   Compare (a segment from its first frame). Point at the
+   Compare (a segment at its worst frame by the metric shown, with Video
+   Compare's **Weak segments** stepping through the segments as these rules
+   find them). Point at the
    graph and **Details**, under the conditions, tells the frame there: its
    time, its place among the worst frames, the weak segment it is in and the
    conditions that hold on it, and every metric's score (a worst frame's dot
@@ -762,6 +764,13 @@ optional. Use still mode for frame inspection or playback mode for motion.
   (and in its frame range) while its video and metric are shown.
   **Ctrl+PgDn** and **Ctrl+PgUp** step through the metrics here, as on
   Metric Graphs and Worst Frames.
+- **Worst frames** and **Weak segments**, beside Previous worst (or **W**
+  unless changed in Settings > Shortcuts), choose what they step through.
+  With **Weak segments**, they go through the weak segments in time order,
+  each at its worst frame by the metric in the pills, and the row says which
+  ("Segment 3 of 12: frames 1,200–1,290"). The segments are those of the
+  rules opened from the Worst Frames tab, or else of the profile in use
+  (Settings > Weak segments).
 - **Loop around frame N** plays the seconds around the frame you went to
   (from 1 s before to 1 s after it unless changed) again and again; Play
   starts them from the beginning. The row names that frame and, after it,

@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done}/{count} フレーム",
   "{time} + unknown ({metrics})": "{time} + 不明 ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "設定 の次または前のセクション、または 指標グラフ、最悪のフレーム、動画比較 の指標",
+  "No weak segments by the rules": "ルールに該当する弱い区間はありません",
   "No worst frames: {metric} has no scores here": "最悪のフレームなし：ここには {metric} のスコアがありません",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "「前の最悪」と「次の最悪」は、弱い区間を時間順にたどり、それぞれ上で選んだ指標での最悪のフレームに移動します。区間は、「最悪のフレーム」タブから引き継いだルール、または使用中のプロファイルのものです。",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "「前の最悪」と「次の最悪」は、上で選んだ指標の落ち込みごとの最悪のフレームを順に移動します。",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "区間 {number}/{count}：フレーム {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "上で選んだ指標の落ち込みごとの最悪のフレームを、「最悪のフレーム」タブが見つけるとおりに順に移動します。",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同期（オン）：「指標グラフ」「最悪のフレーム」「動画比較」のいずれかで選んだ指標を3つすべてのタブに表示します。どれかのタブで選ぶと、その指標のスコアがある場合はほかのタブも切り替わります。独立（オフ）：各タブはそれぞれで選んだ指標を保持し、一方のタブで選んでもほかのタブは変わりません。"
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同期（オン）：「指標グラフ」「最悪のフレーム」「動画比較」のいずれかで選んだ指標を3つすべてのタブに表示します。どれかのタブで選ぶと、その指標のスコアがある場合はほかのタブも切り替わります。独立（オフ）：各タブはそれぞれで選んだ指標を保持し、一方のタブで選んでもほかのタブは変わりません。",
+  "Worst frames or weak segments": "最悪のフレームまたは弱い区間",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "弱い区間を時間順にたどり、それぞれ上で選んだ指標での最悪のフレームに移動します。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1916,6 +1922,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["そこにファイルがある保存済みの結果: {count} 件（書き換え可能: {can} 件）。"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["保存済みの結果 {count} 件: 古い形式 {older}、再計算 {outdated}、古い {stale}、消失 {lost}、重複 {duplicates}、指標不足 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 区間、{frames} フレーム ({rules})"],
+  "{count} weak segment": ["{count} 個の弱い区間"],
   "{count} worst frame: {metric}": ["{count} 個の最悪のフレーム：{metric}"]
  }
 }

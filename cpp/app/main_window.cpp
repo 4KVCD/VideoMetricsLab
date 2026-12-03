@@ -733,6 +733,7 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
     // The views showing what changed, whichever view changed it.
     if (changed_any(changed, weak_segment_keys)) {
         worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
+        frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
     }
     if (changed_any(changed, video_name_keys)) {
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
@@ -938,6 +939,7 @@ void MainWindow::build_ui() {
     // the other tabs where they are kept in step, and one chosen there shown
     // on them too (Synchronize metric focus across tabs).
     frame_compare_panel_->set_worst_count(settings_.graph_worst_frames);
+    frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);  // Weak segments' own
     if (settings_.sync_metric_across_tabs) {
         frame_compare_panel_->prefer_metric(settings_.graph_metric);
     }

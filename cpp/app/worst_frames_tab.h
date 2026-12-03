@@ -113,7 +113,7 @@ public:
     // Video Compare stepped to `frame` of a Worst frames list (`identity`'s,
     // of the metric keyed `metric`): where it is the list opened
     // from here, that row is the one selected when the tab is next looked at.
-    void keep_worst_frame(const std::string& identity, const std::string& metric, int frame);
+    void keep_worst_frame(const std::string& identity, const std::string& metric, int frame, bool segment = false);
 
     // The graph's least height (at 100 %): room for a few of its labels,
     // with its time axis.

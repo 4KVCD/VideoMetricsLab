@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} จาก {count} เฟรม",
   "{time} + unknown ({metrics})": "{time} + ไม่ทราบ ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "ส่วนถัดไปหรือก่อนหน้าของ การตั้งค่า หรือเมตริกของ กราฟเมตริก เฟรมที่แย่ที่สุด หรือ เปรียบเทียบวิดีโอ",
+  "No weak segments by the rules": "ไม่มีช่วงอ่อนตามกฎ",
   "No worst frames: {metric} has no scores here": "ไม่มีเฟรมที่แย่ที่สุด: {metric} ไม่มีคะแนนที่นี่",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน ช่วงเหล่านี้เป็นของกฎที่ส่งมาจากแท็บ เฟรมที่แย่ที่สุด หรือของโปรไฟล์ที่ใช้อยู่",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "ช่วงที่ {number} จาก {count}: เฟรม {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน ตามที่แท็บ เฟรมที่แย่ที่สุด พบ",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "ซิงค์ (เลือก): เมตริกที่เลือกใน \"กราฟเมตริก\" \"เฟรมที่แย่ที่สุด\" หรือ \"เปรียบเทียบวิดีโอ\" จะแสดงในทั้งสามแท็บ การเลือกในแท็บใดแท็บหนึ่งจะเปลี่ยนแท็บอื่นด้วย หากมีคะแนนของเมตริกนั้น อิสระ (ไม่เลือก): แต่ละแท็บคงเมตริกที่เลือกไว้ในแท็บนั้น และการเลือกในแท็บหนึ่งจะไม่เปลี่ยนแท็บอื่น"
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "ซิงค์ (เลือก): เมตริกที่เลือกใน \"กราฟเมตริก\" \"เฟรมที่แย่ที่สุด\" หรือ \"เปรียบเทียบวิดีโอ\" จะแสดงในทั้งสามแท็บ การเลือกในแท็บใดแท็บหนึ่งจะเปลี่ยนแท็บอื่นด้วย หากมีคะแนนของเมตริกนั้น อิสระ (ไม่เลือก): แต่ละแท็บคงเมตริกที่เลือกไว้ในแท็บนั้น และการเลือกในแท็บหนึ่งจะไม่เปลี่ยนแท็บอื่น",
+  "Worst frames or weak segments": "เฟรมที่แย่ที่สุดหรือช่วงที่อ่อน",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1916,6 +1922,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["ผลลัพธ์ที่บันทึก {count} รายการมีไฟล์อยู่ที่นั่น: เขียนใหม่ได้ {can} รายการ"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["ผลลัพธ์ที่บันทึก {count} รายการ: รูปแบบเก่า {older}, คำนวณใหม่ {outdated}, ล้าสมัย {stale}, สูญหาย {lost}, ซ้ำ {duplicates}, ขาดเมตริก {gaps}"],
   "{count} segment, {frames} frames ({rules})": ["{count} ช่วง, {frames} เฟรม ({rules})"],
+  "{count} weak segment": ["{count} ช่วงที่อ่อน"],
   "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"]
  }
 }

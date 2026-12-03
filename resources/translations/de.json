@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} von {count} Bildern",
   "{time} + unknown ({metrics})": "{time} + unbekannt ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Nächster oder vorheriger Abschnitt von Einstellungen bzw. Metrik von Metrik-Diagramme, Schlechteste Bilder oder Videovergleich",
+  "No weak segments by the rules": "Keine schwachen Abschnitte nach den Regeln",
   "No worst frames: {metric} has no scores here": "Keine schlechtesten Bilder: {metric} hat hier keine Werte",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "„Vorheriges schlechtestes“ und „Nächstes schlechtestes“ gehen die schwachen Abschnitte in zeitlicher Reihenfolge durch, jeweils bei ihrem schlechtesten Bild nach der oben gewählten Metrik. Die Abschnitte sind die der Regeln, die vom Tab „Schlechteste Bilder“ übergeben wurden, oder die des verwendeten Profils.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "„Vorheriges schlechtestes“ und „Nächstes schlechtestes“ gehen das schlechteste Bild jedes Einbruchs der oben gewählten Metrik durch.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Abschnitt {number} von {count}: Bilder {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Geht das schlechteste Bild jedes Einbruchs der oben gewählten Metrik durch, wie der Tab „Schlechteste Bilder“ sie findet.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Synchronisiert (aktiviert): Die in „Metrik-Diagramme“, „Schlechteste Bilder“ oder „Videovergleich“ gewählte Metrik zeigen alle drei Tabs; eine Wahl auf einem davon stellt auch die anderen um, wo sie Werte dafür haben. Unabhängig (deaktiviert): Jeder Tab behält die auf ihm gewählte Metrik, und eine Wahl auf einem Tab lässt die anderen unverändert."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Synchronisiert (aktiviert): Die in „Metrik-Diagramme“, „Schlechteste Bilder“ oder „Videovergleich“ gewählte Metrik zeigen alle drei Tabs; eine Wahl auf einem davon stellt auch die anderen um, wo sie Werte dafür haben. Unabhängig (deaktiviert): Jeder Tab behält die auf ihm gewählte Metrik, und eine Wahl auf einem Tab lässt die anderen unverändert.",
+  "Worst frames or weak segments": "Schlechteste Bilder oder schwache Abschnitte",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Geht die schwachen Abschnitte in zeitlicher Reihenfolge durch, jeweils bei ihrem schlechtesten Bild nach der oben gewählten Metrik."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} Video nicht hinzugefügt: seine Bitrate ist unbekannt.", "{count} Videos nicht hinzugefügt: ihre Bitrate ist unbekannt."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} gespeichertes Ergebnis hat dort eine Datei; umschreibbar: {can}.", "{count} gespeicherte Ergebnisse haben dort eine Datei; umschreibbar: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} gespeichertes Ergebnis: {older} älteres Format, {outdated} neu berechnet, {stale} veraltet, {lost} verloren, {duplicates} Duplikate, {gaps} mit fehlenden Metriken.", "{count} gespeicherte Ergebnisse: {older} älteres Format, {outdated} neu berechnet, {stale} veraltet, {lost} verloren, {duplicates} Duplikate, {gaps} mit fehlenden Metriken."],
   "{count} segment, {frames} frames ({rules})": ["{count} Abschnitt, {frames} Bilder ({rules})", "{count} Abschnitte, {frames} Bilder ({rules})"],
+  "{count} weak segment": ["{count} schwacher Abschnitt", "{count} schwache Abschnitte"],
   "{count} worst frame: {metric}": ["{count} schlechtestes Bild: {metric}", "{count} schlechteste Bilder: {metric}"]
  }
 }

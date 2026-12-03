@@ -1768,9 +1768,15 @@
   "{done} of {count} frames": "{done} de {count} fotogramas",
   "{time} + unknown ({metrics})": "{time} + desconocido ({metrics})",
   "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Sección siguiente o anterior de Configuración, o métrica de Gráficos de métricas, Peores fotogramas o Comparar videos",
+  "No weak segments by the rules": "Ningún segmento débil según las reglas",
   "No worst frames: {metric} has no scores here": "Sin peores fotogramas: {metric} no tiene puntuaciones aquí",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "«Peor anterior» y «Peor siguiente» recorren los segmentos débiles en orden temporal, cada uno en su peor fotograma según la métrica elegida arriba. Los segmentos son los de las reglas traspasadas desde la pestaña Peores fotogramas, o los del perfil en uso.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "«Peor anterior» y «Peor siguiente» recorren el peor fotograma de cada caída de la métrica elegida arriba.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Segmento {number} de {count}: fotogramas {first:,}–{last:,}",
   "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Recorre el peor fotograma de cada caída de la métrica elegida arriba, como los encuentra la pestaña Peores fotogramas.",
-  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Sincronizada (marcada): la métrica elegida en «Gráficos de métricas», «Peores fotogramas» o «Comparar videos» es la que muestran las tres pestañas; elegir una en cualquiera de ellas cambia también las otras, donde tengan puntuaciones de esa métrica. Independiente (sin marcar): cada pestaña conserva la métrica elegida en ella, y elegir una en una pestaña deja las otras como estaban."
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Sincronizada (marcada): la métrica elegida en «Gráficos de métricas», «Peores fotogramas» o «Comparar videos» es la que muestran las tres pestañas; elegir una en cualquiera de ellas cambia también las otras, donde tengan puntuaciones de esa métrica. Independiente (sin marcar): cada pestaña conserva la métrica elegida en ella, y elegir una en una pestaña deja las otras como estaban.",
+  "Worst frames or weak segments": "Peores fotogramas o segmentos débiles",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Recorre los segmentos débiles en orden temporal, cada uno en su peor fotograma según la métrica elegida arriba."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo no añadido: no se conoce su tasa de bits.", "{count} vídeos no añadidos: no se conoce su tasa de bits."],
@@ -1951,6 +1957,7 @@
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} resultado guardado tiene un archivo allí; se pueden reescribir: {can}.", "{count} resultados guardados tienen un archivo allí; se pueden reescribir: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} resultado guardado: {older} con formato antiguo, {outdated} recalculados, {stale} obsoletos, {lost} perdidos, {duplicates} duplicados, {gaps} con métricas faltantes.", "{count} resultados guardados: {older} con formato antiguo, {outdated} recalculados, {stale} obsoletos, {lost} perdidos, {duplicates} duplicados, {gaps} con métricas faltantes."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} fotogramas ({rules})", "{count} segmentos, {frames} fotogramas ({rules})"],
+  "{count} weak segment": ["{count} segmento débil", "{count} segmentos débiles"],
   "{count} worst frame: {metric}": ["{count} peor fotograma: {metric}", "{count} peores fotogramas: {metric}"]
  }
 }
