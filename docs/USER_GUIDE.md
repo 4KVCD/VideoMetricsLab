@@ -55,11 +55,13 @@ decode of each video as VMAF on the GPU and PSNR, SSIM and XPSNR in the app
 the reason in its log; its other metrics are still scored. It is not
 calculated in resolution tests.
 4. Choose **Calculate metrics**.
-5. Inspect per-frame curves in **Metric Graphs**. Click a metric's mean column
+5. Inspect per-frame curves in **Metric Graphs**. The **Metric** pills at the
+   tab's top choose the metric the graph shows and the statistics highlight,
+   as Worst Frames' do. Click a metric's mean column
    to show its detailed statistics. **Save statistics**, at the statistics
    card's top right, saves the table as shown (the frame range's when one is
-   highlighted) at one click, and **Save graph**, at the right end of the
-   metrics' row, the graph as PNG (see [Saving and
+   highlighted) at one click, and **Save graph**, at the graph card's top
+   right, the graph as PNG (see [Saving and
    exporting](#saving-and-exporting)). **Save statistics**' arrow (or a
    right-click) offers **Statistics as JSON...** or **as CSV...**, and the
    graph's right-click menu **Graph as PNG...**, with the Save dialog;

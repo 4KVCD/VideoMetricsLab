@@ -1533,13 +1533,13 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     metric_pills_ = new TabPills(tabs_->tabBar());
     metric_pills_->setAccessibleName(app::tr("Metrics"));
-    // The metrics' pills, the chart and its readout one card, as the stats
-    // are (theme::container).
+    // The chart and its readout one card, as the stats are
+    // (theme::container); the metrics' pills a bar at the tab's top.
     QBoxLayout* graph_layout = nullptr;
     QWidget* graph_card = theme::container("card", false, &graph_layout);
     graph_card->setObjectName("graphCard");
-    // The graph's save button, at the right end of the metrics' row: the
-    // graph shown as PNG. No arrow: its Save as... would only repeat the
+    // The graph's save button, at the graph card's top right: the graph
+    // shown as PNG. No arrow: its Save as... would only repeat the
     // graph's right-click menu (Graph as PNG..., Difference as CSV...).
     graph_save_ = new SaveButton(app::tr("Save graph"), SaveKind::picture);
     graph_save_->why_not = [this] { return shown_graph() ? QString() : nothing_shown_text(); };
@@ -1547,19 +1547,31 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
         return app::tr("Save {what} in the export folder.", {{"what", app::tr("this graph as PNG")}});
     };
     graph_save_->save = [this] { save_graph(); };
-    auto* pills_row = new QHBoxLayout;
-    pills_row->setContentsMargins(0, 0, 0, 6);
-    // "Metric" before the pills, as Worst Frames' bar has it; shown with them.
+    // The metrics' pills at the tab's top, above Series and statistics, in a bar as Worst Frames' is: one
+    // place on every tab to change the metric in focus, which steers the statistics' column and detail as well
+    // as the graph. "Metric" before them; both shown with them (show_metric_names).
+    QBoxLayout* pills_row = nullptr;
+    QWidget* metric_bar = theme::container("toolbar", true, &pills_row);
+    metric_bar->setObjectName("graphMetricBar");
     metric_label_ = new QLabel(app::tr("Metric"));
     metric_label_->setObjectName("graphMetricLabel");
     pills_row->addWidget(metric_label_, 0);
     pills_row->addWidget(metric_pills_, 1);
-    pills_row->addStretch(0);  // the room, while the pills are hidden (show_metric_names): Save graph keeps its size
-    pills_row->addWidget(graph_save_, 0, Qt::AlignTop);
-    graph_layout->addLayout(pills_row);
+    root->insertWidget(0, metric_bar);
+    // The graph's save button stays the graph card's, at its top right.
+    auto* graph_row = new QHBoxLayout;
+    graph_row->setContentsMargins(0, 0, 0, 6);
+    graph_row->addStretch(1);
+    graph_row->addWidget(graph_save_, 0, Qt::AlignTop);
+    graph_layout->addLayout(graph_row);
     show_metric_names(false);  // nothing scored yet
     graph_layout->addWidget(tabs_);
     root->addWidget(graph_card, 1);
+    // Tab in reading order: the metrics' bar, now at the top though made after the statistics, then the
+    // statistics' Save and table, then the graph's Save and the rest as they were.
+    QWidget::setTabOrder(metric_pills_, stats_save_);
+    QWidget::setTabOrder(stats_save_, stats_table_);
+    QWidget::setTabOrder(stats_table_, graph_save_);
     root->addWidget(build_action_bar());
 
     metric_hint_ = new ElidedLabel;
@@ -1605,6 +1617,7 @@ void GraphPanel::show_metric_names(bool named) {
     if (metric_pills_ != nullptr) {
         metric_pills_->setVisible(named);
         metric_label_->setVisible(named);
+        metric_label_->parentWidget()->setVisible(named);  // the bar at the tab's top, not left empty
     }
     for (const auto& [key, page] : pages_) {
         if (named) {

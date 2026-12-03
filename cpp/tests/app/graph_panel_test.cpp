@@ -5,6 +5,7 @@
 // graph must keep: XPSNR's infinity in the scores while it is drawn at a
 // stand-in, CVVDP's seconds at their middles, one line per run, a removed
 // line kept away, an image to export.
+#include "dev_tools.h"
 #include "graph_panel.h"
 #include "fake_hosts.h"
 #include "keyboard.h"
@@ -1891,6 +1892,31 @@ TEST_F(GraphPanelTest, WithNothingScoredNoNoteNamesAMetric) {
     EXPECT_TRUE(no_data_note(alone).isHidden());
     alone.set_metric_named(true);
     EXPECT_FALSE(no_data_note(alone).isHidden());
+}
+
+// The metrics' bar is at the tab's top, above Series and statistics, as Worst Frames' is (one place on every
+// tab to change the metric in focus), and first in reading order: Tab goes from it to the statistics, then
+// the graph's Save. With nothing scored it is hidden whole, not left empty.
+TEST_F(GraphPanelTest, TheMetricBarIsAtTheTopAndFirstToTab) {
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.resize(1200, 800);
+    panel.show();
+    QWidget* bar = panel.findChild<QWidget*>("graphMetricBar");
+    ASSERT_NE(bar, nullptr);
+    EXPECT_FALSE(bar->isVisible());  // nothing scored
+    panel.add_run({shared(vmaf_result("a.mkv", {90.0F, 80.0F})), "a", {}});
+    QApplication::processEvents();
+    EXPECT_TRUE(bar->isVisible());
+    QTableWidget& stats = table(panel);
+    EXPECT_LT(bar->mapTo(&panel, QPoint()).y(), stats.mapTo(&panel, QPoint()).y());
+    const std::vector<QWidget*> stops = dev::tab_stops(&panel);
+    ASSERT_GE(stops.size(), 3U);
+    EXPECT_NE(qobject_cast<TabPills*>(stops[0]), nullptr) << "the metrics' pills first";
+    EXPECT_EQ(stops[1], &stats);
+    EXPECT_EQ(stops[2]->accessibleName(), "Save graph");
 }
 
 }  // namespace
