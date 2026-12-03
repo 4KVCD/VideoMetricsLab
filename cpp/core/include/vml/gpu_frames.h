@@ -379,6 +379,14 @@ std::vector<std::string> packet_reader_command(const std::string& ffmpeg, const 
                                                std::string_view codec, const std::string& listing_pipe,
                                                const std::vector<std::string>& input_options = {});
 
+// An H.264 packet (Annex B) whose SEI, before its first slice, holds a recovery point that says the pictures at
+// and after it in output order decode exactly: recovery_frame_cnt 0, exact_match_flag 1, broken_link_flag 0
+// (H.264 D.2.8). A Blu-ray's keyframes are such I pictures, not IDR ones.
+bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet);
+// Whether an H.264 packet's picture opens the video cleanly from it on, in display order: an IDR picture, or
+// an I picture with such a recovery point.
+bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet);
+
 // An H.264 stream's SPS and PPS from its configuration (FFmpeg's extradata),
 // each after a 00 00 00 01 start code: an avcC record's converted, Annex B
 // ones as they are. Empty when there are none or the record is cut short.
@@ -461,7 +469,10 @@ public:
     // A packet fed to the decoder; `discard`: one the demuxer marked so (the
     // frames an MP4 edit list cuts off), decoded but never handed out, as
     // FFmpeg's decoding drops them. Called by the thread that feeds it.
-    void fed(long long pts, bool discard);
+    // `optional`: one whose picture the decoder may never give (an H.264 stream sought to an I picture with a
+    // recovery point: the leading pictures fed after it but shown before it, which FFmpeg's decoder and the GPU's
+    // drop); its picture is checked where it comes, and its absence is no failure.
+    void fed(long long pts, bool discard, bool optional = false);
 
     // Checks the picture stamped `pts` as it comes out. Returns whether it
     // is one to drop. Throws GpuDecodeFailedError.
@@ -488,6 +499,8 @@ private:
     std::set<long long> repeated_;
     long long fed_count_ = 0;
     std::set<long long> discard_;
+    std::multiset<long long> optional_;  // waiting, but needn't come (fed's `optional`)
+    long long dropped_count_ = 0;        // optional ones passed over, their pictures not given
     long long shown_count_ = 0;
     std::optional<long long> last_shown_;
 };
