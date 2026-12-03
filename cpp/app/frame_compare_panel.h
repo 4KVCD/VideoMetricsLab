@@ -245,10 +245,23 @@ public:
     // The last frame the tab offers.
     long long last_frame() const;
     // The Worst frames list to step through with Previous / Next worst, at
-    // its stop `index` (the one just opened); cleared by anything else
-    // opening a frame from outside.
+    // its stop `index` (the one just opened): Worst Frames' list as shown, for
+    // its pair and metric, which the pills then show; cleared by anything else
+    // opening a frame from outside. Any other scored pair, or another metric,
+    // steps through a list made here (worst_frame_list), worst first.
     void set_worst_list(WorstFrameList list, std::size_t index);
     void clear_worst_list();
+    // The metric to show in the pills where a pair has it (Synchronize metric
+    // focus across tabs), not said back by metric_chosen.
+    void prefer_metric(const std::string& key);
+    // How many dips a list made here holds (Worst Frames' count).
+    void set_worst_count(int count);
+    // The rules weak segments are found by where none were handed over for
+    // the pair: the profile in use (Settings > Weak segments).
+    void set_segment_rules(SegmentRules rules);
+    // Worst frames or Weak segments: what Previous / Next worst step through.
+    void set_segments_stepped(bool segments);
+    bool segments_stepped() const { return segments_; }
     // The loop's seconds before and after its frame (the saved settings).
     void set_loop_seconds(double before, double after);
     // Loop ticked or not, as last left (the saved settings).
@@ -289,7 +302,15 @@ public:
     QLineEdit* timestamp_edit = nullptr;
     QPushButton* next_frame_button = nullptr;
     BandSlider* timeline = nullptr;
-    // Issue #24: the worst frames handed over, the loop, the stills.
+    // Issue #24: the worst frames, the loop, the stills. The metrics of the
+    // pair shown as pills (a hidden bar's tabs, as Worst Frames' are), over
+    // Previous / Next worst: shown while the pair is scored.
+    QWidget* metric_row_ = nullptr;
+    QTabBar* metric_bar_ = nullptr;
+    TabPills* metric_pills_ = nullptr;
+    // What Previous / Next worst step through: one of the two checked.
+    QPushButton* worst_frames_choice = nullptr;
+    QPushButton* weak_segments_choice = nullptr;
     QPushButton* previous_worst_button = nullptr;
     QLabel* worst_label = nullptr;
     QPushButton* next_worst_button = nullptr;
@@ -305,8 +326,8 @@ public:
     QLabel* loop_after_label = nullptr;
     QLabel* loop_range_label = nullptr;
     SaveButton* save_still_button = nullptr;
-    // Previous / Next worst and where the list is: shown while the list's
-    // video is (update_worst_row).
+    // Previous / Next worst and where the list is: shown while the pair shown
+    // is scored (update_worst_row).
     QWidget* worst_row_ = nullptr;
     WrappingLabel* detail_label = nullptr;
     QLabel* guide_label = nullptr;
@@ -323,9 +344,13 @@ signals:
     // Export frame as PNG wrote `files`, or could not.
     void still_saved(const QStringList& files);
     void still_failed(const QString& error);
-    // Previous / Next worst opened `frame`, a stop of the Worst frames list
-    // of `identity` and `metric`, so that the list shows that row on the way back.
-    void worst_stop_shown(const std::string& identity, const QString& metric, int frame);
+    // Previous / Next worst opened `frame`, a stop of the worst frames of
+    // `identity` by the metric keyed `metric`, so that Worst Frames' list
+    // shows that row on the way back where it is that list.
+    void worst_stop_shown(const std::string& identity, const std::string& metric, int frame, bool segment);
+    // A metric chosen in the pills by the user (not by prefer_metric, nor by
+    // a list handed over).
+    void metric_chosen(const std::string& key);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -404,7 +429,14 @@ private:
     void make_timers();
     // Issue #24's tools (frame_compare_inspect.cpp).
     void step_worst(int direction);
+    // The pills, the list stepped through and the row for the pair shown.
     void update_worst_row();
+    // The metric the pair shown is stepped by: the one preferred where it has
+    // it, else its first; empty where it has none.
+    std::string shown_metric(const FrameComparisonEntry& entry) const;
+    // The worst label's least width and the buttons' tooltips (frame_compare_inspect.cpp).
+    void fit_worst_label(const std::string& key);
+    void show_worst_tips();
     // The pair shown's frame rate, 0 with none (the loop's frame boxes).
     double loop_fps() const;
     // The loop's frame boxes from its seconds, at the pair shown's frame
@@ -438,6 +470,8 @@ private:
     void name_videos();
     void update_frame_line();
     void update_color_status();
+    // The frame's scores as the frame line writes them (rich text): the
+    // metric chosen in the pills first and bold, then the others.
     QString score_text(const FrameComparisonEntry& entry) const;
     PreviewColorSettings color_settings() const;
     bool refresh_display_hdr();
@@ -547,9 +581,27 @@ private:
     QString video_status_;
     QStringList advanced_info_lines_;  // playback's details, translated (on_video_status_changed)
     QPointer<TextPanel> advanced_info_panel_;
-    // The Worst frames list handed over, and the stop shown last.
+    // The list stepped through (the one handed over, or one made here for the
+    // pair and metric shown) and the stop shown last (none: not yet on one).
     std::optional<WorstFrameList> worst_list_;
-    std::size_t worst_index_ = 0;
+    std::optional<std::size_t> worst_index_;
+    // Worst Frames' list handed over, and where it was left: stepped through
+    // again when its pair and metric are shown again.
+    std::optional<WorstFrameList> handed_;
+    std::optional<std::size_t> handed_index_;
+    std::string metric_key_;  // the metric preferred, chosen or synchronized
+    std::size_t worst_count_ = 10;
+    // The scores worst_list_ and handed_ were found in: either is made again,
+    // or dropped, where the pair's scores change under the same identity.
+    // Weak, not raw: new scores can be allocated where freed ones were, and
+    // an address alone would then take them for the old.
+    std::weak_ptr<const ComparisonResult> made_from_;
+    std::weak_ptr<const ComparisonResult> handed_from_;
+    // The pills show handed_'s metric while its pair is shown, until a metric
+    // is chosen (here, or on another tab): the one preferred stays as it was.
+    bool follow_handed_ = false;
+    bool segments_ = false;       // Weak segments stepped through, not worst frames
+    SegmentRules segment_rules_;  // the profile in use's
     // The loop: the frame it is around (the one the user last went to), a
     // jump back made whose position has not come yet, and whether the last
     // pause was the user's (not playback's own stop at the end).

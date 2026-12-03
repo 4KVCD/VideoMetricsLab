@@ -30,6 +30,7 @@
 #include <QTabBar>
 #include <QTest>
 #include <QThread>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>
 
@@ -45,6 +46,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "fake_hosts.h"
@@ -202,6 +204,28 @@ FrameComparisonEntry scored(const std::string& name, double score = 90.0, long l
     result->metric_results.add(std::move(vmaf));
     return {"run:" + name, QString::fromStdString(name), FrameComparison::from_result(*result), result,
             "row:" + name};
+}
+
+// A scored pair of 120 frames with two metrics: VMAF 90 but for 40 at frame
+// 30, PSNR 45 but for 20 at frame 90.
+FrameComparisonEntry two_metrics() {
+    auto result = std::make_shared<ComparisonResult>();
+    result->source_info = video("source.mkv", 1920, 1080, 120);
+    result->distorted_info = video("first.mkv", 1920, 1080, 120);
+    result->fps = 24.0;
+    result->compared_frame_count = 120;
+    for (const auto& [key, usual, dip, at] :
+         {std::tuple{"vmaf", 90.0F, 40.0F, 30}, std::tuple{"psnr", 45.0F, 20.0F, 90}}) {
+        FrameMetricResult scores;
+        scores.key = key;
+        for (int frame = 0; frame < 120; ++frame) {
+            scores.frame.push_back(frame);
+            scores.time.push_back(frame / 24.0);
+            scores.values.push_back(frame == at ? dip : usual);
+        }
+        result->metric_results.add(std::move(scores));
+    }
+    return {"run:first", "first", FrameComparison::from_result(*result), result, "row:first"};
 }
 
 // A pair of files that exist (so it plays), both tagged with `transfer` and
@@ -383,13 +407,13 @@ TEST_F(FramePanelTest, TheLoopRowIsCentred) {
     };
     EXPECT_LE(centre_offset(panel->loop_checkbox, panel->loop_range_label), 2);
     ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
-    panel->set_worst_list({"run:first", "VMAF", {{10, "40.00"}, {70, "50.00"}}}, 0);
+    panel->set_worst_list({"run:first", "vmaf", "VMAF", 2, std::nullopt, {{10, "40.00"}, {70, "50.00"}}}, 0);
     // The worst frames' line, and the loop's under it, each centred.
-    EXPECT_LE(centre_offset(panel->previous_worst_button, panel->next_worst_button), 2);
+    EXPECT_LE(centre_offset(panel->worst_frames_choice, panel->next_worst_button), 2);
     EXPECT_LE(centre_offset(panel->loop_checkbox, panel->loop_range_label), 2);
     EXPECT_LT(panel->next_worst_button->mapTo(panel.get(), QPoint(0, 0)).y(),
               panel->loop_checkbox->mapTo(panel.get(), QPoint(0, 0)).y());
-    panel->cycle_distorted(1);  // the list's video no longer shown: the loop alone, centred again
+    panel->cycle_distorted(1);  // another scored video: its own worst frames' line, the loop's centred still
     EXPECT_LE(centre_offset(panel->loop_checkbox, panel->loop_range_label), 2);
     // VML Modern: the rows above the view a toolbar, the controls under it a card.
     EXPECT_EQ(panel->video_combo->parentWidget()->property("vmlRole").toString(), "toolbar");
@@ -399,13 +423,14 @@ TEST_F(FramePanelTest, TheLoopRowIsCentred) {
 }
 
 // Issue #24: the Worst Frames tab's Worst frames list is stepped through
-// while its video is shown, and hidden for another; Export frame as PNG without an
+// while its video is shown; another scored video steps through its own, made
+// here, worst first, not yet on one of them. Export frame as PNG without an
 // export folder says where to choose one.
 TEST_F(FramePanelTest, TheWorstFramesListIsSteppedThroughOnItsVideo) {
     const auto panel = make_panel();
     panel->set_runs({scored("first"), scored("second")});
     ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
-    panel->set_worst_list({"run:first", "VMAF", {{10, "40.00"}, {70, "50.00"}}}, 0);
+    panel->set_worst_list({"run:first", "vmaf", "VMAF", 2, std::nullopt, {{10, "40.00"}, {70, "50.00"}}}, 0);
     EXPECT_TRUE(panel->worst_label->isVisibleTo(panel.get()));
     EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 1 of 2: VMAF 40.00");
     EXPECT_FALSE(panel->previous_worst_button->isEnabled());
@@ -419,14 +444,183 @@ TEST_F(FramePanelTest, TheWorstFramesListIsSteppedThroughOnItsVideo) {
 
     panel->cycle_distorted(1);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
-    EXPECT_FALSE(panel->worst_label->isVisibleTo(panel.get()));
-    EXPECT_FALSE(panel->next_worst_button->isVisibleTo(panel.get()));
+    EXPECT_TRUE(panel->worst_label->isVisibleTo(panel.get()));
+    // Its scores rising, one dip: "1 worst frame: VMAF v0.6.1".
+    EXPECT_TRUE(panel->worst_label->text().startsWith("1 worst frame: VMAF"))
+        << panel->worst_label->text().toStdString();
+    EXPECT_FALSE(panel->previous_worst_button->isEnabled());
+    EXPECT_TRUE(panel->next_worst_button->isEnabled());
+    panel->set_frame(50);
+    panel->next_worst_button->click();  // its worst: its first frame, its scores rising
+    EXPECT_EQ(panel->frame_spin->value(), 0);
+    EXPECT_TRUE(panel->worst_label->text().startsWith("Worst 1 of ")) << panel->worst_label->text().toStdString();
+    panel->cycle_distorted(-1);  // back to the list handed over, where it was left
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 2 of 2: VMAF 50.00");
 
     QString failure;
     QObject::connect(panel.get(), &FrameComparePanel::still_failed, [&failure](const QString& error) { failure = error; });
     panel->save_still_button->click();  // the frame pair's; no export folder is set
     EXPECT_EQ(failure.toStdString(), "No export folder: choose one in Settings.");
     EXPECT_TRUE(idle(*panel));
+}
+
+// The pair's metrics as pills over Previous / Next worst, for any scored
+// pair: the one chosen is the one stepped through (its worst frames, worst
+// first), marked on the timeline and first and bold in the frame's line. A
+// choice is said (metric_chosen), to keep the other tabs in step; one made
+// there (prefer_metric) is not said back. An unscored pair has neither.
+TEST_F(FramePanelTest, ThePillsChooseTheMetricSteppedMarkedAndShownFirst) {
+    const FrameComparisonEntry first = two_metrics();
+    const auto panel = make_panel();
+    QSignalSpy chosen(panel.get(), &FrameComparePanel::metric_chosen);
+    panel->set_runs({first, unscored("second")});
+    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);  // not a worst frame
+    EXPECT_TRUE(panel->metric_row_->isVisibleTo(panel.get()));
+    ASSERT_EQ(panel->metric_pills_->pills().size(), 2U);
+    ASSERT_FALSE(panel->timeline->marks().empty());
+    EXPECT_EQ(panel->timeline->marks().front(), 30);  // VMAF's, the first metric
+    EXPECT_TRUE(panel->detail_label->text().contains("<b>VMAF")) << panel->detail_label->text().toStdString();
+    panel->next_worst_button->click();
+    EXPECT_EQ(panel->frame_spin->value(), 30);
+
+    panel->metric_pills_->pills()[1]->click();  // PSNR
+    ASSERT_EQ(chosen.count(), 1);
+    EXPECT_EQ(chosen.front().front().value<std::string>(), "psnr");
+    EXPECT_EQ(panel->timeline->marks().front(), 90);
+    EXPECT_FALSE(panel->previous_worst_button->isEnabled());  // not yet on one of PSNR's
+    const QString line = panel->detail_label->text();
+    EXPECT_LT(line.indexOf("<b>PSNR"), line.indexOf("VMAF")) << line.toStdString();
+    panel->next_worst_button->click();
+    EXPECT_EQ(panel->frame_spin->value(), 90);
+
+    panel->prefer_metric("vmaf");  // from another tab: not said back
+    EXPECT_EQ(chosen.count(), 1);
+    EXPECT_EQ(panel->timeline->marks().front(), 30);
+    panel->set_worst_count(1);
+    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});
+    // Ctrl+PgDn and Ctrl+PgUp (the window's) step the pills, as Metric Graphs' metrics.
+    panel->show();
+    QTabBar* stepped = ctrl_page_tabs_in(panel.get());
+    ASSERT_EQ(stepped, panel->metric_bar_);
+    step_tab(stepped, 1);
+    ASSERT_EQ(chosen.count(), 2);
+    EXPECT_EQ(chosen.back().front().value<std::string>(), "psnr");
+
+    panel->cycle_distorted(1);  // unscored
+    EXPECT_FALSE(panel->metric_row_->isVisibleTo(panel.get()));
+    EXPECT_FALSE(panel->worst_row_->isVisibleTo(panel.get()));
+    EXPECT_TRUE(panel->timeline->marks().empty());
+    EXPECT_EQ(ctrl_page_tabs_in(panel.get()), nullptr);
+    panel->cancel();
+}
+
+// Weak segments (the toggle, or its key, W unless changed): Previous / Next
+// worst step through the segments in time order, each at its worst frame by
+// the metric in the pills, the segments found by the profile's rules where
+// none were handed over. The timeline marks those frames.
+TEST_F(FramePanelTest, WeakSegmentsAreSteppedAtTheirWorstFrameByThePillsMetric) {
+    const auto panel = make_panel();
+    panel->set_segment_rules(SegmentRules{{{"psnr", '<', 46.0}}});  // every frame weak: one segment
+    panel->set_runs({two_metrics()});
+    panel->show();
+    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);
+    panel->viewer->setFocus();
+    QTest::keyClick(panel->viewer, Qt::Key_W);
+    ASSERT_TRUE(panel->segments_stepped());
+    EXPECT_TRUE(panel->weak_segments_choice->isChecked());
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "1 weak segment");
+    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{30});  // VMAF's worst in it
+    panel->next_worst_button->click();
+    EXPECT_EQ(panel->frame_spin->value(), 30);
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Segment 1 of 1: frames 0\xE2\x80\x93" "119");
+    panel->metric_pills_->pills()[1]->click();  // PSNR: its worst in the segment
+    EXPECT_EQ(panel->timeline->marks(), std::vector<int>{90});
+    panel->worst_frames_choice->click();
+    EXPECT_FALSE(panel->segments_stepped());
+    EXPECT_TRUE(panel->worst_label->text().contains("worst frame")) << panel->worst_label->text().toStdString();
+    panel->cancel();
+}
+
+// The list follows the pair's scores: new scores under the same identity (a
+// run's next piece, saved scores read) make it again, and a list handed over
+// from the old scores is dropped. Stops past the tab's last frame (its
+// shortest pair's) are left out, not marked at the end. A hand-over shows its
+// metric without changing the one preferred for other pairs, and a drop-down
+// with the focus keeps the kind's key (W), a letter it finds an item by.
+TEST_F(FramePanelTest, TheWorstListFollowsNewScoresTheTabsEndAndThePreference) {
+    const auto panel = make_panel();
+    panel->prefer_metric("vmaf");
+    panel->set_runs({two_metrics(), scored("second", 90.0, 120)});
+    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);
+    ASSERT_EQ(panel->timeline->marks().front(), 30);
+    // The same identity, VMAF's dip moved to frame 50.
+    FrameComparisonEntry rescored = two_metrics();
+    auto moved = std::make_shared<ComparisonResult>(*rescored.scores);
+    FrameMetricResult vmaf = *moved->metric_results.frame("vmaf");
+    vmaf.values[30] = 90.0F;
+    vmaf.values[50] = 40.0F;
+    moved->metric_results.add(std::move(vmaf));
+    rescored.scores = moved;
+    panel->set_runs({rescored, scored("second", 90.0, 120)});
+    EXPECT_EQ(panel->timeline->marks().front(), 50);
+
+    // A hand-over of PSNR's list: shown on its pair, VMAF still preferred elsewhere.
+    panel->set_worst_list({"run:first", "psnr", "PSNR", 2, std::nullopt, {{90, "20.00"}, {10, "45.00"}}}, 0);
+    EXPECT_EQ(panel->timeline->marks().front(), 90);
+    panel->cycle_distorted(1);
+    EXPECT_TRUE(panel->worst_label->text().contains("VMAF")) << panel->worst_label->text().toStdString();
+    panel->cycle_distorted(-1);
+    EXPECT_EQ(panel->timeline->marks().front(), 90);  // the hand-over's, still
+    // New scores for its pair: the hand-over, found in the old ones, is dropped.
+    panel->set_runs({two_metrics(), scored("second", 90.0, 120)});
+    EXPECT_EQ(panel->timeline->marks().front(), 30);  // VMAF's own list again
+
+    // A shorter pair: the tab's frames end at its 60th; PSNR's worst (90) is past it.
+    panel->set_runs({two_metrics(), scored("second", 90.0, 60)});
+    panel->metric_pills_->pills()[1]->click();
+    for (const int mark : panel->timeline->marks()) {
+        EXPECT_LE(mark, panel->last_frame());
+    }
+
+    // W with the focus on the test video's drop-down: the drop-down's.
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
+    panel->video_combo->setFocus();
+    ASSERT_EQ(QApplication::focusWidget(), panel->video_combo);
+    QTest::keyClick(panel->video_combo, Qt::Key_W);
+    EXPECT_FALSE(panel->segments_stepped());
+    panel->cancel();
+}
+
+// Weak segments stay where they were when the metric changes (the same
+// segments, landed on by another metric's worst frame); a list of segments
+// handed over is stepped through, said as a segment's (to keep Worst Frames'
+// row), and the frame line's parts keep their three spaces in rich text.
+TEST_F(FramePanelTest, WeakSegmentsKeepTheirPlaceAndAHandOverIsStepped) {
+    const auto panel = make_panel();
+    // Two segments: VMAF's dip at 30, PSNR's at 90.
+    panel->set_segment_rules(SegmentRules{{{"vmaf", '<', 50.0}, {"psnr", '<', 30.0}}});
+    panel->set_runs({two_metrics()});
+    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);
+    panel->set_segments_stepped(true);
+    panel->next_worst_button->click();
+    panel->next_worst_button->click();
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Segment 2 of 2: frames 90\xE2\x80\x93" "90");
+    panel->metric_pills_->pills()[1]->click();  // PSNR
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Segment 2 of 2: frames 90\xE2\x80\x93" "90");
+    EXPECT_FALSE(panel->next_worst_button->isEnabled());
+
+    WorstFrameList handed{"run:first", "vmaf", "VMAF", 2, std::nullopt, {{30, "40.00", 30, 30}, {90, "90.00", 90, 90}}};
+    handed.kind = WorstFrameList::Kind::segments;
+    panel->set_worst_list(handed, 0);
+    QSignalSpy shown(panel.get(), &FrameComparePanel::worst_stop_shown);
+    panel->next_worst_button->click();
+    ASSERT_EQ(shown.count(), 1);
+    EXPECT_EQ(shown.front().at(2).toInt(), 90);
+    EXPECT_TRUE(shown.front().at(3).toBool());  // a segment's
+    EXPECT_TRUE(panel->detail_label->full_text().contains(QString::fromUtf8("   \xC2\xB7   ")))
+        << panel->detail_label->full_text().toStdString();
 }
 
 // Previous worst and Next worst have keys (Page Up and Page Down unless
@@ -439,7 +633,8 @@ TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
     panel->set_runs({scored("first"), scored("second")});
     panel->show();
     ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
-    panel->set_worst_list({"run:first", "VMAF", {{10, "40.00"}, {40, "45.00"}, {70, "50.00"}}}, 0);
+    panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{10, "40.00"}, {40, "45.00"}, {70, "50.00"}}},
+                          0);
     panel->viewer->setFocus();
     QTest::keyClick(panel->viewer, Qt::Key_PageDown);
     EXPECT_EQ(panel->frame_spin->value(), 40);
@@ -448,7 +643,10 @@ TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
     EXPECT_EQ(panel->frame_spin->value(), 40);
     // With the focus on the test video's drop-down, the key steps the list,
     // not the drop-down to the other video.
+    panel->activateWindow();  // else nothing has the focus offscreen
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
     panel->video_combo->setFocus();
+    ASSERT_EQ(QApplication::focusWidget(), panel->video_combo);
     QTest::keyClick(panel->video_combo, Qt::Key_PageUp);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "first");
     EXPECT_EQ(panel->frame_spin->value(), 10);
@@ -457,7 +655,7 @@ TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
     const QString page_down = QKeySequence(Qt::Key_PageDown).toString(QKeySequence::NativeText);
     EXPECT_TRUE(panel->next_worst_button->toolTip().endsWith("Shortcut: " + page_down))
         << panel->next_worst_button->toolTip().toStdString();
-    EXPECT_TRUE(panel->next_worst_button->toolTip().startsWith("Steps through the worst frames"));
+    EXPECT_TRUE(panel->next_worst_button->toolTip().startsWith("Steps through the worst frame"));
 
     for (const MouseGesture& gesture : mouse_gestures()) {
         EXPECT_NE(std::string_view(gesture.default_action), "previous_worst") << gesture.id;
@@ -476,14 +674,20 @@ TEST_F(FramePanelTest, TheWorstFramesAreSteppedThroughByKeysAndAMouseChoice) {
     EXPECT_EQ(panel->frame_spin->value(), 70);
     press(Qt::BackButton);
     EXPECT_EQ(panel->frame_spin->value(), 40);
-    // On another video the list's buttons are hidden, and so its keys and
-    // gestures do nothing: no going back to the list's video.
+    // On another scored video, its own worst frames: no going back to the
+    // list's video.
     panel->cycle_distorted(1);
-    const int frame = panel->frame_spin->value();
+    press(Qt::ForwardButton);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    EXPECT_EQ(panel->frame_spin->value(), 0);  // its worst
+    // An unscored one has none: the keys and gestures do nothing there.
+    panel->set_runs({scored("first"), unscored("second")});  // "second" still shown
+    ASSERT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    panel->set_frame(5);
     press(Qt::ForwardButton);
     QTest::keyClick(panel->viewer, Qt::Key_PageDown);
     EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
-    EXPECT_EQ(panel->frame_spin->value(), frame);
+    EXPECT_EQ(panel->frame_spin->value(), 5);
     use_bindings({}, {});
     panel->cancel();
 }

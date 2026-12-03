@@ -55,11 +55,13 @@ decode of each video as VMAF on the GPU and PSNR, SSIM and XPSNR in the app
 the reason in its log; its other metrics are still scored. It is not
 calculated in resolution tests.
 4. Choose **Calculate metrics**.
-5. Inspect per-frame curves in **Metric Graphs**. Click a metric's mean column
+5. Inspect per-frame curves in **Metric Graphs**. The **Metric** pills at the
+   tab's top choose the metric the graph shows and the statistics highlight,
+   as Worst Frames' do. Click a metric's mean column
    to show its detailed statistics. **Save statistics**, at the statistics
    card's top right, saves the table as shown (the frame range's when one is
-   highlighted) at one click, and **Save graph**, at the right end of the
-   metrics' row, the graph as PNG (see [Saving and
+   highlighted) at one click, and **Save graph**, at the graph card's top
+   right, the graph as PNG (see [Saving and
    exporting](#saving-and-exporting)). **Save statistics**' arrow (or a
    right-click) offers **Statistics as JSON...** or **as CSV...**, and the
    graph's right-click menu **Graph as PNG...**, with the Save dialog;
@@ -118,7 +120,9 @@ calculated in resolution tests.
    and **Next worst** follow Worst frames as it is sorted.
 
    Click a row to mark it on the graph; double-click it to see it in Video
-   Compare (a segment from its first frame). Point at the
+   Compare (a segment at its worst frame by the metric shown, with Video
+   Compare's **Weak segments** stepping through the segments as these rules
+   find them). Point at the
    graph and **Details**, under the conditions, tells the frame there: its
    time, its place among the worst frames, the weak segment it is in and the
    conditions that hold on it, and every metric's score (a worst frame's dot
@@ -174,9 +178,10 @@ last closed (**Remember last window position**: its screen and place) and at
 the size it was (**Remember last window size**: maximized if it was), both on
 by default, whether the app reopens the reference and test videos it had open
 (**Remember last open reference and test videos**, off by default), and
-whether **Metric Graphs** and **Worst Frames** keep their chosen metric in step
-(**Synchronize metric focus across tabs**, on by default). Synchronized, a
-metric chosen in either one's **Metric** pills is shown in the other too, where
+whether **Metric Graphs**, **Worst Frames** and **Video Compare** keep their
+chosen metric in step (**Synchronize metric focus across tabs**, on by
+default). Synchronized, a metric chosen in any one's **Metric** pills is shown
+in the others too, where
 it has scores, and again at the next start. Independent (unticked), each tab
 keeps the metric chosen on it.
 
@@ -750,8 +755,22 @@ optional. Use still mode for frame inspection or playback mode for motion.
 - Use the frame/timestamp controls to select a position.
 - **Zoom** shows the frame fitted to the window, or at a size you choose or type in:
   100% is the video's own pixels. Drag a zoomed frame to move it.
-- Opened from the Worst Frames tab's **Worst frames** list, **Previous worst** and
-  **Next worst** step through that list's frames while its video is shown.
+- For a scored video, the **Metric** pills under the timeline choose the
+  metric **Previous worst** and **Next worst** step by: the worst frame of
+  each dip, worst first, as many dips as the Worst Frames tab lists. The
+  timeline marks those frames, and the frame's line under the controls
+  names that metric's score first, in bold. Opened from the Worst Frames
+  tab's **Worst frames** list, they step through that list as it is sorted
+  (and in its frame range) while its video and metric are shown.
+  **Ctrl+PgDn** and **Ctrl+PgUp** step through the metrics here, as on
+  Metric Graphs and Worst Frames.
+- **Worst frames** and **Weak segments**, beside Previous worst (or **W**
+  unless changed in Settings > Shortcuts), choose what they step through.
+  With **Weak segments**, they go through the weak segments in time order,
+  each at its worst frame by the metric in the pills, and the row says which
+  ("Segment 3 of 12: frames 1,200–1,290"). The segments are those of the
+  rules opened from the Worst Frames tab, or else of the profile in use
+  (Settings > Weak segments).
 - **Loop around frame N** plays the seconds around the frame you went to
   (from 1 s before to 1 s after it unless changed) again and again; Play
   starts them from the beginning. The row names that frame and, after it,

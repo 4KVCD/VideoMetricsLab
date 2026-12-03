@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "ถามก่อนปิดหน้าต่างระหว่างการรัน",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "การปิดหน้าต่างจะหยุดการรันที่กำลังดำเนินอยู่ เมื่อเลือก หน้าต่างจะถามก่อน",
   "Synchronize metric focus across tabs": "ซิงค์เมตริกที่เลือกระหว่างแท็บ",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "ซิงค์ (เลือก): เมตริกที่เลือกใน \"กราฟเมตริก\" หรือ \"เฟรมที่แย่ที่สุด\" จะแสดงในทั้งสองแท็บ การเลือกในแท็บหนึ่งจะเปลี่ยนอีกแท็บด้วย หากมีคะแนนของเมตริกนั้น อิสระ (ไม่เลือก): แต่ละแท็บคงเมตริกที่เลือกไว้ในแท็บนั้น และการเลือกในแท็บหนึ่งจะไม่เปลี่ยนอีกแท็บ",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "เมื่อเริ่มแอปหนึ่งครั้ง จะถามรายการรุ่นสาธารณะของ GitHub ว่ามีเวอร์ชันใหม่กว่าหรือไม่ และแจ้งคุณเฉพาะเมื่อมี ไม่มีการส่งสิ่งใดนอกจากคำขอนั้นเอง GitHub เห็นที่อยู่ของคุณเหมือนกับหน้าเว็บทั่วไป",
   "FFmpeg {version} and ffprobe found.": "พบ FFmpeg {version} และ ffprobe",
   "Settings saved.": "บันทึกการตั้งค่าแล้ว",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} ต่ำสุด",
   "Previous worst": "แย่ที่สุดก่อนหน้า",
   "Next worst": "แย่ที่สุดถัดไป",
-  "Steps through the worst frames listed in the Worst Frames tab.": "เลื่อนไปตามเฟรมที่แย่ที่สุดที่แสดงในแท็บ เฟรมที่แย่ที่สุด",
   "Worst {number} of {count}: {metric} {score}": "แย่ที่สุด {number} จาก {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "วนซ้ำรอบเฟรม {frame:,}:",
   "from": "จาก",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "แป้นพิมพ์ลัด: {keys}",
   "Enable keyboard shortcuts": "เปิดใช้แป้นพิมพ์ลัด",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "เมื่อปิด แป้นพิมพ์ลัดในรายการ ({keys} และอื่น ๆ) จะไม่ทำอะไร Tab, {next_tab}, {next_section} แป้นของกราฟ และแป้นของการเปรียบเทียบวิดีโอยังใช้ได้",
-  "Next or previous section of Settings, or metric of Metric Graphs": "ส่วนถัดไปหรือก่อนหน้าของ การตั้งค่า หรือเมตริกของ กราฟเมตริก",
   "The whole graph": "กราฟทั้งหมด",
   "The graph's menu, with Show frame in Video Compare": "เมนูของกราฟ พร้อม “แสดงเฟรมในเปรียบเทียบวิดีโอ”",
   "Hide the cursor": "ซ่อนเคอร์เซอร์",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF แย่สุด 1%",
   "Wanted metrics": "เมตริกที่ต้องการ",
   "{done} of {count} frames": "{done} จาก {count} เฟรม",
-  "{time} + unknown ({metrics})": "{time} + ไม่ทราบ ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + ไม่ทราบ ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "ส่วนถัดไปหรือก่อนหน้าของ การตั้งค่า หรือเมตริกของ กราฟเมตริก เฟรมที่แย่ที่สุด หรือ เปรียบเทียบวิดีโอ",
+  "No weak segments by the rules": "ไม่มีช่วงอ่อนตามกฎ",
+  "No worst frames: {metric} has no scores here": "ไม่มีเฟรมที่แย่ที่สุด: {metric} ไม่มีคะแนนที่นี่",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน ช่วงเหล่านี้เป็นของกฎที่ส่งมาจากแท็บ เฟรมที่แย่ที่สุด หรือของโปรไฟล์ที่ใช้อยู่",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "“แย่ที่สุดก่อนหน้า” และ “แย่ที่สุดถัดไป” เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "ช่วงที่ {number} จาก {count}: เฟรม {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "เลื่อนไปตามเฟรมที่แย่ที่สุดของแต่ละช่วงที่คะแนนตกของเมตริกที่เลือกไว้ด้านบน ตามที่แท็บ เฟรมที่แย่ที่สุด พบ",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "ซิงค์ (เลือก): เมตริกที่เลือกใน \"กราฟเมตริก\" \"เฟรมที่แย่ที่สุด\" หรือ \"เปรียบเทียบวิดีโอ\" จะแสดงในทั้งสามแท็บ การเลือกในแท็บใดแท็บหนึ่งจะเปลี่ยนแท็บอื่นด้วย หากมีคะแนนของเมตริกนั้น อิสระ (ไม่เลือก): แต่ละแท็บคงเมตริกที่เลือกไว้ในแท็บนั้น และการเลือกในแท็บหนึ่งจะไม่เปลี่ยนแท็บอื่น",
+  "Worst frames or weak segments": "เฟรมที่แย่ที่สุดหรือช่วงที่อ่อน",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง เลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง: ตัวชี้จะยึดกับคะแนนที่แย่ที่สุดที่อยู่ใกล้ เพื่อให้ชี้ช่วงที่คะแนนตกได้ง่าย\nเลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1914,6 +1923,8 @@
   "Rewrote {count} saved result.": ["เขียนผลลัพธ์ที่บันทึกใหม่แล้ว {count} รายการ"],
   "{count} saved result has a file there: {can} can be rewritten.": ["ผลลัพธ์ที่บันทึก {count} รายการมีไฟล์อยู่ที่นั่น: เขียนใหม่ได้ {can} รายการ"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["ผลลัพธ์ที่บันทึก {count} รายการ: รูปแบบเก่า {older}, คำนวณใหม่ {outdated}, ล้าสมัย {stale}, สูญหาย {lost}, ซ้ำ {duplicates}, ขาดเมตริก {gaps}"],
-  "{count} segment, {frames} frames ({rules})": ["{count} ช่วง, {frames} เฟรม ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} ช่วง, {frames} เฟรม ({rules})"],
+  "{count} weak segment": ["{count} ช่วงที่อ่อน"],
+  "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"]
  }
 }

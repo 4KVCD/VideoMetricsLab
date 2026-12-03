@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Pytaj przed zamknięciem okna podczas przebiegu",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Zamknięcie okna zatrzymuje trwający przebieg. Po zaznaczeniu okno najpierw zapyta.",
   "Synchronize metric focus across tabs": "Synchronizuj wybraną metrykę między kartami",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Zsynchronizowane (zaznaczone): metryka wybrana w „Wykresy metryk” lub „Najgorsze klatki” jest pokazywana na obu kartach; wybór na jednej karcie przełącza też drugą, jeśli ma dla niej wyniki. Niezależne (odznaczone): każda karta zachowuje wybraną na niej metrykę, a wybór na jednej karcie nie zmienia drugiej.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Raz, przy uruchomieniu, pyta publiczną listę wydań w GitHub, czy jest nowsza wersja, i informuje tylko wtedy, gdy jest. Nic poza zapytaniem nie jest wysyłane; GitHub widzi Twój adres, jak przy każdej stronie.",
   "FFmpeg {version} and ffprobe found.": "Znaleziono FFmpeg {version} i ffprobe.",
   "Settings saved.": "Zapisano ustawienia.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} najniższy",
   "Previous worst": "Poprzednia najgorsza",
   "Next worst": "Następna najgorsza",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Przechodzi po najgorszych klatkach z listy na karcie Najgorsze klatki.",
   "Worst {number} of {count}: {metric} {score}": "Najgorsza {number} z {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Pętla wokół klatki {frame:,}:",
   "from": "od",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Skrót: {keys}",
   "Enable keyboard shortcuts": "Włącz skróty klawiszowe",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Po wyłączeniu skróty z listy ({keys} i pozostałe) nic nie robią. Tab, {next_tab}, {next_section}, klawisze wykresów i klawisze Porównania wideo nadal działają.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk",
   "The whole graph": "Cały wykres",
   "The graph's menu, with Show frame in Video Compare": "Menu wykresu, z „Pokaż klatkę w Porównaniu wideo”",
   "Hide the cursor": "Ukryj kursor",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF najgorszy 1%",
   "Wanted metrics": "Wymagane metryki",
   "{done} of {count} frames": "{done} z {count} klatek",
-  "{time} + unknown ({metrics})": "{time} + nieznane ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + nieznane ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Następna lub poprzednia sekcja w Ustawienia albo metryka w Wykresy metryk, Najgorsze klatki lub Porównanie wideo",
+  "No weak segments by the rules": "Brak słabych odcinków według reguł",
+  "No worst frames: {metric} has no scores here": "Brak najgorszych klatek: {metric} nie ma tu wyników",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "„Poprzednia najgorsza” i „Następna najgorsza” przechodzą po słabych odcinkach w kolejności czasowej, każdy na jego najgorszej klatce według metryki wybranej powyżej. Odcinki pochodzą z reguł przekazanych z karty Najgorsze klatki albo z używanego profilu.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "„Poprzednia najgorsza” i „Następna najgorsza” przechodzą po najgorszej klatce każdego spadku metryki wybranej powyżej.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Odcinek {number} z {count}: klatki {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Przechodzi po najgorszej klatce każdego spadku metryki wybranej powyżej, tak jak znajduje je karta Najgorsze klatki.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Zsynchronizowane (zaznaczone): metryka wybrana w „Wykresy metryk”, „Najgorsze klatki” lub „Porównanie wideo” jest pokazywana na wszystkich trzech kartach; wybór na jednej z nich przełącza też pozostałe, jeśli mają dla niej wyniki. Niezależne (odznaczone): każda karta zachowuje wybraną na niej metrykę, a wybór na jednej karcie nie zmienia pozostałych.",
+  "Worst frames or weak segments": "Najgorsze klatki lub słabe odcinki",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Przechodzi po słabych odcinkach w kolejności czasowej, każdy na jego najgorszej klatce według metryki wybranej powyżej.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najedź, aby zobaczyć wyniki klatki. Kółko — powiększenie, przeciąganie — przesuwanie, Shift+przeciąganie — zaznaczanie klatek, dwuklik — reset.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najedź, aby zobaczyć wyniki klatki: wskaźnik przyciąga do najgorszego pobliskiego wyniku, aby łatwo trafić w spadki.\nKółko — powiększenie, przeciąganie — przesuwanie, Shift+przeciąganie — zaznaczanie klatek, dwuklik — reset."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
@@ -1984,6 +1993,8 @@
   "Rewrote {count} saved result.": ["Przepisano {count} zapisany wynik.", "Przepisano {count} zapisane wyniki.", "Przepisano {count} zapisanych wyników."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} zapisany wynik ma tam plik; można przepisać: {can}.", "{count} zapisane wyniki mają tam plik; można przepisać: {can}.", "{count} zapisanych wyników ma tam plik; można przepisać: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} zapisany wynik: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}.", "{count} zapisane wyniki: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}.", "{count} zapisanych wyników: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}."],
-  "{count} segment, {frames} frames ({rules})": ["{count} odcinek, {frames} klatek ({rules})", "{count} odcinki, {frames} klatek ({rules})", "{count} odcinków, {frames} klatek ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} odcinek, {frames} klatek ({rules})", "{count} odcinki, {frames} klatek ({rules})", "{count} odcinków, {frames} klatek ({rules})"],
+  "{count} weak segment": ["{count} słaby odcinek", "{count} słabe odcinki", "{count} słabych odcinków"],
+  "{count} worst frame: {metric}": ["{count} najgorsza klatka: {metric}", "{count} najgorsze klatki: {metric}", "{count} najgorszych klatek: {metric}"]
  }
 }

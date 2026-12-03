@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QCursor>
 #include <QCoreApplication>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -51,6 +52,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 #include <utility>
 
@@ -813,6 +815,26 @@ void BandSlider::set_band(std::optional<std::pair<int, int>> band) {
     update();
 }
 
+void BandSlider::set_marks(std::vector<int> marks) {
+    if (marks == marks_) {
+        return;
+    }
+    marks_ = std::move(marks);
+    update();
+}
+
+int BandSlider::x_of(int value) const {
+    // The handle's centre at a value, as the style places it.
+    QStyleOptionSlider option;
+    initStyleOption(&option);
+    const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+    const QRect handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+    const int span = groove.width() - handle.width();
+    return groove.left() + handle.width() / 2 +
+           QStyle::sliderPositionFromValue(minimum(), maximum(), std::clamp(value, minimum(), maximum()), span,
+                                           option.upsideDown);
+}
+
 QRect BandSlider::band_rect() const {
     if (!band_ || maximum() <= minimum() || orientation() != Qt::Horizontal) {
         return {};
@@ -821,15 +843,8 @@ QRect BandSlider::band_rect() const {
     initStyleOption(&option);
     const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
     const QRect handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
-    // The handle's centre at a value, as the style places it.
-    const int span = groove.width() - handle.width();
-    const auto centre = [&](int value) {
-        return groove.left() + handle.width() / 2 +
-               QStyle::sliderPositionFromValue(minimum(), maximum(), std::clamp(value, minimum(), maximum()), span,
-                                               option.upsideDown);
-    };
-    int left = centre(std::min(band_->first, band_->second));
-    int right = centre(std::max(band_->first, band_->second));
+    int left = x_of(std::min(band_->first, band_->second));
+    int right = x_of(std::max(band_->first, band_->second));
     if (right - left < min_band_px) {
         const int middle = (left + right) / 2;
         left = middle - min_band_px / 2;
@@ -840,29 +855,64 @@ QRect BandSlider::band_rect() const {
 }
 
 void BandSlider::paintEvent(QPaintEvent* event) {
-    if (!band_) {
+    const bool marked = !marks_.empty() && maximum() > minimum() && orientation() == Qt::Horizontal;
+    if (!band_ && !marked) {
         QSlider::paintEvent(event);
         return;
     }
-    // The groove, the band over it, then the handle over both.
+    // The groove, the marks and the band over it, then the handle over all,
+    // pressed or hovered as QSlider draws it.
     QPainter painter(this);
     QStyleOptionSlider option;
     initStyleOption(&option);
     option.subControls = QStyle::SC_SliderGroove;
     style()->drawComplexControl(QStyle::CC_Slider, &option, &painter, this);
-    const QColor accent = palette().color(QPalette::Accent);
-    QColor fill = accent;
-    fill.setAlphaF(isEnabled() ? 0.28F : 0.12F);
-    QColor edge = accent;
-    edge.setAlphaF(isEnabled() ? 0.6F : 0.25F);
-    painter.save();
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setPen(QPen(edge, 1.0));
-    painter.setBrush(fill);
-    painter.drawRoundedRect(QRectF(band_rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
-    painter.restore();
+    const QRect groove = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderGroove, this);
+    const QRect handle = style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, this);
+    if (marked) {
+        // A tick across the groove at each, in the theme's colour for what is
+        // wrong: as tall as the handle, so a mark stands out beside it. One
+        // per pixel column: a long video's thousands of segments share them.
+        const int height = std::max(handle.height() - 4, 6);
+        const int top = rect().center().y() - height / 2;
+        const int span = groove.width() - handle.width();
+        QColor tick = theme::color("failed");
+        tick.setAlphaF(isEnabled() ? 0.85F : 0.35F);
+        painter.save();
+        painter.setPen(QPen(tick, 2.0));
+        std::optional<int> drawn;
+        for (const int mark : marks_) {
+            const int x = groove.left() + handle.width() / 2 +
+                          QStyle::sliderPositionFromValue(minimum(), maximum(), std::clamp(mark, minimum(), maximum()),
+                                                          span, option.upsideDown);
+            if (x != drawn) {
+                painter.drawLine(x, top, x, top + height);
+                drawn = x;
+            }
+        }
+        painter.restore();
+    }
+    if (band_) {
+        const QColor accent = palette().color(QPalette::Accent);
+        QColor fill = accent;
+        fill.setAlphaF(isEnabled() ? 0.28F : 0.12F);
+        QColor edge = accent;
+        edge.setAlphaF(isEnabled() ? 0.6F : 0.25F);
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(QPen(edge, 1.0));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(band_rect()).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+        painter.restore();
+    }
     initStyleOption(&option);
     option.subControls = QStyle::SC_SliderHandle;
+    if (isSliderDown()) {
+        option.activeSubControls = QStyle::SC_SliderHandle;
+        option.state |= QStyle::State_Sunken;
+    } else if (underMouse() && handle.contains(mapFromGlobal(QCursor::pos()))) {
+        option.activeSubControls = QStyle::SC_SliderHandle;
+    }
     style()->drawComplexControl(QStyle::CC_Slider, &option, &painter, this);
 }
 
@@ -895,7 +945,13 @@ QString WrappingLabel::unhyphenated(QString text) {
 }
 
 QString WrappingLabel::full_text() const {
-    return QLabel::text().replace(QChar(no_break_space), QLatin1Char(' ')).remove(QChar(word_joiner));
+    QString text = QLabel::text();
+    if (textFormat() == Qt::RichText) {  // its words, without the markup
+        QTextDocument document;
+        document.setHtml(text);
+        text = document.toPlainText();
+    }
+    return text.replace(QChar(no_break_space), QLatin1Char(' ')).remove(QChar(word_joiner));
 }
 
 void WrappingLabel::clear_text() {
@@ -924,17 +980,26 @@ void WrappingLabel::changeEvent(QEvent* event) {
 }
 
 void WrappingLabel::fit_height(bool may_shrink) {
-    // Measured as QLabel draws a word-wrapped plain text (QStyle::drawItemText
-    // with Qt::TextWordWrap). Before it is laid out the width is a
-    // placeholder: one line, until a real width comes.
+    // Measured as QLabel draws it: a word-wrapped plain text as
+    // QStyle::drawItemText with Qt::TextWordWrap does, rich text as a text
+    // document at the label's width (its markup takes no room). Before it is
+    // laid out the width is a placeholder: one line, until a real width comes.
     fitted_width_ = width();
     const int frame = height() - contentsRect().height();
     const int room = contentsRect().width();
     const int one_line = fontMetrics().height();
-    const int text_height =
-        isVisible() && room > 0 && !text().isEmpty()
-            ? fontMetrics().boundingRect(QRect(0, 0, room, 1 << 20), int(alignment()) | Qt::TextWordWrap, text()).height()
-            : one_line;
+    const auto measured = [&] {
+        if (textFormat() == Qt::RichText) {
+            QTextDocument document;
+            document.setDefaultFont(font());
+            document.setDocumentMargin(0);
+            document.setHtml(text());
+            document.setTextWidth(room);
+            return static_cast<int>(std::ceil(document.size().height()));
+        }
+        return fontMetrics().boundingRect(QRect(0, 0, room, 1 << 20), int(alignment()) | Qt::TextWordWrap, text()).height();
+    };
+    const int text_height = isVisible() && room > 0 && !text().isEmpty() ? measured() : one_line;
     const int wanted = std::max(one_line, text_height) + frame;
     if (wanted > height() || (may_shrink && wanted != height())) {
         setFixedHeight(wanted);
@@ -1234,19 +1299,32 @@ void pass_ctrl_tab_up(QTabWidget* tabs) {
     tabs->setProperty(ctrl_page_tabs, true);
 }
 
-QTabWidget* ctrl_page_tabs_in(QWidget* page) {
+// On the widget a hidden bar is shown as: the bar (step_by_ctrl_page).
+const char* const ctrl_page_bar = "vmlCtrlPageBar";
+
+void step_by_ctrl_page(QTabBar* bar, QWidget* shown) {
+    shown->setProperty(ctrl_page_bar, QVariant::fromValue<QObject*>(bar));
+}
+
+QTabBar* ctrl_page_tabs_in(QWidget* page) {
     if (page == nullptr) {
         return nullptr;
     }
     for (QTabWidget* tabs : page->findChildren<QTabWidget*>()) {
         if (tabs->property(ctrl_page_tabs).toBool() && tabs->isVisible()) {
-            return tabs;
+            return tabs->tabBar();
+        }
+    }
+    for (QWidget* shown : page->findChildren<QWidget*>()) {
+        if (auto* bar = qobject_cast<QTabBar*>(shown->property(ctrl_page_bar).value<QObject*>());
+            bar != nullptr && shown->isVisible()) {
+            return bar;
         }
     }
     return nullptr;
 }
 
-void step_tab(QTabWidget* tabs, int step) {
+void step_tab(QTabBar* tabs, int step) {
     const int count = tabs->count();
     if (count < 2) {
         return;

@@ -103,6 +103,7 @@ add_library(vml_app STATIC
     video_names.cpp
     widgets.cpp
     window_reads.cpp
+    worst_frame_list.cpp
     worst_frames_tab.cpp
     zoom.cpp
 )

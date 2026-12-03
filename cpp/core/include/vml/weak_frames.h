@@ -173,6 +173,14 @@ std::vector<WeakSegment> weak_segments(const MetricResultSet& results, const Seg
 // compared frame.
 std::vector<WeakSegment> weak_segments(const ComparisonResult& result, const SegmentRules& rules);
 
+// The worst sample of `segment` in `samples` (a metric's): its highest where
+// `highest_is_worst`, else its lowest; unscored (NaN) ones left out. Only the
+// segment's own samples are looked at; nothing where it has none. The command
+// line's --stills-from segments (by a condition's metric) and Video Compare's
+// Weak segments (by the metric chosen there).
+std::optional<WorstFrame> segment_worst(const ScoreSamples& samples, bool highest_is_worst,
+                                        const WeakSegment& segment);
+
 // The rules as they apply to `results`: without the conditions on a metric
 // it has no scores for, which weak_segments leaves out. `left_out`, where
 // given, gets those.

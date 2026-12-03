@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Demander avant de fermer la fenêtre pendant une exécution",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Fermer la fenêtre arrête une exécution en cours. Coché, la fenêtre demande d’abord.",
   "Synchronize metric focus across tabs": "Synchroniser la métrique choisie entre les onglets",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Synchronisée (cochée) : la métrique choisie dans « Graphiques des métriques » ou « Pires images » est celle qu'affichent les deux onglets ; en choisir une dans l'un change aussi l'autre, là où il a des scores pour elle. Indépendante (décochée) : chaque onglet garde la métrique choisie dans celui-ci, et en choisir une dans un onglet laisse l'autre tel quel.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Une fois, au démarrage, interroge la liste publique des versions sur GitHub pour savoir s'il en existe une plus récente, et ne le signale que dans ce cas. Rien n'est envoyé à part la requête ; GitHub voit votre adresse, comme pour n'importe quelle page.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} et ffprobe trouvés.",
   "Settings saved.": "Paramètres enregistrés.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} min.",
   "Previous worst": "Pire précédente",
   "Next worst": "Pire suivante",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Parcourt les pires images listées dans l'onglet Pires images.",
   "Worst {number} of {count}: {metric} {score}": "Pire {number} sur {count} : {metric} {score}",
   "Loop around frame {frame:,}:": "Boucle autour de l'image {frame:,} :",
   "from": "de",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Raccourci : {keys}",
   "Enable keyboard shortcuts": "Activer les raccourcis clavier",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Désactivés, les raccourcis de la liste ({keys} et les autres) ne font rien. Tab, {next_tab}, {next_section}, les touches des graphiques et celles de Comparaison vidéo fonctionnent toujours.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Section suivante ou précédente de Paramètres, ou métrique de Graphiques des métriques",
   "The whole graph": "Tout le graphique",
   "The graph's menu, with Show frame in Video Compare": "Le menu du graphique, avec « Afficher l'image dans Comparaison vidéo »",
   "Hide the cursor": "Masquer le curseur",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF pire 1 %",
   "Wanted metrics": "Métriques voulues",
   "{done} of {count} frames": "{done} images sur {count}",
-  "{time} + unknown ({metrics})": "{time} + inconnu ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + inconnu ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Section suivante ou précédente de Paramètres, ou métrique de Graphiques des métriques, Pires images ou Comparaison vidéo",
+  "No weak segments by the rules": "Aucun segment faible selon les règles",
+  "No worst frames: {metric} has no scores here": "Aucune pire image : {metric} n'a pas de scores ici",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "« Pire précédente » et « Pire suivante » parcourent les segments faibles dans l'ordre du temps, chacun à sa pire image selon la métrique choisie ci-dessus. Les segments sont ceux des règles transmises depuis l'onglet Pires images, ou ceux du profil utilisé.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "« Pire précédente » et « Pire suivante » parcourent la pire image de chaque creux de la métrique choisie ci-dessus.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Segment {number} sur {count} : images {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Parcourt la pire image de chaque creux de la métrique choisie ci-dessus, comme l'onglet Pires images les trouve.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Synchronisée (cochée) : la métrique choisie dans « Graphiques des métriques », « Pires images » ou « Comparaison vidéo » est celle qu'affichent les trois onglets ; en choisir une dans l'un change aussi les autres, là où ils ont des scores pour elle. Indépendante (décochée) : chaque onglet garde la métrique choisie dans celui-ci, et en choisir une dans un onglet laisse les autres tels quels.",
+  "Worst frames or weak segments": "Pires images ou segments faibles",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Parcourt les segments faibles dans l'ordre du temps, chacun à sa pire image selon la métrique choisie ci-dessus.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Survolez pour voir les scores d'une image. Molette pour zoomer, glisser pour déplacer, Maj+glisser pour sélectionner des images, double-clic pour réinitialiser.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Survolez pour voir les scores d'une image : le pointeur s'accroche au pire score à proximité, pour viser facilement les creux.\nMolette pour zoomer, glisser pour déplacer, Maj+glisser pour sélectionner des images, double-clic pour réinitialiser."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vidéo non ajoutée : son débit est inconnu.", "{count} vidéos non ajoutées : leur débit est inconnu."],
@@ -1949,6 +1958,8 @@
   "Rewrote {count} saved result.": ["{count} résultat enregistré réécrit.", "{count} résultats enregistrés réécrits."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} résultat enregistré a un fichier à cet endroit ; réécrivables : {can}.", "{count} résultats enregistrés ont un fichier à cet endroit ; réécrivables : {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} résultat enregistré : {older} au format ancien, {outdated} recalculés, {stale} périmés, {lost} perdus, {duplicates} doublons, {gaps} avec des métriques manquantes.", "{count} résultats enregistrés : {older} au format ancien, {outdated} recalculés, {stale} périmés, {lost} perdus, {duplicates} doublons, {gaps} avec des métriques manquantes."],
-  "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} images ({rules})", "{count} segments, {frames} images ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} images ({rules})", "{count} segments, {frames} images ({rules})"],
+  "{count} weak segment": ["{count} segment faible", "{count} segments faibles"],
+  "{count} worst frame: {metric}": ["{count} pire image : {metric}", "{count} pires images : {metric}"]
  }
 }

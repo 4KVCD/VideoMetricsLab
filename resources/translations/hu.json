@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Kérdezzen az ablak bezárása előtt futás közben",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Az ablak bezárása leállítja a folyamatban lévő futást. Bejelölve az ablak előbb rákérdez.",
   "Synchronize metric focus across tabs": "A kiválasztott metrika szinkronizálása a lapok között",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Szinkronizált (bejelölve): a „Metrikagrafikonok” vagy a „Legrosszabb képkockák” lapon választott metrikát mutatja mindkét lap; ha az egyiken választ, a másik is átvált, ahol vannak rá pontszámok. Független (nincs bejelölve): minden lap megtartja a rajta választott metrikát, és az egyik lapon választott metrika a másikat nem változtatja meg.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Indításkor egyszer megkérdezi a GitHub nyilvános kiadáslistáját, van-e újabb verzió, és csak akkor értesíti, ha van. A kérésen kívül semmit sem küld; a GitHub úgy látja a címét, mint bármely weboldalnál.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} és ffprobe megtalálva.",
   "Settings saved.": "Beállítások mentve.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} legalacsonyabb",
   "Previous worst": "Előző legrosszabb",
   "Next worst": "Következő legrosszabb",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Végiglépked a Legrosszabb képkockák lapon felsorolt legrosszabb képkockákon.",
   "Worst {number} of {count}: {metric} {score}": "Legrosszabb: {number} / {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Ismétlés a(z) {frame:,}. képkocka körül:",
   "from": "tartomány:",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Billentyűparancs: {keys}",
   "Enable keyboard shortcuts": "Billentyűparancsok engedélyezése",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Kikapcsolva a lista billentyűparancsai ({keys} és a többi) nem tesznek semmit. A Tab, a {next_tab}, a {next_section}, a grafikonok és a Videó-összehasonlítás billentyűi továbbra is működnek.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok",
   "The whole graph": "Az egész grafikon",
   "The graph's menu, with Show frame in Video Compare": "A grafikon menüje, benne: „A képkocka megjelenítése a Videó-összehasonlításban”",
   "Hide the cursor": "A kurzor elrejtése",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF legrosszabb 1%",
   "Wanted metrics": "Kívánt metrikák",
   "{done} of {count} frames": "{count} képkockából {done}",
-  "{time} + unknown ({metrics})": "{time} + ismeretlen ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + ismeretlen ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Következő vagy előző szakasz: Beállítások; vagy metrika: Metrikagrafikonok, Legrosszabb képkockák vagy Videó-összehasonlítás",
+  "No weak segments by the rules": "Nincs gyenge szakasz a szabályok szerint",
+  "No worst frames: {metric} has no scores here": "Nincs legrosszabb képkocka: {metric} esetén nincsenek itt pontszámok",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "Az „Előző legrosszabb” és a „Következő legrosszabb” időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján. A szakaszok a Legrosszabb képkockák lapról átadott szabályoké, vagy a használt profilé.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "Az „Előző legrosszabb” és a „Következő legrosszabb” végiglépked a fent választott metrika minden visszaesésének legrosszabb képkockáján.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Szakasz: {number} / {count}, képkockák {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Végiglépked a fent választott metrika minden visszaesésének legrosszabb képkockáján, ahogy a Legrosszabb képkockák lap megtalálja őket.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Szinkronizált (bejelölve): a „Metrikagrafikonok”, a „Legrosszabb képkockák” vagy a „Videó-összehasonlítás” lapon választott metrikát mutatja mind a három lap; ha az egyiken választ, a többi is átvált, ahol vannak rá pontszámok. Független (nincs bejelölve): minden lap megtartja a rajta választott metrikát, és az egyik lapon választott metrika a többit nem változtatja meg.",
+  "Worst frames or weak segments": "Legrosszabb képkockák vagy gyenge szakaszok",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Mutasson egy képkockára a pontszámok megtekintéséhez. Görgetés: nagyítás, húzás: mozgatás, Shift+húzás: képkockák kijelölése, dupla kattintás: visszaállítás.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Mutasson egy képkockára a pontszámok megtekintéséhez: a mutató a közelében lévő legrosszabb pontszámhoz tapad, hogy a visszaesések könnyen eltalálhatók legyenek.\nGörgetés: nagyítás, húzás: mozgatás, Shift+húzás: képkockák kijelölése, dupla kattintás: visszaállítás."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1949,6 +1958,8 @@
   "Rewrote {count} saved result.": ["{count} mentett eredmény átírva.", "{count} mentett eredmény átírva."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} mentett eredménynek van ott fájlja; átírható: {can}.", "{count} mentett eredménynek van ott fájlja; átírható: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal.", "{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal."],
-  "{count} segment, {frames} frames ({rules})": ["{count} szakasz, {frames} képkocka ({rules})", "{count} szakasz, {frames} képkocka ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} szakasz, {frames} képkocka ({rules})", "{count} szakasz, {frames} képkocka ({rules})"],
+  "{count} weak segment": ["{count} gyenge szakasz", "{count} gyenge szakasz"],
+  "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"]
  }
 }

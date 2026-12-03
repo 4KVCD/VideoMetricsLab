@@ -132,6 +132,7 @@ const std::vector<KeyAction>& key_actions() {
         {"next_frame", KeyGroup::video_compare, {key(Qt::Key_Period)}},
         {"previous_worst", KeyGroup::video_compare, {key(Qt::Key_PageUp)}},
         {"next_worst", KeyGroup::video_compare, {key(Qt::Key_PageDown)}},
+        {"worst_or_segments", KeyGroup::video_compare, {key(Qt::Key_W)}},
         {"zoom_fit", KeyGroup::video_compare, {key(Qt::CTRL | Qt::Key_0)}},
         {"zoom_100", KeyGroup::video_compare, {}},
         {"zoom_toggle", KeyGroup::video_compare, {}},
@@ -178,6 +179,7 @@ QString action_text(std::string_view id) {
         {"next_frame", N_("Next frame")},
         {"previous_worst", N_("Previous worst")},  // the buttons' text
         {"next_worst", N_("Next worst")},
+        {"worst_or_segments", N_("Worst frames or weak segments")},
         {"zoom_fit", N_("Fit to window")},
         {"zoom_toggle", N_("Fit to window or 100%")},
         {"zoom_in", N_("Zoom in")},
@@ -315,8 +317,8 @@ const std::vector<std::string>& mouse_actions() {
     // saved choice of it is left out, so the gesture does its default.
     static const std::vector<std::string> all{"",           "show_source",    "previous_video", "next_video",
                                               "previous_frame", "next_frame", "previous_worst", "next_worst",
-                                              "zoom_fit",   "zoom_100",       "zoom_toggle",    "zoom_in",
-                                              "zoom_out"};
+                                              "worst_or_segments", "zoom_fit", "zoom_100",      "zoom_toggle",
+                                              "zoom_in",    "zoom_out"};
     return all;
 }
 

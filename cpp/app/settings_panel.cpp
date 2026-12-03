@@ -1361,10 +1361,11 @@ QGroupBox* SettingsPanel::build_window_box() {
     window_layout->addWidget(confirm_close);
     sync_metric = new QCheckBox(app::tr("Synchronize metric focus across tabs"));
     sync_metric->setObjectName("syncMetricAcrossTabs");
-    sync_metric->setToolTip(app::tr("Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is "
-                                    "the one both tabs show; choosing one on either tab switches the other too, "
-                                    "where it has scores for it. Independent (unticked): each tab keeps the metric "
-                                    "chosen on it, and choosing one on a tab leaves the other as it was."));
+    sync_metric->setToolTip(app::tr("Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or "
+                                    "Video Compare is the one all three show; choosing one on any of them switches "
+                                    "the others too, where they have scores for it. Independent (unticked): each tab "
+                                    "keeps the metric chosen on it, and choosing one on a tab leaves the others as "
+                                    "they were."));
     sync_metric->setChecked(settings_.sync_metric_across_tabs);
     connect(sync_metric, &QCheckBox::toggled, this, [this] { on_edited(); });
     window_layout->addWidget(sync_metric);

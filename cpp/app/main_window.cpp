@@ -733,6 +733,7 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
     // The views showing what changed, whichever view changed it.
     if (changed_any(changed, weak_segment_keys)) {
         worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
+        frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);
     }
     if (changed_any(changed, video_name_keys)) {
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
@@ -884,8 +885,13 @@ void MainWindow::build_ui() {
     connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
         settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
         settings_changed();
-        if (settings_.sync_metric_across_tabs && worst_tab_ != nullptr) {
-            worst_tab_->prefer_metric(settings_.graph_metric);
+        if (settings_.sync_metric_across_tabs) {
+            if (worst_tab_ != nullptr) {
+                worst_tab_->prefer_metric(settings_.graph_metric);
+            }
+            if (frame_compare_panel_ != nullptr) {
+                frame_compare_panel_->prefer_metric(settings_.graph_metric);
+            }
         }
     });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
@@ -896,13 +902,16 @@ void MainWindow::build_ui() {
         worst_tab_->prefer_metric(settings_.graph_metric);
     }
     // A metric chosen on Worst Frames, with Synchronize metric focus across
-    // tabs: Metric Graphs' too (shown there where a line has it), and the one
-    // shown next time.
+    // tabs: Metric Graphs' and Video Compare's too (shown there where a line
+    // or the pair has it), and the one shown next time.
     connect(worst_tab_, &WorstFramesTab::metric_chosen, this, [this](const std::string& key) {
         if (settings_.sync_metric_across_tabs) {
             settings_.graph_metric = key;
             settings_changed();
             graph_panel_->set_preferred_metric(key);
+            if (frame_compare_panel_ != nullptr) {
+                frame_compare_panel_->prefer_metric(key);
+            }
         }
     });
     worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
@@ -913,6 +922,9 @@ void MainWindow::build_ui() {
     connect(worst_tab_, &WorstFramesTab::count_changed, this, [this](int count) {
         settings_.graph_worst_frames = count;
         settings_changed();
+        if (frame_compare_panel_ != nullptr) {
+            frame_compare_panel_->set_worst_count(count);  // the dips its own lists hold
+        }
     });
     connect(worst_tab_, &WorstFramesTab::open_requested, this,
             [this](const std::string& identity, int frame, const WorstFrameList& list) {
@@ -923,6 +935,22 @@ void MainWindow::build_ui() {
         new FrameComparePanel(preview_color_mode_from(settings_.frame_preview_color_mode),
                               settings_.compare_decoded_videos, session_.work(), hosts_->frame_compare);
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
+    // Video Compare's metric: Worst Frames' count of dips, the metric shown on
+    // the other tabs where they are kept in step, and one chosen there shown
+    // on them too (Synchronize metric focus across tabs).
+    frame_compare_panel_->set_worst_count(settings_.graph_worst_frames);
+    frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);  // Weak segments' own
+    if (settings_.sync_metric_across_tabs) {
+        frame_compare_panel_->prefer_metric(settings_.graph_metric);
+    }
+    connect(frame_compare_panel_, &FrameComparePanel::metric_chosen, this, [this](const std::string& key) {
+        if (settings_.sync_metric_across_tabs) {
+            settings_.graph_metric = key;
+            settings_changed();
+            graph_panel_->set_preferred_metric(key);
+            worst_tab_->prefer_metric(key);
+        }
+    });
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
         settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
         settings_changed();
@@ -1055,7 +1083,8 @@ void MainWindow::add_shortcuts() {
         shortcut_actions_[id] = added;
     }
     // Ctrl+PgDn and Ctrl+PgUp step the shown tab's own tabs (Settings'
-    // sections, Metric Graphs' metrics) wherever the focus is in it: a tab
+    // sections; Metric Graphs', Worst Frames' and Video Compare's metrics)
+    // wherever the focus is in it: a tab
     // switched to by a key gives the focus to its page, above those tabs,
     // where a key of theirs alone never reached them. Fixed, so on with the
     // shortcuts off too.
@@ -1064,7 +1093,7 @@ void MainWindow::add_shortcuts() {
         action->setShortcut(QKeySequence(Qt::CTRL | (step > 0 ? Qt::Key_PageDown : Qt::Key_PageUp)));
         action->setShortcutContext(Qt::WindowShortcut);
         connect(action, &QAction::triggered, this, [this, step] {
-            if (QTabWidget* inner = ctrl_page_tabs_in(tabs_->currentWidget())) {
+            if (QTabBar* inner = ctrl_page_tabs_in(tabs_->currentWidget())) {
                 step_tab(inner, step);
             }
         });
@@ -1164,9 +1193,12 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
-    // Turned on: Worst Frames takes Metric Graphs' metric (the one remembered).
-    connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this,
-            [this] { worst_tab_->prefer_metric(settings_.graph_metric); });
+    // Turned on: Worst Frames and Video Compare take Metric Graphs' metric
+    // (the one remembered).
+    connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this, [this] {
+        worst_tab_->prefer_metric(settings_.graph_metric);
+        frame_compare_panel_->prefer_metric(settings_.graph_metric);
+    });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
     // Built from the settings as they are now; a run under way locks what it
     // uses, as set_run_ui_active does for a panel built already.

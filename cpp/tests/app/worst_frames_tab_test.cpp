@@ -179,11 +179,28 @@ TEST(WorstFramesTab, ListsTheDipsAndTheSegmentsAndOpensThemInVideoCompare) {
     ASSERT_EQ(handed.stops.size(), 2U);
     EXPECT_EQ(handed.stops[0].frame, 10);
     EXPECT_EQ(handed.stops[0].score, "40.00");
-    // A segment: its first frame, without a list.
+    // A segment: its worst frame by the metric shown, with the segments in
+    // time order, for Video Compare's Weak segments.
     tab.segments_table()->selectRow(1);
     emit tab.segments_table()->cellDoubleClicked(1, 0);
-    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", 70}));
-    EXPECT_TRUE(handed.stops.empty());
+    EXPECT_EQ(handed.kind, WorstFrameList::Kind::segments);
+    ASSERT_EQ(handed.stops.size(), tab.segments().size());
+    EXPECT_EQ(handed.stops[1].first, tab.segments()[1].first_frame);
+    EXPECT_EQ(handed.stops[1].last, tab.segments()[1].last_frame);
+    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", static_cast<int>(handed.stops[1].frame)}));
+    EXPECT_GE(asked.second, tab.segments()[1].first_frame);
+    EXPECT_LE(asked.second, tab.segments()[1].last_frame);
+    // The first segment, frames 9 and 10: its worst (10, VMAF 40), not its first.
+    tab.segments_table()->selectRow(0);
+    emit tab.segments_table()->cellDoubleClicked(0, 0);
+    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", 10}));
+    EXPECT_EQ(handed.stops[0].score, "40.00");
+    // Video Compare stepped to the second segment's worst frame: its row selected.
+    tab.keep_worst_frame("row:a", "vmaf", static_cast<int>(handed.stops[1].frame), true);
+    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values)}});
+    const QList<QTableWidgetItem*> selected = tab.segments_table()->selectedItems();
+    ASSERT_FALSE(selected.isEmpty());
+    EXPECT_EQ(selected.front()->text(), QString::number(tab.segments()[1].first_frame));
     ASSERT_TRUE(tab.chart()->highlight());  // the segment picked, shaded again
 
     tab.set_range(std::pair(50, 89));
@@ -278,8 +295,9 @@ TEST(WorstFramesTab, SortsItsListsAndEachRowKeepsItsFrame) {
     EXPECT_EQ(segments.item(0, 0)->text(), QString::number(tab.segments()[2].first_frame));
     segments.selectRow(0);
     emit segments.cellDoubleClicked(0, 0);
-    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", tab.segments()[2].first_frame}));
-    EXPECT_TRUE(handed.stops.empty());
+    ASSERT_EQ(handed.stops.size(), 3U);  // in time order, whatever the sort
+    EXPECT_EQ(handed.stops[2].first, tab.segments()[2].first_frame);
+    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", static_cast<int>(handed.stops[2].frame)}));
 }
 
 // Two quick clicks on a heading are two clicks: Windows sends the second as a
@@ -908,14 +926,14 @@ TEST(WorstFramesTab, KeepsTheRowOpenedInVideoCompare) {
     EXPECT_EQ(selected(worst), 1);
 
     // Next worst in Video Compare: frame 89, its row.
-    const QString vmaf = tab.shown_list().metric;
+    const std::string vmaf = tab.shown_list().key;
     tab.keep_worst_frame("row:a", vmaf, 89);
     EXPECT_EQ(selected(worst), 2);
     tab.set_videos({a});
     EXPECT_EQ(selected(worst), 2);
     // Another video's list, or another metric's, leaves it as it is.
     tab.keep_worst_frame("row:b", vmaf, 10);
-    tab.keep_worst_frame("row:a", "PSNR", 10);
+    tab.keep_worst_frame("row:a", "psnr", 10);
     EXPECT_EQ(selected(worst), 2);
     tab.set_videos({a});
     EXPECT_EQ(selected(worst), 2);

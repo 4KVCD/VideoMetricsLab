@@ -655,6 +655,7 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
     // Elided, so that the text's width is not the page's (see
     // QuietTabWidget).
     detail_label = new WrappingLabel;
+    detail_label->setTextFormat(Qt::RichText);  // the metric chosen in bold (update_frame_line)
     detail_label->setAlignment(Qt::AlignCenter);
     detail_label->set_text(app::tr("No frame selected."));
     root->addWidget(detail_label);
@@ -679,9 +680,11 @@ void FrameComparePanel::show_keys() {
             show_shortcut_in_tip(button, keys.front());
         }
     }
-    // The worst frames' buttons keep their tooltip, with the key under it.
+    // The worst frames' buttons and the two kinds keep their tooltip, with
+    // the key under it.
     for (const auto& [button, id] :
-         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"}}) {
+         {std::pair{previous_worst_button, "previous_worst"}, std::pair{next_worst_button, "next_worst"},
+          std::pair{worst_frames_choice, "worst_or_segments"}, std::pair{weak_segments_choice, "worst_or_segments"}}) {
         const std::vector<QKeySequence> keys = keys_for(id);
         show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
     }
@@ -1136,21 +1139,25 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
         return true;
     }
     for (const char* id : {"previous_video", "next_video", "previous_frame", "next_frame", "previous_worst",
-                           "next_worst", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in", "zoom_out"}) {
+                           "next_worst", "worst_or_segments", "zoom_fit", "zoom_100", "zoom_toggle", "zoom_in",
+                           "zoom_out"}) {
         if (!matches(key, id)) {
             continue;
         }
-        // The worst frames' keys while their buttons are shown (a Worst
-        // Frames list's video); else the key is left to whatever has the focus.
-        const bool worst = std::string_view(id).ends_with("_worst");
+        // The worst frames' keys while their buttons are shown (a scored
+        // pair); else the key is left to whatever has the focus.
+        const bool worst = std::string_view(id).ends_with("_worst") || std::string_view(id) == "worst_or_segments";
         if (worst && worst_row_->isHidden()) {
             return std::nullopt;
         }
         // A closed drop-down's Page Up and Down pick its previous and next
         // item: with the focus on the test video's (where a jump from Worst
         // Frames can leave it), the default keys would switch the video, not
-        // the worst frame. Text and spin boxes keep them.
-        const bool kept_by_focus = worst ? typing && qobject_cast<QComboBox*>(focus) == nullptr : typing;
+        // the worst frame. Text and spin boxes keep them; a drop-down keeps
+        // the kind's key, a letter it finds an item by.
+        const bool steps = std::string_view(id).ends_with("_worst");
+        const bool combo = qobject_cast<QComboBox*>(focus) != nullptr;
+        const bool kept_by_focus = steps ? typing && !combo : typing;
         if (kept_by_focus || tab_bar_key || qobject_cast<QSlider*>(focus) != nullptr) {
             return false;
         }
@@ -1177,8 +1184,12 @@ void FrameComparePanel::run_compare_action(std::string_view id) {
     } else if (id == "previous_frame" || id == "next_frame") {
         set_frame(frame_ + (id == "previous_frame" ? -1 : 1));
     } else if (id == "previous_worst" || id == "next_worst") {
-        if (!worst_row_->isHidden()) {  // as the buttons: only on the list's video
+        if (!worst_row_->isHidden()) {  // as the buttons: only while a scored pair is shown
             step_worst(id == "previous_worst" ? -1 : 1);
+        }
+    } else if (id == "worst_or_segments") {
+        if (!worst_row_->isHidden()) {
+            set_segments_stepped(!segments_);
         }
     } else if (id == "zoom_fit") {
         apply_zoom(std::nullopt);
@@ -1771,27 +1782,33 @@ void FrameComparePanel::update_frame_line() {
     }
     const FrameComparison& comparison = entry->comparison;
     const double seconds = comparison.fps > 0 ? static_cast<double>(frame_) / comparison.fps : 0;
-    QStringList parts{app::tr("Frame {frame:,}", {{"frame", frame_}}), qt_text(format_hms(seconds, 3)),
-                      score_text(*entry)};
+    // Rich text, for the metric chosen in bold: the rest escaped.
+    QStringList parts{app::tr("Frame {frame:,}", {{"frame", frame_}}).toHtmlEscaped(),
+                      qt_text(format_hms(seconds, 3)).toHtmlEscaped(), score_text(*entry)};
     if (is_video_mode()) {
-        parts.append(concise_playback_status());
+        parts.append(concise_playback_status().toHtmlEscaped());
     }
     if (comparison.auto_crop_pending) {
         // Said, rather than showing frames that look cropped and are not:
         // auto black bars are measured during a run, and until then these
         // are the raw frames.
-        parts.append(crop_detections_.contains(pair_key(*entry))
-                         ? app::tr("detecting black bars\xE2\x80\xA6")
-                         : app::tr("black bars not detected yet \xE2\x80\x94 shown uncropped"));
+        parts.append((crop_detections_.contains(pair_key(*entry))
+                          ? app::tr("detecting black bars\xE2\x80\xA6")
+                          : app::tr("black bars not detected yet \xE2\x80\x94 shown uncropped"))
+                         .toHtmlEscaped());
     }
-    detail_label->set_text(parts.join(QString::fromUtf8("   \xC2\xB7   ")));
+    // Three spaces each side, as the plain line had: rich text keeps only one
+    // of a run of ordinary spaces, so two are no-break spaces (and the line
+    // still breaks at the third).
+    detail_label->set_text(parts.join(QString::fromUtf8("\xC2\xA0\xC2\xA0 \xC2\xB7 \xC2\xA0\xC2\xA0")));
 }
 
 QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
     // What this frame scored, or why there is no number to show.
     if (!entry.scores) {
-        return app::tr("No scores loaded");
+        return app::tr("No scores loaded").toHtmlEscaped();
     }
+    const std::string chosen = shown_metric(entry);
     QStringList values;
     for (const MetricDefinition* shown : shown_metrics()) {
         const MetricDefinition& metric = *shown;
@@ -1811,13 +1828,19 @@ QString FrameComparePanel::score_text(const FrameComparisonEntry& entry) const {
             continue;
         }
         // Where the line wraps, a metric's name and score stay together.
-        values.append(WrappingLabel::unbroken(qt_text(std::string(metric.label) + " " +
-                                                      metric.format_value(value) + std::string(metric.value_suffix))));
+        const QString text = WrappingLabel::unbroken(
+            qt_text(std::string(metric.label) + " " + metric.format_value(value) + std::string(metric.value_suffix))
+                .toHtmlEscaped());
+        if (metric.key == chosen) {
+            values.prepend(QStringLiteral("<b>") + text + QStringLiteral("</b>"));
+        } else {
+            values.append(text);
+        }
     }
     if (!values.isEmpty()) {
         return values.join(QString::fromUtf8(" \xC2\xB7 "));
     }
-    return app::tr("Metrics not calculated for this frame");
+    return app::tr("Metrics not calculated for this frame").toHtmlEscaped();
 }
 
 PreviewColorSettings FrameComparePanel::color_settings() const {

@@ -113,7 +113,8 @@ void ShortcutsDialog::fill() {
                 app::tr("Next or previous tab"));
             row(key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
                     key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp)),
-                app::tr("Next or previous section of Settings, or metric of Metric Graphs"));
+                app::tr("Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video "
+                        "Compare"));
         } else if (group == KeyGroup::graphs) {  // the system's menu keys, and Esc (ChartWidget)
             row(key_text(QKeySequence(Qt::Key_Menu)) + QStringLiteral(", ") +
                     key_text(QKeySequence(Qt::SHIFT | Qt::Key_F10)),

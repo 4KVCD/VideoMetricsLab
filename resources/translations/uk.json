@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Питати перед закриттям вікна під час запуску",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Закриття вікна зупиняє запуск, що триває. Якщо позначено, вікно спершу запитає.",
   "Synchronize metric focus across tabs": "Синхронізувати вибрану метрику між вкладками",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Синхронно (позначено): метрика, вибрана в «Графіки метрик» або «Найгірші кадри», показується на обох вкладках; вибір на одній вкладці перемикає й іншу, якщо для цієї метрики є оцінки. Незалежно (не позначено): кожна вкладка зберігає вибрану на ній метрику, і вибір на одній вкладці не змінює іншу.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Один раз під час запуску запитує в списку публічних випусків GitHub, чи є новіша версія, і повідомляє лише тоді, коли вона є. Нічого не надсилається, крім самого запиту; GitHub бачить вашу адресу, як і для будь-якої вебсторінки.",
   "FFmpeg {version} and ffprobe found.": "Знайдено FFmpeg {version} і ffprobe.",
   "Settings saved.": "Налаштування збережено.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} найменше",
   "Previous worst": "Попередній найгірший",
   "Next worst": "Наступний найгірший",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Переходить найгіршими кадрами зі списку на вкладці «Найгірші кадри».",
   "Worst {number} of {count}: {metric} {score}": "Найгірший {number} з {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Повтор навколо кадру {frame:,}:",
   "from": "від",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Комбінація клавіш: {keys}",
   "Enable keyboard shortcuts": "Увімкнути комбінації клавіш",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Якщо вимкнено, комбінації зі списку ({keys} та інші) нічого не роблять. Tab, {next_tab}, {next_section}, клавіші графіків і клавіші порівняння відео працюють і далі.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Наступний або попередній розділ «Налаштування» чи метрика «Графіки метрик»",
   "The whole graph": "Увесь графік",
   "The graph's menu, with Show frame in Video Compare": "Меню графіка, з пунктом «Показати кадр у Порівнянні відео»",
   "Hide the cursor": "Сховати курсор",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF найгірші 1%",
   "Wanted metrics": "Потрібні метрики",
   "{done} of {count} frames": "{done} з {count} кадрів",
-  "{time} + unknown ({metrics})": "{time} + невідомо ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + невідомо ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Наступний або попередній розділ «Налаштування» чи метрика «Графіки метрик», «Найгірші кадри» або «Порівняння відео»",
+  "No weak segments by the rules": "Слабких ділянок за правилами немає",
+  "No worst frames: {metric} has no scores here": "Найгірших кадрів немає: для {metric} тут немає оцінок",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "«Попередній найгірший» і «Наступний найгірший» проходять слабкими ділянками в порядку часу, кожною — на її найгіршому кадрі за метрикою, вибраною вище. Ділянки — це ділянки правил, переданих із вкладки «Найгірші кадри», або профілю у використанні.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "«Попередній найгірший» і «Наступний найгірший» проходять найгіршим кадром кожного провалу метрики, вибраної вище.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Ділянка {number} із {count}: кадри {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Переходить найгіршим кадром кожного провалу метрики, вибраної вище, як їх знаходить вкладка «Найгірші кадри».",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Синхронно (позначено): метрика, вибрана в «Графіки метрик», «Найгірші кадри» або «Порівняння відео», показується на всіх трьох вкладках; вибір на одній із них перемикає й інші, якщо для цієї метрики є оцінки. Незалежно (не позначено): кожна вкладка зберігає вибрану на ній метрику, і вибір на одній вкладці не змінює інші.",
+  "Worst frames or weak segments": "Найгірші кадри або слабкі ділянки",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Переходить слабкими ділянками в порядку часу, кожною — на її найгіршому кадрі за метрикою, вибраною вище.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведіть, щоб побачити оцінки кадру. Прокручуйте для масштабу, перетягуйте для зсуву, Shift+перетягування для вибору кадрів, двічі клацніть для скидання.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведіть, щоб побачити оцінки кадру: вказівник прилипає до найгіршої оцінки поруч, щоб легко влучати в провали.\nПрокручуйте для масштабу, перетягуйте для зсуву, Shift+перетягування для вибору кадрів, двічі клацніть для скидання."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} відео не додано: його бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий."],
@@ -1984,6 +1993,8 @@
   "Rewrote {count} saved result.": ["Переписано {count} збережений результат.", "Переписано {count} збережені результати.", "Переписано {count} збережених результатів."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} збережений результат має там файл; можна переписати: {can}.", "{count} збережені результати мають там файл; можна переписати: {can}.", "{count} збережених результатів мають там файл; можна переписати: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} збережений результат: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}.", "{count} збережені результати: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}.", "{count} збережених результатів: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}."],
-  "{count} segment, {frames} frames ({rules})": ["{count} ділянка, {frames} кадрів ({rules})", "{count} ділянки, {frames} кадрів ({rules})", "{count} ділянок, {frames} кадрів ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} ділянка, {frames} кадрів ({rules})", "{count} ділянки, {frames} кадрів ({rules})", "{count} ділянок, {frames} кадрів ({rules})"],
+  "{count} weak segment": ["{count} слабка ділянка", "{count} слабкі ділянки", "{count} слабких ділянок"],
+  "{count} worst frame: {metric}": ["{count} найгірший кадр: {metric}", "{count} найгірші кадри: {metric}", "{count} найгірших кадрів: {metric}"]
  }
 }

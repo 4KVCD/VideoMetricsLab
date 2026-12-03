@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Спрашивать перед закрытием окна во время запуска",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Закрытие окна останавливает идущий запуск. Если отмечено, окно сначала спросит.",
   "Synchronize metric focus across tabs": "Синхронизировать выбранную метрику между вкладками",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Синхронно (флажок установлен): метрика, выбранная в «Графики метрик» или «Худшие кадры», показывается на обеих вкладках; выбор на одной вкладке переключает и другую, если для этой метрики есть оценки. Независимо (флажок снят): каждая вкладка сохраняет выбранную на ней метрику, и выбор на одной вкладке не меняет другую.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Один раз при запуске запрашивает у GitHub открытый список выпусков, есть ли более новый, и сообщает только если он есть. Ничего, кроме запроса, не отправляется; GitHub видит ваш адрес, как при открытии любой страницы.",
   "FFmpeg {version} and ffprobe found.": "Найдены FFmpeg {version} и ffprobe.",
   "Settings saved.": "Настройки сохранены.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} наименьшее",
   "Previous worst": "Предыдущий худший",
   "Next worst": "Следующий худший",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Переходит по худшим кадрам из списка на вкладке «Худшие кадры».",
   "Worst {number} of {count}: {metric} {score}": "Худший {number} из {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Повтор вокруг кадра {frame:,}:",
   "from": "от",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Сочетание клавиш: {keys}",
   "Enable keyboard shortcuts": "Включить сочетания клавиш",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Если выключено, сочетания из списка ({keys} и остальные) ничего не делают. Tab, {next_tab}, {next_section}, клавиши графиков и клавиши сравнения видео продолжают работать.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Следующий или предыдущий раздел «Настройки» или метрика «Графики метрик»",
   "The whole graph": "Весь график",
   "The graph's menu, with Show frame in Video Compare": "Меню графика, с пунктом «Показать кадр в Сравнении видео»",
   "Hide the cursor": "Скрыть курсор",
@@ -1769,7 +1766,19 @@
   "VMAF worst 1%": "VMAF худшие 1%",
   "Wanted metrics": "Нужные метрики",
   "{done} of {count} frames": "{done} из {count} кадров",
-  "{time} + unknown ({metrics})": "{time} + неизвестно ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + неизвестно ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Следующий или предыдущий раздел «Настройки» или метрика «Графики метрик», «Худшие кадры» или «Сравнение видео»",
+  "No weak segments by the rules": "Слабых участков по правилам нет",
+  "No worst frames: {metric} has no scores here": "Худших кадров нет: для {metric} здесь нет оценок",
+  "Previous worst and Next worst step through the weak segments in time order, each at its worst frame by the metric chosen above. The segments are those of the rules handed over from the Worst Frames tab, or of the profile in use.": "«Предыдущий худший» и «Следующий худший» проходят по слабым участкам в порядке времени, каждый — на его худшем кадре по метрике, выбранной выше. Участки — это участки правил, переданных с вкладки «Худшие кадры», или используемого профиля.",
+  "Previous worst and Next worst step through the worst frame of each dip of the metric chosen above.": "«Предыдущий худший» и «Следующий худший» проходят по худшему кадру каждого провала метрики, выбранной выше.",
+  "Segment {number} of {count}: frames {first:,}–{last:,}": "Участок {number} из {count}: кадры {first:,}–{last:,}",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Проходит по худшему кадру каждого провала метрики, выбранной выше, как их находит вкладка «Худшие кадры».",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Синхронно (флажок установлен): метрика, выбранная в «Графики метрик», «Худшие кадры» или «Сравнение видео», показывается на всех трёх вкладках; выбор на одной из них переключает и остальные, если для этой метрики есть оценки. Независимо (флажок снят): каждая вкладка сохраняет выбранную на ней метрику, и выбор на одной вкладке не меняет остальные.",
+  "Worst frames or weak segments": "Худшие кадры или слабые участки",
+  "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Проходит по слабым участкам в порядке времени, каждый — на его худшем кадре по метрике, выбранной выше.",
+  "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы увидеть оценки кадра. Колесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс.",
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы увидеть оценки кадра: указатель привязывается к худшей оценке рядом, чтобы легко попадать в провалы.\nКолесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],
@@ -1984,6 +1993,8 @@
   "Rewrote {count} saved result.": ["Переписан {count} сохранённый результат.", "Переписано {count} сохранённых результата.", "Переписано {count} сохранённых результатов."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} сохранённый результат имеет там файл; можно переписать: {can}.", "{count} сохранённых результата имеют там файл; можно переписать: {can}.", "{count} сохранённых результатов имеют там файл; можно переписать: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} сохранённый результат: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результата: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результатов: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}."],
-  "{count} segment, {frames} frames ({rules})": ["{count} участок, {frames} кадров ({rules})", "{count} участка, {frames} кадров ({rules})", "{count} участков, {frames} кадров ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} участок, {frames} кадров ({rules})", "{count} участка, {frames} кадров ({rules})", "{count} участков, {frames} кадров ({rules})"],
+  "{count} weak segment": ["{count} слабый участок", "{count} слабых участка", "{count} слабых участков"],
+  "{count} worst frame: {metric}": ["{count} худший кадр: {metric}", "{count} худших кадра: {metric}", "{count} худших кадров: {metric}"]
  }
 }

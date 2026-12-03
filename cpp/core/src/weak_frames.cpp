@@ -413,6 +413,25 @@ std::vector<WeakSegment> weak_segments(const ComparisonResult& result, const Seg
     return weak_segments(result.metric_results, rules, result.fps, last_compared_frame(result));
 }
 
+// The samples are in frame order (score_at relies on it too), so the first is
+// found by a binary search, and the scan stops after the segment's last frame.
+std::optional<WorstFrame> segment_worst(const ScoreSamples& samples, bool highest_is_worst,
+                                        const WeakSegment& segment) {
+    std::optional<WorstFrame> worst;
+    const auto first = std::lower_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame);
+    for (auto index = static_cast<std::size_t>(first - samples.frame.begin());
+         index < samples.frame.size() && samples.frame[index] <= segment.last_frame; ++index) {
+        const double score = samples.values[index];
+        if (std::isnan(score)) {
+            continue;
+        }
+        if (!worst || (highest_is_worst ? score > worst->score : score < worst->score)) {
+            worst = WorstFrame{samples.frame[index], samples.time[index], score};
+        }
+    }
+    return worst;
+}
+
 std::vector<ConditionCount> condition_counts(const MetricResultSet& results, const SegmentRules& rules,
                                              int last_frame, const std::vector<WeakSegment>& segments) {
     std::vector<ConditionCount> counts(rules.conditions.size());

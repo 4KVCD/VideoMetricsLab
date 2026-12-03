@@ -31,29 +31,6 @@ std::string frame_digits(int frame) {
     return text;
 }
 
-// The worst sample of `segment` by `condition`'s metric: only the segment's
-// own samples are looked at. They are in frame order (score_at relies on it
-// too), so the first is found by a binary search, and the scan stops after
-// the segment's last frame.
-std::optional<WorstFrame> segment_worst(const ScoreSamples& samples, const WeakCondition& condition,
-                                        const WeakSegment& segment) {
-    std::optional<WorstFrame> worst;
-    const auto first = std::lower_bound(samples.frame.begin(), samples.frame.end(), segment.first_frame);
-    for (auto index = static_cast<std::size_t>(first - samples.frame.begin());
-         index < samples.frame.size() && samples.frame[index] <= segment.last_frame; ++index) {
-        const int frame = samples.frame[index];
-        const double score = samples.values[index];
-        if (std::isnan(score)) {
-            continue;
-        }
-        const bool worse = !worst || (condition.comparison == '>' ? score > worst->score : score < worst->score);
-        if (worse) {
-            worst = WorstFrame{frame, samples.time[index], score};
-        }
-    }
-    return worst;
-}
-
 // The two pictures side by side, the reference on the left, made by FFmpeg
 // from the two files (the same size: both are as the metrics compared them).
 void write_side_by_side(const std::string& ffmpeg, const std::filesystem::path& reference,
@@ -89,7 +66,8 @@ std::vector<StillFrame> still_frames(const ComparisonResult& result, const std::
             for (std::size_t c = 0; c < used.conditions.size(); ++c) {
                 const WeakCondition& condition = used.conditions[c];
                 const std::optional<WorstFrame> worst =
-                    samples_of[c] ? segment_worst(*samples_of[c], condition, segments[index]) : std::nullopt;
+                    samples_of[c] ? segment_worst(*samples_of[c], condition.comparison == '>', segments[index])
+                                  : std::nullopt;
                 if (!worst) {
                     continue;
                 }
