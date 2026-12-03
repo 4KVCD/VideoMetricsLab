@@ -215,10 +215,11 @@ struct DevicesArguments {
 // compare's own fields (--json, --csv, --frames-json, --run-dir, --segments
 // and its options, --worst, -q), which compare's reports read.
 struct SavedArguments {
-    std::string action;  // "list", "show", "delete", "rebuild" or "relocate"; "report" for the report command
+    std::string action;  // "list", "show", "delete", "rebuild", "relocate" or "audit"; "report" for the report command
     std::vector<std::string> items;
     std::optional<std::string> filter;  // list --filter: part of a label, test video's or reference's path
     bool dry_run = false;               // relocate --dry-run: the plan said, nothing rewritten
+    std::optional<std::string> report;  // audit --report: "health", "card" or "both" (none: both)
     CompareArguments output;
     ProfileArguments profile;  // --settings, --no-settings; saved's --cache-dir
 };

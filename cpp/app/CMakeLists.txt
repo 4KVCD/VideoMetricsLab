@@ -81,6 +81,7 @@ add_library(vml_app STATIC
     row_state.cpp
     resolved_paths.cpp
     screen_frame_clock.cpp
+    saved_audit_dialog.cpp
     saved_deletion.cpp
     saved_results_panel.cpp
     saved_score_details.cpp

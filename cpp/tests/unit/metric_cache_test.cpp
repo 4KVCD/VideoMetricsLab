@@ -43,17 +43,21 @@
 #include "test_videos.h"
 #include "vml/build_info.h"
 #include "vml/ffmpeg_run.h"
+#include "vml/gpu_choice.h"
 #include "vml/npz.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/result_json.h"
 #include "vml/saved_index.h"
+#include "vml/saved_audit.h"
 #include "vml/saved_relocation.h"
 #include "vml/saved_results.h"
 #include "vml/bitrate_store.h"
 #include "vml/file_fingerprint.h"
 #include "vml/score_identity.h"
+#include "vml/settings.h"
 #include "vml/sha256.h"
+#include "vml/speed_history.h"
 
 namespace vml {
 namespace {
@@ -3721,6 +3725,214 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
         EXPECT_EQ(identity_path(listed.distorted.parent_path()),
                   identity_path(folder / (listed.label == "a.mp4" ? "new" : "old")))
             << listed.label;
+    }
+}
+
+// Saved Results' reports: a comparison whose files are as scored is healthy;
+// one whose test video was written again since is stale (and its score file
+// of an older format named, its metric missing from the Card as one never
+// scored is); one with both files gone is lost; the same two files saved
+// under two recipes are each other's duplicates (one of a range: partial). The
+// time to score what is missing comes from the speeds given, and is unknown
+// for a metric with none.
+TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = one_metric(request_from(stored));
+    const std::filesystem::path cache = folder / "cache";
+    std::map<std::string, std::filesystem::path> saved;
+    const auto save = [&](const std::string& name, const std::string& test, ComparisonRecipe recipe) {
+        touch(folder / (name + "_ref.mp4"), name);
+        touch(folder / test, test);
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / (name + "_ref.mp4");
+        result.distorted = folder / test;
+        saved[name] = store_result(cache, result.source, result.distorted, recipe, result, name, request.metrics);
+    };
+    for (const char* name : {"healthy", "stale", "lost"}) {
+        save(name, std::string(name) + ".mp4", request.recipe);
+    }
+    save("twice", "twice.mp4", request.recipe);
+    ComparisonRecipe ranged = request.recipe;
+    ranged.range_end = 30;
+    save("twice", "twice.mp4", ranged);
+    touch(folder / "stale.mp4", "written again since, at another size");
+    std::filesystem::remove(folder / "lost_ref.mp4");
+    std::filesystem::remove(folder / "lost.mp4");
+    const nlohmann::json old_metadata{{"format_version", 1}, {"kind", "frame"}, {"key", "psnr"}, {"provenance", {}}};
+    std::ofstream(saved["stale"] / "psnr_0123456789abcdef.npz", std::ios::binary)
+        << npz_bytes({{"metadata", npy_text(old_metadata.dump())}});
+
+    MachineFacts pc;
+    pc.cpu = "Ryzen 5 7500X3D";
+    pc.scoring_gpu = "GeForce RTX 3060 Ti";
+    SpeedHistory speeds;
+    speeds.add("vmaf", SpeedSample{"gpu", 1920LL * 1080, 0.01, speed_machine(pc, "gpu")});
+    AuditOptions options;
+    options.machine = pc;
+    options.wanted = {"vmaf", "psnr", "ssim"};
+    options.speeds = &speeds;
+    options.device_of = [](const std::string& key) { return key == "vmaf" ? "gpu" : "cpu"; };
+    const SavedAudit audit = audit_saved(list_saved_comparisons(cache), options);
+    ASSERT_EQ(audit.health.size(), 5U);
+    std::map<std::string, const HealthRow*> health;
+    std::map<std::string, const CardRow*> card;
+    for (std::size_t i = 0; i < audit.health.size(); ++i) {
+        const std::string name = audit.health[i].label + (audit.health[i].partial.empty() ? "" : " (range)");
+        health[name] = &audit.health[i];
+        card[name] = &audit.card[i];
+    }
+    ASSERT_EQ(health.size(), 5U);
+    const HealthRow& healthy = *health["healthy"];
+    EXPECT_EQ(healthy.reference_file, AuditFile::here);
+    EXPECT_EQ(healthy.test_file, AuditFile::here);
+    EXPECT_TRUE(healthy.older_format.empty() && healthy.outdated.empty() && healthy.duplicates.empty());
+    EXPECT_EQ(healthy.format_version, metric_cache_format_version);
+    EXPECT_EQ(healthy.devices.size(), 1U);
+    EXPECT_EQ(health["stale"]->test_file, AuditFile::stale);
+    EXPECT_TRUE(health["stale"]->stale());
+    EXPECT_FALSE(health["stale"]->lost());
+    EXPECT_TRUE(health["lost"]->lost());
+    EXPECT_EQ(health["stale"]->older_format, std::vector<std::string>{"psnr"});
+    EXPECT_EQ(health["twice"]->duplicates, std::vector<std::string>{health["twice (range)"]->id});
+    EXPECT_EQ(health["twice (range)"]->duplicates, std::vector<std::string>{health["twice"]->id});
+    EXPECT_EQ(health["twice (range)"]->partial, "range 0-30 s");
+    EXPECT_EQ(card["twice (range)"]->range, "0-30 s");
+    const AuditCounts counts = audit_counts(audit);
+    EXPECT_EQ(counts.stale, 1);
+    EXPECT_EQ(counts.lost, 1);
+    EXPECT_EQ(counts.duplicates, 2);
+    EXPECT_EQ(counts.older_format, 1);
+
+    // The Card: VMAF's score and worst 1 %; PSNR and SSIM missing (an older format's PSNR too).
+    const CardRow& scored = *card["stale"];
+    ASSERT_EQ(scored.scores.size(), 1U);
+    EXPECT_EQ(scored.scores[0].key, "vmaf");
+    EXPECT_TRUE(scored.scores[0].score && scored.scores[0].worst_1_percent);
+    EXPECT_EQ(scored.missing, (std::vector<std::string>{"psnr", "ssim"}));
+    EXPECT_FALSE(scored.fill.seconds);  // neither has a speed
+    EXPECT_EQ(scored.fill.unknown, (std::vector<std::string>{"psnr", "ssim"}));
+    EXPECT_EQ(estimate_text(scored.fill), "unknown");
+
+    // A speed of PSNR's on the CPU, at a quarter of the pixels: scaled up to the reference's.
+    speeds.add("psnr", SpeedSample{"cpu", 960LL * 540, 0.001, speed_machine(pc, "cpu")});
+    SavedAudit again = audit;
+    audit_gaps(again, options);
+    const CardRow& filled = again.card[static_cast<std::size_t>(&scored - audit.card.data())];
+    ASSERT_GT(filled.reference_frames, 0);
+    ASSERT_TRUE(filled.fill.seconds);
+    EXPECT_DOUBLE_EQ(*filled.fill.seconds, 0.004 * static_cast<double>(filled.reference_frames));
+    EXPECT_EQ(filled.fill.unknown, std::vector<std::string>{"ssim"});
+    EXPECT_NE(estimate_text(filled.fill).find(" + unknown (SSIM)"), std::string::npos);
+    EXPECT_FALSE(health["stale"]->rescore.nothing());  // its older PSNR to score again, its speed unknown then
+}
+
+// This PC's speeds: each done pass of a run gives each of its metrics its
+// seconds a frame (pauses left out, shared by the pass's metrics; a YUV
+// metric's planes ride with it); a failed or empty pass gives none. An
+// estimate takes the median at the nearest size, scaled to the size asked,
+// on the device asked where it has samples there, else on the other. The
+// newest 50 are kept, and they are read back as written. Speeds are of the
+// machine they were timed on: the same board with another CPU or GPU (an
+// upgrade, or back again) estimates from its own runs only, and a device
+// whose model isn't known keeps no speed. The GPU is the one a run scores on,
+// named without a GPU check (#385's review: one scoring only VMAF on the GPU
+// may never have a Vship probe answer): the GPU chosen, else every GPU listed.
+// Where a metric runs is the run's own plan's, from Settings' routes.
+TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
+    MachineFacts pc;
+    pc.cpu = "Ryzen 5 7500X3D";
+    pc.scoring_gpu = "GeForce RTX 3060 Ti";
+    RunFacts facts;
+    facts.settings.source.width = 1920;
+    facts.settings.source.height = 1080;
+    PassTiming done{"libvmaf", {"vmaf", "psnr_yuv", "psnr_yuv_y"}, "gpu", 12.0, 2.0};
+    done.frames = 250;
+    done.fps = 25.0;
+    done.end = "done";
+    PassTiming failed = done;
+    failed.end = "failed";
+    PassTiming empty = done;
+    empty.metric_keys = {"ssim"};
+    empty.frames = 0;
+    facts.passes = {done, failed, empty};
+    SpeedHistory speeds;
+    speeds.add_run(facts, pc);
+    constexpr long long hd = 1920LL * 1080;
+    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("vmaf", "gpu", hd, pc), 10.0 / 250 / 2);
+    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("psnr_yuv", "cpu", hd, pc), 10.0 / 250 / 2);  // no CPU sample
+    EXPECT_FALSE(speeds.seconds_per_frame("psnr_yuv_y", "gpu", hd, pc));
+    EXPECT_FALSE(speeds.seconds_per_frame("ssim", "gpu", hd, pc));
+    MachineFacts new_cpu = pc;
+    new_cpu.cpu = "Ryzen 9 9950X3D";
+    MachineFacts new_gpu = pc;
+    new_gpu.scoring_gpu = "GeForce RTX 5090";
+    MachineFacts no_gpu = pc;
+    no_gpu.scoring_gpu.clear();
+    for (const MachineFacts* other : {&new_cpu, &new_gpu, &no_gpu}) {
+        EXPECT_FALSE(speeds.seconds_per_frame("vmaf", "gpu", hd, *other)) << other->cpu << " " << other->scoring_gpu;
+    }
+    SpeedHistory unnamed;
+    unnamed.add_run(facts, no_gpu);
+    EXPECT_TRUE(unnamed.empty());  // a GPU pass of no GPU named: not kept
+    const std::vector<std::string> listed{"NVIDIA GeForce RTX 3060 Ti", "AMD Radeon(TM) Graphics"};
+    EXPECT_EQ(scoring_gpu(std::nullopt, listed), "AMD Radeon(TM) Graphics + NVIDIA GeForce RTX 3060 Ti");
+    EXPECT_EQ(scoring_gpu("NVIDIA GeForce RTX 3060 Ti", listed), "NVIDIA GeForce RTX 3060 Ti");
+    EXPECT_EQ(scoring_gpu("radeon", listed), "AMD Radeon(TM) Graphics");
+    EXPECT_EQ(scoring_gpu("Arc", listed), "");  // names none: no GPU scores
+    EXPECT_EQ(scoring_gpu("Apple M4", {}), "Apple M4");
+    Settings routes;
+    routes.default_cambi_on_gpu = false;
+    for (const auto& [key, on] : {std::pair("vmaf", "gpu"), std::pair("vmaf_v1", "gpu"), std::pair("cambi", "cpu"),
+                                  std::pair("ms_ssim", "gpu"), std::pair("ssimulacra2", "gpu"),
+                                  std::pair("cvvdp", "gpu"), std::pair("psnr", "cpu")}) {
+        EXPECT_EQ(metric_device(routes, key), on) << key;
+    }
+    routes.default_vmaf_on_gpu = false;
+    EXPECT_EQ(metric_device(routes, "vmaf"), "cpu");
+
+    SpeedHistory sized;
+    const std::string gpu = speed_machine(pc, "gpu");
+    const std::string cpu = speed_machine(pc, "cpu");
+    for (const double each : {0.01, 0.03, 0.02}) {
+        sized.add("cvvdp", SpeedSample{"gpu", hd, each, gpu});
+    }
+    sized.add("cvvdp", SpeedSample{"gpu", 4 * hd, 1.0, gpu});
+    sized.add("cvvdp", SpeedSample{"cpu", hd, 9.0, cpu});
+    sized.add("cvvdp", SpeedSample{"gpu", hd, 0.001, speed_machine(new_gpu, "gpu")});  // the 5090's, apart
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd, pc), 0.02);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd / 2, pc), 0.01);  // 1080p's, halved
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", 3 * hd, pc), 0.75);  // 4K's, at 3/4 of its pixels
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "cpu", hd, pc), 9.0);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd, new_gpu), 0.001);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "cpu", hd, new_gpu), 9.0);  // the same CPU's
+    EXPECT_FALSE(sized.seconds_per_frame("cvvdp", "cpu", hd, new_cpu));
+    for (int i = 0; i < 60; ++i) {
+        sized.add("cvvdp", SpeedSample{"cpu", hd, 1.0 + i, cpu});
+    }
+    const SpeedHistory read = SpeedHistory::from_json(nlohmann::json::parse(sized.to_json().dump()));
+    EXPECT_EQ(read.to_json(), sized.to_json());
+    EXPECT_EQ(read.to_json()["samples"]["cvvdp"]["cpu"].size(), SpeedHistory::samples_kept);
+    EXPECT_DOUBLE_EQ(*read.seconds_per_frame("cvvdp", "cpu", hd, pc), 35.5);  // the median of the newest 50: 11 to 60
+
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "speeds.json";
+    EXPECT_TRUE(record_run_speeds(facts, pc, file));
+    EXPECT_TRUE(record_run_speeds(facts, pc, file));
+    EXPECT_EQ(load_speed_history(file).to_json()["samples"]["vmaf"]["gpu"].size(), 2U);
+    facts.passes = {failed};
+    EXPECT_FALSE(record_run_speeds(facts, pc, folder / "none.json"));  // nothing to keep: nothing written
+    EXPECT_FALSE(std::filesystem::exists(folder / "none.json"));
+}
+
+// The break-it pass (2026-12-02): a speeds.json of the wrong shape (a text
+// format, a cut file) reads as no history, never an error that ends the
+// reports (on the window's scan thread, the app).
+TEST(MetricCache, ASpeedHistoryOfTheWrongShapeReadsAsNone) {
+    const test::Folder folder;
+    for (const char* text : {R"({"format":"1","samples":{}})", R"({"format":1,"samples":[1]})", "{\"form"}) {
+        touch(folder / "speeds.json", text);
+        EXPECT_TRUE(load_speed_history(folder / "speeds.json").empty()) << text;
     }
 }
 

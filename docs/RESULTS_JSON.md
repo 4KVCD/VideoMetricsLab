@@ -37,6 +37,7 @@ tests hold the app's output to.
 | `"devices-1"` | Where each metric would be calculated | `devices --json` | `devices.schema.json` |
 | `"saved-list-1"` | The saved comparisons | `saved list --json` | `saved-list.schema.json` |
 | `"saved-relocate-1"` | Saved paths rewritten from one folder to another | `saved relocate --json` | `saved-relocate.schema.json` |
+| `"saved-audit-1"` | The saved comparisons' Health Report (`health`) and Report Card (`card`), a row a comparison; `estimates` says what the times are | `saved audit --json`, Saved Results' **Reports...** saved as JSON | `saved-audit.schema.json` |
 | `"settings-export-1"` | The settings, scrubbed of this PC's or complete (never a notification key), for another PC | `settings export`, Settings > General > Export settings | none: its `settings` are settings.json's |
 | `"segment-profiles-1"` | Weak segment profiles alone | `settings profiles`, Settings > Weak segments > Export/Import | none |
 | `"comparison-list-1"` | What is compared and how ([Comparison lists](COMPARISON_LIST.md)) | `compare --save-list`, read by `compare --list` | `comparison-list.schema.json` |

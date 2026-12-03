@@ -932,13 +932,13 @@ void merge_legacy(const std::filesystem::path& legacy, const std::filesystem::pa
 
 }  // namespace
 
-std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
+namespace {
+
+// A score file's score as read_saved_score gives it, from its metadata and
+// arrays read, and its comparison's context.json (null where none).
+std::optional<SavedScore> saved_score_of(const nlohmann::json& metadata, const std::map<std::string, NpyArray>& arrays,
+                                         const nlohmann::json& context) {
     try {
-        const auto score = read_score(file);
-        if (!score) {
-            return std::nullopt;
-        }
-        const auto& [metadata, arrays] = *score;
         const nlohmann::json key = metadata.value("key", nlohmann::json());
         if (!current_format(metadata) || !key.is_string()) {
             return std::nullopt;
@@ -950,7 +950,6 @@ std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
         // The checks load_metric makes of any score, whatever is asked.
         // Issue #133: without them, the tab showed, opened and exported
         // scores the Videos tab calculates again.
-        const nlohmann::json context = read_json(file.parent_path() / "context.json").value_or(nlohmann::json());
         const bool outdated = !decoded_as_now(metadata, decoding_marks(context)) ||
                               stale_score(*provenance, context_colour_tags(context));
         const bool marked = metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
@@ -984,6 +983,33 @@ std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
     } catch (const std::exception&) {
     }
     return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<SavedScore> read_saved_score(const std::filesystem::path& file) {
+    try {
+        const auto score = read_score(file);
+        if (!score || !current_format(score->first)) {
+            return std::nullopt;
+        }
+        const nlohmann::json context = read_json(file.parent_path() / "context.json").value_or(nlohmann::json());
+        return saved_score_of(score->first, score->second, context);
+    } catch (const std::exception&) {
+    }
+    return std::nullopt;
+}
+
+SavedScoreFileRead read_saved_score_file(const std::filesystem::path& file, const nlohmann::json& context) {
+    SavedScoreFileRead read;
+    try {
+        if (const auto score = read_score(file)) {
+            read.metadata = score->first;
+            read.score = saved_score_of(score->first, score->second, context);
+        }
+    } catch (const std::exception&) {
+    }
+    return read;
 }
 
 namespace cache_parts {

@@ -1084,6 +1084,9 @@ be gone:
 .\VideoMetricsLab-cli.exe saved relocate Y:\Media \\server\share\Movies --dry-run
 .\VideoMetricsLab-cli.exe saved relocate Y:\Media \\server\share\Movies
 
+# The Health Report and the Report Card of every saved comparison (Saved Results > Reports...)
+.\VideoMetricsLab-cli.exe saved audit --report both --metrics vmaf,psnr,ssimulacra2 --csv reports
+
 # Run files (.metrics.json: compare --run-dir, the window's Run file (.metrics.json)...), reported the same way
 .\VideoMetricsLab-cli.exe report runs\*.metrics.json --segments saved
 ```
@@ -1118,6 +1121,19 @@ as it is rewritten: one replaced since the check is left as it is. The exit
 code is 4 when no saved comparison has a file under FROM, 1 when none could
 be rewritten (or, with `--dry-run`, none would be) or one could not be
 written.
+
+`saved audit` reads every saved comparison once (each score file once; it
+writes nothing) and gives the two reports the Saved Results tab's
+**Reports...** shows ([below](#reports)): `--report health`, `card` or
+`both` (the default) as tables, `--json FILE` (format `saved-audit-1`; `-`
+prints it instead of the tables) and `--csv` to a folder
+(`saved-audit-<report>.csv`) or a file ending `.csv` (both reports: the
+Health Report's table, a blank line, then the Report Card's). The Report
+Card's **Missing** is against the metrics `--metrics` lists (`all`, or
+keys separated by commas), else those the settings calculate for a new
+video. `--filter TEXT` keeps the comparisons `saved list --filter` would, as
+the tab's Reports... audits the list its Filter shows. The exit code is 0,
+or 1 when a file could not be written.
 
 ### Raw video streams
 
@@ -1435,6 +1451,8 @@ videos again:
     they are exported;
   - **Run file (.metrics.json)...**: each comparison as a run file, which
     **Import run file...** reads back, as the Videos tab's.
+- **Reports...** gives the [Health Report and the Report Card](#reports) of
+  every saved comparison.
 - **Delete...** deletes their saved scores, after the question Settings'
   Delete... asks too: how many, their size and dates, and how many of them
   can't be scored again; the videos are scored again the next time they are
@@ -1523,6 +1541,59 @@ than** a number of days ago, or **Those saved from** one date to another
 comparisons that would delete and their size. **Delete...** then asks, as
 the tab's Delete... does, saying how many of them can't be scored again
 because their reference video is gone; it deletes those too.
+
+#### Reports
+
+**Reports...**, under the Saved Results list, reads every saved comparison
+the list shows (each score file once, on a thread of its own: **Stop** ends
+it with what it has read; it writes nothing, so it runs while metrics are
+calculated too) and shows two sortable tables, a row a comparison, with a
+summary under them ("68 saved results: 3 older format, 0 recalculated, 2
+stale, 1 lost, 2 duplicates, 5 missing metrics."):
+
+- **Health Report**: its **ID**, **Test video**, **Reference**, when it was
+  **Saved** and its **Size**; the **Format** its context.json was saved in,
+  the metrics whose score files are of an **Older format** (or unreadable),
+  and those the Videos tab would score again (**Recalculated**: a score known
+  to be wrong for these videos, or made from other pictures than they are
+  decoded to now); whether each file is **Here**, **Stale** (another file is
+  at its path now than the one scored) or **Gone**, and **Lost** where both
+  are gone (for **Relocate files...** if they moved, or **Delete...**);
+  **Duplicate of**: the other comparisons of the same two files (saved again
+  under another recipe, or by an older version); how it was scored: the
+  app's builds (**Scored by**), each **Implementation** and its version
+  (FFmpeg's, libvmaf's, Vship's), the **VMAF model** and the **Device** (GPU,
+  CPU); **Partial**, where it is of a range or of well under the reference's
+  frames; and the **Time to rescore** its older and recalculated metrics.
+- **Report Card**: each metric's score as Settings > Saved Results' rule
+  picks it, VMAF's **worst 1%**, its **Weak segments** under the rules the
+  Export panel's **Weak segments by** picks (how many, their frames, and the
+  conditions), the **Range** compared, the metrics **Missing** against the
+  **Wanted metrics** (at first, those Settings calculate for a new video; tick
+  others in its menu) and the **Time to fill** them.
+
+The times are estimates from this PC's own past runs: each run, in the
+window or the command line, keeps how long each metric took a frame, on the
+GPU or the CPU, for the reference's size, and on what: the CPU's model, and
+for the GPU the CPU's and the GPU's: the one Settings > Metrics > **GPU
+metrics** chooses, else, left automatic, the GPUs the PC lists (the newest
+50 of each, in `speeds.json` in the app's data folder). Only the runs made
+with the CPU and GPU the PC has now count: after a new CPU or GPU (or the
+old one back), a metric is **unknown** until a run has timed it with them, and the other machine's
+times are kept for when it comes back. An estimate takes the median at the
+nearest size, scaled to the reference's pixels, times the frames the
+comparison scored (a range's or a part's, not the whole reference's); a
+metric timed only on the other device (the GPU where Settings would use the
+CPU, or the other way) takes that device's times, and one this PC has never
+timed is **unknown**, never guessed. Each report's card has its save
+button at its top right, **Save health report** or **Save report card**: one
+click saves that report into the export folder, in the formats Settings >
+Storage > **Quick saves** ticks (JSON, `saved-audit-1`, and/or CSV), once the
+scan is done. Its arrow (or a right-click) saves with the Save dialog: that
+report **as JSON...** or **as CSV...**, or **Both reports as JSON...** / **as
+CSV...** (in CSV, one table after the other). `VideoMetricsLab-cli saved
+audit` gives the same reports
+([Saved results and run files](#saved-results-and-run-files)).
 
 ### Saving from the Videos tab
 

@@ -92,6 +92,23 @@ std::optional<std::size_t> chosen_among(const std::vector<std::string>& names, s
     return found.size() == 1 ? std::optional(found.front()) : std::nullopt;
 }
 
+std::string scoring_gpu(const std::optional<std::string>& chosen, const std::vector<std::string>& names) {
+    if (chosen) {
+        if (names.empty()) {
+            return *chosen;
+        }
+        const std::optional<std::size_t> index = chosen_among(names, *chosen);
+        return index ? names[*index] : std::string();
+    }
+    std::vector<std::string> sorted = names;  // DirectX lists the main display's first
+    std::sort(sorted.begin(), sorted.end());
+    std::string joined;
+    for (const std::string& name : sorted) {
+        joined += (joined.empty() ? "" : " + ") + name;
+    }
+    return joined;
+}
+
 void resolve_chosen_gpu() {
     const std::optional<std::string> chosen = chosen_gpu();
     if (!chosen) {

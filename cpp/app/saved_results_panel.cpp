@@ -46,6 +46,7 @@
 #include "metric_order.h"
 #include "relocate_dialog.h"
 #include "results_export.h"
+#include "saved_audit_dialog.h"
 #include "saved_deletion.h"
 #include "stay_open_menu.h"
 #include "theme.h"
@@ -298,6 +299,12 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
                                          "be the one scored."));
     connect(relocate_button_, &QPushButton::clicked, this, [this] { relocate_files(); });
     buttons->addWidget(relocate_button_);
+    reports_button_ = new QPushButton(app::tr("Reports..."));
+    reports_button_->setObjectName("savedReports");
+    reports_button_->setToolTip(app::tr("The Health Report and the Report Card of every saved result: files "
+                                        "stale or lost, older formats, duplicates, scores and missing metrics."));
+    connect(reports_button_, &QPushButton::clicked, this, [this] { open_reports(); });
+    buttons->addWidget(reports_button_);
     buttons->addStretch(1);
     delete_note_ = new QLabel;
     delete_note_->setObjectName("savedDeleteNote");
@@ -318,7 +325,7 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
     // column beside it (its ⓘ first, as its heading's), then the buttons
     // under both. Left to the layout, the column came before the list.
     const std::vector<QWidget*> order{filter_,         refresh_button, save_button_, table_,
-                                      details_button_, scroll,         open_button_, relocate_button_,
+                                      details_button_, scroll,         open_button_, relocate_button_, reports_button_,
                                       delete_button_};
     for (std::size_t i = 1; i < order.size(); ++i) {
         QWidget::setTabOrder(order[i - 1], order[i]);
@@ -1171,6 +1178,19 @@ void SavedResultsPanel::add_run_folders(const std::vector<std::filesystem::path>
     }
     run_folders_known_ = run_folders_known_ || all;
     update_buttons();
+}
+
+void SavedResultsPanel::open_reports() {
+    if (reports_) {
+        reports_->raise();
+        reports_->activateWindow();
+        return;
+    }
+    // The list shown, read again by nothing: the reports only read its files.
+    reports_ = new SavedAuditDialog(window(), list_, settings_, segment_rules(), dialogs_, host_.quick_saves(),
+                                    [this](const ExportOutcome& outcome) { host_.report_export(outcome); });
+    reports_->setAttribute(Qt::WA_DeleteOnClose);
+    reports_->show();
 }
 
 bool SavedResultsPanel::locked_by_run(const SavedComparison& saved) const {

@@ -34,6 +34,7 @@
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
 #include "vml/run_record.h"
+#include "vml/saved_audit.h"
 #include "vml/score_summary.h"
 #include "vml/weak_frames.h"
 
@@ -587,6 +588,56 @@ TEST(Schemas, AlignmentsHoldToTheirSchemas) {
     const nlohmann::ordered_json results = results_document(VideoInfo{}, videos, summarize(videos), false);
     EXPECT_EQ(results["videos"][0]["alignment"]["outcome"], "aligned");
     EXPECT_EQ(schema_errors("results", results), std::vector<std::string>{});
+}
+
+// saved audit: its options read (--report and --metrics with audit only),
+// and its reports, either or both, hold to their schema, as JSON, CSV (both:
+// one table after the other).
+TEST(Schemas, SavedReportsHoldToTheirSchema) {
+    const SavedArguments read =
+        parse_arguments({"saved", "audit", "--report", "card", "-m", "vmaf,psnr", "--csv", "out"}).saved;
+    EXPECT_EQ(read.action, "audit");
+    EXPECT_EQ(read.report, "card");
+    EXPECT_EQ(read.output.metrics, (std::vector<std::string>{"vmaf", "psnr"}));
+    EXPECT_THROW(parse_arguments({"saved", "list", "--report", "card"}), UsageError);
+    EXPECT_THROW(parse_arguments({"saved", "audit", "--worst", "5"}), UsageError);
+    EXPECT_THROW(parse_arguments({"saved", "audit", "abcdef"}), UsageError);
+
+    SavedAudit audit;
+    HealthRow health;
+    health.id = std::string(64, 'a');
+    health.test = "Y:/vml-test/clips/crf30.mkv";
+    health.reference = "Y:/vml-test/clips/reference.mkv";
+    health.format_version = 2;
+    health.older_format = {"psnr"};
+    health.test_file = AuditFile::stale;
+    health.duplicates = {std::string(64, 'b')};
+    health.builds = {"3.1 (0123456789ab)"};
+    health.partial = "range 0-30 s";
+    health.rescore = AuditEstimate{12.5, {"ssimulacra2"}};
+    audit.health.push_back(health);
+    CardRow card;
+    card.id = health.id;
+    card.scores = {{"vmaf", 93.5, 81.25}, {"cvvdp", 9.1, std::nullopt}};
+    card.weak_segments = 2;
+    card.weak_frames = 40;
+    card.weak_rules = "vmaf<85";
+    card.missing = {"ssim"};
+    audit.card.push_back(card);
+    const nlohmann::ordered_json both = saved_audit_json(audit, AuditReport::both);
+    EXPECT_EQ(both["format"], "saved-audit-1");
+    EXPECT_EQ(schema_errors("saved-audit", both), std::vector<std::string>{});
+    EXPECT_EQ(both["health"][0]["rescore"]["seconds"], 12.5);
+    EXPECT_TRUE(both["card"][0]["fill"]["seconds"].is_null());
+    const nlohmann::ordered_json health_only = saved_audit_json(audit, AuditReport::health);
+    EXPECT_FALSE(health_only.contains("card"));
+    EXPECT_EQ(schema_errors("saved-audit", health_only), std::vector<std::string>{});
+    const std::string csv = saved_audit_csv(audit, AuditReport::both);
+    EXPECT_NE(csv.find("Health Report\r\nID,"), std::string::npos);
+    EXPECT_NE(csv.find("\r\n\r\nReport Card\r\nID,"), std::string::npos);
+    EXPECT_NE(csv.find("0:00:13 + unknown (SSIMULACRA2)"), std::string::npos);
+    EXPECT_NE(csv.find("2, 40 frames (vmaf<85)"), std::string::npos);
+    EXPECT_EQ(saved_audit_csv(audit, AuditReport::card).find("Health Report"), std::string::npos);
 }
 
 }  // namespace

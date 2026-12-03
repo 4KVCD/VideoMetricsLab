@@ -137,10 +137,12 @@ const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filt
                                  [--segments-dir FOLDER]
                                  [--segments-report FILE] [--stills FOLDER]
                                  [--stills-from {worst,segments}]
-                                 [--stills-count N] [-q]
+                                 [--stills-count N]
+                                 [--report {health,card,both}]
+                                 [-m METRICS] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER]
-                                 {list,show,delete,rebuild,relocate}
+                                 {list,show,delete,rebuild,relocate,audit}
                                  [ITEM ...]
 )";
 
@@ -244,7 +246,7 @@ positional arguments:
     devices   show FFmpeg and which GPU each metric would use
     bitrate   show videos' bitrate, as the Bitrate Viewer tab
     bdrate    calculate BD-rates from two encoders' rates and scores
-    saved     list, show or delete the saved comparisons, without the videos
+    saved     list, show, delete or audit saved comparisons, without the videos
     report    report the scores of run files (.metrics.json)
     target    find the rate or CRF at which encodes reach a score
     diff      how two runs' scores and weak segments differ
@@ -665,7 +667,7 @@ The comparisons the app has saved (Settings > Saved Results > Folder, the
 Saved Results tab), without their videos: their files may be gone.
 
 positional arguments:
-  {list,show,delete,rebuild,relocate}
+  {list,show,delete,rebuild,relocate,audit}
                         list: every saved comparison, newest first, with its
                         ID; show: the scores of those ITEM names, as compare
                         gives them; delete: those ITEM names (asks nothing);
@@ -674,7 +676,11 @@ positional arguments:
                         index); relocate FROM TO: the saved paths under the
                         folder FROM rewritten to TO, where the file there is
                         the one the scores were made from (Saved Results >
-                        Relocate files)
+                        Relocate files); audit: the Health Report (files
+                        there, stale or lost, older formats, duplicates, how
+                        each was scored) and the Report Card (scores, worst
+                        1 %, weak segments, metrics missing) of every saved
+                        comparison, as Saved Results > Reports...
   ITEM                  a saved comparison's ID, or the first hex digits of
                         it (at least 6; 12 to delete), or for show a test
                         video's path: every comparison of that video; for
@@ -682,15 +688,17 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
-  --filter TEXT         list: only those whose label, test video's or
-                        reference's path has TEXT in it (as the Saved
-                        Results tab's Filter)
+  --filter TEXT         list and audit: only those whose label, test
+                        video's or reference's path has TEXT in it (as the
+                        Saved Results tab's Filter)
   --dry-run             relocate: say what would be rewritten, and rewrite
                         nothing
   --json FILE           also write the results as JSON to FILE (compare's,
-                        format 2); - prints the JSON instead of the tables
+                        format 2; audit's: saved-audit-1); - prints the JSON
+                        instead of the tables
   --csv FOLDER          write each video's per-frame scores to FOLDER as
-                        <video>.csv
+                        <video>.csv; audit: the reports as CSV to FOLDER
+                        (saved-audit-<report>.csv) or to a FILE ending .csv
   --frames-json FOLDER  write them as JSON, <video>.frames.json
   --score-summary FOLDER
                         write their score summary,
@@ -718,6 +726,12 @@ options:
                         worst: each metric's worst dips (default); segments:
                         the worst frame of each weak segment
   --stills-count N      how many dips of each metric, or segments (default 5)
+  --report {health,card,both}
+                        audit: which report (default both)
+  -m, --metrics METRICS
+                        audit: the metrics the Report Card's Missing is
+                        against, comma-separated, or all (default: the
+                        settings' default metrics)
   -q, --quiet           only the results
   --settings FILE       read the settings (the saved results' folder, the
                         weak segment profiles) from FILE in place of the app's
@@ -1978,14 +1992,18 @@ Parser saved_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
         help(std::string(saved_usage) + saved_sections + examples),
-        {{}, "{list,show,delete,rebuild,relocate}", Nargs::one, true,
+        {{}, "{list,show,delete,rebuild,relocate,audit}", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) {
-             parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild", "relocate"});
+             parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild", "relocate", "audit"});
          }},
         {{}, "ITEM", Nargs::one_or_more, false,
          [&parsed](const std::vector<std::string>& values) { parsed.items = values; }},
         option({"--filter"}, [&parsed](const std::string& value) { parsed.filter = value; }),
         flag({"--dry-run"}, parsed.dry_run),
+        option({"--report"},
+               [&parsed](const std::string& value) { parsed.report = choice(value, {"health", "card", "both"}); }),
+        option({"-m", "--metrics"},
+               [&parsed](const std::string& value) { parsed.output.metrics = metric_list(value); }),
     };
     for (Action& action : saved_output_options(parsed.output)) {
         parser.actions.push_back(std::move(action));
@@ -2071,11 +2089,25 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
     if (parsed.action != "relocate" && parsed.dry_run) {
         return "argument --dry-run: only with relocate";
     }
+    const bool audit = parsed.action == "audit";
+    if (audit && !parsed.items.empty()) {
+        return "audit takes no ITEM: it reads every saved comparison";
+    }
+    if (!audit && (parsed.report || output.metrics)) {
+        return "arguments --report and --metrics: only with audit";
+    }
+    if (audit) {
+        const bool others = output.frames_json || output.score_summary || output.run_dir || output.worst ||
+                            !output.segments.empty() || output.segments_saved || output.segments_report ||
+                            output.segments_dir || output.stills;
+        return others ? std::optional<std::string>("audit takes --report, --metrics, --filter, --json and --csv only")
+                      : std::nullopt;
+    }
     if (parsed.action != "list" && parsed.action != "rebuild" && parsed.items.empty()) {
         return parsed.action + " needs at least one ITEM: a saved comparison's ID (saved list gives them)";
     }
     if (parsed.action != "list" && parsed.filter) {
-        return "argument --filter: only with list";
+        return "argument --filter: only with list and audit";
     }
     const bool writes = output.csv || output.frames_json || output.score_summary || output.run_dir || output.worst ||
                         !output.segments.empty() || output.segments_saved || output.segments_report ||
@@ -2084,7 +2116,7 @@ std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
         return "the scores' options (--csv, --segments...) are show's";
     }
     if ((parsed.action == "delete" || parsed.action == "rebuild") && output.json_path) {
-        return "argument --json: only with list, show and relocate";
+        return "argument --json: only with list, show, relocate and audit";
     }
     return std::nullopt;
 }

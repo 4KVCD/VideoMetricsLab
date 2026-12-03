@@ -89,6 +89,10 @@ void MainWindow::SavedResultsHost::save_score_summary(const std::vector<LoadedSa
     }
 }
 
+QuickSaves MainWindow::SavedResultsHost::quick_saves() const { return window_.exports_->quick_saves(); }
+
+void MainWindow::SavedResultsHost::report_export(const ExportOutcome& outcome) { window_.exports_->report(outcome); }
+
 bool MainWindow::SavedResultsHost::videos_would_use(const SavedComparison& saved, const std::string& key,
                                                     const SavedScoreChoice& choice) {
     return would_use_(saved, key, choice);

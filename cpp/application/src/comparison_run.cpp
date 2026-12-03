@@ -24,6 +24,7 @@
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "vml/session.h"
+#include "vml/speed_history.h"
 #include "vml/vship_run.h"
 
 namespace vml {
@@ -269,6 +270,7 @@ public:
           count_frames_(frame_counter()),
           saved_(request.fake == FakeRun::none ? std::move(request.saved) : std::vector<SavedRun>()),
           saves_(saves_of(request.jobs, request.fake)),
+          writes_(session.writes()),
           saving_(session.writes(), on_event),
           ended_(request.jobs.size(), false),
           timed_out_(request.jobs.size(), false),
@@ -548,7 +550,14 @@ private:
             on_event_(JobFailed{job, message, stderr_tail, timed_out(job)});
         };
         events.job_facts = [this](std::size_t job, const RunFacts& facts) {
-            on_event_(JobFacts{job, std::make_shared<const RunFacts>(facts)});
+            auto shared = std::make_shared<const RunFacts>(facts);
+            if (fake_ == FakeRun::none) {
+                // This PC's speed of each metric, for Saved Results' estimates (speed_history.h): written off the
+                // run's threads, after the saves queued before it.
+                // Made on this PC's CPU and GPU as they are now (its last GPU probe's).
+                writes_.submit([shared] { record_run_speeds(*shared, this_machine({}, {}), speed_history_file()); });
+            }
+            on_event_(JobFacts{job, std::move(shared)});
         };
         events.cancelled = [this] { tell_cancelled(); };
         events.count_frames = count_frames_;
@@ -630,6 +639,7 @@ private:
     const FrameCounter count_frames_;                     // before the scheduler, whose events take it
     const std::vector<SavedRun> saved_;                   // the request's
     const std::vector<std::optional<SaveTarget>> saves_;  // each job's
+    WriteQueue& writes_;  // the process's (Session::writes)
     RunSaves saving_;  // before the scheduler: its saves are waited for after the scheduler has gone
     // Guards what follows.
     std::mutex mutex_;

@@ -67,6 +67,8 @@ public:
     void save_results(const std::vector<LoadedSavedResult>& results) override;
     std::vector<std::string> quick_formats() const override;
     void save_score_summary(const std::vector<LoadedSavedResult>& results) override;
+    QuickSaves quick_saves() const override;
+    void report_export(const ExportOutcome& outcome) override;
     bool videos_would_use(const SavedComparison& saved, const std::string& key,
                           const SavedScoreChoice& choice) override;
     // The comparisons' videos are read again at the next question: the list

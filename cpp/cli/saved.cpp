@@ -29,6 +29,9 @@
 #include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
+#include "vml/saved_audit.h"
+#include "vml/segment_profiles.h"
+#include "vml/speed_history.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
@@ -462,6 +465,95 @@ Json saved_list_json(const std::vector<const SavedComparison*>& saved) {
     return json;
 }
 
+namespace {
+
+std::string table_text(const std::vector<std::vector<std::string>>& rows) {
+    std::vector<std::string> lines;
+    add_table(lines, rows, true);
+    std::string text;
+    for (const std::string& line : lines) {
+        text += line + "\n";
+    }
+    return text;
+}
+
+// saved audit: the reports of every saved comparison, as the window's Saved Results > Reports... gives them.
+int audit(const SavedArguments& arguments, const Settings& settings, const std::vector<SavedComparison>& all) {
+    const std::string chosen = arguments.report.value_or("both");
+    const AuditReport report = chosen == "health" ? AuditReport::health
+                               : chosen == "card" ? AuditReport::card
+                                                  : AuditReport::both;
+    const SpeedHistory speeds = load_speed_history(speed_history_file());
+    VideosWouldUse would_use = videos_would_use(settings);
+    AuditOptions options;
+    options.wanted = arguments.output.metrics.value_or(default_metric_keys(settings));
+    options.rule = saved_score_rule(settings);
+    options.would_use = &would_use;
+    options.segments = segment_profile_in_use(settings).rules;
+    options.speeds = &speeds;
+    // This PC's CPU and the GPU a run scores on (the settings' GPU, as compare's), which a speed was timed on or not.
+    options.machine = this_machine({}, {});
+    options.device_of = [&settings](const std::string& key) { return metric_device(settings, key); };
+    // The comparisons --filter keeps, as the window audits the list its Filter shows.
+    std::vector<SavedComparison> audited;
+    const SavedFilter filter(arguments.filter.value_or(""));
+    for (const SavedComparison& comparison : all) {
+        if (filter.matches(comparison)) {
+            audited.push_back(comparison);
+        }
+    }
+    const SavedAudit found = audit_saved(audited, options);
+    const CompareArguments& output = arguments.output;
+    const AuditCounts counts = audit_counts(found);
+    bool written = true;
+    if (output.json_path && *output.json_path == "-") {
+        written = print_results(python_json_dumps(saved_audit_json(found, report)) + "\n");
+    } else {
+        std::string text;
+        if (report != AuditReport::card) {
+            text += "Health Report\n" + table_text(health_table(found)) + "\n";
+        }
+        if (report != AuditReport::health) {
+            text += "Report Card\n" + table_text(card_table(found)) + "\n";
+        }
+        text += with_thousands(counts.comparisons) +
+                (counts.comparisons == 1 ? " saved result: " : " saved results: ") +
+                std::to_string(counts.older_format) + " older format, " + std::to_string(counts.outdated) +
+                " recalculated, " + std::to_string(counts.stale) + " stale, " + std::to_string(counts.lost) +
+                " lost, " + std::to_string(counts.duplicates) + " duplicates, " + std::to_string(counts.partial) +
+                " partial, " + std::to_string(counts.with_gaps) + " missing metrics\n" +
+                "Times are estimates from this PC's past runs with its CPU and GPU as they are now; unknown: metrics "
+                "not timed yet with them.\n";
+        written = print_results(text);
+        if (output.json_path) {
+            const std::filesystem::path file = python_path(*output.json_path);
+            if (const std::optional<std::string> failure = write_json_file(file, saved_audit_json(found, report))) {
+                print_error("The JSON file could not be written: " + *failure);
+                written = false;
+            } else if (!output.quiet) {
+                print_error("The reports as JSON in " + platform::path_text(file));
+            }
+        }
+    }
+    if (output.csv) {
+        std::filesystem::path file = python_path(*output.csv);
+        std::error_code ignored;
+        if (ascii_lower(platform::path_text(file.extension())) != ".csv" ||
+            std::filesystem::is_directory(file, ignored)) {
+            file /= "saved-audit-" + chosen + ".csv";
+        }
+        if (const std::optional<std::string> failure = write_bytes_file(file, saved_audit_csv(found, report))) {
+            print_error("The CSV file could not be written: " + *failure);
+            written = false;
+        } else if (!output.quiet) {
+            print_error("The reports as CSV in " + platform::path_text(file));
+        }
+    }
+    return written ? exit_ok : exit_failed;
+}
+
+}  // namespace
+
 int saved(const SavedArguments& arguments, const Settings& settings) {
     // The settings' folder, or --cache-dir's (compare's own)
     const std::filesystem::path folder = saved_scores_use(arguments.profile, settings).folder;
@@ -480,6 +572,9 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
     const std::vector<SavedComparison> all = list_saved_comparisons(folder);
     if (arguments.action == "relocate") {
         return relocate(arguments, all);
+    }
+    if (arguments.action == "audit") {
+        return audit(arguments, settings, all);
     }
     if (arguments.action == "list") {
         std::vector<const SavedComparison*> shown;
