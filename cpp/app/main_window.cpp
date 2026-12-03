@@ -462,6 +462,16 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (!closing_) {
         closing_ = true;
         close_clock_.start();
+        // With no run to stop, what is left is the app's own work winding
+        // down (Video Compare's decoders ending, reads stopping), which has
+        // nothing to show: Video Compare's picture went black below, then
+        // "Finishing up" held the window a moment, on every close with a
+        // video shown there. Invisible at once instead, before the picture
+        // is cleared; seen again only for a hold the user is told about.
+        closing_unseen_ = run_ == nullptr;
+        if (closing_unseen_) {
+            setWindowOpacity(0.0);
+        }
         // Before the cancels below: saving it can start a saved-score lookup
         // (on_default_settings_changed), which stop_background_reads ends.
         // Settings is built only when its tab is first opened: with it never
@@ -510,6 +520,15 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     const bool notifying = notifier_ != nullptr && notifier_->pending() > 0 &&
                            close_clock_.elapsed() < notification_close_wait_ms;
+    if (closing_unseen_ && (busy || notifying) && (run_ != nullptr || !written || notifying)) {
+        closing_unseen_ = false;
+        setWindowOpacity(1.0);  // a write or a notification to wait for: said, below
+    }
+    if (closing_unseen_ && busy) {
+        QTimer::singleShot(200, this, [this] { close_when_idle(); });
+        event->ignore();
+        return;
+    }
     if (busy || notifying) {
         // Held on the status line, where the run would put its counts.
         run_hold_ = RunHold::message;
