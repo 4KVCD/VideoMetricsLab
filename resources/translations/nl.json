@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Slechtste frames of zwakke segmenten",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Loopt de zwakke segmenten in tijdsvolgorde door, elk op zijn slechtste frame volgens de hierboven gekozen metriek.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Wijs een frame aan om de scores ervan te zien. Scroll om te zoomen, sleep om te verschuiven, Shift+slepen om frames te selecteren, dubbelklik om te herstellen.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Wijs een frame aan om de scores ervan te zien: de aanwijzer springt naar de slechtste score in de buurt, zodat dips makkelijk te raken zijn.\nScroll om te zoomen, sleep om te verschuiven, Shift+slepen om frames te selecteren, dubbelklik om te herstellen."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Wijs een frame aan om de scores ervan te zien: de aanwijzer springt naar de slechtste score in de buurt, zodat dips makkelijk te raken zijn.\nScroll om te zoomen, sleep om te verschuiven, Shift+slepen om frames te selecteren, dubbelklik om te herstellen.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Voegt de tijden uit een tekstbestand toe: één per regel, of gescheiden door komma's.",
+  "As compared": "Zoals vergeleken",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Beide frames bijgesneden en op één formaat geschaald, zoals de metrieken ze vergelijken: om tussen te wisselen.",
+  "Choose a folder to save them in.": "Kies een map om ze in op te slaan.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Elk frame op het formaat van zijn eigen video, zijn zwarte balken bijgesneden zoals bij het vergelijken, niet geschaald naar die van de ander.",
+  "Each video's own resolution": "Eigen resolutie van elke video",
+  "Folder": "Map",
+  "Frame pair at native resolution...": "Beeldpaar in oorspronkelijke resolutie...",
+  "Frame pairs at times": "Beeldparen op tijdstippen",
+  "Frame pairs at times...": "Beeldparen op tijdstippen...",
+  "Load from file...": "Laden uit bestand...",
+  "Not a time: {time}. {reason}": "Geen tijd: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Paar {number} van {count}: {error}",
+  "Save": "Opslaan",
+  "Saved {written} of {total} pairs...": "{written} van {total} paren opgeslagen...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Slaat het frame van de referentie en van {video} op bij elke tijd, zoals Stilstaande beelden opslaan. De tijden zijn die van de referentie zelf, zoals de speler ze toont: één per regel, of gescheiden door komma's.",
+  "Size:": "Formaat:",
+  "Stills are being saved already: wait for them, then save these.": "Er worden al stilstaande beelden opgeslagen: wacht erop en sla deze dan op.",
+  "Text files (*.txt *.csv);;All files (*)": "Tekstbestanden (*.txt *.csv);;Alle bestanden (*)",
+  "Times": "Tijden",
+  "Times for the frame pairs": "Tijden voor de beeldparen",
+  "Type the times to save, one per line or separated by commas.": "Typ de op te slaan tijden, één per regel of gescheiden door komma's.",
+  "{time} is past the end of the frames compared ({end}).": "{time} ligt voorbij het einde van de vergeleken frames ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} ligt vóór het eerste frame van de testvideo (bij {start} op de klok van de referentie).",
+  "Stopped: no pair was saved.": "Gestopt: er is geen paar opgeslagen."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1960,6 +1985,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} opgeslagen resultaat: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken.", "{count} opgeslagen resultaten: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken."],
   "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} frames ({rules})", "{count} segmenten, {frames} frames ({rules})"],
   "{count} weak segment": ["{count} zwak segment", "{count} zwakke segmenten"],
-  "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"]
+  "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} bestand opgeslagen in {folder}.", "{count} bestanden opgeslagen in {folder}."],
+  "{count} file was saved before it.": ["Daarvoor is {count} bestand opgeslagen.", "Daarvoor zijn {count} bestanden opgeslagen."]
  }
 }

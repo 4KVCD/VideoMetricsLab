@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Khung tệ nhất hoặc đoạn yếu",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Đi qua các đoạn yếu theo thứ tự thời gian, mỗi đoạn tại khung tệ nhất của nó theo chỉ số đã chọn ở trên.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Rê chuột để xem điểm tại một khung. Cuộn để phóng to, kéo để di chuyển, Shift+kéo để chọn khung, nhấp đúp để đặt lại.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Rê chuột để xem điểm tại một khung: con trỏ bám vào điểm tệ nhất gần đó, để dễ trúng các chỗ tụt.\nCuộn để phóng to, kéo để di chuyển, Shift+kéo để chọn khung, nhấp đúp để đặt lại."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Rê chuột để xem điểm tại một khung: con trỏ bám vào điểm tệ nhất gần đó, để dễ trúng các chỗ tụt.\nCuộn để phóng to, kéo để di chuyển, Shift+kéo để chọn khung, nhấp đúp để đặt lại.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Thêm các thời điểm từ tệp văn bản: mỗi dòng một giá trị, hoặc cách nhau bằng dấu phẩy.",
+  "As compared": "Như khi so sánh",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Cả hai khung được cắt và co giãn về một kích thước, như các chỉ số so sánh chúng: để chuyển qua lại.",
+  "Choose a folder to save them in.": "Chọn thư mục để lưu.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Mỗi khung theo kích thước video của nó, viền đen được cắt như khi so sánh, không co giãn theo video kia.",
+  "Each video's own resolution": "Độ phân giải riêng của từng video",
+  "Folder": "Thư mục",
+  "Frame pair at native resolution...": "Cặp khung hình ở độ phân giải gốc...",
+  "Frame pairs at times": "Cặp khung hình tại các thời điểm",
+  "Frame pairs at times...": "Cặp khung hình tại các thời điểm...",
+  "Load from file...": "Tải từ tệp...",
+  "Not a time: {time}. {reason}": "Không phải thời điểm: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Cặp {number} trên {count}: {error}",
+  "Save": "Lưu",
+  "Saved {written} of {total} pairs...": "Đã lưu {written} trên {total} cặp...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Lưu khung hình của tham chiếu và của {video} tại mỗi thời điểm, như Lưu ảnh tĩnh. Các thời điểm là của chính tham chiếu, như trình phát của nó hiển thị: mỗi dòng một giá trị, hoặc cách nhau bằng dấu phẩy.",
+  "Size:": "Kích thước:",
+  "Stills are being saved already: wait for them, then save these.": "Ảnh tĩnh đang được lưu rồi: hãy đợi chúng xong, rồi lưu các ảnh này.",
+  "Text files (*.txt *.csv);;All files (*)": "Tệp văn bản (*.txt *.csv);;Tất cả tệp (*)",
+  "Times": "Thời điểm",
+  "Times for the frame pairs": "Thời điểm cho các cặp khung hình",
+  "Type the times to save, one per line or separated by commas.": "Nhập các thời điểm cần lưu, mỗi dòng một giá trị hoặc cách nhau bằng dấu phẩy.",
+  "{time} is past the end of the frames compared ({end}).": "{time} nằm sau cuối các khung hình đã so sánh ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} nằm trước khung hình đầu tiên của video thử (tại {start} trên đồng hồ của tham chiếu).",
+  "Stopped: no pair was saved.": "Đã dừng: chưa lưu cặp nào."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1925,6 +1950,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kết quả đã lưu: {older} định dạng cũ, {outdated} được tính lại, {stale} lỗi thời, {lost} thất lạc, {duplicates} bản trùng, {gaps} thiếu chỉ số."],
   "{count} segment, {frames} frames ({rules})": ["{count} đoạn, {frames} khung hình ({rules})"],
   "{count} weak segment": ["{count} đoạn yếu"],
-  "{count} worst frame: {metric}": ["{count} khung tệ nhất: {metric}"]
+  "{count} worst frame: {metric}": ["{count} khung tệ nhất: {metric}"],
+  "Saved {count} file in {folder}.": ["Đã lưu {count} tệp vào {folder}."],
+  "{count} file was saved before it.": ["Trước đó đã lưu {count} tệp."]
  }
 }

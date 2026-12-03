@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "En kötü kareler veya zayıf bölümler",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Zayıf bölümler arasında zaman sırasıyla gezinir; her biri için yukarıda seçilen metriğe göre en kötü karesine gider.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Bir karenin puanlarını görmek için üzerine gelin. Yakınlaştırmak için kaydırın, kaydırmak için sürükleyin, kare seçmek için Shift+sürükleyin, sıfırlamak için çift tıklayın.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Bir karenin puanlarını görmek için üzerine gelin: işaretçi, düşüşleri kolayca yakalamak için yakındaki en kötü puana tutunur.\nYakınlaştırmak için kaydırın, kaydırmak için sürükleyin, kare seçmek için Shift+sürükleyin, sıfırlamak için çift tıklayın."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Bir karenin puanlarını görmek için üzerine gelin: işaretçi, düşüşleri kolayca yakalamak için yakındaki en kötü puana tutunur.\nYakınlaştırmak için kaydırın, kaydırmak için sürükleyin, kare seçmek için Shift+sürükleyin, sıfırlamak için çift tıklayın.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Metin dosyasından zamanları ekler: satır başına bir tane veya virgülle ayrılmış.",
+  "As compared": "Karşılaştırıldığı gibi",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "İki kare de kırpılıp tek boyuta ölçeklenir, metriklerin karşılaştırdığı gibi: arasında geçiş yapmak için.",
+  "Choose a folder to save them in.": "Kaydedileceği klasörü seçin.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Her kare kendi videosunun boyutunda, siyah bantları karşılaştırmadaki gibi kırpılmış, diğerinin boyutuna ölçeklenmeden.",
+  "Each video's own resolution": "Her videonun kendi çözünürlüğü",
+  "Folder": "Klasör",
+  "Frame pair at native resolution...": "Kare çifti özgün çözünürlükte...",
+  "Frame pairs at times": "Zamanlardaki kare çiftleri",
+  "Frame pairs at times...": "Zamanlardaki kare çiftleri...",
+  "Load from file...": "Dosyadan yükle...",
+  "Not a time: {time}. {reason}": "Zaman değil: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Çift {number} / {count}: {error}",
+  "Save": "Kaydet",
+  "Saved {written} of {total} pairs...": "{total} çiftin {written} tanesi kaydedildi...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Referansın ve {video} karesini her zamanda kaydeder, Durağan kareleri kaydet gibi. Zamanlar referansın kendi zamanlarıdır, oynatıcısının gösterdiği gibi: satır başına bir tane veya virgülle ayrılmış.",
+  "Size:": "Boyut:",
+  "Stills are being saved already: wait for them, then save these.": "Durağan kareler zaten kaydediliyor: bitmesini bekleyin, sonra bunları kaydedin.",
+  "Text files (*.txt *.csv);;All files (*)": "Metin dosyaları (*.txt *.csv);;Tüm dosyalar (*)",
+  "Times": "Zamanlar",
+  "Times for the frame pairs": "Kare çiftleri için zamanlar",
+  "Type the times to save, one per line or separated by commas.": "Kaydedilecek zamanları yazın, satır başına bir tane veya virgülle ayrılmış.",
+  "{time} is past the end of the frames compared ({end}).": "{time}, karşılaştırılan karelerin sonunu ({end}) aşıyor.",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time}, test videosunun ilk karesinden önce (referansın saatinde {start}).",
+  "Stopped: no pair was saved.": "Durduruldu: hiçbir çift kaydedilmedi."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1960,6 +1985,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli.", "{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli."],
   "{count} segment, {frames} frames ({rules})": ["{count} bölüm, {frames} kare ({rules})", "{count} bölüm, {frames} kare ({rules})"],
   "{count} weak segment": ["{count} zayıf bölüm", "{count} zayıf bölüm"],
-  "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"]
+  "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} dosya {folder} içine kaydedildi.", "{count} dosya {folder} içine kaydedildi."],
+  "{count} file was saved before it.": ["Ondan önce {count} dosya kaydedildi.", "Ondan önce {count} dosya kaydedildi."]
  }
 }

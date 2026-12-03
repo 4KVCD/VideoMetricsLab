@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Fotogrammi peggiori o segmenti deboli",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Scorre i segmenti deboli in ordine di tempo, ciascuno sul suo fotogramma peggiore secondo la metrica scelta sopra.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passa sopra per vedere i punteggi di un fotogramma. Rotellina per lo zoom, trascina per spostare, Maiusc+trascina per selezionare fotogrammi, doppio clic per reimpostare.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passa sopra per vedere i punteggi di un fotogramma: il puntatore si aggancia al punteggio peggiore vicino, per centrare facilmente i cali.\nRotellina per lo zoom, trascina per spostare, Maiusc+trascina per selezionare fotogrammi, doppio clic per reimpostare."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passa sopra per vedere i punteggi di un fotogramma: il puntatore si aggancia al punteggio peggiore vicino, per centrare facilmente i cali.\nRotellina per lo zoom, trascina per spostare, Maiusc+trascina per selezionare fotogrammi, doppio clic per reimpostare.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Aggiunge i tempi da un file di testo: uno per riga, o separati da virgole.",
+  "As compared": "Come confrontati",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Entrambi i fotogrammi ritagliati e scalati a un'unica dimensione, come li confrontano le metriche: per alternarli.",
+  "Choose a folder to save them in.": "Scegli una cartella in cui salvarli.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Ogni fotogramma alla dimensione del proprio video, con le bande nere ritagliate come nel confronto, senza scalarlo a quella dell'altro.",
+  "Each video's own resolution": "Risoluzione propria di ogni video",
+  "Folder": "Cartella",
+  "Frame pair at native resolution...": "Coppia di fotogrammi a risoluzione nativa...",
+  "Frame pairs at times": "Coppie di fotogrammi a tempi dati",
+  "Frame pairs at times...": "Coppie di fotogrammi a tempi dati...",
+  "Load from file...": "Carica da file...",
+  "Not a time: {time}. {reason}": "Non è un tempo: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Coppia {number} di {count}: {error}",
+  "Save": "Salva",
+  "Saved {written} of {total} pairs...": "Salvate {written} coppie su {total}...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Salva il fotogramma del riferimento e quello di {video} a ogni tempo, come Salva fermi immagine. I tempi sono quelli del riferimento stesso, come li mostra il suo lettore: uno per riga, o separati da virgole.",
+  "Size:": "Dimensione:",
+  "Stills are being saved already: wait for them, then save these.": "I fermi immagine sono già in salvataggio: aspetta che finiscano, poi salva questi.",
+  "Text files (*.txt *.csv);;All files (*)": "File di testo (*.txt *.csv);;Tutti i file (*)",
+  "Times": "Tempi",
+  "Times for the frame pairs": "Tempi per le coppie di fotogrammi",
+  "Type the times to save, one per line or separated by commas.": "Digita i tempi da salvare, uno per riga o separati da virgole.",
+  "{time} is past the end of the frames compared ({end}).": "{time} è oltre la fine dei fotogrammi confrontati ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} precede il primo fotogramma del video di prova (a {start} sull'orologio del riferimento).",
+  "Stopped: no pair was saved.": "Fermato: nessuna coppia è stata salvata."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video non aggiunto: il suo bitrate non è noto.", "{count} video non aggiunti: il loro bitrate non è noto."],
@@ -1960,6 +1985,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} risultato salvato: {older} in formato precedente, {outdated} ricalcolati, {stale} non aggiornati, {lost} persi, {duplicates} duplicati, {gaps} con metriche mancanti.", "{count} risultati salvati: {older} in formato precedente, {outdated} ricalcolati, {stale} non aggiornati, {lost} persi, {duplicates} duplicati, {gaps} con metriche mancanti."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} fotogrammi ({rules})", "{count} segmenti, {frames} fotogrammi ({rules})"],
   "{count} weak segment": ["{count} segmento debole", "{count} segmenti deboli"],
-  "{count} worst frame: {metric}": ["{count} fotogramma peggiore: {metric}", "{count} fotogrammi peggiori: {metric}"]
+  "{count} worst frame: {metric}": ["{count} fotogramma peggiore: {metric}", "{count} fotogrammi peggiori: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} file salvato in {folder}.", "{count} file salvati in {folder}."],
+  "{count} file was saved before it.": ["{count} file è stato salvato prima.", "{count} file sono stati salvati prima."]
  }
 }

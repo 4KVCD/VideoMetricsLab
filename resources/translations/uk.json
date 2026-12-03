@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Найгірші кадри або слабкі ділянки",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Переходить слабкими ділянками в порядку часу, кожною — на її найгіршому кадрі за метрикою, вибраною вище.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведіть, щоб побачити оцінки кадру. Прокручуйте для масштабу, перетягуйте для зсуву, Shift+перетягування для вибору кадрів, двічі клацніть для скидання.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведіть, щоб побачити оцінки кадру: вказівник прилипає до найгіршої оцінки поруч, щоб легко влучати в провали.\nПрокручуйте для масштабу, перетягуйте для зсуву, Shift+перетягування для вибору кадрів, двічі клацніть для скидання."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведіть, щоб побачити оцінки кадру: вказівник прилипає до найгіршої оцінки поруч, щоб легко влучати в провали.\nПрокручуйте для масштабу, перетягуйте для зсуву, Shift+перетягування для вибору кадрів, двічі клацніть для скидання.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Додає час із текстового файлу: по одному в рядку або через кому.",
+  "As compared": "Як при порівнянні",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Обидва кадри обрізано й приведено до одного розміру, як їх порівнюють метрики: для перемикання між ними.",
+  "Choose a folder to save them in.": "Виберіть папку для збереження.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Кожен кадр у розмірі свого відео, з обрізаними, як при порівнянні, чорними смугами, без масштабування під інший.",
+  "Each video's own resolution": "Власна роздільність кожного відео",
+  "Folder": "Папка",
+  "Frame pair at native resolution...": "Пара кадрів у вихідній роздільності...",
+  "Frame pairs at times": "Пари кадрів за часом",
+  "Frame pairs at times...": "Пари кадрів за часом...",
+  "Load from file...": "Завантажити з файлу...",
+  "Not a time: {time}. {reason}": "Це не час: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Пара {number} із {count}: {error}",
+  "Save": "Зберегти",
+  "Saved {written} of {total} pairs...": "Збережено пар: {written} із {total}...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Зберігає кадр еталона й кадр {video} у кожен момент, як «Зберегти стоп-кадри». Час — самого еталона, як його показує його плеєр: по одному в рядку або через кому.",
+  "Size:": "Розмір:",
+  "Stills are being saved already: wait for them, then save these.": "Стоп-кадри вже зберігаються: дочекайтеся їх, потім збережіть ці.",
+  "Text files (*.txt *.csv);;All files (*)": "Текстові файли (*.txt *.csv);;Усі файли (*)",
+  "Times": "Час",
+  "Times for the frame pairs": "Час для пар кадрів",
+  "Type the times to save, one per line or separated by commas.": "Введіть час для збереження: по одному в рядку або через кому.",
+  "{time} is past the end of the frames compared ({end}).": "{time} лежить за кінцем порівнюваних кадрів ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} лежить перед першим кадром тестового відео (о {start} за часом еталона).",
+  "Stopped: no pair was saved.": "Зупинено: жодну пару не збережено."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} відео не додано: його бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий.", "{count} відео не додано: їхній бітрейт невідомий."],
@@ -1995,6 +2020,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} збережений результат: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}.", "{count} збережені результати: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}.", "{count} збережених результатів: старий формат — {older}, перераховуються — {outdated}, застарілі — {stale}, втрачені — {lost}, дублікати — {duplicates}, бракує метрик — {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} ділянка, {frames} кадрів ({rules})", "{count} ділянки, {frames} кадрів ({rules})", "{count} ділянок, {frames} кадрів ({rules})"],
   "{count} weak segment": ["{count} слабка ділянка", "{count} слабкі ділянки", "{count} слабких ділянок"],
-  "{count} worst frame: {metric}": ["{count} найгірший кадр: {metric}", "{count} найгірші кадри: {metric}", "{count} найгірших кадрів: {metric}"]
+  "{count} worst frame: {metric}": ["{count} найгірший кадр: {metric}", "{count} найгірші кадри: {metric}", "{count} найгірших кадрів: {metric}"],
+  "Saved {count} file in {folder}.": ["Збережено {count} файл у {folder}.", "Збережено {count} файли у {folder}.", "Збережено {count} файлів у {folder}."],
+  "{count} file was saved before it.": ["Перед ним збережено {count} файл.", "Перед ним збережено {count} файли.", "Перед ним збережено {count} файлів."]
  }
 }

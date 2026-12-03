@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Nejhorší snímky nebo slabé úseky",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Prochází slabé úseky v časovém pořadí, každý na jeho nejhorším snímku podle metriky zvolené výše.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najetím zobrazíte skóre na snímku. Kolečkem přibližujte, tažením posouvejte, tažením se Shiftem vyberte snímky, dvojklikem obnovte.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najetím zobrazíte skóre na snímku: ukazatel se přichytí k nejhoršímu skóre poblíž, aby se snadno trefily propady.\nKolečkem přibližujte, tažením posouvejte, tažením se Shiftem vyberte snímky, dvojklikem obnovte."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najetím zobrazíte skóre na snímku: ukazatel se přichytí k nejhoršímu skóre poblíž, aby se snadno trefily propady.\nKolečkem přibližujte, tažením posouvejte, tažením se Shiftem vyberte snímky, dvojklikem obnovte.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Přidá časy z textového souboru: jeden na řádek, nebo oddělené čárkami.",
+  "As compared": "Jako při porovnání",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Oba snímky oříznuté a převedené na jednu velikost, jak je porovnávají metriky: pro přepínání mezi nimi.",
+  "Choose a folder to save them in.": "Vyberte složku, do které se uloží.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Každý snímek ve velikosti vlastního videa, s ořezanými černými pruhy jako při porovnání, bez přizpůsobení velikosti druhého.",
+  "Each video's own resolution": "Vlastní rozlišení každého videa",
+  "Folder": "Složka",
+  "Frame pair at native resolution...": "Dvojice snímků v původním rozlišení...",
+  "Frame pairs at times": "Dvojice snímků v časech",
+  "Frame pairs at times...": "Dvojice snímků v časech...",
+  "Load from file...": "Načíst ze souboru...",
+  "Not a time: {time}. {reason}": "Není čas: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Dvojice {number} z {count}: {error}",
+  "Save": "Uložit",
+  "Saved {written} of {total} pairs...": "Uloženo {written} z {total} dvojic...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Uloží snímek reference a snímek {video} v každém čase, jako Uložit statické snímky. Časy jsou časy samotné reference, jak je ukazuje její přehrávač: jeden na řádek, nebo oddělené čárkami.",
+  "Size:": "Velikost:",
+  "Stills are being saved already: wait for them, then save these.": "Statické snímky se už ukládají: počkejte na ně a pak uložte tyto.",
+  "Text files (*.txt *.csv);;All files (*)": "Textové soubory (*.txt *.csv);;Všechny soubory (*)",
+  "Times": "Časy",
+  "Times for the frame pairs": "Časy pro dvojice snímků",
+  "Type the times to save, one per line or separated by commas.": "Zadejte časy k uložení, jeden na řádek nebo oddělené čárkami.",
+  "{time} is past the end of the frames compared ({end}).": "{time} je za koncem porovnávaných snímků ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} je před prvním snímkem testovacího videa (v {start} na hodinách reference).",
+  "Stopped: no pair was saved.": "Zastaveno: žádná dvojice nebyla uložena."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],
@@ -1995,6 +2020,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} uložený výsledek: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložené výsledky: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložených výsledků: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} úsek, {frames} snímků ({rules})", "{count} úseky, {frames} snímků ({rules})", "{count} úseků, {frames} snímků ({rules})"],
   "{count} weak segment": ["{count} slabý úsek", "{count} slabé úseky", "{count} slabých úseků"],
-  "{count} worst frame: {metric}": ["{count} nejhorší snímek: {metric}", "{count} nejhorší snímky: {metric}", "{count} nejhorších snímků: {metric}"]
+  "{count} worst frame: {metric}": ["{count} nejhorší snímek: {metric}", "{count} nejhorší snímky: {metric}", "{count} nejhorších snímků: {metric}"],
+  "Saved {count} file in {folder}.": ["Uložen {count} soubor do {folder}.", "Uloženy {count} soubory do {folder}.", "Uloženo {count} souborů do {folder}."],
+  "{count} file was saved before it.": ["Před ním byl uložen {count} soubor.", "Před ním byly uloženy {count} soubory.", "Před ním bylo uloženo {count} souborů."]
  }
 }

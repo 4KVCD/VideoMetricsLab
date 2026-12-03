@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "เฟรมที่แย่ที่สุดหรือช่วงที่อ่อน",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "เลื่อนไปตามช่วงอ่อนตามลำดับเวลา โดยแต่ละช่วงไปที่เฟรมที่แย่ที่สุดตามเมตริกที่เลือกไว้ด้านบน",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง เลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง: ตัวชี้จะยึดกับคะแนนที่แย่ที่สุดที่อยู่ใกล้ เพื่อให้ชี้ช่วงที่คะแนนตกได้ง่าย\nเลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต"
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "วางเมาส์เพื่อดูคะแนนที่เฟรมหนึ่ง: ตัวชี้จะยึดกับคะแนนที่แย่ที่สุดที่อยู่ใกล้ เพื่อให้ชี้ช่วงที่คะแนนตกได้ง่าย\nเลื่อนล้อเพื่อซูม ลากเพื่อเลื่อน Shift+ลากเพื่อเลือกเฟรม ดับเบิลคลิกเพื่อรีเซ็ต",
+  "Adds the times in a text file: one per line, or separated by commas.": "เพิ่มเวลาจากไฟล์ข้อความ: หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "As compared": "ตามที่เปรียบเทียบ",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "ครอบตัดทั้งสองเฟรมและปรับเป็นขนาดเดียวกัน ตามที่เมตริกเปรียบเทียบ: สำหรับสลับดู",
+  "Choose a folder to save them in.": "เลือกโฟลเดอร์สำหรับบันทึก",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "แต่ละเฟรมตามขนาดของวิดีโอตัวเอง ตัดแถบดำออกเหมือนตอนเปรียบเทียบ ไม่ปรับให้เท่าอีกฝั่ง",
+  "Each video's own resolution": "ความละเอียดของวิดีโอแต่ละตัว",
+  "Folder": "โฟลเดอร์",
+  "Frame pair at native resolution...": "คู่เฟรมที่ความละเอียดดั้งเดิม...",
+  "Frame pairs at times": "คู่เฟรมตามเวลา",
+  "Frame pairs at times...": "คู่เฟรมตามเวลา...",
+  "Load from file...": "โหลดจากไฟล์...",
+  "Not a time: {time}. {reason}": "ไม่ใช่เวลา: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "คู่ที่ {number} จาก {count}: {error}",
+  "Save": "บันทึก",
+  "Saved {written} of {total} pairs...": "บันทึกแล้ว {written} จาก {total} คู่...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "บันทึกเฟรมของวิดีโออ้างอิงและของ {video} ที่แต่ละเวลา เหมือน บันทึกภาพนิ่ง เวลาเป็นของวิดีโออ้างอิงเอง ตามที่ตัวเล่นแสดง: หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "Size:": "ขนาด:",
+  "Stills are being saved already: wait for them, then save these.": "กำลังบันทึกภาพนิ่งอยู่แล้ว: รอให้เสร็จก่อน แล้วค่อยบันทึกชุดนี้",
+  "Text files (*.txt *.csv);;All files (*)": "ไฟล์ข้อความ (*.txt *.csv);;ไฟล์ทั้งหมด (*)",
+  "Times": "เวลา",
+  "Times for the frame pairs": "เวลาสำหรับคู่เฟรม",
+  "Type the times to save, one per line or separated by commas.": "พิมพ์เวลาที่จะบันทึก หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "{time} is past the end of the frames compared ({end}).": "{time} เลยท้ายเฟรมที่เปรียบเทียบ ({end})",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} อยู่ก่อนเฟรมแรกของวิดีโอทดสอบ (ที่ {start} ตามนาฬิกาของวิดีโออ้างอิง)",
+  "Stopped: no pair was saved.": "หยุดแล้ว: ไม่มีคู่ใดถูกบันทึก"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1925,6 +1950,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["ผลลัพธ์ที่บันทึก {count} รายการ: รูปแบบเก่า {older}, คำนวณใหม่ {outdated}, ล้าสมัย {stale}, สูญหาย {lost}, ซ้ำ {duplicates}, ขาดเมตริก {gaps}"],
   "{count} segment, {frames} frames ({rules})": ["{count} ช่วง, {frames} เฟรม ({rules})"],
   "{count} weak segment": ["{count} ช่วงที่อ่อน"],
-  "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"]
+  "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"],
+  "Saved {count} file in {folder}.": ["บันทึก {count} ไฟล์ใน {folder} แล้ว"],
+  "{count} file was saved before it.": ["ก่อนหน้านี้บันทึกไว้ {count} ไฟล์"]
  }
 }

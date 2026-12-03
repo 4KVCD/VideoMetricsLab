@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Худшие кадры или слабые участки",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Проходит по слабым участкам в порядке времени, каждый — на его худшем кадре по метрике, выбранной выше.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы увидеть оценки кадра. Колесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы увидеть оценки кадра: указатель привязывается к худшей оценке рядом, чтобы легко попадать в провалы.\nКолесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Наведите, чтобы увидеть оценки кадра: указатель привязывается к худшей оценке рядом, чтобы легко попадать в провалы.\nКолесо — масштаб, перетаскивание — сдвиг, Shift+перетаскивание — выбор кадров, двойной щелчок — сброс.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Добавляет время из текстового файла: по одному в строке или через запятую.",
+  "As compared": "Как при сравнении",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Оба кадра обрезаны и приведены к одному размеру, как их сравнивают метрики: для переключения между ними.",
+  "Choose a folder to save them in.": "Выберите папку для сохранения.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Каждый кадр в размере своего видео, с обрезанными, как при сравнении, чёрными полосами, без масштабирования под другой.",
+  "Each video's own resolution": "Собственное разрешение каждого видео",
+  "Folder": "Папка",
+  "Frame pair at native resolution...": "Пара кадров в исходном разрешении...",
+  "Frame pairs at times": "Пары кадров по времени",
+  "Frame pairs at times...": "Пары кадров по времени...",
+  "Load from file...": "Загрузить из файла...",
+  "Not a time: {time}. {reason}": "Это не время: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Пара {number} из {count}: {error}",
+  "Save": "Сохранить",
+  "Saved {written} of {total} pairs...": "Сохранено пар: {written} из {total}...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Сохраняет кадр эталона и кадр {video} в каждый момент, как «Сохранить стоп-кадры». Время — самого эталона, как его показывает его плеер: по одному в строке или через запятую.",
+  "Size:": "Размер:",
+  "Stills are being saved already: wait for them, then save these.": "Стоп-кадры уже сохраняются: дождитесь их, затем сохраните эти.",
+  "Text files (*.txt *.csv);;All files (*)": "Текстовые файлы (*.txt *.csv);;Все файлы (*)",
+  "Times": "Время",
+  "Times for the frame pairs": "Время для пар кадров",
+  "Type the times to save, one per line or separated by commas.": "Введите время для сохранения: по одному в строке или через запятую.",
+  "{time} is past the end of the frames compared ({end}).": "{time} находится за концом сравниваемых кадров ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} находится перед первым кадром тестового видео (в {start} по времени эталона).",
+  "Stopped: no pair was saved.": "Остановлено: ни одна пара не сохранена."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],
@@ -1995,6 +2020,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} сохранённый результат: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результата: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результатов: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} участок, {frames} кадров ({rules})", "{count} участка, {frames} кадров ({rules})", "{count} участков, {frames} кадров ({rules})"],
   "{count} weak segment": ["{count} слабый участок", "{count} слабых участка", "{count} слабых участков"],
-  "{count} worst frame: {metric}": ["{count} худший кадр: {metric}", "{count} худших кадра: {metric}", "{count} худших кадров: {metric}"]
+  "{count} worst frame: {metric}": ["{count} худший кадр: {metric}", "{count} худших кадра: {metric}", "{count} худших кадров: {metric}"],
+  "Saved {count} file in {folder}.": ["Сохранён {count} файл в {folder}.", "Сохранено {count} файла в {folder}.", "Сохранено {count} файлов в {folder}."],
+  "{count} file was saved before it.": ["Перед ним сохранён {count} файл.", "Перед ним сохранено {count} файла.", "Перед ним сохранено {count} файлов."]
  }
 }

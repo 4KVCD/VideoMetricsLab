@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Bingkai terburuk atau segmen lemah",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Menelusuri segmen lemah menurut urutan waktu, masing-masing pada bingkai terburuknya menurut metrik yang dipilih di atas.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Arahkan kursor untuk melihat skor pada sebuah bingkai. Gulir untuk memperbesar, seret untuk menggeser, Shift+seret untuk memilih bingkai, klik ganda untuk mengatur ulang.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Arahkan kursor untuk melihat skor pada sebuah bingkai: penunjuk menempel ke skor terburuk di dekatnya, agar penurunan mudah dikenai.\nGulir untuk memperbesar, seret untuk menggeser, Shift+seret untuk memilih bingkai, klik ganda untuk mengatur ulang."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Arahkan kursor untuk melihat skor pada sebuah bingkai: penunjuk menempel ke skor terburuk di dekatnya, agar penurunan mudah dikenai.\nGulir untuk memperbesar, seret untuk menggeser, Shift+seret untuk memilih bingkai, klik ganda untuk mengatur ulang.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Menambahkan waktu dari berkas teks: satu per baris, atau dipisahkan koma.",
+  "As compared": "Seperti dibandingkan",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Kedua bingkai dipangkas dan diskalakan ke satu ukuran, seperti yang dibandingkan metrik: untuk dibolak-balik.",
+  "Choose a folder to save them in.": "Pilih folder untuk menyimpannya.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Setiap bingkai pada ukuran videonya sendiri, bilah hitamnya dipangkas seperti saat dibandingkan, tidak diskalakan ke ukuran yang lain.",
+  "Each video's own resolution": "Resolusi asli tiap video",
+  "Folder": "Folder",
+  "Frame pair at native resolution...": "Pasangan bingkai pada resolusi asli...",
+  "Frame pairs at times": "Pasangan bingkai pada waktu tertentu",
+  "Frame pairs at times...": "Pasangan bingkai pada waktu tertentu...",
+  "Load from file...": "Muat dari berkas...",
+  "Not a time: {time}. {reason}": "Bukan waktu: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Pasangan {number} dari {count}: {error}",
+  "Save": "Simpan",
+  "Saved {written} of {total} pairs...": "{written} dari {total} pasangan disimpan...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Menyimpan bingkai referensi dan {video} pada setiap waktu, seperti Simpan gambar diam. Waktunya adalah waktu referensi sendiri, seperti yang ditampilkan pemutarnya: satu per baris, atau dipisahkan koma.",
+  "Size:": "Ukuran:",
+  "Stills are being saved already: wait for them, then save these.": "Gambar diam sedang disimpan: tunggu hingga selesai, lalu simpan yang ini.",
+  "Text files (*.txt *.csv);;All files (*)": "Berkas teks (*.txt *.csv);;Semua berkas (*)",
+  "Times": "Waktu",
+  "Times for the frame pairs": "Waktu untuk pasangan bingkai",
+  "Type the times to save, one per line or separated by commas.": "Ketik waktu yang akan disimpan, satu per baris atau dipisahkan koma.",
+  "{time} is past the end of the frames compared ({end}).": "{time} melewati akhir bingkai yang dibandingkan ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} sebelum bingkai pertama video uji (pada {start} di jam referensi).",
+  "Stopped: no pair was saved.": "Dihentikan: tidak ada pasangan yang disimpan."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1925,6 +1950,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} hasil tersimpan: {older} format lama, {outdated} dihitung ulang, {stale} usang, {lost} lenyap, {duplicates} duplikat, {gaps} dengan metrik yang kurang."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmen, {frames} frame ({rules})"],
   "{count} weak segment": ["{count} segmen lemah"],
-  "{count} worst frame: {metric}": ["{count} bingkai terburuk: {metric}"]
+  "{count} worst frame: {metric}": ["{count} bingkai terburuk: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} berkas disimpan di {folder}."],
+  "{count} file was saved before it.": ["{count} berkas disimpan sebelumnya."]
  }
 }

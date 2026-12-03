@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Legrosszabb képkockák vagy gyenge szakaszok",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Időrendben végiglépked a gyenge szakaszokon, mindegyiken annak a fent választott metrika szerinti legrosszabb képkockáján.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Mutasson egy képkockára a pontszámok megtekintéséhez. Görgetés: nagyítás, húzás: mozgatás, Shift+húzás: képkockák kijelölése, dupla kattintás: visszaállítás.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Mutasson egy képkockára a pontszámok megtekintéséhez: a mutató a közelében lévő legrosszabb pontszámhoz tapad, hogy a visszaesések könnyen eltalálhatók legyenek.\nGörgetés: nagyítás, húzás: mozgatás, Shift+húzás: képkockák kijelölése, dupla kattintás: visszaállítás."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Mutasson egy képkockára a pontszámok megtekintéséhez: a mutató a közelében lévő legrosszabb pontszámhoz tapad, hogy a visszaesések könnyen eltalálhatók legyenek.\nGörgetés: nagyítás, húzás: mozgatás, Shift+húzás: képkockák kijelölése, dupla kattintás: visszaállítás.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Hozzáadja az időpontokat egy szövegfájlból: soronként egyet, vagy vesszővel elválasztva.",
+  "As compared": "Összehasonlítás szerint",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Mindkét képkocka körbevágva és egy méretre skálázva, ahogy a metrikák összehasonlítják őket: a váltogatáshoz.",
+  "Choose a folder to save them in.": "Válasszon mappát a mentésükhöz.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Minden képkocka a saját videója méretében, a fekete sávjai az összehasonlításnak megfelelően levágva, a másikéhoz nem skálázva.",
+  "Each video's own resolution": "Mindegyik videó saját felbontása",
+  "Folder": "Mappa",
+  "Frame pair at native resolution...": "Képpár eredeti felbontásban...",
+  "Frame pairs at times": "Képpárok megadott időpontokban",
+  "Frame pairs at times...": "Képpárok megadott időpontokban...",
+  "Load from file...": "Betöltés fájlból...",
+  "Not a time: {time}. {reason}": "Nem időpont: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Pár: {number} / {count}: {error}",
+  "Save": "Mentés",
+  "Saved {written} of {total} pairs...": "{written} / {total} pár mentve...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Elmenti a referencia és a(z) {video} képkockáját minden időpontban, ahogy az Állóképek mentése. Az időpontok a referencia saját időpontjai, ahogy a lejátszója mutatja: soronként egyet, vagy vesszővel elválasztva.",
+  "Size:": "Méret:",
+  "Stills are being saved already: wait for them, then save these.": "Az állóképek mentése már folyamatban van: várja meg, majd mentse ezeket.",
+  "Text files (*.txt *.csv);;All files (*)": "Szövegfájlok (*.txt *.csv);;Minden fájl (*)",
+  "Times": "Időpontok",
+  "Times for the frame pairs": "A képpárok időpontjai",
+  "Type the times to save, one per line or separated by commas.": "Írja be a mentendő időpontokat, soronként egyet vagy vesszővel elválasztva.",
+  "{time} is past the end of the frames compared ({end}).": "{time} túl van az összehasonlított képkockák végén ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} a tesztvideó első képkockája előtt van (a referencia óráján {start}-nál).",
+  "Stopped: no pair was saved.": "Leállítva: egyetlen pár sem lett mentve."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1960,6 +1985,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal.", "{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal."],
   "{count} segment, {frames} frames ({rules})": ["{count} szakasz, {frames} képkocka ({rules})", "{count} szakasz, {frames} képkocka ({rules})"],
   "{count} weak segment": ["{count} gyenge szakasz", "{count} gyenge szakasz"],
-  "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"]
+  "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} fájl mentve ide: {folder}.", "{count} fájl mentve ide: {folder}."],
+  "{count} file was saved before it.": ["Előtte {count} fájl lett mentve.", "Előtte {count} fájl lett mentve."]
  }
 }

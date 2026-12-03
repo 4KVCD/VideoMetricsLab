@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "最差影格或弱片段",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "依時間順序逐一瀏覽弱片段，每個都定位到依上方所選指標得出的最差影格。",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "將游標停在圖上可查看某一影格的分數。捲動可縮放，拖曳可平移，Shift+拖曳可選取影格，按兩下可重設。",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "將游標停在圖上可查看某一影格的分數：指標會吸附到附近最差的分數，方便找到低谷。\n捲動可縮放，拖曳可平移，Shift+拖曳可選取影格，按兩下可重設。"
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "將游標停在圖上可查看某一影格的分數：指標會吸附到附近最差的分數，方便找到低谷。\n捲動可縮放，拖曳可平移，Shift+拖曳可選取影格，按兩下可重設。",
+  "Adds the times in a text file: one per line, or separated by commas.": "從文字檔新增時間：每行一個，或以逗號分隔。",
+  "As compared": "與比較時一致",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "兩個影格都經裁切並縮放到同一尺寸，與指標比較時一致：便於來回切換。",
+  "Choose a folder to save them in.": "選擇儲存的資料夾。",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "每個影格維持其所屬影片的尺寸，黑邊與比較時一樣裁掉，不縮放到另一個的尺寸。",
+  "Each video's own resolution": "各影片自身的解析度",
+  "Folder": "資料夾",
+  "Frame pair at native resolution...": "畫格組（原始解析度）...",
+  "Frame pairs at times": "指定時間的畫格組",
+  "Frame pairs at times...": "指定時間的畫格組...",
+  "Load from file...": "從檔案載入...",
+  "Not a time: {time}. {reason}": "不是有效時間：{time}。{reason}",
+  "Pair {number} of {count}: {error}": "第 {number} 組（共 {count} 組）：{error}",
+  "Save": "儲存",
+  "Saved {written} of {total} pairs...": "已儲存 {written}/{total} 組...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "在每個時間儲存參考影片和 {video} 的影格，與「儲存靜態畫面」相同。時間是參考影片自身的時間，與其播放器顯示的一致：每行一個，或以逗號分隔。",
+  "Size:": "大小：",
+  "Stills are being saved already: wait for them, then save these.": "靜態畫面已在儲存中：請等待完成，再儲存這些。",
+  "Text files (*.txt *.csv);;All files (*)": "文字檔 (*.txt *.csv);;所有檔案 (*)",
+  "Times": "時間",
+  "Times for the frame pairs": "畫格組的時間",
+  "Type the times to save, one per line or separated by commas.": "輸入要儲存的時間，每行一個或以逗號分隔。",
+  "{time} is past the end of the frames compared ({end}).": "{time} 超出了所比較影格的末尾（{end}）。",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} 早於測試影片的第一個影格（依參考影片的時間為 {start}）。",
+  "Stopped: no pair was saved.": "已停止：未儲存任何畫格組。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
@@ -1925,6 +1950,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} 個已儲存的結果：舊格式 {older}，將重新計算 {outdated}，已過時 {stale}，遺失 {lost}，重複 {duplicates}，缺少指標 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 個片段，{frames} 幀 ({rules})"],
   "{count} weak segment": ["{count} 個弱片段"],
-  "{count} worst frame: {metric}": ["{count} 個最差影格：{metric}"]
+  "{count} worst frame: {metric}": ["{count} 個最差影格：{metric}"],
+  "Saved {count} file in {folder}.": ["已在 {folder} 儲存 {count} 個檔案。"],
+  "{count} file was saved before it.": ["在此之前已儲存 {count} 個檔案。"]
  }
 }

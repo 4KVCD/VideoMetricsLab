@@ -27,6 +27,7 @@ add_executable(vml_tests
     unit/ffmpeg_tools_test.cpp
     unit/ffprobe_test.cpp
     unit/frame_extract_test.cpp
+    unit/still_pairs_test.cpp
     unit/frame_pairing_test.cpp
     unit/frame_range_test.cpp
     unit/gpu_frames_test.cpp

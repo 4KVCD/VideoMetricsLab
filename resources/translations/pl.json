@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Najgorsze klatki lub słabe odcinki",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Przechodzi po słabych odcinkach w kolejności czasowej, każdy na jego najgorszej klatce według metryki wybranej powyżej.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najedź, aby zobaczyć wyniki klatki. Kółko — powiększenie, przeciąganie — przesuwanie, Shift+przeciąganie — zaznaczanie klatek, dwuklik — reset.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najedź, aby zobaczyć wyniki klatki: wskaźnik przyciąga do najgorszego pobliskiego wyniku, aby łatwo trafić w spadki.\nKółko — powiększenie, przeciąganie — przesuwanie, Shift+przeciąganie — zaznaczanie klatek, dwuklik — reset."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Najedź, aby zobaczyć wyniki klatki: wskaźnik przyciąga do najgorszego pobliskiego wyniku, aby łatwo trafić w spadki.\nKółko — powiększenie, przeciąganie — przesuwanie, Shift+przeciąganie — zaznaczanie klatek, dwuklik — reset.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Dodaje czasy z pliku tekstowego: po jednym w wierszu lub oddzielone przecinkami.",
+  "As compared": "Jak porównywane",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Obie klatki przycięte i przeskalowane do jednego rozmiaru, tak jak porównują je metryki: do przełączania.",
+  "Choose a folder to save them in.": "Wybierz folder, w którym je zapisać.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Każda klatka w rozmiarze własnego wideo, z czarnymi pasami przyciętymi tak jak przy porównaniu, bez skalowania do rozmiaru drugiej.",
+  "Each video's own resolution": "Własna rozdzielczość każdego wideo",
+  "Folder": "Folder",
+  "Frame pair at native resolution...": "Para klatek w natywnej rozdzielczości...",
+  "Frame pairs at times": "Pary klatek w podanych czasach",
+  "Frame pairs at times...": "Pary klatek w podanych czasach...",
+  "Load from file...": "Wczytaj z pliku...",
+  "Not a time: {time}. {reason}": "To nie jest czas: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Para {number} z {count}: {error}",
+  "Save": "Zapisz",
+  "Saved {written} of {total} pairs...": "Zapisano {written} z {total} par...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Zapisuje klatkę referencji i klatkę {video} w każdym czasie, tak jak Zapisz kadry. Czasy są czasami samej referencji, tak jak pokazuje je jej odtwarzacz: po jednym w wierszu lub oddzielone przecinkami.",
+  "Size:": "Rozmiar:",
+  "Stills are being saved already: wait for them, then save these.": "Kadry są już zapisywane: poczekaj na nie, a potem zapisz te.",
+  "Text files (*.txt *.csv);;All files (*)": "Pliki tekstowe (*.txt *.csv);;Wszystkie pliki (*)",
+  "Times": "Czasy",
+  "Times for the frame pairs": "Czasy dla par klatek",
+  "Type the times to save, one per line or separated by commas.": "Wpisz czasy do zapisania, po jednym w wierszu lub oddzielone przecinkami.",
+  "{time} is past the end of the frames compared ({end}).": "{time} jest za końcem porównywanych klatek ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} jest przed pierwszą klatką wideo testowego (w {start} na zegarze referencji).",
+  "Stopped: no pair was saved.": "Zatrzymano: nie zapisano żadnej pary."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
@@ -1995,6 +2020,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} zapisany wynik: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}.", "{count} zapisane wyniki: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}.", "{count} zapisanych wyników: starszy format — {older}, do przeliczenia — {outdated}, nieaktualne — {stale}, utracone — {lost}, duplikaty — {duplicates}, brakujące metryki — {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} odcinek, {frames} klatek ({rules})", "{count} odcinki, {frames} klatek ({rules})", "{count} odcinków, {frames} klatek ({rules})"],
   "{count} weak segment": ["{count} słaby odcinek", "{count} słabe odcinki", "{count} słabych odcinków"],
-  "{count} worst frame: {metric}": ["{count} najgorsza klatka: {metric}", "{count} najgorsze klatki: {metric}", "{count} najgorszych klatek: {metric}"]
+  "{count} worst frame: {metric}": ["{count} najgorsza klatka: {metric}", "{count} najgorsze klatki: {metric}", "{count} najgorszych klatek: {metric}"],
+  "Saved {count} file in {folder}.": ["Zapisano {count} plik w {folder}.", "Zapisano {count} pliki w {folder}.", "Zapisano {count} plików w {folder}."],
+  "{count} file was saved before it.": ["Przed nim zapisano {count} plik.", "Przed nim zapisano {count} pliki.", "Przed nim zapisano {count} plików."]
  }
 }

@@ -36,6 +36,7 @@
 #include "i18n.h"
 #include "key_bindings.h"
 #include "shortcuts.h"
+#include "stills_at_times_dialog.h"
 #include "keyboard.h"
 #include "key_guide.h"
 #include "metric_order.h"
@@ -112,43 +113,26 @@ DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted
 }  // namespace
 
 double parse_timestamp(const QString& value) {
-    const QString usage = app::tr("Use seconds, M:SS, or H:MM:SS.sss");
-    const QStringList parts = value.trimmed().split(':');
-    if (parts.size() > 3 || std::any_of(parts.begin(), parts.end(), [](const QString& part) {
-            return part.trimmed().isEmpty();
-        })) {
-        throw std::invalid_argument(usage.toStdString());
+    // The core's reading (read_time), also the command line's; the reasons in the window's words.
+    const TimeReading reading = read_time(value.toStdString());
+    if (reading.seconds) {
+        return *reading.seconds;
     }
-    std::vector<double> numbers;
-    for (const QString& part : parts) {
-        const std::optional<double> number = python_float(part.toStdString());
-        if (!number) {
-            throw std::invalid_argument(usage.toStdString());
-        }
-        numbers.push_back(*number);
-    }
-    if (std::any_of(numbers.begin(), numbers.end(), [](double number) { return number < 0; })) {
+    switch (reading.error) {
+    case TimeError::negative:
         throw std::invalid_argument(app::tr("Timestamp cannot be negative").toStdString());
-    }
-    if (std::any_of(numbers.begin(), numbers.end(), [](double number) { return !std::isfinite(number); })) {
+    case TimeError::not_finite:
         throw std::invalid_argument(app::tr("Timestamp must be a finite number").toStdString());
-    }
-    if (std::any_of(numbers.begin(), numbers.end() - 1, [](double number) { return number != std::floor(number); })) {
+    case TimeError::not_whole:
         throw std::invalid_argument(app::tr("Hours and minutes must be whole numbers").toStdString());
-    }
-    if (numbers.size() > 1 && numbers.back() >= 60) {
+    case TimeError::seconds_too_large:
         throw std::invalid_argument(app::tr("Seconds must be below 60").toStdString());
-    }
-    if (numbers.size() > 2 && numbers[numbers.size() - 2] >= 60) {
+    case TimeError::minutes_too_large:
         throw std::invalid_argument(app::tr("Minutes must be below 60").toStdString());
+    case TimeError::format:
+        break;
     }
-    if (numbers.size() == 1) {
-        return numbers[0];
-    }
-    if (numbers.size() == 2) {
-        return numbers[0] * 60 + numbers[1];
-    }
-    return numbers[0] * 3600 + numbers[1] * 60 + numbers[2];
+    throw std::invalid_argument(app::tr("Use seconds, M:SS, or H:MM:SS.sss").toStdString());
 }
 
 // ------------------------------------------------------------------ FrameView
@@ -558,6 +542,21 @@ void FrameComparePanel::add_colour_row(QBoxLayout* root) {
             if (!folder.isEmpty()) {
                 save_still(folder);
             }
+        });
+        // Each video's frame at its own size: two releases of different
+        // resolutions as each one is, black bars cropped.
+        QAction* native = menu.addAction(app::tr("Frame pair at native resolution..."));
+        native->setToolTip(app::tr("Each frame at its video's own size, its black bars cropped as compared, not "
+                                   "scaled to the other's."));
+        connect(native, &QAction::triggered, this, [this] {
+            const QString folder = host_.choose_folder();
+            if (!folder.isEmpty()) {
+                save_still(folder, StillSize::native);
+            }
+        });
+        connect(menu.addAction(app::tr("Frame pairs at times...")), &QAction::triggered, this, [this] {
+            StillsAtTimesDialog dialog(*this, host_);
+            dialog.exec();
         });
     };
     color_row->addWidget(save_still_button);

@@ -41,18 +41,6 @@ constexpr double default_loop_seconds = 1.0;
 constexpr int loop_seconds_decimals = 3;
 constexpr double loop_seconds_step = 0.1;
 
-// A file that is not there yet: `file`, else "name (2).png" and so on.
-std::filesystem::path unused_path(const std::filesystem::path& file) {
-    std::error_code error;
-    std::filesystem::path candidate = file;
-    for (int number = 2; std::filesystem::exists(candidate, error); ++number) {
-        candidate = file.parent_path() / platform::path_from_text(platform::path_text(file.stem()) + " (" +
-                                                                  std::to_string(number) + ")" +
-                                                                  platform::path_text(file.extension()));
-    }
-    return candidate;
-}
-
 // `text` with each digit replaced by its script's widest digit in `metrics`:
 // as wide as any number with as many digits is drawn. In a font whose digits
 // differ in width (macOS's system font), the largest number is not always the
@@ -100,62 +88,49 @@ std::pair<long long, long long> loop_frames(long long centre, double before, dou
     return {first, end};
 }
 
-QString still_file_name(const QString& video, long long frame, double seconds, const QString& metric_score,
-                        const QString& side) {
-    const long long ms = std::llround(std::max(0.0, seconds) * 1000);
-    const QString time = QStringLiteral("%1h%2m%3.%4s")
-                             .arg(ms / 3'600'000)
-                             .arg(ms / 60'000 % 60, 2, 10, QChar('0'))
-                             .arg(ms / 1000 % 60, 2, 10, QChar('0'))
-                             .arg(ms % 1000, 3, 10, QChar('0'));
-    QStringList parts{video, QStringLiteral("frame %1").arg(frame, 6, 10, QChar('0')), time};
-    if (!metric_score.isEmpty()) {
-        parts.append(metric_score);
-    }
-    parts.append(side);
-    return suggested_file_name(parts.join(QStringLiteral(" - ")), QStringLiteral(".png"));
-}
-
 // ------------------------------------------------------------ Export frame as PNG
 
 void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* panel,
                                     const BackgroundTasks::Post& post, const CancelToken& cancel) {
-    const auto fail = [&post, panel](QString error) {
-        post([panel, error = std::move(error)] { emit panel->still_failed(error); });
-    };
-    // Both pictures first, then both files: a picture that cannot be made
-    // leaves no file behind.
-    std::vector<std::string> pictures;
-    try {
-        // As the tab shows still frames on an SDR display: HDR mapped to SDR
-        // white (100 nits), SDR as it is. The display's own HDR state is
-        // left out, as the file outlives it.
-        const PreviewColorSettings colors{job.mode, std::nullopt, std::nullopt};
-        for (const FrameSide side : {FrameSide::source, FrameSide::distorted}) {
-            pictures.push_back(extract_frame_png(job.ffmpeg, job.comparison, side, job.frame, cancel, colors,
-                                                 PngEncoding::compressed));
-        }
-    } catch (const Cancelled&) {
-        return;
-    } catch (const std::exception& error) {
-        fail(QString::fromUtf8(error.what()));
-        return;
-    }
+    // As the tab shows still frames on an SDR display: HDR mapped to SDR white
+    // (100 nits), SDR as it is. The display's own HDR state is left out, as
+    // the file outlives it.
+    const PreviewColorSettings colors{job.mode, std::nullopt, std::nullopt};
     QStringList written;
-    for (std::size_t index = 0; index < job.files.size(); ++index) {
+    const int total = static_cast<int>(job.pairs.size());
+    for (int index = 0; index < total; ++index) {
+        if (cancel.cancelled()) {
+            break;  // stopped: the pairs written are kept
+        }
         try {
-            write_file_whole(job.files[index], pictures[index]);
-        } catch (const std::runtime_error&) {
-            std::error_code ignored;
-            for (std::size_t made = 0; made <= index; ++made) {
-                std::filesystem::remove(job.files[made], ignored);
+            for (const std::filesystem::path& file :
+                 write_still_pair(job.ffmpeg, job.comparison, job.pairs[static_cast<std::size_t>(index)], job.folder,
+                                  job.size, colors, job.metric_score, cancel)) {
+                written.append(text_of(file));
             }
-            fail(app::tr("Could not write {path}", {{"path", text_of(job.files[index])}}));
+        } catch (const Cancelled&) {
+            break;
+        } catch (const std::exception& error) {
+            // The core's English, in the window's words.
+            const QString what = tr_message(QString::fromUtf8(error.what()));
+            const QString at = total > 1 ? app::tr("Pair {number} of {count}: {error}",
+                                                   {{"number", index + 1}, {"count", total}, {"error", what}})
+                                         : what;
+            post([panel, at, written] {
+                emit panel->still_failed(written.isEmpty()
+                                             ? at
+                                             : at + QStringLiteral("\n") +
+                                                   ntr("{count} file was saved before it.",
+                                                       "{count} files were saved before it.", written.size()));
+            });
             return;
         }
-        written.append(text_of(job.files[index]));
+        post([panel, done = index + 1, total] { emit panel->stills_progress(done, total); });
     }
-    post([panel, written] { emit panel->still_saved(written); });
+    // Stopped before any was written: nothing to say (stills_finished ends it).
+    if (!written.isEmpty() || !cancel.cancelled()) {
+        post([panel, written] { emit panel->still_saved(written); });
+    }
 }
 
 // ------------------------------------------------------------ the row
@@ -783,7 +758,7 @@ void FrameComparePanel::restart_loop_at_end() {
 
 // ------------------------------------------------------------ the stills
 
-void FrameComparePanel::save_still(const QString& folder) {
+void FrameComparePanel::save_still(const QString& folder, StillSize size) {
     const FrameComparisonEntry* entry = current_entry();
     if (entry == nullptr || still_save_) {
         return;
@@ -801,20 +776,36 @@ void FrameComparePanel::save_still(const QString& folder) {
             }
         }
     }
-    const double fps = entry->comparison.fps;
-    const double seconds = fps > 0 ? static_cast<double>(frame_) / fps : 0.0;
-    std::vector<std::filesystem::path> files;
-    for (const char* side : {"reference", "test"}) {
-        files.push_back(unused_path(path_of(folder) /
-                                    path_of(still_file_name(entry->label, frame_, seconds, metric_score, side))));
+    run_still_save(StillSaveJob{host_.ffmpeg(), entry->comparison, {still_pair_of(entry->comparison, frame_)},
+                                path_of(folder), size, color_mode_, metric_score.toStdString()});
+}
+
+bool FrameComparePanel::save_stills_at(const std::filesystem::path& folder, std::vector<StillPair> pairs,
+                                       StillSize size) {
+    const FrameComparisonEntry* entry = current_entry();
+    if (entry == nullptr || still_save_ || pairs.empty()) {
+        return false;
     }
+    run_still_save(StillSaveJob{host_.ffmpeg(), entry->comparison, std::move(pairs), folder, size, color_mode_, {}});
+    return true;
+}
+
+void FrameComparePanel::stop_saving_stills() {
+    if (still_save_) {
+        still_save_->cancel();
+    }
+}
+
+void FrameComparePanel::run_still_save(StillSaveJob job) {
     still_save_ = tasks_.run(
         pool_, TaskPool::When::now,
-        [this, job = StillSaveJob{host_.ffmpeg(), entry->comparison, frame_, std::move(files), color_mode_}](
-            const BackgroundTasks::Post& post, const CancelToken& cancel) { save_stills(job, this, post, cancel); },
+        [this, job = std::move(job)](const BackgroundTasks::Post& post, const CancelToken& cancel) {
+            save_stills(job, this, post, cancel);
+        },
         [this] {
             still_save_.reset();
             update_enabled_state();
+            emit stills_finished();
         });
     save_still_button->refresh();
 }

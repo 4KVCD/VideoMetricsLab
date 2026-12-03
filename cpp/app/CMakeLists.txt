@@ -91,6 +91,7 @@ add_library(vml_app STATIC
     settings_panel.cpp
     settings_panel_transfer.cpp
     shortcuts.cpp
+    stills_at_times_dialog.cpp
     shortcuts_page.cpp
     settings_appearance.cpp
     settings_notifications.cpp

@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "أسوأ الإطارات أو المقاطع الضعيفة",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "يتنقل عبر المقاطع الضعيفة بترتيب زمني، كلٌّ عند أسوأ إطار فيه حسب المقياس المختار أعلاه.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "مرّر المؤشر لرؤية الدرجات عند إطار. مرّر العجلة للتكبير، واسحب للتحريك، واسحب مع Shift لتحديد إطارات، وانقر مرتين لإعادة الضبط.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "مرّر المؤشر لرؤية الدرجات عند إطار: يلتصق المؤشر بأسوأ درجة قريبة منه، لتسهيل الوقوع على الانخفاضات.\nمرّر العجلة للتكبير، واسحب للتحريك، واسحب مع Shift لتحديد إطارات، وانقر مرتين لإعادة الضبط."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "مرّر المؤشر لرؤية الدرجات عند إطار: يلتصق المؤشر بأسوأ درجة قريبة منه، لتسهيل الوقوع على الانخفاضات.\nمرّر العجلة للتكبير، واسحب للتحريك، واسحب مع Shift لتحديد إطارات، وانقر مرتين لإعادة الضبط.",
+  "Adds the times in a text file: one per line, or separated by commas.": "يضيف الأوقات من ملف نصي: واحد في كل سطر، أو مفصولة بفواصل.",
+  "As compared": "كما في المقارنة",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "كلا الإطارين مقتصّان ومُغيَّر حجمهما إلى حجم واحد، كما تقارنهما المقاييس: للتبديل بينهما.",
+  "Choose a folder to save them in.": "اختر مجلدًا لحفظها فيه.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "كل إطار بحجم الفيديو الخاص به، مع اقتصاص أشرطته السوداء كما في المقارنة، دون تغيير حجمه إلى حجم الآخر.",
+  "Each video's own resolution": "دقة كل فيديو الأصلية",
+  "Folder": "المجلد",
+  "Frame pair at native resolution...": "زوج الإطارات بدقته الأصلية...",
+  "Frame pairs at times": "أزواج الإطارات عند أوقات",
+  "Frame pairs at times...": "أزواج الإطارات عند أوقات...",
+  "Load from file...": "تحميل من ملف...",
+  "Not a time: {time}. {reason}": "ليس وقتًا: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "الزوج {number} من {count}: {error}",
+  "Save": "حفظ",
+  "Saved {written} of {total} pairs...": "حُفظ {written} من {total} زوجًا...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "يحفظ إطار المرجع وإطار {video} عند كل وقت، كما يفعل «حفظ اللقطات الثابتة». الأوقات هي أوقات المرجع نفسه كما يعرضها مشغّله: واحد في كل سطر، أو مفصولة بفواصل.",
+  "Size:": "الحجم:",
+  "Stills are being saved already: wait for them, then save these.": "اللقطات الثابتة قيد الحفظ بالفعل: انتظر انتهاءها ثم احفظ هذه.",
+  "Text files (*.txt *.csv);;All files (*)": "ملفات نصية (*.txt *.csv);;كل الملفات (*)",
+  "Times": "الأوقات",
+  "Times for the frame pairs": "أوقات أزواج الإطارات",
+  "Type the times to save, one per line or separated by commas.": "اكتب الأوقات المراد حفظها، واحدًا في كل سطر أو مفصولة بفواصل.",
+  "{time} is past the end of the frames compared ({end}).": "{time} بعد نهاية الإطارات المقارَنة ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} قبل أول إطار في فيديو الاختبار (عند {start} على ساعة المرجع).",
+  "Stopped: no pair was saved.": "لم يُحفظ أي زوج: تم الإيقاف."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم تُضف {count} فيديوهات: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف."],
@@ -2100,6 +2125,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتائج محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس."],
   "{count} segment, {frames} frames ({rules})": ["{count} مقطع، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})", "{count} مقطعان، {frames} إطار ({rules})", "{count} مقاطع، {frames} إطار ({rules})", "{count} مقطعًا، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})"],
   "{count} weak segment": ["{count} مقطع ضعيف", "مقطع ضعيف واحد ({count})", "مقطعان ضعيفان ({count})", "{count} مقاطع ضعيفة", "{count} مقطعًا ضعيفًا", "{count} مقطع ضعيف"],
-  "{count} worst frame: {metric}": ["{count} أسوأ إطار: {metric}", "أسوأ إطار واحد ({count}): {metric}", "أسوأ إطارين ({count}): {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}"]
+  "{count} worst frame: {metric}": ["{count} أسوأ إطار: {metric}", "أسوأ إطار واحد ({count}): {metric}", "أسوأ إطارين ({count}): {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}"],
+  "Saved {count} file in {folder}.": ["حُفظ {count} ملف في {folder}.", "حُفظ ملف واحد ({count}) في {folder}.", "حُفظ ملفان ({count}) في {folder}.", "حُفظت {count} ملفات في {folder}.", "حُفظ {count} ملفًا في {folder}.", "حُفظ {count} ملف في {folder}."],
+  "{count} file was saved before it.": ["حُفظ {count} ملف قبله.", "حُفظ ملف واحد ({count}) قبله.", "حُفظ ملفان ({count}) قبله.", "حُفظت {count} ملفات قبله.", "حُفظ {count} ملفًا قبله.", "حُفظ {count} ملف قبله."]
  }
 }

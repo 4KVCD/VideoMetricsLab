@@ -64,6 +64,13 @@ QString MainWindow::FrameCompareHost::choose_folder() {
     return dialogs.choose_folder(app::tr("Export the frame pair to"), dialogs.export_folder());
 }
 
+QString MainWindow::FrameCompareHost::choose_times_file() {
+    const Dialogs& dialogs = window_.dialogs_;
+    return dialogs.open_file ? dialogs.open_file(app::tr("Times for the frame pairs"),
+                                                 app::tr("Text files (*.txt *.csv);;All files (*)"))
+                             : QString();
+}
+
 // ------------------------------------------------------------ Saved Results
 
 MainWindow::SavedResultsHost::SavedResultsHost(MainWindow& window)

@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "最差帧或弱片段",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "按时间顺序逐个浏览弱片段，每个都定位到按上方所选指标得出的最差帧。",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "悬停以查看某一帧的分数。滚动缩放，拖动平移，Shift+拖动选择帧，双击复位。",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "悬停以查看某一帧的分数：指针会吸附到附近最差的分数，便于找到低谷。\n滚动缩放，拖动平移，Shift+拖动选择帧，双击复位。"
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "悬停以查看某一帧的分数：指针会吸附到附近最差的分数，便于找到低谷。\n滚动缩放，拖动平移，Shift+拖动选择帧，双击复位。",
+  "Adds the times in a text file: one per line, or separated by commas.": "从文本文件添加时间：每行一个，或用逗号分隔。",
+  "As compared": "与对比时一致",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "两帧都经裁剪并缩放到同一尺寸，与指标比较时一致：便于来回切换。",
+  "Choose a folder to save them in.": "选择保存到的文件夹。",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "每帧保持其所属视频的尺寸，黑边与对比时一样裁掉，不缩放到另一个的尺寸。",
+  "Each video's own resolution": "各视频自身的分辨率",
+  "Folder": "文件夹",
+  "Frame pair at native resolution...": "帧对（原始分辨率）...",
+  "Frame pairs at times": "指定时间的帧对",
+  "Frame pairs at times...": "指定时间的帧对...",
+  "Load from file...": "从文件加载...",
+  "Not a time: {time}. {reason}": "不是有效时间：{time}。{reason}",
+  "Pair {number} of {count}: {error}": "第 {number} 对（共 {count} 对）：{error}",
+  "Save": "保存",
+  "Saved {written} of {total} pairs...": "已保存 {written}/{total} 对...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "在每个时间保存参考视频和 {video} 的帧，与“保存静帧”相同。时间是参考视频自身的时间，与其播放器显示的一致：每行一个，或用逗号分隔。",
+  "Size:": "大小：",
+  "Stills are being saved already: wait for them, then save these.": "静帧已在保存中：请等待完成，再保存这些。",
+  "Text files (*.txt *.csv);;All files (*)": "文本文件 (*.txt *.csv);;所有文件 (*)",
+  "Times": "时间",
+  "Times for the frame pairs": "帧对的时间",
+  "Type the times to save, one per line or separated by commas.": "输入要保存的时间，每行一个或用逗号分隔。",
+  "{time} is past the end of the frames compared ({end}).": "{time} 超出了所比较帧的末尾（{end}）。",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} 早于测试视频的第一帧（按参考视频的时间为 {start}）。",
+  "Stopped: no pair was saved.": "已停止：未保存任何帧对。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],
@@ -1925,6 +1950,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} 个已保存的结果：旧格式 {older}，将重新计算 {outdated}，已过时 {stale}，丢失 {lost}，重复 {duplicates}，缺少指标 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 个片段，{frames} 帧 ({rules})"],
   "{count} weak segment": ["{count} 个弱片段"],
-  "{count} worst frame: {metric}": ["{count} 个最差帧：{metric}"]
+  "{count} worst frame: {metric}": ["{count} 个最差帧：{metric}"],
+  "Saved {count} file in {folder}.": ["已在 {folder} 保存 {count} 个文件。"],
+  "{count} file was saved before it.": ["在此之前已保存 {count} 个文件。"]
  }
 }

@@ -1778,7 +1778,32 @@
   "Worst frames or weak segments": "Piores quadros ou segmentos fracos",
   "Steps through the weak segments in time order, each at its worst frame by the metric chosen above.": "Percorre os segmentos fracos em ordem de tempo, cada um no seu pior quadro pela métrica escolhida acima.",
   "Hover for the scores at a frame. Scroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passe o mouse para ver as pontuações de um quadro. Role para ampliar, arraste para mover, Shift+arraste para selecionar quadros, clique duas vezes para redefinir.",
-  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passe o mouse para ver as pontuações de um quadro: o ponteiro prende na pior pontuação próxima, para acertar as quedas com facilidade.\nRole para ampliar, arraste para mover, Shift+arraste para selecionar quadros, clique duas vezes para redefinir."
+  "Hover for the scores at a frame: the pointer locks onto the worst score near it, so dips are easy to hit.\nScroll to zoom, drag to pan, Shift+drag to select frames, double-click to reset.": "Passe o mouse para ver as pontuações de um quadro: o ponteiro prende na pior pontuação próxima, para acertar as quedas com facilidade.\nRole para ampliar, arraste para mover, Shift+arraste para selecionar quadros, clique duas vezes para redefinir.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Adiciona os tempos de um arquivo de texto: um por linha ou separados por vírgulas.",
+  "As compared": "Como comparados",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Os dois quadros recortados e redimensionados para um só tamanho, como as métricas os comparam: para alternar entre eles.",
+  "Choose a folder to save them in.": "Escolha uma pasta para salvá-los.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Cada quadro no tamanho do seu próprio vídeo, com as barras pretas recortadas como na comparação, sem ser redimensionado para o do outro.",
+  "Each video's own resolution": "Resolução própria de cada vídeo",
+  "Folder": "Pasta",
+  "Frame pair at native resolution...": "Par de quadros na resolução nativa...",
+  "Frame pairs at times": "Pares de quadros em tempos",
+  "Frame pairs at times...": "Pares de quadros em tempos...",
+  "Load from file...": "Carregar de arquivo...",
+  "Not a time: {time}. {reason}": "Não é um tempo: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Par {number} de {count}: {error}",
+  "Save": "Salvar",
+  "Saved {written} of {total} pairs...": "{written} de {total} pares salvos...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Salva o quadro da referência e o de {video} em cada tempo, como Salvar imagens estáticas. Os tempos são os da própria referência, como o seu player os mostra: um por linha ou separados por vírgulas.",
+  "Size:": "Tamanho:",
+  "Stills are being saved already: wait for them, then save these.": "As imagens estáticas já estão sendo salvas: espere por elas e depois salve estas.",
+  "Text files (*.txt *.csv);;All files (*)": "Arquivos de texto (*.txt *.csv);;Todos os arquivos (*)",
+  "Times": "Tempos",
+  "Times for the frame pairs": "Tempos para os pares de quadros",
+  "Type the times to save, one per line or separated by commas.": "Digite os tempos a salvar, um por linha ou separados por vírgulas.",
+  "{time} is past the end of the frames compared ({end}).": "{time} está além do fim dos quadros comparados ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} está antes do primeiro quadro do vídeo de teste (em {start} no relógio da referência).",
+  "Stopped: no pair was saved.": "Parado: nenhum par foi salvo."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo não adicionado: a taxa de bits não é conhecida.", "{count} vídeos não adicionados: a taxa de bits não é conhecida."],
@@ -1960,6 +1985,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} resultado salvo: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando.", "{count} resultados salvos: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} quadros ({rules})", "{count} segmentos, {frames} quadros ({rules})"],
   "{count} weak segment": ["{count} segmento fraco", "{count} segmentos fracos"],
-  "{count} worst frame: {metric}": ["{count} pior quadro: {metric}", "{count} piores quadros: {metric}"]
+  "{count} worst frame: {metric}": ["{count} pior quadro: {metric}", "{count} piores quadros: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} arquivo salvo em {folder}.", "{count} arquivos salvos em {folder}."],
+  "{count} file was saved before it.": ["{count} arquivo foi salvo antes dele.", "{count} arquivos foram salvos antes dele."]
  }
 }
