@@ -487,7 +487,6 @@
   "Ask before closing the window during a run": "실행 중 창을 닫기 전에 확인",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "창을 닫으면 진행 중인 실행이 중지됩니다. 선택하면 먼저 확인합니다.",
   "Synchronize metric focus across tabs": "탭 간 선택한 지표 동기화",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "동기화(선택): '지표 그래프' 또는 '가장 나쁜 프레임'에서 선택한 지표를 두 탭 모두에 표시합니다. 한 탭에서 지표를 선택하면 해당 점수가 있는 경우 다른 탭도 바뀝니다. 독립(선택 해제): 각 탭은 그 탭에서 선택한 지표를 유지하며, 한 탭에서 선택해도 다른 탭은 그대로입니다.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "시작할 때 한 번 GitHub의 공개 릴리스 목록에 새 버전이 있는지 묻고, 있을 때만 알려 줍니다. 요청 외에는 아무것도 보내지 않으며, GitHub에는 다른 웹 페이지와 마찬가지로 사용자의 주소가 보입니다.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} 및 ffprobe를 찾았습니다.",
   "Settings saved.": "설정을 저장했습니다.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} 최저",
   "Previous worst": "이전 최악",
   "Next worst": "다음 최악",
-  "Steps through the worst frames listed in the Worst Frames tab.": "'가장 나쁜 프레임' 탭 목록의 가장 나쁜 프레임을 차례로 이동합니다.",
   "Worst {number} of {count}: {metric} {score}": "최악 {number}/{count}: {metric} {score}",
   "Loop around frame {frame:,}:": "프레임 {frame:,} 주변 반복:",
   "from": "범위:",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "단축키: {keys}",
   "Enable keyboard shortcuts": "키보드 단축키 사용",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "끄면 목록의 단축키({keys} 등)가 아무 동작도 하지 않습니다. Tab, {next_tab}, {next_section}, 그래프의 키와 영상 비교의 키는 계속 작동합니다.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "설정의 다음 또는 이전 섹션, 또는 지표 그래프의 지표",
   "The whole graph": "그래프 전체",
   "The graph's menu, with Show frame in Video Compare": "그래프 메뉴('이 프레임을 영상 비교에서 보기' 포함)",
   "Hide the cursor": "커서 숨기기",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF 최저 1%",
   "Wanted metrics": "원하는 지표",
   "{done} of {count} frames": "{done}/{count} 프레임",
-  "{time} + unknown ({metrics})": "{time} + 알 수 없음 ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + 알 수 없음 ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "설정의 다음 또는 이전 섹션, 또는 지표 그래프, 가장 나쁜 프레임 또는 영상 비교의 지표",
+  "No worst frames: {metric} has no scores here": "가장 나쁜 프레임 없음: 여기에는 {metric}의 점수가 없습니다",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "위에서 고른 지표의 급락마다 가장 나쁜 프레임을 '가장 나쁜 프레임' 탭이 찾는 대로 차례로 이동합니다.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "동기화(선택): '지표 그래프', '가장 나쁜 프레임' 또는 '영상 비교'에서 선택한 지표를 세 탭 모두에 표시합니다. 한 탭에서 지표를 선택하면 해당 점수가 있는 경우 다른 탭도 바뀝니다. 독립(선택 해제): 각 탭은 그 탭에서 선택한 지표를 유지하며, 한 탭에서 선택해도 다른 탭은 그대로입니다."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
@@ -1914,6 +1915,7 @@
   "Rewrote {count} saved result.": ["저장된 결과 {count}개를 다시 썼습니다."],
   "{count} saved result has a file there: {can} can be rewritten.": ["저장된 결과 {count}개에 그 위치의 파일이 있습니다. 다시 쓸 수 있음: {can}개."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["저장된 결과 {count}개: 이전 형식 {older}, 다시 계산됨 {outdated}, 오래됨 {stale}, 분실 {lost}, 중복 {duplicates}, 지표 누락 {gaps}."],
-  "{count} segment, {frames} frames ({rules})": ["{count}개 구간, {frames} 프레임 ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count}개 구간, {frames} 프레임 ({rules})"],
+  "{count} worst frame: {metric}": ["가장 나쁜 프레임 {count}개: {metric}"]
  }
 }

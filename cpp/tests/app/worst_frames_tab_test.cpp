@@ -908,14 +908,14 @@ TEST(WorstFramesTab, KeepsTheRowOpenedInVideoCompare) {
     EXPECT_EQ(selected(worst), 1);
 
     // Next worst in Video Compare: frame 89, its row.
-    const QString vmaf = tab.shown_list().metric;
+    const std::string vmaf = tab.shown_list().key;
     tab.keep_worst_frame("row:a", vmaf, 89);
     EXPECT_EQ(selected(worst), 2);
     tab.set_videos({a});
     EXPECT_EQ(selected(worst), 2);
     // Another video's list, or another metric's, leaves it as it is.
     tab.keep_worst_frame("row:b", vmaf, 10);
-    tab.keep_worst_frame("row:a", "PSNR", 10);
+    tab.keep_worst_frame("row:a", "psnr", 10);
     EXPECT_EQ(selected(worst), 2);
     tab.set_videos({a});
     EXPECT_EQ(selected(worst), 2);

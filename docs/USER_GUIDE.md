@@ -176,9 +176,10 @@ last closed (**Remember last window position**: its screen and place) and at
 the size it was (**Remember last window size**: maximized if it was), both on
 by default, whether the app reopens the reference and test videos it had open
 (**Remember last open reference and test videos**, off by default), and
-whether **Metric Graphs** and **Worst Frames** keep their chosen metric in step
-(**Synchronize metric focus across tabs**, on by default). Synchronized, a
-metric chosen in either one's **Metric** pills is shown in the other too, where
+whether **Metric Graphs**, **Worst Frames** and **Video Compare** keep their
+chosen metric in step (**Synchronize metric focus across tabs**, on by
+default). Synchronized, a metric chosen in any one's **Metric** pills is shown
+in the others too, where
 it has scores, and again at the next start. Independent (unticked), each tab
 keeps the metric chosen on it.
 
@@ -752,8 +753,15 @@ optional. Use still mode for frame inspection or playback mode for motion.
 - Use the frame/timestamp controls to select a position.
 - **Zoom** shows the frame fitted to the window, or at a size you choose or type in:
   100% is the video's own pixels. Drag a zoomed frame to move it.
-- Opened from the Worst Frames tab's **Worst frames** list, **Previous worst** and
-  **Next worst** step through that list's frames while its video is shown.
+- For a scored video, the **Metric** pills under the timeline choose the
+  metric **Previous worst** and **Next worst** step by: the worst frame of
+  each dip, worst first, as many dips as the Worst Frames tab lists. The
+  timeline marks those frames, and the frame's line under the controls
+  names that metric's score first, in bold. Opened from the Worst Frames
+  tab's **Worst frames** list, they step through that list as it is sorted
+  (and in its frame range) while its video and metric are shown.
+  **Ctrl+PgDn** and **Ctrl+PgUp** step through the metrics here, as on
+  Metric Graphs and Worst Frames.
 - **Loop around frame N** plays the seconds around the frame you went to
   (from 1 s before to 1 s after it unless changed) again and again; Play
   starts them from the beginning. The row names that frame and, after it,

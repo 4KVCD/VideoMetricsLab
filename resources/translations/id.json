@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Tanya sebelum menutup jendela saat proses berjalan",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Menutup jendela menghentikan proses yang sedang berjalan. Jika dicentang, jendela bertanya lebih dulu.",
   "Synchronize metric focus across tabs": "Sinkronkan metrik yang dipilih antar tab",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Tersinkron (dicentang): metrik yang dipilih di \"Grafik metrik\" atau \"Bingkai terburuk\" adalah metrik yang ditampilkan kedua tab; memilih metrik di salah satu tab juga mengganti tab lainnya, jika tab itu memiliki skornya. Mandiri (tidak dicentang): setiap tab mempertahankan metrik yang dipilih di tab itu, dan memilih metrik di satu tab membiarkan tab lainnya seperti semula.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Sekali saat memulai, menanyakan daftar rilis publik GitHub apakah ada versi yang lebih baru, dan hanya memberi tahu Anda jika ada. Tidak ada yang dikirim selain permintaan itu sendiri; GitHub melihat alamat Anda seperti pada halaman web mana pun.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} dan ffprobe ditemukan.",
   "Settings saved.": "Pengaturan disimpan.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} terendah",
   "Previous worst": "Terburuk sebelumnya",
   "Next worst": "Terburuk berikutnya",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Menelusuri bingkai terburuk yang tercantum di tab Bingkai terburuk.",
   "Worst {number} of {count}: {metric} {score}": "Terburuk {number} dari {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Ulang di sekitar bingkai {frame:,}:",
   "from": "dari",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Pintasan: {keys}",
   "Enable keyboard shortcuts": "Aktifkan pintasan keyboard",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Jika mati, pintasan dalam daftar ({keys}, dan lainnya) tidak melakukan apa pun. Tab, {next_tab}, {next_section}, tombol grafik, dan tombol Perbandingan Video tetap berfungsi.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Bagian berikutnya atau sebelumnya di Pengaturan, atau metrik di Grafik metrik",
   "The whole graph": "Seluruh grafik",
   "The graph's menu, with Show frame in Video Compare": "Menu grafik, dengan “Tampilkan bingkai di Bandingkan video”",
   "Hide the cursor": "Sembunyikan kursor",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF 1% terburuk",
   "Wanted metrics": "Metrik yang diinginkan",
   "{done} of {count} frames": "{done} dari {count} frame",
-  "{time} + unknown ({metrics})": "{time} + tidak diketahui ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + tidak diketahui ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Bagian berikutnya atau sebelumnya di Pengaturan, atau metrik di Grafik metrik, Bingkai terburuk atau Bandingkan video",
+  "No worst frames: {metric} has no scores here": "Tidak ada bingkai terburuk: {metric} tidak memiliki skor di sini",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Menelusuri bingkai terburuk dari setiap penurunan pada metrik yang dipilih di atas, seperti yang ditemukan tab Bingkai terburuk.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Tersinkron (dicentang): metrik yang dipilih di \"Grafik metrik\", \"Bingkai terburuk\" atau \"Bandingkan video\" adalah metrik yang ditampilkan ketiga tab; memilih metrik di salah satu tab juga mengganti tab lainnya, jika tab itu memiliki skornya. Mandiri (tidak dicentang): setiap tab mempertahankan metrik yang dipilih di tab itu, dan memilih metrik di satu tab membiarkan tab lainnya seperti semula."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1914,6 +1915,7 @@
   "Rewrote {count} saved result.": ["{count} hasil tersimpan ditulis ulang."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} hasil tersimpan punya file di sana: {can} dapat ditulis ulang."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} hasil tersimpan: {older} format lama, {outdated} dihitung ulang, {stale} usang, {lost} lenyap, {duplicates} duplikat, {gaps} dengan metrik yang kurang."],
-  "{count} segment, {frames} frames ({rules})": ["{count} segmen, {frames} frame ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} segmen, {frames} frame ({rules})"],
+  "{count} worst frame: {metric}": ["{count} bingkai terburuk: {metric}"]
  }
 }

@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Vragen voordat het venster tijdens een run wordt gesloten",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Het venster sluiten stopt een lopende run. Aangevinkt vraagt het venster het eerst.",
   "Synchronize metric focus across tabs": "Gekozen metriek tussen tabbladen synchroniseren",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Gesynchroniseerd (aangevinkt): de metriek die in ‘Metriekgrafieken’ of ‘Slechtste frames’ is gekozen, tonen beide tabbladen; een keuze op het ene tabblad zet ook het andere om, waar dat er scores voor heeft. Onafhankelijk (uitgevinkt): elk tabblad houdt de daarop gekozen metriek, en een keuze op het ene tabblad laat het andere zoals het was.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Vraagt bij het starten één keer aan de openbare releaselijst van GitHub of er een nieuwere versie is, en meldt het alleen als die er is. Er wordt niets verstuurd behalve het verzoek zelf; GitHub ziet uw adres zoals bij elke webpagina.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} en ffprobe gevonden.",
   "Settings saved.": "Instellingen opgeslagen.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} laagste",
   "Previous worst": "Vorige slechtste",
   "Next worst": "Volgende slechtste",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Loopt door de slechtste frames uit het tabblad Slechtste frames.",
   "Worst {number} of {count}: {metric} {score}": "Slechtste {number} van {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Herhalen rond frame {frame:,}:",
   "from": "van",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Sneltoets: {keys}",
   "Enable keyboard shortcuts": "Sneltoetsen inschakelen",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Uit doen de sneltoetsen uit de lijst ({keys} en de rest) niets. Tab, {next_tab}, {next_section}, de toetsen van de grafieken en die van Videovergelijking blijven werken.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken",
   "The whole graph": "De hele grafiek",
   "The graph's menu, with Show frame in Video Compare": "Het menu van de grafiek, met ‘Frame tonen in Video vergelijken’",
   "Hide the cursor": "De cursor verbergen",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF slechtste 1%",
   "Wanted metrics": "Gewenste metrieken",
   "{done} of {count} frames": "{done} van {count} frames",
-  "{time} + unknown ({metrics})": "{time} + onbekend ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + onbekend ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Volgende of vorige sectie van Instellingen, of metriek van Metriekgrafieken, Slechtste frames of Video vergelijken",
+  "No worst frames: {metric} has no scores here": "Geen slechtste frames: {metric} heeft hier geen scores",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Loopt het slechtste frame van elke dip van de hierboven gekozen metriek door, zoals het tabblad Slechtste frames ze vindt.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Gesynchroniseerd (aangevinkt): de metriek die in ‘Metriekgrafieken’, ‘Slechtste frames’ of ‘Video vergelijken’ is gekozen, tonen alle drie de tabbladen; een keuze op een ervan zet ook de andere om, waar die er scores voor hebben. Onafhankelijk (uitgevinkt): elk tabblad houdt de daarop gekozen metriek, en een keuze op het ene tabblad laat de andere zoals ze waren."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1949,6 +1950,7 @@
   "Rewrote {count} saved result.": ["{count} opgeslagen resultaat herschreven.", "{count} opgeslagen resultaten herschreven."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} opgeslagen resultaat heeft daar een bestand; te herschrijven: {can}.", "{count} opgeslagen resultaten hebben daar een bestand; te herschrijven: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} opgeslagen resultaat: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken.", "{count} opgeslagen resultaten: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken."],
-  "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} frames ({rules})", "{count} segmenten, {frames} frames ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} frames ({rules})", "{count} segmenten, {frames} frames ({rules})"],
+  "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"]
  }
 }

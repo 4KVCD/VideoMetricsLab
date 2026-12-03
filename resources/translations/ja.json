@@ -487,7 +487,6 @@
   "Ask before closing the window during a run": "実行中にウィンドウを閉じる前に確認する",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "ウィンドウを閉じると実行中の処理が停止します。オンにすると、先に確認します。",
   "Synchronize metric focus across tabs": "タブ間で選択中の指標を同期",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "同期（オン）：「指標グラフ」または「最悪のフレーム」で選んだ指標を両方のタブに表示します。どちらかのタブで選ぶと、その指標のスコアがある場合はもう一方も切り替わります。独立（オフ）：各タブはそれぞれで選んだ指標を保持し、一方のタブで選んでももう一方は変わりません。",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "起動時に 1 回だけ GitHub の公開リリース一覧に新しいバージョンがあるかを問い合わせ、ある場合だけ知らせます。問い合わせ以外は何も送信しません。GitHub にはほかのページと同様にあなたのアドレスが見えます。",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} と ffprobe が見つかりました。",
   "Settings saved.": "設定を保存しました。",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} 最低",
   "Previous worst": "前の最悪",
   "Next worst": "次の最悪",
-  "Steps through the worst frames listed in the Worst Frames tab.": "「最悪のフレーム」タブの一覧にある最悪のフレームを順に移動します。",
   "Worst {number} of {count}: {metric} {score}": "最悪 {number}/{count}: {metric} {score}",
   "Loop around frame {frame:,}:": "フレーム {frame:,} の前後をループ：",
   "from": "範囲：",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "ショートカット: {keys}",
   "Enable keyboard shortcuts": "キーボードショートカットを有効にする",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "オフにすると、一覧のショートカット ({keys} など) は何もしません。Tab、{next_tab}、{next_section}、グラフのキーと動画比較のキーは引き続き使えます。",
-  "Next or previous section of Settings, or metric of Metric Graphs": "設定 の次または前のセクション、または 指標グラフ の指標",
   "The whole graph": "グラフ全体",
   "The graph's menu, with Show frame in Video Compare": "グラフのメニュー (「このフレームを動画比較で表示」を含む)",
   "Hide the cursor": "カーソルを隠す",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF ワースト 1%",
   "Wanted metrics": "必要な指標",
   "{done} of {count} frames": "{done}/{count} フレーム",
-  "{time} + unknown ({metrics})": "{time} + 不明 ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + 不明 ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "設定 の次または前のセクション、または 指標グラフ、最悪のフレーム、動画比較 の指標",
+  "No worst frames: {metric} has no scores here": "最悪のフレームなし：ここには {metric} のスコアがありません",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "上で選んだ指標の落ち込みごとの最悪のフレームを、「最悪のフレーム」タブが見つけるとおりに順に移動します。",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同期（オン）：「指標グラフ」「最悪のフレーム」「動画比較」のいずれかで選んだ指標を3つすべてのタブに表示します。どれかのタブで選ぶと、その指標のスコアがある場合はほかのタブも切り替わります。独立（オフ）：各タブはそれぞれで選んだ指標を保持し、一方のタブで選んでもほかのタブは変わりません。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1914,6 +1915,7 @@
   "Rewrote {count} saved result.": ["保存済みの結果 {count} 件を書き換えました。"],
   "{count} saved result has a file there: {can} can be rewritten.": ["そこにファイルがある保存済みの結果: {count} 件（書き換え可能: {can} 件）。"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["保存済みの結果 {count} 件: 古い形式 {older}、再計算 {outdated}、古い {stale}、消失 {lost}、重複 {duplicates}、指標不足 {gaps}。"],
-  "{count} segment, {frames} frames ({rules})": ["{count} 区間、{frames} フレーム ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} 区間、{frames} フレーム ({rules})"],
+  "{count} worst frame: {metric}": ["{count} 個の最悪のフレーム：{metric}"]
  }
 }

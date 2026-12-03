@@ -9,6 +9,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include "i18n.h"
 #include "theme.h"
 #include "video_compare_view.h"
+#include "vml/metrics.h"
 #include "vml/temp_files.h"
 #include "widgets.h"
 #include "window_helpers.h"
@@ -155,11 +157,37 @@ void FrameComparePanel::save_stills(const StillSaveJob& job, FrameComparePanel* 
 
 // ------------------------------------------------------------ the row
 
-// Previous / Next worst with where the list is, on a line of their own
-// while a list's video is shown, then the loop's sentence: centred, as the
-// controls above and the frame's line below are. (On one line, the two
-// asked for more room than the window has at its usual sizes.)
+// The metric pills, then Previous / Next worst with where the list is, each
+// on a line of their own while a scored pair is shown, then the loop's
+// sentence: centred, as the controls above and the frame's line below are.
+// (On one line, they asked for more room than the window has at its usual
+// sizes.)
 void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
+    // The pair's metrics as pills, as Worst Frames' bar has them: the metric
+    // stepped through, marked on the timeline and first in the frame's line.
+    metric_row_ = new QWidget;
+    metric_row_->setObjectName("compareMetricRow");
+    auto* metrics = new QHBoxLayout(metric_row_);
+    metrics->setContentsMargins(0, 0, 0, 0);
+    metrics->addWidget(new QLabel(app::tr("Metric")));
+    metric_bar_ = new WatchedTabBar(metric_row_);
+    metric_bar_->hide();
+    metric_pills_ = new TabPills(metric_bar_);
+    metric_pills_->setAccessibleName(app::tr("Metrics"));
+    step_by_ctrl_page(metric_bar_, metric_pills_);  // Ctrl+PgDn and PgUp, as on Metric Graphs
+    connect(metric_bar_, &QTabBar::currentChanged, this, [this](int index) {
+        if (index < 0) {
+            return;
+        }
+        metric_key_ = metric_bar_->tabData(index).toString().toStdString();
+        update_worst_row();
+        update_frame_line();
+        emit metric_chosen(metric_key_);
+    });
+    metrics->addWidget(metric_pills_, 1);
+    metric_row_->hide();
+    root->addWidget(metric_row_);
+
     worst_row_ = new QWidget;
     auto* worst = new QHBoxLayout(worst_row_);
     worst->setContentsMargins(0, 0, 0, 0);
@@ -170,7 +198,8 @@ void FrameComparePanel::add_inspect_row(QBoxLayout* root) {
     next_worst_button = new QPushButton(app::tr("Next worst"));
     connect(next_worst_button, &QPushButton::clicked, this, [this] { step_worst(1); });
     for (QWidget* widget : std::initializer_list<QWidget*>{previous_worst_button, worst_label, next_worst_button}) {
-        widget->setToolTip(app::tr("Steps through the worst frames listed in the Worst Frames tab."));
+        widget->setToolTip(app::tr("Steps through the worst frame of each dip of the metric chosen above, as the "
+                                   "Worst Frames tab finds them."));
         worst->addWidget(widget);
     }
     worst->addStretch(1);
@@ -263,48 +292,147 @@ void FrameComparePanel::set_worst_list(WorstFrameList list, std::size_t index) {
         clear_worst_list();
         return;
     }
-    worst_index_ = std::min(index, list.stops.size() - 1);
-    worst_list_ = std::move(list);
+    handed_index_ = std::min(index, list.stops.size() - 1);
+    if (!list.key.empty()) {
+        metric_key_ = list.key;  // the pills show the list's metric
+    }
+    handed_ = std::move(list);
+    worst_list_.reset();  // made again from the one handed over
     update_worst_row();
+    update_frame_line();
 }
 
 void FrameComparePanel::clear_worst_list() {
+    handed_.reset();
+    handed_index_.reset();
     worst_list_.reset();
     update_worst_row();
 }
 
-void FrameComparePanel::step_worst(int direction) {
-    if (!worst_list_) {
+void FrameComparePanel::prefer_metric(const std::string& key) {
+    if (key.empty() || key == metric_key_) {
         return;
     }
-    const long long next = static_cast<long long>(worst_index_) + direction;
+    metric_key_ = key;
+    update_worst_row();
+    update_frame_line();
+}
+
+void FrameComparePanel::set_worst_count(int count) {
+    const auto wanted = static_cast<std::size_t>(std::max(1, count));
+    if (wanted != worst_count_) {
+        worst_count_ = wanted;
+        if (worst_list_ && !(handed_ && worst_list_->identity == handed_->identity && worst_list_->key == handed_->key)) {
+            worst_list_.reset();  // a list made here: made again with the new count
+        }
+        update_worst_row();
+    }
+}
+
+std::string FrameComparePanel::shown_metric(const FrameComparisonEntry& entry) const {
+    if (!entry.scores) {
+        return {};
+    }
+    const std::vector<std::string> keys = metric_keys(*entry.scores);
+    if (keys.empty()) {
+        return {};
+    }
+    return std::find(keys.begin(), keys.end(), metric_key_) != keys.end() ? metric_key_ : keys.front();
+}
+
+void FrameComparePanel::step_worst(int direction) {
+    if (!worst_list_ || worst_list_->stops.empty()) {
+        return;
+    }
+    // Not yet on a stop: Next goes to the first (the worst), Previous nowhere.
+    const long long next = worst_index_ ? static_cast<long long>(*worst_index_) + direction : (direction > 0 ? 0 : -1);
     if (next < 0 || next >= static_cast<long long>(worst_list_->stops.size())) {
         return;
     }
     worst_index_ = static_cast<std::size_t>(next);
-    const WorstFrameList::Stop& stop = worst_list_->stops[worst_index_];
+    if (handed_ && handed_->identity == worst_list_->identity && handed_->key == worst_list_->key) {
+        handed_index_ = worst_index_;
+    }
+    const WorstFrameList::Stop& stop = worst_list_->stops[*worst_index_];
     if (open_at(worst_list_->identity, stop.frame) == OpenAt::shown) {
-        emit worst_stop_shown(worst_list_->identity, worst_list_->metric, static_cast<int>(stop.frame));
+        emit worst_stop_shown(worst_list_->identity, worst_list_->key, static_cast<int>(stop.frame));
     }
     update_worst_row();
 }
 
-// The list's controls: shown while the pair shown is the list's.
+// The pills and the list's controls: shown while the pair shown is scored.
+// Its list is the one handed over where that is its pair and metric's, else
+// one made here, worst first, by Worst Frames' count (and the range the list
+// handed over for the pair was found in).
 void FrameComparePanel::update_worst_row() {
     const FrameComparisonEntry* entry = current_entry();
-    const bool shown = worst_list_ && entry != nullptr && entry->identity == worst_list_->identity;
-    worst_row_->setVisible(shown);
-    if (!shown) {
+    const std::string key = entry != nullptr ? shown_metric(*entry) : std::string();
+    metric_row_->setVisible(!key.empty());
+    worst_row_->setVisible(!key.empty());
+    if (key.empty()) {
+        worst_list_.reset();
+        worst_index_.reset();
+        timeline->set_marks({});
         return;
     }
-    const WorstFrameList::Stop& stop = worst_list_->stops[worst_index_];
-    worst_label->setText(app::tr("Worst {number} of {count}: {metric} {score}",
-                                 {{"number", worst_index_ + 1},
-                                  {"count", worst_list_->stops.size()},
-                                  {"metric", worst_list_->metric},
-                                  {"score", stop.score}}));
-    previous_worst_button->setEnabled(worst_index_ > 0);
-    next_worst_button->setEnabled(worst_index_ + 1 < worst_list_->stops.size());
+    // The pills: the pair's metrics, `key` chosen. Made again only where they
+    // change: this runs at each frame shown.
+    const std::vector<std::string> keys = metric_keys(*entry->scores);
+    bool same = metric_bar_->count() == static_cast<int>(keys.size());
+    for (int tab = 0; same && tab < metric_bar_->count(); ++tab) {
+        same = metric_bar_->tabData(tab).toString().toStdString() == keys[static_cast<std::size_t>(tab)];
+    }
+    const int chosen = static_cast<int>(std::find(keys.begin(), keys.end(), key) - keys.begin());
+    if (!same || metric_bar_->currentIndex() != chosen) {
+        {
+            const QSignalBlocker blocker(metric_bar_);
+            if (!same) {
+                while (metric_bar_->count() > 0) {
+                    metric_bar_->removeTab(0);
+                }
+                for (const std::string& each : keys) {
+                    const int tab = metric_bar_->addTab(qt_text(metric_definition(each).short_label));
+                    metric_bar_->setTabData(tab, qt_text(each));
+                }
+            }
+            metric_bar_->setCurrentIndex(chosen);
+        }
+        metric_pills_->rebuild();  // the bar's signals were blocked
+    }
+    // The list, made again where it is another pair's or metric's.
+    if (!worst_list_ || worst_list_->identity != entry->identity || worst_list_->key != key) {
+        const bool handed = handed_ && handed_->identity == entry->identity;
+        if (handed && handed_->key == key) {
+            worst_list_ = *handed_;
+            worst_index_ = handed_index_;
+        } else {
+            worst_list_ = worst_frame_list(entry->identity, *entry->scores, key,
+                                           handed ? handed_->count : worst_count_,
+                                           handed ? handed_->range : std::nullopt);
+            worst_index_.reset();  // Next goes to its worst
+        }
+    }
+    std::vector<int> marks;
+    for (const WorstFrameList::Stop& stop : worst_list_->stops) {
+        marks.push_back(static_cast<int>(stop.frame));
+    }
+    timeline->set_marks(std::move(marks));
+    const std::size_t count = worst_list_->stops.size();
+    if (count == 0) {
+        worst_label->setText(app::tr("No worst frames: {metric} has no scores here",
+                                     {{"metric", worst_list_->metric}}));
+    } else if (worst_index_) {
+        worst_label->setText(app::tr("Worst {number} of {count}: {metric} {score}",
+                                     {{"number", *worst_index_ + 1},
+                                      {"count", count},
+                                      {"metric", worst_list_->metric},
+                                      {"score", worst_list_->stops[*worst_index_].score}}));
+    } else {
+        worst_label->setText(ntr("{count} worst frame: {metric}", "{count} worst frames: {metric}",
+                                 static_cast<long long>(count), {{"metric", worst_list_->metric}}));
+    }
+    previous_worst_button->setEnabled(worst_index_ && *worst_index_ > 0);
+    next_worst_button->setEnabled(count > 0 && (!worst_index_ || *worst_index_ + 1 < count));
 }
 
 // ------------------------------------------------------------ the loop

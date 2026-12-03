@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "السؤال قبل إغلاق النافذة أثناء التشغيل",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "إغلاق النافذة يوقف التشغيل الجاري. عند التحديد، تسأل النافذة أولًا.",
   "Synchronize metric focus across tabs": "مزامنة المقياس المعروض بين علامات التبويب",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "متزامن (محدد): المقياس المختار في «رسوم المقاييس» أو «أسوأ الإطارات» هو الذي تعرضه علامتا التبويب كلتاهما؛ واختيار مقياس في إحداهما يبدّل الأخرى أيضًا، حيث تكون لها نتائج له. مستقل (غير محدد): تحتفظ كل علامة تبويب بالمقياس المختار فيها، واختيار مقياس في إحداهما يترك الأخرى كما كانت.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "مرة واحدة عند البدء، يسأل قائمة الإصدارات العامة في GitHub عن وجود إصدار أحدث، ولا ينبّهك إلا إن وُجد. لا يُرسَل شيء سوى الطلب نفسه؛ يرى GitHub عنوانك كما في أي صفحة.",
   "FFmpeg {version} and ffprobe found.": "تم العثور على FFmpeg {version} وffprobe.",
   "Settings saved.": "حُفظت الإعدادات.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} الأدنى",
   "Previous worst": "الأسوأ السابق",
   "Next worst": "الأسوأ التالي",
-  "Steps through the worst frames listed in the Worst Frames tab.": "يتنقل عبر أسوأ الإطارات المدرجة في تبويب «أسوأ الإطارات».",
   "Worst {number} of {count}: {metric} {score}": "الأسوأ {number} من {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "تكرار حول الإطار {frame:,}:",
   "from": "من",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "الاختصار: {keys}",
   "Enable keyboard shortcuts": "تمكين اختصارات لوحة المفاتيح",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "عند الإيقاف، لا تفعل الاختصارات الموجودة في القائمة ({keys} وغيرها) شيئًا. يظل Tab و{next_tab} و{next_section} ومفاتيح الرسوم البيانية ومفاتيح «مقارنة الفيديو» تعمل.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "القسم التالي أو السابق في «الإعدادات»، أو المقياس في «رسوم المقاييس»",
   "The whole graph": "الرسم كله",
   "The graph's menu, with Show frame in Video Compare": "قائمة الرسم، مع «عرض الإطار في مقارنة الفيديو»",
   "Hide the cursor": "إخفاء المؤشر",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "أسوأ 1% في VMAF",
   "Wanted metrics": "المقاييس المطلوبة",
   "{done} of {count} frames": "{done} من {count} إطار",
-  "{time} + unknown ({metrics})": "{time} + غير معروف ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + غير معروف ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "القسم التالي أو السابق في «الإعدادات»، أو المقياس في «رسوم المقاييس» أو «أسوأ الإطارات» أو «مقارنة الفيديو»",
+  "No worst frames: {metric} has no scores here": "لا أسوأ إطارات: لا نتائج لـ {metric} هنا",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "يتنقل عبر أسوأ إطار في كل انخفاض من المقياس المختار أعلاه، كما يجدها تبويب «أسوأ الإطارات».",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "متزامن (محدد): المقياس المختار في «رسوم المقاييس» أو «أسوأ الإطارات» أو «مقارنة الفيديو» هو الذي تعرضه علامات التبويب الثلاث كلها؛ واختيار مقياس في أي منها يبدّل الأخريين أيضًا، حيث تكون لهما نتائج له. مستقل (غير محدد): تحتفظ كل علامة تبويب بالمقياس المختار فيها، واختيار مقياس في إحداها يترك الأخريين كما كانتا."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم تُضف {count} فيديوهات: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف.", "لم يُضف {count} فيديو: معدل البت غير معروف."],
@@ -2089,6 +2090,7 @@
   "Rewrote {count} saved result.": ["أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة.", "أُعيدت كتابة {count} نتائج محفوظة.", "أُعيدت كتابة {count} نتيجةً محفوظة.", "أُعيدت كتابة {count} نتيجة محفوظة."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتائج محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجةً محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}.", "{count} نتيجة محفوظة لها ملف هناك؛ يمكن إعادة كتابة {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتائج محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس.", "{count} نتيجة محفوظة: {older} بصيغة أقدم، {outdated} يُعاد حسابها، {stale} قديمة، {lost} مفقودة، {duplicates} مكررة، {gaps} تنقصها مقاييس."],
-  "{count} segment, {frames} frames ({rules})": ["{count} مقطع، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})", "{count} مقطعان، {frames} إطار ({rules})", "{count} مقاطع، {frames} إطار ({rules})", "{count} مقطعًا، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} مقطع، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})", "{count} مقطعان، {frames} إطار ({rules})", "{count} مقاطع، {frames} إطار ({rules})", "{count} مقطعًا، {frames} إطار ({rules})", "{count} مقطع، {frames} إطار ({rules})"],
+  "{count} worst frame: {metric}": ["{count} أسوأ إطار: {metric}", "أسوأ إطار واحد ({count}): {metric}", "أسوأ إطارين ({count}): {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}", "{count} من أسوأ الإطارات: {metric}"]
  }
 }

@@ -264,12 +264,20 @@ public:
     std::optional<std::pair<int, int>> band() const { return band_; }
     // Where the band is drawn, in the slider's pixels; empty for none.
     QRect band_rect() const;
+    // Values marked with a tick across the groove (Video Compare's worst
+    // frames), under the band and the handle; none for no marks.
+    void set_marks(std::vector<int> marks);
+    const std::vector<int>& marks() const { return marks_; }
+    // Where a value's tick is drawn: the handle's centre at it, in the
+    // slider's pixels.
+    int x_of(int value) const;
 
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
     std::optional<std::pair<int, int>> band_;
+    std::vector<int> marks_;
 };
 
 // One line of text cut to the width it is given, ending in "…", with the
@@ -446,12 +454,17 @@ void keep_focus_on_tab_click(QTabWidget* tabs);
 // tabs, wherever the focus is; Ctrl+PgDn and Ctrl+PgUp (the window's, which
 // asks ctrl_page_tabs_in) step through its own.
 void pass_ctrl_tab_up(QTabWidget* tabs);
-// The tab widget pass_ctrl_tab_up was given in `page` (one of the window's
-// tabs) and shown, or none.
-QTabWidget* ctrl_page_tabs_in(QWidget* page);
+// A hidden tab bar shown as `shown` (Worst Frames' and Video Compare's
+// metric pills): Ctrl+PgDn and Ctrl+PgUp step through its tabs while `shown`
+// is shown.
+void step_by_ctrl_page(QTabBar* bar, QWidget* shown);
+// The tabs Ctrl+PgDn and Ctrl+PgUp step in `page` (one of the window's tabs):
+// the tab widget pass_ctrl_tab_up was given, or the bar step_by_ctrl_page
+// was, where shown; or none.
+QTabBar* ctrl_page_tabs_in(QWidget* page);
 // `tabs` on to its next (`step` 1) or previous (-1) tab that is enabled and
 // shown, round from the last to the first.
-void step_tab(QTabWidget* tabs, int step);
+void step_tab(QTabBar* tabs, int step);
 
 // A wheel's turns in whole notches, 120 of angleDelta each: a precision
 // touchpad's many small deltas add up to one, and a turn the other way, with

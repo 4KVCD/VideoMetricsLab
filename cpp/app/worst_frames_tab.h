@@ -111,9 +111,9 @@ public:
     // Worst frames' list as shown, for Video Compare to step through.
     WorstFrameList shown_list() const;
     // Video Compare stepped to `frame` of a Worst frames list (`identity`'s,
-    // of `metric`, as shown_list names them): where it is the list opened
+    // of the metric keyed `metric`): where it is the list opened
     // from here, that row is the one selected when the tab is next looked at.
-    void keep_worst_frame(const std::string& identity, const QString& metric, int frame);
+    void keep_worst_frame(const std::string& identity, const std::string& metric, int frame);
 
     // The graph's least height (at 100 %): room for a few of its labels,
     // with its time axis.
@@ -301,7 +301,7 @@ private:
     struct Kept {
         std::string identity;
         bool segment = false;
-        QString metric;  // Worst frames': its metric's label, as shown_list names it
+        std::string metric;  // Worst frames': its metric's key
         int frame = 0;
     };
     std::optional<Kept> kept_;

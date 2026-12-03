@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Çalıştırma sırasında pencereyi kapatmadan önce sor",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Pencereyi kapatmak süren bir çalıştırmayı durdurur. İşaretliyse pencere önce sorar.",
   "Synchronize metric focus across tabs": "Seçilen ölçütü sekmeler arasında eşitle",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Eşitlenmiş (işaretli): \"Metrik grafikleri\" veya \"En kötü kareler\" sekmesinde seçilen ölçüt iki sekmede de gösterilir; birinde seçim yapmak, o ölçütün puanları varsa diğerini de değiştirir. Bağımsız (işaretsiz): her sekme kendisinde seçilen ölçütü korur ve bir sekmede seçim yapmak diğerini olduğu gibi bırakır.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Başlangıçta bir kez GitHub'ın herkese açık sürüm listesine daha yeni bir sürüm olup olmadığını sorar ve yalnızca varsa bildirir. İstek dışında hiçbir şey gönderilmez; GitHub, her sayfada olduğu gibi adresinizi görür.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} ve ffprobe bulundu.",
   "Settings saved.": "Ayarlar kaydedildi.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} en düşük",
   "Previous worst": "Önceki en kötü",
   "Next worst": "Sonraki en kötü",
-  "Steps through the worst frames listed in the Worst Frames tab.": "En kötü kareler sekmesinde listelenen en kötü kareler arasında gezinir.",
   "Worst {number} of {count}: {metric} {score}": "En kötü {number} / {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "{frame:,}. kare çevresinde döngü:",
   "from": "aralık:",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Kısayol: {keys}",
   "Enable keyboard shortcuts": "Klavye kısayollarını etkinleştir",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Kapalıyken listedeki kısayollar ({keys} ve diğerleri) hiçbir şey yapmaz. Tab, {next_tab}, {next_section}, grafik tuşları ve Video Karşılaştırma tuşları çalışmaya devam eder.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri içinde metrik",
   "The whole graph": "Grafiğin tamamı",
   "The graph's menu, with Show frame in Video Compare": "Grafiğin menüsü, “Kareyi Video karşılaştırmada göster” ile",
   "Hide the cursor": "İmleci gizle",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF en kötü %1",
   "Wanted metrics": "İstenen metrikler",
   "{done} of {count} frames": "{count} kareden {done}",
-  "{time} + unknown ({metrics})": "{time} + bilinmiyor ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + bilinmiyor ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Ayarlar içinde sonraki veya önceki bölüm ya da Metrik grafikleri, En kötü kareler veya Video karşılaştırma içinde metrik",
+  "No worst frames: {metric} has no scores here": "En kötü kare yok: {metric} için burada puan yok",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Yukarıda seçilen metriğin her düşüşünün en kötü karesi arasında, En kötü kareler sekmesinin bulduğu şekilde gezinir.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Eşitlenmiş (işaretli): \"Metrik grafikleri\", \"En kötü kareler\" veya \"Video karşılaştırma\" sekmesinde seçilen ölçüt üç sekmede de gösterilir; birinde seçim yapmak, o ölçütün puanları varsa diğerlerini de değiştirir. Bağımsız (işaretsiz): her sekme kendisinde seçilen ölçütü korur ve bir sekmede seçim yapmak diğerlerini olduğu gibi bırakır."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1949,6 +1950,7 @@
   "Rewrote {count} saved result.": ["{count} kaydedilen sonuç yeniden yazıldı.", "{count} kaydedilen sonuç yeniden yazıldı."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}.", "{count} kaydedilen sonucun orada dosyası var; yeniden yazılabilir: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli.", "{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli."],
-  "{count} segment, {frames} frames ({rules})": ["{count} bölüm, {frames} kare ({rules})", "{count} bölüm, {frames} kare ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} bölüm, {frames} kare ({rules})", "{count} bölüm, {frames} kare ({rules})"],
+  "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"]
  }
 }

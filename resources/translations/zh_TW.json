@@ -487,7 +487,6 @@
   "Ask before closing the window during a run": "執行期間關閉視窗前詢問",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "關閉視窗會停止進行中的執行。勾選後，視窗會先詢問。",
   "Synchronize metric focus across tabs": "在分頁之間同步所選指標",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "同步（勾選）：在「指標圖表」或「最差影格」中選擇的指標會在兩個分頁上顯示；在任一分頁上選擇指標，另一個分頁在有該指標分數時也會切換。獨立（不勾選）：每個分頁保留在其上選擇的指標，在一個分頁上選擇不會改變另一個。",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "只在啟動時查詢一次 GitHub 的公開發行列表，只有在有新版本時才提示。除了請求本身不會傳送任何內容；GitHub 會看到你的位址，與瀏覽任何網頁相同。",
   "FFmpeg {version} and ffprobe found.": "已找到 FFmpeg {version} 和 ffprobe。",
   "Settings saved.": "設定已儲存。",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} 最低",
   "Previous worst": "上一個最差",
   "Next worst": "下一個最差",
-  "Steps through the worst frames listed in the Worst Frames tab.": "逐一瀏覽「最差影格」分頁中列出的最差影格。",
   "Worst {number} of {count}: {metric} {score}": "最差 {number}/{count}：{metric} {score}",
   "Loop around frame {frame:,}:": "圍繞第 {frame:,} 影格循環：",
   "from": "從",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "快速鍵：{keys}",
   "Enable keyboard shortcuts": "啟用鍵盤快速鍵",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "關閉後，清單中的快速鍵（{keys} 等）不起作用。Tab、{next_tab}、{next_section}、圖表的按鍵和影片比較的按鍵仍可使用。",
-  "Next or previous section of Settings, or metric of Metric Graphs": "設定的下一個或上一個區段，或指標圖表的指標",
   "The whole graph": "整個圖表",
   "The graph's menu, with Show frame in Video Compare": "圖表的選單，含「在影片比較中顯示此格」",
   "Hide the cursor": "隱藏游標",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF 最差 1%",
   "Wanted metrics": "所需指標",
   "{done} of {count} frames": "{done}/{count} 幀",
-  "{time} + unknown ({metrics})": "{time} + 未知 ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + 未知 ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "設定的下一個或上一個區段，或指標圖表、最差影格或影片比較的指標",
+  "No worst frames: {metric} has no scores here": "沒有最差影格：此處 {metric} 沒有分數",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "逐一瀏覽上方所選指標每個低谷的最差影格，與「最差影格」分頁找到的一致。",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "同步（勾選）：在「指標圖表」「最差影格」或「影片比較」中選擇的指標會在三個分頁上顯示；在任一分頁上選擇指標，其他分頁在有該指標分數時也會切換。獨立（不勾選）：每個分頁保留在其上選擇的指標，在一個分頁上選擇不會改變其他分頁。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
@@ -1914,6 +1915,7 @@
   "Rewrote {count} saved result.": ["已改寫 {count} 個已儲存的結果。"],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} 個已儲存的結果在那裡有檔案：{can} 個可以改寫。"],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} 個已儲存的結果：舊格式 {older}，將重新計算 {outdated}，已過時 {stale}，遺失 {lost}，重複 {duplicates}，缺少指標 {gaps}。"],
-  "{count} segment, {frames} frames ({rules})": ["{count} 個片段，{frames} 幀 ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} 個片段，{frames} 幀 ({rules})"],
+  "{count} worst frame: {metric}": ["{count} 個最差影格：{metric}"]
  }
 }

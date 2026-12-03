@@ -492,7 +492,6 @@
   "Ask before closing the window during a run": "Chiedi prima di chiudere la finestra durante un'esecuzione",
   "Closing the window stops a run in progress. Ticked, the window asks first.": "Chiudere la finestra interrompe un'esecuzione in corso. Se selezionato, la finestra chiede prima.",
   "Synchronize metric focus across tabs": "Sincronizza la metrica scelta tra le schede",
-  "Synchronized (ticked): the metric chosen on Metric Graphs or Worst Frames is the one both tabs show; choosing one on either tab switches the other too, where it has scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the other as it was.": "Sincronizzata (selezionata): la metrica scelta in «Grafici metriche» o «Fotogrammi peggiori» è quella mostrata da entrambe le schede; sceglierne una in una scheda cambia anche l'altra, dove ha punteggi per essa. Indipendente (deselezionata): ogni scheda mantiene la metrica scelta in essa, e sceglierne una in una scheda lascia l'altra com'era.",
   "Once, at startup, asks GitHub's public list of releases whether there is a newer one, and says so only if there is. Nothing is sent but the request; GitHub sees your address, as it would for any page.": "Una volta, all'avvio, chiede all'elenco pubblico delle versioni di GitHub se ne esiste una più recente e lo segnala solo in quel caso. Non viene inviato nulla oltre alla richiesta; GitHub vede il tuo indirizzo, come per qualsiasi pagina.",
   "FFmpeg {version} and ffprobe found.": "FFmpeg {version} e ffprobe trovati.",
   "Settings saved.": "Impostazioni salvate.",
@@ -1312,7 +1311,6 @@
   "{metric} lowest": "{metric} minimo",
   "Previous worst": "Peggiore precedente",
   "Next worst": "Peggiore successivo",
-  "Steps through the worst frames listed in the Worst Frames tab.": "Scorre i fotogrammi peggiori elencati nella scheda Fotogrammi peggiori.",
   "Worst {number} of {count}: {metric} {score}": "Peggiore {number} di {count}: {metric} {score}",
   "Loop around frame {frame:,}:": "Ciclo attorno al fotogramma {frame:,}:",
   "from": "da",
@@ -1504,7 +1502,6 @@
   "Shortcut: {keys}": "Scorciatoia: {keys}",
   "Enable keyboard shortcuts": "Attiva le scorciatoie da tastiera",
   "Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, {next_section}, the graphs' keys and Video Compare's keys still work.": "Disattivate, le scorciatoie dell'elenco ({keys} e le altre) non fanno nulla. Tab, {next_tab}, {next_section}, i tasti dei grafici e quelli di Confronto video funzionano comunque.",
-  "Next or previous section of Settings, or metric of Metric Graphs": "Sezione successiva o precedente di Impostazioni, o metrica di Grafici metriche",
   "The whole graph": "Tutto il grafico",
   "The graph's menu, with Show frame in Video Compare": "Il menu del grafico, con «Mostra il fotogramma in Confronto video»",
   "Hide the cursor": "Nascondi il cursore",
@@ -1769,7 +1766,11 @@
   "VMAF worst 1%": "VMAF peggiore 1%",
   "Wanted metrics": "Metriche desiderate",
   "{done} of {count} frames": "{done} di {count} fotogrammi",
-  "{time} + unknown ({metrics})": "{time} + sconosciuto ({metrics})"
+  "{time} + unknown ({metrics})": "{time} + sconosciuto ({metrics})",
+  "Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare": "Sezione successiva o precedente di Impostazioni, o metrica di Grafici metriche, Fotogrammi peggiori o Confronto video",
+  "No worst frames: {metric} has no scores here": "Nessun fotogramma peggiore: {metric} qui non ha punteggi",
+  "Steps through the worst frame of each dip of the metric chosen above, as the Worst Frames tab finds them.": "Scorre il fotogramma peggiore di ogni calo della metrica scelta sopra, come li trova la scheda Fotogrammi peggiori.",
+  "Synchronized (ticked): the metric chosen on Metric Graphs, Worst Frames or Video Compare is the one all three show; choosing one on any of them switches the others too, where they have scores for it. Independent (unticked): each tab keeps the metric chosen on it, and choosing one on a tab leaves the others as they were.": "Sincronizzata (selezionata): la metrica scelta in «Grafici metriche», «Fotogrammi peggiori» o «Confronto video» è quella mostrata da tutte e tre le schede; sceglierne una in una qualsiasi cambia anche le altre, dove hanno punteggi per essa. Indipendente (deselezionata): ogni scheda mantiene la metrica scelta in essa, e sceglierne una in una scheda lascia le altre com'erano."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video non aggiunto: il suo bitrate non è noto.", "{count} video non aggiunti: il loro bitrate non è noto."],
@@ -1949,6 +1950,7 @@
   "Rewrote {count} saved result.": ["{count} risultato salvato riscritto.", "{count} risultati salvati riscritti."],
   "{count} saved result has a file there: {can} can be rewritten.": ["{count} risultato salvato ha un file lì; riscrivibili: {can}.", "{count} risultati salvati hanno un file lì; riscrivibili: {can}."],
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} risultato salvato: {older} in formato precedente, {outdated} ricalcolati, {stale} non aggiornati, {lost} persi, {duplicates} duplicati, {gaps} con metriche mancanti.", "{count} risultati salvati: {older} in formato precedente, {outdated} ricalcolati, {stale} non aggiornati, {lost} persi, {duplicates} duplicati, {gaps} con metriche mancanti."],
-  "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} fotogrammi ({rules})", "{count} segmenti, {frames} fotogrammi ({rules})"]
+  "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} fotogrammi ({rules})", "{count} segmenti, {frames} fotogrammi ({rules})"],
+  "{count} worst frame: {metric}": ["{count} fotogramma peggiore: {metric}", "{count} fotogrammi peggiori: {metric}"]
  }
 }
