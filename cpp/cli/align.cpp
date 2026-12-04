@@ -212,11 +212,6 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.read_saved = saved.read;
     request.save = saved.save;
     request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
-    if ((arguments.source_lead || arguments.source_lead_near ? 1 : 0) +
-            (arguments.test_lead || arguments.test_lead_near ? 1 : 0) > 1) {
-        print_error("--source-lead and --test-lead cannot both be given: each says where the other video starts.");
-        return exit_usage;
-    }
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
     // A lead of 0 frames is no place: the search near the start, as without one.
     if (arguments.source_lead.value_or(0) > 0 || arguments.source_lead_near) {

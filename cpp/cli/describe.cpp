@@ -298,11 +298,15 @@ Json describe_json() {
                 return out;
             };
             const auto bound = [](int value) { return value < 0 ? Json(nullptr) : Json(value); };
+            const auto text = [](std::string_view value) {
+                return value.empty() ? Json(nullptr) : Json(std::string(value));
+            };
             rules.push_back(Json{{"kind", std::string(rule_kind_name(rule.kind))},
                                  {"arguments", names(rule.arguments)},
                                  {"options", names(rule.options)},
                                  {"actions", names(rule.actions)},
-                                 {"value", rule.value.empty() ? Json(nullptr) : Json(std::string(rule.value))},
+                                 {"value", text(rule.value)},
+                                 {"value_pattern", text(rule.value_pattern)},
                                  {"min", bound(rule.min)},
                                  {"max", bound(rule.max)},
                                  {"message", std::string(rule.message)}});

@@ -73,7 +73,6 @@ struct CompareArguments {
     std::string align;
     // --align-whole-video: "on" or "off" (Settings::align_whole_video, PairAlignmentRequest::whole_reads).
     std::optional<std::string> align_whole_video;
-    bool black_bars_given = false;    // --black-bars was given (refused beside a crop entered)
     // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
     // CropMode::manual.
     std::optional<CropEdges> source_crop;

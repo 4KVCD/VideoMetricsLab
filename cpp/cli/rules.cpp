@@ -1,6 +1,7 @@
 #include "rules.h"
 
 #include <algorithm>
+#include <regex>
 #include <span>
 #include <utility>
 
@@ -64,6 +65,13 @@ void add_stills_rules(std::vector<ArgumentRule>& rules) {
     rules.push_back(std::move(segments));
 }
 
+// A lead given as a time (lead_value: one with ':', '.' or ','), lined up by content around it.
+ArgumentRule lead_as_time(Names arguments, Names options, std::string_view message) {
+    ArgumentRule rule = not_with_options(std::move(arguments), std::move(options), message);
+    rule.value_pattern = "[:.,]";
+    return rule;
+}
+
 std::vector<ArgumentRule> compare_rules() {
     std::vector<ArgumentRule> rules{
         not_with_options({"--list"}, {"REFERENCE"},
@@ -78,7 +86,28 @@ std::vector<ArgumentRule> compare_rules() {
     };
     add_segment_rules(rules, true, true);
     add_stills_rules(rules);
+    constexpr std::string_view another_lead =
+        "A lead given as a time cannot go with another lead: it says where the "
+        "test video starts, and lining them up finds both leads.";
+    rules.push_back(lead_as_time({"--source-lead"}, {"--test-lead"}, another_lead));
+    rules.push_back(lead_as_time({"--test-lead"}, {"--source-lead"}, another_lead));
+    rules.push_back(lead_as_time({"--source-lead", "--test-lead"}, {"--duration", "--range", "--frames"},
+                                 "A lead given as a time cannot go with a range: it says where the test video starts, "
+                                 "and lining them up sets the range. Give the lead in frames to score a range of your "
+                                 "own."));
+    rules.push_back(not_with_options({"--source-lead", "--test-lead"}, {"--resolution-test"},
+                                     "--source-lead and --test-lead cannot be given with --resolution-test: a "
+                                     "resolution test has one video, the reference."));
+    rules.push_back(not_with_options({"--black-bars"}, {"--source-crop", "--test-crop"},
+                                     "--black-bars cannot be given with --source-crop or --test-crop: the crops given "
+                                     "are cut, and no black bars are detected."));
     return rules;
+}
+
+std::vector<ArgumentRule> align_rules() {
+    return {not_with_options({"--source-lead"}, {"--test-lead"},
+                             "--source-lead and --test-lead cannot both be given: each says where the other video "
+                             "starts.")};
 }
 
 std::vector<ArgumentRule> saved_rules() {
@@ -142,8 +171,9 @@ struct CommandRules {
 
 const std::vector<CommandRules>& all() {
     static const std::vector<CommandRules> table{
-        {"compare", compare_rules()}, {"bitrate", bitrate_rules()}, {"saved", saved_rules()},
-        {"report", report_rules()},   {"diff", diff_rules()},       {"settings", settings_rules()},
+        {"compare", compare_rules()},   {"bitrate", bitrate_rules()}, {"saved", saved_rules()},
+        {"report", report_rules()},     {"diff", diff_rules()},       {"align", align_rules()},
+        {"settings", settings_rules()},
     };
     return table;
 }
@@ -156,7 +186,7 @@ bool action_in(std::string_view action, const Names& actions) {
     return std::find(actions.begin(), actions.end(), action) != actions.end();
 }
 
-// Whether `rule`'s arguments are given: any of them, or with its value last.
+// Whether `rule`'s arguments are given: any of them, or with its value (or one its pattern matches) last.
 bool subject_given(const ArgumentRule& rule, const GivenArguments& given) {
     for (const std::string_view name : rule.arguments) {
         const auto found = given.find(name);
@@ -164,7 +194,11 @@ bool subject_given(const ArgumentRule& rule, const GivenArguments& given) {
             continue;
         }
         // An option given more than once keeps its last value.
-        if (rule.value.empty() || (!found->second.empty() && found->second.back() == rule.value)) {
+        const std::string* last = found->second.empty() ? nullptr : &found->second.back();
+        const bool value = rule.value.empty() || (last != nullptr && *last == rule.value);
+        const bool pattern = rule.value_pattern.empty() ||
+                             (last != nullptr && std::regex_search(*last, std::regex(std::string(rule.value_pattern))));
+        if (value && pattern) {
             return true;
         }
     }

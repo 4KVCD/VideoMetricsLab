@@ -322,6 +322,11 @@ TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
             const auto& given = command["rules"][at];
             EXPECT_EQ(given["kind"], std::string(rule_kind_name(rule.kind)));
             EXPECT_EQ(given["message"], std::string(rule.message));
+            if (!rule.value_pattern.empty()) {  // a pattern that does not compile would throw while parsing
+                EXPECT_NO_THROW(std::regex(std::string(rule.value_pattern))) << name << ": " << rule.message;
+            }
+            EXPECT_EQ(given["value_pattern"], rule.value_pattern.empty() ? nlohmann::ordered_json(nullptr)
+                                                                         : nlohmann::ordered_json(rule.value_pattern));
             ASSERT_EQ(given["arguments"].size(), rule.arguments.size());
             for (const std::string_view argument : rule.arguments) {
                 EXPECT_TRUE(names.contains(std::string(argument))) << name << ": " << argument;
@@ -363,6 +368,26 @@ TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
     EXPECT_EQ(error({"settings", "import", "a", "b"}), "import takes one FILE");
     EXPECT_EQ(error({"settings", "import", "a", "--no-settings"}),
               "argument --no-settings: not with import, which writes the settings");
+    // A lead given as a time (value_pattern): not with another lead, nor a range; leads in frames go together.
+    const std::string another_lead =
+        "A lead given as a time cannot go with another lead: it says where the test "
+        "video starts, and lining them up finds both leads.";
+    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "3", "--test-lead", "0:08"}), another_lead);
+    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "8.0", "--test-lead", "3"}), another_lead);
+    EXPECT_EQ(error({"compare", "a", "b", "--source-lead", "3", "--test-lead", "4"}), "");
+    EXPECT_EQ(error({"compare", "a", "b", "--test-lead", "8.0", "--test-lead", "3", "--frames", "0-9"}), "");
+    EXPECT_EQ(error({"compare", "a", "b", "--test-lead", "8.0", "--frames", "0-9"}).substr(0, 47),
+              "A lead given as a time cannot go with a range: ");
+    EXPECT_EQ(error({"compare", "a", "--resolution-test", "1280", "--source-lead", "0"}),
+              "--source-lead and --test-lead cannot be given with --resolution-test: a resolution test has one "
+              "video, the reference.");
+    EXPECT_EQ(error({"compare", "a", "b", "--black-bars", "none", "--test-crop", "2:2:0:0"}),
+              "--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
+              "black bars are detected.");
+    EXPECT_EQ(error({"align", "a", "b", "--source-lead", "0", "--test-lead", "0"}),
+              "--source-lead and --test-lead cannot both be given: each says where the other video starts.");
+    EXPECT_EQ(error({"align", "a", "b", "--source-lead", "3", "--test-lead", "4"}),
+              "--source-lead and --test-lead cannot both be given: each says where the other video starts.");
 }
 
 // Help read back: an entry whose text starts on the next line, two forms

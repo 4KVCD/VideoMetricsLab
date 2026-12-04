@@ -330,13 +330,14 @@
               "options",
               "actions",
               "value",
+              "value_pattern",
               "min",
               "max",
               "message"
             ],
             "properties": {
               "kind": {
-                "description": "only_with: one of arguments is given only with one of options, or with the action one of actions. not_with: none of arguments is given with one of options, or with the action one of actions. required_unless: arguments are required unless one of options is given. count: with the action one of actions, arguments[0] takes from min to max values.",
+                "description": "only_with: one of arguments is given (with value or value_pattern, such a value of it, the last given) only with one of options, or with the action one of actions. not_with: none of arguments is given (with value or value_pattern, such a value of it, the last given) with one of options, or with the action one of actions. required_unless: arguments are required unless one of options is given. count: with the action one of actions, arguments[0] takes from min to max values.",
                 "enum": [
                   "only_with",
                   "not_with",
@@ -366,7 +367,14 @@
                 "description": "The actions its condition names (saved's, settings'); empty where it names options."
               },
               "value": {
-                "description": "only_with: the rule is about this value of the argument alone (compare's --stills-from segments), the last given where it is given more than once; null for any value.",
+                "description": "The rule is about this value of the argument alone (compare's --stills-from segments), the last given where it is given more than once; null for any value.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value_pattern": {
+                "description": "The rule is about the argument's values in which this regular expression (ECMAScript) finds a match, the last given where it is given more than once: a lead given as a time, \"[:.,]\"; null for any value.",
                 "type": [
                   "string",
                   "null"
