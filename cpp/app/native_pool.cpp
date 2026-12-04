@@ -227,6 +227,22 @@ NativePool::NativePool(VideoCompareView& view, std::vector<FrameComparison> seri
 
 NativePool::~NativePool() { stop(); }
 
+void NativePool::conceal() {
+    if (surface_ != nullptr) {
+        surface_->hide();
+    }
+}
+
+void NativePool::reveal() {
+    if (surface_ != nullptr && !surface_->isVisible()) {
+        surface_->show();
+        // The frame again, in the presenter's window now at the surface's
+        // size: a frame given while it was hidden went to the window's old
+        // size (the window resized while away), or, on macOS, was held.
+        place();
+    }
+}
+
 void NativePool::retire_video(NativeVideo* video) {
     video->cancel();
     view_.retired_.insert(video);
