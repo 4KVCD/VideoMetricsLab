@@ -36,8 +36,9 @@ saved scores. The clips are 2-second cuts of real test videos
 runs of the same build on this PC give identical results in every case, the
 GPU metrics included, so a new build is held to identical results with the
 last release, but where a change made on purpose says why. It runs before
-a release and in a round of bug checking, not for each change. With
-`--seed-app` another `vml-cli` saves the scores first: the last release's,
+a release and in a round of bug checking, not for each change (the
+synthetic cases below are quick enough for each change: CONTRIBUTING.md).
+With `--seed-app` another `vml-cli` saves the scores first: the last release's,
 say, so that the new build reads the scores that release saved. A video
 the app decodes itself and scales is what FFmpeg's scale filter gives,
 sample for sample (`native/scale/scale_filter.h`); the `...-by-ffmpeg`
