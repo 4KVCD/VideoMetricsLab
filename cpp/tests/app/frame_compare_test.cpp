@@ -164,16 +164,28 @@ int laid_out_width(QWidget* widget) {
 // A font whose digits differ in width, as macOS's system font's do ("1"
 // narrower than "0"), or "" where none is found. Qt's offscreen platform
 // draws every character of Windows' fonts the same width, so it is loaded
-// from its file.
-QString uneven_digits_family() {
-    for (const char* file : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"}) {
-        const int id = QFontDatabase::addApplicationFont(QString::fromUtf8(file));
-        if (id >= 0) {
-            return QFontDatabase::applicationFontFamilies(id).value(0);
+// from its file, and taken out again when this goes: an application font
+// stays for every later test in the program otherwise.
+struct UnevenDigitsFont {
+    UnevenDigitsFont() {
+        for (const char* file : {"C:/Windows/Fonts/georgia.ttf", "/System/Library/Fonts/Supplemental/Georgia.ttf"}) {
+            id = QFontDatabase::addApplicationFont(QString::fromUtf8(file));
+            if (id >= 0) {
+                family = QFontDatabase::applicationFontFamilies(id).value(0);
+                return;
+            }
         }
     }
-    return {};
-}
+    ~UnevenDigitsFont() {
+        if (id >= 0) {
+            QFontDatabase::removeApplicationFont(id);
+        }
+    }
+    UnevenDigitsFont(const UnevenDigitsFont&) = delete;
+    UnevenDigitsFont& operator=(const UnevenDigitsFont&) = delete;
+    int id = -1;
+    QString family;
+};
 
 VideoInfo video(const std::string& name, int width, int height, long long frames) {
     VideoInfo info;
@@ -895,7 +907,8 @@ TEST_F(FramePanelTest, TheLoopRowSaysWhatItLoops) {
 // number, the largest but not the widest: "108" is wider than "119", so at
 // frame 108 the tick box grew and the centred row moved.
 TEST_F(FramePanelTest, TheLoopRowKeepsItsWidthInAFontWithUnevenDigits) {
-    const QString family = uneven_digits_family();
+    const UnevenDigitsFont uneven;
+    const QString& family = uneven.family;
     if (family.isEmpty()) {
         GTEST_SKIP() << "no font with digits of different widths found";
     }
