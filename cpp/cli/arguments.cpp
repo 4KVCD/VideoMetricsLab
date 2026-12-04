@@ -2478,7 +2478,9 @@ Parser inspect_parser(InspectArguments& inspect) {
         {{}, "VIDEO", Nargs::one_or_more, true,
          [&inspect](const std::vector<std::string>& values) { inspect.videos = values; }},
         option({"--keyframes"},
-               [&inspect](const std::string& value) { inspect.keyframes = int_in(value, IntRange{0, 1000}); }),
+               [&inspect](const std::string& value) {
+                   inspect.keyframes = int_in(value, IntRange{0, 1000, InspectArguments{}.keyframes});
+               }),
         option({"--json"}, [&inspect](const std::string& value) { inspect.json_path = value; }),
     };
     add_profile_options(parser, inspect.profile, false);
@@ -2487,17 +2489,21 @@ Parser inspect_parser(InspectArguments& inspect) {
 
 // The describe command's parser, keeping what it reads in `describe`.
 Parser describe_parser(DescribeArguments& describe) {
-    return Parser{{help(std::string(describe_usage) + with_exit_codes(describe_sections, "describe", false)),
-                   option({"--json"}, [&describe](const std::string& value) { describe.json_path = value; })},
-                  {}};
+    Parser parser;
+    parser.actions = {
+        help(std::string(describe_usage) + with_exit_codes(describe_sections, "describe", false)),
+        option({"--json"}, [&describe](const std::string& value) { describe.json_path = value; }),
+    };
+    return parser;
 }
 
 // The devices command's parser, keeping what it reads in `devices`.
 Parser devices_parser(DevicesArguments& devices) {
-    Parser parser{
-        {help(std::string(devices_usage) + with_exit_codes(devices_sections, "devices", false)),
-         option({"--json"}, [&devices](const std::string& value) { devices.json_path = value; })},
-        {}};
+    Parser parser;
+    parser.actions = {
+        help(std::string(devices_usage) + with_exit_codes(devices_sections, "devices", false)),
+        option({"--json"}, [&devices](const std::string& value) { devices.json_path = value; }),
+    };
     add_profile_options(parser, devices.profile, false);
     return parser;
 }

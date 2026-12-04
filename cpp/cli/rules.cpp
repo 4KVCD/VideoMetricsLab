@@ -12,22 +12,22 @@ namespace {
 using Names = std::vector<std::string_view>;
 
 ArgumentRule only_with_options(Names arguments, Names options, std::string_view message) {
-    return {RuleKind::only_with, std::move(arguments), std::move(options), {}, {}, -1, -1, message};
+    return {RuleKind::only_with, std::move(arguments), std::move(options), {}, {}, -1, -1, message, {}};
 }
 ArgumentRule only_with_actions(Names arguments, Names actions, std::string_view message) {
-    return {RuleKind::only_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message};
+    return {RuleKind::only_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message, {}};
 }
 ArgumentRule not_with_options(Names arguments, Names options, std::string_view message) {
-    return {RuleKind::not_with, std::move(arguments), std::move(options), {}, {}, -1, -1, message};
+    return {RuleKind::not_with, std::move(arguments), std::move(options), {}, {}, -1, -1, message, {}};
 }
 ArgumentRule not_with_actions(Names arguments, Names actions, std::string_view message) {
-    return {RuleKind::not_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message};
+    return {RuleKind::not_with, std::move(arguments), {}, std::move(actions), {}, -1, -1, message, {}};
 }
 ArgumentRule required_unless(std::string_view argument, Names options, std::string_view message) {
-    return {RuleKind::required_unless, {argument}, std::move(options), {}, {}, -1, -1, message};
+    return {RuleKind::required_unless, {argument}, std::move(options), {}, {}, -1, -1, message, {}};
 }
 ArgumentRule count(std::string_view argument, Names actions, int min, int max, std::string_view message) {
-    return {RuleKind::count, {argument}, {}, std::move(actions), {}, min, max, message};
+    return {RuleKind::count, {argument}, {}, std::move(actions), {}, min, max, message, {}};
 }
 
 // The options --segments shapes, each only with it: the first four, and with `written` the files of them;
