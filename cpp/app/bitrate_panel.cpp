@@ -61,7 +61,8 @@ QString entry_name(const BitrateEntry& entry) {
 enum Column { col_use, col_file, col_media, col_duration, col_frames, col_average, col_minimum, col_maximum, col_status };
 
 const char* const hover_hint =
-    N_("Hover over the plot to inspect values. Scroll to zoom, drag to pan, and double-click to reset.");
+    N_("Hover over the plot to inspect values. Scroll to zoom, drag to pan, Shift+drag to select frames, "
+       "and double-click to reset.");
 const char* const calculate_tooltip = N_("Calculate bitrate for videos with the Use checkbox checked.");
 
 // The dots' colours, by FrameType (ChartSeries::mark_colors).

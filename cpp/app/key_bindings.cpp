@@ -387,10 +387,22 @@ QString refused_key(const QKeySequence& keys, KeyGroup group) {
     const int code = combination.key();
     const QString named = keys.toString(QKeySequence::NativeText);
     // The window's own: moving the focus and between tabs, closing,
-    // pressing, the text boxes' editing keys, and the developers' keys
-    // (dev_tools.h, a branch of their own).
+    // pressing, the menus' keys (the graphs', the tables' and the Save
+    // buttons' context menus; Alt+Down opens a Save button's or a drop-down's
+    // list), the system's window keys, the text boxes' editing keys, and the
+    // developers' keys (dev_tools.h, a branch of their own).
+#ifdef Q_OS_MACOS
+    // Command (Qt's Control there) with Q quits, W closes, H hides, M minimizes.
+    const bool system_key = modifiers == Qt::ControlModifier &&
+                            (code == Qt::Key_Q || code == Qt::Key_W || code == Qt::Key_H || code == Qt::Key_M);
+#else
+    // Alt+F4 closes the window, Alt+Space opens its window menu.
+    const bool system_key = modifiers == Qt::AltModifier && (code == Qt::Key_F4 || code == Qt::Key_Space);
+#endif
     const bool own_key = code == Qt::Key_Tab || code == Qt::Key_Backtab || code == Qt::Key_Escape ||
-                         code == Qt::Key_Return || code == Qt::Key_Enter ||
+                         code == Qt::Key_Return || code == Qt::Key_Enter || code == Qt::Key_Menu || system_key ||
+                         (modifiers == Qt::ShiftModifier && code == Qt::Key_F10) ||
+                         (modifiers == Qt::AltModifier && code == Qt::Key_Down) ||
                          // Settings' sections, Metric Graphs' metrics (pass_ctrl_tab_up)
                          (modifiers == Qt::ControlModifier && (code == Qt::Key_PageDown || code == Qt::Key_PageUp)) ||
                          std::any_of(dev::keys().begin(), dev::keys().end(),

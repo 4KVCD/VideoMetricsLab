@@ -107,6 +107,17 @@ QString refused_key(const QKeySequence& keys, KeyGroup group);
 std::optional<std::string> clashing_action(std::string_view id, const QKeySequence& keys,
                                            const KeyBindings& bindings);
 
+// The window's next-tab key, Ctrl+Tab (Control+Tab on macOS, where Command+Tab
+// is the system's app switcher: QuietTabWidget); `back`: with Shift.
+inline QKeySequence next_tab_keys(bool back) {
+#ifdef Q_OS_MACOS
+    const Qt::KeyboardModifiers held = back ? Qt::MetaModifier | Qt::ShiftModifier : Qt::MetaModifier;
+#else
+    const Qt::KeyboardModifiers held = back ? Qt::ControlModifier | Qt::ShiftModifier : Qt::ControlModifier;
+#endif
+    return QKeySequence(QKeyCombination(held, Qt::Key_Tab));
+}
+
 // Keys as the system names them ("Ctrl+O, Ctrl+P", in the window's language).
 QString keys_text(const std::vector<QKeySequence>& keys);
 // A key as Video Compare shows it on screen: the arrows as arrows, Space by

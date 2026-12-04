@@ -119,10 +119,10 @@ calculated in resolution tests.
    worst first, Weak segments in time). Video Compare's **Previous worst**
    and **Next worst** follow Worst frames as it is sorted.
 
-   Click a row to mark it on the graph; double-click it to see it in Video
-   Compare (a segment at its worst frame by the metric shown, with Video
-   Compare's **Weak segments** stepping through the segments as these rules
-   find them). Point at the
+   Click a row to mark it on the graph; double-click it (or press Enter on
+   it) to see it in Video Compare (a segment at its worst frame by the
+   metric shown, with Video Compare's **Weak segments** stepping through the
+   segments as these rules find them). Point at the
    graph and **Details**, under the conditions, tells the frame there: its
    time, its place among the worst frames, the weak segment it is in and the
    conditions that hold on it, and every metric's score (a worst frame's dot
@@ -660,6 +660,43 @@ line](#command-line)), as these settings say: to the services on, with the
 message built here, for the outcomes and run lengths ticked. On macOS and
 Linux it sends it with the system's `curl`.
 
+### Keyboard and mouse
+
+**F1** lists the keys as they are now, by where they work: every key that
+can be changed, and the tab and graph keys that can't. Settings > Shortcuts
+changes them: double-click a key, or press Enter or F2 on it, then press the
+new one (Delete or Backspace takes it away, Esc keeps it). A key the window
+keeps for itself can't be given: Tab, Esc, Enter, Ctrl+Tab, Ctrl+PgDn and
+Ctrl+PgUp, the Menu key, Shift+F10 and Alt+Down, the system's window keys
+(Alt+F4 and Alt+Space on Windows; Command+Q, W, H and M on macOS), and the
+text boxes' editing keys (Copy, Paste and the like). Nor can one another
+action already has where both would work, nor, outside Video Compare and the
+graphs, a key without Ctrl or Alt (other than a function key, Delete, Insert
+or Pause), which would stop typing in text boxes. **Enable keyboard
+shortcuts** turns the window-wide ones off (Add files, Calculate metrics, the
+tabs' Ctrl+1 to Ctrl+8, and the rest), and Delete in the test videos' table;
+the keys that can't be changed, the graphs' keys and
+Video Compare's keys still work. A button with a key names it in its
+tooltip. On macOS, Ctrl in these keys is Command, except in Control+Tab.
+
+- **Ctrl+Tab** and **Ctrl+Shift+Tab** (on macOS, Control+Tab and
+  Control+Shift+Tab) go to the next and previous tab. **Ctrl+PgDn** and
+  **Ctrl+PgUp** step through the shown tab's own tabs: Settings' sections,
+  and the metrics of Metric Graphs, Worst Frames and Video Compare.
+- On a graph (Metric Graphs, Worst Frames, the Bitrate Viewer), once clicked
+  or reached with Tab: the arrows move the cursor a frame, Shift and the
+  arrows ten frames, Home and End to the first and last frame, PgUp and PgDn
+  the graph's width; + and - zoom, 0 shows the whole graph (all of these
+  unless changed); Esc hides the cursor; the Menu key or
+  Shift+F10 opens its menu. With the mouse, the wheel zooms, a drag pans,
+  Shift+drag selects frames (Metric Graphs and the Bitrate Viewer), and a
+  double-click shows the whole graph again.
+- In Worst Frames' lists, Enter opens the selected row in Video Compare, as
+  a double-click does.
+- In Video Compare, see [Compare without calculating](#compare-without-calculating).
+- On a Save button with an arrow, the arrow (or Alt+Down, the Menu key or
+  Shift+F10 on it, or a right-click) opens its other ways to save.
+
 ### AV2 videos
 
 AV2, AOM's codec after AV1 (not yet final), is decoded by splot, an AV2
@@ -812,7 +849,15 @@ Load a reference and encodes, then open **Video Compare**. Metric scores are
 optional. Use still mode for frame inspection or playback mode for motion.
 
 - Hold **S** to show the source; release it to return to the selected encode.
-- Left/right switches encodes; Space toggles playback.
+- Left/right switches encodes; Space toggles playback; **,** and **.** step
+  a frame back and forward.
+- These keys, and the ones below, are the defaults: Settings > Shortcuts
+  changes them, and the line under the video names the keys in use. The
+  mouse on the video does what that page's **The mouse on Video Compare's
+  video** says: by default the wheel steps frames, Ctrl+wheel zooms,
+  double-click fits or shows 100%, the middle button held shows the source,
+  and the back and forward buttons switch encodes. A click does nothing
+  unless given something there.
 - Use the frame/timestamp controls to select a position.
 - **Zoom** shows the frame fitted to the window, or at a size you choose or type in:
   100% is the video's own pixels. Drag a zoomed frame to move it.

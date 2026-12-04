@@ -1871,6 +1871,37 @@ TEST_F(GraphPanelTest, TabReachesTheChart) {
     }
 }
 
+// A metric's page built when first shown has its graph in Tab's order where
+// it is read, right after the graph's Save button, as the first page's is:
+// made after the window, it came last, after the status line.
+TEST_F(GraphPanelTest, APageBuiltLaterHasItsGraphAfterSaveGraphInTabOrder) {
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* panel_owned = new GraphPanel(&colors, test_session().writes(), exports, host);
+    GraphPanel& panel = *panel_owned;
+    layout->addWidget(panel_owned);
+    window.resize(1200, 900);
+    window.show();
+    ComparisonResult result = vmaf_result("a.mkv", {80.0F, 81.0F, 82.0F, 83.0F});
+    add_frames(result, "psnr", {0, 1, 2, 3}, {40.0F, 41.0F, 42.0F, 43.0F});
+    panel.add_runs({{shared(std::move(result)), "a", {}}});
+    QApplication::processEvents();
+    for (const std::string key : {"vmaf", "psnr"}) {  // the first page, then one built now
+        SCOPED_TRACE(key);
+        QWidget* chart = &page(panel, key).chart();
+        QWidget* before = chart->previousInFocusChain();
+        while (before != chart && ((before->focusPolicy() & Qt::TabFocus) == 0 || !before->isVisible())) {
+            before = before->previousInFocusChain();
+        }
+        const auto* button = qobject_cast<QAbstractButton*>(before);
+        ASSERT_NE(button, nullptr) << before->metaObject()->className();
+        EXPECT_EQ(button->text().toStdString(), "Save graph");
+    }
+}
+
 // The chart keeps the focus while the metric tabs are laid out again (a run
 // that brings a metric the graphs didn't have): the page stays, and so does
 // the focus on its chart, ringed if it was, with its keys still working.

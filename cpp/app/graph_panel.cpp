@@ -1889,6 +1889,10 @@ void GraphPanel::build_current_page() {
     tabs_->insertTab(index, page, qt_text(metric.label));
     tabs_->setCurrentIndex(index);
     tabs_->blockSignals(blocked);
+    // Tab reaches its graph where it is read: after the graph's Save, before
+    // the bar under it. Made after the window, it came last, after the status
+    // line (Worst Frames and Video Compare place theirs the same way).
+    QWidget::setTabOrder(graph_save_, &page->chart());
     // The runs already shown: lines are added only to the pages there are.
     const MetricPage::Batch batch(*page);
     for (const auto& [id, entry] : entries_) {

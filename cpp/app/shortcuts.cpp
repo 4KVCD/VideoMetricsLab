@@ -108,8 +108,7 @@ void ShortcutsDialog::fill() {
             }
         }
         if (group == KeyGroup::window) {  // Qt's own tab keys
-            row(key_text(QKeySequence(Qt::CTRL | Qt::Key_Tab)) + QStringLiteral(", ") +
-                    key_text(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab)),
+            row(key_text(next_tab_keys(false)) + QStringLiteral(", ") + key_text(next_tab_keys(true)),
                 app::tr("Next or previous tab"));
             row(key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
                     key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp)),

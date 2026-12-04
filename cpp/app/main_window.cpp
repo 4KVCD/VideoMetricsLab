@@ -1209,6 +1209,9 @@ void MainWindow::use_keyboard_shortcuts() {
     tip(cancel_button_, "cancel");
     tip(tab_export_button_, "export_all");
     tip(remove_selected_button_, "remove_selected");
+    if (settings_panel_ != nullptr) {  // built when first shown (settings_panel)
+        tip(settings_panel_->shortcuts_list_button, "shortcuts");
+    }
 }
 
 void MainWindow::show_shortcuts() {
@@ -1242,6 +1245,7 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
+    use_keyboard_shortcuts();  // its Keyboard shortcuts button's tooltip names F1
     // Turned on: Worst Frames and Video Compare take Metric Graphs' metric
     // (the one remembered).
     connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this, [this] {
