@@ -81,7 +81,7 @@ struct Presenter {
 };
 
 // The shader's constants, as native/d3d11_tonemap.cpp's present_constants
-// makes them: `source` the part drawn in the picture's pixels, `width` and
+// makes them, less its `picture`: `source` the part drawn in the picture's pixels, `width` and
 // `height` its buffer's.
 void make_constants(float* k, float width, float height, const float* source, const float* to_rgb,
                     const float* shading) {

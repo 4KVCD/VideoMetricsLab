@@ -38,7 +38,7 @@ enum class NativeShading { none, sdr, hdr };
 NativeShading native_shading_mode(const VideoInfo& info, const PreviewColorSettings& colors);
 
 // The shader's parameters for HDR video of `kind` ("HDR10 / PQ" or "HLG") in
-// `primaries`, as vmaf_present_texture takes them: 1 to map to SDR BT.709 or
+// `primaries`, as vmaf_present_frame takes them: 1 to map to SDR BT.709 or
 // 2 to keep HDR as PQ in BT.2020; the transfer, 1 PQ or 2 HLG; the source
 // primaries' luminance weights (3); linear source RGB to the target's by rows
 // (9); 1000 nits mapped to SDR white (HLG's display peak too); SDR white, 100.

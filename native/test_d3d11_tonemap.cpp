@@ -27,7 +27,7 @@ static bool draw(ID3D11Texture2D* frame, int width, int height, const float* to_
     if (FAILED(device->CreateTexture2D(&td,nullptr,&target))) return false;
     if (FAILED(device->CreateRenderTargetView(target.Get(),nullptr,&rtv))) return false;
     float source[4]={0,0,float(width),float(height)};
-    float constants[kConstants]; present_constants(constants,desc,source,to_rgb,shading);
+    float constants[kConstants]; present_constants(constants,desc,nullptr,source,to_rgb,shading);
     D3D11_VIEWPORT viewport={0,0,float(width),float(height),0,1};
     const float clear[4]={0,0,0,1};
     if (FAILED(present_draw(&presenter,rtv.Get(),viewport,views,constants,clear))) return false;

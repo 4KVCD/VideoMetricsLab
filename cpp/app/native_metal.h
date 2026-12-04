@@ -17,7 +17,8 @@ namespace vml::app {
 id<MTLLibrary> native_metal_library(id<MTLDevice> device, NSError** error);
 
 // The presenter's constants, in floats, laid out as the shader's Draw (and
-// as native/d3d11_tonemap.cpp's cbuffer Draw).
+// as native/d3d11_tonemap.cpp's cbuffer Draw, but for its last member,
+// `picture`: a pixel buffer here is the picture's own size).
 constexpr int native_metal_constants = 36;
 
 }  // namespace vml::app
