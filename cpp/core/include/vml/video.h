@@ -140,6 +140,11 @@ struct VideoInfo {
     std::string color_transfer;
     std::string color_primaries;
     std::string chroma_location;
+    // The stream's field order as ffprobe gives it ("progressive", "tt",
+    // "bb", "tb", "bt", "unknown"); empty where it gives none. Read by
+    // vml-cli inspect; not saved (result_json.h) nor handed to a pass's own
+    // process (run_json.h), so empty in what those read back.
+    std::string field_order;
     // The container, or a raw stream's demuxer ("hevc", "h264", ...).
     std::string format_name;
     // How long after the file's start the video's first frame comes, in

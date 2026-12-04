@@ -26,6 +26,7 @@ set(allowed
     "ffprobe cli/arguments.cpp"
     "ffprobe cli/bitrate.cpp"
     "ffprobe cli/compare.cpp"
+    "ffprobe cli/inspect.cpp"
     "film_grain_detect app/formatting.cpp"
     "film_grain_detect cli/compare.cpp"
     "job_runner app/main_window.h"

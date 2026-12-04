@@ -23,7 +23,7 @@
 namespace vml {
 
 // The start of every temporary file or folder name the app uses.
-inline constexpr std::array<std::string_view, 9> temp_prefixes{
+inline constexpr std::array<std::string_view, 10> temp_prefixes{
     "videometricslab-perceptual-",  // the pictures of SSIMULACRA2 and Butteraugli on the CPU
     "vml-isolated-",                // a process of its own's folder
     "vmaf_run_",                    // FFmpeg's runs
@@ -33,6 +33,7 @@ inline constexpr std::array<std::string_view, 9> temp_prefixes{
     "vmaf_resample_",
     "vml-vship-pts-",  // FFmpeg's frame timestamps for Vship
     "vml-vmaf-v1-",    // libvmaf's list of features
+    "vml-keyframes-",  // FFmpeg's listing of a video's first keyframes (vml-cli inspect)
 };
 
 // Writes the file `path` through a temporary file beside it, renamed over it

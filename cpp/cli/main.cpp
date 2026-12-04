@@ -27,6 +27,7 @@
 #include "common.h"
 #include "compare.h"
 #include "devices.h"
+#include "inspect.h"
 #include "loop.h"
 #include "saved.h"
 #include "settings_command.h"
@@ -65,6 +66,7 @@ int main(int argc, char** argv) {
                                                : arguments.command == cli::Command::devices ? &arguments.devices.profile
                                                : arguments.command == cli::Command::align   ? &arguments.align.profile
                                                : arguments.command == cli::Command::stills  ? &arguments.stills.profile
+                                               : arguments.command == cli::Command::inspect ? &arguments.inspect.profile
                                                : arguments.command == cli::Command::saved ||
                                                        arguments.command == cli::Command::report ||
                                                        arguments.command == cli::Command::diff
@@ -122,6 +124,8 @@ int main(int argc, char** argv) {
                 return cli::align(arguments.align, chosen);
             case cli::Command::stills:
                 return cli::stills_at(arguments.stills, chosen);
+            case cli::Command::inspect:
+                return cli::inspect(arguments.inspect, chosen);
             case cli::Command::devices:
                 return cli::devices(chosen.settings, arguments.devices.json_path);
             case cli::Command::settings:

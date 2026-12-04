@@ -1402,6 +1402,44 @@ does by default; a raw video stream (.yuv) can't be read by `stills` yet.
 .\VideoMetricsLab-cli.exe stills reference.mkv release2.mkv --at-file times.txt --size native --out stills
 ```
 
+### A video's facts: inspect
+
+`inspect VIDEO...` shows the facts of each video that decide how the app
+reads it, as the app's own checks find them, for a bug report or for making
+a clip that has the same facts:
+
+- its codec, size, pixel format, container and colour, as the results give
+  them;
+- its frame rate: the stated one, the average, whether it varies (by the
+  app's own rule: soft 3:2 pulldown does not; a raw stream, which has no
+  times, is not said either way), and soft 3:2 pulldown. ffprobe gives some
+  files' average as the stated rate (a Matroska file's, often), so `false`
+  is not proof of a constant rate;
+- whether it is interlaced (its field order), and HDR (PQ or HLG);
+- whether its packets repeat timestamps, asked as scoring asks it (the app
+  then decodes such a video through FFmpeg); `false` also where ffprobe
+  cannot say, and nothing for a raw stream;
+- what kind its first keyframes are (`--keyframes N`, 8 unless given; 0
+  for none), and when each is: `idr`, `recovery_point` (H.264: an I picture
+  with an exact recovery point, as a Blu-ray's are), `cra` (HEVC and VVC:
+  an open GOP's, which may have leading pictures), `bla`, `gdr`, `other`
+  (flagged a keyframe by FFmpeg, but none of those), or `keyframe` for other
+  codecs. The times are on the file's own timeline, as ffprobe's `pts_time`:
+  a cut or an MPEG-TS file need not start at 0. A raw stream's keyframes have
+  no time, and where FFmpeg cannot list them the text says so (the JSON's
+  `keyframes` is null).
+
+The keyframes are copied by FFmpeg, and only they, not decoded.
+`--json FILE` writes the facts as JSON (`-` prints the JSON only;
+`docs/schemas/inspect.schema.json`). The exit code is 0 when every video was
+read, 1 when the JSON file could not be written, 2 for a wrong command and 4
+when a video can't be read (the others are still given).
+
+```powershell
+.\VideoMetricsLab-cli.exe inspect encode.mkv
+.\VideoMetricsLab-cli.exe inspect encodes\*.mkv --keyframes 3 --json -
+```
+
 ### Encoding loops: target and diff
 
 Two commands help a script that encodes, scores and encodes again.

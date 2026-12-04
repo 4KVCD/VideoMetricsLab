@@ -215,6 +215,14 @@ struct DevicesArguments {
     ProfileArguments profile;  // its settings only
 };
 
+// The inspect command's arguments.
+struct InspectArguments {
+    std::vector<std::string> videos;  // files, or patterns
+    int keyframes = 8;                 // --keyframes: how many of each video's first keyframes to list
+    std::optional<std::string> json_path;  // "-" prints the JSON instead of the lines
+    ProfileArguments profile;  // its settings only (FFmpeg's folder)
+};
+
 // The saved command's arguments (list, show or delete the saved results),
 // and the report command's (run files): what to do, its items (IDs, test
 // videos' paths, or run files), and for show and report what to write, in
@@ -282,7 +290,7 @@ struct StillsArguments {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, settings };
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, inspect, settings };
 
 struct Arguments {
     Command command = Command::none;
@@ -296,6 +304,7 @@ struct Arguments {
     BdrateArguments bdrate;
     AlignArguments align;
     StillsArguments stills;
+    InspectArguments inspect;
     SettingsArguments settings;
 };
 
