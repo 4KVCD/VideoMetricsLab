@@ -2842,7 +2842,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         if (const std::optional<std::string> short_run =
                 short_of_its_videos(total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
                                     source, &distorted, environment.ffprobe, cancel)) {
-            throw VmafRunError(*short_run);
+            throw VmafCutShortError(*short_run);
         }
     }
 
@@ -3145,7 +3145,7 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
         if (const std::optional<std::string> short_run =
                 short_of_its_videos(total_frames, compared, range.start, source.fps, options.n_subsample, range,
                                     source, nullptr, environment.ffprobe, cancel)) {
-            throw VmafRunError(*short_run);
+            throw VmafCutShortError(*short_run);
         }
     }
     // Both branches come from the same source, and after the round trip the test

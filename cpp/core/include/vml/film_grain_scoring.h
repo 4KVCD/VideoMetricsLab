@@ -106,10 +106,17 @@ void take_film_grain(VideoInfo& into, const VideoInfo& from);
 // from a decoder that adds other grain or none (FFmpeg's command line for
 // H.274's): the metric is not calculated, rather than calculated without
 // the grain the user asked for. Not a failure of the route: fallbacks pass
-// it on, as they do Cancelled.
+// it on, as they do Cancelled. decode_failed(): the app's decoder, the only
+// one for the pictures, began and could not decode them, rather than
+// declining the video (FailureCause::decode_failed).
 class FilmGrainRefusal : public std::runtime_error {
 public:
-    using std::runtime_error::runtime_error;
+    explicit FilmGrainRefusal(const std::string& message, bool decode_failed = false)
+        : std::runtime_error(message), decode_failed_(decode_failed) {}
+    bool decode_failed() const { return decode_failed_; }
+
+private:
+    bool decode_failed_;
 };
 
 }  // namespace vml

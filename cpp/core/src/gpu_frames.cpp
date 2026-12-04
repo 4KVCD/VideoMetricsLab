@@ -2739,7 +2739,7 @@ void GpuFrameStream::throw_final_if_software_only(const GpuDecodeFailedError& er
         // The only decoder for its pictures: decoding them again by another
         // route would fail the same way. (VVdeC on the CPU is another for
         // vvdec-vulkan's.)
-        throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what());
+        throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what(), true);
     }
 }
 

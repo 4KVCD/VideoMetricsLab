@@ -2687,6 +2687,9 @@ private:
                 throw Cancelled();
             }
             if (gpu_output.metrics.empty()) {
+                if (dynamic_cast<const ComparisonCutShortError*>(&error) != nullptr) {
+                    throw;  // the video's fault, which no route mends: said as it is
+                }
                 if (!gpu_reasons.empty()) {
                     throw PerceptualRunError(failed_on_cpu(cpu_keys.back(), error.what()));
                 }

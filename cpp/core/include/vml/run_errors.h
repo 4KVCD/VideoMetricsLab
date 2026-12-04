@@ -18,6 +18,21 @@ namespace vml {
 // on first, as they are.
 bool ends_the_run(const std::exception& error);
 
+// Why a video's run failed as a whole, where the error that failed it says so by its type: the
+// command line gives each its own code (cli/codes.h), and every other failure is `other`.
+enum class FailureCause {
+    other,
+    // A video's pictures end long before its stated length (ComparisonCutShortError, VmafCutShortError):
+    // a fault of the file.
+    cut_short,
+    // The app's decoder, the only route left for the video's pictures, began decoding them and failed
+    // (FilmGrainRefusal::decode_failed).
+    decode_failed,
+};
+
+// The cause of the error `error` holds (a task's, std::current_exception).
+FailureCause failure_cause(const std::exception_ptr& error);
+
 // Whether the error `error` holds is an `Error` (or one derived from it), for
 // an error a thread kept to hand on (std::current_exception).
 template <class Error>

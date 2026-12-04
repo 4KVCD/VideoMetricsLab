@@ -11,6 +11,7 @@
 
 #include "test_videos.h"
 #include "vml/app_log.h"
+#include "vml/film_grain_scoring.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_v1_gpu.h"
@@ -102,6 +103,24 @@ TEST(Isolated, VshipsProbeChecksOnlyTheGpuChosen) {
     const std::optional<VshipDevice> device = vship_device_from(result.at("device"));
     ASSERT_TRUE(device.has_value()) << result.dump();
     EXPECT_EQ(device->name, "Spare");
+}
+
+// A FilmGrainRefusal from the child is one here, saying whether the app's decoder began and failed
+// (FailureCause::decode_failed) or declined the video.
+TEST(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
+    set_isolation_program(std::filesystem::path(VML_CLI));
+    {  // false is the default, and goes the same way
+        const bool decode_failed = true;
+        try {
+            run_isolated("test-film-grain-refusal", "the test",
+                         nlohmann::json{{"message", "refused"}, {"decode_failed", decode_failed}}, {}, CancelToken());
+            ADD_FAILURE() << "no refusal";
+        } catch (const FilmGrainRefusal& refusal) {
+            EXPECT_STREQ(refusal.what(), "refused");
+            EXPECT_EQ(refusal.decode_failed(), decode_failed);
+        }
+    }
+    set_isolation_program(std::nullopt);
 }
 
 // The child's messages come back in order, then its result and the file it

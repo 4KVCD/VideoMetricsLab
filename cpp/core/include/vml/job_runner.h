@@ -34,6 +34,7 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/options.h"
 #include "vml/results.h"
+#include "vml/run_errors.h"
 #include "vml/run_record.h"
 #include "vml/video.h"
 #include "vml/vship_run.h"
@@ -279,7 +280,10 @@ struct RunEvents {
     // a video a cancel stopped after some of them finished.
     std::function<void(std::size_t index, const ComparisonResult& result)> job_finished;
     // Why the video failed, and the end of the tool's error output.
-    std::function<void(std::size_t index, const std::string& message, const std::string& stderr_tail)> job_failed;
+    // `cause`: what the error that failed it says by its type (run_errors.h).
+    std::function<void(std::size_t index, const std::string& message, const std::string& stderr_tail,
+                       FailureCause cause)>
+        job_failed;
     // Some of the video's tasks failed and the others finished: the finished
     // metrics are the result.
     std::function<void(std::size_t index, const ComparisonResult& result, const std::string& message,

@@ -159,6 +159,7 @@ public:
     // Whether the error was a film grain refusal (FilmGrainRefusal), which
     // the parent's fallbacks pass on rather than trying another route.
     bool film_grain_refused = false;
+    bool decode_failed = false;  // ... and the app's decoder could not decode the pictures (decode_failed())
     // Where the error was a pass whose metrics did not fit (MemoryShort):
     // whether in the GPU's memory, else the PC's.
     std::optional<bool> memory_short_on_gpu;
@@ -248,6 +249,7 @@ void ChildConversation::take(const std::string& text) {
         failure = message["error"].is_string() ? message["error"].get<std::string>() : message["error"].dump();
         size_changed = message.value("size_changed", false);
         film_grain_refused = message.value("film_grain_refused", false);
+        decode_failed = message.value("decode_failed", false);
         if (const auto memory = message.find("memory_short"); memory != message.end() && memory->is_boolean()) {
             memory_short_on_gpu = memory->get<bool>();
         }
@@ -339,7 +341,7 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
             throw VideoSizeChanged(*conversation.failure, conversation.changed_video, conversation.changed_size);
         }
         if (conversation.film_grain_refused) {
-            throw FilmGrainRefusal(*conversation.failure);
+            throw FilmGrainRefusal(*conversation.failure, conversation.decode_failed);
         }
         if (conversation.memory_short_on_gpu) {
             throw MemoryShort({*conversation.memory_short_on_gpu, *conversation.failure});
@@ -460,6 +462,9 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
                 << request.value("file", "") << "\n"
                 << platform::path_text(std::filesystem::current_path());
             result = request;
+        } else if (task == "test-film-grain-refusal") {
+            // For the tests: a FilmGrainRefusal, which comes back as one, with whether decoding failed.
+            throw FilmGrainRefusal(request.value("message", ""), request.value("decode_failed", false));
         } else if (task == "test-fault") {
             // For the tests: a real crash, which the process reports before
             // it ends: an access violation on Windows, an abort elsewhere
@@ -505,7 +510,8 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
         send_isolated_message(message);
         exit_code = 1;
     } catch (const FilmGrainRefusal& error) {
-        send_isolated_message({{"error", error.what()}, {"film_grain_refused", true}});
+        send_isolated_message(
+            {{"error", error.what()}, {"film_grain_refused", true}, {"decode_failed", error.decode_failed()}});
         exit_code = 1;
     } catch (const MemoryShort& error) {
         send_isolated_message({{"error", error.what()}, {"memory_short", error.gpu()}});

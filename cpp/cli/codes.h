@@ -19,7 +19,11 @@ inline constexpr const char* no_metric = "no_metric";          // none of the me
 inline constexpr const char* aligned_by_content = "aligned_by_content";
 inline constexpr const char* not_aligned = "not_aligned";
 inline constexpr const char* not_comparable = "not_comparable";  // the pair cannot be compared (lengths differ...)
-inline constexpr const char* run_failed = "run_failed";        // its run failed as a whole
+inline constexpr const char* run_failed = "run_failed";        // its run failed as a whole (but as below)
+// Its run failed as a whole because its pictures end long before its stated length, or because the app's
+// decoder, the only route left for them, began decoding them and failed (FailureCause).
+inline constexpr const char* cut_short = "cut_short";
+inline constexpr const char* decode_failed = "decode_failed";
 inline constexpr const char* timed_out = "timed_out";          // --video-timeout stopped it (also a metric's)
 inline constexpr const char* reference_unreadable = "reference_unreadable";
 inline constexpr const char* no_test_video = "no_test_video";  // a --batch reference's rows find only it
