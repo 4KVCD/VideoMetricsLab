@@ -6,6 +6,7 @@
 
 #include "common.h"
 #include "compare.h"
+#include "exit_codes.h"
 #include "vml/metrics.h"
 #include "vml/python_json.h"
 #include "vml/python_text.h"
@@ -178,12 +179,10 @@ HelpFacts read_help(std::string_view help) {
         facts.usage += (facts.usage.empty() ? "" : "\n") + lines[at];
     }
     enum class Section { description, arguments, other } section = Section::description;
-    bool in_exit_codes = false;
     for (; at < lines.size(); ++at) {
         const std::string& line = lines[at];
         const std::string_view text = python_strip(line);
         if (text.empty()) {
-            in_exit_codes = false;
             if (section == Section::description && !facts.description.empty()) {
                 section = Section::other;  // the description is its first paragraph
             }
@@ -192,12 +191,6 @@ HelpFacts read_help(std::string_view help) {
         if (line[0] != ' ') {
             if (line == "positional arguments:" || line == "options:") {
                 section = Section::arguments;
-            } else if (line.starts_with("exit codes:")) {
-                section = Section::other;
-                in_exit_codes = true;
-                facts.exit_codes = std::string(python_strip(line.substr(11)));
-            } else if (in_exit_codes) {
-                facts.exit_codes += " " + std::string(text);
             } else if (section == Section::description) {
                 facts.description += (facts.description.empty() ? "" : " ") + std::string(text);
             } else {
@@ -294,7 +287,14 @@ Json describe_json() {
         }
         command["exclusive"] = std::move(exclusive);
         command["one_required"] = facts.one_required;
-        command["exit_codes"] = help.exit_codes.empty() ? Json(nullptr) : Json(help.exit_codes);
+        const CommandExitCodes& codes = exit_codes_of(name);
+        Json exit_list = Json::array();
+        for (const ExitCodeFact& fact : codes.codes) {
+            exit_list.push_back(Json{{"code", fact.code}, {"when", std::string(fact.when)}});
+        }
+        command["exit_codes"] = std::move(exit_list);
+        // Which is given where more than one applies, as the code decides it; null where it gives only one.
+        command["exit_codes_order"] = codes.first.empty() ? Json(nullptr) : Json(std::string(codes.first));
         commands.push_back(std::move(command));
     }
     document["commands"] = std::move(commands);

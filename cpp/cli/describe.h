@@ -50,8 +50,7 @@ std::span<const DocumentFact> document_facts();
 // its description (the paragraph after the usage), each argument's entry
 // under "positional arguments:" and "options:" (its option strings or
 // name, the value it takes as shown, and its text: one entry may list
-// several options alike, "--cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}"),
-// and its exit codes' paragraph where it has one ("exit codes: ...").
+// several options alike, "--cambi-on {gpu,cpu}, --ciede2000-on {gpu,cpu}").
 struct HelpEntry {
     std::vector<std::string> names;
     std::string value;  // "FILE", "{on,off}"; empty for a flag or a positional
@@ -61,7 +60,6 @@ struct HelpFacts {
     std::string usage;
     std::string description;
     std::vector<HelpEntry> entries;
-    std::string exit_codes;
 };
 HelpFacts read_help(std::string_view help);
 
