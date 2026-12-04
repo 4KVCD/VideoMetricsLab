@@ -369,6 +369,22 @@ TEST(GpuFrames, TellsFfmpegsTimestampWarningsFromItsNoteOfNone) {
         "[in#0 @ 000001] st: 0 edit list 1 Cannot find an index entry before timestamp: 2560."));
 }
 
+// FFmpeg's warning, as a video's note gives it, without the address that
+// made two runs of one build differ.
+TEST(GpuFrames, AnFfmpegLineLosesItsContextsAddress) {
+    EXPECT_EQ(without_log_context("[data @ 00000272b96cd040] Application provided invalid, non monotonically "
+                                  "increasing dts to muxer in stream 0: 167 >= 167"),
+              "Application provided invalid, non monotonically increasing dts to muxer in stream 0: 167 >= 167");
+    EXPECT_EQ(without_log_context("[vost#0:0/rawvideo @ 0x6000] [enc:rawvideo @ 0x7000] Late"), "Late");
+    EXPECT_EQ(without_log_context("[error] no context"), "[error] no context");
+    EXPECT_EQ(without_log_context("[h264 @ 0000a] [error] x"), "[error] x");
+    EXPECT_EQ(without_log_context("[data @ 00000272b96cd040]"), "");
+    // A bracket later in the line is the text's, whatever it holds.
+    EXPECT_EQ(without_log_context("[a @ 1]text [b] more"), "[a @ 1]text [b] more");
+    EXPECT_EQ(without_log_context("[notctx]x [c @ d] real text"), "[notctx]x [c @ d] real text");
+    EXPECT_EQ(without_log_context("Invalid timestamps stream=0"), "Invalid timestamps stream=0");
+}
+
 // Each video by its GPU's decoder or the software decoder, as the Python app
 // chooses. With the software decoder not bundled (or VML_SOFTWARE_DECODE
 // set to ffmpeg) everywhere, and bundled where it is.

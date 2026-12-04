@@ -432,6 +432,10 @@ private:
 // unless it is one LeadingPictures skips.
 bool warns_of_changed_timestamps(std::string_view line);
 
+// A line of FFmpeg's log without the contexts before it ("[data @
+// 00000272b96cd040] "), whose addresses differ from run to run.
+std::string_view without_log_context(std::string_view line);
+
 // The check of a decoder's pictures against the packets it was fed: they
 // must come out in timestamp order, each the next packet's (every packet
 // stamped earlier has had its picture), and at the end every packet must

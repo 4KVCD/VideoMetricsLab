@@ -1035,7 +1035,9 @@ private:
     // messages, and its first warning about timestamps noted.
     void note_error_line(std::string_view written) {
         const std::string text = replace_invalid_utf8(written);
-        const std::string line(python_rstrip(text));
+        // Without its context, whose address differs from run to run: the line
+        // can end up in a video's notes, which two runs must give alike.
+        const std::string line(without_log_context(python_rstrip(text)));
         const std::lock_guard lock(mutex_);
         if (error_lines_.size() < 50) {
             error_lines_.push_back(line);
@@ -1749,6 +1751,25 @@ LeadingPictures::Verdict LeadingPictures::take(const std::vector<std::uint8_t>& 
     // follow it; any other ends them.
     open_ = *picture == hevc_unit::radl_n || *picture == hevc_unit::radl_r;
     return Verdict::feed;
+}
+
+std::string_view without_log_context(std::string_view line) {
+    // Only brackets that open the line, each a context ("name @ address")
+    // closed by "] ", or ending the line; any other bracket is the text's own.
+    while (line.starts_with('[')) {
+        const std::size_t end = line.find(']');
+        if (end == std::string_view::npos || line.substr(0, end).find(" @ ") == std::string_view::npos) {
+            break;
+        }
+        if (end + 1 == line.size()) {
+            return {};  // only a context
+        }
+        if (line[end + 1] != ' ') {
+            break;
+        }
+        line.remove_prefix(end + 2);
+    }
+    return line;
 }
 
 bool warns_of_changed_timestamps(std::string_view line) {
