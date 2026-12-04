@@ -308,7 +308,8 @@ void RelocateDialog::rewrite() {
     const std::vector<bool> ticks = ticked();
     for (std::size_t i = 0; i < plan_.size(); ++i) {
         PlannedRelocation planned = plan_[i];
-        if (!ticks[i]) {
+        // Asked again: a run waiting for its videos can start by itself while the dialog is open.
+        if (!ticks[i] || (locked_ && locked_(planned.folder))) {
             planned.reference.moves = false;  // not verified(): left as it is
             planned.test.moves = false;
         }

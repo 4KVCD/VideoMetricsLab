@@ -1194,8 +1194,12 @@ void SavedResultsPanel::open_reports() {
 }
 
 bool SavedResultsPanel::locked_by_run(const SavedComparison& saved) const {
-    return run_active_ && (!run_folders_known_ || run_pairs_.contains(pair_key(saved.source, saved.distorted)) ||
-                           run_folders_.contains(run_key(saved.folder)));
+    return folder_locked_by_run(saved.folder) ||
+           (run_active_ && run_pairs_.contains(pair_key(saved.source, saved.distorted)));
+}
+
+bool SavedResultsPanel::folder_locked_by_run(const std::filesystem::path& folder) const {
+    return run_active_ && (!run_folders_known_ || run_folders_.contains(run_key(folder)));
 }
 
 void SavedResultsPanel::relocate_files() {
@@ -1215,10 +1219,11 @@ void SavedResultsPanel::relocate_files() {
     }
     RelocateDialog dialog(this, base(), suggested,
                           [this](const std::filesystem::path& folder) {
+                              // One not listed yet (saved by the run since the list was read) by its folder alone.
                               const auto found = std::find_if(list_.begin(), list_.end(), [&folder](const auto& saved) {
                                   return saved.folder == folder;
                               });
-                              return found != list_.end() && locked_by_run(*found);
+                              return found != list_.end() ? locked_by_run(*found) : folder_locked_by_run(folder);
                           },
                           dialogs_.choose_folder);
     dialog.exec();

@@ -154,6 +154,9 @@ public:
     // not known yet, or its reference and test video are one of the run's
     // pairs, or its folder one of the run's.
     bool locked_by_run(const SavedComparison& saved) const;
+    // The same by a comparison's folder alone (one not listed yet): a run is
+    // on, and its folders are not known yet, or this is one of them.
+    bool folder_locked_by_run(const std::filesystem::path& folder) const;
     // The selected comparisons, read with the scores picked.
     std::vector<LoadedSavedResult> selected_results() const;
     // The weak segment rules the tab bar's Export panel offers, by their
