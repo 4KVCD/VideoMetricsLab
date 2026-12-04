@@ -230,24 +230,47 @@ private:
 
 // Scales the source's pictures down to the test video's size with Direct3D
 // 11's video processor, cropped first, keeping their format and colours.
+//
+// The processor is given only the part of each picture it scales: the crop,
+// copied on the GPU into a texture of its own size (on NV12's and P010's
+// even sizes, so up to a column and a row more). NVIDIA's processor (driver
+// 621.24), scaling down, filters what lies left and right of the source
+// rectangle into the output's first and last columns: a decoder's padding
+// past the picture (FFmpeg's D3D11VA aligns HEVC's textures to 128), or the
+// black bars a crop leaves out. And it takes no texture bound only for
+// shaders, as a picture decoded in software is uploaded (E_INVALIDARG for
+// the input view).
 class Downscaler {
 public:
-    // Pictures `crop` of an `input_width` x `input_height` texture, to
-    // `output` in `format`; throws std::runtime_error when the GPU cannot.
-    // Its colour space is left as it is, the same in and out, so that only
-    // the size changes. Don't tell it HDR10's on both sides: NVIDIA's
-    // processor (driver 616.92) then writes no picture at all.
-    Downscaler(ID3D11Device* device, ID3D11DeviceContext* context, int input_width, int input_height, RECT crop,
-               Size output, DXGI_FORMAT format)
-        : crop_(crop), output_(output) {
+    // Pictures `crop` of a `picture` (width and height from its texture's
+    // top left, even), to `output` in `format`; throws std::runtime_error
+    // when the GPU cannot. Its colour space is left as it is, the same in
+    // and out, so that only the size changes. Don't tell it HDR10's on both
+    // sides: NVIDIA's processor (driver 616.92) then writes no picture at all.
+    Downscaler(ID3D11Device* device, ID3D11DeviceContext* context, Size picture, RECT crop, Size output,
+               DXGI_FORMAT format)
+        : context_(context), picture_(picture), crop_(crop), output_(output), format_(format) {
+        // The crop, widened to even edges, inside the picture: what is copied.
+        box_ = D3D11_BOX{static_cast<UINT>(std::max(0L, crop.left) & ~1L),
+                         static_cast<UINT>(std::max(0L, crop.top) & ~1L),
+                         0,
+                         static_cast<UINT>(std::min<long>(picture.first, (crop.right + 1) & ~1L)),
+                         static_cast<UINT>(std::min<long>(picture.second, (crop.bottom + 1) & ~1L)),
+                         1};
+        if (box_.right <= box_.left || box_.bottom <= box_.top) {
+            throw std::runtime_error("an empty crop");
+        }
+        // The crop in the copy.
+        source_ = RECT{crop.left - static_cast<LONG>(box_.left), crop.top - static_cast<LONG>(box_.top),
+                       crop.right - static_cast<LONG>(box_.left), crop.bottom - static_cast<LONG>(box_.top)};
         if (FAILED(device->QueryInterface(IID_PPV_ARGS(&video_device_))) ||
             FAILED(context->QueryInterface(IID_PPV_ARGS(&video_context_)))) {
             throw std::runtime_error("no Direct3D 11 video processing");
         }
         D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
         content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
-        content.InputWidth = static_cast<UINT>(input_width);
-        content.InputHeight = static_cast<UINT>(input_height);
+        content.InputWidth = box_.right - box_.left;
+        content.InputHeight = box_.bottom - box_.top;
         content.OutputWidth = static_cast<UINT>(output.first);
         content.OutputHeight = static_cast<UINT>(output.second);
         content.InputFrameRate = {1, 1};
@@ -259,7 +282,15 @@ public:
         }
         outputs_ = std::make_shared<UploadTextures>(ComPtr<ID3D11Device>(device),
                                                     D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-        format_ = format;
+        inputs_ = std::make_shared<UploadTextures>(ComPtr<ID3D11Device>(device),
+                                                   D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+    }
+
+    // Whether it was made for pictures like these: a stream may change its
+    // size or depth without its decoder being made again.
+    bool fits(Size picture, RECT crop, DXGI_FORMAT format) const {
+        return picture == picture_ && format == format_ && crop.left == crop_.left && crop.top == crop_.top &&
+               crop.right == crop_.right && crop.bottom == crop_.bottom;
     }
 
     // `texture`'s picture `subresource`, scaled; with the device's lock held.
@@ -267,6 +298,20 @@ public:
         std::shared_ptr<ID3D11Texture2D> output = outputs_->take(output_.first, output_.second, format_);
         if (!output) {
             return nullptr;
+        }
+        D3D11_TEXTURE2D_DESC description{};
+        texture->GetDesc(&description);
+        std::shared_ptr<ID3D11Texture2D> copy;
+        if (box_.left != 0 || box_.top != 0 || description.Width != box_.right || description.Height != box_.bottom ||
+            (description.BindFlags & (D3D11_BIND_DECODER | D3D11_BIND_RENDER_TARGET)) == 0) {
+            copy = inputs_->take(static_cast<int>(box_.right - box_.left), static_cast<int>(box_.bottom - box_.top),
+                                 format_);
+            if (!copy) {
+                return nullptr;
+            }
+            context_->CopySubresourceRegion(copy.get(), 0, 0, 0, 0, texture, subresource, &box_);
+            texture = copy.get();
+            subresource = 0;
         }
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input_view{};
         input_view.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
@@ -283,7 +328,7 @@ public:
         const RECT whole{0, 0, output_.first, output_.second};
         video_context_->VideoProcessorSetStreamFrameFormat(processor_.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         video_context_->VideoProcessorSetStreamAutoProcessingMode(processor_.Get(), 0, FALSE);
-        video_context_->VideoProcessorSetStreamSourceRect(processor_.Get(), 0, TRUE, &crop_);
+        video_context_->VideoProcessorSetStreamSourceRect(processor_.Get(), 0, TRUE, &source_);
         video_context_->VideoProcessorSetStreamDestRect(processor_.Get(), 0, TRUE, &whole);
         video_context_->VideoProcessorSetOutputTargetRect(processor_.Get(), TRUE, &whole);
         D3D11_VIDEO_PROCESSOR_STREAM stream{};
@@ -296,14 +341,20 @@ public:
     }
 
 private:
+    ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11VideoDevice> video_device_;
     ComPtr<ID3D11VideoContext> video_context_;
     ComPtr<ID3D11VideoProcessorEnumerator> enumerator_;
     ComPtr<ID3D11VideoProcessor> processor_;
     std::shared_ptr<UploadTextures> outputs_;
+    // The crops copied to their own size, for the processor.
+    std::shared_ptr<UploadTextures> inputs_;
+    Size picture_;
     RECT crop_;
     Size output_;
     DXGI_FORMAT format_ = DXGI_FORMAT_NV12;
+    D3D11_BOX box_{};
+    RECT source_{};
 };
 #else
 // FFmpeg's choice of pictures on macOS: VideoToolbox's, for 4:2:0 video of 8
@@ -1009,9 +1060,9 @@ void copy_rows(std::uint8_t* target, std::size_t target_pitch, const std::uint8_
 
 // Writes `frame`'s picture, in 4:2:0 with three planes or two, into NV12's
 // or P010's two planes at `luma` and `chroma`, `pitch` and `chroma_pitch`
-// bytes a row.
-bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
-                  std::size_t chroma_pitch) {
+// bytes a row (write_planes, below, fills their even sizes' edge).
+bool copy_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
+                 std::size_t chroma_pitch) {
     const int width = frame->width;
     const int height = frame->height;
     const int chroma_width = (width + 1) / 2;
@@ -1060,6 +1111,18 @@ bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma
         return true;
     }
     return false;
+}
+
+// copy_planes, and the luma plane's even size filled (fill_odd_edges).
+bool write_planes(const AVFrame* frame, std::uint8_t* luma, std::uint8_t* chroma, std::size_t pitch,
+                  std::size_t chroma_pitch) {
+    if (!copy_planes(frame, luma, chroma, pitch, chroma_pitch)) {
+        return false;
+    }
+    const auto format = static_cast<AVPixelFormat>(frame->format);
+    const std::size_t sample = format == AV_PIX_FMT_P010LE || format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
+    fill_odd_edges(luma, pitch, frame->width, frame->height, sample);
+    return true;
 }
 
 // Frees an AVFrame it owns.
@@ -1824,15 +1887,23 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
 #else
     const std::lock_guard lock(video_.device_->lock());
     try {
+        D3D11_TEXTURE2D_DESC description{};
+        made.texture->GetDesc(&description);
+        const std::optional<CropBox>& crop = video_.comparison_.source_crop;
+        const RECT area = crop ? RECT{crop->x, crop->y, crop->x + crop->w, crop->y + crop->h}
+                               : RECT{0, 0, frame->width, frame->height};
+        // The picture, rounded up to NV12's and P010's even sizes: the
+        // column or row that adds is decoded, or, uploaded, the edge
+        // repeated (fill_odd_edges).
+        const Size picture{std::min(static_cast<int>(description.Width), (frame->width + 1) & ~1),
+                           std::min(static_cast<int>(description.Height), (frame->height + 1) & ~1)};
+        if (decoding_->downscaler && !decoding_->downscaler->fits(picture, area, description.Format)) {
+            decoding_->downscaler.reset();  // the stream changed its size or depth
+        }
         if (!decoding_->downscaler) {
-            D3D11_TEXTURE2D_DESC description{};
-            made.texture->GetDesc(&description);
-            const std::optional<CropBox>& crop = video_.comparison_.source_crop;
-            const RECT area = crop ? RECT{crop->x, crop->y, crop->x + crop->w, crop->y + crop->h}
-                                   : RECT{0, 0, frame->width, frame->height};
-            decoding_->downscaler = std::make_unique<Downscaler>(
-                video_.device_->device(), video_.device_->context(), static_cast<int>(description.Width),
-                static_cast<int>(description.Height), area, *video_.scale_to_, description.Format);
+            decoding_->downscaler =
+                std::make_unique<Downscaler>(video_.device_->device(), video_.device_->context(), picture, area,
+                                             *video_.scale_to_, description.Format);
         }
         if (std::shared_ptr<ID3D11Texture2D> scaled = decoding_->downscaler->scale(made.texture, made.subresource)) {
             made.texture = scaled.get();
@@ -1841,6 +1912,8 @@ void FfmpegNativeVideo::Session::scale_down(const AVFrame* frame, NativeFrame& m
             made.height = video_.scale_to_->second;
             made.prepared = true;
             made.keep = std::move(scaled);
+        } else {
+            decoding_->downscale_failed = true;  // shown at its own size from now on, not tried each frame
         }
     } catch (const std::exception&) {
         decoding_->downscale_failed = true;
@@ -1880,6 +1953,24 @@ void FfmpegNativeVideo::Session::report(const NativeFrame& made) {
     }
     const std::lock_guard lock(video_.mutex_);
     video_.status_ = details.join(QString::fromUtf8(" \xC2\xB7 "));
+}
+
+void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample) {
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    if (width % 2 != 0) {
+        const std::size_t last = sample * static_cast<std::size_t>(width - 1);
+        for (int row = 0; row < height; ++row) {
+            std::uint8_t* line = luma + pitch * static_cast<std::size_t>(row);
+            std::memcpy(line + last + sample, line + last, sample);
+        }
+    }
+    if (height % 2 != 0) {
+        // After the column: the row's copy has it too.
+        std::memcpy(luma + pitch * static_cast<std::size_t>(height), luma + pitch * static_cast<std::size_t>(height - 1),
+                    sample * static_cast<std::size_t>((width + 1) & ~1));
+    }
 }
 
 }  // namespace vml::app

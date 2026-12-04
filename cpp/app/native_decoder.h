@@ -43,6 +43,13 @@ constexpr std::size_t decoder_ready_frames = 1;
 constexpr std::size_t pool_kept_frames = 5;
 constexpr std::size_t presenter_waiting_frames = 2;
 
+// A software-decoded picture of an odd width or height is written into
+// NV12's or P010's even sizes, one column or row larger: this repeats the
+// picture's last luma column and row (`sample` bytes a sample, `pitch` bytes
+// a row) into that one, so that nothing unwritten lies at its edge to be
+// filtered in when it is drawn or scaled. The chroma planes already cover it.
+void fill_odd_edges(std::uint8_t* luma, std::size_t pitch, int width, int height, std::size_t sample);
+
 // A decoded frame on the GPU: a slice of a decoder's texture array, or the
 // upload of a picture decoded in software, in NV12 or P010 (on macOS a
 // VideoToolbox pixel buffer, or one a software picture is written to, in
