@@ -45,6 +45,8 @@ inline constexpr const char* hdr_vmaf_resolution_test = "hdr_vmaf_resolution_tes
 
 // What a note says (`note_codes`).
 inline constexpr const char* gpu_fallback = "gpu_fallback";            // a GPU metric fell back
+// The app's own decoder failed or refused a video, and the pass decoded it another way (fallback_note_code).
+inline constexpr const char* decoder_fallback = "decoder_fallback";
 inline constexpr const char* metric_left_out = "metric_left_out";      // a default metric was left out
 inline constexpr const char* not_applicable = not_applicable_code;    // a metric does not apply to the videos
 inline constexpr const char* colours_taken = "colours_taken";          // a video took the other's colour tags

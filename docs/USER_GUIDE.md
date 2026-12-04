@@ -999,7 +999,9 @@ GPU during the run or because the GPU's check crashed, failed or scored
 wrongly, a note says so and why (in the JSON too, with the video's other
 notes). A Vship pass whose FFmpeg fails to give it the videos' frames is
 first made once more with the app's own Vship, with no note: only a second failure
-falls back. The app lists the fallbacks under **GPU fallbacks** in the
+falls back. When the app's own decoder fails on or refuses a video (an
+interlaced one, say) and FFmpeg decodes it instead, a note says that too
+(`decoder_fallback`). The app lists the fallbacks under **Fallbacks** in the
 tooltip of the video's name.
 
 Options left out take the app's settings, as the window last saved them,

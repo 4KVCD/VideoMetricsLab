@@ -132,11 +132,13 @@ RunCounts WindowRun::counts() const {
 
 void WindowRun::note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks) {
     // A task's status saying that a GPU route failed and its metrics went
-    // elsewhere, kept for the video's row: its line shows it only until the
-    // next step. Kept as the engine says it, and translated once, for the
-    // row: the same status comes with every progress report until the next.
+    // elsewhere, or that the app's own decoder failed or refused a video and
+    // the pass decodes it another way (fallback_note_code), kept for the
+    // video's row: its line shows it only until the next step. Kept as the
+    // engine says it, and translated once, for the row: the same status comes
+    // with every progress report until the next.
     for (const TaskSnapshot& task : tasks) {
-        if (!is_gpu_fallback(task.step.kind)) {
+        if (!fallback_note_code(task.step.kind)) {
             continue;
         }
         std::string note = fallback_note(task.step.text);
@@ -227,7 +229,7 @@ QString WindowRun::end_message(int fallbacks, double now) const {
     // How the run ended and how long it took, such as "Finished in 2:29:51:
     // 1 video failed, 1 with some metrics failed (hover over their names for
     // why)." A video with some metrics failed and the rest scored is counted
-    // apart from a failed video, and one scored whole with a GPU fallback
+    // apart from a failed video, and one scored whole with a fallback
     // apart from both.
     const std::optional<double> took_seconds = elapsed(now);
     const QString took = took_seconds ? QString::fromStdString(format_hms(*took_seconds)) : QString();
@@ -242,7 +244,7 @@ QString WindowRun::end_message(int fallbacks, double now) const {
         issues.append(app::tr("{count} with some metrics failed", {{"count", partly_failed_}}));
     }
     if (fallbacks > 0) {
-        issues.append(app::tr("{count} with a GPU fallback", {{"count", fallbacks}}));
+        issues.append(app::tr("{count} with a fallback", {{"count", fallbacks}}));
     }
     if (issues.isEmpty()) {
         return took_seconds ? app::tr("Done in {time}.", {{"time", took}}) : app::tr("Done.");

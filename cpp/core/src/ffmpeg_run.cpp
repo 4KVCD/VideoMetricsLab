@@ -857,7 +857,7 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
                 logger.warning("vvdec-vulkan failed for " + doing(plan) +
                                "; decoding with VVdeC on the CPU instead: " + std::string(error.what()));
                 if (on_status) {
-                    on_status({decoding_failed_status(error, "with VVdeC on the CPU")});
+                    on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
                 }
                 turn_off_vvdec(error.what(), on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
@@ -865,7 +865,7 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
             logger.warning("Decoding for " + (plan.backend == "cpu" ? metric_names(plan) : "VMAF on the GPU") +
                            " failed; decoding through FFmpeg instead: " + error.what());
             if (on_status) {
-                on_status({decoding_failed_status(error, "through FFmpeg")});
+                on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
             }
             distrust_failed_decoder(error, on_status);
         }
@@ -1599,6 +1599,16 @@ std::string resolve_run_models(VmafOptions& options, int width, int height) {
 }
 
 }  // namespace
+
+std::optional<std::string> fallback_note_code(StatusKind kind) {
+    if (is_gpu_fallback(kind)) {
+        return "gpu_fallback";
+    }
+    if (kind == StatusKind::decoder_fallback) {
+        return "decoder_fallback";
+    }
+    return std::nullopt;
+}
 
 std::string fallback_note(const std::string& status_text) {
     constexpr std::string_view ellipsis = "\xE2\x80\xA6";

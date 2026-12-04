@@ -79,7 +79,7 @@ TEST(WindowRun, SaysHowTheRunEnded) {
     run.job_failed();
     run.job_partly_failed();
     EXPECT_EQ(run.end_message(1, 5.0),
-              "Finished in 0:00:05: 1 video failed, 1 with some metrics failed, 1 with a GPU fallback (hover over "
+              "Finished in 0:00:05: 1 video failed, 1 with some metrics failed, 1 with a fallback (hover over "
               "their names for why).");
     run.note_cancelled();
     EXPECT_EQ(run.end_message(0, 5.0), "Canceled after 0:00:05.");

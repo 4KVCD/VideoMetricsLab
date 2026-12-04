@@ -2871,7 +2871,7 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
                 logger.warning("vvdec-vulkan failed in the Vship pass; decoding with VVdeC on the CPU instead: " +
                                std::string(error.what()));
                 if (on_status) {
-                    on_status({decoding_failed_status(error, "with VVdeC on the CPU")});
+                    on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
                 }
                 turn_off_vvdec(error.what(), on_status);
                 vvdec_retried = true;
@@ -2881,7 +2881,7 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
             logger.warning("Decoding in the Vship pass failed; decoding through FFmpeg instead: " +
                            std::string(error.what()));
             if (on_status) {
-                on_status({decoding_failed_status(error, "through FFmpeg")});
+                on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
             }
             distrust_failed_decoder(error, on_status);
             native = false;

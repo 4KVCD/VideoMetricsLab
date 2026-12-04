@@ -52,9 +52,10 @@ public:
         std::vector<int> running;  // in the order they started
         std::set<int> finished;
         std::map<int, std::vector<TaskSnapshot>> tasks;  // the latest state of its tasks
-        // Each video's GPU fallbacks (a GPU route that failed, and where its
-        // metrics went instead), as the engine says them (fallback_note): on
-        // its row once it is over, and counted in the run's end message.
+        // Each video's fallbacks (a GPU route or the app's decoder that
+        // failed, and where its work went instead), as the engine says them
+        // (fallback_note): on its row once it is over, and counted in the
+        // run's end message.
         std::map<int, std::vector<std::string>> fallbacks;
         // Each running task's recent progress on the run's clock, by job,
         // task and pass: (seconds, frames done).
@@ -122,7 +123,7 @@ public:
     // The queue in counts, `running` of them in progress (summary's comment).
     QString summary(int running) const;
     // How the run ended and how long it took, `fallbacks` videos scored whole
-    // with a GPU fallback.
+    // with a fallback.
     QString end_message(int fallbacks, double now) const;
     // The name a video is shown with.
     QString job_label(int index) const;

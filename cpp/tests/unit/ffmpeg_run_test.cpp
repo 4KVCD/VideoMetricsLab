@@ -468,6 +468,25 @@ TEST(FfmpegRun, AFailedGpuDecoderTripsTheRunAndOnlyItsReRunIsNoted) {
     }
 }
 
+// The app's own decoder failing or refusing a video, and the pass decoding it another way, is a note of the
+// video's with its own code (decoder_fallback), as a GPU route that failed is (gpu_fallback): before, only the log
+// said that FFmpeg decoded a video the app's decoders could not take. Its kind goes between processes as the
+// others do, and the other statuses make no note.
+TEST(FfmpegRun, TheAppsDecoderFallingBackIsANoteWithItsOwnCode) {
+    const RunStatus fell{decoding_failed_status(GpuDecodeFailedError("the video is interlaced", "nvidia", false),
+                                                "through FFmpeg"),
+                         StatusKind::decoder_fallback};
+    EXPECT_EQ(fallback_note_code(fell.kind), "decoder_fallback");
+    EXPECT_EQ(fallback_note(fell.text),
+              "GPU decoding failed (the video is interlaced); decoding through FFmpeg instead");
+    EXPECT_EQ(status_from_json(status_json(fell)).kind, StatusKind::decoder_fallback);
+    EXPECT_EQ(fallback_note_code(StatusKind::gpu_vmaf_failed), "gpu_fallback");
+    EXPECT_EQ(fallback_note_code(StatusKind::gpu_decoding_off), "gpu_fallback");
+    for (const StatusKind kind : {StatusKind::step, StatusKind::gpu_decoder_failed, StatusKind::vvdec_off}) {
+        EXPECT_FALSE(fallback_note_code(kind).has_value());
+    }
+}
+
 // A child's statuses taken in by the run's process: vvdec-vulkan opened is noted for the pass, vvdec-vulkan turned
 // off there is off here too and in the next child's options (the other GPU decoders stay trusted), and both are
 // passed on; a new run turns it on again.
