@@ -639,6 +639,31 @@ TEST_F(CantStartTest, CancelStopsTheAlignmentCheckTheRunWaitsFor) {
     no_fake_run();
 }
 
+// A check the run waits for, no longer asked (a range set by hand while it
+// waits): it is dropped, and the run starts, not waiting for an end it will
+// never be told.
+TEST_F(CantStartTest, ARunWaitingForACheckNoLongerAskedStarts) {
+    fake_the_run();
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
+    run_button()->click();
+    ASSERT_FALSE(run_started());
+    set_range(row, ComparedRange{0, 20, false});
+    refresh_length_note();
+    settle();
+    EXPECT_FALSE(review_has_alignment(row));
+    EXPECT_TRUE(run_started());
+}
+
+// A check put off for a run, no longer asked at the run's end, is dropped:
+// else its row says "checking alignment..." for good.
+TEST_F(CantStartTest, ACheckPutOffForARunNoLongerAskedIsDropped) {
+    const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::stopped);
+    alignment_of(row).waiting_for_run = true;
+    set_range(row, ComparedRange{0, 20, false});
+    review_start_alignment_checks();
+    EXPECT_FALSE(review_has_alignment(row));
+}
+
 // A check put off for a run doesn't start again as the window closes: the
 // run's end, told from ~MainWindow, would start it on alignment_pool_ with
 // nothing to cancel it, and keep the app running, hidden, until FFmpeg ends

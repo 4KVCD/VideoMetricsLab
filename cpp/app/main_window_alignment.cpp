@@ -80,6 +80,10 @@ void MainWindow::start_alignment_checks() {
     alignment_whole_setting_ = settings_.align_whole_video;
     std::vector<int> cleared;
     std::vector<std::tuple<int, ComparedRange, AlignmentLeads>> to_apply;
+    const auto checks_under_way = [this] {
+        return std::ranges::count_if(rows_, [this](const auto& row_data) { return being_aligned(*row_data); });
+    };
+    const auto under_way_before = checks_under_way();
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         std::optional<RowAlignment>& alignment = row_data->alignment;
         const bool of_this_reference =
@@ -126,9 +130,12 @@ void MainWindow::start_alignment_checks() {
             alignment.reset();
         }
         if (!alignment_due(*row_data)) {
+            // Its range set by hand, the setting turned off...: no longer asked. One put off for a run too,
+            // else it says "checking" for good.
             if (alignment && (alignment->state == RowAlignment::State::checking ||
-                              alignment->state == RowAlignment::State::needs_whole_read)) {
-                alignment.reset();  // its range set by hand, the setting turned off...: no longer asked
+                              alignment->state == RowAlignment::State::needs_whole_read ||
+                              (alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run))) {
+                alignment.reset();
             }
             continue;
         }
@@ -154,6 +161,11 @@ void MainWindow::start_alignment_checks() {
                 to_apply.emplace_back(*at, *alignment->found->common, alignment->found->leads);
             }
         }
+    }
+    // A run waiting for checks counts again where one was dropped above: a dropped check's end
+    // (on_alignment_ended) is not told, so nothing else would start the run.
+    if (run_waits_for_reads_ && checks_under_way() < under_way_before) {
+        QTimer::singleShot(0, this, [this] { reads_progressed(); });
     }
     if (!cleared.empty()) {
         invalidate_completed_results(cleared);
@@ -495,10 +507,13 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
         QString text = tr_message(QString::fromStdString(alignment->found->message));
         if (anyway) {
             action = Callout::Action{app::tr("Score the common length anyway"),
-                                     [this, video = std::weak_ptr<RowData>(row_data), range = *anyway] {
+                                     [this, video = std::weak_ptr<RowData>(row_data), range = *anyway,
+                                      id = alignment->id] {
                                          const std::shared_ptr<RowData> held = video.lock();
                                          const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
-                                         if (at && !run_active_ && held->alignment) {
+                                         // Still the check it was offered for, and no range set by hand since.
+                                         if (at && !run_active_ && held->alignment && held->alignment->id == id &&
+                                             held->options.compared_range().whole()) {
                                              held->alignment->applied = range;
                                              held->alignment->applied_leads = {};
                                              apply_common_length(*at, range, {});
