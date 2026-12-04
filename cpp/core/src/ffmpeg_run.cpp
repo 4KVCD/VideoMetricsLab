@@ -1309,7 +1309,8 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         {"total_frames", run.total_frames},
         {"decoding",
          {{"source", hwaccel_json(run.decoding.source)}, {"distorted", hwaccel_json(run.decoding.distorted)}}},
-        {"app_decoding_refused", app_decoding_refused(run.source.path, run.distorted.path)}};
+        {"app_decoding_refused", app_decoding_refused(run.source.path, run.distorted.path)},
+        {"timestamps_repeat", timestamps_repeat_json(run.environment.ffprobe, run.source.path, run.distorted.path)}};
     ParsedScores scores;
     run_isolated(
         task, "libvmaf", request,

@@ -1904,7 +1904,9 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
              {{"source", plan.decoding.source ? nlohmann::json(*plan.decoding.source) : nlohmann::json()},
               {"distorted", plan.decoding.distorted ? nlohmann::json(*plan.decoding.distorted) : nlohmann::json()}}},
             {"vship_build", std::string(vship_build_value(plan.build))},
-            {"app_decoding_refused", app_decoding_refused(request.source.path, request.distorted.path)}};
+            {"app_decoding_refused", app_decoding_refused(request.source.path, request.distorted.path)},
+            {"timestamps_repeat",
+             timestamps_repeat_json(request.environment.ffprobe, request.source.path, request.distorted.path)}};
 }
 
 // One pass in this process (the Python app's _score_vship_pass), with the

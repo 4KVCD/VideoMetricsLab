@@ -76,6 +76,12 @@ void stop_gpu_probes();
 // `request_file` and returns the process's exit code.
 int run_isolated_task(std::string_view task, const std::filesystem::path& request_file);
 
+// For a pass's request: whether each video's packets repeat timestamps (gpu_frames.h's
+// timestamps_repeat_early), asked here once for the life of this process, so that each pass's own process
+// does not ask ffprobe again for the same files. Null where there is no answer.
+nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::filesystem::path& source,
+                                      const std::filesystem::path& distorted);
+
 // The child's side: sends a message to the parent. Any thread may call it.
 void send_isolated_message(const nlohmann::json& message);
 

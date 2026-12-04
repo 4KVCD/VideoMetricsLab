@@ -1559,6 +1559,11 @@ std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
     return found == repeats_known().end() ? std::nullopt : std::optional(found->second);
 }
 
+void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
+    const std::lock_guard lock(repeats_mutex);
+    repeats_known()[file] = repeats;
+}
+
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file) {
     std::mutex& mutex = repeats_mutex;
     std::map<std::filesystem::path, bool>& known = repeats_known();
@@ -2110,8 +2115,6 @@ const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::strin
     return proved.try_emplace(file, grid).first->second;
 }
 
-namespace {
-
 // An H.264 NAL unit's payload (after its header byte) with its emulation prevention bytes taken out.
 std::vector<std::uint8_t> rbsp_of(const std::uint8_t* data, std::size_t size) {
     std::vector<std::uint8_t> out;
@@ -2184,8 +2187,6 @@ std::vector<std::pair<std::size_t, std::size_t>> nal_units(const std::vector<std
     }
     return units;
 }
-
-}  // namespace
 
 }  // namespace
 

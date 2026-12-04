@@ -358,6 +358,9 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file);
 // Its answer where it was given already, without asking (the window's thread): nothing where it wasn't.
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
+// Notes the answer for `file`, given by the process that started this one (a pass's request), so that
+// timestamps_repeat_early does not ask ffprobe again here.
+void note_timestamps_repeat(const std::filesystem::path& file, bool repeats);
 
 // The app's decoder for a video FFmpeg would decode with `hwaccel`: the GPU's,
 // or the software decoder for one FFmpeg would decode in software; nothing

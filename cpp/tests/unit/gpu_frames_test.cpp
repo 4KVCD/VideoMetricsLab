@@ -591,5 +591,15 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     EXPECT_EQ(message([&] { later.take(2000); }), "the software decoder gave 1 pictures for 2 packets");
 }
 
+// A pass's own process takes its parent's answer to whether a video repeats timestamps (the request's
+// timestamps_repeat): it doesn't run ffprobe again for it, once a pass, for every pair.
+TEST(GpuFrames, AnAnswerGivenByTheParentProcessIsNotAskedAgain) {
+    const std::filesystem::path file = "given-by-the-parent.mkv";  // no such file: asking ffprobe would fail
+    EXPECT_FALSE(timestamps_repeat_known(file).has_value());
+    note_timestamps_repeat(file, true);
+    EXPECT_TRUE(timestamps_repeat_early("no-such-ffprobe", file));
+    EXPECT_EQ(timestamps_repeat_known(file), std::optional<bool>(true));
+}
+
 }  // namespace
 }  // namespace vml
