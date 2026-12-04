@@ -43,6 +43,10 @@ tests hold the app's output to.
 | `"comparison-list-1"` | What is compared and how ([Comparison lists](COMPARISON_LIST.md)) | `compare --save-list`, read by `compare --list` | `comparison-list.schema.json` |
 | `"target-1"` | The rate or setting at which encodes reach a score | `target --json` | `target.schema.json` |
 | `"diff-1"` | How a run's scores and weak segments differ from an earlier one's | `diff --json` | `diff.schema.json` |
+| `"score-summary-1"` | A comparison's scores alone ([below](#score-summary-as-json-and-csv)) | `compare --score-summary`, `saved show --score-summary`, `report --score-summary`, the window's exports | `score-summary.schema.json` |
+| `"align-1"` | Whether a test video lines up with its reference | `align --json` | `align.schema.json` |
+| `"inspect-1"` | The facts of videos that decide how the app reads them | `inspect --json` | `inspect.schema.json` |
+| `"describe-1"` | The command line described: its commands, metrics, codes and documents | `describe` | `describe.schema.json` |
 
 The results' format is a number, `2`, as it was before the others had one;
 the others are `<kind>-<version>`. A run file (`.metrics.json`) is the app's
@@ -259,6 +263,9 @@ program to act on, where the text beside it is for a person and may change
 with any version. A code keeps its meaning: it is never renamed or used for
 something else, and new ones may be added, so a reader should take a code it
 does not know as the general case (an error, a failure, a note).
+A further CVVDP display's `error_code` is its metric's failure code, or
+`calculation_failed` where it has none.
+`vml-cli describe` lists them all as JSON, with their kinds.
 
 Each code is of a kind, for a program that acts on what went wrong rather
 than on each code:
@@ -291,7 +298,7 @@ run to look at, not how the run exits.
 | `batch_unreadable` | input | `error_code` | The `--batch` list could not be read. |
 | `list_unreadable` | input | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
 | `settings_unreadable` | input | `error_code` | The `--settings` file could not be read. |
-| `calculation_failed` | scoring | `failed_metric_codes`, `metric_status` | The metric failed while it was calculated. |
+| `calculation_failed` | scoring | `failed_metric_codes`, `metric_status`, `error_code` | The metric failed while it was calculated. |
 | `needs_every_frame` | request | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
 | `no_gpu` | hardware | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |
 | `not_planned` | not run | `metric_status` | Not run: no task was planned to calculate it. |

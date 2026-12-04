@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/describe.schema.json",
+  "title": "VideoMetricsLab command line described (describe-1)",
+  "description": "describe: what the command line takes and gives, for a program that builds its commands or reads its results without parsing help text. Rules checked after the arguments are read (compare's REFERENCE and TEST unless --batch or --list; the options and item counts of saved's and settings' actions; options that work only with another) are in each command's help, not here.",
+  "type": "object",
+  "required": [
+    "app",
+    "version",
+    "commit",
+    "format",
+    "commands",
+    "metrics",
+    "codes",
+    "documents"
+  ],
+  "properties": {
+    "app": {
+      "const": "VideoMetricsLab"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "format": {
+      "const": "describe-1"
+    },
+    "commands": {
+      "description": "Each command, in the order the top help lists them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "kind",
+          "better",
+          "decimals",
+          "unit",
+          "plane_of"
+        ],
+        "properties": {
+          "key": {
+            "description": "As -m takes it and the results give it.",
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "frame: scored per frame; sequence: one score for the video (CVVDP's).",
+            "enum": [
+              "frame",
+              "sequence"
+            ]
+          },
+          "better": {
+            "description": "Which way is better.",
+            "enum": [
+              "higher",
+              "lower"
+            ]
+          },
+          "decimals": {
+            "description": "The precision its scores are shown at.",
+            "type": "integer"
+          },
+          "unit": {
+            "description": "Its scores' unit (dB); null where they have none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "plane_of": {
+            "description": "One plane of a metric of the three planes: that metric's key; null for every other metric.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "codes": {
+      "description": "Every code of the JSON's errors, failures, notes and reasons (docs/RESULTS_JSON.md#codes).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "kinds",
+          "where",
+          "in",
+          "meaning"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "kinds": {
+            "description": "Its kinds (RESULTS_JSON.md's): empty for a target sequence's why_code, which has none.",
+            "type": "array",
+            "items": {
+              "enum": [
+                "input",
+                "request",
+                "alignment",
+                "scoring",
+                "limit",
+                "hardware",
+                "not run",
+                "not applicable",
+                "note"
+              ]
+            }
+          },
+          "where": {
+            "description": "The JSON keys it is given in.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "in": {
+            "description": "The document formats it is given in: 2 (the results), or another's format (bitrate-1, ...).",
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "meaning": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "documents": {
+      "description": "The JSON documents, as docs/RESULTS_JSON.md's table of them lists them: each one's format, what writes it, and its schema.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "format",
+          "written_by",
+          "written_by_text",
+          "schema"
+        ],
+        "properties": {
+          "format": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "written_by": {
+            "description": "The command-line commands that write it.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "written_by_text": {
+            "description": "What writes it, the window's exports included, as the table says.",
+            "type": "string"
+          },
+          "schema": {
+            "description": "Its schema's path in the repository; null where it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "$defs": {
+    "command": {
+      "type": "object",
+      "required": [
+        "name",
+        "summary",
+        "usage",
+        "description",
+        "arguments",
+        "exclusive",
+        "one_required",
+        "exit_codes"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "Its line in the top help.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usage": {
+          "description": "Its usage lines, as -h prints them.",
+          "type": "string"
+        },
+        "description": {
+          "description": "The paragraph after its usage in -h.",
+          "type": "string"
+        },
+        "arguments": {
+          "description": "Its arguments as its parser reads them, in its order.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "names",
+              "positional",
+              "takes_value",
+              "value",
+              "choices",
+              "many",
+              "required",
+              "repeatable",
+              "hidden",
+              "help"
+            ],
+            "properties": {
+              "names": {
+                "description": "Its option strings (-q, --quiet), or a positional's name.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "positional": {
+                "type": "boolean"
+              },
+              "takes_value": {
+                "description": "Whether it is an option that takes a value (not a flag).",
+                "type": "boolean"
+              },
+              "value": {
+                "description": "The value an option takes, as -h shows it (FILE, {on,off}); null for a flag, a positional, and a hidden option, which -h does not show.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "choices": {
+                "description": "The words it takes, where -h lists them: an option's value, or a positional named like it ({export,profiles,import}); null otherwise.",
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "many": {
+                "description": "A positional that takes one or more.",
+                "type": "boolean"
+              },
+              "required": {
+                "type": "boolean",
+                "description": "Required by its parser. A requirement checked after parsing (compare's REFERENCE and TEST, unless --batch or --list) is in its help, not here."
+              },
+              "repeatable": {
+                "description": "An option whose every value is kept when it is given more than once (compare's --require, stills' --at); any other keeps the last.",
+                "type": "boolean"
+              },
+              "hidden": {
+                "description": "Taken, but left out of the usage and the help on purpose: an old option kept so scripts that give it keep working.",
+                "type": "boolean"
+              },
+              "help": {
+                "description": "Its text in -h; null where it has none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "exclusive": {
+          "description": "Pairs of options that cannot be given together, each named by its first option string (names[0]).",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "one_required": {
+          "description": "Sets of options, by their first option strings, of which one must be given.",
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "exit_codes": {
+          "description": "Its exit codes' paragraph in -h, where it has one; null otherwise (the user guide lists every command's exit codes).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

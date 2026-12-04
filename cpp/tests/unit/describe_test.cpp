@@ -1,0 +1,274 @@
+// describe says what the command line takes and gives: held here to the
+// parsers it reads, the help text beside them, the codes in codes.h and
+// docs/RESULTS_JSON.md, and the schemas in docs/schemas, so that none of
+// them can change without the others.
+#include "describe.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <set>
+#include <span>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "arguments.h"
+
+namespace vml::cli {
+namespace {
+
+std::string read_file(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// A markdown table's rows after its heading row (the line starting with
+// `heading`), each as its cells.
+std::vector<std::vector<std::string>> table_rows(const std::string& doc, const std::string& heading) {
+    std::istringstream lines(doc);
+    std::vector<std::vector<std::string>> rows;
+    bool in_table = false;
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.starts_with(heading)) {
+            in_table = true;
+            continue;
+        }
+        if (in_table && line.starts_with("| ---")) {
+            continue;
+        }
+        if (!in_table) {
+            continue;
+        }
+        if (!line.starts_with("| ")) {
+            break;
+        }
+        const std::string inner = line.substr(2, line.size() - 4);  // between "| " and " |"
+        std::vector<std::string> cells;
+        for (std::size_t at = 0;;) {
+            const std::size_t next = inner.find(" | ", at);
+            cells.push_back(inner.substr(at, next == std::string::npos ? std::string::npos : next - at));
+            if (next == std::string::npos) {
+                break;
+            }
+            at = next + 3;
+        }
+        rows.push_back(cells);
+    }
+    return rows;
+}
+
+// Each command's parser and its help list the same arguments: each option's
+// strings in one entry (which may list several options alike: --cambi-on,
+// --ciede2000-on and --ms-ssim-on), a value shown exactly where the parser
+// takes one, and help text for each; and no name in the help that the
+// parser does not read.
+TEST(Describe, EachCommandsHelpListsWhatItsParserReads) {
+    for (const std::string& name : command_names()) {
+        const CommandFacts facts = command_facts(name);
+        const HelpFacts help = read_help(facts.help);
+        ASSERT_FALSE(help.usage.empty()) << name;
+        EXPECT_FALSE(help.description.empty()) << name;
+        std::set<std::string> listed;
+        for (const HelpEntry& entry : help.entries) {
+            listed.insert(entry.names.begin(), entry.names.end());
+        }
+        std::set<std::string> read;
+        for (const ArgumentFacts& argument : facts.arguments) {
+            if (argument.hidden) {
+                continue;  // left out of the help on purpose
+            }
+            read.insert(argument.names.begin(), argument.names.end());
+            const HelpEntry* entry = nullptr;
+            for (const HelpEntry& candidate : help.entries) {
+                if (std::find(candidate.names.begin(), candidate.names.end(), argument.names.front()) !=
+                    candidate.names.end()) {
+                    entry = &candidate;
+                }
+            }
+            ASSERT_NE(entry, nullptr) << name << " " << argument.names.front() << ": not in its help";
+            for (const std::string& option : argument.names) {
+                EXPECT_NE(std::find(entry->names.begin(), entry->names.end(), option), entry->names.end())
+                    << name << " " << option << ": not in " << argument.names.front() << "'s entry";
+            }
+            if (!argument.positional) {
+                EXPECT_EQ(!entry->value.empty(), argument.takes_value) << name << " " << argument.names.front();
+            }
+            EXPECT_FALSE(entry->text.empty()) << name << " " << argument.names.front();
+        }
+        // A positional the help names apart that a list before it takes (settings' FILE [NAME ...], read as one).
+        const bool takes_more = !facts.arguments.empty() && std::any_of(facts.arguments.begin(), facts.arguments.end(),
+                                                                         [](const ArgumentFacts& argument) {
+                                                                             return argument.positional && argument.many;
+                                                                         });
+        for (const HelpEntry& entry : help.entries) {
+            if (takes_more && !entry.names.front().starts_with('-') && !read.contains(entry.names.front())) {
+                listed.erase(entry.names.front());
+            }
+        }
+        EXPECT_EQ(listed, read) << name;
+    }
+}
+
+// The codes: docs/RESULTS_JSON.md's table, row for row and cell for cell,
+// then every other code in codes.h and core's, none twice.
+TEST(Describe, CodesAreTheResultsFilesAndEveryOne) {
+    const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
+    const std::vector<std::vector<std::string>> rows =
+        table_rows(read_file(root / "docs" / "RESULTS_JSON.md"), "| Code | Kind |");
+    const std::span<const CodeFact> codes = code_facts();
+    ASSERT_EQ(rows.size(), code_table_rows());
+    for (std::size_t index = 0; index < rows.size(); ++index) {
+        ASSERT_EQ(rows[index].size(), 4u);
+        EXPECT_EQ("`" + std::string(codes[index].code) + "`", rows[index][0]);
+        EXPECT_EQ(codes[index].kind, rows[index][1]) << codes[index].code;
+        EXPECT_EQ(codes[index].where, rows[index][2]) << codes[index].code;
+        EXPECT_EQ(codes[index].meaning, rows[index][3]) << codes[index].code;
+    }
+    std::set<std::string> described;
+    for (const CodeFact& code : codes) {
+        EXPECT_TRUE(described.insert(std::string(code.code)).second) << code.code << " twice";
+    }
+    // Every code codes.h defines: `inline constexpr const char* name = "word";`.
+    const std::string header = read_file(std::filesystem::path(VML_SOURCE_DIR) / "cli" / "codes.h");
+    const std::regex defined(R"re(= "([a-z_0-9]+)";)re");
+    int found = 0;
+    for (auto match = std::sregex_iterator(header.begin(), header.end(), defined); match != std::sregex_iterator();
+         ++match) {
+        ++found;
+        EXPECT_TRUE(described.contains((*match)[1].str())) << (*match)[1].str() << " is not described";
+    }
+    EXPECT_GT(found, 30);
+}
+
+// The documents: RESULTS_JSON.md's table of them, row for row (format,
+// what writes it, schema); every schema in docs/schemas is one's, and holds
+// its format.
+TEST(Describe, DocumentsAreTheResultsFilesTableAndEverySchema) {
+    const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
+    const std::vector<std::vector<std::string>> rows =
+        table_rows(read_file(root / "docs" / "RESULTS_JSON.md"), "| `format` | The file |");
+    const std::span<const DocumentFact> documents = document_facts();
+    ASSERT_EQ(rows.size(), documents.size());
+    for (std::size_t index = 0; index < rows.size(); ++index) {
+        ASSERT_EQ(rows[index].size(), 4u);
+        EXPECT_EQ(documents[index].format, rows[index][0]);
+        EXPECT_EQ(documents[index].written_by, rows[index][2]) << rows[index][0];
+        EXPECT_EQ(documents[index].schema, rows[index][3]) << rows[index][0];
+    }
+    const nlohmann::ordered_json described = describe_json();
+    std::set<std::string> named;
+    for (const auto& document : described["documents"]) {
+        if (document["schema"].is_null()) {
+            continue;
+        }
+        const std::string schema = document["schema"];
+        named.insert(std::filesystem::path(schema).filename().string());
+        const std::filesystem::path file = std::filesystem::path(VML_SCHEMA_DIR) / std::filesystem::path(schema).filename();
+        ASSERT_TRUE(std::filesystem::exists(file)) << schema;
+        const nlohmann::json loaded = nlohmann::json::parse(read_file(file));
+        // Its format's const: at the top, or in its document's definition (results', which may also be a batch).
+        const nlohmann::json::json_pointer top("/properties/format/const");
+        const nlohmann::json::json_pointer defined("/$defs/document/properties/format/const");
+        ASSERT_TRUE(loaded.contains(top) || loaded.contains(defined)) << schema;
+        EXPECT_EQ(loaded.contains(top) ? loaded[top] : loaded[defined], document["format"]) << schema;
+    }
+    std::set<std::string> on_disk;
+    for (const auto& entry : std::filesystem::directory_iterator(VML_SCHEMA_DIR)) {
+        on_disk.insert(entry.path().filename().string());
+    }
+    EXPECT_EQ(named, on_disk);
+    // Each code's documents are among them.
+    std::set<std::string> formats;
+    for (const auto& document : described["documents"]) {
+        formats.insert(document["format"].dump());
+    }
+    for (const auto& code : described["codes"]) {
+        for (const auto& format : code["in"]) {
+            EXPECT_TRUE(formats.contains(format.dump())) << code["code"] << " in " << format;
+        }
+    }
+}
+
+// Each command in the top help's order with its summary; and each option's
+// words, where its help lists them in braces, are the ones its parser takes.
+TEST(Describe, CommandsHaveTheirSummariesAndTheirParsersChoices) {
+    const nlohmann::ordered_json described = describe_json();
+    ASSERT_EQ(described["commands"].size(), command_names().size());
+    for (std::size_t index = 0; index < command_names().size(); ++index) {
+        const auto& command = described["commands"][index];
+        EXPECT_EQ(command["name"], command_names()[index]);
+        EXPECT_TRUE(command["summary"].is_string()) << command["name"];
+        for (const auto& argument : command["arguments"]) {
+            if (argument["value"].is_string()) {
+                const std::string value = argument["value"];
+                if (value.starts_with('{')) {
+                    std::vector<std::string> words;
+                    std::istringstream listed(value.substr(1, value.size() - 2));
+                    for (std::string word; std::getline(listed, word, ',');) {
+                        words.push_back(word);
+                    }
+                    EXPECT_EQ(argument["choices"], nlohmann::ordered_json(words)) << command["name"] << " "
+                                                                                  << argument["names"][0];
+                }
+            }
+        }
+    }
+    // Words the parser takes that the help does not list in braces: target's --stat, for one.
+    for (const auto& command : described["commands"]) {
+        if (command["name"] == "target") {
+            for (const auto& argument : command["arguments"]) {
+                if (argument["names"][0] == "--stat") {
+                    EXPECT_TRUE(argument["choices"].is_array());
+                }
+            }
+        }
+    }
+}
+
+// Help read back: an entry whose text starts on the next line, two forms
+// of one option, choices, and exit codes after the options.
+TEST(Describe, HelpIsReadBackAsArgparseLaysItOut) {
+    const HelpFacts help = read_help(
+        "usage: prog x [-h]\n"
+        "              [--y {a,b}]\n"
+        "\n"
+        "Does x, as\n"
+        "described.\n"
+        "\n"
+        "positional arguments:\n"
+        "  VIDEO                 a video\n"
+        "\n"
+        "options:\n"
+        "  -h, --help            show this help message and exit\n"
+        "  --align-whole-video {on,off}\n"
+        "                        on: read whole;\n"
+        "                        off: not\n"
+        "  -m, --metrics LIST    which\n"
+        "\n"
+        "exit codes: 0 done, 1 not,\n"
+        "2 a wrong command.\n");
+    EXPECT_EQ(help.usage, "usage: prog x [-h]\n              [--y {a,b}]");
+    EXPECT_EQ(help.description, "Does x, as described.");
+    ASSERT_EQ(help.entries.size(), 4u);
+    EXPECT_EQ(help.entries[0].names, std::vector<std::string>{"VIDEO"});
+    EXPECT_EQ(help.entries[1].names, (std::vector<std::string>{"-h", "--help"}));
+    EXPECT_EQ(help.entries[2].value, "{on,off}");
+    EXPECT_EQ(help.entries[2].text, "on: read whole; off: not");
+    EXPECT_EQ(help.entries[3].names, (std::vector<std::string>{"-m", "--metrics"}));
+    EXPECT_EQ(help.entries[3].value, "LIST");
+    EXPECT_EQ(help.exit_codes, "0 done, 1 not, 2 a wrong command.");
+}
+
+}  // namespace
+}  // namespace vml::cli

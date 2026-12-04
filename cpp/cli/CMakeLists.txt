@@ -8,6 +8,7 @@ add_library(vml_cli STATIC
     bdrate.cpp
     bitrate.cpp
     common.cpp
+    describe.cpp
     compare.cpp
     devices.cpp
     file_names.cpp
