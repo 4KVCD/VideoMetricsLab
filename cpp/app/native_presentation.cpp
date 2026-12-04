@@ -27,8 +27,8 @@ struct PresenterApi {
     using Create = void* (*)(ID3D11Device*, HWND, int);
     using Follow = void (*)(void*, HWND);
     using Wait = int (*)(void*, unsigned);
-    using Texture = int (*)(void*, ID3D11Resource*, unsigned, const int*, const int*, const float*, const float*, int,
-                            const float*);
+    using Frame = int (*)(void*, ID3D11Resource*, unsigned, const int*, const int*, const int*, const float*,
+                          const float*, int, const float*);
     using Destroy = void (*)(void*);
     using Clear = int (*)(void*, const float*);
     Prepare prepare = nullptr;
@@ -36,7 +36,7 @@ struct PresenterApi {
     Clear clear = nullptr;
     Follow follow = nullptr;
     Wait wait = nullptr;
-    Texture texture = nullptr;
+    Frame frame = nullptr;
     Destroy destroy = nullptr;
     std::optional<QString> problem;
 };
@@ -57,7 +57,7 @@ const PresenterApi& presenter_api() {
             return function != nullptr;
         };
         if (!(bind(loaded.create, "vmaf_present_create") && bind(loaded.follow, "vmaf_present_follow") &&
-              bind(loaded.wait, "vmaf_present_wait") && bind(loaded.texture, "vmaf_present_texture") &&
+              bind(loaded.wait, "vmaf_present_wait") && bind(loaded.frame, "vmaf_present_frame") &&
               bind(loaded.destroy, "vmaf_present_destroy"))) {
             loaded.problem = QStringLiteral("the native video presenter is out of date (d3d11_tonemap.dll)");
         }
@@ -168,9 +168,11 @@ void NativePresentation::draw(const Due& due) {
     int result = 0;
     {
         const std::lock_guard lock(device_->lock());
-        result = presenter_api().texture(presenter_, frame.texture, frame.subresource, due.placement.source.data(),
-                                         due.placement.target.data(), rows.data(),
-                                         due.shading ? due.shading->data() : nullptr, space, background.data());
+        // The picture's size: its decoder's texture may be larger.
+        const std::array<int, 2> picture{frame.width, frame.height};
+        result = presenter_api().frame(presenter_, frame.texture, frame.subresource, picture.data(),
+                                       due.placement.source.data(), due.placement.target.data(), rows.data(),
+                                       due.shading ? due.shading->data() : nullptr, space, background.data());
     }
     if (result < 0) {
         const std::lock_guard lock(mutex_);

@@ -6,7 +6,7 @@
 // readback, or CPU frame allocation.
 //
 // The caller waits for the swapchain (vmaf_present_wait) holding nothing, then
-// draws and presents with the device lock held (vmaf_present_texture): Present
+// draws and presents with the device lock held (vmaf_present_frame): Present
 // then has no frame before it to wait for. GStreamer's d3d11videosink presented
 // at the display's refresh waiting for it with the device lock held, and the
 // decoders, which need that lock for each frame, stalled up to 40 ms. One frame
@@ -45,6 +45,7 @@ cbuffer Draw : register(b0) {
     float peak;       // HDR: the light mapped to SDR white, and HLG's display peak (nits)
     float4 luma;      // HDR: the source primaries' luminance weights; w: SDR white (nits)
     float4 toOutput[3];  // HDR: linear source RGB -> linear BT.709 (1) or BT.2020 (2), by rows
+    float4 picture;   // the picture's last luma (xy) and chroma (zw) sample centres, in texture coordinates
 };
 struct Vertex { float4 position : SV_Position; float2 uv : TEXCOORD0; };
 Vertex vs(uint id : SV_VertexID) {
@@ -79,11 +80,16 @@ float3 srgb(float3 x) {
     return float3(x.r<=.0031308?lo.r:hi.r, x.g<=.0031308?lo.g:hi.g, x.b<=.0031308?lo.b:hi.b);
 }
 float4 ps(Vertex v) : SV_Target {
+    // Samples go no further right or down than the picture's last: a
+    // decoder's texture can be wider and taller than its picture (FFmpeg's
+    // D3D11VA aligns HEVC's to 128), and what lies past it was never
+    // decoded. Filtered in, it tinted the last column and row (green).
+    float2 lumaAt = min(v.uv, picture.xy);
     float3 rgb;
     if (yuv < 0.5) {
-        rgb = rgbFrame.Sample(linearClamp, v.uv).rgb;
+        rgb = rgbFrame.Sample(linearClamp, lumaAt).rgb;
     } else {
-        float3 c = float3(lumaPlane.Sample(linearClamp, v.uv), chromaPlane.Sample(linearClamp, v.uv));
+        float3 c = float3(lumaPlane.Sample(linearClamp, lumaAt), chromaPlane.Sample(linearClamp, min(v.uv, picture.zw)));
         rgb = saturate(float3(dot(c, toRgb[0].xyz), dot(c, toRgb[1].xyz), dot(c, toRgb[2].xyz))
                        + float3(toRgb[0].w, toRgb[1].w, toRgb[2].w));
     }
@@ -106,7 +112,7 @@ float4 ps(Vertex v) : SV_Target {
 )";
 
 // The shader's constants, in floats.
-constexpr int kConstants = 36;
+constexpr int kConstants = 40;
 
 struct PresenterViews {
     ComPtr<ID3D11ShaderResourceView> rgb, luma, chroma;
@@ -309,20 +315,35 @@ static ID3D11Texture2D* present_source(Presenter* p, ID3D11Texture2D* frame, UIN
     return p->copy.Get();
 }
 
-// The shader's constants (kConstants floats). `source`: the part drawn, in
-// the frame's pixels (x, y, width, height). `to_rgb`: 12 floats for a YUV
-// frame (rows of Y, U, V coefficients and an offset), null for RGB.
+// The picture's size in `desc`'s texture: `picture` (width, height from the
+// top left), or the whole texture when it is null or empty.
+static void picture_size(const D3D11_TEXTURE2D_DESC& desc, const int* picture, UINT& w, UINT& h) {
+    w=desc.Width; h=desc.Height;
+    if (picture && picture[0]>0 && picture[1]>0) { w=std::min<UINT>(w,UINT(picture[0])); h=std::min<UINT>(h,UINT(picture[1])); }
+}
+
+// The shader's constants (kConstants floats). `picture`: as picture_size
+// takes it. `source`: the part drawn, in the frame's pixels (x, y, width,
+// height). `to_rgb`: 12 floats for a YUV frame (rows of Y, U, V
+// coefficients and an offset), null for RGB.
 // `shading`: null for the frame as it comes, or 16 floats: 1 to map HDR to
 // SDR or 2 to keep it HDR (PQ in BT.2020); the transfer, 1 PQ or 2 HLG; the
 // source primaries' luminance weights (3); linear source RGB to linear
 // BT.709 or BT.2020 by rows (9); the light mapped to SDR white and HLG's
 // display peak (nits); SDR white (nits).
-static void present_constants(float* k, const D3D11_TEXTURE2D_DESC& desc, const float* source,
+static void present_constants(float* k, const D3D11_TEXTURE2D_DESC& desc, const int* picture, const float* source,
                               const float* to_rgb, const float* shading) {
     std::fill(k,k+kConstants,0.f);
     k[0]=source[0]/desc.Width; k[1]=source[1]/desc.Height; k[2]=source[2]/desc.Width; k[3]=source[3]/desc.Height;
     for (int i=0;i<12;i++) k[4+i]=to_rgb?to_rgb[i]:0;
     k[16]=to_rgb?1.f:0.f;
+    // The picture's last samples' centres. Its chroma (4:2:0) has half its
+    // size, rounded up, in a plane half the texture's (NV12's and P010's
+    // sizes are even).
+    UINT w, h;
+    picture_size(desc,picture,w,h);
+    k[36]=(w-.5f)/desc.Width; k[37]=(h-.5f)/desc.Height;
+    k[38]=((w+1)/2-.5f)/(desc.Width/2.f); k[39]=((h+1)/2-.5f)/(desc.Height/2.f);
     if (!shading) return;
     k[17]=shading[0]; k[18]=shading[1]; k[19]=shading[14];
     k[20]=shading[2]; k[21]=shading[3]; k[22]=shading[4]; k[23]=shading[15];
@@ -358,14 +379,18 @@ static HRESULT present_draw(Presenter* p, ID3D11RenderTargetView* rtv, const D3D
 }
 
 // With the device lock held. `frame`: the texture, `subresource` the frame's
-// in it. `source`: the frame's part shown (x, y, width, height in its
-// pixels), or null for all of it; `target`: where in the window (device
-// pixels), or null to fit it, letterboxed. `to_rgb` and `shading`: as
-// present_constants takes them. `space`: the swapchain's DXGI colour space
-// for what is drawn; `clear`: the colour beside the frame.
-extern "C" __declspec(dllexport) int vmaf_present_texture(void* opaque, ID3D11Resource* frame, unsigned subresource,
-                                                          const int* source, const int* target, const float* to_rgb,
-                                                          const float* shading, int space, const float* clear) {
+// in it. `picture`: the picture's width and height in it, from its top left
+// (a decoder's texture can be larger), or null for all of it. `source`: the
+// frame's part shown (x, y, width, height in its pixels), or null for all of
+// the picture; `target`: where in the window (device pixels), or null to fit
+// it, letterboxed. `to_rgb` and `shading`: as present_constants takes them.
+// `space`: the swapchain's DXGI colour space for what is drawn; `clear`: the
+// colour beside the frame. (vmaf_present_texture, before it, had no
+// `picture`.)
+extern "C" __declspec(dllexport) int vmaf_present_frame(void* opaque, ID3D11Resource* frame, unsigned subresource,
+                                                        const int* picture, const int* source, const int* target,
+                                                        const float* to_rgb, const float* shading, int space,
+                                                        const float* clear) {
     auto p=static_cast<Presenter*>(opaque);
     if (!p || !frame || !clear) return E_INVALIDARG;
     RECT own={}; GetClientRect(p->window,&own);
@@ -396,7 +421,9 @@ extern "C" __declspec(dllexport) int vmaf_present_texture(void* opaque, ID3D11Re
     PresenterViews views;
     hr=present_views(p,drawn,desc,views);
     if (FAILED(hr)) return hr;
-    float s[4]={0,0,float(desc.Width),float(desc.Height)};
+    UINT pw, ph;
+    picture_size(desc,picture,pw,ph);
+    float s[4]={0,0,float(pw),float(ph)};
     if (source) for (int i=0;i<4;i++) s[i]=float(source[i]);
     float t[4];
     if (target) { for (int i=0;i<4;i++) t[i]=float(target[i]); }
@@ -406,7 +433,7 @@ extern "C" __declspec(dllexport) int vmaf_present_texture(void* opaque, ID3D11Re
         t[0]=std::floor((width-t[2])/2); t[1]=std::floor((height-t[3])/2);
     }
     float constants[kConstants];
-    present_constants(constants,desc,s,to_rgb,shading);
+    present_constants(constants,desc,picture,s,to_rgb,shading);
     D3D11_VIEWPORT viewport={t[0],t[1],t[2],t[3],0,1};
     hr=present_draw(p,p->target.Get(),viewport,views,constants,clear);
     if (FAILED(hr)) return hr;

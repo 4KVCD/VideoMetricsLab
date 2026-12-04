@@ -4,7 +4,9 @@
 // draws with. This one is kept as the start of the presenter for macOS and
 // Linux, which have no Direct3D; on Windows it draws only when the app is
 // asked for it (VIDEOMETRICSLAB_PRESENTER=vulkan). It has the same calls
-// (vmaf_present_*), the same pacing, and a shader
+// (vmaf_present_*; vmaf_present_texture where that one now has
+// vmaf_present_frame, which is given the picture's size), the same pacing,
+// and a shader
 // (native/vulkan_presenter.slang) that draws a frame with the same arithmetic:
 // NV12 or P010 turned into RGB, and HDR video mapped to SDR or, for an HDR
 // display, converted to PQ in BT.2020. NV12 and P010 are the only frames

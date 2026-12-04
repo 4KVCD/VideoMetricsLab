@@ -80,6 +80,12 @@ add_executable(vml_tests
 target_link_libraries(vml_tests PRIVATE vml_cli vml_core vml_compile_options vml_miniz vml_sqlite nlohmann_json gtest)  # its own main (unit/main.cpp)
 target_include_directories(vml_tests PRIVATE ../../native)  # the decoders' headers the app shares (av2/display_order.h, av2/splot_api.h)
 target_include_directories(vml_tests PRIVATE ../core/src)  # core's parts its tests reach (temp_files_parts.h)
+if(WIN32 AND MSVC)
+    # Video Compare's presenter (native/d3d11_tonemap.cpp), its shader drawn
+    # by Direct3D 11's software rasteriser.
+    target_sources(vml_tests PRIVATE unit/present_picture_test.cpp)
+    target_link_libraries(vml_tests PRIVATE d3d11 d3dcompiler dxgi)
+endif()
 target_compile_definitions(vml_tests PRIVATE
     VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for source_limits_test.cpp and dialog_rules_test.cpp
     VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"
@@ -208,7 +214,8 @@ if(TARGET vml_app)
     if(WIN32 AND MSVC)
         # Native playback, where it is built (app/CMakeLists.txt), with
         # FFmpeg's headers; no min and max macros from Windows' headers.
-        target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp)
+        target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp
+                                             app/native_upload_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
         target_compile_definitions(vml_app_tests PRIVATE NOMINMAX)
     endif()
@@ -219,7 +226,8 @@ if(TARGET vml_app)
     if(APPLE AND native_playback_macos)
         # Native playback on macOS, where FFmpeg's libraries are built
         # (app/CMakeLists.txt).
-        target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp)
+        target_sources(vml_app_tests PRIVATE app/frame_types_test.cpp app/native_pool_test.cpp app/native_probe_test.cpp app/soundtrack_test.cpp
+                                             app/native_upload_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
     endif()
     if(WIN32)
