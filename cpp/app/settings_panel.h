@@ -251,6 +251,8 @@ public:
     QButtonGroup* readout_mode_buttons = nullptr;    // Settings.graph_readout's
     QButtonGroup* readout_corner_buttons = nullptr;  // Settings.graph_readout_corner's
     QCheckBox* readout_flip = nullptr;               // Settings.graph_readout_flip
+    QButtonGroup* palette_buttons = nullptr;         // Settings.graph_palette's
+    QButtonGroup* line_width_buttons = nullptr;      // Settings.graph_line_width's
     // The readout's controls ticked as settings_ has them (show_settings).
     void show_readout_settings();
     QWidget* look_controls = nullptr;            // both, VML Modern's alone

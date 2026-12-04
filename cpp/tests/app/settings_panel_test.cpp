@@ -527,6 +527,37 @@ TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
     EXPECT_EQ(settings.graph_readout_corner, "upper_right");  // shown, not saved over
 }
 
+// Settings > Appearance > Graphs' lines: the palette and the width, each
+// saved as clicked and reached with Tab after the readout's check box.
+TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const QList<QAbstractButton*> palettes = panel.palette_buttons->buttons();
+    const QList<QAbstractButton*> widths = panel.line_width_buttons->buttons();
+    ASSERT_EQ(palettes.size(), 2);  // Standard, Color-blind safe
+    ASSERT_EQ(widths.size(), 3);    // Thin, Medium, Thick
+    EXPECT_TRUE(palettes[0]->isChecked());
+    EXPECT_TRUE(widths[0]->isChecked());  // as before
+    QWidget* at = panel.readout_flip;
+    for (QAbstractButton* button : palettes + widths) {
+        do {
+            at = at->nextInFocusChain();
+        } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
+        EXPECT_EQ(at, button) << button->text().toStdString();
+        EXPECT_FALSE(button->accessibleDescription().isEmpty()) << button->text().toStdString();
+    }
+    palettes[1]->click();
+    EXPECT_EQ(settings.graph_palette, "colorblind");
+    widths[2]->click();
+    EXPECT_EQ(settings.graph_line_width, "thick");
+    settings.graph_palette = "standard";
+    panel.show_settings({"graph_palette"});
+    EXPECT_TRUE(palettes[0]->isChecked());
+}
+
 TEST(SettingsPanel, ExportsAreChosenOneByOne) {
     Settings settings;
     settings.export_items = {"graphs"};

@@ -51,6 +51,7 @@
 #include "metric_order.h"
 #include "notifier.h"
 #include "options_panel.h"
+#include "chart.h"
 #include "series_colors.h"
 #include "settings_panel.h"
 #include "stream_records.h"
@@ -761,6 +762,13 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
             sync_worst_frames();  // else when it is next opened
         }
     }
+    if (changed.contains("graph_video_looks") && settings_.graph_video_looks != video_colors_->picked_json()) {
+        video_colors_->load_picked(settings_.graph_video_looks);  // read in from elsewhere: a settings file
+    }
+    if (changed_any(changed, graph_line_keys)) {
+        video_colors_->set_palette(graph_palette_named(settings_.graph_palette));
+        set_chart_line_width(line_width_named(settings_.graph_line_width));
+    }
     if (changed_any(changed, graph_readout_keys)) {
         graph_panel_->set_readout_style(
             readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
@@ -901,6 +909,22 @@ void MainWindow::build_ui() {
     tabs_->addTab(videos_tab, app::tr("Videos"));
 
     video_colors_ = new VideoColors(this);
+    // The graphs' lines as Settings > Appearance > Graphs has them, and the
+    // looks picked by hand before; picks saved as they are made.
+    video_colors_->set_palette(graph_palette_named(settings_.graph_palette));
+    video_colors_->load_picked(settings_.graph_video_looks);
+    set_chart_line_width(line_width_named(settings_.graph_line_width));
+    connect(video_colors_, &VideoColors::picks_changed, this, [this] {
+        settings_.graph_video_looks = video_colors_->picked_json();
+        settings_changed();
+    });
+    // Worst Frames draws the video's look too: shown now, at once; else when
+    // next opened (sync_worst_frames).
+    connect(video_colors_, &VideoColors::looks_changed, this, [this] {
+        if (worst_tab_ != nullptr && tabs_->currentWidget() == worst_tab_) {
+            sync_worst_frames();
+        }
+    });
     graph_panel_ = new GraphPanel(video_colors_, session_.writes(), hosts_->chart_exports, hosts_->graph);
     graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir);
     graph_panel_->set_preferred_metric(settings_.graph_metric);

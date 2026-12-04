@@ -81,6 +81,10 @@ struct BitrateEntry {
     // The frame range's figures (frames_summary), worked out when the range
     // or the packets change; nothing without a range or any of its frames.
     std::optional<BitrateSummary> range_summary;
+    // Its line's style, with `color` its look (VideoColors), and the path
+    // that look was asked by (its key's, for one read for an export).
+    LineDash dash = LineDash::solid;
+    std::filesystem::path look_path{};
 };
 
 // One file a scan has read: its details and its packets.
@@ -242,7 +246,8 @@ private:
     ExportTable export_table() const;
     void on_table_item_changed(QTableWidgetItem* item);
     void choose_video_color(int row);
-    void on_video_color_changed(const QString& path_key, const QColor& color);
+    // Every file's look asked for again (VideoColors::looks_changed).
+    void on_video_looks_changed();
     void update_buttons();
     std::string view_name() const;
     std::shared_ptr<const BitratePlot> entry_plot(BitrateEntry& entry) const;

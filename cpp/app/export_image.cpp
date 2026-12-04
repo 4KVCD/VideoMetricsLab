@@ -99,7 +99,8 @@ QPixmap export_image(const ChartWidget& chart_widget, const QString& title, cons
             baseline = y + index * row_height + cell_metrics.ascent() + export_row_padding / 2;
             x = export_margin;
             // The square ties the row to its line on the chart above.
-            painter.fillRect(x + export_gap, baseline - export_swatch, export_swatch, export_swatch, color);
+            paint_look_swatch(painter, QRectF(x + export_gap, baseline - export_swatch, export_swatch, export_swatch),
+                              color);
             painter.setPen(colours.text);
             painter.drawText(x + export_gap + export_swatch + export_gap, baseline, label);
             x += widths[0];

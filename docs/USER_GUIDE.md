@@ -279,6 +279,28 @@ under it** moves it to the graph's other side while the pointer is over its
 corner, so that the lines there can be read; it is off unless ticked.
 Exported graphs have no readout.
 
+The same section sets the videos' lines, on Metric Graphs, Worst Frames, the
+Bitrate Viewer and every exported graph alike:
+
+- **Colors**: **Standard** (ten colors) or **Color-blind safe** (Okabe and
+  Ito's seven, told apart with the commonest kinds of color blindness). A
+  video's color comes from its place in the Videos list when the window
+  opens, so a list opened again gives the same colors; a video added later
+  takes the first color free, and keeps it while it stays (removing or
+  reordering others moves no color until the window next opens). The
+  reference is gray. Past the
+  palette's colors, the same colors come again dashed, then dotted, then
+  dash-dotted, and the table's squares show the dashes too.
+- **Line width**: **Thin** (as before), **Medium** or **Thick**.
+
+Click a video's square in Metric Graphs' table or the Bitrate Viewer's list to
+pick its own color (**Color...**) or line (solid, dashed, dotted, dash-dot,
+long dash); **Back to its own** returns to the one its place gives it. What
+you pick is kept for that file, on this PC, for later sessions.
+
+Worst Frames draws its line in the video's color and line, its worst frames'
+dots in the graph's text color, and the one picked in its list in the accent.
+
 In a Windows contrast theme, VML Modern takes all its colors from the
 theme, as Windows' own windows do; the accent, theme and looks chosen in
 Settings apply again once it is off.
@@ -316,7 +338,7 @@ next run.
 Metric Graphs and the Bitrate Viewer export: Light (the default), Dark, or the
 same as the window, and, if you like, a **Background** and a **Text** colour of
 your own in place of the theme's (**Reset color** in their dialog goes back to
-it). The lines keep their own colours.
+it). The lines are drawn as Settings > Appearance > Graphs sets them.
 
 SSIMULACRA2, Butteraugli and CVVDP are calculated on the GPU with the app's own
 Vship ([Vship-fast](https://github.com/4KVCD/Vship-fast)), a faster Vship whose

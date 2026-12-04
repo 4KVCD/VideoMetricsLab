@@ -28,7 +28,9 @@
 #include <variant>
 #include <vector>
 
+#include "export_image.h"
 #include "export_indicator.h"
+#include "series_colors.h"
 #include "quick_save.h"
 #include "dialogs.h"
 #include "panel_exports.h"
@@ -94,7 +96,14 @@ struct SeriesEntry {
     // is drawn when the panel's view is brought up to date
     // (GraphPanel::refresh_view).
     bool drawn = false;
+    // Its line's style, with `color` its look (VideoColors).
+    LineDash dash = LineDash::solid;
 };
+
+// The video a result's line takes its look from (VideoColors): the recorded
+// test video, but the real file for a scale direction companion (the test
+// video it compares the other way), which shares that video's look.
+std::filesystem::path color_path(const ComparisonResult& result);
 
 // The label the window shows for the line (SeriesEntry::shown, else its label).
 inline const QString& shown_label(const SeriesEntry& entry) { return entry.shown.isEmpty() ? entry.label : entry.shown; }
@@ -415,6 +424,9 @@ public:
 
     // The metric to show when a run has it (Settings.graph_metric).
     void set_preferred_metric(const std::string& key);
+    // A run's look on the graphs (its video's: VideoColors), for the other
+    // tabs that draw it (Worst Frames).
+    VideoLook look_of(const ComparisonResult& result);
     // The readout's mode and place, on every page (Settings > Appearance > Graphs).
     void set_readout_style(const ReadoutStyle& style);
     // The frames highlighted (Highlight range), the Worst Frames tab's too;
@@ -510,7 +522,8 @@ private:
     void setup_stats_table();
     QTableWidgetItem* series_name_item(const SeriesEntry& entry) const;
     void choose_video_color(int row);
-    void on_video_color_changed(const QString& path_key, const QColor& color);
+    // Every line's look asked for again (VideoColors::looks_changed).
+    void on_video_looks_changed();
     std::optional<int> series_id_at_row(int row) const;
     void on_stats_cell_clicked(int row, int column);
     // Whether the line of `identity` can be removed here: one of no Videos
@@ -545,7 +558,7 @@ private:
     std::vector<ShownStats> shown_stats();
     // shown_stats as the table shows them: its headings, and (label, colour,
     // cells) a line.
-    std::pair<std::vector<QString>, std::vector<std::tuple<QString, QColor, std::vector<QString>>>> export_table();
+    ExportTable export_table();
     void on_add_saved_run();
     void on_export_png();
     // Difference as CSV..., while the band shows one.

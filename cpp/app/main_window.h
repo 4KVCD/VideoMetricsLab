@@ -359,6 +359,9 @@ private:
     // The same, once the events already queued have been handled: saved
     // scores arrive a row at a time, and each sync goes over every row.
     void sync_frame_compare_soon();
+    // The Videos list handed to the videos' looks (VideoColors::set_list), as soon as
+    // rows change: their slots, the reference gray.
+    void sync_video_looks();
     // A row's entry in Video Compare; nothing while it cannot be shown.
     std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_data) const;
     // Sets up the saved scores' services as settings_ say now (session_).

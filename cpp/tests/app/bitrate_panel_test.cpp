@@ -431,7 +431,7 @@ TEST_F(BitratePanelTest, TheExportedImageNamesItsGraphAndLines) {
         EXPECT_EQ(std::get<0>(rows[0]).toStdString(), "source.mkv (the reference)");
         const auto& [label, color, cells] = rows[1];
         EXPECT_EQ(label.toStdString(), "encode.mkv");
-        EXPECT_EQ(color, entry(*panel, 1).color);
+        EXPECT_EQ(color.color, entry(*panel, 1).color);
         ASSERT_EQ(cells.size(), 5u);
         EXPECT_EQ(cells[0].toStdString(), "0:00:02.00");
         EXPECT_EQ(cells[1].toStdString(), "4");
@@ -615,7 +615,7 @@ TEST_F(BitratePanelTest, ALinesColourIsTheSessionsForItsVideo) {
     EXPECT_EQ(line_color(*panel, 1), second_colour);
 
     zoom_to(*panel, {0.5, 1.5});
-    colors.set_color(first, QColor("#123456"));
+    colors.pick(first, QColor("#123456"), std::nullopt);
     EXPECT_EQ(entry(*panel, 0).color, QColor("#123456"));
     EXPECT_EQ(line_color(*panel, 0), QColor("#123456"));
     const QPixmap swatch = panel->table->item(0, col_use)->data(Qt::DecorationRole).value<QPixmap>();

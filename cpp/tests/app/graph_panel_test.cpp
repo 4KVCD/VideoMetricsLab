@@ -215,6 +215,7 @@ protected:
     // What a page's chart draws for a line.
     static const ChartSeries& drawn(MetricPage& page, int series_id) { return page.chart_->series_.at(series_id); }
     static void export_png(GraphPanel& panel) { panel.on_export_png(); }
+    static ExportTable export_table_of(GraphPanel& panel) { return panel.export_table(); }
     static void export_difference(GraphPanel& panel) { panel.on_export_difference(); }
     // What the exported image's table says: its headings, and each line's
     // label, colour and cells.
@@ -754,6 +755,34 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     ASSERT_TRUE(row.hasMatch()) << text.toStdString();
     const QString frame_time = QString::fromStdString(format_hms(row.captured(1).toInt() / 30.0, 2));
     EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
+}
+
+// Past the palette's colours, a line is dashed on the chart, in the table's
+// square and in the exported image's table, from the same VideoColors.
+TEST_F(GraphPanelTest, TheEleventhVideoIsDashedOnTheGraphAndInItsExport) {
+    VideoColors colors;
+    std::vector<std::filesystem::path> paths;
+    for (int index = 0; index < 11; ++index) {
+        paths.emplace_back("crf" + std::to_string(20 + index) + ".mkv");
+    }
+    colors.set_list(std::nullopt, paths);
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.show();
+    std::vector<GraphPanel::Run> runs;
+    for (const std::filesystem::path& path : paths) {
+        runs.push_back({shared(vmaf_result(path.string(), std::vector<float>(10, 90.0F))), {}, {}});
+    }
+    panel.add_runs(runs);
+    page(panel, "vmaf");
+    const auto [headers, rows] = export_table_of(panel);
+    ASSERT_EQ(rows.size(), 11u);
+    EXPECT_EQ(std::get<1>(rows[0]), (VideoLook{.color = QColor(series_palette[0]), .dash = LineDash::solid}));
+    EXPECT_EQ(std::get<1>(rows[10]), (VideoLook{.color = QColor(series_palette[0]), .dash = LineDash::dashed}));
+    // A look picked by hand: the line, and the export, follow at once.
+    colors.pick(paths[1], std::nullopt, LineDash::dotted);
+    EXPECT_EQ(std::get<1>(export_table_of(panel).second[1]).dash, LineDash::dotted);
 }
 
 // A page built after the readout's style was set (each metric's page is made

@@ -168,13 +168,11 @@ std::vector<const MetricDefinition*> frame_metrics() {
     return found;
 }
 
-// The video a result's line takes its colour from: the recorded test video,
-// but the real file for a resolution test (its reference) and for a scale
-// direction companion (the test video it compares the other way).
+}  // namespace
+
 std::filesystem::path color_path(const ComparisonResult& result) {
-    if (result.resample_target) {
-        return result.source;
-    }
+    // A resolution test is a video of its own (its made-up path, as its
+    // row's): drawn in the reference's gray, several were alike.
     const std::filesystem::path& physical = result.distorted_info.path;
     if (!physical.empty() &&
         result.distorted == synthetic_scale_direction_variant_path(physical, result.scale_direction)) {
@@ -182,6 +180,8 @@ std::filesystem::path color_path(const ComparisonResult& result) {
     }
     return result.distorted;
 }
+
+namespace {
 
 // How many frames score +inf (identical to the reference), by metric, where
 // a metric has any.
@@ -537,6 +537,7 @@ void MetricPage::set_frame_curve(int series_id, const SeriesEntry& entry) {
         return;
     }
     ChartSeries series{result->time, result->values, entry.result, entry.color, entry.visible};
+    series.dash = entry.dash;
     if (metric_->can_be_infinite() &&
         std::any_of(result->values.begin(), result->values.end(), [](float v) { return std::isinf(v) && v > 0; })) {
         // Drawn at a stand-in; the result's own scores, which the statistics,
@@ -599,7 +600,9 @@ void MetricPage::set_timeline_curve(int series_id, const SeriesEntry& entry) {
     for (std::size_t i = 0; i < starts.size(); ++i) {
         middles->second.push_back(starts[i] + (i < lengths.size() ? lengths[i] : typical) / 2);
     }
-    chart_->set_series(series_id, {middles->second, result->values, middles, entry.color, entry.visible});
+    ChartSeries seconds{middles->second, result->values, middles, entry.color, entry.visible};
+    seconds.dash = entry.dash;
+    chart_->set_series(series_id, std::move(seconds));
 
     MetricCurve curve;
     curve.stats = stats_of(result->values, *metric_);
@@ -1625,8 +1628,7 @@ GraphPanel::GraphPanel(VideoColors* colors, WriteQueue& writes, PanelExports& ex
             view_changed();
         }
     });
-    connect(colors_, &VideoColors::changed, this,
-            [this](const QString& key, const QColor& color) { on_video_color_changed(key, color); });
+    connect(colors_, &VideoColors::looks_changed, this, [this] { on_video_looks_changed(); });
     // Made first: the pages, built before the bar it sits in, take its range.
     frame_controls_ = new FrameControls;
     connect(frame_controls_, &FrameControls::frame_requested, this, [this](int frame) { on_frame_requested(frame); });
@@ -2216,15 +2218,14 @@ QTableWidgetItem* GraphPanel::series_name_item(const SeriesEntry& entry) const {
     auto* item = new QTableWidgetItem(shown_label(entry));
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable);
     item->setCheckState(entry.visible ? Qt::Checked : Qt::Unchecked);
-    // The colour square is the legend.
-    QPixmap swatch(12, 12);
-    swatch.fill(entry.color);
-    item->setData(Qt::DecorationRole, swatch);
+    // The square is the legend: the line's colour, and its dashes if it has any.
+    item->setData(Qt::DecorationRole,
+                  look_swatch({.color = entry.color, .dash = entry.dash}, 12, stats_table_->devicePixelRatioF()));
     QFont font = item->font();
     font.setBold(true);
     item->setFont(font);
     item->setForeground(theme::readable(entry.color));
-    const QString hint = app::tr("Click the color square to change this video's color in both graphs.");
+    const QString hint = app::tr("Click the square to change this video's color or line, on every graph.");
     // The whole name where the cell shows it shortened.
     item->setToolTip(shown_label(entry) == entry.label ? hint : entry.label + "\n\n" + hint);
     return item;
@@ -2236,15 +2237,20 @@ void GraphPanel::choose_video_color(int row) {
     }
 }
 
-void GraphPanel::on_video_color_changed(const QString& path_key, const QColor& color) {
-    // Every run of the video in its new colour, its statistics untouched.
+VideoLook GraphPanel::look_of(const ComparisonResult& result) { return colors_->look_for(color_path(result)); }
+
+void GraphPanel::on_video_looks_changed() {
+    // Every line whose video's look changed in its new one, its statistics
+    // untouched.
     populating_stats_ = true;
     int row = 0;
     for (auto& [id, entry] : entries_) {
-        if (VideoColors::path_key(color_path(*entry.result)) == path_key) {
-            entry.color = color;
+        const VideoLook look = colors_->look_for(color_path(*entry.result));
+        if (look.color != entry.color || look.dash != entry.dash) {
+            entry.color = look.color;
+            entry.dash = look.dash;
             for (const auto& [key, page] : pages_) {
-                page->chart().set_series_color(id, color);
+                page->chart().set_series_look(id, look);
             }
             if (!view_stale_) {  // a table behind the lines is filled again from them (refresh_view)
                 QTableWidgetItem* item = series_name_item(entry);
@@ -2350,7 +2356,7 @@ bool GraphPanel::add_series(const Run& run) {
     // A resolution test's or a direction companion's made-up path: the
     // colour of the video it is.
     const std::filesystem::path path = color_path(*run.result);
-    const QColor color = colors_->for_path(path);
+    const VideoLook look = colors_->look_for(path);
     for (auto& [id, existing] : entries_) {
         if (existing.identity != identity) {
             continue;
@@ -2359,7 +2365,8 @@ bool GraphPanel::add_series(const Run& run) {
             return false;
         }
         if (VideoColors::path_key(color_path(*existing.result)) != VideoColors::path_key(path)) {
-            existing.color = color;
+            existing.color = look.color;
+            existing.dash = look.dash;
         }
         existing.result = run.result;
         existing.label = label;
@@ -2370,9 +2377,10 @@ bool GraphPanel::add_series(const Run& run) {
         return true;
     }
     const int id = next_id_++;
-    SeriesEntry entry{run.result, label, color, true, identity, metric_means(*run.result),
+    SeriesEntry entry{run.result, label, look.color, true, identity, metric_means(*run.result),
                       identical_frame_counts(*run.result)};
     entry.name = name;
+    entry.dash = look.dash;
     entries_.emplace(id, std::move(entry));
     return true;
 }
@@ -2644,7 +2652,7 @@ void GraphPanel::refresh_stats_table() {
                                          {{"label", qt_text(spec.label)}}));
             }
             const bool selected = spec.key == metric.key;
-            item->setBackground(theme::color(selected ? "mean_selected" : "mean_tint"));
+            item->setBackground(selected ? theme::selected_column() : theme::color("mean_tint"));
             if (selected) {
                 QFont font = item->font();
                 font.setBold(true);
@@ -2724,9 +2732,8 @@ std::vector<GraphPanel::ShownStats> GraphPanel::shown_stats() {
     return shown;
 }
 
-std::pair<std::vector<QString>, std::vector<std::tuple<QString, QColor, std::vector<QString>>>>
-GraphPanel::export_table() {
-    // The exported image's table: its headings, and (label, colour, cells)
+ExportTable GraphPanel::export_table() {
+    // The exported image's table: its headings, and (label, look, cells)
     // for each line drawn on the chart.
     const MetricDefinition& metric = current_metric();
     const std::vector<ShownStats> shown = shown_stats();
@@ -2749,13 +2756,14 @@ GraphPanel::export_table() {
         // CVVDP's score: the whole video's JOD takes its place.
         headers[1] = app::tr("Whole video");
     }
-    std::vector<std::tuple<QString, QColor, std::vector<QString>>> rows;
+    std::vector<std::tuple<QString, VideoLook, std::vector<QString>>> rows;
     for (const ShownStats& line : shown) {
         std::vector<QString> cells = statistics_cells(line.stats, metric);
         if (per_video) {
             cells[0] = qt_text(metric.format_value(line.whole));
         }
-        rows.emplace_back(line.entry->label, line.entry->color, std::move(cells));
+        rows.emplace_back(line.entry->label, VideoLook{.color = line.entry->color, .dash = line.entry->dash},
+                          std::move(cells));
     }
     return {std::move(headers), std::move(rows)};
 }

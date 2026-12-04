@@ -223,6 +223,7 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     rows_.append(row_data);
     set_row_metrics(row);
     open_videos_changed();
+    sync_video_looks();  // its slot now, before anything asks for its look
     return row;
 }
 

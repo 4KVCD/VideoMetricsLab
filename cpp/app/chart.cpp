@@ -13,6 +13,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QTimer>
+#include <QApplication>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -72,8 +73,8 @@ QString time_text(double seconds, double step) {
 // lines of 720 frames: 13.7 ms against 0.73 ms at 175%); the segments differ
 // from it only by a pixel at the tip of some sharp turns.
 template <typename ToX, typename ToY>
-void draw_points(QPainter& painter, std::span<const double> times, std::span<const float> values, ToX to_x,
-                 ToY to_y) {
+std::vector<QLineF> draw_points(QPainter& painter, std::span<const double> times, std::span<const float> values,
+                                ToX to_x, ToY to_y) {
     std::vector<QLineF> segments;
     segments.reserve(times.size());
     std::optional<QPointF> previous;  // the stretch's last point
@@ -99,7 +100,7 @@ void draw_points(QPainter& painter, std::span<const double> times, std::span<con
         previous = point;
     }
     end_stretch();
-    painter.drawLines(segments.data(), static_cast<int>(segments.size()));
+    return segments;  // drawn by the caller, dashed if the line is (dash_lines)
 }
 
 // More frames than pixels: one min/max stroke per column, so that drawing
@@ -114,8 +115,8 @@ void draw_points(QPainter& painter, std::span<const double> times, std::span<con
 // holds about one frame, and across a jump. An infinity counts as a gap, not
 // as a huge value that would hide the line, and is not joined across.
 template <typename ToY>
-void draw_columns(QPainter& painter, std::span<const double> times, std::span<const float> values,
-                  double seconds_per_screen_pixel, int cell, double origin, ToY to_y) {
+std::vector<QLineF> draw_columns(std::span<const double> times, std::span<const float> values,
+                                 double seconds_per_screen_pixel, int cell, double origin, ToY to_y) {
     const double seconds_per_column = seconds_per_screen_pixel * cell;
     constexpr float infinity = std::numeric_limits<float>::infinity();
     std::vector<QLineF> lines;
@@ -156,8 +157,68 @@ void draw_columns(QPainter& painter, std::span<const double> times, std::span<co
         inked = true;
     }
     end_column();
-    painter.drawLines(lines.data(), static_cast<int>(lines.size()));
+    return lines;
 }
+
+// A dashed line's strokes, cut to the pattern's "on" stretches. The pattern
+// runs along the time axis (in screen pixels on the grid from time 0, as the
+// columns are), not along each stroke: Qt starts a pen's dashes again at each
+// of drawLines' segments, a frame or a column long, which drew dashed lines
+// solid; and a drag moves the dashes with the line. `lengths` are on and off
+// in turn, in screen pixels; `origin` is the grid's pixel at the plot's left.
+void dash_lines(std::vector<QLineF>& lines, const std::vector<double>& lengths, double origin, double left,
+                double right) {
+    double period = 0;
+    for (const double length : lengths) {
+        period += length;
+    }
+    if (lengths.size() < 2 || period <= 0) {
+        return;
+    }
+    // Where on the pattern a pixel falls: its stretch, and where that stretch ends.
+    const auto stretch_at = [&](double x) {
+        double phase = std::fmod(x + origin, period);
+        if (phase < 0) {
+            phase += period;
+        }
+        std::size_t index = 0;
+        double start = 0;
+        while (index + 1 < lengths.size() && phase >= start + lengths[index]) {
+            start += lengths[index];
+            ++index;
+        }
+        return std::pair{index, x + (start + lengths[index] - phase)};
+    };
+    std::vector<QLineF> dashed;
+    dashed.reserve(lines.size());
+    for (const QLineF& line : lines) {
+        QPointF a = line.p1();
+        QPointF b = line.p2();
+        if (a.x() > b.x()) {
+            std::swap(a, b);
+        }
+        const double dx = b.x() - a.x();
+        if (dx < 1e-9) {  // a column's stroke: all of it or none
+            if (stretch_at(a.x()).first % 2 == 0) {
+                dashed.push_back(line);
+            }
+            continue;
+        }
+        const auto y_at = [&](double x) { return a.y() + (b.y() - a.y()) * (x - a.x()) / dx; };
+        const double end_x = std::min(b.x(), right);
+        for (double x = std::max(a.x(), left); x < end_x;) {
+            const auto [index, ends] = stretch_at(x);
+            const double end = std::min(end_x, std::max(ends, x + 1e-6));
+            if (index % 2 == 0) {
+                dashed.emplace_back(x, y_at(x), end, y_at(end));
+            }
+            x = end;
+        }
+    }
+    lines = std::move(dashed);
+}
+
+double line_width = 1.0;
 
 // How long the pointer waits for a frame of the screen that was asked for, in frames, should none come.
 constexpr int frames_without_a_frame = 3;
@@ -314,6 +375,33 @@ void ChartWidget::renumber(const std::map<int, int>& renumbered) {
     }
     series_ = std::move(series);
     invalidate(false);
+}
+
+double chart_line_width() { return line_width; }
+
+void set_chart_line_width(double width) {
+    if (width == line_width) {
+        return;
+    }
+    line_width = width;
+    for (QWidget* widget : QApplication::allWidgets()) {
+        if (auto* chart = qobject_cast<ChartWidget*>(widget)) {
+            chart->restyle();
+        }
+    }
+}
+
+double line_width_named(const std::string& name) {
+    return name == "thick" ? 2.0 : name == "medium" ? 1.5 : 1.0;
+}
+
+void ChartWidget::set_series_look(int key, const VideoLook& look) {
+    const auto found = series_.find(key);
+    if (found != series_.end() && (found->second.color != look.color || found->second.dash != look.dash)) {
+        found->second.color = look.color;
+        found->second.dash = look.dash;
+        invalidate();
+    }
 }
 
 void ChartWidget::set_series_color(int key, const QColor& color) {
@@ -998,7 +1086,11 @@ void ChartWidget::draw_series(QPainter& painter, const QRect& rect, const ChartS
     // of it.
     painter.setClipRect(QRect(rect.left(), 0, rect.width(), height()));
     painter.scale(1.0 / ratio, 1.0 / ratio);
-    painter.setPen(QPen(series.color, ratio));  // a pixel of the mouse wide, as before
+    // Settings' width, in pixels of the mouse (1, as before, unless changed).
+    const double pen_width = ratio * chart_line_width();
+    QPen pen(series.color, pen_width);
+    const std::vector<double> pattern = dash_pattern(series.dash);
+    painter.setPen(pen);
 
     // Point by point while the view holds at most two frames a pixel of the
     // mouse. Counted from the line's frame rate, not from the frames in
@@ -1006,13 +1098,33 @@ void ChartWidget::draw_series(QPainter& painter, const QRect& rect, const ChartS
     // drag would switch between the two ways of drawing.
     const double data_span = times.back() - times.front();
     const double frames_in_view = data_span > 0 ? static_cast<double>(count_all - 1) / data_span * view.span : 0.0;
-    if (frames_in_view <= rect.width() * 2.0) {
-        draw_points(painter, shown_times, shown_values, to_x, to_y);
-    } else {
-        draw_columns(painter, shown_times, shown_values, seconds_per_screen_pixel, cell, origin, to_y);
+    const bool by_points = frames_in_view <= rect.width() * 2.0;
+    std::vector<QLineF> strokes =
+        by_points ? draw_points(painter, shown_times, shown_values, to_x, to_y)
+                  : draw_columns(shown_times, shown_values, seconds_per_screen_pixel, cell, origin, to_y);
+    if (!pattern.empty()) {
+        if (by_points) {
+            // A dash as long as its stretch, not half a width more each end.
+            // Not on columns: a flat column (a line pinned at 100) is a
+            // stroke of no length, which a flat cap draws as nothing.
+            pen.setCapStyle(Qt::FlatCap);
+            painter.setPen(pen);
+        }
+        // In the line's widths, but never under two screen pixels a stretch.
+        std::vector<double> lengths;
+        for (const double widths : pattern) {
+            lengths.push_back(std::max(2.0, widths * std::max(pen_width, 1.5 * ratio)));
+        }
+        // Only what is in view is cut: a sparse line deeply zoomed has
+        // strokes millions of pixels long.
+        const double view_left = rect.left() * ratio;
+        dash_lines(strokes, lengths, origin, view_left - 4 * ratio, view_left + (rect.width() + 4) * ratio);
     }
+    painter.drawLines(strokes.data(), static_cast<int>(strokes.size()));
     if (series.marks.size() == times.size()) {
-        const double radius = 2 * ratio;  // a dot 4 pixels of the mouse across, and as many apart
+        // A dot 4 pixels of the mouse across, and as many apart; wider with a
+        // wider line, which would hide it.
+        const double radius = 2 * ratio * std::max(1.0, chart_line_width());
         draw_marks(painter, series, lo, hi, seconds_per_screen_pixel * 2 * radius, radius, to_x, to_y);
     }
     painter.restore();

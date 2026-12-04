@@ -6,6 +6,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -240,6 +241,49 @@ TEST(WorstFramesTab, ListsTheDipsAndTheSegmentsAndOpensThemInVideoCompare) {
 // selected stays selected, a double-click opens that frame, and Video
 // Compare steps through the list as it is shown. A segment's row opens its
 // own segment.
+// The line is the video's own look (as on Metric Graphs); the worst frames'
+// dots are in the chart's text colour, and the one picked in the list in the
+// accent, which a purple video's line no longer hides.
+TEST(WorstFramesTab, TheLineIsTheVideosLookAndThePickedDotTheAccent) {
+    std::vector<float> values(90, 95.0F);
+    values[10] = 40.0F;
+    values[70] = 50.0F;
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    const QColor line(0, 200, 0);
+    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values), {}, {.color = line, .dash = LineDash::solid}}});
+    ASSERT_NE(tab.chart(), nullptr);
+    tab.chart()->resize(600, 300);
+    const auto count = [&tab](const QColor& wanted) {
+        const QImage image = tab.chart()->render_to_pixmap().toImage();
+        int found = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor colour = image.pixelColor(x, y);
+                found += std::abs(colour.red() - wanted.red()) + std::abs(colour.green() - wanted.green()) +
+                                     std::abs(colour.blue() - wanted.blue()) <
+                                 30
+                             ? 1
+                             : 0;
+            }
+        }
+        return found;
+    };
+    EXPECT_GT(count(line), 100);
+    const QColor accent = theme::accent_shown();
+    const int accent_before = count(accent);
+    tab.worst_table()->selectRow(0);
+    EXPECT_GT(count(accent), accent_before + 4);  // the picked dip's dot
+    tab.worst_table()->clearSelection();
+    EXPECT_EQ(count(accent), accent_before);
+
+    // A new look for the same video (picked on Metric Graphs): drawn in it.
+    const QColor picked(0, 0, 230);
+    tab.set_videos({{"row:a", "a", tab.chosen_video()->result, {}, {.color = picked, .dash = LineDash::solid}}});
+    EXPECT_GT(count(picked), 100);
+}
+
 TEST(WorstFramesTab, SortsItsListsAndEachRowKeepsItsFrame) {
     std::vector<float> values(150, 95.0F);
     values[10] = 40.0F;
