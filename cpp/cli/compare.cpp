@@ -860,10 +860,13 @@ private:
     TestVideo& video(std::size_t index) const { return *targets_[index]; }
 
     // A metric that fell back from the GPU, to the CPU or to stock Vship
-    // 5.1.2, as its task's status says: a note, so that the results (and the
-    // JSON) say where it was calculated and why, not the CPU column alone.
+    // 5.1.2, as its task's status says, or a video the app's own decoder
+    // failed or refused and the pass decoded another way: a note, so that the
+    // results (and the JSON) say where it was calculated or how it was
+    // decoded, and why, not the CPU column alone.
     void note_fallback(std::size_t index, const RunStatus& step) {
-        if (!is_gpu_fallback(step.kind)) {
+        const std::optional<std::string> code = fallback_note_code(step.kind);
+        if (!code) {
             return;
         }
         // The status as it is, less its "...": it names the metrics or the
@@ -873,10 +876,10 @@ private:
             note += " (the log, -v, says why)";
         }
         const std::lock_guard lock(mutex_);
-        if (video(index).note(codes::gpu_fallback, note)) {
+        if (video(index).note(code->c_str(), note)) {
             if (progress_.jsonl()) {
                 progress_.event({{"event", "note"},
-                                 {"code", codes::gpu_fallback},
+                                 {"code", *code},
                                  {"text", note},
                                  {"videos", {platform::path_text(video(index).path)}}});
             } else {

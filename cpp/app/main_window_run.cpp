@@ -1245,7 +1245,7 @@ void MainWindow::show_progress_badge() {
 }
 
 QString MainWindow::run_end_message() const {
-    // WindowRun::end_message, with the videos whose rows show a GPU fallback.
+    // WindowRun::end_message, with the videos whose rows show a fallback.
     return run_book_.end_message(fallback_count(), clock_());
 }
 
@@ -1270,12 +1270,12 @@ void MainWindow::on_task_progress(int index, std::vector<TaskSnapshot> tasks) {
 }
 
 QString MainWindow::with_fallbacks(int index, const QString& detail) const {
-    // A finished video's row detail, with its GPU fallbacks after it.
+    // A finished video's row detail, with its fallbacks after it.
     const auto notes = run_book_.progress().fallbacks.find(index);
     if (notes == run_book_.progress().fallbacks.end()) {
         return detail;
     }
-    QStringList lines{app::tr("GPU fallbacks:")};
+    QStringList lines{app::tr("Fallbacks:")};
     for (const std::string& note : notes->second) {
         lines.append("• " + tr_message(QString::fromStdString(note)));
     }
@@ -1283,7 +1283,7 @@ QString MainWindow::with_fallbacks(int index, const QString& detail) const {
 }
 
 int MainWindow::fallback_count() const {
-    // The videos with a GPU fallback and every score, whose rows show it, for
+    // The videos with a fallback and every score, whose rows show it, for
     // the run's end message: one that failed, wholly or partly, is counted as
     // that, and its row names the fallback too.
     return static_cast<int>(std::count_if(

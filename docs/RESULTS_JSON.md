@@ -260,39 +260,58 @@ with any version. A code keeps its meaning: it is never renamed or used for
 something else, and new ones may be added, so a reader should take a code it
 does not know as the general case (an error, a failure, a note).
 
-| Code | Where | Meaning |
-| --- | --- | --- |
-| `no_match` | `error_code` | A pattern found no file. |
-| `unreadable` | `error_code` | FFmpeg could not read the video (no such file, or not a video). |
-| `no_metric` | `error_code` | None of the metrics asked for can be calculated for the video. |
-| `not_comparable` | `error_code` | The two videos cannot be compared as asked (their lengths differ, say). |
-| `not_aligned` | `error_code` | Its length differs from the reference's and, lined up by content (`--align auto`), it does not line up from the start: offset, drifting, not sure or not found (`alignment` says which), or the check failed. |
-| `run_failed` | `error_code` | The video's run failed as a whole. |
-| `timed_out` | `error_code`, `failed_metric_codes`, `metric_status` | `--video-timeout` stopped the video's run: what it had not finished. |
-| `reference_unreadable` | `error_code` | The reference could not be read. |
-| `no_test_video` | `error_code` | `--batch`: the reference's rows find only it. |
-| `batch_unreadable` | `error_code` | The `--batch` list could not be read. |
-| `list_unreadable` | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
-| `calculation_failed` | `failed_metric_codes`, `metric_status` | The metric failed while it was calculated. |
-| `needs_every_frame` | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
-| `no_gpu` | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |
-| `not_planned` | `metric_status` | Not run: no task was planned to calculate it. |
-| `no_saved_score` | `metric_status` | Window only, not run: a video shown from saved scores that has none for the metric. |
-| `hdr_vmaf_colours` | `metric_status` | Not applicable: HDR VMAF scores PQ (HDR10) video, with colours libvmaf converts, only. |
-| `hdr_vmaf_resolution_test` | `metric_status` | Not applicable: HDR VMAF is not calculated in resolution tests. |
-| `aligned_by_content` | `note_codes` | Its length differs from the reference's, it lines up from the start (`alignment`), and its common length was compared. |
-| `gpu_fallback` | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship. |
-| `metric_left_out` | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
-| `not_applicable` | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |
-| `colours_taken` | `note_codes` | A video with no colour tags is read with the other video's. |
-| `colours_guessed` | `note_codes` | A video's colours were guessed (no tags, and none to take). |
-| `film_grain_unknown` | `note_codes` | Whether a video has film grain could not be found out. |
-| `film_grain_left_out` | `note_codes` | A video's film grain was left out of its score. |
-| `sdr_display` | `note_codes` | HDR video, CVVDP modelled the app's default SDR display. |
-| `near_miss_crop` | `note_codes` | The two videos' pictures were a few lines apart, and one was scaled to the other. |
-| `frame_counts` | `note_codes` | Fewer frames were compared than the videos' length should have (`frame_sync` says more). |
-| `resolution_test_width` | `note_codes` | A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have. |
-| `long_cpu_run` | `note_codes` | SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on. |
+Each code is of a kind, for a program that acts on what went wrong rather
+than on each code:
+
+- `input`: a file could not be found or read.
+- `request`: what was asked cannot be done with these videos or options; the video is not compared, or the metric not calculated.
+- `alignment`: the test video does not line up with the reference as asked, or lining it up was cancelled or failed.
+- `scoring`: the video's run, or a metric's calculation, failed once it had started. This is the catch-all: a video FFmpeg could not decode, a setting refused only as the run met the videos, and a GPU failing with nothing left to fall back to are all `run_failed` or `calculation_failed` for now. The `error` says which, such as "FFmpeg exited with code 1"; FFmpeg's own lines are not in the JSON.
+- `limit`: `--video-timeout` stopped it.
+- `hardware`: no GPU for a metric that needs one. A GPU that fails during the run is `scoring`, or a `gpu_fallback` note where the work went elsewhere.
+- `not run`, `not applicable`: a metric's status, not a failure. `not_applicable` is a note too.
+- `note`: something about how a video was read or scored (a fallback, a guess, a part left out). A video with notes can still fail: its `error_code` says so.
+
+A code's kind never changes. Where one code has causes of more than one kind
+(`run_failed`, say, or `no_metric`), its kind is where to look first, and its
+text says more. The exit codes stay as they are: a kind says which part of a
+run to look at, not how the run exits.
+
+| Code | Kind | Where | Meaning |
+| --- | --- | --- | --- |
+| `no_match` | input | `error_code` | A pattern found no file. |
+| `unreadable` | input | `error_code` | FFmpeg could not read the video (no such file, or not a video). |
+| `no_metric` | request | `error_code` | None of the metrics asked for can be calculated for the video. Each metric's own code in `failed_metric_codes` says why (`no_gpu`, `needs_every_frame`, ...). |
+| `not_comparable` | request | `error_code` | The two videos cannot be compared as asked: their lengths differ with `--align` off (with `--align auto`, that is `not_aligned`), their frame rates differ, the range or leads are outside them, or a custom model file is missing, say. |
+| `not_aligned` | alignment | `error_code` | Its length differs from the reference's and, lined up by content (`--align auto`), it does not line up from the start: offset, drifting, not sure or not found (`alignment` says which), or the check failed or was stopped. |
+| `run_failed` | scoring | `error_code` | The video's run failed as a whole, for any cause (FFmpeg not usable or failing, a setting refused at run time, a GPU failing with no fallback left): `error` says which. |
+| `timed_out` | limit | `error_code`, `failed_metric_codes`, `metric_status` | `--video-timeout` stopped the video's run: what it had not finished. |
+| `reference_unreadable` | input | `error_code` | The reference could not be read. |
+| `no_test_video` | request | `error_code` | `--batch`: the reference's rows find only it. |
+| `batch_unreadable` | input | `error_code` | The `--batch` list could not be read. |
+| `list_unreadable` | input | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
+| `settings_unreadable` | input | `error_code` | The `--settings` file could not be read. |
+| `calculation_failed` | scoring | `failed_metric_codes`, `metric_status` | The metric failed while it was calculated. |
+| `needs_every_frame` | request | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
+| `no_gpu` | hardware | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |
+| `not_planned` | not run | `metric_status` | Not run: no task was planned to calculate it. |
+| `no_saved_score` | not run | `metric_status` | Window only, not run: a video shown from saved scores that has none for the metric. |
+| `hdr_vmaf_colours` | not applicable | `metric_status` | Not applicable: HDR VMAF scores PQ (HDR10) video, with colours libvmaf converts, only. |
+| `hdr_vmaf_resolution_test` | not applicable | `metric_status` | Not applicable: HDR VMAF is not calculated in resolution tests. |
+| `aligned_by_content` | note | `note_codes` | Its length differs from the reference's, it lines up from the start (`alignment`), and its common length was compared. |
+| `gpu_fallback` | note | `note_codes` | A GPU metric fell back, to the CPU or to stock Vship; or GPU decoding was turned off for the rest of the run after a GPU decoder failed, and the videos were decoded on the CPU. |
+| `decoder_fallback` | note | `note_codes` | The app's own decoder (a GPU decoder, its software decoder or vvdec-vulkan) failed on the video once it was reading it, and the pass decoded it another way: through FFmpeg, or VVC with the app's VVdeC on the CPU. The decoder may have failed, its pictures may have failed its checks, or it may have refused what it found (interlaced video on the GPU, an error in the stream). The note says why. A decoder that declines a video before reading it (none for the codec, say) gives no note: FFmpeg decoding it is the usual path. |
+| `metric_left_out` | note | `note_codes` | A metric ticked by default in the app cannot be calculated, and was left out. |
+| `not_applicable` | not applicable, note | `note_codes`, `metric_status` | A metric does not apply to the videos (its `metric_status` says why, with a more precise code such as `hdr_vmaf_colours` where there is one). |
+| `colours_taken` | note | `note_codes` | A video with no colour tags is read with the other video's. |
+| `colours_guessed` | note | `note_codes` | A video's colours were guessed (no tags, and none to take). |
+| `film_grain_unknown` | note | `note_codes` | Whether a video has film grain could not be found out. |
+| `film_grain_left_out` | note | `note_codes` | A video's film grain was left out of its score. |
+| `sdr_display` | note | `note_codes` | HDR video, CVVDP modelled the app's default SDR display. |
+| `near_miss_crop` | note | `note_codes` | The two videos' pictures were a few lines apart, and one was scaled to the other. |
+| `frame_counts` | note | `note_codes` | Fewer frames were compared than the videos' length should have (`frame_sync` says more). |
+| `resolution_test_width` | note | `note_codes` | A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have. |
+| `long_cpu_run` | note | `note_codes` | SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on. |
 
 The `bitrate` command's videos have an `error_code` too: `no_match`,
 `unreadable`, or `no_packets` (a raw YUV file, which has no encoded packets).
@@ -304,7 +323,9 @@ way, is its head with `error` and `error_code`: `rates_unreadable`,
 `no_metric_scores` (no file has scores of the metric) or `no_sequence` (no
 encode is of `--sequence`); a sequence with no answer has a `why_code`:
 `too_few_encodes`, `tied_scores` or `bad_number`. `diff`'s, when a run
-cannot be read: `run_unreadable`.
+cannot be read: `run_unreadable`. Their kinds: `no_packets`,
+`rates_unreadable` and `run_unreadable` are input; `no_common_metric`,
+`no_common_sequence`, `no_metric_scores` and `no_sequence` are request.
 
 ## Per-frame scores as JSON
 

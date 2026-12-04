@@ -84,6 +84,10 @@ enum class StatusKind {
     // metrics on the run line (TaskSnapshot::gpu_keys). The scorer logs it
     // itself, so it is neither logged nor shown.
     metrics_on_gpu,
+    // The app's own decoder failed or refused a video (decoding_failed_status), and the pass decodes it another
+    // way: through FFmpeg, or VVC with the app's VVdeC on the CPU. Shown as a step, and a note of the video's
+    // (fallback_note_code).
+    decoder_fallback,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
@@ -104,6 +108,13 @@ inline bool is_gpu_fallback(StatusKind kind) {
 // A fallback's status text as a note: without the "…" it ends with, as the
 // step is over by the time the note is read.
 std::string fallback_note(const std::string& status_text);
+
+// The code of the note a status makes, where it is a fallback the video's
+// results keep (in the command line's JSON and on the window's row):
+// "gpu_fallback" for a GPU route that failed (is_gpu_fallback),
+// "decoder_fallback" for the app's own decoder failing or refusing a video
+// and the pass decoding it another way; nothing for any other status.
+std::optional<std::string> fallback_note_code(StatusKind kind);
 
 // A run's status, as the Python app words it.
 struct RunStatus {

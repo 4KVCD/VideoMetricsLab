@@ -354,7 +354,7 @@ std::vector<long long> PictureFeed::fed_per_window() const {
 void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback& on_status) {
     logger.warning(std::string("FFmpeg's pictures from vvdec-vulkan failed; again with VVdeC: ") + error.what());
     if (on_status) {
-        on_status({decoding_failed_status(error, "with VVdeC on the CPU")});
+        on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
     }
 }
 
