@@ -1,8 +1,10 @@
 // Settings > Appearance: the accent (the system's, a preset, or a colour of
-// one's own), and light or dark and their looks (theme.h).
+// one's own), and light or dark and their looks (theme.h); and Graphs: how
+// Metric Graphs' readout is shown (graph_panel.h, ReadoutStyle).
 #include <QAbstractButton>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QColor>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -14,6 +16,7 @@
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QStyle>
 #include <QVBoxLayout>
 
@@ -52,7 +55,8 @@ QWidget* SettingsPanel::build_appearance_page() {
     page_layout->addWidget(contrast_note);
 
     // The accent, and the theme: a row each, named on the left.
-    auto* look_box = new QGroupBox;
+    auto* look_box = new QGroupBox(app::tr("Theme and accent"));
+    look_box->setObjectName("lookBox");
     auto* grid = new QGridLayout(look_box);
     grid->setHorizontalSpacing(20);
     grid->setVerticalSpacing(14);
@@ -144,9 +148,10 @@ QWidget* SettingsPanel::build_appearance_page() {
     // A row of segments, one per choice, the one `current` names ticked
     // (else the first).
     const auto segments = [this](const char* object_name, QButtonGroup*& group, const std::vector<Choice>& choices,
-                                 const std::string& current, bool swatches) {
+                                 const std::string& current, bool swatches, const QString& accessible_name = {}) {
         auto* row = new QWidget;
         row->setObjectName(object_name);
+        row->setAccessibleName(accessible_name);  // a screen reader's name for the row: what its choice is of
         theme::set_role(row, "segments");
         auto* layout = new QHBoxLayout(row);
         layout->setContentsMargins(3, 3, 3, 3);
@@ -158,6 +163,7 @@ QWidget* SettingsPanel::build_appearance_page() {
             button->setProperty("value", choice.value);
             button->setChecked(QString::fromStdString(current) == choice.value);
             button->setToolTip(choice.tip);
+            button->setAccessibleDescription(accessible_name);  // what the choice is of, read with the button
             if (swatches) {
                 const QPixmap swatch = theme::look_swatch(choice.value, 18);
                 button->setIcon(QIcon(swatch));
@@ -237,10 +243,75 @@ QWidget* SettingsPanel::build_appearance_page() {
     theme::style(footnote, "color: {muted};");
     grid->addWidget(footnote, 3, 1);
     page_layout->addWidget(look_box);
+
+    // Graphs: Metric Graphs' readout, the panel over the graph that reads
+    // the frame under the pointer.
+    auto* graphs_box = new QGroupBox(app::tr("Graphs"));
+    graphs_box->setObjectName("graphsBox");
+    auto* graphs_grid = new QGridLayout(graphs_box);
+    graphs_grid->setHorizontalSpacing(20);
+    graphs_grid->setVerticalSpacing(14);
+    graphs_grid->setColumnMinimumWidth(0, 180);
+    graphs_grid->setColumnStretch(1, 1);
+    graphs_grid->addWidget(row_name(app::tr("Readout")), 0, 0);
+    graphs_grid->addLayout(
+        segments("readoutModes", readout_mode_buttons,
+                 {
+                     {app::tr("Every metric"), "full",
+                      app::tr("Each video's frame, its time, and every metric it has at that frame.")},
+                     {app::tr("Chosen metric"), "compact",
+                      app::tr("The time, then each video's frame and its score in the metric shown, alone.")},
+                 },
+                 settings_.graph_readout, false, app::tr("Metric Graphs' readout")),
+        0, 1);
+    graphs_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
+    graphs_grid->addLayout(segments("readoutCorners", readout_corner_buttons,
+                                    {
+                                        {app::tr("Upper left"), "upper_left", QString()},
+                                        {app::tr("Upper right"), "upper_right", QString()},
+                                        {app::tr("Lower left"), "lower_left", QString()},
+                                        {app::tr("Lower right"), "lower_right", QString()},
+                                    },
+                                    settings_.graph_readout_corner, false, app::tr("The readout's corner")),
+                           1, 1);
+    readout_flip = new QCheckBox(app::tr("Flip sides while the pointer is under it"));
+    readout_flip->setObjectName("readoutFlip");
+    readout_flip->setToolTip(app::tr("The readout moves to the graph's other side while the pointer is over its "
+                                     "corner, so that the lines under it can be read, and comes back after."));
+    readout_flip->setChecked(settings_.graph_readout_flip);
+    connect(readout_flip, &QCheckBox::toggled, this, [this] { on_edited(); });
+    graphs_grid->addWidget(readout_flip, 2, 1);
+    auto* graphs_note = new QLabel(app::tr("Exported graphs have no readout."));
+    graphs_note->setWordWrap(true);
+    theme::style(graphs_note, "color: {muted};");
+    graphs_grid->addWidget(graphs_note, 3, 1);
+    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons}) {
+        connect(group, &QButtonGroup::buttonClicked, this, [this] { on_edited(); });
+    }
+    page_layout->addWidget(graphs_box);
     page_layout->addStretch(1);
 
     set_accent(QString::fromStdString(settings_.accent_colour).toLower());
     return page;
+}
+
+void SettingsPanel::show_readout_settings() {
+    // Settings changed elsewhere (a settings file read in): the controls
+    // ticked as they now are. setChecked emits no buttonClicked: nothing is
+    // saved again.
+    const auto tick = [](QButtonGroup* group, const std::string& value) {
+        QAbstractButton* match = group->buttons().front();  // an unknown value: the first, the default
+        for (QAbstractButton* button : group->buttons()) {
+            if (button->property("value").toString().toStdString() == value) {
+                match = button;
+            }
+        }
+        match->setChecked(true);
+    };
+    tick(readout_mode_buttons, settings_.graph_readout);
+    tick(readout_corner_buttons, settings_.graph_readout_corner);
+    const QSignalBlocker quiet(readout_flip);
+    readout_flip->setChecked(settings_.graph_readout_flip);
 }
 
 void SettingsPanel::name_system_accent() {

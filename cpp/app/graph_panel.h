@@ -124,6 +124,21 @@ struct MetricCurve {
     std::vector<Other> others;
 };
 
+// How the readout over the graph is shown (Settings > Appearance > Graphs:
+// Settings' graph_readout, graph_readout_corner and graph_readout_flip).
+struct ReadoutStyle {
+    enum class Corner { upper_left, upper_right, lower_left, lower_right };
+    // Only the metric shown: the time, and each line's frame and score,
+    // without the line's other metrics or each line's own time.
+    bool compact = false;
+    Corner corner = Corner::upper_left;
+    // While the pointer is over it, it moves to the plot's other side.
+    bool flip = false;
+    bool operator==(const ReadoutStyle&) const = default;
+};
+// The style the settings' values name; one not known, its default.
+ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip);
+
 // One metric's page: its chart, a note when no line has its data, and the
 // readout of the frame under the pointer.
 class MetricPage : public QWidget {
@@ -151,6 +166,11 @@ public:
     // it names none, the note that no line has this metric's data is not
     // shown either, as it names the metric.
     void set_metric_named(bool named);
+    // The readout's mode and place; the readout shown is written again.
+    void set_readout_style(const ReadoutStyle& style);
+    // Whether the readout is up over the chart (shown while it reads a
+    // frame), on a page that may itself be out of sight.
+    bool readout_shown() const;
 
     // Changes to several lines at once: while one lasts, the readout is
     // sized and the difference and the highlight drawn once, when it ends,
@@ -225,11 +245,22 @@ private:
     void refresh_highlight();
     void update_no_data_label();
     void fit_hover_label();
-    // The readout's panel in the plotting area's upper left, sized to its text.
+    // The readout's panel in the plotting area's corner (style_.corner, or
+    // the other side's while flipped_), sized to its text.
     void place_readout();
+    // Where the panel goes in `corner`, `size` large: inside the plot by a margin.
+    QRect readout_place(ReadoutStyle::Corner corner, QSize size) const;
+    // Where a panel `size` large goes while flipped: the other side, or above
+    // or below where it is too wide to clear the pointer that way.
+    ReadoutStyle::Corner flipped_corner(QSize size) const;
+    // The pointer at `position` on the chart (none: it left): with style_.flip,
+    // the panel moves to the other side while the pointer is over its own place.
+    void follow_pointer(std::optional<QPoint> position);
     void fit_readout_margins();
     std::vector<QString> visible_labels() const;
     QString readout_prefix(const QString& label, int frame, double time) const;
+    // Go to frame's first line in the compact readout: the frame and its time.
+    static QString compact_frame_line(int frame, double time);
     std::vector<const MetricDefinition*> extra_columns() const;
     void refresh_readout_layout();
     // Where a line's other metrics go on to rows of their own, and how far
@@ -284,6 +315,8 @@ private:
     bool highlight_due_ = false;
     std::optional<std::pair<int, int>> selected_frames_;
     QString hover_text_;
+    ReadoutStyle style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
+    bool flipped_ = false;  // on the side opposite style_.corner's (follow_pointer)
     // What the readout shows, for refresh_readout: nothing (the hint), the
     // pointer's place, or a frame asked for.
     struct HoverAt {
@@ -382,6 +415,8 @@ public:
 
     // The metric to show when a run has it (Settings.graph_metric).
     void set_preferred_metric(const std::string& key);
+    // The readout's mode and place, on every page (Settings > Appearance > Graphs).
+    void set_readout_style(const ReadoutStyle& style);
     // The frames highlighted (Highlight range), the Worst Frames tab's too;
     // nothing: none.
     std::optional<std::pair<int, int>> highlighted_frames() const { return selected_frames(); }
@@ -574,6 +609,7 @@ private:
     std::vector<std::string> order_;
     int next_id_ = 0;
     std::string preferred_metric_ = "vmaf";
+    ReadoutStyle readout_style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
     bool selecting_available_metric_ = false;
     bool populating_stats_ = false;  // the table is being filled: its edits are not the user's
     // The pages, table and readouts are behind the lines (view_changed).

@@ -472,6 +472,61 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     EXPECT_EQ(settings.light_look, "dim");
 }
 
+// Settings > Appearance > Graphs: Metric Graphs' readout, each choice saved
+// as clicked, its rows named for a screen reader and reached with Tab, and
+// shown again when the settings change elsewhere (a settings file read in).
+TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const QList<QAbstractButton*> modes = panel.readout_mode_buttons->buttons();
+    const QList<QAbstractButton*> corners = panel.readout_corner_buttons->buttons();
+    ASSERT_EQ(modes.size(), 2);    // Every metric, Chosen metric
+    ASSERT_EQ(corners.size(), 4);  // upper left, upper right, lower left, lower right
+    EXPECT_TRUE(modes[0]->isChecked());
+    EXPECT_TRUE(corners[0]->isChecked());  // #387's place
+    EXPECT_FALSE(panel.readout_flip->isChecked());
+    for (const char* row : {"readoutModes", "readoutCorners"}) {
+        const QWidget* found = panel.findChild<QWidget*>(row);
+        ASSERT_NE(found, nullptr) << row;
+        EXPECT_FALSE(found->accessibleName().isEmpty()) << row;
+    }
+    // Tab goes from Dark look's last button through the readout's, in order,
+    // then the check box; each button says what its choice is of.
+    const QList<QAbstractButton*> dark_looks = panel.dark_look_buttons->buttons();
+    QWidget* at = dark_looks.back();
+    for (QAbstractButton* button : modes + corners + QList<QAbstractButton*>{panel.readout_flip}) {
+        do {
+            at = at->nextInFocusChain();
+        } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
+        EXPECT_EQ(at, button) << button->text().toStdString() << " after "
+                              << (qobject_cast<QAbstractButton*>(at) != nullptr
+                                      ? qobject_cast<QAbstractButton*>(at)->text().toStdString()
+                                      : at->metaObject()->className());
+        if (button != panel.readout_flip) {
+            EXPECT_FALSE(button->accessibleDescription().isEmpty()) << button->text().toStdString();
+        }
+    }
+
+    modes[1]->click();
+    EXPECT_EQ(settings.graph_readout, "compact");
+    corners[3]->click();
+    EXPECT_EQ(settings.graph_readout_corner, "lower_right");
+    panel.readout_flip->click();
+    EXPECT_TRUE(settings.graph_readout_flip);
+
+    settings.graph_readout = "full";
+    settings.graph_readout_corner = "upper_right";
+    settings.graph_readout_flip = false;
+    panel.show_settings({"graph_readout", "graph_readout_corner", "graph_readout_flip"});
+    EXPECT_TRUE(modes[0]->isChecked());
+    EXPECT_TRUE(corners[1]->isChecked());
+    EXPECT_FALSE(panel.readout_flip->isChecked());
+    EXPECT_EQ(settings.graph_readout_corner, "upper_right");  // shown, not saved over
+}
+
 TEST(SettingsPanel, ExportsAreChosenOneByOne) {
     Settings settings;
     settings.export_items = {"graphs"};

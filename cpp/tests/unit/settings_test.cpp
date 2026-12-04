@@ -52,6 +52,9 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"default_vship_build", [](const Settings& s) { return Json(s.default_vship_build); }},
         {"film_grain_default", [](const Settings& s) { return Json(s.film_grain_default); }},
         {"graph_metric", [](const Settings& s) { return Json(s.graph_metric); }},
+        {"graph_readout", [](const Settings& s) { return Json(s.graph_readout); }},
+        {"graph_readout_corner", [](const Settings& s) { return Json(s.graph_readout_corner); }},
+        {"graph_readout_flip", [](const Settings& s) { return Json(s.graph_readout_flip); }},
         {"weak_segment_conditions", [](const Settings& s) { return Json(s.weak_segment_conditions); }},
         {"weak_segments_all", [](const Settings& s) { return Json(s.weak_segments_all); }},
         {"weak_segment_min_frames", [](const Settings& s) { return Json(s.weak_segment_min_frames); }},
@@ -343,6 +346,23 @@ TEST(Settings, SpecializedMetricsStartTickedButHiddenInNewSettingsOnly) {
     EXPECT_FALSE(saved.default_compute_vmaf_hdr);
     EXPECT_EQ(saved.hidden_metrics,
               (Keys{"ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "psnr_yuv_mse", "vmaf_yuv"}));
+}
+
+// Settings > Appearance > Graphs' readout: read back as saved, and the
+// defaults (every metric, upper left, no flipping) for a file without them.
+TEST(Settings, TheGraphReadoutsSettingsAreReadBack) {
+    const test::Folder folder;
+    std::ofstream(folder / "settings.json", std::ios::binary)
+        << R"({"graph_readout": "compact", "graph_readout_corner": "lower_right", "graph_readout_flip": true})";
+    const Settings read = Settings::load_from(folder / "settings.json");
+    EXPECT_EQ(read.graph_readout, "compact");
+    EXPECT_EQ(read.graph_readout_corner, "lower_right");
+    EXPECT_TRUE(read.graph_readout_flip);
+    std::ofstream(folder / "empty.json", std::ios::binary) << "{}";
+    const Settings defaults = Settings::load_from(folder / "empty.json");
+    EXPECT_EQ(defaults.graph_readout, "full");
+    EXPECT_EQ(defaults.graph_readout_corner, "upper_left");
+    EXPECT_FALSE(defaults.graph_readout_flip);
 }
 
 // The settings read are saved as the Python app saves them, to the byte:

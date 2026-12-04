@@ -981,6 +981,9 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
     if (changed.contains("confirm_close_during_run")) {
         show_confirm_close();
     }
+    if (changed_any(changed, graph_readout_keys)) {
+        show_readout_settings();
+    }
     for (const std::string& key : changed) {
         if (key.starts_with(default_compute_prefix)) {
             const std::string metric = key.substr(default_compute_prefix.size());
@@ -1885,6 +1888,10 @@ void SettingsPanel::read_controls() {
     settings_.light_look = light_look_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.dark_look = dark_look_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.accent_colour = accent_value.toStdString();
+    settings_.graph_readout = readout_mode_buttons->checkedButton()->property("value").toString().toStdString();
+    settings_.graph_readout_corner =
+        readout_corner_buttons->checkedButton()->property("value").toString().toStdString();
+    settings_.graph_readout_flip = readout_flip->isChecked();
     settings_.video_names = video_names->currentData().toString().toStdString();
     settings_.video_name_start = video_name_start->value();
     settings_.video_name_end = video_name_end->value();

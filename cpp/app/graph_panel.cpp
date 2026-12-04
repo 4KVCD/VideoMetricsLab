@@ -12,6 +12,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QPainter>
 #include <QPen>
@@ -113,6 +114,39 @@ QString pad_right(const QString& text, int width) {
 
 // The readout's room around its text: its 6 px margins each side, and some.
 constexpr int readout_padding = 28;
+// The readout's panel's distance from the plot's edges.
+constexpr int readout_margin = 8;
+
+// The corner on the plot's other side: left for right, the same height.
+ReadoutStyle::Corner across(ReadoutStyle::Corner corner) {
+    using Corner = ReadoutStyle::Corner;
+    switch (corner) {
+        case Corner::upper_left:
+            return Corner::upper_right;
+        case Corner::upper_right:
+            return Corner::upper_left;
+        case Corner::lower_left:
+            return Corner::lower_right;
+        case Corner::lower_right:
+            return Corner::lower_left;
+    }
+    return corner;
+}
+// The corner above or below: upper for lower, the same side.
+ReadoutStyle::Corner above_or_below(ReadoutStyle::Corner corner) {
+    using Corner = ReadoutStyle::Corner;
+    switch (corner) {
+        case Corner::upper_left:
+            return Corner::lower_left;
+        case Corner::upper_right:
+            return Corner::lower_right;
+        case Corner::lower_left:
+            return Corner::upper_left;
+        case Corner::lower_right:
+            return Corner::upper_right;
+    }
+    return corner;
+}
 // Between "VMAF=93.21" and the other metrics' fields.
 const QString readout_bar = QStringLiteral("  |  ");
 
@@ -398,6 +432,15 @@ protected:
 };
 
 }  // namespace
+
+ReadoutStyle readout_style(const std::string& readout, const std::string& corner, bool flip) {
+    using Corner = ReadoutStyle::Corner;
+    const Corner place = corner == "upper_right"   ? Corner::upper_right
+                         : corner == "lower_left"  ? Corner::lower_left
+                         : corner == "lower_right" ? Corner::lower_right
+                                                   : Corner::upper_left;
+    return {.compact = readout == "compact", .corner = place, .flip = flip};
+}
 
 MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     : QWidget(parent), metric_(&metric), sign_(worst_is_high(metric) ? -1.0F : 1.0F) {
@@ -755,6 +798,17 @@ void MetricPage::set_metric_named(bool named) {
     update_no_data_label();
 }
 
+void MetricPage::set_readout_style(const ReadoutStyle& style) {
+    if (style == style_) {
+        return;
+    }
+    style_ = style;
+    flipped_ = false;  // back in its own corner, until the pointer is over it again
+    fit_hover_label();  // compact or full: other columns and widths (refresh_readout_layout)
+}
+
+bool MetricPage::readout_shown() const { return readout_panel_ != nullptr && !readout_panel_->isHidden(); }
+
 void MetricPage::update_no_data_label() { no_data_label_->setVisible(metric_named_ && curves_.empty()); }
 
 void MetricPage::fit_hover_label() {
@@ -770,6 +824,9 @@ void MetricPage::fit_hover_label() {
     const QFontMetrics metrics(readout_font_);
     const std::vector<QString> labels = visible_labels();
     QStringList lines{app::tr("Time: {time}", {{"time", QStringLiteral("0:00:00.00")}})};
+    if (style_.compact) {  // Go to frame's first line names the time too (frame_readout)
+        lines.append(compact_frame_line(8'888'888, 0.0));
+    }
     std::map<std::string, std::optional<double>> widest;
     for (const auto& [metric, width] : columns_) {
         widest[std::string(metric->key)] = widest_sample;
@@ -822,24 +879,60 @@ void MetricPage::place_readout() {
         return;
     }
     const QRect plot = chart_->plot_rect();
-    constexpr int margin = 8;
     constexpr int edge = 2;  // the panel's 1 px edge each side
     // Its own text's height, not the most it could show: the label's sizeHint
     // is never below its minimum, which fit_hover_label set to that most.
     hover_label_->setMinimumHeight(0);
     const QSize text = hover_label_->sizeHint();
     hover_label_->setFixedHeight(text.height());
-    const int room_height = std::max(0, plot.height() - 2 * margin);
+    const int room_height = std::max(0, plot.height() - 2 * readout_margin);
     const int text_height = text.height() + edge;
     const int scroll_bar = text_height > room_height ? readout_area_->verticalScrollBar()->sizeHint().width() : 0;
     const int width = std::min(std::min(text.width(), hover_label_->maximumWidth()) + edge + scroll_bar,
-                               std::max(0, plot.width() - 2 * margin));
-    readout_panel_->setGeometry(plot.left() + margin, plot.top() + margin, width, std::min(text_height, room_height));
+                               std::max(0, plot.width() - 2 * readout_margin));
+    const QSize size(width, std::min(text_height, room_height));
+    readout_panel_->setGeometry(readout_place(flipped_ ? flipped_corner(size) : style_.corner, size));
+}
+
+ReadoutStyle::Corner MetricPage::flipped_corner(QSize size) const {
+    // The other side, at the same height; a panel too wide for its two
+    // places to leave a gap between them (every metric, with many) would
+    // still be under the pointer there, so it goes up or down instead.
+    const int room = chart_->plot_rect().width();
+    return 2 * size.width() + 3 * readout_margin <= room ? across(style_.corner) : above_or_below(style_.corner);
+}
+
+QRect MetricPage::readout_place(ReadoutStyle::Corner corner, QSize size) const {
+    using Corner = ReadoutStyle::Corner;
+    const QRect plot = chart_->plot_rect();
+    const bool right = corner == Corner::upper_right || corner == Corner::lower_right;
+    const bool lower = corner == Corner::lower_left || corner == Corner::lower_right;
+    const int x = right ? plot.x() + plot.width() - readout_margin - size.width() : plot.x() + readout_margin;
+    const int y = lower ? plot.y() + plot.height() - readout_margin - size.height() : plot.y() + readout_margin;
+    return {QPoint(x, y), size};
+}
+
+void MetricPage::follow_pointer(std::optional<QPoint> position) {
+    // Over the panel's own place (not where it is now: once it has moved
+    // away, the pointer would no longer be under it, and it would come back
+    // at once) it goes to the other side; off that place, it comes back.
+    bool flip = false;
+    if (style_.flip && position && readout_panel_ != nullptr) {
+        flip = readout_place(style_.corner, readout_panel_->size()).contains(*position);
+    }
+    if (flip != flipped_) {
+        flipped_ = flip;
+        place_readout();
+    }
 }
 
 bool MetricPage::eventFilter(QObject* watched, QEvent* event) {
     if (watched == chart_ && event->type() == QEvent::Resize) {
         place_readout();
+    } else if (watched == chart_ && event->type() == QEvent::MouseMove) {
+        follow_pointer(static_cast<QMouseEvent*>(event)->position().toPoint());
+    } else if (watched == chart_ && event->type() == QEvent::Leave) {
+        follow_pointer(std::nullopt);
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -867,6 +960,12 @@ QString MetricPage::readout_prefix(const QString& label, int frame, double time)
     // The fields before a value, aligned across the lines: the series' name
     // padded to the longest, so that the columns after it do not zig-zag.
     const QString series = pad_right("[" + label + "]", series_width_);
+    if (style_.compact) {  // the time is the readout's first line's alone
+        if (metric_->kind == MetricKind::sequence) {
+            return app::tr("{series}  second from frame {frame:>6}   ", {{"series", series}, {"frame", frame}});
+        }
+        return app::tr("{series}  frame {frame:>6}   ", {{"series", series}, {"frame", frame}});
+    }
     const QString time_text = qt_text(format_hms(time, 2));
     if (metric_->kind == MetricKind::sequence) {
         return app::tr("{series}  second from frame {frame:>6}   t={time}   ",
@@ -876,9 +975,17 @@ QString MetricPage::readout_prefix(const QString& label, int frame, double time)
                    {{"series", series}, {"frame", frame}, {"time", time_text}});
 }
 
+QString MetricPage::compact_frame_line(int frame, double time) {
+    return app::tr("Frame {frame}   Time: {time}", {{"frame", frame}, {"time", qt_text(format_hms(time, 2))}});
+}
+
 std::vector<const MetricDefinition*> MetricPage::extra_columns() const {
     // The other metrics a shown line has, in the app's order: the columns
-    // after the "|". A metric no shown line has gets no column.
+    // after the "|". A metric no shown line has gets no column, and none
+    // has one in the compact readout.
+    if (style_.compact) {
+        return {};
+    }
     std::set<const MetricDefinition*> present;
     for (const auto& [id, curve] : curves_) {
         if (curve.visible) {
@@ -1065,6 +1172,9 @@ void MetricPage::set_hover_text(const QString& text) {
         place_readout();  // its size follows its text
     }
     if (!readout_panel_->isVisible()) {
+        if (flipped_ && !chart_->underMouse()) {
+            flipped_ = false;  // the pointer left while the page was out of sight
+        }
         place_readout();
         readout_panel_->show();
         readout_panel_->raise();
@@ -1292,7 +1402,14 @@ void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEnt
         set_hover_text(time_line);
         return;
     }
-    QStringList lines{time_line};
+    // In the compact readout the first line gives the only time: the frame
+    // read's (the first line's), not the pointer's, which a snap to a dip
+    // five steps away (seconds on a long video) would leave far from it.
+    QStringList lines{style_.compact ? app::tr("Time: {time}",
+                                                {{"time", qt_text(format_hms(start_time(*std::get<1>(picks.front()),
+                                                                                        std::get<2>(picks.front())),
+                                                                             2))}})
+                                     : time_line};
     for (const auto& [entry, curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
@@ -1332,6 +1449,7 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
     QStringList lines{app::tr("Frame {frame}", {{"frame", frame}})};
     std::vector<ReadoutPick> found;  // the lines with a score at the frame
     std::optional<double> cursor_time;
+    std::optional<double> first_time;  // the first line with the frame: its time, as its row's t= gives it
     for (const auto& [entry, curve] : shown) {
         std::size_t index = 0;
         if (!curve->starts.empty()) {
@@ -1354,6 +1472,9 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
         }
         const double value = curve->values[index];
         const QString prefix = readout_prefix(shown_label(*entry), curve->frames[index], start_time(*curve, index));
+        if (!first_time) {
+            first_time = start_time(*curve, index);
+        }
         const auto others = other_values(*curve, frame, index);
         if (std::isnan(value)) {
             lines.append(readout_row(prefix, std::nullopt, others));
@@ -1371,6 +1492,10 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
         if (const std::optional<QString> delta = delta_row(found[0], found[1])) {
             lines.append(*delta);
         }
+    }
+    if (style_.compact && first_time) {
+        // No line gives its own time: the first line's, beside the frame.
+        lines.front() = compact_frame_line(frame, *first_time);
     }
     if (cursor_time && place_cursor) {
         chart_->bring_into_view(*cursor_time);  // a zoomed graph moves to the frame (issue #16)
@@ -1683,6 +1808,7 @@ GraphPanel::~GraphPanel() = default;
 
 MetricPage* GraphPanel::build_page(const MetricDefinition& metric) {
     auto* page = new MetricPage(metric);
+    page->set_readout_style(readout_style_);
     page->set_difference(difference_on_);
     page->set_selected_frames(selected_frames());
     connect(&page->chart(), &ChartWidget::hovered, this,
@@ -1765,6 +1891,16 @@ void GraphPanel::build_current_page() {
     const MetricPage::Batch batch(*page);
     for (const auto& [id, entry] : entries_) {
         page->set_curve(id, entry);
+    }
+}
+
+void GraphPanel::set_readout_style(const ReadoutStyle& style) {
+    readout_style_ = style;
+    for (const auto& [key, page] : pages_) {
+        page->set_readout_style(style);
+        if (page->readout_shown()) {
+            page->refresh_readout(entries_);  // in its new form; one not shown stays hidden
+        }
     }
 }
 

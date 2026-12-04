@@ -247,6 +247,12 @@ public:
     QButtonGroup* theme_buttons = nullptr;
     QButtonGroup* light_look_buttons = nullptr;  // Settings.light_look's
     QButtonGroup* dark_look_buttons = nullptr;   // Settings.dark_look's
+    // Settings > Appearance > Graphs: Metric Graphs' readout.
+    QButtonGroup* readout_mode_buttons = nullptr;    // Settings.graph_readout's
+    QButtonGroup* readout_corner_buttons = nullptr;  // Settings.graph_readout_corner's
+    QCheckBox* readout_flip = nullptr;               // Settings.graph_readout_flip
+    // The readout's controls ticked as settings_ has them (show_settings).
+    void show_readout_settings();
     QWidget* look_controls = nullptr;            // both, VML Modern's alone
     // How test videos' names are shown (video_names.h), and for "ends" how
     // many characters of each end.
