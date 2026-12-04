@@ -2783,6 +2783,15 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
         try {
             picture = next(cancel);
         } catch (const GpuDecodeFailedError& error) {
+            // A decoder that refuses the file itself (an interlaced video, its chroma or bit depth) would refuse
+            // it from its start too: that is no fault of the seek, which stays on for the run, and the pass goes
+            // to FFmpeg as it would have unsought. Taken for the seek's, it turned seeking off for the run, the
+            // pass was made again from the start by the same decoders, which refused again, and FFmpeg then
+            // decoded the video from its start to the range (an interlaced H.264 Blu-ray: 408 s for 240 frames at
+            // frame 60,000).
+            if (says_the_file_is_unsuited(error.what())) {
+                throw;
+            }
             throw SeekRefused(error.what());
         }
         if (!picture) {
