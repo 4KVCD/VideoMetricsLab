@@ -1118,7 +1118,7 @@ void JobRun::finish() {
             // video, not the run's cancel, which goes on.
             logger.info(name() + ": stopped");
             if (events.job_failed) {
-                events.job_failed(index_, "Stopped", "");
+                events.job_failed(index_, "Stopped", "", FailureCause::other);
             }
             return;
         }
@@ -1126,12 +1126,20 @@ void JobRun::finish() {
             logger.info(name() + ": cancelled");
             scheduler_.report_cancelled_once();
         } else {
-            const auto [message, tail] = failed.empty() ? std::pair<std::string, std::string>(
-                                                              "No executable metric task was planned.", "")
-                                                        : failure_of(tasks_[failed.front()].error);
+            // The first failed task whose error says its cause by its type, else the first: its error and its
+            // cause (a video cut short fails one task as cut short and another with no frames, in any order).
+            const auto told = std::find_if(failed.begin(), failed.end(), [this](std::size_t task) {
+                return failure_cause(tasks_[task].error) != FailureCause::other;
+            });
+            const std::optional<std::size_t> first =
+                failed.empty() ? std::nullopt : std::optional(told != failed.end() ? *told : failed.front());
+            const auto [message, tail] =
+                !first ? std::pair<std::string, std::string>("No executable metric task was planned.", "")
+                       : failure_of(tasks_[*first].error);
             logger.error(name() + " failed: " + message + stderr_note(tail));
             if (events.job_failed) {
-                events.job_failed(index_, message, tail);
+                events.job_failed(index_, message, tail,
+                                  first ? failure_cause(tasks_[*first].error) : FailureCause::other);
             }
         }
         return;

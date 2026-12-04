@@ -38,6 +38,7 @@
 #include "vml/comparison_list.h"
 #include "vml/comparison_list_file.h"
 #include "vml/comparison_run.h"
+#include "vml/run_errors.h"
 #include "vml/deadlines.h"
 #include "vml/metric_availability.h"
 #include "vml/colour.h"
@@ -822,7 +823,9 @@ public:
     void operator()(const run_events::JobFailed& event) {
         TestVideo& target = video(event.job);
         target.error = event.message;
-        target.error_code = codes::run_failed;
+        target.error_code = event.cause == FailureCause::cut_short       ? codes::cut_short
+                            : event.cause == FailureCause::decode_failed ? codes::decode_failed
+                                                                         : codes::run_failed;
         if (!event.timed_out) {
             progress_.finished(event.job, target.label() + ": FAILED: " + event.message, "failed");
         }

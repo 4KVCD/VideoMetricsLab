@@ -42,6 +42,13 @@ private:
     std::string stderr_tail_;
 };
 
+// A video's pictures end long before its stated length (short_of_its_videos): a fault of the file, as
+// perceptual.h's ComparisonCutShortError is on the perceptual metrics' route.
+class VmafCutShortError : public VmafRunError {
+public:
+    using VmafRunError::VmafRunError;
+};
+
 // Called with (frames done, frames expected, frames per second).
 using ProgressCallback = std::function<void(long long, long long, double)>;
 

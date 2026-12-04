@@ -21,10 +21,13 @@
 
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_detect.h"
+#include "vml/film_grain_scoring.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_decoders.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
+#include "vml/perceptual.h"
+#include "vml/run_errors.h"
 #include "vml/run_record.h"
 
 namespace vml {
@@ -100,6 +103,7 @@ struct Reported {
     std::vector<std::size_t> started;
     std::map<std::size_t, ComparisonResult> finished;
     std::map<std::size_t, std::string> failed;
+    std::map<std::size_t, FailureCause> causes;
     std::map<std::size_t, Partial> partial;
     int updates = 0;
     int cancelled = 0;
@@ -114,9 +118,11 @@ struct Reported {
             const std::lock_guard lock(mutex);
             finished.emplace(index, result);
         };
-        events.job_failed = [this](std::size_t index, const std::string& message, const std::string&) {
+        events.job_failed = [this](std::size_t index, const std::string& message, const std::string&,
+                                   FailureCause cause) {
             const std::lock_guard lock(mutex);
             failed.emplace(index, message);
+            causes.emplace(index, cause);
         };
         events.job_partially_failed = [this](std::size_t index, const ComparisonResult& result,
                                              const std::string& message, const std::string& stderr_tail,
@@ -287,6 +293,49 @@ TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
     EXPECT_TRUE(second == "Vulkan ran out of memory." || second == "FFmpeg could not decode it.") << second;
     EXPECT_TRUE(reported.finished.empty());
     EXPECT_EQ(reported.cancelled, 0);
+}
+
+// A video that fails as a whole says why by its error's type: its pictures end early (on either route), or the
+// app's decoder, the only one for them, could not decode them; any other failure, a refusal of that decoder too,
+// is another cause.
+TEST(JobRunner, AFailedVideoSaysItsCause) {
+    const std::vector<VmafJob> jobs{cpu_and_gpu(), cpu_and_gpu(), cpu_and_gpu(),
+                                    cpu_and_gpu(), cpu_and_gpu(), cpu_and_gpu()};
+    Reported reported;
+    run_jobs(
+        jobs, reported.events(),
+        [&](const VmafJob& job, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
+            const CancelToken&) -> ComparisonResult {
+            const auto index = &job - jobs.data();
+            if (index == 5) {  // one task cut short, the other failing with no frames: in either order, cut short
+                if (options.compute_vmaf) {
+                    throw VmafCutShortError("Only 120 of the 1440 frames expected could be compared");
+                }
+                throw VmafRunError("FFmpeg finished but no metric log was produced.");
+            }
+            if (index == 0) {
+                throw VmafCutShortError("Only 120 of the 1440 frames expected could be compared");
+            }
+            if (index == 1) {
+                throw ComparisonCutShortError("Only 120 of the 1440 frames expected could be compared");
+            }
+            if (index == 2) {
+                throw FilmGrainRefusal("VideoMetricsLab could not decode its pictures: bad slice", true);
+            }
+            if (index == 3) {
+                throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: 12 bits");
+            }
+            throw VmafRunError("FFmpeg exited with code 1", "Error while decoding stream");
+        },
+        CancelToken());
+    ASSERT_EQ(reported.causes.size(), 6u);
+    EXPECT_EQ(reported.causes.at(0), FailureCause::cut_short);
+    EXPECT_EQ(reported.causes.at(1), FailureCause::cut_short);
+    EXPECT_EQ(reported.causes.at(2), FailureCause::decode_failed);
+    EXPECT_EQ(reported.causes.at(3), FailureCause::other);
+    EXPECT_EQ(reported.causes.at(4), FailureCause::other);  // FFmpeg's text is not read
+    EXPECT_EQ(reported.causes.at(5), FailureCause::cut_short);
+    EXPECT_EQ(reported.failed.at(5), "Only 120 of the 1440 frames expected could be compared");  // its text with it
 }
 
 TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {

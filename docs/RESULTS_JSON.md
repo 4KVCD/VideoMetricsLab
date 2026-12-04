@@ -270,10 +270,10 @@ A further CVVDP display's `error_code` is its metric's failure code, or
 Each code is of a kind, for a program that acts on what went wrong rather
 than on each code:
 
-- `input`: a file could not be found or read.
+- `input`: a file could not be found or read, or a video's pictures end early or could not be decoded by the app's own decoder.
 - `request`: what was asked cannot be done with these videos or options; the video is not compared, or the metric not calculated.
 - `alignment`: the test video does not line up with the reference as asked, or lining it up was cancelled or failed.
-- `scoring`: the video's run, or a metric's calculation, failed once it had started. This is the catch-all: a video FFmpeg could not decode, a setting refused only as the run met the videos, and a GPU failing with nothing left to fall back to are all `run_failed` or `calculation_failed` for now. The `error` says which, such as "FFmpeg exited with code 1"; FFmpeg's own lines are not in the JSON.
+- `scoring`: the video's run, or a metric's calculation, failed once it had started. This is the catch-all: a video FFmpeg could not decode, a setting refused only as the run met the videos, and a GPU failing with nothing left to fall back to are all `run_failed` or `calculation_failed`. A video whose run failed because its pictures end early, or because the app's own decoder could not decode them, has `cut_short` or `decode_failed` instead (its metrics' codes stay `calculation_failed`). The `error` says which, such as "FFmpeg exited with code 1"; FFmpeg's own lines are not in the JSON.
 - `limit`: `--video-timeout` stopped it.
 - `hardware`: no GPU for a metric that needs one. A GPU that fails during the run is `scoring`, or a `gpu_fallback` note where the work went elsewhere.
 - `not run`, `not applicable`: a metric's status, not a failure. `not_applicable` is a note too.
@@ -291,7 +291,9 @@ run to look at, not how the run exits.
 | `no_metric` | request | `error_code` | None of the metrics asked for can be calculated for the video. Each metric's own code in `failed_metric_codes` says why (`no_gpu`, `needs_every_frame`, ...). |
 | `not_comparable` | request | `error_code` | The two videos cannot be compared as asked: their lengths differ with `--align` off (with `--align on`, that is `not_aligned`), their frame rates differ, the range or leads are outside them, or a custom model file is missing, say. |
 | `not_aligned` | alignment | `error_code` | Its length differs from the reference's and, lined up by content (`--align on`), it does not line up from the start: offset, drifting, not sure or not found (`alignment` says which), or the check failed or was stopped. |
-| `run_failed` | scoring | `error_code` | The video's run failed as a whole, for any cause (FFmpeg not usable or failing, a setting refused at run time, a GPU failing with no fallback left): `error` says which. |
+| `run_failed` | scoring | `error_code` | The video's run failed as a whole, for a cause without a code of its own (`cut_short`, `decode_failed`): FFmpeg not usable or failing (a video FFmpeg could not decode among them), a setting refused at run time, a GPU failing with no fallback left. A video cut short is `run_failed` too where something else fails first: black-bar detection that finds no pictures in it, or a range wholly past its end. `error` says which. |
+| `cut_short` | input | `error_code` | A video's pictures end long before the length its file states, so it was not compared: it may have been cut short when it was made or copied. With a range, fewer frames came back than the range holds, which a variable frame rate or a decoder that drops frames can cause too. `error` says how many frames could be compared. |
+| `decode_failed` | input | `error_code` | VideoMetricsLab's own decoder, the only route left for the video's pictures (film grain FFmpeg cannot add, or a codec FFmpeg does not decode), began decoding them and failed: `error` says what it said. Where it failed otherwise (its process crashed or did not start), or failed while finding black bars, the video is `run_failed`. |
 | `timed_out` | limit | `error_code`, `failed_metric_codes`, `metric_status` | `--video-timeout` stopped the video's run: what it had not finished. |
 | `reference_unreadable` | input | `error_code` | The reference could not be read. |
 | `no_test_video` | request | `error_code` | `--batch`: the reference's rows find only it. |

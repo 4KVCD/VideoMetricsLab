@@ -122,6 +122,7 @@ struct JobFailed {
     std::string message;
     std::string stderr_tail;
     bool timed_out = false;
+    FailureCause cause = FailureCause::other;  // what the error that failed it says by its type
 };
 // How the video's run went (run_record.h): just before its last JobScores
 // or JobFailed, or the only end of a video a cancel stopped before it had a

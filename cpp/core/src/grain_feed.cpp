@@ -92,6 +92,8 @@ const std::array<DecoderTag, 5>& decoder_tags() {
     } catch (const FilmGrainRefusal&) {
         throw;
     } catch (const std::exception& error) {
+        // Not a failure of the decoding itself (that is a FilmGrainRefusal with decode_failed() from the
+        // feeding: picture_feed_task): its process crashed or did not start, say.
         throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what());
     }
 }
@@ -559,48 +561,54 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
     }
     platform::OutboundPipe pipe(request.at("pipe").get<std::string>(), platform::frame_pipe_bytes);
     send({{"ready", true}});
-    FeedingStream stream(info, plan, request, send);
-    // Decoding starts while FFmpeg starts and opens its inputs; a window's
-    // packets are read from its start, as FFmpeg's -ss reads them.
-    stream.open(windows.empty() ? std::nullopt : std::optional(windows.front().start));
-    pipe.connect();
-    long long frames = 0;
-    std::vector<long long> fed;
-    const auto result = [&](bool reader_gone) {
-        return nlohmann::json{{"frames", frames}, {"reader_gone", reader_gone}, {"fed", fed}};
-    };
-    if (windows.empty()) {
-        while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
-            if (!stream.write(*next, pipe)) {
-                return result(true);
-            }
-            ++frames;
-        }
-    }
-    for (std::size_t at = 0; at < windows.size(); ++at) {
-        const FeedWindow& window = windows[at];
-        const long long shift = at == 0 ? 0 : stream.decode_on_to(window.start);  // reopened there where not
-        const WindowCut cut(stream.time_base(), window.length, window.skip);
-        long long fed_here = 0;
-        while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
-            const WindowCut::Take take = cut.take(next->pts - shift);
-            if (take == WindowCut::Take::skip) {
-                stream.release(*next);
-                continue;
-            }
-            if (!stream.write(*next, pipe)) {
-                fed.push_back(fed_here);
-                return result(true);
-            }
-            ++frames;
-            ++fed_here;
-            if (take == WindowCut::Take::feed_and_end) {
-                break;
+    try {
+        FeedingStream stream(info, plan, request, send);
+        // Decoding starts while FFmpeg starts and opens its inputs; a window's
+        // packets are read from its start, as FFmpeg's -ss reads them.
+        stream.open(windows.empty() ? std::nullopt : std::optional(windows.front().start));
+        pipe.connect();
+        long long frames = 0;
+        std::vector<long long> fed;
+        const auto result = [&](bool reader_gone) {
+            return nlohmann::json{{"frames", frames}, {"reader_gone", reader_gone}, {"fed", fed}};
+        };
+        if (windows.empty()) {
+            while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
+                if (!stream.write(*next, pipe)) {
+                    return result(true);
+                }
+                ++frames;
             }
         }
-        fed.push_back(fed_here);
+        for (std::size_t at = 0; at < windows.size(); ++at) {
+            const FeedWindow& window = windows[at];
+            const long long shift = at == 0 ? 0 : stream.decode_on_to(window.start);  // reopened there where not
+            const WindowCut cut(stream.time_base(), window.length, window.skip);
+            long long fed_here = 0;
+            while (const std::optional<GpuFrameStream::Picture> next = stream.next()) {
+                const WindowCut::Take take = cut.take(next->pts - shift);
+                if (take == WindowCut::Take::skip) {
+                    stream.release(*next);
+                    continue;
+                }
+                if (!stream.write(*next, pipe)) {
+                    fed.push_back(fed_here);
+                    return result(true);
+                }
+                ++frames;
+                ++fed_here;
+                if (take == WindowCut::Take::feed_and_end) {
+                    break;
+                }
+            }
+            fed.push_back(fed_here);
+        }
+        return result(!pipe.finish());
+    } catch (const GpuDecodeFailedError& error) {
+        // Its decoding began and failed: final, as throw_final has it, and a decode failure
+        // (FailureCause::decode_failed) across the process.
+        throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what(), true);
     }
-    return result(!pipe.finish());
 }
 
 }  // namespace vml

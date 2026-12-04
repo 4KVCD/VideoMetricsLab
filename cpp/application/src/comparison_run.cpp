@@ -303,7 +303,7 @@ public:
     void fail_the_rest(const std::string& why) {
         for (std::size_t job = 0; job < ended_.size(); ++job) {
             if (end(job)) {
-                on_event_(JobFailed{job, why, "", false});
+                on_event_(JobFailed{job, why, "", false, FailureCause::other});
             }
         }
     }
@@ -545,9 +545,10 @@ private:
             end(job);
             tell_scores(job, JobScores::Kind::partly_failed, result, message, stderr_tail, failures);
         };
-        events.job_failed = [this](std::size_t job, const std::string& message, const std::string& stderr_tail) {
+        events.job_failed = [this](std::size_t job, const std::string& message, const std::string& stderr_tail,
+                                   FailureCause cause) {
             end(job);
-            on_event_(JobFailed{job, message, stderr_tail, timed_out(job)});
+            on_event_(JobFailed{job, message, stderr_tail, timed_out(job), cause});
         };
         events.job_facts = [this](std::size_t job, const RunFacts& facts) {
             auto shared = std::make_shared<const RunFacts>(facts);
@@ -766,7 +767,7 @@ void ComparisonRun::run(Session& session, const Settings& settings, RunRequest r
     } catch (const std::exception& error) {
         // Nothing of the run began: every video ends with why.
         for (std::size_t job = 0; job < job_count; ++job) {
-            tell_safely(on_event_, JobFailed{job, error.what(), "", false});
+            tell_safely(on_event_, JobFailed{job, error.what(), "", false, FailureCause::other});
         }
     }
     on_end_();
