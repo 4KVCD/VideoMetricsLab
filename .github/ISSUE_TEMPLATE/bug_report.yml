@@ -1,0 +1,137 @@
+name: Bug report
+description: A wrong score, a failed run, or a problem in the window, the command line or playback
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Each field below becomes a heading of the issue, so a person or a program can read it back. Fill in what you can; a field left empty says "_No response_".
+
+        For a security problem, use [SECURITY.md](https://github.com/4KVCD/VideoMetricsLab/blob/HEAD/SECURITY.md) instead. Do not attach private or copyrighted video: describe it, or make a small clip that shows the problem.
+
+        The [switches for narrowing a problem down](https://github.com/4KVCD/VideoMetricsLab/blob/HEAD/docs/TROUBLESHOOTING.md#switches-for-narrowing-a-problem-down) can show which part of the app is at fault. Rerun with `--no-cache` when you try one.
+
+        The command line is `VideoMetricsLab-cli.exe` in a release, `vml-cli` in a build from source.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      description: Where you saw it.
+      options:
+        - The window
+        - The command line
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened
+      description: What you saw, with any message word for word. Screenshots, or a long log as a file, can be dropped here.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The steps from starting the app, or from the command below.
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: For the command line, the exact command, with its options.
+      render: shell
+  - type: input
+    id: exit_code
+    attributes:
+      label: Exit code
+      description: The command line's exit code, if it ran.
+  - type: textarea
+    id: codes
+    attributes:
+      label: Codes from the results
+      description: |
+        From the results JSON (`--json`): the video's `status`, `error_code`, `failed_metric_codes`, `note_codes` and `metric_status`. The codes are listed in [the results file](https://github.com/4KVCD/VideoMetricsLab/blob/HEAD/docs/RESULTS_JSON.md#codes).
+      render: json
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings and playback
+      description: In the window, the metrics ticked, the crop and scaling, subsampling, whether the scores were saved ones, and, for playback, whether it was the app's own playback or FFmpeg's.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release, or the commit (the `version` and `commit` of `devices --json -` or of the results JSON).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Windows or macOS, and its version.
+    validations:
+      required: true
+  - type: input
+    id: ffmpeg
+    attributes:
+      label: FFmpeg
+      description: The first line of `ffmpeg -version`.
+    validations:
+      required: true
+  - type: textarea
+    id: gpus
+    attributes:
+      label: GPUs, drivers and HDR
+      description: Each GPU and its driver's version, and whether HDR is on in Windows or macOS.
+  - type: textarea
+    id: devices
+    attributes:
+      label: Where each metric runs
+      description: The output of `devices --json -`. Shorten `ffmpeg.path` to its file name if its folder names you.
+      render: json
+  - type: textarea
+    id: videos
+    attributes:
+      label: The videos
+      description: |
+        For each video involved: its codec, size, pixel format, frame rate, interlacing, HDR and container. `ffprobe -v error -select_streams V:0 -show_entries stream=codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,field_order,color_transfer,color_primaries:format=format_name -of json FILE` gives them, without the file's tags. Leave out the files' names and paths if they are private.
+      render: json
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: A clip that shows it
+      description: How to make a small clip that shows the problem (an FFmpeg command line from its test sources, or a cut of a shareable video), if you have one.
+      render: shell
+  - type: textarea
+    id: switches
+    attributes:
+      label: Switches tried
+      description: Which switches changed what you see, and which did not.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The window's Settings > Copy log, or the command line's output with `-v`. For a crash, the faulting module from Event Viewer (Windows) or the crash report (macOS). A long log can be dropped here as a file.
+  - type: dropdown
+    id: reporter
+    attributes:
+      label: Reported by
+      options:
+        - A person
+        - A program, checked by a person
+        - A program
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Before posting
+      options:
+        - label: I removed personal paths, names and secrets from everything above.
+          required: true
+        - label: I attached no private or copyrighted video.
+          required: true
