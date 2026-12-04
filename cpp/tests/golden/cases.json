@@ -166,6 +166,14 @@
                 { "args": ["-m", "cvvdp", "--cvvdp-display", "6-inch phone", "--duration", "1"] }] },
     { "name": "saved-vmaf-model-after-another-model", "reference": "honeybee_src.mkv", "tests": ["honeybee_h265.mkv"],
       "args": ["-m", "vmaf", "--model", "4k", "--duration", "1"],
-      "seeds": [{}, { "args": ["-m", "vmaf", "--model", "standard", "--duration", "1"] }] }
+      "seeds": [{}, { "args": ["-m", "vmaf", "--model", "standard", "--duration", "1"] }] },
+    { "name": "synth-sample-at-a-lead", "synthetic": true, "reference": "synth_reference.mkv", "tests": ["synth_sample.mkv"],
+      "args": ["-m", "vmaf,psnr", "--source-lead", "720", "--frames", "720-959"] },
+    { "name": "synth-open-gop", "synthetic": true, "reference": "synth_sample.mkv", "tests": ["synth_sample_open_gop.mkv"],
+      "args": ["-m", "vmaf,psnr"] },
+    { "name": "synth-repeated-timestamps", "synthetic": true, "reference": "synth_sample.mkv", "tests": ["synth_sample_repeats.mkv"],
+      "args": ["-m", "vmaf,psnr"] },
+    { "name": "synth-interlaced-range", "synthetic": true, "reference": "synth_interlaced.mkv", "tests": ["synth_interlaced.mkv"],
+      "args": ["-m", "vmaf,psnr", "--source-lead", "1", "--frames", "600-839"] }
   ]
 }
