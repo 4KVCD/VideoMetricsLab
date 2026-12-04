@@ -18,17 +18,17 @@
 namespace vml::cli {
 
 inline constexpr const char* program = "VideoMetricsLab-cli";
-// The exit codes, as the user guide's command line section lists them. When
-// more than one applies: cancelled, then timed out, then an input not read,
-// then a failure, then a quality gate.
+// The exit codes. What each command gives them for, and which it gives where
+// more than one applies, is exit_codes.h's.
 inline constexpr int exit_ok = 0;
 inline constexpr int exit_failed = 1;  // a video or a metric failed, or a file could not be written
-inline constexpr int exit_usage = 2;   // a wrong command: nothing was read or run
+inline constexpr int exit_usage = 2;   // a wrong command: nothing done (some found only once the videos are read)
 // Every score asked for is there, but a quality gate (--require,
 // --fail-on-segments: quality_gates.h) is not met.
 inline constexpr int exit_gate_failed = 3;
 // An input could not be read: the reference, a test video, a pattern that
-// finds no file, the --batch list, bdrate's files; the others are still done.
+// finds no file, the --batch list, the --settings file, bdrate's files.
+// The others are still done where there are others.
 inline constexpr int exit_input = 4;
 // --timeout or --video-timeout stopped the run, or a video's (timeout's own code).
 inline constexpr int exit_timeout = 124;

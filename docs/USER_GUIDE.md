@@ -1098,9 +1098,9 @@ reading the text:
 | --- | --- |
 | 0 | Every video got every metric asked for that applies to it. A metric that does not apply to the videos, such as HDR VMAF of a video that is not PQ (HDR10), is left out with a note and its status `not applicable`, as is a metric ticked by default in the app that cannot be calculated (CVVDP with `--subsample`, say). |
 | 1 | A video failed or lost a metric (a metric asked for by name that cannot be calculated, such as `-m cvvdp` with `--subsample`, counts), or a file asked for could not be written. |
-| 2 | A wrong command: nothing was read or run. Among them a raw stream that stores no frame rate without `--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`, `--difference` without two test videos, patterns that find only the reference, and FFmpeg that cannot be used. |
+| 2 | A wrong command: nothing is compared (some are found only once the videos are read). Among them a raw stream that stores no frame rate without `--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`, `--difference` without two test videos, patterns that find only the reference, and FFmpeg that cannot be used. |
 | 3 | A quality gate failed: every score asked for is there, but a test video misses a `--require` bar or has a weak segment with `--fail-on-segments`. |
-| 4 | An input could not be read: the reference, a test video, a pattern that finds no file, the `--batch` list, or the `--list` file (or it says what this version cannot compare). The other videos are still compared, and the JSON says which could not be read. |
+| 4 | An input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared, and the JSON says which could not be read), or the `--batch` list, the `--list` file (or one that says what this version cannot compare) or the `--settings` file (nothing is compared). |
 | 124 | Timed out: `--timeout` cancelled the run, or `--video-timeout` stopped a video. |
 | 130 | Cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with `--cancel-on-stdin-eof`). |
 
@@ -1122,6 +1122,93 @@ programs it started too, but gives no results.
 
 Unlike the app, the command line does not ask before a long SSIMULACRA2 or
 Butteraugli run on the CPU. Text is English whatever the app's language.
+
+### Every command's exit codes
+
+Each command's own, as its help ends with them and `describe` gives them.
+2 is always a wrong command too: an option that does not fit, or a value
+that is not one. An error a command does not expect is 1 (it says
+"Error: ..."). A command without a 130 row stops on Ctrl+C as the system
+stops a program. Where a command can give more than one, the second table
+says which it gives: a ranking, or the order it finds them in where it stops
+at the first.
+
+| Command | Code | When |
+| --- | --- | --- |
+| `compare` | 0 | every video got every metric asked for that applies to it |
+| `compare` | 1 | a video failed or lost a metric, or a file asked for could not be written |
+| `compare` | 2 | a wrong command: options that do not fit, FFmpeg that cannot be used, a --log-file that cannot be opened, or what this version cannot compare yet; nothing is compared |
+| `compare` | 3 | a quality gate failed: every score asked for is there, but a test video misses a --require bar or has a weak segment with --fail-on-segments |
+| `compare` | 4 | an input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared), or the --batch list, the --list file or the --settings file (nothing is compared) |
+| `compare` | 124 | --timeout cancelled the run, or --video-timeout stopped a video |
+| `compare` | 130 | cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with --cancel-on-stdin-eof) |
+| `devices` | 0 | every metric's place said |
+| `devices` | 1 | the JSON could not be written |
+| `devices` | 2 | a wrong command, or FFmpeg cannot be used (what it found is still said) |
+| `devices` | 4 | the --settings file could not be read |
+| `devices` | 130 | cancelled with Ctrl+C |
+| `bitrate` | 0 | every video read |
+| `bitrate` | 1 | a file could not be written |
+| `bitrate` | 2 | a wrong command: ffprobe that cannot be used, --difference without two videos, or a raw stream that stores no frame rate without --fps |
+| `bitrate` | 4 | a video could not be read (a pattern that finds no file, a raw YUV file, which has no packets, or a file FFmpeg cannot read; the others are still given), or the --settings file could not be read |
+| `bitrate` | 130 | cancelled with Ctrl+C |
+| `bdrate` | 0 | both files read (a metric only one of them has is n/a) |
+| `bdrate` | 1 | the results could not be written |
+| `bdrate` | 2 | a wrong command, or a --group-by column the anchor file does not have |
+| `bdrate` | 4 | a file could not be read, neither file has a metric's scores, or the files share no sequence |
+| `saved` | 0 | done |
+| `saved` | 1 | a file could not be written; show: a comparison's saved scores could not be read, or --stills with FFmpeg that cannot be used; delete: one could not be deleted; rebuild: the index could not be made; relocate: none was rewritten (with --dry-run, none would be), or one could not be |
+| `saved` | 2 | a wrong command: an ID to delete that is too short or begins more than one comparison's (nothing is deleted), an item to show that is neither an ID nor a path, or --segments that cannot be used |
+| `saved` | 4 | an item names no saved comparison (the other items are still shown or deleted); relocate: no comparison has a file under FROM; or the --settings file could not be read |
+| `report` | 0 | every run file reported |
+| `report` | 1 | a file could not be written, or --stills with FFmpeg that cannot be used |
+| `report` | 2 | a wrong command, or --segments that cannot be used |
+| `report` | 4 | a pattern finds no file, a run file could not be read, or the --settings file could not be read |
+| `target` | 0 | every sequence has an answer, extrapolated or not |
+| `target` | 1 | a sequence has no answer, or the results could not be written |
+| `target` | 2 | a wrong command, or a --by column no file has |
+| `target` | 4 | a file could not be read, no file has scores of the metric, or no encode is of --sequence |
+| `diff` | 0 | the runs compared |
+| `diff` | 1 | the results could not be written |
+| `diff` | 2 | a wrong command, or --segments that cannot be used |
+| `diff` | 4 | a run could not be read, or the --settings file could not be read |
+| `align` | 0 | they line up, from the start or at an offset |
+| `align` | 1 | anything else (drift, not sure, no match), a pair that cannot be lined up (not a pair, a raw stream), the check failed, or the JSON could not be written |
+| `align` | 2 | a wrong command, or FFmpeg cannot be used |
+| `align` | 4 | a video could not be read, or the --settings file could not be read |
+| `align` | 130 | cancelled with Ctrl+C |
+| `stills` | 0 | every pair saved |
+| `stills` | 1 | a pair could not be saved (those before it stay), the folder could not be made, or the videos are not a pair or do not line up |
+| `stills` | 2 | a wrong command: a time that is not one, past the frames compared or before the test video's first frame, an --at-file that cannot be read, leads that leave no frames, or FFmpeg that cannot be used; no pair is saved |
+| `stills` | 4 | a video could not be read, or the --settings file could not be read |
+| `stills` | 130 | cancelled with Ctrl+C |
+| `inspect` | 0 | every video read |
+| `inspect` | 1 | the facts could not be written |
+| `inspect` | 2 | a wrong command, or FFmpeg cannot be used |
+| `inspect` | 4 | a video could not be read (the others are still given), or the --settings file could not be read |
+| `inspect` | 130 | cancelled with Ctrl+C |
+| `describe` | 0 | described |
+| `describe` | 1 | the JSON could not be written |
+| `describe` | 2 | a wrong command |
+| `settings` | 0 | done |
+| `settings` | 1 | a file could not be written; import: the settings could not be saved |
+| `settings` | 2 | a wrong command (an option its action does not take, more than one FILE but for profiles, import with --no-settings); import: a profile whose name is taken here with other rules, without --on-conflict (nothing is imported) |
+| `settings` | 4 | FILE cannot be imported, NAME is no profile, or the --settings file could not be read |
+
+| Command | Where more than one applies |
+| --- | --- |
+| `compare` | 130, then 124, 4, 1, 3 |
+| `devices` | 1, then 2 |
+| `bitrate` | 2 (a raw stream without --fps, found once the videos are read), then 4, then 1 |
+| `bdrate` | 4, then 2, then 1 |
+| `saved` | 2, then 4, then 1; with no item read, 4 |
+| `report` | 2, then 4, then 1; with no run file read, 4 |
+| `target` | the first it finds, in this order: a file not read or no scores of the metric (4), a --by column (2), --sequence (4), then 1 |
+| `diff` | 4, then 2, then 1 |
+| `align` | the first it finds, in this order: FFmpeg (2), a video not read (4), then 1 |
+| `stills` | the first it finds, in this order: the times (2), the folder (1), FFmpeg (2), a video not read (4), a time past the frames or leads that leave none (2), a pair not saved (1) |
+| `inspect` | 4, then 1 |
+| `settings` | 4, then 1 |
 
 ### Saved results and run files
 
@@ -1168,10 +1255,8 @@ be gone:
 the window opens, which does not record them. With several references, it
 is `{"batch": [...]}`, as `compare --batch` writes it. `saved list --json`
 gives each comparison's `id`, `test`, `reference`, `reference_found`,
-`saved_utc`, `bytes` and `metrics` (format `saved-list-1`). The exit code is
-4 for an item that names no saved comparison (or a run file that cannot be
-read), 2 for an ID too short, or one that begins more than one comparison's
-ID to delete.
+`saved_utc`, `bytes` and `metrics` (format `saved-list-1`). Their exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 `saved relocate FROM TO` rewrites the saved paths of files under the folder
 FROM to the same names under TO: a drive that became a share, a server
@@ -1183,10 +1268,7 @@ said. `--dry-run` says it all and rewrites nothing; `--json` gives each
 comparison's `reference` and `test` (`from`, `to`, `check`), `verified` and
 `rewritten` (format `saved-relocate-1`). FROM and TO are taken as absolute
 paths (a relative one is of the current folder). Each file is checked again
-as it is rewritten: one replaced since the check is left as it is. The exit
-code is 4 when no saved comparison has a file under FROM, 1 when none could
-be rewritten (or, with `--dry-run`, none would be) or one could not be
-written.
+as it is rewritten: one replaced since the check is left as it is.
 
 `saved audit` reads every saved comparison once (each score file once; it
 writes nothing) and gives the two reports the Saved Results tab's
@@ -1198,8 +1280,7 @@ Health Report's table, a blank line, then the Report Card's). The Report
 Card's **Missing** is against the metrics `--metrics` lists (`all`, or
 keys separated by commas), else those the settings calculate for a new
 video. `--filter TEXT` keeps the comparisons `saved list --filter` would, as
-the tab's Reports... audits the list its Filter shows. The exit code is 0,
-or 1 when a file could not be written.
+the tab's Reports... audits the list its Filter shows.
 
 ### Raw video streams
 
@@ -1261,12 +1342,9 @@ YUV file has no bitrate to read.
 | `--settings FILE`, `--no-settings` | The settings (FFmpeg's folder, the saved results' folder), as `compare` takes them. |
 | `--cache-dir FOLDER`, `--no-save`, `--no-cache` | Where the saved bitrate is, and whether it is read and saved, as `compare`'s saved scores. |
 
-The exit code is 0 when every video was read, 1 when a file could not be
-written, 2 for a wrong command (a raw stream that stores no frame rate,
-without `--fps`) or when ffprobe cannot be used, 4 when a video could not be
-read (a pattern that finds no file, a raw YUV file, which has no packets, or
-a file FFmpeg cannot read: the others are still given, and the JSON's
-`error_code` says which), and 130 after Ctrl+C.
+A video not read is still listed, with its `error_code`: `no_match` (a
+pattern that finds no file), `no_packets` (a raw YUV file) or `unreadable`.
+Its exit codes are in [Every command's exit codes](#every-commands-exit-codes).
 
 ### BD-rate
 
@@ -1322,14 +1400,12 @@ medians are over the sequences that have a BD-rate.
 | `-q`, `--quiet` | No warnings, only the results. |
 
 The table is in markdown: a column per metric and rows for the
-mean, the median, each group's mean and median, and each sequence. The exit
-code is 0 when both files were read, n/a cells or not; 1 when the JSON file
-could not be written; 2 for a wrong command (a `--group-by` column the
-anchor's file does not have, among them); 4 when a file cannot be read or
-gives no BD-rate (no `sequence` or `kbps` column, a cell that is not a
-number, no metric's scores, no sequence in both files), which `--json` then
-writes as `error` and `error_code` (`rates_unreadable`, `no_common_metric`
-or `no_common_sequence`).
+mean, the median, each group's mean and median, and each sequence. A file that
+cannot be read or gives no BD-rate (no `sequence` or `kbps` column, a cell
+that is not a number, no metric's scores, no sequence in both files) is
+written by `--json` as `error` and `error_code` (`rates_unreadable`,
+`no_common_metric` or `no_common_sequence`). Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 `compare --scores-csv` writes these files. For many clips, list each
 encoder's encodes in a `--batch` file and score them in one run:
@@ -1364,8 +1440,8 @@ is checked once (`--no-cache`, `--no-save` and `--cache-dir` as `compare`'s).
 `--black-bars` cuts the bars as `compare`'s does. `--align-whole-video off` refuses a pair whose videos can't be read from the middle, as the setting does, rather than decoding them from their start. `--source-lead TIME` (or `--test-lead`) looks around where the test video starts in the reference, for a clip cut from further in; without it, such a clip is looked for in the whole reference (read whole). `--json FILE` writes it as
 JSON (`-` prints the JSON only; `docs/schemas/align.schema.json`), with
 `common_range_frames` and `lead_frames`, the frames `compare` compares where
-they line up and each video's lead. The exit code is 0 when they line up (from
-the start or at an offset), 1 otherwise (or when the check fails), 2 for a wrong command and 4 when a video can't be read.
+they line up and each video's lead. Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 ```powershell
 .\VideoMetricsLab-cli.exe align reference.mkv encode.mkv
@@ -1389,11 +1465,8 @@ starts, `--align-whole-video` is as `align`'s, and `--source-lead` /
 black bars cropped as compared but not scaled; the default, `compared`,
 crops and scales both to one size, as the metrics compare them.
 `--black-bars`, `--no-cache`, `--no-save` and `--cache-dir` are as
-`align`'s. The exit code is 0 when every pair is saved, 1 when one isn't
-(or the videos don't line up, or the folder can't be made), 2 for a wrong
-command (a time that isn't one, is past the frames compared or before the
-test video's first frame, or leads that leave no frames to pair: nothing is
-saved then) and 4 when a video can't be read. Compared stills scale the
+`align`'s. Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes). Compared stills scale the
 reference to the test video's size with the default scaler, as `compare`
 does by default; a raw video stream (.yuv) can't be read by `stills` yet.
 
@@ -1431,9 +1504,8 @@ a clip that has the same facts:
 
 The keyframes are copied by FFmpeg, and only they, not decoded.
 `--json FILE` writes the facts as JSON (`-` prints the JSON only;
-`docs/schemas/inspect.schema.json`). The exit code is 0 when every video was
-read, 1 when the JSON file could not be written, 2 for a wrong command and 4
-when a video can't be read (the others are still given).
+`docs/schemas/inspect.schema.json`). Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 ```powershell
 .\VideoMetricsLab-cli.exe inspect encode.mkv
@@ -1447,9 +1519,9 @@ program that builds its commands or reads its results without parsing help
 text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.json`):
 
 - each command, in the top help's order: its summary, usage, description
-  and exit codes' paragraph (where its help has one), and its arguments as
-  its parser reads them: their names, whether each takes a value and the
-  value its help shows, the words it takes (as the parser refuses others),
+  and exit codes (with which it gives where more than one applies), and its
+  arguments as its parser reads them: their names, whether each takes a
+  value and the value its help shows, the words it takes (as the parser refuses others),
   whether it is required, repeatable (each value kept) or hidden (an old
   option kept for scripts, `--parallel`), and its help; the options that
   cannot be given together, and those of which one must be;
@@ -1468,8 +1540,8 @@ gives them, `--batch` and `--list` with them; the options only some of
 saved's and settings' actions take, and how many items each takes; and the
 options that work only with another (`--segments-all` with `--segments`,
 `--no-adjust-start` with `--csv`, say). A command's whole help is
-`<command> --help`. The exit code is 0, 1 when the JSON file could not be
-written, and 2 for a wrong command.
+`<command> --help`. Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 ```powershell
 .\VideoMetricsLab-cli.exe describe --json describe.json
@@ -1511,12 +1583,10 @@ sequence. A sequence with fewer than 2 encodes with the score, or two with
 the same score, has no answer. The JSON (format `target-1`) gives each
 sequence's `setting`, `extrapolated`, `bracket` (the two encodes' `setting`,
 `kbps` and `score`), and where there is no answer `why` and `why_code`
-(`too_few_encodes`, `tied_scores` or `bad_number`). The exit code is 0 when
-every sequence has an answer, extrapolated or not; 1 when one has none (or
-the JSON file could not be written); 2 for a `--by` column no file has; 4
-when a file cannot be read, no file has scores of the metric, or no encode
-is of `--sequence` (`error_code` `rates_unreadable`, `no_metric_scores` or
-`no_sequence`).
+(`too_few_encodes`, `tied_scores` or `bad_number`). A file that
+cannot be read, no file with scores of the metric, or no encode of
+`--sequence` gives `error_code` `rates_unreadable`, `no_metric_scores` or
+`no_sequence`. Its exit codes are in [Every command's exit codes](#every-commands-exit-codes).
 
 `diff OLD NEW` takes two runs, each a run file or a saved comparison's ID
 (at least 6 of its hex digits, as `saved list` gives them), looked for in
@@ -1532,9 +1602,8 @@ that overlaps no old one appeared. The JSON's `segments` has both runs'
 segments, as a segments file has them, and `fixed`, `remaining` and
 `appeared` as indexes into them. Frames are matched by number, so the runs
 should be of the same reference (a warning says when their references
-differ). The exit code is 0; 1 when the JSON file could not be written; 2
-for a wrong command; 4 when a run cannot be read (`error_code`
-`run_unreadable`).
+differ). A run that cannot be read gives `error_code`
+`run_unreadable`. Its exit codes are in [Every command's exit codes](#every-commands-exit-codes).
 
 ### Settings files: settings
 
@@ -1568,8 +1637,8 @@ file's named "Name (2)") or `skip`: without it, nothing is imported and the
 exit code is 2. `--profiles-only` takes a settings file's weak segment
 profiles alone, as **Import profiles...** does. A setting of the wrong type
 in the file is left as it is here. It says what it did, and each folder the file names that is
-not on this PC. The exit code is 0; 1 when a file could not be written; 2 as
-above; 4 when FILE can't be imported, or names a profile there is none of.
+not on this PC. Its exit codes are in
+[Every command's exit codes](#every-commands-exit-codes).
 
 ## Saved results and caches
 

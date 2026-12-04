@@ -9,6 +9,7 @@
 #include <regex>
 #include <set>
 
+#include "exit_codes.h"
 #include "file_names.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
@@ -103,7 +104,6 @@ options:
   --json FILE           write the JSON to FILE instead of printing it; -
                         prints it
 
-exit codes: 0 described, 1 the JSON file not written, 2 a wrong command.
 )";
 
 const char* const inspect_usage = R"(usage: VideoMetricsLab-cli inspect [-h] [--keyframes N] [--json FILE]
@@ -127,8 +127,6 @@ options:
                         of the app's
   --no-settings         every setting at its default, whatever the app's say
 
-exit codes: 0 every video read, 1 the JSON file not written, 2 a wrong
-command, 4 a video not read (the others are still given).
 )";
 
 const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
@@ -175,9 +173,6 @@ options:
   --no-save             a saved result is read, a new one not saved
   --no-cache            no saved result is read or saved
 
-exit codes: 0 they line up (from the start or at an offset: compare --align
-on compares them), 1 anything else (drift, not sure, no match) or the check
-failed, 2 a wrong command, 4 a video not read.
 )";
 
 const char* const stills_usage = R"(usage: VideoMetricsLab-cli stills [-h] [--at TIMES] [--at-file FILE] --out
@@ -240,10 +235,6 @@ Compared stills scale the reference to the test video's size with the
 default scaler, as compare does by default. A raw video stream (.yuv) can't
 be read by stills yet.
 
-exit codes: 0 every pair saved, 1 a pair not saved, the videos not lined up
-or the folder not made, 2 a wrong command (a time that is not one, past the
-end of the frames compared or before the test video's first frame, or leads
-that leave no frames to pair: nothing is saved then), 4 a video not read.
 )";
 
 const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--dry-run]
@@ -967,7 +958,7 @@ Where each sequence's encodes reach a score: the rate (or another column,
 such as crf) at which the curve bdrate integrates, the log of the rate
 against the score interpolated with PCHIP, reaches --value. Beyond the
 scores the encodes have, the straight line through the two nearest goes on
-to it, marked as extrapolated. Exit code 1 when a sequence has no answer.
+to it, marked as extrapolated.
 
 options:
   -h, --help       show this help message and exit
@@ -1923,6 +1914,16 @@ Action repeatable(Action action) {
     return action;
 }
 
+// `command`'s help sections (`sections`), then its exit codes (exit_codes.h),
+// and a blank line where `more` (its examples) follows.
+std::string with_exit_codes(std::string_view sections, std::string_view command, bool more) {
+    std::string text(sections);
+    while (text.ends_with('\n')) {
+        text.pop_back();
+    }
+    return text + "\n\n" + exit_codes_help(command) + (more ? "\n" : "");
+}
+
 // The options that choose the settings (--settings, --no-settings) and, with
 // `cache`, the saved scores (--cache-dir, --no-save, --no-cache), added to
 // `parser`, keeping what they read in `profile`.
@@ -1945,7 +1946,7 @@ void add_profile_options(Parser& parser, ProfileArguments& profile, bool cache) 
 
 // The compare command's parser, keeping what it reads in `parsed`.
 Parser compare_parser(CompareArguments& parsed) {
-    const std::string help_text = std::string(compare_usage) + compare_sections + examples;
+    const std::string help_text = std::string(compare_usage) + with_exit_codes(compare_sections, "compare", true) + examples;
     Parser parser;
     parser.actions = {
         help(help_text),
@@ -2156,7 +2157,7 @@ Parser compare_parser(CompareArguments& parsed) {
 Parser bitrate_parser(BitrateArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(bitrate_usage) + bitrate_sections + examples),
+        help(std::string(bitrate_usage) + with_exit_codes(bitrate_sections, "bitrate", true) + examples),
         {{}, "VIDEO", Nargs::one_or_more, true,
          [&parsed](const std::vector<std::string>& values) { parsed.videos = values; }},
         option({"--fps"}, [&parsed](const std::string& value) { parsed.fps = frame_rate(value); }),
@@ -2202,7 +2203,7 @@ std::vector<Action> saved_output_options(CompareArguments& parsed) {
 Parser saved_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(saved_usage) + saved_sections + examples),
+        help(std::string(saved_usage) + with_exit_codes(saved_sections, "saved", true) + examples),
         {{}, "{list,show,delete,rebuild,relocate,audit}", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) {
              parsed.action = choice(values.front(), {"list", "show", "delete", "rebuild", "relocate", "audit"});
@@ -2231,7 +2232,7 @@ Parser saved_parser(SavedArguments& parsed) {
 Parser settings_parser(SettingsArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(settings_usage) + settings_sections + examples),
+        help(std::string(settings_usage) + with_exit_codes(settings_sections, "settings", true) + examples),
         {{}, "{export,profiles,import}", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) {
              parsed.action = choice(values.front(), {"export", "profiles", "import"});
@@ -2273,7 +2274,7 @@ std::optional<std::string> settings_misuse(const SettingsArguments& parsed) {
 Parser report_parser(SavedArguments& parsed) {
     Parser parser;
     parser.actions = {
-        help(std::string(report_usage) + report_sections + examples),
+        help(std::string(report_usage) + with_exit_codes(report_sections, "report", true) + examples),
         {{}, "RUNFILE", Nargs::one_or_more, true,
          [&parsed](const std::vector<std::string>& values) { parsed.items = values; }},
     };
@@ -2363,7 +2364,7 @@ Parser target_parser(TargetArguments& parsed) {
     scores.required = metric.required = target.required = true;
     Parser parser;
     parser.actions = {
-        help(std::string(target_usage) + target_sections + examples),
+        help(std::string(target_usage) + with_exit_codes(target_sections, "target", true) + examples),
         std::move(scores),
         std::move(metric),
         std::move(target),
@@ -2381,7 +2382,7 @@ Parser diff_parser(SavedArguments& parsed) {
     CompareArguments& output = parsed.output;
     Parser parser;
     parser.actions = {
-        help(std::string(diff_usage) + diff_sections + examples),
+        help(std::string(diff_usage) + with_exit_codes(diff_sections, "diff", true) + examples),
         {{}, "OLD", Nargs::one, true,
          [&parsed](const std::vector<std::string>& values) { parsed.items.push_back(values.front()); }},
         {{}, "NEW", Nargs::one, true,
@@ -2415,7 +2416,7 @@ Parser bdrate_parser(BdrateArguments& parsed) {
     anchor.required = test.required = true;
     Parser parser;
     parser.actions = {
-        help(std::string(bdrate_usage) + bdrate_sections + examples),
+        help(std::string(bdrate_usage) + with_exit_codes(bdrate_sections, "bdrate", true) + examples),
         std::move(anchor),
         std::move(test),
         option({"-m", "--metrics"}, [&parsed](const std::string& value) { parsed.metrics = metric_list(value); }),
@@ -2524,7 +2525,7 @@ namespace {
 Parser align_parser(AlignArguments& align) {
     Parser parser;
     parser.actions = {
-        help(std::string(align_usage) + align_sections),
+        help(std::string(align_usage) + with_exit_codes(align_sections, "align", false)),
         {{}, "REFERENCE", Nargs::one, true,
          [&align](const std::vector<std::string>& values) { align.reference = values.front(); }},
         {{}, "TEST", Nargs::one, true,
@@ -2556,7 +2557,7 @@ Parser align_parser(AlignArguments& align) {
 Parser stills_parser(StillsArguments& stills) {
     Parser parser;
     parser.actions = {
-        help(std::string(stills_usage) + stills_sections),
+        help(std::string(stills_usage) + with_exit_codes(stills_sections, "stills", false)),
         {{}, "REFERENCE", Nargs::one, true,
          [&stills](const std::vector<std::string>& values) { stills.reference = values.front(); }},
         {{}, "TEST", Nargs::one, true,
@@ -2597,7 +2598,7 @@ Parser stills_parser(StillsArguments& stills) {
 Parser inspect_parser(InspectArguments& inspect) {
     Parser parser;
     parser.actions = {
-        help(std::string(inspect_usage) + inspect_sections),
+        help(std::string(inspect_usage) + with_exit_codes(inspect_sections, "inspect", false)),
         {{}, "VIDEO", Nargs::one_or_more, true,
          [&inspect](const std::vector<std::string>& values) { inspect.videos = values; }},
         option({"--keyframes"},
@@ -2610,7 +2611,7 @@ Parser inspect_parser(InspectArguments& inspect) {
 
 // The describe command's parser, keeping what it reads in `describe`.
 Parser describe_parser(DescribeArguments& describe) {
-    return Parser{{help(std::string(describe_usage) + describe_sections),
+    return Parser{{help(std::string(describe_usage) + with_exit_codes(describe_sections, "describe", false)),
                    option({"--json"}, [&describe](const std::string& value) { describe.json_path = value; })},
                   {}};
 }
@@ -2618,7 +2619,7 @@ Parser describe_parser(DescribeArguments& describe) {
 // The devices command's parser, keeping what it reads in `devices`.
 Parser devices_parser(DevicesArguments& devices) {
     Parser parser{
-        {help(std::string(devices_usage) + devices_sections),
+        {help(std::string(devices_usage) + with_exit_codes(devices_sections, "devices", false)),
          option({"--json"}, [&devices](const std::string& value) { devices.json_path = value; })},
         {}};
     add_profile_options(parser, devices.profile, false);

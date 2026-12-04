@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include "arguments.h"
+#include "exit_codes.h"
 
 namespace vml::cli {
 namespace {
@@ -236,6 +237,65 @@ TEST(Describe, CommandsHaveTheirSummariesAndTheirParsersChoices) {
     }
 }
 
+// Each command's exit codes: its help ends with them, and the user guide's
+// tables of them are exit_codes.h's, row for row.
+TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
+    ASSERT_EQ(exit_codes().size(), command_names().size());
+    for (std::size_t index = 0; index < command_names().size(); ++index) {
+        const CommandExitCodes& codes = exit_codes()[index];
+        EXPECT_EQ(codes.command, command_names()[index]);
+        std::string last_code;
+        for (const ExitCodeFact& fact : codes.codes) {
+            EXPECT_GT(fact.code, last_code.empty() ? -1 : std::stoi(last_code)) << codes.command << ": in order";
+            last_code = std::to_string(fact.code);
+        }
+        // The help ends with them, after a blank line: at its end, or before its examples.
+        const std::string help = command_facts(command_names()[index]).help;
+        const std::string paragraph = "\n\n" + exit_codes_help(codes.command);
+        EXPECT_TRUE(help.ends_with(paragraph) || help.find(paragraph + "\nexamples:") != std::string::npos)
+            << codes.command;
+        EXPECT_EQ(help.find("exit codes:"), help.rfind("exit codes:")) << codes.command << ": said twice";
+    }
+    const std::filesystem::path root = std::filesystem::path(VML_SOURCE_DIR).parent_path();
+    const std::string guide = read_file(root / "docs" / "USER_GUIDE.md");
+    const std::vector<std::vector<std::string>> rows = table_rows(guide, "| Command | Code | When |");
+    std::size_t row = 0;
+    for (const CommandExitCodes& codes : exit_codes()) {
+        for (const ExitCodeFact& fact : codes.codes) {
+            ASSERT_LT(row, rows.size());
+            EXPECT_EQ(rows[row], (std::vector<std::string>{"`" + std::string(codes.command) + "`",
+                                                           std::to_string(fact.code), std::string(fact.when)}));
+            ++row;
+        }
+    }
+    EXPECT_EQ(row, rows.size());
+    const std::vector<std::vector<std::string>> orders = table_rows(guide, "| Command | Where more than one applies |");
+    std::size_t order = 0;
+    for (const CommandExitCodes& codes : exit_codes()) {
+        if (codes.first.empty()) {
+            continue;
+        }
+        ASSERT_LT(order, orders.size());
+        EXPECT_EQ(orders[order], (std::vector<std::string>{"`" + std::string(codes.command) + "`",
+                                                           std::string(codes.first)}));
+        ++order;
+    }
+    EXPECT_EQ(order, orders.size());
+    // describe gives the same.
+    const nlohmann::ordered_json described = describe_json();
+    for (std::size_t index = 0; index < exit_codes().size(); ++index) {
+        const CommandExitCodes& codes = exit_codes()[index];
+        const auto& command = described["commands"][index];
+        ASSERT_EQ(command["exit_codes"].size(), codes.codes.size()) << codes.command;
+        for (std::size_t at = 0; at < codes.codes.size(); ++at) {
+            EXPECT_EQ(command["exit_codes"][at]["code"], codes.codes[at].code);
+            EXPECT_EQ(command["exit_codes"][at]["when"], std::string(codes.codes[at].when));
+        }
+        EXPECT_EQ(command["exit_codes_order"], codes.first.empty() ? nlohmann::ordered_json(nullptr)
+                                                                   : nlohmann::ordered_json(std::string(codes.first)));
+    }
+}
+
 // Help read back: an entry whose text starts on the next line, two forms
 // of one option, choices, and exit codes after the options.
 TEST(Describe, HelpIsReadBackAsArgparseLaysItOut) {
@@ -267,7 +327,6 @@ TEST(Describe, HelpIsReadBackAsArgparseLaysItOut) {
     EXPECT_EQ(help.entries[2].text, "on: read whole; off: not");
     EXPECT_EQ(help.entries[3].names, (std::vector<std::string>{"-m", "--metrics"}));
     EXPECT_EQ(help.entries[3].value, "LIST");
-    EXPECT_EQ(help.exit_codes, "0 done, 1 not, 2 a wrong command.");
 }
 
 }  // namespace

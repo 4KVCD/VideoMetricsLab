@@ -11,6 +11,7 @@ add_library(vml_cli STATIC
     describe.cpp
     compare.cpp
     devices.cpp
+    exit_codes.cpp
     file_names.cpp
     gates.cpp
     inspect.cpp
