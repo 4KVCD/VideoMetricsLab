@@ -89,6 +89,13 @@ enum class PipeWriteError { reader_gone, try_again, failed };
 // The meaning of Windows' error `code` from a write into a named pipe.
 PipeWriteError pipe_write_error(unsigned long code);
 
+// `text` with each of the app's pipe names ("vml-vmaf-<process>-<random>-
+// name", "vml-feed-...") without its process number and random part, which
+// differ from run to run: what a pipe's error says, and FFmpeg's about one,
+// can end up in a video's results, which two runs must give alike. (On macOS
+// an inbound pipe is "pipe:<descriptor>", which is kept as it is.)
+std::string without_pipe_ids(std::string_view text);
+
 // A pipe this process writes and another program reads, opening it by its
 // path as it opens a file: how pictures the app decodes itself reach an
 // FFmpeg as a rawvideo input. A named pipe on Windows, a FIFO in the

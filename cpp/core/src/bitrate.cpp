@@ -11,6 +11,7 @@
 #include "vml/append.h"
 #include "vml/av2_stream.h"
 #include "vml/difference.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/number_format.h"
@@ -652,7 +653,8 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
                 said += line;
             }
         }
-        const std::string detail(python_strip(replace_invalid_utf8(said)));
+        // As a run reports it: two runs of the same file give it alike (ffmpeg_log.h).
+        const std::string detail(python_strip(repeatable_ffmpeg_text(replace_invalid_utf8(said))));
         throw BitrateError(detail.empty() ? "ffprobe exited with code " + platform::exit_code_text(exit_code) + "."
                                           : last_characters(detail, 2000));
     }

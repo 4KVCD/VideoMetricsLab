@@ -12,6 +12,7 @@
 #include <system_error>
 
 #include "vml/app_log.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -139,7 +140,8 @@ std::string error_lines_of(std::string_view error_output) {
             kept.append(line.substr(0, at)).append(line.substr(at + levels[level].size()));
         }
     }
-    return kept;
+    // As a failure gives it: without what differs from run to run.
+    return repeatable_ffmpeg_text(kept);
 }
 
 std::pair<int, int> size_change_target(const VideoInfo& test, const VideoInfo& source) {

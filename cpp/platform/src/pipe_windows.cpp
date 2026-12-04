@@ -31,8 +31,8 @@ InboundPipe::InboundPipe(std::string_view name, std::size_t buffer_bytes)
     const HANDLE pipe =
         CreateNamedPipeW(widen(path_).c_str(), PIPE_ACCESS_INBOUND, PIPE_TYPE_BYTE | PIPE_WAIT, 1, size, size, 0, nullptr);
     if (pipe == INVALID_HANDLE_VALUE) {
-        throw PipeError("The pipe " + path_ + " could not be made (Windows error " + std::to_string(GetLastError()) +
-                        ")");
+        throw PipeError("The pipe " + without_pipe_ids(path_) + " could not be made (Windows error " +
+                        std::to_string(GetLastError()) + ")");
     }
     state_->pipe = pipe;
 }
@@ -49,7 +49,8 @@ void InboundPipe::connect() {
     // already. Neither is an error: what it wrote is still there to read.
     const DWORD error = GetLastError();
     if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA) {
-        throw PipeError("Waiting for the writer of " + path_ + " failed (Windows error " + std::to_string(error) + ")");
+        throw PipeError("Waiting for the writer of " + without_pipe_ids(path_) + " failed (Windows error " +
+                        std::to_string(error) + ")");
     }
 }
 
@@ -97,8 +98,8 @@ OutboundPipe::OutboundPipe(const std::string& path, std::size_t buffer_bytes) : 
     const HANDLE pipe = CreateNamedPipeW(widen(path).c_str(), PIPE_ACCESS_OUTBOUND, PIPE_TYPE_BYTE | PIPE_WAIT, 1,
                                          size, size, 0, nullptr);
     if (pipe == INVALID_HANDLE_VALUE) {
-        throw PipeError("The pipe " + path + " could not be made (Windows error " + std::to_string(GetLastError()) +
-                        ")");
+        throw PipeError("The pipe " + without_pipe_ids(path) + " could not be made (Windows error " +
+                        std::to_string(GetLastError()) + ")");
     }
     state_->pipe = pipe;
 }
@@ -117,7 +118,7 @@ void OutboundPipe::connect() {
     // the first write then finds it gone.
     const DWORD error = GetLastError();
     if (error != ERROR_PIPE_CONNECTED && error != ERROR_NO_DATA) {
-        throw PipeError("Waiting for the reader of " + state_->path + " failed (Windows error " +
+        throw PipeError("Waiting for the reader of " + without_pipe_ids(state_->path) + " failed (Windows error " +
                         std::to_string(error) + ")");
     }
 }
@@ -154,8 +155,8 @@ bool OutboundPipe::write(const void* data, std::size_t bytes) {
                 }
                 [[fallthrough]];
             case PipeWriteError::failed:
-                throw PipeError("Writing into " + state_->path + " failed (Windows error " + std::to_string(error) +
-                                ")");
+                throw PipeError("Writing into " + without_pipe_ids(state_->path) + " failed (Windows error " +
+                                std::to_string(error) + ")");
         }
     }
     return true;

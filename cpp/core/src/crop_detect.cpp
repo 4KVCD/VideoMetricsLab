@@ -29,6 +29,7 @@
 #include "vml/append.h"
 #include "vml/black_bars_rule.h"
 #include "vml/colour.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
@@ -751,7 +752,9 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
             output.code = ffmpeg_process.wait();
         }
         cancel.throw_if_cancelled();
-        output.tail = ffmpeg_process.standard_error();  // waits for the error output's end, and so its lines
+        // Waits for the error output's end, and so its lines. As a failure
+        // gives it: without what differs from run to run.
+        output.tail = repeatable_ffmpeg_text(ffmpeg_process.standard_error());
         const std::lock_guard lock(kept->mutex);
         output.lines = std::move(kept->lines);
         return output;

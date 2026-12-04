@@ -430,7 +430,7 @@ TEST(SizeChanges, ReadsFfmpegsLines) {
         "no level\n"
         "[info] frame=    1 fps=0.0 q=-0.0 Lsize=N/A time=00:00:01.00 bitrate=N/A speed= 235x\n";
     EXPECT_EQ(error_lines_of(written), "no level first\n"
-                                       "[in#0 @ 000002755dd61c00] Error opening input: No such file or directory\n"
+                                       "[in#0] Error opening input: No such file or directory\n"
                                        "Error opening input file E:\\nonexistent.mkv.\n"
                                        "Error opening input files: No such file or directory\n"
                                        "no level\n");

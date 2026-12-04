@@ -8,6 +8,8 @@
 
 #include "reference.h"
 #include "test_videos.h"
+#include "vml/ffmpeg_log.h"
+#include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -96,6 +98,49 @@ TEST(FfmpegTools, AMacLooksForHomebrewsFfmpegFullFirst) {
     EXPECT_TRUE(mac_preferred_ffmpeg_folders().empty());
 }
 #endif
+
+// FFmpeg's warning, as a video's note gives it: each context keeps its name,
+// which says which part of FFmpeg spoke, and loses the address that made two
+// runs of one build differ.
+TEST(FfmpegLog, AnFfmpegLineLosesItsContextsAddress) {
+    EXPECT_EQ(without_log_addresses("[data @ 00000272b96cd040] Application provided invalid, non monotonically "
+                                    "increasing dts to muxer in stream 0: 167 >= 167"),
+              "[data] Application provided invalid, non monotonically increasing dts to muxer in stream 0: 167 >= 167");
+    EXPECT_EQ(without_log_addresses("[vost#0:0/rawvideo @ 0x6000] [enc:rawvideo @ 0x7000] Late"),
+              "[vost#0:0/rawvideo] [enc:rawvideo] Late");
+    EXPECT_EQ(without_log_addresses("[error] no context"), "[error] no context");
+    EXPECT_EQ(without_log_addresses("[h264 @ 0000a] [error] x"), "[h264] [error] x");
+    EXPECT_EQ(without_log_addresses("[data @ 00000272b96cd040]"), "[data]");
+    // A bracket later in the line is the text's, whatever it holds; so is one whose "address" is none.
+    EXPECT_EQ(without_log_addresses("[a @ 1]text [b] more"), "[a @ 1]text [b] more");
+    EXPECT_EQ(without_log_addresses("[notctx]x [c @ d] real text"), "[notctx]x [c @ d] real text");
+    EXPECT_EQ(without_log_addresses("[c @ notanaddress] text"), "[c @ notanaddress] text");
+    EXPECT_EQ(without_log_addresses("Invalid timestamps stream=0"), "Invalid timestamps stream=0");
+}
+
+// ffprobe's error for a cut-short MP4, and FFmpeg's about the app's pipe,
+// as a video's error gives them: two runs differed in the context's address
+// and the pipe's process number and random part.
+TEST(FfmpegLog, FfmpegsOutputLosesWhatDiffersFromRunToRun) {
+    EXPECT_EQ(repeatable_ffmpeg_text("[mov,mp4,m4a,3gp,3g2,mj2 @ 000002a9809026c0] moov atom not found\n"
+                                     "[in#0 @ 000002a980902a00] Error opening input: Invalid data found\n"
+                                     "Y:\\clip.mp4: Invalid data found when processing input"),
+              "[mov,mp4,m4a,3gp,3g2,mj2] moov atom not found\n[in#0] Error opening input: Invalid data found\n"
+              "Y:\\clip.mp4: Invalid data found when processing input");
+    EXPECT_EQ(repeatable_ffmpeg_text(R"([out#0 @ 0x1] Error opening output \\.\pipe\vml-vmaf-4242-0a1b2c3d4e5f-ref)"),
+              R"([out#0] Error opening output \\.\pipe\vml-vmaf-ref)");
+    EXPECT_EQ(platform::without_pipe_ids("Writing into /tmp/vml-feed-77-ffffffffffff-feed failed"),
+              "Writing into /tmp/vml-feed-feed failed");
+    // Not one of the app's: kept as it is.
+    EXPECT_EQ(platform::without_pipe_ids("vml-feed-12-notrandom-x vml-vmaf-"), "vml-feed-12-notrandom-x vml-vmaf-");
+    EXPECT_EQ(repeatable_ffmpeg_text(""), "");
+    // FFmpeg's last progress line goes (its figures are the run's); the lines' ends stay as they were.
+    EXPECT_EQ(
+        repeatable_ffmpeg_text("[vist#0:0/h264 @ 0x1] [dec:h264 @ 0x2] Decoding error\n"
+                               "frame=   25 fps=0.0 q=-0.0 size=N/A time=00:00:01.00 speed=88.3x elapsed=0:00:00.01\n"
+                               "Conversion failed!\n\n"),
+        "[vist#0:0/h264] [dec:h264] Decoding error\nConversion failed!\n\n");
+}
 
 }  // namespace
 }  // namespace vml

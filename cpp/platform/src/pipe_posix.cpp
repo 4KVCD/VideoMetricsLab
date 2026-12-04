@@ -164,7 +164,7 @@ std::string OutboundPipe::unique_path(std::string_view name) {
 OutboundPipe::OutboundPipe(const std::string& path, std::size_t) : state_(std::make_unique<State>()) {
     state_->path = path;
     if (mkfifo(path.c_str(), 0600) != 0) {
-        throw PipeError("The pipe " + path + " could not be made: " + std::strerror(errno));
+        throw PipeError("The pipe " + without_pipe_ids(path) + " could not be made: " + std::strerror(errno));
     }
     // A writer opens without waiting only where there is a reader: this
     // one's own, for that moment. Neither goes to a program started
@@ -177,7 +177,7 @@ OutboundPipe::OutboundPipe(const std::string& path, std::size_t) : state_(std::m
     }
     if (writer < 0) {
         unlink(path.c_str());
-        throw PipeError("The pipe " + path + " could not be opened: " + std::strerror(error));
+        throw PipeError("The pipe " + without_pipe_ids(path) + " could not be opened: " + std::strerror(error));
     }
     // Writes wait for room; one after the reader closed its end fails
     // (EPIPE) instead of ending the process with SIGPIPE.
@@ -220,7 +220,8 @@ void OutboundPipe::connect() {
             return;
         }
         if (errno != ENXIO && errno != EINTR) {
-            throw PipeError("Waiting for the reader of " + state_->path + " failed: " + std::strerror(errno));
+            throw PipeError("Waiting for the reader of " + without_pipe_ids(state_->path) +
+                            " failed: " + std::strerror(errno));
         }
         std::this_thread::sleep_for(reader_poll);
     }
@@ -247,7 +248,7 @@ bool OutboundPipe::write(const void* data, std::size_t bytes) {
         if (errno == EPIPE) {
             return false;
         }
-        throw PipeError("Writing into " + state_->path + " failed: " + std::strerror(errno));
+        throw PipeError("Writing into " + without_pipe_ids(state_->path) + " failed: " + std::strerror(errno));
     }
     return true;
 }
