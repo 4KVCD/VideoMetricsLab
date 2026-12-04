@@ -74,6 +74,9 @@ const std::unordered_map<std::string, Field>& fields() {
         {"graph_metric", &Settings::graph_metric},
         {"graph_worst_frames", &Settings::graph_worst_frames},
         {"sync_metric_across_tabs", &Settings::sync_metric_across_tabs},
+        {"graph_readout", &Settings::graph_readout},
+        {"graph_readout_corner", &Settings::graph_readout_corner},
+        {"graph_readout_flip", &Settings::graph_readout_flip},
         {"weak_segment_conditions", &Settings::weak_segment_conditions},
         {"weak_segments_all", &Settings::weak_segments_all},
         {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
@@ -598,6 +601,9 @@ std::string Settings::text() const {
     data["graph_metric"] = graph_metric;
     data["graph_worst_frames"] = graph_worst_frames;
     data["sync_metric_across_tabs"] = sync_metric_across_tabs;
+    data["graph_readout"] = graph_readout;
+    data["graph_readout_corner"] = graph_readout_corner;
+    data["graph_readout_flip"] = graph_readout_flip;
     data["weak_segment_conditions"] = weak_segment_conditions;
     data["weak_segments_all"] = weak_segments_all;
     data["weak_segment_min_frames"] = weak_segment_min_frames;

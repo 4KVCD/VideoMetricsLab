@@ -122,6 +122,15 @@ struct Settings {
     // too, where it has scores (graph_metric holds it); off, each tab keeps
     // its own.
     bool sync_metric_across_tabs = true;
+    // Metric Graphs' readout over the graph (Settings > Appearance > Graphs):
+    // "full" (every metric a line has) or "compact" (the metric shown only);
+    // the corner of the plot it sits in, "upper_left", "upper_right",
+    // "lower_left" or "lower_right"; and whether it moves to the other side
+    // while the pointer is under it. The window's only: no export or command
+    // line output shows the readout.
+    std::string graph_readout = "full";
+    std::string graph_readout_corner = "upper_left";
+    bool graph_readout_flip = false;
     // Metric Graphs' Weak segments, as last set there (saved_segment_rules,
     // weak_frames.h): its conditions as the command line's --segments writes
     // them ("vmaf<90"; none: the metric shown, from its first band of worse
@@ -437,6 +446,8 @@ bool changed_any(const std::set<std::string>& changed, std::span<const std::stri
 inline constexpr std::array<std::string_view, 6> weak_segment_keys{
     "weak_segment_conditions",   "weak_segments_all",     "weak_segment_min_frames",
     "weak_segment_merge_frames", "weak_segment_profiles", "weak_segment_profile"};
+inline constexpr std::array<std::string_view, 3> graph_readout_keys{"graph_readout", "graph_readout_corner",
+                                                                    "graph_readout_flip"};
 inline constexpr std::array<std::string_view, 3> video_name_keys{"video_names", "video_name_start", "video_name_end"};
 inline constexpr std::array<std::string_view, 4> saved_score_keys{"saved_score_versions", "saved_score_pick",
                                                                   "saved_score_device", "saved_score_engine"};

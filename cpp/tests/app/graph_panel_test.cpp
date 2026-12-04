@@ -9,6 +9,7 @@
 #include "graph_panel.h"
 #include "fake_hosts.h"
 #include "keyboard.h"
+#include "vml/time_format.h"
 
 #include <QHeaderView>
 #include <QTest>
@@ -203,6 +204,9 @@ protected:
     static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
     static QFont shown_font(const MetricPage& page) { return page.hover_label_->font(); }
     static QScrollArea& readout_area(MetricPage& page) { return *page.readout_area_; }
+    // The readout's panel over the chart, and the chart's plotting area, in the chart's pixels.
+    static QFrame& readout_panel(MetricPage& page) { return *page.readout_panel_; }
+    static QRect plot(MetricPage& page) { return page.chart_->plot_rect(); }
     // The crosshair's pixel column on a page's chart, if shown.
     static std::optional<int> cursor_x(MetricPage& page) { return page.chart_->cursor_pixel(); }
     // A page's chart zoomed to `span` seconds from `start`, and the seconds in view.
@@ -633,6 +637,143 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     panel.add_run({shared(vmaf_result("c.mkv", unscored)), "c", {}});
     vmaf.on_hover(5 / 30.0, 60.0, entries(panel));
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
+}
+
+// Settings > Appearance > Graphs: the compact readout gives the metric shown
+// alone (the time once, then each line's frame and score); the panel sits in
+// the corner asked for; with flipping on, it moves to the other side while
+// the pointer is over its own place, and back after. A readout not shown
+// stays hidden when the style changes.
+TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
+    using Corner = ReadoutStyle::Corner;
+    EXPECT_EQ(readout_style("compact", "lower_right", true),
+              (ReadoutStyle{.compact = true, .corner = Corner::lower_right, .flip = true}));
+    EXPECT_EQ(readout_style("", "nowhere", false),
+              (ReadoutStyle{.compact = false, .corner = Corner::upper_left, .flip = false}));  // unknown: the defaults
+
+    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    ComparisonResult a = vmaf_result("a.mkv", std::vector<float>(10, 90.0F));
+    add_frames(a, "psnr", frames, std::vector<float>(10, 40.0F));
+    ComparisonResult b = vmaf_result("b.mkv", std::vector<float>(10, 80.0F));
+    add_frames(b, "psnr", frames, std::vector<float>(10, 38.0F));
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.resize(1000, 700);
+    panel.show();
+    panel.add_runs({{shared(std::move(a)), "a", {}}, {shared(std::move(b)), "b", {}}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    vmaf.chart().resize(800, 400);
+
+    vmaf.show_frame(5, entries(panel));
+    QString text = readout(vmaf);
+    EXPECT_TRUE(text.contains(QStringLiteral("PSNR"))) << text.toStdString();  // every metric
+    EXPECT_TRUE(text.contains(QStringLiteral("t=0:00:00.17"))) << text.toStdString();
+
+    // Compact: rewritten at once, as it is shown.
+    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
+    text = readout(vmaf);
+    EXPECT_TRUE(text.startsWith(QStringLiteral("Frame 5   Time: 0:00:00.17\n"))) << text.toStdString();
+    EXPECT_FALSE(text.contains(QStringLiteral("PSNR"))) << text.toStdString();
+    EXPECT_FALSE(text.contains(QStringLiteral("t="))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("[a]  frame      5   VMAF v0.6.1=90.00"))) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("Δ (a − b) = +10.00"))) << text.toStdString();
+
+    // Each corner, inside the plot by its margin.
+    const QRect area = plot(vmaf);
+    const QPoint middle = area.center();
+    for (const Corner corner : {Corner::upper_left, Corner::upper_right, Corner::lower_left, Corner::lower_right}) {
+        panel.set_readout_style({.compact = true, .corner = corner, .flip = false});
+        const QRect at = readout_panel(vmaf).geometry();
+        const bool right = corner == Corner::upper_right || corner == Corner::lower_right;
+        const bool lower = corner == Corner::lower_left || corner == Corner::lower_right;
+        EXPECT_EQ(at.center().x() > middle.x(), right) << static_cast<int>(corner);
+        EXPECT_EQ(at.center().y() > middle.y(), lower) << static_cast<int>(corner);
+        EXPECT_TRUE(area.contains(at)) << static_cast<int>(corner);
+    }
+
+    // Flipping: over its place, it goes to the other side, at the same
+    // height; away from it, it comes back. Off, it stays put. On a chart
+    // wide enough for the panel's two sides to leave a gap (the offscreen
+    // stand-in font is wide).
+    vmaf.chart().resize(1600, 400);
+    const QPoint middle_wide = plot(vmaf).center();
+    const QRect area_wide = plot(vmaf);
+    const auto move_to = [&vmaf](QPoint at) {
+        QMouseEvent move(QEvent::MouseMove, at, vmaf.chart().mapToGlobal(at), Qt::NoButton, Qt::NoButton,
+                         Qt::NoModifier);
+        QApplication::sendEvent(&vmaf.chart(), &move);
+    };
+    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = true});
+    vmaf.show_frame(5, entries(panel));
+    const QRect home = readout_panel(vmaf).geometry();
+    move_to(home.center());
+    EXPECT_GT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
+    EXPECT_EQ(readout_panel(vmaf).geometry().top(), home.top());
+    move_to(QPoint(middle_wide.x(), area_wide.bottom() - 2));  // off its own place
+    EXPECT_EQ(readout_panel(vmaf).geometry(), home);
+    // From a lower corner: to the other side, at its own height.
+    panel.set_readout_style({.compact = true, .corner = Corner::lower_right, .flip = true});
+    vmaf.show_frame(5, entries(panel));
+    const QRect lower = readout_panel(vmaf).geometry();
+    move_to(lower.center());
+    EXPECT_LT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
+    EXPECT_EQ(readout_panel(vmaf).geometry().bottom(), lower.bottom());
+    move_to(middle_wide);
+    EXPECT_EQ(readout_panel(vmaf).geometry(), lower);
+    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
+    vmaf.show_frame(5, entries(panel));
+    move_to(readout_panel(vmaf).geometry().center());
+    EXPECT_EQ(readout_panel(vmaf).geometry().topLeft(), home.topLeft());
+
+    // Every metric, on a plot too narrow for the panel's two sides to leave
+    // a gap: flipped, it goes down instead, on its own side.
+    vmaf.chart().resize(420, 400);
+    panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = true});
+    vmaf.show_frame(5, entries(panel));
+    const QRect wide = readout_panel(vmaf).geometry();
+    ASSERT_GT(2 * wide.width() + 24, plot(vmaf).width());
+    move_to(wide.center());
+    EXPECT_EQ(readout_panel(vmaf).geometry().left(), wide.left());
+    EXPECT_GT(readout_panel(vmaf).geometry().center().y(), plot(vmaf).center().y());
+    vmaf.chart().resize(800, 400);
+
+    // The pointer gone, the readout hidden: a new style doesn't bring it back.
+    emit vmaf.chart().left();
+    ASSERT_TRUE(readout_panel(vmaf).isHidden());
+    panel.set_readout_style({.compact = false, .corner = Corner::lower_left, .flip = false});
+    EXPECT_TRUE(readout_panel(vmaf).isHidden());
+
+    // Hovering in the compact readout: its one time is the frame's that the
+    // rows give (snapped to), not the pointer's.
+    panel.set_readout_style({.compact = true, .corner = Corner::upper_left, .flip = false});
+    vmaf.on_hover(5.4 / 30.0, 1000.0, entries(panel));
+    text = readout(vmaf);
+    const QRegularExpressionMatch row = QRegularExpression(QStringLiteral(R"(\[a\]  frame +(\d+))")).match(text);
+    ASSERT_TRUE(row.hasMatch()) << text.toStdString();
+    const QString frame_time = QString::fromStdString(format_hms(row.captured(1).toInt() / 30.0, 2));
+    EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
+}
+
+// A page built after the readout's style was set (each metric's page is made
+// when first shown) takes it.
+TEST_F(GraphPanelTest, APageBuiltLaterTakesTheReadoutsStyle) {
+    const std::vector<int> frames{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    ComparisonResult a = vmaf_result("a.mkv", std::vector<float>(10, 90.0F));
+    add_frames(a, "psnr", frames, std::vector<float>(10, 40.0F));
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.set_readout_style({.compact = true, .corner = ReadoutStyle::Corner::upper_left, .flip = false});
+    panel.show();
+    panel.add_runs({{shared(std::move(a)), "a", {}}});
+    MetricPage& psnr = page(panel, "psnr");  // built now
+    psnr.show_frame(5, entries(panel));
+    const QString text = readout(psnr);
+    EXPECT_TRUE(text.startsWith(QStringLiteral("Frame 5   Time: "))) << text.toStdString();
+    EXPECT_FALSE(text.contains(QStringLiteral("VMAF"))) << text.toStdString();
 }
 
 // The graph's keys read out the frame at their cursor

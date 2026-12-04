@@ -761,6 +761,10 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
             sync_worst_frames();  // else when it is next opened
         }
     }
+    if (changed_any(changed, graph_readout_keys)) {
+        graph_panel_->set_readout_style(
+            readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
+    }
     if (changed_any(changed, saved_score_keys)) {
         saved_results_panel_->scores_settings_changed();
     }
@@ -901,6 +905,8 @@ void MainWindow::build_ui() {
     graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir);
     graph_panel_->set_preferred_metric(settings_.graph_metric);
     graph_panel_->set_video_name_rule(video_name_rule(settings_));
+    graph_panel_->set_readout_style(
+        readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
     connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
         settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
         settings_changed();
