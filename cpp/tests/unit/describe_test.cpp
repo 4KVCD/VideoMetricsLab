@@ -20,6 +20,7 @@
 
 #include "arguments.h"
 #include "exit_codes.h"
+#include "rules.h"
 
 namespace vml::cli {
 namespace {
@@ -294,6 +295,74 @@ TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
         EXPECT_EQ(command["exit_codes_order"], codes.first.empty() ? nlohmann::ordered_json(nullptr)
                                                                    : nlohmann::ordered_json(std::string(codes.first)));
     }
+}
+
+// The rules checked once the arguments are read: each names its command's
+// arguments and actions as describe gives them, describe gives the table,
+// and the parser checks it (a rule of each kind, the {action} in a message,
+// required arguments named together).
+TEST(Describe, RulesNameTheirParsersArgumentsAndAreChecked) {
+    const nlohmann::ordered_json described = describe_json();
+    for (const auto& command : described["commands"]) {
+        const std::string name = command["name"];
+        std::set<std::string> names;
+        std::set<std::string> actions;
+        for (const auto& argument : command["arguments"]) {
+            names.insert(argument["names"][0].get<std::string>());
+            if (argument["positional"] && argument["names"][0].get<std::string>().starts_with("{")) {
+                for (const auto& word : argument["choices"]) {
+                    actions.insert(word.get<std::string>());
+                }
+            }
+        }
+        const std::span<const ArgumentRule> rules = rules_of(name);
+        ASSERT_EQ(command["rules"].size(), rules.size()) << name;
+        for (std::size_t at = 0; at < rules.size(); ++at) {
+            const ArgumentRule& rule = rules[at];
+            const auto& given = command["rules"][at];
+            EXPECT_EQ(given["kind"], std::string(rule_kind_name(rule.kind)));
+            EXPECT_EQ(given["message"], std::string(rule.message));
+            ASSERT_EQ(given["arguments"].size(), rule.arguments.size());
+            for (const std::string_view argument : rule.arguments) {
+                EXPECT_TRUE(names.contains(std::string(argument))) << name << ": " << argument;
+            }
+            for (const std::string_view option : rule.options) {
+                EXPECT_TRUE(names.contains(std::string(option))) << name << ": " << option;
+            }
+            for (const std::string_view action : rule.actions) {
+                EXPECT_TRUE(actions.contains(std::string(action))) << name << ": " << action;
+            }
+            EXPECT_EQ(rule.kind == RuleKind::count, rule.min >= 0 || rule.max >= 0) << name << ": " << rule.message;
+            if (rule.kind == RuleKind::required_unless) {  // its message is the one argparse words, named alone
+                EXPECT_EQ(rule.message, "the following arguments are required: " + std::string(rule.arguments.front()));
+            }
+        }
+    }
+    const auto error = [](const std::vector<std::string>& strings) {
+        try {
+            (void)parse_arguments(strings);
+        } catch (const UsageError& usage) {
+            const std::string text = usage.what();
+            return text.substr(text.find("error: ") + 7);
+        }
+        return std::string();
+    };
+    EXPECT_EQ(error({"compare"}), "the following arguments are required: REFERENCE, TEST");
+    EXPECT_EQ(error({"compare", "--resolution-test", "1280"}), "the following arguments are required: REFERENCE");
+    EXPECT_EQ(error({"compare", "--batch", "b.csv", "--difference"}),
+              "argument --difference: not allowed with argument --batch");
+    EXPECT_EQ(error({"compare", "a", "b", "--stills", "d", "--stills-from", "segments"}),
+              "argument --stills-from: segments only with --segments, whose segments it takes");
+    EXPECT_EQ(error({"compare", "a", "b", "--stills", "d", "--stills-from", "segments", "--stills-from", "worst"}),
+              "");  // its last value is the one kept
+    EXPECT_EQ(error({"saved", "relocate", "a"}), "relocate needs two ITEMs: the folder FROM and the folder TO");
+    EXPECT_EQ(error({"saved", "delete"}),
+              "delete needs at least one ITEM: a saved comparison's ID (saved list gives them)");
+    EXPECT_EQ(error({"saved", "audit", "--worst", "3"}),
+              "audit takes --report, --metrics, --filter, --json and --csv only");
+    EXPECT_EQ(error({"settings", "import", "a", "b"}), "import takes one FILE");
+    EXPECT_EQ(error({"settings", "import", "a", "--no-settings"}),
+              "argument --no-settings: not with import, which writes the settings");
 }
 
 // Help read back: an entry whose text starts on the next line, two forms

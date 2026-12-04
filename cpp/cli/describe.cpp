@@ -7,6 +7,7 @@
 #include "common.h"
 #include "compare.h"
 #include "exit_codes.h"
+#include "rules.h"
 #include "vml/metrics.h"
 #include "vml/python_json.h"
 #include "vml/python_text.h"
@@ -287,6 +288,26 @@ Json describe_json() {
         }
         command["exclusive"] = std::move(exclusive);
         command["one_required"] = facts.one_required;
+        Json rules = Json::array();
+        for (const ArgumentRule& rule : rules_of(name)) {
+            const auto names = [](const std::vector<std::string_view>& list) {
+                Json out = Json::array();
+                for (const std::string_view each : list) {
+                    out.push_back(std::string(each));
+                }
+                return out;
+            };
+            const auto bound = [](int value) { return value < 0 ? Json(nullptr) : Json(value); };
+            rules.push_back(Json{{"kind", std::string(rule_kind_name(rule.kind))},
+                                 {"arguments", names(rule.arguments)},
+                                 {"options", names(rule.options)},
+                                 {"actions", names(rule.actions)},
+                                 {"value", rule.value.empty() ? Json(nullptr) : Json(std::string(rule.value))},
+                                 {"min", bound(rule.min)},
+                                 {"max", bound(rule.max)},
+                                 {"message", std::string(rule.message)}});
+        }
+        command["rules"] = std::move(rules);
         const CommandExitCodes& codes = exit_codes_of(name);
         Json exit_list = Json::array();
         for (const ExitCodeFact& fact : codes.codes) {
