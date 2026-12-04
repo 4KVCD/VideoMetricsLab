@@ -92,6 +92,20 @@ const char* const bitrate_usage = R"(usage: VideoMetricsLab-cli bitrate [-h] [--
                                    VIDEO [VIDEO ...]
 )";
 
+const char* const describe_usage = R"(usage: VideoMetricsLab-cli describe [-h] [--json FILE]
+)";
+
+const char* const describe_sections = R"(
+Describes the command line as JSON, for a program that builds its commands or reads its results without parsing help text: each command (its summary, usage, description, exit codes, and arguments as its parser reads them: their names, whether each takes a value and the words it takes, whether it is required, repeatable or hidden, and their help; the options that cannot be given together, and those of which one must be), the metrics (key, label, per frame or per video, which way is better, decimals, unit, the metric a plane is of), every code of the JSON's errors, failures, notes and reasons (its kinds, the keys and documents it is given in, its meaning), and the JSON documents (format, what writes them, schema). Rules checked after the arguments are read (an action's options, options only with another) are in each command's help. Its own schema is docs/schemas/describe.schema.json.
+
+options:
+  -h, --help            show this help message and exit
+  --json FILE           write the JSON to FILE instead of printing it; -
+                        prints it
+
+exit codes: 0 described, 1 the JSON file not written, 2 a wrong command.
+)";
+
 const char* const inspect_usage = R"(usage: VideoMetricsLab-cli inspect [-h] [--keyframes N] [--json FILE]
                                    [--settings FILE | --no-settings]
                                    VIDEO [VIDEO ...]
@@ -362,6 +376,7 @@ positional arguments:
     align     whether a test video lines up with its reference, by content
     stills    save the frame pairs of two videos at given times, as PNGs
     inspect   show the facts of videos that decide how the app reads them
+    describe  the commands, options, metrics and codes as JSON, for a program
     settings  export the settings or weak segment profiles to a file, or
               import one
 
@@ -942,6 +957,9 @@ options:
                         the worst frame of each weak segment
   --stills-count N      how many dips of each metric, or segments (default 5)
   -q, --quiet           only the results
+  --settings FILE       read the settings (the score summary's columns) from
+                        FILE in place of the app's
+  --no-settings         every setting at its default, whatever the app's say
 )";
 
 const char* const target_sections = R"(
@@ -1075,6 +1093,8 @@ struct Action {
     // Converts the action's strings, checks them, and keeps the value.
     // Throws ArgumentError.
     std::function<void(const std::vector<std::string>&)> take;
+    bool hidden = false;  // taken, but left out of the usage and the help on purpose
+    bool repeatable = false;  // an option given more than once keeps each value (not the last alone)
 
     // Its name in messages: "-m/--metrics", or "REFERENCE".
     std::string name() const {
@@ -1094,6 +1114,9 @@ struct Parser {
     // Pairs of options that cannot be given together, by their first
     // option strings.
     std::vector<std::pair<std::string, std::string>> exclusive;
+    // Sets of options of which one must be given, checked after the required
+    // arguments ("one of the arguments --at --at-file is required").
+    std::vector<std::vector<std::string>> one_required;
 
     const Action* option(const std::string& name) const {
         for (const Action& action : actions) {
@@ -1424,6 +1447,19 @@ void ArgumentReader::check_required() const {
     }
     if (!missing.empty()) {
         throw ArgumentError{"the following arguments are required: " + missing};
+    }
+    for (const std::vector<std::string>& set : parser_.one_required) {
+        const bool given = std::any_of(set.begin(), set.end(), [this](const std::string& name) {
+            const Action* action = parser_.option(name);
+            return action != nullptr && seen_.contains(action);
+        });
+        if (!given) {
+            std::string names;
+            for (const std::string& name : set) {
+                names += (names.empty() ? "" : " ") + name;
+            }
+            throw ArgumentError{"one of the arguments " + names + " is required"};
+        }
     }
 }
 
@@ -1880,6 +1916,13 @@ Action help(const std::string& text) {
     return {{"-h", "--help"}, "", Nargs::none, false, [text](const std::vector<std::string>&) { throw Printed{text}; }};
 }
 
+// `action`, marked as an option whose every value is kept when it is given
+// more than once.
+Action repeatable(Action action) {
+    action.repeatable = true;
+    return action;
+}
+
 // The options that choose the settings (--settings, --no-settings) and, with
 // `cache`, the saved scores (--cache-dir, --no-save, --no-cache), added to
 // `parser`, keeping what they read in `profile`.
@@ -1957,8 +2000,8 @@ Parser compare_parser(CompareArguments& parsed) {
         option({"--duration"}, [&parsed](const std::string& value) { parsed.duration_ms = duration_ms(value); }),
         option({"--range"}, [&parsed](const std::string& value) { parsed.range_ms = time_range_ms(value); }),
         option({"--frames"}, [&parsed](const std::string& value) { parsed.frames = frame_span(value); }),
-        option({"--resolution-test"},
-               [&parsed](const std::string& value) { parsed.resolution_tests.push_back(resolution_test(value)); }),
+        repeatable(option({"--resolution-test"},
+               [&parsed](const std::string& value) { parsed.resolution_tests.push_back(resolution_test(value)); })),
         option({"--colour", "--color"},
                [&parsed](const std::string& value) {
                    parsed.colour = choice(value, {"pq-bt2020", "hlg-bt2020", "bt709"});
@@ -1972,7 +2015,8 @@ Parser compare_parser(CompareArguments& parsed) {
         option({"--fps"}, [&parsed](const std::string& value) { parsed.fps = frame_rate(value); }),
         option({"--size"}, [&parsed](const std::string& value) { parsed.size = picture_size(value); }),
         option({"--pix-fmt"}, [&parsed](const std::string& value) { parsed.pix_fmt = pixel_format(value); }),
-        option({"--cvvdp-display"}, [&parsed](const std::string& value) { parsed.cvvdp_displays.push_back(value); }),
+        repeatable(
+            option({"--cvvdp-display"}, [&parsed](const std::string& value) { parsed.cvvdp_displays.push_back(value); })),
         flag({"--cvvdp-fill"}, parsed.cvvdp_fill),
         option({"--subsample"},
                [&parsed](const std::string& value) { parsed.subsample = int_in(value, subsample_range); }),
@@ -2007,15 +2051,18 @@ Parser compare_parser(CompareArguments& parsed) {
         // No longer used (the CPU's metrics run one video at a time), still
         // taken so scripts that give it keep working: compare says it is
         // ignored. Not in the usage or the help.
-        option({"--parallel"},
-               [&parsed](const std::string& value) {
-                   const std::optional<long long> number = python_int(value);
-                   if (!number) {
-                       throw ArgumentError{"invalid int value: " + python_string_repr(value)};
-                   }
-                   parsed.parallel = static_cast<int>(std::clamp<long long>(
-                       *number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
-               }),
+        [&parsed] {
+            Action parallel = option({"--parallel"}, [&parsed](const std::string& value) {
+                const std::optional<long long> number = python_int(value);
+                if (!number) {
+                    throw ArgumentError{"invalid int value: " + python_string_repr(value)};
+                }
+                parsed.parallel = static_cast<int>(std::clamp<long long>(
+                    *number, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+            });
+            parallel.hidden = true;
+            return parallel;
+        }(),
         // check and skip (the words before) are on and off.
         option({"--frame-counts"},
                [&parsed](const std::string& value) {
@@ -2047,7 +2094,7 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) { parsed.segment_merge_frames = int_from_zero(value); }),
         option({"--segments-dir"}, [&parsed](const std::string& value) { parsed.segments_dir = value; }),
         option({"--segments-report"}, [&parsed](const std::string& value) { parsed.segments_report = value; }),
-        option({"--require"},
+        repeatable(option({"--require"},
                [&parsed](const std::string& value) {
                    try {
                        for (GateRule& rule : read_gate_rules(value)) {
@@ -2056,7 +2103,7 @@ Parser compare_parser(CompareArguments& parsed) {
                    } catch (const std::invalid_argument& error) {
                        throw ArgumentError{error.what()};
                    }
-               }),
+               })),
         flag({"--fail-on-segments"}, parsed.fail_on_segments),
         option({"--stills"}, [&parsed](const std::string& value) { parsed.stills = value; }),
         option({"--stills-from"},
@@ -2299,7 +2346,8 @@ double finite_float(const std::string& text) {
 
 // The target command's parser, keeping what it reads in `parsed`.
 Parser target_parser(TargetArguments& parsed) {
-    Action scores = option({"--scores"}, [&parsed](const std::string& value) { parsed.scores.push_back(value); });
+    Action scores = repeatable(
+        option({"--scores"}, [&parsed](const std::string& value) { parsed.scores.push_back(value); }));
     Action metric = option({"--metric"}, [&parsed](const std::string& value) {
         const std::string key = ascii_lower(python_strip(value));
         if (find_metric(key) == nullptr) {
@@ -2470,6 +2518,160 @@ std::optional<std::string> batch_misuse(const CompareArguments& arguments) {
 
 }  // namespace
 
+namespace {
+
+// The align command's parser, keeping what it reads in `align`.
+Parser align_parser(AlignArguments& align) {
+    Parser parser;
+    parser.actions = {
+        help(std::string(align_usage) + align_sections),
+        {{}, "REFERENCE", Nargs::one, true,
+         [&align](const std::vector<std::string>& values) { align.reference = values.front(); }},
+        {{}, "TEST", Nargs::one, true,
+         [&align](const std::vector<std::string>& values) { align.test = values.front(); }},
+        option({"--black-bars"},
+               [&align](const std::string& value) {
+                   align.black_bars = choice(value, black_bars_words());
+               }),
+        option({"--align-whole-video"},
+               [&align](const std::string& value) {
+                   align.whole_video = choice(value, {"on", "off"});
+               }),
+        option({"--source-lead"},
+               [&align](const std::string& value) {
+                   lead_value(value, align.source_lead, align.source_lead_near);
+               }),
+        option({"--test-lead"},
+               [&align](const std::string& value) {
+                   lead_value(value, align.test_lead, align.test_lead_near);
+               }),
+        option({"--json"}, [&align](const std::string& value) { align.json_path = value; }),
+        flag({"-q", "--quiet"}, align.quiet),
+    };
+    add_profile_options(parser, align.profile, true);
+    return parser;
+}
+
+// The stills command's parser, keeping what it reads in `stills`.
+Parser stills_parser(StillsArguments& stills) {
+    Parser parser;
+    parser.actions = {
+        help(std::string(stills_usage) + stills_sections),
+        {{}, "REFERENCE", Nargs::one, true,
+         [&stills](const std::vector<std::string>& values) { stills.reference = values.front(); }},
+        {{}, "TEST", Nargs::one, true,
+         [&stills](const std::vector<std::string>& values) { stills.test = values.front(); }},
+        repeatable(option({"--at"}, [&stills](const std::string& value) { stills.at.push_back(value); })),
+        option({"--at-file"}, [&stills](const std::string& value) { stills.at_file = value; }),
+        [&stills] {
+            Action out = option({"--out"}, [&stills](const std::string& value) { stills.out = value; });
+            out.required = true;
+            return out;
+        }(),
+        option({"--align"},
+               [&stills](const std::string& value) { stills.align = on_off(value, "auto"); }),
+        option({"--align-whole-video"},
+               [&stills](const std::string& value) {
+                   stills.whole_video = choice(value, {"on", "off"});
+               }),
+        option({"--source-lead"},
+               [&stills](const std::string& value) { stills.source_lead = lead_frames(value); }),
+        option({"--test-lead"},
+               [&stills](const std::string& value) { stills.test_lead = lead_frames(value); }),
+        option({"--size"},
+               [&stills](const std::string& value) {
+                   stills.size = choice(value, {"compared", "native"});
+               }),
+        option({"--black-bars"},
+               [&stills](const std::string& value) {
+                   stills.black_bars = choice(value, black_bars_words());
+               }),
+        flag({"-q", "--quiet"}, stills.quiet),
+    };
+    parser.one_required.push_back({"--at", "--at-file"});
+    add_profile_options(parser, stills.profile, true);
+    return parser;
+}
+
+// The inspect command's parser, keeping what it reads in `inspect`.
+Parser inspect_parser(InspectArguments& inspect) {
+    Parser parser;
+    parser.actions = {
+        help(std::string(inspect_usage) + inspect_sections),
+        {{}, "VIDEO", Nargs::one_or_more, true,
+         [&inspect](const std::vector<std::string>& values) { inspect.videos = values; }},
+        option({"--keyframes"},
+               [&inspect](const std::string& value) { inspect.keyframes = int_in(value, IntRange{0, 1000}); }),
+        option({"--json"}, [&inspect](const std::string& value) { inspect.json_path = value; }),
+    };
+    add_profile_options(parser, inspect.profile, false);
+    return parser;
+}
+
+// The describe command's parser, keeping what it reads in `describe`.
+Parser describe_parser(DescribeArguments& describe) {
+    return Parser{{help(std::string(describe_usage) + describe_sections),
+                   option({"--json"}, [&describe](const std::string& value) { describe.json_path = value; })},
+                  {}};
+}
+
+// The devices command's parser, keeping what it reads in `devices`.
+Parser devices_parser(DevicesArguments& devices) {
+    Parser parser{
+        {help(std::string(devices_usage) + devices_sections),
+         option({"--json"}, [&devices](const std::string& value) { devices.json_path = value; })},
+        {}};
+    add_profile_options(parser, devices.profile, false);
+    return parser;
+}
+
+// The parser of `command`, one of command_names, keeping what it reads in
+// `parsed`.
+Parser command_parser(const std::string& command, Arguments& parsed) {
+    if (command == "compare") {
+        return compare_parser(parsed.compare);
+    }
+    if (command == "devices") {
+        return devices_parser(parsed.devices);
+    }
+    if (command == "bitrate") {
+        return bitrate_parser(parsed.bitrate);
+    }
+    if (command == "bdrate") {
+        return bdrate_parser(parsed.bdrate);
+    }
+    if (command == "saved") {
+        return saved_parser(parsed.saved);
+    }
+    if (command == "report") {
+        return report_parser(parsed.saved);
+    }
+    if (command == "target") {
+        return target_parser(parsed.target);
+    }
+    if (command == "diff") {
+        return diff_parser(parsed.saved);
+    }
+    if (command == "align") {
+        return align_parser(parsed.align);
+    }
+    if (command == "stills") {
+        return stills_parser(parsed.stills);
+    }
+    if (command == "inspect") {
+        return inspect_parser(parsed.inspect);
+    }
+    if (command == "describe") {
+        return describe_parser(parsed.describe);
+    }
+    if (command == "settings") {
+        return settings_parser(parsed.settings);
+    }
+    throw std::invalid_argument("no command " + command);
+}
+
+}  // namespace
+
 Arguments parse_arguments(const std::vector<std::string>& arguments) {
     Arguments parsed;
     std::vector<std::string> command_extras;
@@ -2482,9 +2684,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
          [&](const std::vector<std::string>& values) {
              std::string command;
              try {
-                 command = choice(values.front(),
-                                  {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff",
-                                   "align", "stills", "inspect", "settings"});
+                 command = choice(values.front(), command_names());
              } catch (const ArgumentError& error) {
                  throw ArgumentError{"argument COMMAND: " + error.message};
              }
@@ -2557,93 +2757,26 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  }
              } else if (command == "align") {
                  parsed.command = Command::align;
-                 AlignArguments& align = parsed.align;
-                 Parser parser;
-                 parser.actions = {
-                     help(std::string(align_usage) + align_sections),
-                     {{}, "REFERENCE", Nargs::one, true,
-                      [&align](const std::vector<std::string>& values) { align.reference = values.front(); }},
-                     {{}, "TEST", Nargs::one, true,
-                      [&align](const std::vector<std::string>& values) { align.test = values.front(); }},
-                     option({"--black-bars"},
-                            [&align](const std::string& value) {
-                                align.black_bars = choice(value, black_bars_words());
-                            }),
-                     option({"--align-whole-video"},
-                            [&align](const std::string& value) {
-                                align.whole_video = choice(value, {"on", "off"});
-                            }),
-                     option({"--source-lead"},
-                            [&align](const std::string& value) {
-                                lead_value(value, align.source_lead, align.source_lead_near);
-                            }),
-                     option({"--test-lead"},
-                            [&align](const std::string& value) {
-                                lead_value(value, align.test_lead, align.test_lead_near);
-                            }),
-                     option({"--json"}, [&align](const std::string& value) { align.json_path = value; }),
-                     flag({"-q", "--quiet"}, align.quiet),
-                 };
-                 add_profile_options(parser, align.profile, true);
+                 const Parser parser = align_parser(parsed.align);
                  command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest);
              } else if (command == "stills") {
                  parsed.command = Command::stills;
                  StillsArguments& stills = parsed.stills;
-                 Parser parser;
-                 parser.actions = {
-                     help(std::string(stills_usage) + stills_sections),
-                     {{}, "REFERENCE", Nargs::one, true,
-                      [&stills](const std::vector<std::string>& values) { stills.reference = values.front(); }},
-                     {{}, "TEST", Nargs::one, true,
-                      [&stills](const std::vector<std::string>& values) { stills.test = values.front(); }},
-                     option({"--at"}, [&stills](const std::string& value) { stills.at.push_back(value); }),
-                     option({"--at-file"}, [&stills](const std::string& value) { stills.at_file = value; }),
-                     option({"--out"}, [&stills](const std::string& value) { stills.out = value; }),
-                     option({"--align"},
-                            [&stills](const std::string& value) { stills.align = on_off(value, "auto"); }),
-                     option({"--align-whole-video"},
-                            [&stills](const std::string& value) {
-                                stills.whole_video = choice(value, {"on", "off"});
-                            }),
-                     option({"--source-lead"},
-                            [&stills](const std::string& value) { stills.source_lead = lead_frames(value); }),
-                     option({"--test-lead"},
-                            [&stills](const std::string& value) { stills.test_lead = lead_frames(value); }),
-                     option({"--size"},
-                            [&stills](const std::string& value) {
-                                stills.size = choice(value, {"compared", "native"});
-                            }),
-                     option({"--black-bars"},
-                            [&stills](const std::string& value) {
-                                stills.black_bars = choice(value, black_bars_words());
-                            }),
-                     flag({"-q", "--quiet"}, stills.quiet),
-                 };
-                 add_profile_options(parser, stills.profile, true);
+                 const Parser parser = stills_parser(stills);
                  const std::string prog = std::string(program) + " stills";
                  command_extras = parse_command(parser, stills_usage, prog, rest);
-                 if (stills.out.empty()) {
+                 if (stills.out.empty()) {  // given, but empty (an unset variable in a script)
                      throw UsageError(std::string(stills_usage) + prog +
                                       ": error: the following arguments are required: --out");
                  }
-                 if (stills.at.empty() && !stills.at_file) {
-                     throw UsageError(std::string(stills_usage) + prog +
-                                      ": error: one of the arguments --at --at-file is required");
-                 }
              } else if (command == "inspect") {
                  parsed.command = Command::inspect;
-                 InspectArguments& inspect = parsed.inspect;
-                 Parser parser;
-                 parser.actions = {
-                     help(std::string(inspect_usage) + inspect_sections),
-                     {{}, "VIDEO", Nargs::one_or_more, true,
-                      [&inspect](const std::vector<std::string>& values) { inspect.videos = values; }},
-                     option({"--keyframes"},
-                            [&inspect](const std::string& value) { inspect.keyframes = int_in(value, IntRange{0, 1000}); }),
-                     option({"--json"}, [&inspect](const std::string& value) { inspect.json_path = value; }),
-                 };
-                 add_profile_options(parser, inspect.profile, false);
+                 const Parser parser = inspect_parser(parsed.inspect);
                  command_extras = parse_command(parser, inspect_usage, std::string(program) + " inspect", rest);
+             } else if (command == "describe") {
+                 parsed.command = Command::describe;
+                 const Parser parser = describe_parser(parsed.describe);
+                 command_extras = parse_command(parser, describe_usage, std::string(program) + " describe", rest);
              } else if (command == "settings") {
                  parsed.command = Command::settings;
                  const Parser parser = settings_parser(parsed.settings);
@@ -2658,11 +2791,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  command_extras = parse_command(parser, bdrate_usage, std::string(program) + " bdrate", rest);
              } else {
                  parsed.command = Command::devices;
-                 Parser parser{
-                     {help(std::string(devices_usage) + devices_sections),
-                      option({"--json"}, [&parsed](const std::string& value) { parsed.devices.json_path = value; })},
-                     {}};
-                 add_profile_options(parser, parsed.devices.profile, false);
+                 const Parser parser = devices_parser(parsed.devices);
                  command_extras = parse_command(parser, devices_usage, std::string(program) + " devices", rest);
              }
          }},
@@ -2683,6 +2812,58 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
         parsed.print_and_exit = printed.text;
     }
     return parsed;
+}
+
+const std::vector<std::string>& command_names() {
+    static const std::vector<std::string> names{"compare", "devices", "bitrate", "bdrate", "saved",  "report",
+                                                "target",  "diff",    "align",   "stills", "inspect", "describe",
+                                                "settings"};
+    return names;
+}
+
+CommandFacts command_facts(const std::string& command) {
+    Arguments parsed;  // what a parser would keep: not used
+    const Parser parser = command_parser(command, parsed);
+    CommandFacts facts;
+    facts.name = command;
+    for (const Action& action : parser.actions) {
+        ArgumentFacts argument;
+        argument.positional = action.option_strings.empty();
+        argument.names = argument.positional ? std::vector<std::string>{action.metavar} : action.option_strings;
+        argument.takes_value = !argument.positional && action.nargs == Nargs::one;
+        argument.many = action.nargs == Nargs::one_or_more;
+        argument.required = action.required;
+        argument.hidden = action.hidden;
+        argument.repeatable = action.repeatable;
+        if (argument.takes_value) {
+            // The words it takes, as the parser says them when given one it does not: "argument --stat: invalid
+            // choice: '\x01' (choose from score, median, ...)". Its other refusals (not a number) say none.
+            try {
+                (void)parse_arguments({command, action.option_strings.front(), "\x01"});
+            } catch (const std::exception& error) {
+                const std::string message = error.what();
+                const std::size_t from = message.find("invalid choice: ");
+                const std::size_t list = message.find("(choose from ", from);
+                const std::size_t end = message.rfind(')');
+                if (from != std::string::npos && list != std::string::npos && end != std::string::npos && end > list) {
+                    const std::string words = message.substr(list + 13, end - list - 13);
+                    for (std::size_t at = 0;;) {
+                        const std::size_t comma = words.find(", ", at);
+                        argument.choices.push_back(words.substr(at, comma == std::string::npos ? comma : comma - at));
+                        if (comma == std::string::npos) {
+                            break;
+                        }
+                        at = comma + 2;
+                    }
+                }
+            }
+        }
+        facts.arguments.push_back(std::move(argument));
+    }
+    facts.exclusive = parser.exclusive;
+    facts.one_required = parser.one_required;
+    facts.help = parse_arguments({command, "--help"}).print_and_exit.value_or("");
+    return facts;
 }
 
 }  // namespace vml::cli

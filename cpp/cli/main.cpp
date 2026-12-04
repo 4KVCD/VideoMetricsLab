@@ -26,6 +26,7 @@
 #include "codes.h"
 #include "common.h"
 #include "compare.h"
+#include "describe.h"
 #include "devices.h"
 #include "inspect.h"
 #include "loop.h"
@@ -124,6 +125,8 @@ int main(int argc, char** argv) {
                 return cli::align(arguments.align, chosen);
             case cli::Command::stills:
                 return cli::stills_at(arguments.stills, chosen);
+            case cli::Command::describe:
+                return cli::describe(arguments.describe);
             case cli::Command::inspect:
                 return cli::inspect(arguments.inspect, chosen);
             case cli::Command::devices:

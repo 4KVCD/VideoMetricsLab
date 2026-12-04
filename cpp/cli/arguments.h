@@ -215,6 +215,11 @@ struct DevicesArguments {
     ProfileArguments profile;  // its settings only
 };
 
+// The describe command's arguments.
+struct DescribeArguments {
+    std::optional<std::string> json_path;  // --json: written there; "-" or none prints it
+};
+
 // The inspect command's arguments.
 struct InspectArguments {
     std::vector<std::string> videos;  // files, or patterns
@@ -290,7 +295,7 @@ struct StillsArguments {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, inspect, settings };
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, inspect, describe, settings };
 
 struct Arguments {
     Command command = Command::none;
@@ -305,6 +310,7 @@ struct Arguments {
     AlignArguments align;
     StillsArguments stills;
     InspectArguments inspect;
+    DescribeArguments describe;
     SettingsArguments settings;
 };
 
@@ -317,6 +323,31 @@ public:
 // The arguments, without the program's name. Throws UsageError.
 Arguments parse_arguments(const std::vector<std::string>& arguments);
 
+// The commands, in the order the top help lists them.
+const std::vector<std::string>& command_names();
+
+// What a command's parser reads, for describe: each of its arguments, the
+// options that cannot be given together, those of which one must be, and
+// its help as -h prints it.
+struct ArgumentFacts {
+    std::vector<std::string> names;  // its option strings, or a positional's name
+    bool positional = false;
+    bool takes_value = false;  // an option that takes a value (not a flag)
+    bool many = false;         // a positional that takes one or more
+    bool required = false;
+    bool hidden = false;  // taken, but left out of the help on purpose (an old option kept for scripts)
+    bool repeatable = false;  // an option whose every value is kept when it is given more than once
+    // The words an option takes, as the parser refuses any other ("choose from ..."); empty for any value.
+    std::vector<std::string> choices;
+};
+struct CommandFacts {
+    std::string name;
+    std::vector<ArgumentFacts> arguments;  // in the order the parser has them
+    std::vector<std::pair<std::string, std::string>> exclusive;  // by their first option strings
+    std::vector<std::vector<std::string>> one_required;           // sets of which one must be given
+    std::string help;
+};
+CommandFacts command_facts(const std::string& command);
 // The top-level help, printed when no command is given.
 std::string top_help();
 

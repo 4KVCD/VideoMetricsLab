@@ -20,6 +20,7 @@
 #include "align.h"
 #include "bdrate.h"
 #include "bitrate.h"
+#include "describe.h"
 #include "devices.h"
 #include "inspect.h"
 #include "loop.h"
@@ -244,6 +245,7 @@ TEST(Schemas, HoldEveryDocument) {
     EXPECT_EQ(devices["format"], "devices-1");
     EXPECT_TRUE(devices["metrics"]["cvvdp"]["on"].is_null());  // no Vship GPU: CVVDP not available
     EXPECT_EQ(schema_errors("devices", devices), std::vector<std::string>{});
+    EXPECT_EQ(schema_errors("describe", describe_json()), std::vector<std::string>{});
 
     std::vector<InspectedVideo> inspected(2);
     inspected[0].path = "a.mkv";

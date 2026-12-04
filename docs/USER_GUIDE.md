@@ -1440,6 +1440,41 @@ when a video can't be read (the others are still given).
 .\VideoMetricsLab-cli.exe inspect encodes\*.mkv --keyframes 3 --json -
 ```
 
+### The command line described: describe
+
+`describe` prints what the command line takes and gives, as JSON, for a
+program that builds its commands or reads its results without parsing help
+text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.json`):
+
+- each command, in the top help's order: its summary, usage, description
+  and exit codes' paragraph (where its help has one), and its arguments as
+  its parser reads them: their names, whether each takes a value and the
+  value its help shows, the words it takes (as the parser refuses others),
+  whether it is required, repeatable (each value kept) or hidden (an old
+  option kept for scripts, `--parallel`), and its help; the options that
+  cannot be given together, and those of which one must be;
+- the metrics: key (as `-m` takes it; `all` takes every one but HDR VMAF and
+  the planes), label, per frame or per video, which way is better,
+  decimals, unit, and the metric a plane is of;
+- every code of the JSON's errors, failures, notes and reasons, with its
+  kinds, the keys it is given in, the documents it is given in, and its
+  meaning, as [The results file](RESULTS_JSON.md#codes) lists them;
+- the JSON documents: each one's format, the commands that write it, and
+  its schema, as the results file's table lists them.
+
+A rule checked after the arguments are read is in that command's help, not
+in `describe`: compare's REFERENCE and TEST unless `--batch` or `--list`
+gives them, `--batch` and `--list` with them; the options only some of
+saved's and settings' actions take, and how many items each takes; and the
+options that work only with another (`--segments-all` with `--segments`,
+`--no-adjust-start` with `--csv`, say). A command's whole help is
+`<command> --help`. The exit code is 0, 1 when the JSON file could not be
+written, and 2 for a wrong command.
+
+```powershell
+.\VideoMetricsLab-cli.exe describe --json describe.json
+```
+
 ### Encoding loops: target and diff
 
 Two commands help a script that encodes, scores and encodes again.
