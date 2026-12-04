@@ -807,11 +807,27 @@ optional. Use still mode for frame inspection or playback mode for motion.
   video shown: typing either one sets the other. The seconds are kept, so a
   video of another frame rate loops as long, in its own frames.
 - **Save stills**, at the top card's right end, saves the frame of the reference and of the test video as
-  two PNG files in Settings' Export folder (Documents unless set); its
-  arrow (or a right-click), **Frame pair as PNG...**, in a folder you pick. They are named
-  after the video, the frame, its time, the Worst frames score when it is
-  one, and the side. They are cropped and scaled as compared, HDR mapped to
-  SDR.
+  two PNG files in Settings' Export folder (Documents unless set). Each is
+  named after its own video, its own frame and time (the test video's own,
+  where the two are lined up at an offset), the Worst frames score when it
+  is one, and the side:
+  `reference - frame 000123 - 0h00m05.125s - reference.png`. They are
+  cropped and scaled as compared, HDR mapped to SDR. Its arrow (or a
+  right-click) offers:
+  - **Frame pair as PNG...**, in a folder you pick;
+  - **Frame pair at native resolution...**: each frame at its own video's
+    size, its black bars cropped as compared but not scaled to the other's
+    (two releases of different resolutions, each as it is);
+  - **Frame pairs at times...**: the pairs at a list of times, typed (one
+    per line, or separated by commas) or loaded from a text file, as
+    compared or at each video's own resolution, into a folder. The times
+    are the reference's own, as its player shows them (and as the
+    Timestamp box takes them); a time given twice is saved once, and one
+    past the frames compared, or before the test video's first frame (one
+    that starts later), is named before anything is saved. **Stop** drops
+    the pair being made; the pairs written before it are kept.
+    `stills` does the same on the command line
+    ([Frame pairs without a run: stills](#frame-pairs-without-a-run-stills)).
 - A video whose stream asks the player to add film grain (VVC's H.274
   grain, such as VVenC's film grain analysis writes, AV1's, AFGS1) is shown
   as it is scored: with its grain, or without it if it is scored without
@@ -1354,6 +1370,36 @@ the start or at an offset), 1 otherwise (or when the check fails), 2 for a wrong
 ```powershell
 .\VideoMetricsLab-cli.exe align reference.mkv encode.mkv
 .\VideoMetricsLab-cli.exe align reference.mkv encode.mkv --json - -q
+```
+
+### Frame pairs without a run: stills
+
+`stills REFERENCE TEST --at TIMES --out FOLDER` saves the frame pairs of two
+videos at the times given, as PNGs, without calculating any metric: as
+Video Compare's **Frame pairs at times...** saves them, named alike. The
+times are on the reference's own clock (seconds, M:SS or H:MM:SS.sss),
+separated by commas; `--at` can be given more than once, and `--at-file
+FILE` reads them from a text file, one per line or separated by commas.
+
+A test video whose length differs is first lined up with the reference by
+content, as `align` does, so that each pair is the same picture (another
+release starting later or earlier, say); `--align off` pairs them from both
+starts, `--align-whole-video` is as `align`'s, and `--source-lead` /
+`--test-lead` give the leads yourself (no check then). `--size native` saves each frame at its own video's size, its
+black bars cropped as compared but not scaled; the default, `compared`,
+crops and scales both to one size, as the metrics compare them.
+`--black-bars`, `--no-cache`, `--no-save` and `--cache-dir` are as
+`align`'s. The exit code is 0 when every pair is saved, 1 when one isn't
+(or the videos don't line up, or the folder can't be made), 2 for a wrong
+command (a time that isn't one, is past the frames compared or before the
+test video's first frame, or leads that leave no frames to pair: nothing is
+saved then) and 4 when a video can't be read. Compared stills scale the
+reference to the test video's size with the default scaler, as `compare`
+does by default; a raw video stream (.yuv) can't be read by `stills` yet.
+
+```powershell
+.\VideoMetricsLab-cli.exe stills reference.mkv release2.mkv --at 0:12:03,1:04:10 --out stills
+.\VideoMetricsLab-cli.exe stills reference.mkv release2.mkv --at-file times.txt --size native --out stills
 ```
 
 ### Encoding loops: target and diff

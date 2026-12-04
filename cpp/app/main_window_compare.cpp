@@ -13,30 +13,9 @@
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/metric_cache.h"
+#include "vml/still_pairs.h"
 
 namespace vml::app {
-
-namespace {
-
-// The frames the tab offers: the shorter video's (a resolution test's
-// source's), as a run would bound them, but whatever range the metrics
-// have. That range is the metrics' alone: playback stopped at it, three
-// seconds into a four-minute video, and the frames outside it show that
-// they were not scored.
-long long whole_video_frames(const FrameComparison& comparison, VmafOptions options) {
-    options.range_start = 0;
-    options.range_end = 0;
-    options.range_in_frames = false;
-    options.range_in_milliseconds = false;
-    const bool resample = comparison.resample_target.has_value();
-    // The reference first: each video's lead is taken from its own frames. Frames are the reference's
-    // (frame_range.h): the pairs start at its lead, so the last is that many past their count.
-    const long long lead = resample ? 0 : std::max(0LL, options.source_lead_frames);
-    return lead +
-           estimate_total_frames(comparison.source_info, options, resample ? nullptr : &comparison.distorted_info);
-}
-
-}  // namespace
 
 std::string new_frame_identity() {
     static std::atomic<long long> next{0};

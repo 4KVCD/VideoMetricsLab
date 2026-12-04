@@ -1791,7 +1791,32 @@
   "Lead:": "Bỏ qua đầu:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Cho phép căn chỉnh một cặp ngay cả khi video của nó không thể đọc từ giữa, và tìm thấy trong video tham chiếu một clip cắt từ xa hơn. Chỉ video H.264, HEVC và VVC trong tệp MKV hoặc MP4 mới đọc được từ giữa. Mọi video khác (MPEG-2, VC-1, AV1 hoặc VP9) được giải mã từ đầu đến từng điểm được kiểm tra: với phim 2 giờ, khoảng 2 đến 10 phút ở 1080p và 10 đến 40 phút ở 2160p, tùy PC, lâu hơn trên thư mục chia sẻ mạng. Tìm một clip phải đọc toàn bộ video tham chiếu, mất thời gian tương tự. Không lưu nhiều hơn ô ở trên. Tắt: cặp như vậy không được căn chỉnh, và hàng của nó yêu cầu một khoảng nằm trong cả hai video, hoặc vị trí clip bắt đầu.",
   "lined up: part of the reference": "đã căn chỉnh: một phần video tham chiếu",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Giá trị bỏ qua đầu nhập dưới dạng thời gian là nơi video thử bắt đầu, để căn chỉnh quanh đó, việc này đặt khoảng: hãy xóa khoảng, hoặc nhập giá trị bỏ qua đầu theo khung hình."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Giá trị bỏ qua đầu nhập dưới dạng thời gian là nơi video thử bắt đầu, để căn chỉnh quanh đó, việc này đặt khoảng: hãy xóa khoảng, hoặc nhập giá trị bỏ qua đầu theo khung hình.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Thêm các thời điểm từ tệp văn bản: mỗi dòng một giá trị, hoặc cách nhau bằng dấu phẩy.",
+  "As compared": "Như khi so sánh",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Cả hai khung được cắt và co giãn về một kích thước, như các chỉ số so sánh chúng: để chuyển qua lại.",
+  "Choose a folder to save them in.": "Chọn thư mục để lưu.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Mỗi khung theo kích thước video của nó, viền đen được cắt như khi so sánh, không co giãn theo video kia.",
+  "Each video's own resolution": "Độ phân giải riêng của từng video",
+  "Folder": "Thư mục",
+  "Frame pair at native resolution...": "Cặp khung hình ở độ phân giải gốc...",
+  "Frame pairs at times": "Cặp khung hình tại các thời điểm",
+  "Frame pairs at times...": "Cặp khung hình tại các thời điểm...",
+  "Load from file...": "Tải từ tệp...",
+  "Not a time: {time}. {reason}": "Không phải thời điểm: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Cặp {number} trên {count}: {error}",
+  "Save": "Lưu",
+  "Saved {written} of {total} pairs...": "Đã lưu {written} trên {total} cặp...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Lưu khung hình của tham chiếu và của {video} tại mỗi thời điểm, như Lưu ảnh tĩnh. Các thời điểm là của chính tham chiếu, như trình phát của nó hiển thị: mỗi dòng một giá trị, hoặc cách nhau bằng dấu phẩy.",
+  "Size:": "Kích thước:",
+  "Stills are being saved already: wait for them, then save these.": "Ảnh tĩnh đang được lưu rồi: hãy đợi chúng xong, rồi lưu các ảnh này.",
+  "Text files (*.txt *.csv);;All files (*)": "Tệp văn bản (*.txt *.csv);;Tất cả tệp (*)",
+  "Times": "Thời điểm",
+  "Times for the frame pairs": "Thời điểm cho các cặp khung hình",
+  "Type the times to save, one per line or separated by commas.": "Nhập các thời điểm cần lưu, mỗi dòng một giá trị hoặc cách nhau bằng dấu phẩy.",
+  "{time} is past the end of the frames compared ({end}).": "{time} nằm sau cuối các khung hình đã so sánh ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} nằm trước khung hình đầu tiên của video thử (tại {start} trên đồng hồ của tham chiếu).",
+  "Stopped: no pair was saved.": "Đã dừng: chưa lưu cặp nào."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kết quả đã lưu: {older} định dạng cũ, {outdated} được tính lại, {stale} lỗi thời, {lost} thất lạc, {duplicates} bản trùng, {gaps} thiếu chỉ số."],
   "{count} segment, {frames} frames ({rules})": ["{count} đoạn, {frames} khung hình ({rules})"],
   "{count} weak segment": ["{count} đoạn yếu"],
-  "{count} worst frame: {metric}": ["{count} khung tệ nhất: {metric}"]
+  "{count} worst frame: {metric}": ["{count} khung tệ nhất: {metric}"],
+  "Saved {count} file in {folder}.": ["Đã lưu {count} tệp vào {folder}."],
+  "{count} file was saved before it.": ["Trước đó đã lưu {count} tệp."]
  }
 }

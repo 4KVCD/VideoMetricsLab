@@ -1791,7 +1791,32 @@
   "Lead:": "Avance :",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Permet d'aligner une paire même si ses vidéos ne peuvent pas être lues à partir du milieu, et de retrouver dans la référence un clip extrait de plus loin. Seules les vidéos H.264, HEVC et VVC dans un fichier MKV ou MP4 peuvent être lues à partir du milieu. Toute autre vidéo (MPEG-2, VC-1, AV1 ou VP9) est décodée depuis son début jusqu'à chaque point vérifié : pour un film de 2 heures, environ 2 à 10 minutes en 1080p et 10 à 40 minutes en 2160p, selon le PC, davantage sur un partage réseau. Trouver un clip lit toute la référence, ce qui prend autant de temps. N'enregistre pas plus que la case ci-dessus. Désactivé : une telle paire n'est pas alignée, et sa ligne demande une plage dans les deux vidéos, ou l'endroit où le clip commence.",
   "lined up: part of the reference": "alignée : partie de la référence",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Une avance saisie sous forme de temps est l'endroit où la vidéo de test commence, pour l'aligner autour de lui, ce qui fixe la plage : effacez la plage, ou saisissez l'avance en images."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Une avance saisie sous forme de temps est l'endroit où la vidéo de test commence, pour l'aligner autour de lui, ce qui fixe la plage : effacez la plage, ou saisissez l'avance en images.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Ajoute les temps d'un fichier texte : un par ligne, ou séparés par des virgules.",
+  "As compared": "Comme comparé",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Les deux images rognées et mises à la même taille, comme les métriques les comparent : pour passer de l'une à l'autre.",
+  "Choose a folder to save them in.": "Choisissez un dossier où les enregistrer.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Chaque image à la taille de sa propre vidéo, ses bandes noires rognées comme pour la comparaison, sans être mise à l'échelle de l'autre.",
+  "Each video's own resolution": "Résolution propre de chaque vidéo",
+  "Folder": "Dossier",
+  "Frame pair at native resolution...": "Paire d'images en résolution native...",
+  "Frame pairs at times": "Paires d'images à des temps donnés",
+  "Frame pairs at times...": "Paires d'images à des temps donnés...",
+  "Load from file...": "Charger depuis un fichier...",
+  "Not a time: {time}. {reason}": "Ce n'est pas un temps : {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Paire {number} sur {count} : {error}",
+  "Save": "Enregistrer",
+  "Saved {written} of {total} pairs...": "{written} paires sur {total} enregistrées...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Enregistre l'image de la référence et celle de {video} à chaque temps, comme Enregistrer les captures. Les temps sont ceux de la référence elle-même, tels que son lecteur les montre : un par ligne, ou séparés par des virgules.",
+  "Size:": "Taille :",
+  "Stills are being saved already: wait for them, then save these.": "Des captures sont déjà en cours d'enregistrement : attendez-les, puis enregistrez celles-ci.",
+  "Text files (*.txt *.csv);;All files (*)": "Fichiers texte (*.txt *.csv);;Tous les fichiers (*)",
+  "Times": "Temps",
+  "Times for the frame pairs": "Temps pour les paires d'images",
+  "Type the times to save, one per line or separated by commas.": "Saisissez les temps à enregistrer, un par ligne ou séparés par des virgules.",
+  "{time} is past the end of the frames compared ({end}).": "{time} dépasse la fin des images comparées ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} précède la première image de la vidéo de test (à {start} sur l'horloge de la référence).",
+  "Stopped: no pair was saved.": "Arrêté : aucune paire n'a été enregistrée."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vidéo non ajoutée : son débit est inconnu.", "{count} vidéos non ajoutées : leur débit est inconnu."],
@@ -1973,6 +1998,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} résultat enregistré : {older} au format ancien, {outdated} recalculés, {stale} périmés, {lost} perdus, {duplicates} doublons, {gaps} avec des métriques manquantes.", "{count} résultats enregistrés : {older} au format ancien, {outdated} recalculés, {stale} périmés, {lost} perdus, {duplicates} doublons, {gaps} avec des métriques manquantes."],
   "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} images ({rules})", "{count} segments, {frames} images ({rules})"],
   "{count} weak segment": ["{count} segment faible", "{count} segments faibles"],
-  "{count} worst frame: {metric}": ["{count} pire image : {metric}", "{count} pires images : {metric}"]
+  "{count} worst frame: {metric}": ["{count} pire image : {metric}", "{count} pires images : {metric}"],
+  "Saved {count} file in {folder}.": ["{count} fichier enregistré dans {folder}.", "{count} fichiers enregistrés dans {folder}."],
+  "{count} file was saved before it.": ["{count} fichier a été enregistré avant elle.", "{count} fichiers ont été enregistrés avant elle."]
  }
 }

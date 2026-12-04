@@ -1791,7 +1791,32 @@
   "Lead:": "Voorloop:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Laat een paar uitlijnen ook als zijn video's niet vanuit het midden gelezen kunnen worden, en een clip die verderop uit de referentie is geknipt daarin vinden. Alleen H.264-, HEVC- en VVC-video in een MKV- of MP4-bestand kan vanuit het midden gelezen worden. Elke andere video (MPEG-2, VC-1, AV1 of VP9) wordt vanaf het begin gedecodeerd tot elk gecontroleerd punt: voor een film van 2 uur ongeveer 2 tot 10 minuten bij 1080p en 10 tot 40 minuten bij 2160p, afhankelijk van de pc, meer op een netwerkshare. Een clip zoeken leest de hele referentie, wat even lang duurt. Slaat niet meer op dan het vak hierboven. Uit: zo'n paar wordt niet uitgelijnd, en zijn rij vraagt om een bereik binnen beide video's, of waar de clip begint.",
   "lined up: part of the reference": "uitgelijnd: deel van de referentie",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Een als tijd getypte voorloop is waar de testvideo begint, om eromheen uit te lijnen, wat het bereik bepaalt: wis het bereik, of typ de voorloop in frames."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Een als tijd getypte voorloop is waar de testvideo begint, om eromheen uit te lijnen, wat het bereik bepaalt: wis het bereik, of typ de voorloop in frames.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Voegt de tijden uit een tekstbestand toe: één per regel, of gescheiden door komma's.",
+  "As compared": "Zoals vergeleken",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Beide frames bijgesneden en op één formaat geschaald, zoals de metrieken ze vergelijken: om tussen te wisselen.",
+  "Choose a folder to save them in.": "Kies een map om ze in op te slaan.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Elk frame op het formaat van zijn eigen video, zijn zwarte balken bijgesneden zoals bij het vergelijken, niet geschaald naar die van de ander.",
+  "Each video's own resolution": "Eigen resolutie van elke video",
+  "Folder": "Map",
+  "Frame pair at native resolution...": "Beeldpaar in oorspronkelijke resolutie...",
+  "Frame pairs at times": "Beeldparen op tijdstippen",
+  "Frame pairs at times...": "Beeldparen op tijdstippen...",
+  "Load from file...": "Laden uit bestand...",
+  "Not a time: {time}. {reason}": "Geen tijd: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Paar {number} van {count}: {error}",
+  "Save": "Opslaan",
+  "Saved {written} of {total} pairs...": "{written} van {total} paren opgeslagen...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Slaat het frame van de referentie en van {video} op bij elke tijd, zoals Stilstaande beelden opslaan. De tijden zijn die van de referentie zelf, zoals de speler ze toont: één per regel, of gescheiden door komma's.",
+  "Size:": "Formaat:",
+  "Stills are being saved already: wait for them, then save these.": "Er worden al stilstaande beelden opgeslagen: wacht erop en sla deze dan op.",
+  "Text files (*.txt *.csv);;All files (*)": "Tekstbestanden (*.txt *.csv);;Alle bestanden (*)",
+  "Times": "Tijden",
+  "Times for the frame pairs": "Tijden voor de beeldparen",
+  "Type the times to save, one per line or separated by commas.": "Typ de op te slaan tijden, één per regel of gescheiden door komma's.",
+  "{time} is past the end of the frames compared ({end}).": "{time} ligt voorbij het einde van de vergeleken frames ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} ligt vóór het eerste frame van de testvideo (bij {start} op de klok van de referentie).",
+  "Stopped: no pair was saved.": "Gestopt: er is geen paar opgeslagen."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
@@ -1973,6 +1998,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} opgeslagen resultaat: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken.", "{count} opgeslagen resultaten: {older} oudere indeling, {outdated} herberekend, {stale} verouderd, {lost} kwijt, {duplicates} duplicaten, {gaps} met ontbrekende metrieken."],
   "{count} segment, {frames} frames ({rules})": ["{count} segment, {frames} frames ({rules})", "{count} segmenten, {frames} frames ({rules})"],
   "{count} weak segment": ["{count} zwak segment", "{count} zwakke segmenten"],
-  "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"]
+  "{count} worst frame: {metric}": ["{count} slechtste frame: {metric}", "{count} slechtste frames: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} bestand opgeslagen in {folder}.", "{count} bestanden opgeslagen in {folder}."],
+  "{count} file was saved before it.": ["Daarvoor is {count} bestand opgeslagen.", "Daarvoor zijn {count} bestanden opgeslagen."]
  }
 }

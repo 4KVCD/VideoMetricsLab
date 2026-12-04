@@ -30,6 +30,7 @@
 #include "loop.h"
 #include "saved.h"
 #include "settings_command.h"
+#include "stills_at.h"
 #include "vml/app_log.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
@@ -63,6 +64,7 @@ int main(int argc, char** argv) {
                                                : arguments.command == cli::Command::bitrate ? &arguments.bitrate.profile
                                                : arguments.command == cli::Command::devices ? &arguments.devices.profile
                                                : arguments.command == cli::Command::align   ? &arguments.align.profile
+                                               : arguments.command == cli::Command::stills  ? &arguments.stills.profile
                                                : arguments.command == cli::Command::saved ||
                                                        arguments.command == cli::Command::report ||
                                                        arguments.command == cli::Command::diff
@@ -118,6 +120,8 @@ int main(int argc, char** argv) {
                 return cli::diff(arguments.saved, chosen.settings);
             case cli::Command::align:
                 return cli::align(arguments.align, chosen);
+            case cli::Command::stills:
+                return cli::stills_at(arguments.stills, chosen);
             case cli::Command::devices:
                 return cli::devices(chosen.settings, arguments.devices.json_path);
             case cli::Command::settings:

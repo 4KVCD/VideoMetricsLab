@@ -8,6 +8,12 @@
 #include <utility>
 
 #include "vml/cancel.h"
+#include "vml/crop_detect.h"
+#include "vml/ffprobe.h"
+#include "vml/ffmpeg_run.h"
+#include "vml/geometry.h"
+#include "vml/pair_alignment.h"
+#include "vml/still_pairs.h"
 #include "vml/export_csv.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_extract.h"
@@ -150,6 +156,107 @@ Json stills_json(const std::vector<VideoStill>& stills) {
         list.push_back(std::move(entry));
     }
     return list;
+}
+
+FrameComparison unscored_pair(const UnscoredPairRequest& request,
+                              const std::function<void(const std::string&)>& say) {
+    VideoInfo reference;
+    VideoInfo test;
+    try {
+        reference = probe_video(request.reference, request.ffprobe);
+        test = probe_video(request.test, request.ffprobe);
+        reference.path = request.reference;
+        test.path = request.test;
+    } catch (const std::exception& error) {
+        throw PairNotRead(std::string("A video could not be read: ") + error.what());
+    }
+    // As compare refuses such a pair: frames cannot be paired by number. A length alone is left to the
+    // alignment.
+    if (const std::optional<std::string> problem = pair_problem(reference, test, ComparedRange{});
+        problem && !problem->starts_with("Durations do not match")) {
+        throw std::runtime_error("Not a pair: " + *problem);
+    }
+    FrameComparison comparison;
+    comparison.source_info = reference;
+    comparison.distorted_info = test;
+    read_with_shared_colours(comparison);
+    comparison.fps = comparison.distorted_info.fps;
+    VmafOptions options;
+    if (request.source_lead || request.test_lead) {
+        options.source_lead_frames = request.source_lead.value_or(0);
+        options.test_lead_frames = request.test_lead.value_or(0);
+    } else if (request.align && needs_alignment_check(reference, test, ComparedRange{}, false)) {
+        if (reference.is_raw_stream() || test.is_raw_stream()) {
+            throw std::runtime_error("Not lined up: a raw stream's frames cannot be lined up by content yet.");
+        }
+        PairAlignmentRequest check;
+        check.ffmpeg = request.ffmpeg;
+        check.ffprobe = request.ffprobe;
+        check.reference = reference;
+        check.test = test;
+        check.crops = CropChoice(request.crops);
+        check.scale_algorithm = std::string(default_scaler);
+        check.saved_folder = request.saved_folder;
+        check.read_saved = request.read_saved;
+        check.save = request.save;
+        check.whole_reads = request.whole_reads;
+        if (say) {
+            say(alignment_check_note(reference, test));
+        }
+        PairAlignment found;
+        try {
+            found = check_pair_alignment(check, CancelToken(), say);
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const WholeReadNeeded&) {
+            throw;  // the caller says how to allow whole reads
+        } catch (const std::exception& error) {
+            throw std::runtime_error(std::string("The alignment check failed: ") + error.what());
+        }
+        if (!found.common && found.whole_search_off) {
+            throw WholeReadNeeded(found.message +
+                                  " It may be a part of the reference from further in, which only searching the "
+                                  "whole reference finds.");
+        }
+        if (!found.common) {
+            throw std::runtime_error("Not lined up: " + found.message);
+        }
+        options.source_lead_frames = found.leads.source;
+        options.test_lead_frames = found.leads.test;
+    }
+    comparison.source_lead = std::max(0LL, options.source_lead_frames);
+    comparison.distorted_lead = std::max(0LL, options.test_lead_frames);
+    comparison.frame_count = whole_video_frames(comparison, options);
+    // Leads past a video's end leave nothing to pair: said now, not as a
+    // frame that can't be made, or a pair made of the test's first frame.
+    if (comparison.frame_count <= comparison.source_lead) {
+        throw std::invalid_argument("The leads leave no frames to pair: the reference has " +
+                                    std::to_string(estimate_total_frames(reference, VmafOptions{}, nullptr)) +
+                                    " frames, the test video " +
+                                    std::to_string(estimate_total_frames(test, VmafOptions{}, nullptr)) + ".");
+    }
+    return comparison;
+}
+
+void find_black_bars(FrameComparison& comparison, const std::string& ffmpeg, CropMode crops) {
+    if (crops == CropMode::none || crops == CropMode::manual) {
+        return;
+    }
+    const auto bars_of = [&ffmpeg](const VideoInfo& info) -> std::optional<CropBox> {
+        try {
+            return detect_crop(ffmpeg, info, CancelToken(), std::nullopt, "");
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception&) {
+            return std::nullopt;
+        }
+    };
+    const std::optional<CropBox> source_bars = bars_of(comparison.source_info);
+    const std::optional<CropBox> test_bars =
+        crops == CropMode::source_only ? std::nullopt : bars_of(comparison.distorted_info);
+    std::tie(comparison.source_crop, comparison.distorted_crop) = crops_of_files(
+        crops, comparison.source_info, comparison.distorted_info, source_bars, test_bars, &ffmpeg);
+    comparison.test_full_frame = crops == CropMode::source_only;
 }
 
 }  // namespace vml

@@ -1791,7 +1791,32 @@
   "Lead:": "Öncül:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Videoları ortasından okunamasa bile bir çiftin hizalanmasını ve referansın daha ilerisinden kesilmiş bir klibin onda bulunmasını sağlar. Yalnızca MKV veya MP4 dosyasındaki H.264, HEVC ve VVC video ortasından okunabilir. Diğer her video (MPEG-2, VC-1, AV1 veya VP9) baştan kontrol edilen her noktaya kadar çözülür: 2 saatlik bir film için 1080p'de yaklaşık 2 ila 10 dakika, 2160p'de 10 ila 40 dakika, PC'ye bağlı olarak, ağ paylaşımında daha fazla. Bir klibi bulmak tüm referansı okur, bu da aynı kadar sürer. Yukarıdaki kutudan fazlasını saklamaz. Kapalı: böyle bir çift hizalanmaz ve satırı her iki video içinde bir aralık veya klibin nerede başladığını ister.",
   "lined up: part of the reference": "hizalandı: referansın bir bölümü",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Zaman olarak yazılan öncül, test videosunun başladığı yerdir ve etrafında hizalanır, bu da aralığı belirler: aralığı temizleyin veya öncülü karelerle yazın."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Zaman olarak yazılan öncül, test videosunun başladığı yerdir ve etrafında hizalanır, bu da aralığı belirler: aralığı temizleyin veya öncülü karelerle yazın.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Metin dosyasından zamanları ekler: satır başına bir tane veya virgülle ayrılmış.",
+  "As compared": "Karşılaştırıldığı gibi",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "İki kare de kırpılıp tek boyuta ölçeklenir, metriklerin karşılaştırdığı gibi: arasında geçiş yapmak için.",
+  "Choose a folder to save them in.": "Kaydedileceği klasörü seçin.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Her kare kendi videosunun boyutunda, siyah bantları karşılaştırmadaki gibi kırpılmış, diğerinin boyutuna ölçeklenmeden.",
+  "Each video's own resolution": "Her videonun kendi çözünürlüğü",
+  "Folder": "Klasör",
+  "Frame pair at native resolution...": "Kare çifti özgün çözünürlükte...",
+  "Frame pairs at times": "Zamanlardaki kare çiftleri",
+  "Frame pairs at times...": "Zamanlardaki kare çiftleri...",
+  "Load from file...": "Dosyadan yükle...",
+  "Not a time: {time}. {reason}": "Zaman değil: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Çift {number} / {count}: {error}",
+  "Save": "Kaydet",
+  "Saved {written} of {total} pairs...": "{total} çiftin {written} tanesi kaydedildi...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Referansın ve {video} karesini her zamanda kaydeder, Durağan kareleri kaydet gibi. Zamanlar referansın kendi zamanlarıdır, oynatıcısının gösterdiği gibi: satır başına bir tane veya virgülle ayrılmış.",
+  "Size:": "Boyut:",
+  "Stills are being saved already: wait for them, then save these.": "Durağan kareler zaten kaydediliyor: bitmesini bekleyin, sonra bunları kaydedin.",
+  "Text files (*.txt *.csv);;All files (*)": "Metin dosyaları (*.txt *.csv);;Tüm dosyalar (*)",
+  "Times": "Zamanlar",
+  "Times for the frame pairs": "Kare çiftleri için zamanlar",
+  "Type the times to save, one per line or separated by commas.": "Kaydedilecek zamanları yazın, satır başına bir tane veya virgülle ayrılmış.",
+  "{time} is past the end of the frames compared ({end}).": "{time}, karşılaştırılan karelerin sonunu ({end}) aşıyor.",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time}, test videosunun ilk karesinden önce (referansın saatinde {start}).",
+  "Stopped: no pair was saved.": "Durduruldu: hiçbir çift kaydedilmedi."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
@@ -1973,6 +1998,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli.", "{count} kaydedilen sonuç: {older} eski biçim, {outdated} yeniden hesaplanan, {stale} eskimiş, {lost} kayıp, {duplicates} kopya, {gaps} eksik metrikli."],
   "{count} segment, {frames} frames ({rules})": ["{count} bölüm, {frames} kare ({rules})", "{count} bölüm, {frames} kare ({rules})"],
   "{count} weak segment": ["{count} zayıf bölüm", "{count} zayıf bölüm"],
-  "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"]
+  "{count} worst frame: {metric}": ["{count} en kötü kare: {metric}", "{count} en kötü kare: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} dosya {folder} içine kaydedildi.", "{count} dosya {folder} içine kaydedildi."],
+  "{count} file was saved before it.": ["Ondan önce {count} dosya kaydedildi.", "Ondan önce {count} dosya kaydedildi."]
  }
 }

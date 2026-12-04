@@ -1791,7 +1791,32 @@
   "Lead:": "先頭スキップ:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "動画を途中から読み込めない場合でもペアを位置合わせでき、参照動画のもっと先から切り出したクリップを見つけられるようにします。途中から読み込めるのは、MKV または MP4 ファイル内の H.264、HEVC、VVC の動画だけです。それ以外の動画（MPEG-2、VC-1、AV1、VP9）は、確認する各地点まで先頭からデコードされます。2 時間の映画で、PC により、1080p で約 2～10 分、2160p で 10～40 分、ネットワーク共有ではさらにかかります。クリップの検索は参照動画全体を読み込むため、同じだけ時間がかかります。保存されるのは上のボックスと同じだけです。オフ: そのようなペアは位置合わせされず、その行は両方の動画の範囲内で範囲を指定するか、クリップの開始位置を指定するよう求めます。",
   "lined up: part of the reference": "位置合わせ済み: 参照動画の一部",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "先頭スキップを時間で入力すると、そこがテスト動画の開始位置となり、その付近で位置合わせされて範囲が決まります。範囲をクリアするか、先頭スキップをフレーム数で入力してください。"
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "先頭スキップを時間で入力すると、そこがテスト動画の開始位置となり、その付近で位置合わせされて範囲が決まります。範囲をクリアするか、先頭スキップをフレーム数で入力してください。",
+  "Adds the times in a text file: one per line, or separated by commas.": "テキストファイルから時刻を追加します。1 行に 1 つ、またはカンマ区切りで指定します。",
+  "As compared": "比較時のまま",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "指標が比較するときと同じように、両方のフレームを切り抜いて同じサイズにそろえます。切り替えて見比べるためのものです。",
+  "Choose a folder to save them in.": "保存先のフォルダーを選んでください。",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "各フレームをそれぞれの動画のサイズのまま、黒帯は比較時と同じように切り抜き、もう一方のサイズには合わせません。",
+  "Each video's own resolution": "各動画の元の解像度",
+  "Folder": "フォルダー",
+  "Frame pair at native resolution...": "フレームペアを元の解像度で...",
+  "Frame pairs at times": "指定時刻のフレームペア",
+  "Frame pairs at times...": "指定時刻のフレームペア...",
+  "Load from file...": "ファイルから読み込む...",
+  "Not a time: {time}. {reason}": "時刻ではありません: {time}。{reason}",
+  "Pair {number} of {count}: {error}": "ペア {number}/{count}: {error}",
+  "Save": "保存",
+  "Saved {written} of {total} pairs...": "{total} 組中 {written} 組を保存しました...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "各時刻の参照動画と {video} のフレームを、「静止画を保存」と同じように保存します。時刻は参照動画自身のもので、そのプレーヤーに表示されるとおりです。1 行に 1 つ、またはカンマ区切りで指定します。",
+  "Size:": "サイズ:",
+  "Stills are being saved already: wait for them, then save these.": "静止画はすでに保存中です。完了を待ってから、これらを保存してください。",
+  "Text files (*.txt *.csv);;All files (*)": "テキストファイル (*.txt *.csv);;すべてのファイル (*)",
+  "Times": "時刻",
+  "Times for the frame pairs": "フレームペアの時刻",
+  "Type the times to save, one per line or separated by commas.": "保存する時刻を、1 行に 1 つ、またはカンマ区切りで入力してください。",
+  "{time} is past the end of the frames compared ({end}).": "{time} は、比較したフレームの終わり ({end}) を過ぎています。",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} は、テスト動画の最初のフレーム（参照動画の時間で {start}）より前です。",
+  "Stopped: no pair was saved.": "停止しました: 保存されたペアはありません。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["保存済みの結果 {count} 件: 古い形式 {older}、再計算 {outdated}、古い {stale}、消失 {lost}、重複 {duplicates}、指標不足 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 区間、{frames} フレーム ({rules})"],
   "{count} weak segment": ["{count} 個の弱い区間"],
-  "{count} worst frame: {metric}": ["{count} 個の最悪のフレーム：{metric}"]
+  "{count} worst frame: {metric}": ["{count} 個の最悪のフレーム：{metric}"],
+  "Saved {count} file in {folder}.": ["{count} 個のファイルを {folder} に保存しました。"],
+  "{count} file was saved before it.": ["その前に {count} 個のファイルを保存しました。"]
  }
 }

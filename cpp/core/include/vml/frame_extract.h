@@ -173,6 +173,15 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
 // compressed for a file the user keeps (9 MB for 4K, about 80 ms more).
 enum class PngEncoding { stored, compressed };
 
+// A still's size: as the metrics compare it (the default: both sides on one
+// canvas, to flip between), or each video's own picture, its black bars
+// cropped as compared but not scaled to the other's (still_output_size).
+enum class StillSize { compared, native };
+
+// The size `side`'s still is made at for `size`: nothing for the compared
+// size (frame_filter's own), its own cropped picture's for native.
+std::optional<Size> still_output_size(const FrameComparison& comparison, FrameSide side, StillSize size);
+
 // The FFmpeg command that writes frame `frame` of `side` (that video's own
 // number: video_frame) as a PNG to its standard output, its keyframes decoded `lead` seconds before they are
 // shown (keyframe_lead). Throws FrameExtractError when the video has no
@@ -180,7 +189,8 @@ enum class PngEncoding { stored, compressed };
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame,
                                              const PreviewColorSettings& colors = {}, double lead = 0.0,
-                                             PngEncoding png = PngEncoding::stored);
+                                             PngEncoding png = PngEncoding::stored,
+                                             StillSize size = StillSize::compared);
 
 // Whether a still of `info` is made from the app's decoder's pictures
 // (grain_feed.h's windows_from_the_app, where the app can decode it here),
@@ -200,6 +210,6 @@ std::string still_grain(const VideoInfo& info);
 // cannot here), and Cancelled once `cancel` ends it.
 std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
                               long long frame, const CancelToken& cancel, const PreviewColorSettings& colors = {},
-                              PngEncoding png = PngEncoding::stored);
+                              PngEncoding png = PngEncoding::stored, StillSize size = StillSize::compared);
 
 }  // namespace vml

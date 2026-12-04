@@ -1791,7 +1791,32 @@
   "Lead:": "ข้ามตอนต้น:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "ทำให้จัดแนวคู่ได้แม้อ่านวิดีโอของมันจากกลางไม่ได้ และหาคลิปที่ตัดมาจากส่วนที่ไกลกว่าในวิดีโออ้างอิงเจอ เฉพาะวิดีโอ H.264, HEVC และ VVC ในไฟล์ MKV หรือ MP4 เท่านั้นที่อ่านจากกลางได้ วิดีโออื่น (MPEG-2, VC-1, AV1 หรือ VP9) จะถูกถอดรหัสตั้งแต่ต้นถึงแต่ละจุดที่ตรวจ: สำหรับภาพยนตร์ 2 ชั่วโมง ประมาณ 2 ถึง 10 นาทีที่ 1080p และ 10 ถึง 40 นาทีที่ 2160p ขึ้นกับพีซี นานกว่านั้นบนโฟลเดอร์แชร์ในเครือข่าย การหาคลิปต้องอ่านวิดีโออ้างอิงทั้งหมด ซึ่งใช้เวลาเท่ากัน ไม่เก็บมากกว่ากล่องด้านบน ปิด: คู่เช่นนั้นไม่ถูกจัดแนว และแถวของมันขอให้กำหนดช่วงภายในวิดีโอทั้งสอง หรือตำแหน่งที่คลิปเริ่ม",
   "lined up: part of the reference": "จัดแนวแล้ว: ส่วนหนึ่งของวิดีโออ้างอิง",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "ค่าข้ามตอนต้นที่พิมพ์เป็นเวลาคือตำแหน่งที่วิดีโอทดสอบเริ่ม เพื่อจัดแนวรอบตำแหน่งนั้น ซึ่งเป็นตัวกำหนดช่วง: ล้างช่วง หรือพิมพ์ค่าข้ามตอนต้นเป็นเฟรม"
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "ค่าข้ามตอนต้นที่พิมพ์เป็นเวลาคือตำแหน่งที่วิดีโอทดสอบเริ่ม เพื่อจัดแนวรอบตำแหน่งนั้น ซึ่งเป็นตัวกำหนดช่วง: ล้างช่วง หรือพิมพ์ค่าข้ามตอนต้นเป็นเฟรม",
+  "Adds the times in a text file: one per line, or separated by commas.": "เพิ่มเวลาจากไฟล์ข้อความ: หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "As compared": "ตามที่เปรียบเทียบ",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "ครอบตัดทั้งสองเฟรมและปรับเป็นขนาดเดียวกัน ตามที่เมตริกเปรียบเทียบ: สำหรับสลับดู",
+  "Choose a folder to save them in.": "เลือกโฟลเดอร์สำหรับบันทึก",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "แต่ละเฟรมตามขนาดของวิดีโอตัวเอง ตัดแถบดำออกเหมือนตอนเปรียบเทียบ ไม่ปรับให้เท่าอีกฝั่ง",
+  "Each video's own resolution": "ความละเอียดของวิดีโอแต่ละตัว",
+  "Folder": "โฟลเดอร์",
+  "Frame pair at native resolution...": "คู่เฟรมที่ความละเอียดดั้งเดิม...",
+  "Frame pairs at times": "คู่เฟรมตามเวลา",
+  "Frame pairs at times...": "คู่เฟรมตามเวลา...",
+  "Load from file...": "โหลดจากไฟล์...",
+  "Not a time: {time}. {reason}": "ไม่ใช่เวลา: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "คู่ที่ {number} จาก {count}: {error}",
+  "Save": "บันทึก",
+  "Saved {written} of {total} pairs...": "บันทึกแล้ว {written} จาก {total} คู่...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "บันทึกเฟรมของวิดีโออ้างอิงและของ {video} ที่แต่ละเวลา เหมือน บันทึกภาพนิ่ง เวลาเป็นของวิดีโออ้างอิงเอง ตามที่ตัวเล่นแสดง: หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "Size:": "ขนาด:",
+  "Stills are being saved already: wait for them, then save these.": "กำลังบันทึกภาพนิ่งอยู่แล้ว: รอให้เสร็จก่อน แล้วค่อยบันทึกชุดนี้",
+  "Text files (*.txt *.csv);;All files (*)": "ไฟล์ข้อความ (*.txt *.csv);;ไฟล์ทั้งหมด (*)",
+  "Times": "เวลา",
+  "Times for the frame pairs": "เวลาสำหรับคู่เฟรม",
+  "Type the times to save, one per line or separated by commas.": "พิมพ์เวลาที่จะบันทึก หนึ่งค่าต่อบรรทัด หรือคั่นด้วยจุลภาค",
+  "{time} is past the end of the frames compared ({end}).": "{time} เลยท้ายเฟรมที่เปรียบเทียบ ({end})",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} อยู่ก่อนเฟรมแรกของวิดีโอทดสอบ (ที่ {start} ตามนาฬิกาของวิดีโออ้างอิง)",
+  "Stopped: no pair was saved.": "หยุดแล้ว: ไม่มีคู่ใดถูกบันทึก"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["ผลลัพธ์ที่บันทึก {count} รายการ: รูปแบบเก่า {older}, คำนวณใหม่ {outdated}, ล้าสมัย {stale}, สูญหาย {lost}, ซ้ำ {duplicates}, ขาดเมตริก {gaps}"],
   "{count} segment, {frames} frames ({rules})": ["{count} ช่วง, {frames} เฟรม ({rules})"],
   "{count} weak segment": ["{count} ช่วงที่อ่อน"],
-  "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"]
+  "{count} worst frame: {metric}": ["{count} เฟรมที่แย่ที่สุด: {metric}"],
+  "Saved {count} file in {folder}.": ["บันทึก {count} ไฟล์ใน {folder} แล้ว"],
+  "{count} file was saved before it.": ["ก่อนหน้านี้บันทึกไว้ {count} ไฟล์"]
  }
 }

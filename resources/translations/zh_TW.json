@@ -1791,7 +1791,32 @@
   "Lead:": "開頭略過：",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "即使配對的影片無法從中間讀取，也能對齊，並能在參考影片中找到從更靠後位置剪出的片段。只有 MKV 或 MP4 檔案中的 H.264、HEVC 和 VVC 影片可以從中間讀取。其他任何影片（MPEG-2、VC-1、AV1 或 VP9）都要從頭解碼到每個檢查點：對於 2 小時的電影，視電腦而定，1080p 約需 2 到 10 分鐘，2160p 需 10 到 40 分鐘，在網路共用上更久。尋找片段要讀取整部參考影片，耗時相同。儲存的內容不超過上方的核取方塊。關閉：這樣的配對不會被對齊，其列會要求在兩部影片內設定一個範圍，或指明片段的起點。",
   "lined up: part of the reference": "已對齊：參考影片的一部分",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "以時間輸入的開頭略過是測試影片的起點，會圍繞它對齊，藉此決定範圍：請清除範圍，或以影格為單位輸入開頭略過。"
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "以時間輸入的開頭略過是測試影片的起點，會圍繞它對齊，藉此決定範圍：請清除範圍，或以影格為單位輸入開頭略過。",
+  "Adds the times in a text file: one per line, or separated by commas.": "從文字檔新增時間：每行一個，或以逗號分隔。",
+  "As compared": "與比較時一致",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "兩個影格都經裁切並縮放到同一尺寸，與指標比較時一致：便於來回切換。",
+  "Choose a folder to save them in.": "選擇儲存的資料夾。",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "每個影格維持其所屬影片的尺寸，黑邊與比較時一樣裁掉，不縮放到另一個的尺寸。",
+  "Each video's own resolution": "各影片自身的解析度",
+  "Folder": "資料夾",
+  "Frame pair at native resolution...": "畫格組（原始解析度）...",
+  "Frame pairs at times": "指定時間的畫格組",
+  "Frame pairs at times...": "指定時間的畫格組...",
+  "Load from file...": "從檔案載入...",
+  "Not a time: {time}. {reason}": "不是有效時間：{time}。{reason}",
+  "Pair {number} of {count}: {error}": "第 {number} 組（共 {count} 組）：{error}",
+  "Save": "儲存",
+  "Saved {written} of {total} pairs...": "已儲存 {written}/{total} 組...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "在每個時間儲存參考影片和 {video} 的影格，與「儲存靜態畫面」相同。時間是參考影片自身的時間，與其播放器顯示的一致：每行一個，或以逗號分隔。",
+  "Size:": "大小：",
+  "Stills are being saved already: wait for them, then save these.": "靜態畫面已在儲存中：請等待完成，再儲存這些。",
+  "Text files (*.txt *.csv);;All files (*)": "文字檔 (*.txt *.csv);;所有檔案 (*)",
+  "Times": "時間",
+  "Times for the frame pairs": "畫格組的時間",
+  "Type the times to save, one per line or separated by commas.": "輸入要儲存的時間，每行一個或以逗號分隔。",
+  "{time} is past the end of the frames compared ({end}).": "{time} 超出了所比較影格的末尾（{end}）。",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} 早於測試影片的第一個影格（依參考影片的時間為 {start}）。",
+  "Stopped: no pair was saved.": "已停止：未儲存任何畫格組。"
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} 個已儲存的結果：舊格式 {older}，將重新計算 {outdated}，已過時 {stale}，遺失 {lost}，重複 {duplicates}，缺少指標 {gaps}。"],
   "{count} segment, {frames} frames ({rules})": ["{count} 個片段，{frames} 幀 ({rules})"],
   "{count} weak segment": ["{count} 個弱片段"],
-  "{count} worst frame: {metric}": ["{count} 個最差影格：{metric}"]
+  "{count} worst frame: {metric}": ["{count} 個最差影格：{metric}"],
+  "Saved {count} file in {folder}.": ["已在 {folder} 儲存 {count} 個檔案。"],
+  "{count} file was saved before it.": ["在此之前已儲存 {count} 個檔案。"]
  }
 }

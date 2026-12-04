@@ -1403,5 +1403,34 @@ TEST(Align, APairOfOneLengthWithItsEndingLeftOutIsSaidAsComparedUnchecked) {
     EXPECT_TRUE(whole.common);
 }
 
+// The stills command: its times from every --at and the file, its folder,
+// and how the pair is lined up; the folder and a time are required, and
+// its choices are checked as they are given.
+TEST(CommandLine, StillsTakesTimesAFolderAndHowToLineUp) {
+    const Arguments parsed = parse_arguments({"stills", "ref.mkv", "test.mkv", "--at", "0:12:03,1:04:10", "--at", "5",
+                                              "--at-file", "times.txt", "--out", "stills", "--size", "native",
+                                              "--align", "off", "--align-whole-video", "off", "--test-lead", "24",
+                                              "--no-settings"});
+    ASSERT_EQ(parsed.command, Command::stills);
+    EXPECT_EQ(parsed.stills.reference, "ref.mkv");
+    EXPECT_EQ(parsed.stills.test, "test.mkv");
+    EXPECT_EQ(parsed.stills.at, (std::vector<std::string>{"0:12:03,1:04:10", "5"}));
+    EXPECT_EQ(parsed.stills.at_file, "times.txt");
+    EXPECT_EQ(parsed.stills.out, "stills");
+    EXPECT_EQ(parsed.stills.size, "native");
+    EXPECT_EQ(parsed.stills.align, "off");
+    EXPECT_EQ(parsed.stills.whole_video, "off");
+    EXPECT_EQ(parse_arguments({"stills", "a", "b", "--at", "1", "--out", "x", "--align", "auto"}).stills.align, "on");
+    EXPECT_EQ(parsed.stills.test_lead, 24);
+    EXPECT_FALSE(parsed.stills.source_lead);
+    EXPECT_TRUE(parsed.stills.profile.no_settings);
+    EXPECT_THROW(parse_arguments({"stills", "a", "b", "--at", "1"}), UsageError);         // no --out
+    EXPECT_THROW(parse_arguments({"stills", "a", "b", "--out", "x"}), UsageError);        // no time
+    EXPECT_THROW(parse_arguments({"stills", "a", "--at", "1", "--out", "x"}), UsageError);  // no TEST
+    EXPECT_THROW(parse_arguments({"stills", "a", "b", "--at", "1", "--out", "x", "--size", "huge"}), UsageError);
+    EXPECT_THROW(parse_arguments({"stills", "a", "b", "--at", "1", "--out", "x", "--source-lead", "-1"}), UsageError);
+    EXPECT_TRUE(parse_arguments({"stills", "--help"}).print_and_exit->starts_with("usage: VideoMetricsLab-cli stills"));
+}
+
 }  // namespace
 }  // namespace vml::cli

@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
@@ -52,6 +53,7 @@
 #include "fake_hosts.h"
 #include "i18n.h"
 #include "key_bindings.h"
+#include "stills_at_times_dialog.h"
 #include "test_names.h"
 #include "test_session.h"
 #include "test_videos.h"
@@ -293,15 +295,6 @@ TEST(FrameCompare, TheLoopGoesBackToItsStartPastItsEnd) {
     EXPECT_EQ(loop_restart(118, 118, 1.0, 1.0, 24.0, 119), std::nullopt);
     EXPECT_EQ(loop_restart(119, 118, 1.0, 1.0, 24.0, 119), 94);
     EXPECT_EQ(loop_restart(61, 48, 0.5, 0.5, 0.0, 119), std::nullopt);  // no frame rate: no loop
-}
-
-// A still's file says the video, frame, time, the score that listed it and
-// its side, without characters a file name cannot have.
-TEST(FrameCompare, StillsAreNamedAfterTheirFrame) {
-    EXPECT_EQ(still_file_name("enc.mkv", 72, 3.0, "PSNR 50.89", "reference").toStdString(),
-              "enc.mkv - frame 000072 - 0h00m03.000s - PSNR 50.89 - reference.png");
-    EXPECT_EQ(still_file_name("a:b", 90061, 3725.5, "", "test").toStdString(),
-              "a_b - frame 090061 - 1h02m05.500s - test.png");
 }
 
 }  // namespace
@@ -1497,6 +1490,55 @@ TEST(FrameCompare, PlayPauseDrawsItsSymbolInTheButtonsFont) {
     const QImage disabled = button.icon().pixmap(size, QIcon::Disabled).toImage();
     EXPECT_EQ(disabled.pixelColor(disabled.width() * 25 / 100, disabled.height() / 2).rgb(),
               button.palette().color(QPalette::Disabled, QPalette::ButtonText).rgb());
+}
+
+// Frame pairs at times...: the times are read as the Timestamp box reads
+// them, a time given twice is saved once, and one that is not a time, or is
+// past the frames compared, is named and nothing is saved. Saving runs in
+// the background, its Close a Stop meanwhile; a pair that can't be made
+// stops it, named by its place in the list.
+TEST_F(FramePanelTest, FramePairsAtTimesAreCheckedThenSaved) {
+    auto panel = make_panel();
+    panel->set_runs({unscored("first")});  // 120 frames at 24 fps: 5 s
+    ASSERT_NE(panel->current_entry(), nullptr);
+    StillsAtTimesDialog dialog(*panel, panel.host);
+    dialog.times()->setPlainText(QStringLiteral("1, 0:02.5\n1"));
+    const std::optional<std::vector<StillPair>> pairs = dialog.pairs();
+    ASSERT_TRUE(pairs);
+    ASSERT_EQ(pairs->size(), 2U);
+    EXPECT_EQ((*pairs)[0].pair_frame, 24);
+    EXPECT_EQ((*pairs)[1].pair_frame, 60);
+    dialog.times()->setPlainText(QStringLiteral("1, 1:60"));
+    EXPECT_FALSE(dialog.pairs());
+    EXPECT_TRUE(dialog.status()->text().contains("1:60")) << dialog.status()->text().toStdString();
+    EXPECT_TRUE(dialog.status()->text().contains("Seconds must be below 60"));
+    dialog.times()->setPlainText(QStringLiteral("6"));
+    EXPECT_FALSE(dialog.pairs());
+    EXPECT_TRUE(dialog.status()->text().contains("past the end")) << dialog.status()->text().toStdString();
+
+    // The videos aren't there: the first pair fails, and says so.
+    const test::Folder folder;
+    dialog.folder()->setText(QString::fromStdString(platform::path_text(folder.path())));
+    dialog.times()->setPlainText(QStringLiteral("1, 2"));
+    QSignalSpy failed(panel.get(), &FrameComparePanel::still_failed);
+    dialog.save();
+    EXPECT_FALSE(dialog.save_button()->isEnabled());
+    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Stop");
+    ASSERT_TRUE(QTest::qWaitFor([&failed] { return failed.count() == 1; }, 5000));
+    EXPECT_TRUE(failed.front().front().toString().startsWith("Pair 1 of 2: "))
+        << failed.front().front().toString().toStdString();
+    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
+    EXPECT_EQ(dialog.status()->text(), failed.front().front().toString());
+    EXPECT_TRUE(QTest::qWaitFor([&panel] { return idle(*panel); }, 5000));
+
+    // Stopped at once, perhaps before it started: whether it failed or never ran, the dialog is usable again
+    // (left saving, its Close would only ever stop, and it could not be closed).
+    dialog.save();
+    dialog.reject();  // Stop
+    ASSERT_TRUE(QTest::qWaitFor([&panel] { return idle(*panel); }, 5000));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(dialog.save_button()->isEnabled());
+    EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
 }
 
 }  // namespace vml::app

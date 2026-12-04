@@ -56,6 +56,7 @@ public:
     std::string ffmpeg() const override;
     QString export_folder() const override;
     QString choose_folder() override;
+    QString choose_times_file() override;
 
 private:
     MainWindow& window_;

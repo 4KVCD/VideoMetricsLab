@@ -1791,7 +1791,32 @@
   "Lead:": "Avanço:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Permite alinhar um par mesmo quando seus vídeos não podem ser lidos a partir do meio, e encontrar nele um clipe cortado de mais adiante na referência. Só vídeo H.264, HEVC e VVC em um arquivo MKV ou MP4 pode ser lido a partir do meio. Qualquer outro vídeo (MPEG-2, VC-1, AV1 ou VP9) é decodificado desde o início até cada ponto verificado: para um filme de 2 horas, cerca de 2 a 10 minutos em 1080p e 10 a 40 minutos em 2160p, dependendo do PC, mais em um compartilhamento de rede. Encontrar um clipe lê toda a referência, o que leva o mesmo tempo. Não guarda mais que a caixa acima. Desativado: um par assim não é alinhado, e sua linha pede um intervalo dentro dos dois vídeos, ou onde o clipe começa.",
   "lined up: part of the reference": "alinhado: parte da referência",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Um avanço digitado como tempo é onde o vídeo de teste começa, para alinhá-lo em torno dele, o que define o intervalo: limpe o intervalo ou digite o avanço em quadros."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Um avanço digitado como tempo é onde o vídeo de teste começa, para alinhá-lo em torno dele, o que define o intervalo: limpe o intervalo ou digite o avanço em quadros.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Adiciona os tempos de um arquivo de texto: um por linha ou separados por vírgulas.",
+  "As compared": "Como comparados",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Os dois quadros recortados e redimensionados para um só tamanho, como as métricas os comparam: para alternar entre eles.",
+  "Choose a folder to save them in.": "Escolha uma pasta para salvá-los.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Cada quadro no tamanho do seu próprio vídeo, com as barras pretas recortadas como na comparação, sem ser redimensionado para o do outro.",
+  "Each video's own resolution": "Resolução própria de cada vídeo",
+  "Folder": "Pasta",
+  "Frame pair at native resolution...": "Par de quadros na resolução nativa...",
+  "Frame pairs at times": "Pares de quadros em tempos",
+  "Frame pairs at times...": "Pares de quadros em tempos...",
+  "Load from file...": "Carregar de arquivo...",
+  "Not a time: {time}. {reason}": "Não é um tempo: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Par {number} de {count}: {error}",
+  "Save": "Salvar",
+  "Saved {written} of {total} pairs...": "{written} de {total} pares salvos...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Salva o quadro da referência e o de {video} em cada tempo, como Salvar imagens estáticas. Os tempos são os da própria referência, como o seu player os mostra: um por linha ou separados por vírgulas.",
+  "Size:": "Tamanho:",
+  "Stills are being saved already: wait for them, then save these.": "As imagens estáticas já estão sendo salvas: espere por elas e depois salve estas.",
+  "Text files (*.txt *.csv);;All files (*)": "Arquivos de texto (*.txt *.csv);;Todos os arquivos (*)",
+  "Times": "Tempos",
+  "Times for the frame pairs": "Tempos para os pares de quadros",
+  "Type the times to save, one per line or separated by commas.": "Digite os tempos a salvar, um por linha ou separados por vírgulas.",
+  "{time} is past the end of the frames compared ({end}).": "{time} está além do fim dos quadros comparados ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} está antes do primeiro quadro do vídeo de teste (em {start} no relógio da referência).",
+  "Stopped: no pair was saved.": "Parado: nenhum par foi salvo."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} vídeo não adicionado: a taxa de bits não é conhecida.", "{count} vídeos não adicionados: a taxa de bits não é conhecida."],
@@ -1973,6 +1998,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} resultado salvo: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando.", "{count} resultados salvos: {older} em formato antigo, {outdated} recalculados, {stale} desatualizados, {lost} perdidos, {duplicates} duplicados, {gaps} com métricas faltando."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmento, {frames} quadros ({rules})", "{count} segmentos, {frames} quadros ({rules})"],
   "{count} weak segment": ["{count} segmento fraco", "{count} segmentos fracos"],
-  "{count} worst frame: {metric}": ["{count} pior quadro: {metric}", "{count} piores quadros: {metric}"]
+  "{count} worst frame: {metric}": ["{count} pior quadro: {metric}", "{count} piores quadros: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} arquivo salvo em {folder}.", "{count} arquivos salvos em {folder}."],
+  "{count} file was saved before it.": ["{count} arquivo foi salvo antes dele.", "{count} arquivos foram salvos antes dele."]
  }
 }

@@ -387,12 +387,12 @@ std::string still_png(StillOutput output, long long frame, const CancelToken& ca
 // feed them.
 std::string fed_still(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side, long long frame,
                       const CancelToken& cancel, const PreviewColorSettings& colors, const SeekPoint& start,
-                      PngEncoding png) {
+                      PngEncoding png, StillSize size) {
     // VVC's decoder asks ffprobe nothing (gpu_frames.cpp's configuration).
     PictureFeed feed(frame_video_info(comparison, side), ffmpeg, "", cancel, {FeedWindow{start.seek, 0, start.skip}});
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
     append(command, feed.input_arguments());
-    add_png_output(command, frame_filter(comparison, side, colors), png);
+    add_png_output(command, frame_filter(comparison, side, colors, still_output_size(comparison, side, size)), png);
     StillOutput output = run_still(command, cancel);
     feed.finish();  // a feeding that failed gives no still
     return still_png(std::move(output), frame, cancel);
@@ -415,12 +415,20 @@ bool counted_from_start(const std::string& ffmpeg, const VideoInfo& info) {
     return info.is_raw_stream() || timestamps_repeat_early(ffmpeg, info.path);
 }
 
+std::optional<Size> still_output_size(const FrameComparison& comparison, FrameSide side, StillSize size) {
+    if (size == StillSize::compared) {
+        return std::nullopt;
+    }
+    return side == FrameSide::source ? content_size(comparison.source_info, comparison.source_crop)
+                                     : content_size(comparison.distorted_info, comparison.distorted_crop);
+}
+
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame, const PreviewColorSettings& colors,
-                                             double lead, PngEncoding png) {
+                                             double lead, PngEncoding png, StillSize size) {
     const SeekPoint start = frame_start(comparison, side, frame, lead);
     const VideoInfo& info = frame_video_info(comparison, side);
-    std::string filters = frame_filter(comparison, side, colors);
+    std::string filters = frame_filter(comparison, side, colors, still_output_size(comparison, side, size));
     // A raw stream, or a file whose packets repeat timestamps: its frame by count from its start, not by a
     // seek and a time (two pictures on one time would put the wrong one there).
     const bool counted = counted_from_start(ffmpeg, info);
@@ -447,7 +455,7 @@ std::vector<std::string> build_frame_command(const std::string& ffmpeg, const Fr
 
 std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
                               long long pair_frame, const CancelToken& cancel, const PreviewColorSettings& colors,
-                              PngEncoding png) {
+                              PngEncoding png, StillSize size) {
     // The test video's own frame; its first where the reference's is before it (a test that starts later).
     const long long frame = pair_frame < 0 ? pair_frame : std::max(0LL, video_frame(comparison, side, pair_frame));
     const std::filesystem::path& path = frame_input_path(comparison, side);
@@ -465,7 +473,7 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     if (still_from_the_app(info) && !repeats) {
         const SeekPoint start = frame_start(comparison, side, frame, lead);
         try {
-            return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png);
+            return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png, size);
         } catch (const FilmGrainRefusal& refusal) {
             // Not FFmpeg's picture instead: the still is labelled and kept as
             // the app's decoder's, and scoring the video would fail too.
@@ -481,8 +489,8 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
         logger.info("A still of " + platform::path_text(path.filename()) +
                     " decoded by FFmpeg, as the app's decoder could not feed it (" + refusal.what() + ")");
     }
-    return still_png(run_still(build_frame_command(ffmpeg, comparison, side, frame, colors, lead, png), cancel), frame,
-                     cancel);
+    return still_png(run_still(build_frame_command(ffmpeg, comparison, side, frame, colors, lead, png, size), cancel),
+                     frame, cancel);
 }
 
 }  // namespace vml

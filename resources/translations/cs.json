@@ -1791,7 +1791,32 @@
   "Lead:": "Předstih:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Umožní zarovnat dvojici, i když se její videa nedají číst od poloviny, a najít v referenci klip vystřižený z jejího pozdějšího místa. Od poloviny jde číst jen video H.264, HEVC a VVC v souboru MKV nebo MP4. Jakékoli jiné video (MPEG-2, VC-1, AV1 nebo VP9) se dekóduje od začátku až ke každému kontrolovanému bodu: u 2hodinového filmu asi 2 až 10 minut v 1080p a 10 až 40 minut ve 2160p, podle počítače, víc na síťovém sdílení. Hledání klipu přečte celou referenci, což trvá stejně dlouho. Neukládá víc než políčko výše. Vypnuto: taková dvojice se nezarovná a její řádek žádá rozsah uvnitř obou videí, nebo místo, kde klip začíná.",
   "lined up: part of the reference": "zarovnáno: část reference",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Předstih zadaný jako čas je místo, kde testovací video začíná, aby se kolem něj zarovnalo, což nastaví rozsah: vymažte rozsah, nebo zadejte předstih ve snímcích."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Předstih zadaný jako čas je místo, kde testovací video začíná, aby se kolem něj zarovnalo, což nastaví rozsah: vymažte rozsah, nebo zadejte předstih ve snímcích.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Přidá časy z textového souboru: jeden na řádek, nebo oddělené čárkami.",
+  "As compared": "Jako při porovnání",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Oba snímky oříznuté a převedené na jednu velikost, jak je porovnávají metriky: pro přepínání mezi nimi.",
+  "Choose a folder to save them in.": "Vyberte složku, do které se uloží.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Každý snímek ve velikosti vlastního videa, s ořezanými černými pruhy jako při porovnání, bez přizpůsobení velikosti druhého.",
+  "Each video's own resolution": "Vlastní rozlišení každého videa",
+  "Folder": "Složka",
+  "Frame pair at native resolution...": "Dvojice snímků v původním rozlišení...",
+  "Frame pairs at times": "Dvojice snímků v časech",
+  "Frame pairs at times...": "Dvojice snímků v časech...",
+  "Load from file...": "Načíst ze souboru...",
+  "Not a time: {time}. {reason}": "Není čas: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Dvojice {number} z {count}: {error}",
+  "Save": "Uložit",
+  "Saved {written} of {total} pairs...": "Uloženo {written} z {total} dvojic...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Uloží snímek reference a snímek {video} v každém čase, jako Uložit statické snímky. Časy jsou časy samotné reference, jak je ukazuje její přehrávač: jeden na řádek, nebo oddělené čárkami.",
+  "Size:": "Velikost:",
+  "Stills are being saved already: wait for them, then save these.": "Statické snímky se už ukládají: počkejte na ně a pak uložte tyto.",
+  "Text files (*.txt *.csv);;All files (*)": "Textové soubory (*.txt *.csv);;Všechny soubory (*)",
+  "Times": "Časy",
+  "Times for the frame pairs": "Časy pro dvojice snímků",
+  "Type the times to save, one per line or separated by commas.": "Zadejte časy k uložení, jeden na řádek nebo oddělené čárkami.",
+  "{time} is past the end of the frames compared ({end}).": "{time} je za koncem porovnávaných snímků ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} je před prvním snímkem testovacího videa (v {start} na hodinách reference).",
+  "Stopped: no pair was saved.": "Zastaveno: žádná dvojice nebyla uložena."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video nepřidáno: jeho datový tok není znám.", "{count} videa nepřidána: jejich datový tok není znám.", "{count} videí nepřidáno: jejich datový tok není znám."],
@@ -2008,6 +2033,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} uložený výsledek: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložené výsledky: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}.", "{count} uložených výsledků: starší formát {older}, k přepočtu {outdated}, zastaralé {stale}, ztracené {lost}, duplikáty {duplicates}, chybějící metriky {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} úsek, {frames} snímků ({rules})", "{count} úseky, {frames} snímků ({rules})", "{count} úseků, {frames} snímků ({rules})"],
   "{count} weak segment": ["{count} slabý úsek", "{count} slabé úseky", "{count} slabých úseků"],
-  "{count} worst frame: {metric}": ["{count} nejhorší snímek: {metric}", "{count} nejhorší snímky: {metric}", "{count} nejhorších snímků: {metric}"]
+  "{count} worst frame: {metric}": ["{count} nejhorší snímek: {metric}", "{count} nejhorší snímky: {metric}", "{count} nejhorších snímků: {metric}"],
+  "Saved {count} file in {folder}.": ["Uložen {count} soubor do {folder}.", "Uloženy {count} soubory do {folder}.", "Uloženo {count} souborů do {folder}."],
+  "{count} file was saved before it.": ["Před ním byl uložen {count} soubor.", "Před ním byly uloženy {count} soubory.", "Před ním bylo uloženo {count} souborů."]
  }
 }

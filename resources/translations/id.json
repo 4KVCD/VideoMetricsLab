@@ -1791,7 +1791,32 @@
   "Lead:": "Lompatan awal:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Memungkinkan pasangan diselaraskan walau videonya tidak bisa dibaca dari tengah, dan klip yang dipotong dari bagian referensi yang lebih jauh ditemukan di dalamnya. Hanya video H.264, HEVC, dan VVC dalam berkas MKV atau MP4 yang bisa dibaca dari tengah. Video lain (MPEG-2, VC-1, AV1, atau VP9) didekode dari awal sampai setiap titik yang diperiksa: untuk film 2 jam, sekitar 2 sampai 10 menit pada 1080p dan 10 sampai 40 menit pada 2160p, tergantung PC, lebih lama di berbagi jaringan. Mencari klip membaca seluruh referensi, yang memakan waktu sama lama. Tidak menyimpan lebih dari kotak di atas. Mati: pasangan seperti itu tidak diselaraskan, dan barisnya meminta rentang di dalam kedua video, atau di mana klip dimulai.",
   "lined up: part of the reference": "selaras: bagian dari referensi",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Lompatan awal yang diketik sebagai waktu adalah tempat video uji dimulai, untuk diselaraskan di sekitarnya, yang menetapkan rentang: hapus rentang, atau ketik lompatan awal dalam frame."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Lompatan awal yang diketik sebagai waktu adalah tempat video uji dimulai, untuk diselaraskan di sekitarnya, yang menetapkan rentang: hapus rentang, atau ketik lompatan awal dalam frame.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Menambahkan waktu dari berkas teks: satu per baris, atau dipisahkan koma.",
+  "As compared": "Seperti dibandingkan",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Kedua bingkai dipangkas dan diskalakan ke satu ukuran, seperti yang dibandingkan metrik: untuk dibolak-balik.",
+  "Choose a folder to save them in.": "Pilih folder untuk menyimpannya.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Setiap bingkai pada ukuran videonya sendiri, bilah hitamnya dipangkas seperti saat dibandingkan, tidak diskalakan ke ukuran yang lain.",
+  "Each video's own resolution": "Resolusi asli tiap video",
+  "Folder": "Folder",
+  "Frame pair at native resolution...": "Pasangan bingkai pada resolusi asli...",
+  "Frame pairs at times": "Pasangan bingkai pada waktu tertentu",
+  "Frame pairs at times...": "Pasangan bingkai pada waktu tertentu...",
+  "Load from file...": "Muat dari berkas...",
+  "Not a time: {time}. {reason}": "Bukan waktu: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Pasangan {number} dari {count}: {error}",
+  "Save": "Simpan",
+  "Saved {written} of {total} pairs...": "{written} dari {total} pasangan disimpan...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Menyimpan bingkai referensi dan {video} pada setiap waktu, seperti Simpan gambar diam. Waktunya adalah waktu referensi sendiri, seperti yang ditampilkan pemutarnya: satu per baris, atau dipisahkan koma.",
+  "Size:": "Ukuran:",
+  "Stills are being saved already: wait for them, then save these.": "Gambar diam sedang disimpan: tunggu hingga selesai, lalu simpan yang ini.",
+  "Text files (*.txt *.csv);;All files (*)": "Berkas teks (*.txt *.csv);;Semua berkas (*)",
+  "Times": "Waktu",
+  "Times for the frame pairs": "Waktu untuk pasangan bingkai",
+  "Type the times to save, one per line or separated by commas.": "Ketik waktu yang akan disimpan, satu per baris atau dipisahkan koma.",
+  "{time} is past the end of the frames compared ({end}).": "{time} melewati akhir bingkai yang dibandingkan ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} sebelum bingkai pertama video uji (pada {start} di jam referensi).",
+  "Stopped: no pair was saved.": "Dihentikan: tidak ada pasangan yang disimpan."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} hasil tersimpan: {older} format lama, {outdated} dihitung ulang, {stale} usang, {lost} lenyap, {duplicates} duplikat, {gaps} dengan metrik yang kurang."],
   "{count} segment, {frames} frames ({rules})": ["{count} segmen, {frames} frame ({rules})"],
   "{count} weak segment": ["{count} segmen lemah"],
-  "{count} worst frame: {metric}": ["{count} bingkai terburuk: {metric}"]
+  "{count} worst frame: {metric}": ["{count} bingkai terburuk: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} berkas disimpan di {folder}."],
+  "{count} file was saved before it.": ["{count} berkas disimpan sebelumnya."]
  }
 }

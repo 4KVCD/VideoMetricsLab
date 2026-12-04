@@ -1791,7 +1791,32 @@
   "Lead:": "Előtag:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Lehetővé teszi egy pár igazítását akkor is, ha a videóit nem lehet a közepéről olvasni, és a referencia egy későbbi részéből kivágott klip megkeresését benne. Csak az MKV- vagy MP4-fájlban lévő H.264, HEVC és VVC videó olvasható a közepéről. Bármely más videót (MPEG-2, VC-1, AV1 vagy VP9) az elejétől dekódolja minden ellenőrzött pontig: egy 2 órás filmnél kb. 2–10 perc 1080p-ben és 10–40 perc 2160p-ben, a géptől függően, hálózati megosztáson több. Egy klip megkeresése a teljes referenciát beolvassa, ami ugyanennyi ideig tart. Nem tárol többet a fenti jelölőnégyzetnél. Kikapcsolva: az ilyen pár nincs igazítva, és a sora tartományt kér mindkét videón belül, vagy azt, hogy hol kezdődik a klip.",
   "lined up: part of the reference": "illesztve: a referencia része",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Az időként megadott előtag az a hely, ahol a tesztvideó kezdődik, hogy körülötte illesszen, ami beállítja a tartományt: törölje a tartományt, vagy adja meg az előtagot képkockákban."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Az időként megadott előtag az a hely, ahol a tesztvideó kezdődik, hogy körülötte illesszen, ami beállítja a tartományt: törölje a tartományt, vagy adja meg az előtagot képkockákban.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Hozzáadja az időpontokat egy szövegfájlból: soronként egyet, vagy vesszővel elválasztva.",
+  "As compared": "Összehasonlítás szerint",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Mindkét képkocka körbevágva és egy méretre skálázva, ahogy a metrikák összehasonlítják őket: a váltogatáshoz.",
+  "Choose a folder to save them in.": "Válasszon mappát a mentésükhöz.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Minden képkocka a saját videója méretében, a fekete sávjai az összehasonlításnak megfelelően levágva, a másikéhoz nem skálázva.",
+  "Each video's own resolution": "Mindegyik videó saját felbontása",
+  "Folder": "Mappa",
+  "Frame pair at native resolution...": "Képpár eredeti felbontásban...",
+  "Frame pairs at times": "Képpárok megadott időpontokban",
+  "Frame pairs at times...": "Képpárok megadott időpontokban...",
+  "Load from file...": "Betöltés fájlból...",
+  "Not a time: {time}. {reason}": "Nem időpont: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Pár: {number} / {count}: {error}",
+  "Save": "Mentés",
+  "Saved {written} of {total} pairs...": "{written} / {total} pár mentve...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Elmenti a referencia és a(z) {video} képkockáját minden időpontban, ahogy az Állóképek mentése. Az időpontok a referencia saját időpontjai, ahogy a lejátszója mutatja: soronként egyet, vagy vesszővel elválasztva.",
+  "Size:": "Méret:",
+  "Stills are being saved already: wait for them, then save these.": "Az állóképek mentése már folyamatban van: várja meg, majd mentse ezeket.",
+  "Text files (*.txt *.csv);;All files (*)": "Szövegfájlok (*.txt *.csv);;Minden fájl (*)",
+  "Times": "Időpontok",
+  "Times for the frame pairs": "A képpárok időpontjai",
+  "Type the times to save, one per line or separated by commas.": "Írja be a mentendő időpontokat, soronként egyet vagy vesszővel elválasztva.",
+  "{time} is past the end of the frames compared ({end}).": "{time} túl van az összehasonlított képkockák végén ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} a tesztvideó első képkockája előtt van (a referencia óráján {start}-nál).",
+  "Stopped: no pair was saved.": "Leállítva: egyetlen pár sem lett mentve."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
@@ -1973,6 +1998,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal.", "{count} mentett eredmény: {older} régebbi formátumú, {outdated} újraszámolt, {stale} elavult, {lost} elveszett, {duplicates} másodpéldány, {gaps} hiányzó metrikákkal."],
   "{count} segment, {frames} frames ({rules})": ["{count} szakasz, {frames} képkocka ({rules})", "{count} szakasz, {frames} képkocka ({rules})"],
   "{count} weak segment": ["{count} gyenge szakasz", "{count} gyenge szakasz"],
-  "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"]
+  "{count} worst frame: {metric}": ["{count} legrosszabb képkocka: {metric}", "{count} legrosszabb képkocka: {metric}"],
+  "Saved {count} file in {folder}.": ["{count} fájl mentve ide: {folder}.", "{count} fájl mentve ide: {folder}."],
+  "{count} file was saved before it.": ["Előtte {count} fájl lett mentve.", "Előtte {count} fájl lett mentve."]
  }
 }

@@ -1791,7 +1791,32 @@
   "Lead:": "앞부분 건너뛰기:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "영상을 중간부터 읽을 수 없어도 쌍을 정렬할 수 있게 하고, 참조 영상의 더 뒤쪽에서 잘라 낸 클립을 그 안에서 찾을 수 있게 합니다. 중간부터 읽을 수 있는 것은 MKV 또는 MP4 파일의 H.264, HEVC, VVC 영상뿐입니다. 그 밖의 영상(MPEG-2, VC-1, AV1, VP9)은 확인하는 각 지점까지 처음부터 디코딩합니다. 2시간짜리 영화는 PC에 따라 1080p에서 약 2~10분, 2160p에서 10~40분이며, 네트워크 공유에서는 더 걸립니다. 클립을 찾으려면 참조 영상 전체를 읽으므로 그만큼 걸립니다. 위 상자보다 더 저장하지 않습니다. 끔: 그런 쌍은 정렬되지 않으며, 그 행은 두 영상 안에서 범위를 지정하거나 클립이 시작하는 위치를 지정하라고 요청합니다.",
   "lined up: part of the reference": "맞춤: 참조 영상의 일부",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "앞부분 건너뛰기를 시간으로 입력하면 그곳이 테스트 영상의 시작 위치가 되어 그 주변에서 맞추며, 그것이 범위를 정합니다. 범위를 지우거나 앞부분 건너뛰기를 프레임 수로 입력하세요."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "앞부분 건너뛰기를 시간으로 입력하면 그곳이 테스트 영상의 시작 위치가 되어 그 주변에서 맞추며, 그것이 범위를 정합니다. 범위를 지우거나 앞부분 건너뛰기를 프레임 수로 입력하세요.",
+  "Adds the times in a text file: one per line, or separated by commas.": "텍스트 파일에서 시간을 추가합니다: 한 줄에 하나씩, 또는 쉼표로 구분합니다.",
+  "As compared": "비교 기준 그대로",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "지표가 비교하는 것처럼 두 프레임을 잘라 같은 크기로 맞춥니다: 번갈아 보기용입니다.",
+  "Choose a folder to save them in.": "저장할 폴더를 선택하세요.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "각 프레임을 해당 영상의 고유 크기로, 검은 띠는 비교할 때처럼 잘라내고 다른 쪽 크기에는 맞추지 않습니다.",
+  "Each video's own resolution": "각 영상의 고유 해상도",
+  "Folder": "폴더",
+  "Frame pair at native resolution...": "프레임 쌍을 원본 해상도로...",
+  "Frame pairs at times": "지정한 시간의 프레임 쌍",
+  "Frame pairs at times...": "지정한 시간의 프레임 쌍...",
+  "Load from file...": "파일에서 불러오기...",
+  "Not a time: {time}. {reason}": "시간이 아닙니다: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "{count}쌍 중 {number}번째: {error}",
+  "Save": "저장",
+  "Saved {written} of {total} pairs...": "{total}쌍 중 {written}쌍 저장됨...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "각 시간의 참조 영상과 {video}의 프레임을 '스틸 이미지 저장'처럼 저장합니다. 시간은 참조 영상 자체의 것이며 플레이어에 표시되는 그대로입니다: 한 줄에 하나씩, 또는 쉼표로 구분합니다.",
+  "Size:": "크기:",
+  "Stills are being saved already: wait for them, then save these.": "스틸 이미지를 이미 저장하는 중입니다: 끝날 때까지 기다린 뒤 이것들을 저장하세요.",
+  "Text files (*.txt *.csv);;All files (*)": "텍스트 파일 (*.txt *.csv);;모든 파일 (*)",
+  "Times": "시간",
+  "Times for the frame pairs": "프레임 쌍의 시간",
+  "Type the times to save, one per line or separated by commas.": "저장할 시간을 한 줄에 하나씩 또는 쉼표로 구분하여 입력하세요.",
+  "{time} is past the end of the frames compared ({end}).": "{time}은(는) 비교한 프레임의 끝({end})을 지났습니다.",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time}은(는) 테스트 영상의 첫 프레임(참조 영상 시간 기준 {start}) 이전입니다.",
+  "Stopped: no pair was saved.": "중지됨: 저장된 쌍이 없습니다."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["동영상 {count}개를 추가하지 않음: 비트레이트를 알 수 없습니다."],
@@ -1938,6 +1963,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["저장된 결과 {count}개: 이전 형식 {older}, 다시 계산됨 {outdated}, 오래됨 {stale}, 분실 {lost}, 중복 {duplicates}, 지표 누락 {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count}개 구간, {frames} 프레임 ({rules})"],
   "{count} weak segment": ["약한 구간 {count}개"],
-  "{count} worst frame: {metric}": ["가장 나쁜 프레임 {count}개: {metric}"]
+  "{count} worst frame: {metric}": ["가장 나쁜 프레임 {count}개: {metric}"],
+  "Saved {count} file in {folder}.": ["{folder}에 파일 {count}개를 저장했습니다."],
+  "{count} file was saved before it.": ["그 전에 파일 {count}개가 저장되었습니다."]
  }
 }

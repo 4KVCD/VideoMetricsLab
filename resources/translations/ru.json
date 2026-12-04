@@ -1791,7 +1791,32 @@
   "Lead:": "Пропуск в начале:",
   "Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at 2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its row asks for a range within both videos, or where the clip starts.": "Позволяет выровнять пару, даже если её видео нельзя читать с середины, и найти в эталоне клип, вырезанный из более далёкого места. С середины можно читать только видео H.264, HEVC и VVC в файле MKV или MP4. Любое другое видео (MPEG-2, VC-1, AV1 или VP9) декодируется с начала до каждой проверяемой точки: для 2-часового фильма около 2–10 минут при 1080p и 10–40 минут при 2160p, в зависимости от ПК, больше на сетевой папке. Поиск клипа читает весь эталон, что занимает столько же времени. Сохраняет не больше, чем флажок выше. Выключено: такая пара не выравнивается, и её строка просит диапазон внутри обоих видео или место, где начинается клип.",
   "lined up: part of the reference": "сопоставлено: часть эталона",
-  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Пропуск в начале, введённый как время, — это место, где начинается тестовое видео, чтобы выровнять его вокруг этого места, что задаёт диапазон: очистите диапазон или введите пропуск в кадрах."
+  "A lead typed as a time is where the test video starts, to be lined up around it, which sets the range: clear the range, or type the lead in frames.": "Пропуск в начале, введённый как время, — это место, где начинается тестовое видео, чтобы выровнять его вокруг этого места, что задаёт диапазон: очистите диапазон или введите пропуск в кадрах.",
+  "Adds the times in a text file: one per line, or separated by commas.": "Добавляет время из текстового файла: по одному в строке или через запятую.",
+  "As compared": "Как при сравнении",
+  "Both frames cropped and scaled to one size, as the metrics compare them: to flip between.": "Оба кадра обрезаны и приведены к одному размеру, как их сравнивают метрики: для переключения между ними.",
+  "Choose a folder to save them in.": "Выберите папку для сохранения.",
+  "Each frame at its video's own size, its black bars cropped as compared, not scaled to the other's.": "Каждый кадр в размере своего видео, с обрезанными, как при сравнении, чёрными полосами, без масштабирования под другой.",
+  "Each video's own resolution": "Собственное разрешение каждого видео",
+  "Folder": "Папка",
+  "Frame pair at native resolution...": "Пара кадров в исходном разрешении...",
+  "Frame pairs at times": "Пары кадров по времени",
+  "Frame pairs at times...": "Пары кадров по времени...",
+  "Load from file...": "Загрузить из файла...",
+  "Not a time: {time}. {reason}": "Это не время: {time}. {reason}",
+  "Pair {number} of {count}: {error}": "Пара {number} из {count}: {error}",
+  "Save": "Сохранить",
+  "Saved {written} of {total} pairs...": "Сохранено пар: {written} из {total}...",
+  "Saves the reference's and {video}'s frame at each time, as Save stills does. The times are the reference's own, as its player shows them: one per line, or separated by commas.": "Сохраняет кадр эталона и кадр {video} в каждый момент, как «Сохранить стоп-кадры». Время — самого эталона, как его показывает его плеер: по одному в строке или через запятую.",
+  "Size:": "Размер:",
+  "Stills are being saved already: wait for them, then save these.": "Стоп-кадры уже сохраняются: дождитесь их, затем сохраните эти.",
+  "Text files (*.txt *.csv);;All files (*)": "Текстовые файлы (*.txt *.csv);;Все файлы (*)",
+  "Times": "Время",
+  "Times for the frame pairs": "Время для пар кадров",
+  "Type the times to save, one per line or separated by commas.": "Введите время для сохранения: по одному в строке или через запятую.",
+  "{time} is past the end of the frames compared ({end}).": "{time} находится за концом сравниваемых кадров ({end}).",
+  "{time} is before the test video's first frame (at {start} on the reference's clock).": "{time} находится перед первым кадром тестового видео (в {start} по времени эталона).",
+  "Stopped: no pair was saved.": "Остановлено: ни одна пара не сохранена."
  },
  "plurals": {
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],
@@ -2008,6 +2033,8 @@
   "{count} saved result: {older} older format, {outdated} recalculated, {stale} stale, {lost} lost, {duplicates} duplicates, {gaps} missing metrics.": ["{count} сохранённый результат: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результата: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}.", "{count} сохранённых результатов: старый формат — {older}, пересчитываются — {outdated}, устарели — {stale}, потеряны — {lost}, дубликаты — {duplicates}, не хватает метрик — {gaps}."],
   "{count} segment, {frames} frames ({rules})": ["{count} участок, {frames} кадров ({rules})", "{count} участка, {frames} кадров ({rules})", "{count} участков, {frames} кадров ({rules})"],
   "{count} weak segment": ["{count} слабый участок", "{count} слабых участка", "{count} слабых участков"],
-  "{count} worst frame: {metric}": ["{count} худший кадр: {metric}", "{count} худших кадра: {metric}", "{count} худших кадров: {metric}"]
+  "{count} worst frame: {metric}": ["{count} худший кадр: {metric}", "{count} худших кадра: {metric}", "{count} худших кадров: {metric}"],
+  "Saved {count} file in {folder}.": ["Сохранён {count} файл в {folder}.", "Сохранено {count} файла в {folder}.", "Сохранено {count} файлов в {folder}."],
+  "{count} file was saved before it.": ["Перед ним сохранён {count} файл.", "Перед ним сохранено {count} файла.", "Перед ним сохранено {count} файлов."]
  }
 }

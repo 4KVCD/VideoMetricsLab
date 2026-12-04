@@ -141,6 +141,72 @@ on compares them), 1 anything else (drift, not sure, no match) or the check
 failed, 2 a wrong command, 4 a video not read.
 )";
 
+const char* const stills_usage = R"(usage: VideoMetricsLab-cli stills [-h] [--at TIMES] [--at-file FILE] --out
+                                  FOLDER [--align {on,off}]
+                                  [--align-whole-video {on,off}]
+                                  [--source-lead FRAMES] [--test-lead FRAMES]
+                                  [--size {compared,native}]
+                                  [--black-bars {auto,source,none}] [-q]
+                                  [--settings FILE | --no-settings]
+                                  [--cache-dir FOLDER] [--no-save | --no-cache]
+                                  REFERENCE TEST
+)";
+
+const char* const stills_sections = R"(
+Saves the frame pairs of REFERENCE and TEST at the times given, as PNGs, as Video Compare's Frame pairs at times... does, without calculating any metric: the reference's frame at each time, on the reference's own clock, and the test video's frame paired with it. A test video whose length differs is first lined up with the reference by content, as the align command does, so that the pairs are the same pictures. Each file is named after its own video, its own frame and its own time: "<name> - frame 000123 - 0h12m03.125s - reference.png", and the test video's "... - test.png".
+
+positional arguments:
+  REFERENCE             the reference video
+  TEST                  the test video
+
+options:
+  -h, --help            show this help message and exit
+  --at TIMES            the times, on the reference's own clock: seconds,
+                        M:SS or H:MM:SS.sss, separated by commas (can be
+                        given more than once)
+  --at-file FILE        the times in a text file: one per line, or separated
+                        by commas
+  --out FOLDER          the folder the stills are saved in (made if it is not
+                        there)
+  --align {on,off}      with on (the default), a test video whose length
+                        differs from the reference's is first lined up with
+                        it by content, as the align command does; with off,
+                        the pairs are taken from the two videos' starts
+  --align-whole-video {on,off}
+                        on: videos that can't be read from the middle (only
+                        H.264, HEVC and VVC in an MKV or MP4 file can be) are
+                        decoded from their start to each part checked,
+                        minutes for a film; off: such a pair is not lined up
+                        (default: the app's, on unless changed)
+  --source-lead FRAMES  pass over the reference's first FRAMES frames before
+                        the two are paired, as compare's; given, no alignment
+                        check is made
+  --test-lead FRAMES    the same for the test video
+  --size {compared,native}
+                        compared (the default): both frames cropped and
+                        scaled to one size, as the metrics compare them;
+                        native: each frame at its own video's size, its black
+                        bars cropped as compared, not scaled
+  --black-bars {auto,source,none}
+                        how black bars are cut, as compare's (default auto)
+  -q, --quiet           no progress, only errors
+  --settings FILE       read the settings (FFmpeg's folder, the saved results'
+                        folder) from FILE in place of the app's
+  --no-settings         every setting at its default, whatever the app's say
+  --cache-dir FOLDER    the saved results' folder, in place of the settings'
+  --no-save             a saved alignment is read, a new one not saved
+  --no-cache            no saved alignment is read or saved
+
+Compared stills scale the reference to the test video's size with the
+default scaler, as compare does by default. A raw video stream (.yuv) can't
+be read by stills yet.
+
+exit codes: 0 every pair saved, 1 a pair not saved, the videos not lined up
+or the folder not made, 2 a wrong command (a time that is not one, past the
+end of the frames compared or before the test video's first frame, or leads
+that leave no frames to pair: nothing is saved then), 4 a video not read.
+)";
+
 const char* const saved_usage = R"(usage: VideoMetricsLab-cli saved [-h] [--filter TEXT] [--dry-run]
                                  [--json FILE]
                                  [--csv FOLDER] [--frames-json FOLDER]
@@ -267,6 +333,7 @@ positional arguments:
     target    find the rate or CRF at which encodes reach a score
     diff      how two runs' scores and weak segments differ
     align     whether a test video lines up with its reference, by content
+    stills    save the frame pairs of two videos at given times, as PNGs
     settings  export the settings or weak segment profiles to a file, or
               import one
 
@@ -2389,7 +2456,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
              try {
                  command = choice(values.front(),
                                   {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff",
-                                   "align", "settings"});
+                                   "align", "stills", "settings"});
              } catch (const ArgumentError& error) {
                  throw ArgumentError{"argument COMMAND: " + error.message};
              }
@@ -2491,6 +2558,50 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  };
                  add_profile_options(parser, align.profile, true);
                  command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest);
+             } else if (command == "stills") {
+                 parsed.command = Command::stills;
+                 StillsArguments& stills = parsed.stills;
+                 Parser parser;
+                 parser.actions = {
+                     help(std::string(stills_usage) + stills_sections),
+                     {{}, "REFERENCE", Nargs::one, true,
+                      [&stills](const std::vector<std::string>& values) { stills.reference = values.front(); }},
+                     {{}, "TEST", Nargs::one, true,
+                      [&stills](const std::vector<std::string>& values) { stills.test = values.front(); }},
+                     option({"--at"}, [&stills](const std::string& value) { stills.at.push_back(value); }),
+                     option({"--at-file"}, [&stills](const std::string& value) { stills.at_file = value; }),
+                     option({"--out"}, [&stills](const std::string& value) { stills.out = value; }),
+                     option({"--align"},
+                            [&stills](const std::string& value) { stills.align = on_off(value, "auto"); }),
+                     option({"--align-whole-video"},
+                            [&stills](const std::string& value) {
+                                stills.whole_video = choice(value, {"on", "off"});
+                            }),
+                     option({"--source-lead"},
+                            [&stills](const std::string& value) { stills.source_lead = lead_frames(value); }),
+                     option({"--test-lead"},
+                            [&stills](const std::string& value) { stills.test_lead = lead_frames(value); }),
+                     option({"--size"},
+                            [&stills](const std::string& value) {
+                                stills.size = choice(value, {"compared", "native"});
+                            }),
+                     option({"--black-bars"},
+                            [&stills](const std::string& value) {
+                                stills.black_bars = choice(value, black_bars_words());
+                            }),
+                     flag({"-q", "--quiet"}, stills.quiet),
+                 };
+                 add_profile_options(parser, stills.profile, true);
+                 const std::string prog = std::string(program) + " stills";
+                 command_extras = parse_command(parser, stills_usage, prog, rest);
+                 if (stills.out.empty()) {
+                     throw UsageError(std::string(stills_usage) + prog +
+                                      ": error: the following arguments are required: --out");
+                 }
+                 if (stills.at.empty() && !stills.at_file) {
+                     throw UsageError(std::string(stills_usage) + prog +
+                                      ": error: one of the arguments --at --at-file is required");
+                 }
              } else if (command == "settings") {
                  parsed.command = Command::settings;
                  const Parser parser = settings_parser(parsed.settings);

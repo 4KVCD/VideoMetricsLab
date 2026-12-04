@@ -39,6 +39,7 @@
 #include "vml/frame_extract.h"
 #include "vml/platform/system.h"
 #include "vml/results.h"
+#include "vml/still_pairs.h"
 #include "widgets.h"
 #include "zoom.h"
 
@@ -100,13 +101,6 @@ std::optional<long long> loop_restart(long long frame, long long centre, double 
 // the loop row says and the timeline shades.
 std::pair<long long, long long> loop_frames(long long centre, double before, double after, double fps,
                                             long long last);
-
-// The file name of a still Export frame as PNG writes: the video, the frame (six
-// digits at least, as the encoder counts it), its time, the metric and
-// score when known ("PSNR 32.64"), and the side ("reference" or "test"),
-// with what Windows refuses in a name replaced.
-QString still_file_name(const QString& video, long long frame, double seconds, const QString& metric_score,
-                        const QString& side);
 
 // A still frame, fitted to the view or zoomed (the tab's one Zoom), dragged
 // with the mouse when larger than the view. Without one, a black screen
@@ -188,17 +182,19 @@ struct CropDetectJob {
     bool test_full_frame;
 };
 
-// The reference's and the test video's frame to save as PNGs (Export frame
-// as PNG; FrameComparePanel::save_stills): Video Compare's still decode of
-// that frame, HDR converted to SDR (an 8-bit PNG), cropped and scaled as
-// compared, written as FFmpeg made them. Both files or neither: a test still
-// that fails removes the reference's.
+// Frame pairs to save as PNGs (Save stills, Frame pairs at times...;
+// FrameComparePanel::save_stills): for each, the reference's and the test
+// video's frame as Video Compare's stills show it, HDR converted to SDR (an
+// 8-bit PNG), at `size`, written by write_still_pair (both files or neither).
+// The pairs in order; a failure stops there, the pairs written before kept.
 struct StillSaveJob {
     std::string ffmpeg;
     FrameComparison comparison;
-    long long frame;
-    std::vector<std::filesystem::path> files;  // the reference's, then the test video's
-    PreviewColorMode mode;                     // the tab's colour mode
+    std::vector<StillPair> pairs;
+    std::filesystem::path folder;
+    StillSize size = StillSize::compared;
+    PreviewColorMode mode;     // the tab's colour mode
+    std::string metric_score;  // a single pair's that is a worst frame ("VMAF 40.00"), else empty
 };
 
 class FramePanelTest;
@@ -218,6 +214,9 @@ public:
         virtual QString export_folder() const = 0;
         // The folder its Save as... writes in, asked for (empty: Cancel).
         virtual QString choose_folder() = 0;
+        // A text file of times for Frame pairs at times..., asked for (empty:
+        // Cancel, or none to ask with).
+        virtual QString choose_times_file() { return {}; }
     };
 
     // `color_mode` and `decoded_videos` are the saved settings.
@@ -262,6 +261,16 @@ public:
     // Worst frames or Weak segments: what Previous / Next worst step through.
     void set_segments_stepped(bool segments);
     bool segments_stepped() const { return segments_; }
+    // Frame pairs at times... (StillsAtTimesDialog): `pairs` of the pair shown
+    // (still_pair_at its comparison) saved into `folder` at `size`, in the
+    // background, saying how far it has got (stills_progress), then
+    // still_saved or still_failed. False, and nothing started, while stills
+    // are being saved or no pair is shown.
+    bool save_stills_at(const std::filesystem::path& folder, std::vector<StillPair> pairs, StillSize size);
+    // Stops the stills being saved: the pair being made is dropped (neither
+    // of its files written), and the pairs written before are kept.
+    void stop_saving_stills();
+    bool saving_stills() const { return still_save_.has_value(); }
     // The loop's seconds before and after its frame (the saved settings).
     void set_loop_seconds(double before, double after);
     // Loop ticked or not, as last left (the saved settings).
@@ -341,9 +350,16 @@ signals:
     void loop_seconds_changed(double before, double after);
     // Loop ticked or unticked, to save.
     void loop_changed(bool on);
-    // Export frame as PNG wrote `files`, or could not.
+    // Save stills wrote `files`, or could not (the files written before a
+    // failure are kept, and named in `error`'s caller's list: still_saved
+    // is not sent then). Stopped: still_saved with the files written.
     void still_saved(const QStringList& files);
     void still_failed(const QString& error);
+    // `written` pairs of `total` are saved (each pair's two files).
+    void stills_progress(int written, int total);
+    // The stills being saved are done with, however it went: saved, failed,
+    // or stopped (even before they started, when nothing else is said).
+    void stills_finished();
     // Previous / Next worst opened `frame`, a stop of the worst frames of
     // `identity` by the metric keyed `metric`, so that Worst Frames' list
     // shows that row on the way back where it is that list.
@@ -451,7 +467,7 @@ private:
     void follow_loop(long long frame);
     void restart_loop_at_end();
     // This frame of the reference and of the test video, as PNG, in `folder`.
-    void save_still(const QString& folder);
+    void save_still(const QString& folder, StillSize size = StillSize::compared);
     void release_held();
     void on_video_selected(int index);
     void on_zoom_chosen(int index);
@@ -500,6 +516,8 @@ private:
                              const BackgroundTasks::Post& post, const CancelToken& cancel);
     static void save_stills(const StillSaveJob& job, FrameComparePanel* panel, const BackgroundTasks::Post& post,
                             const CancelToken& cancel);
+    // Starts `job` in the background (still_save_).
+    void run_still_save(StillSaveJob job);
     FrameSide shown_side() const { return showing_source_ ? FrameSide::source : FrameSide::distorted; }
     // Playback (the pairs that can play).
     bool is_video_mode() const;

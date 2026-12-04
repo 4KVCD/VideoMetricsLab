@@ -265,7 +265,24 @@ struct AlignArguments {
     bool quiet = false;
 };
 
-enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, settings };
+// The stills command's arguments.
+struct StillsArguments {
+    ProfileArguments profile;
+    std::string reference;
+    std::string test;
+    std::vector<std::string> at;           // --at's values, each a list of times
+    std::optional<std::string> at_file;    // a text file of times
+    std::string out;                       // the folder the stills go in
+    std::string align = "on";              // on or off (auto, the word it took before, is read as on)
+    std::optional<std::string> whole_video;  // --align-whole-video: "on" or "off" (Settings::align_whole_video)
+    std::optional<long long> source_lead;  // given: no alignment check
+    std::optional<long long> test_lead;
+    std::string size = "compared";   // compared or native
+    std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
+    bool quiet = false;
+};
+
+enum class Command { none, compare, devices, bitrate, bdrate, saved, report, target, diff, align, stills, settings };
 
 struct Arguments {
     Command command = Command::none;
@@ -278,6 +295,7 @@ struct Arguments {
     BitrateArguments bitrate;
     BdrateArguments bdrate;
     AlignArguments align;
+    StillsArguments stills;
     SettingsArguments settings;
 };
 
