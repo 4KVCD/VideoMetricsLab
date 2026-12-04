@@ -332,7 +332,6 @@ Json describe_json() {
     for (const DocumentFact& fact : documents) {
         // "none", or "none: ..." where it has no schema of its own.
         const Json schema = std::string_view(fact.schema).starts_with("none") ? Json::array() : backticked(fact.schema);
-        const Json format = backticked(fact.format).front();
         const std::string_view written(fact.written_by);
         document_list.push_back(Json{
             {"format", Json::parse(backticked(fact.format).front().get<std::string>())},
