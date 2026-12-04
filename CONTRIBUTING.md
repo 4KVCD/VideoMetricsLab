@@ -96,6 +96,10 @@ user caches as test setup. Do not silently upgrade a contributor's runtime.
 
 Use the bug-report template with exact steps, expected/actual behavior,
 versions and sanitized diagnostics. Prefer a small generated reproducer over
-a feature film. Send suspected vulnerabilities through [SECURITY.md](SECURITY.md).
+a feature film. The environment switches in
+[TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#switches-for-narrowing-a-problem-down)
+turn one part of the app off or another way at a time (seeking, the app's
+decoders, its CPU metrics, a GPU maker): say which ones change what you
+see. Send suspected vulnerabilities through [SECURITY.md](SECURITY.md).
 Keep discussion respectful and focused on the code; see
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
