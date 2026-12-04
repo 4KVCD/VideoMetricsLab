@@ -18,6 +18,7 @@ add_library(vml_cli STATIC
     loop.cpp
     notify.cpp
     report.cpp
+    rules.cpp
     saved.cpp
     settings_command.cpp
     stills.cpp

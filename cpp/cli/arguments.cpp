@@ -11,6 +11,7 @@
 
 #include "exit_codes.h"
 #include "file_names.h"
+#include "rules.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
@@ -97,7 +98,7 @@ const char* const describe_usage = R"(usage: VideoMetricsLab-cli describe [-h] [
 )";
 
 const char* const describe_sections = R"(
-Describes the command line as JSON, for a program that builds its commands or reads its results without parsing help text: each command (its summary, usage, description, exit codes, and arguments as its parser reads them: their names, whether each takes a value and the words it takes, whether it is required, repeatable or hidden, and their help; the options that cannot be given together, and those of which one must be), the metrics (key, label, per frame or per video, which way is better, decimals, unit, the metric a plane is of), every code of the JSON's errors, failures, notes and reasons (its kinds, the keys and documents it is given in, its meaning), and the JSON documents (format, what writes them, schema). Rules checked after the arguments are read (an action's options, options only with another) are in each command's help. Its own schema is docs/schemas/describe.schema.json.
+Describes the command line as JSON, for a program that builds its commands or reads its results without parsing help text: each command (its summary, usage, description, exit codes, and arguments as its parser reads them: their names, whether each takes a value and the words it takes, whether it is required, repeatable or hidden, and their help; the options that cannot be given together, those of which one must be, and the rules checked once they are read: an option only with another or only with some actions, one not with another or not with an action, a positional required unless an option gives it, and how many items an action takes), the metrics (key, label, per frame or per video, which way is better, decimals, unit, the metric a plane is of), every code of the JSON's errors, failures, notes and reasons (its kinds, the keys and documents it is given in, its meaning), and the JSON documents (format, what writes them, schema). Its own schema is docs/schemas/describe.schema.json.
 
 options:
   -h, --help            show this help message and exit
@@ -1242,7 +1243,7 @@ std::optional<std::vector<std::size_t>> match_positionals(const std::vector<cons
 // consume_positionals are the methods of the same names.
 class ArgumentReader {
 public:
-    ArgumentReader(const Parser& parser, const std::vector<std::string>& strings);
+    ArgumentReader(const Parser& parser, const std::vector<std::string>& strings, GivenArguments* given);
 
     // The strings that are none of the parser's. Throws ArgumentError, and
     // Printed (from a help or version action).
@@ -1264,10 +1265,11 @@ private:
     std::map<std::size_t, std::vector<OptionTuple>> option_at_;
     std::set<const Action*> seen_;
     std::vector<std::string> extras_;
+    GivenArguments* given_;  // where what is taken is kept, by its first name; or nowhere
 };
 
-ArgumentReader::ArgumentReader(const Parser& parser, const std::vector<std::string>& strings)
-    : parser_(parser), strings_(strings) {
+ArgumentReader::ArgumentReader(const Parser& parser, const std::vector<std::string>& strings, GivenArguments* given)
+    : parser_(parser), strings_(strings), given_(given) {
     for (const Action& action : parser.actions) {
         for (const std::string& option : action.option_strings) {
             options_.emplace_back(option, &action);
@@ -1327,6 +1329,12 @@ std::vector<std::string> ArgumentReader::read() {
 void ArgumentReader::take_action(const Action& action, const std::vector<std::string>& values) {
     seen_.insert(&action);
     action.take(values);
+    // What is given, by its first name; a positional read with no value was not given.
+    if (given_ != nullptr && (!action.option_strings.empty() || !values.empty())) {
+        std::vector<std::string>& kept =
+            (*given_)[action.option_strings.empty() ? action.metavar : action.option_strings.front()];
+        kept.insert(kept.end(), values.begin(), values.end());
+    }
     for (const auto& [a, b] : parser_.exclusive) {
         const Action* first = parser_.option(a);
         const Action* second = parser_.option(b);
@@ -1457,8 +1465,9 @@ void ArgumentReader::check_required() const {
 // Reads `strings` with `parser`, as argparse's parse_known_args does, and
 // returns the strings that are none of its. Throws ArgumentError, and
 // Printed (from a help or version action).
-std::vector<std::string> parse_known(const Parser& parser, const std::vector<std::string>& strings) {
-    return ArgumentReader(parser, strings).read();
+std::vector<std::string> parse_known(const Parser& parser, const std::vector<std::string>& strings,
+                                     GivenArguments* given = nullptr) {
+    return ArgumentReader(parser, strings, given).read();
 }
 
 // ---------------------------------------------------------------- the values
@@ -1950,7 +1959,7 @@ Parser compare_parser(CompareArguments& parsed) {
     Parser parser;
     parser.actions = {
         help(help_text),
-        // Required unless --batch gives them: checked once read (batch_misuse).
+        // Required unless --batch or --list gives them: checked once read (rules.h).
         {{}, "REFERENCE", Nargs::one, false,
          [&parsed](const std::vector<std::string>& values) { parsed.reference = values.front(); }},
         {{}, "TEST", Nargs::one_or_more, false,
@@ -2250,26 +2259,6 @@ Parser settings_parser(SettingsArguments& parsed) {
     return parser;
 }
 
-// Why the settings command's options do not fit its action, or nothing.
-std::optional<std::string> settings_misuse(const SettingsArguments& parsed) {
-    if (parsed.action != "profiles" && parsed.items.size() > 1) {
-        return parsed.action + " takes one FILE";
-    }
-    if (parsed.action != "export" && parsed.complete) {
-        return "argument --complete: only with export";
-    }
-    if (parsed.action != "import" && parsed.profiles_only) {
-        return "argument --profiles-only: only with import";
-    }
-    if (parsed.action != "import" && parsed.on_conflict) {
-        return "argument --on-conflict: only with import";
-    }
-    if (parsed.action == "import" && parsed.profile.no_settings) {
-        return "argument --no-settings: not with import, which writes the settings";
-    }
-    return std::nullopt;
-}
-
 // The report command's parser.
 Parser report_parser(SavedArguments& parsed) {
     Parser parser;
@@ -2284,53 +2273,6 @@ Parser report_parser(SavedArguments& parsed) {
     parser.exclusive = {{"--segments-all", "--segments-any"}};
     add_profile_options(parser, parsed.profile, false);
     return parser;
-}
-
-// Why the saved command's options do not fit its action, or nothing.
-std::optional<std::string> saved_misuse(const SavedArguments& parsed) {
-    const CompareArguments& output = parsed.output;
-    if (parsed.action == "list" && !parsed.items.empty()) {
-        return "list takes no ITEM (--filter narrows it)";
-    }
-    if (parsed.action == "rebuild" && !parsed.items.empty()) {
-        return "rebuild takes no ITEM: it reads every saved comparison";
-    }
-    if (parsed.action == "relocate" && parsed.items.size() != 2) {
-        return "relocate needs two ITEMs: the folder FROM and the folder TO";
-    }
-    if (parsed.action != "relocate" && parsed.dry_run) {
-        return "argument --dry-run: only with relocate";
-    }
-    const bool audit = parsed.action == "audit";
-    if (audit && !parsed.items.empty()) {
-        return "audit takes no ITEM: it reads every saved comparison";
-    }
-    if (!audit && (parsed.report || output.metrics)) {
-        return "arguments --report and --metrics: only with audit";
-    }
-    if (audit) {
-        const bool others = output.frames_json || output.score_summary || output.run_dir || output.worst ||
-                            !output.segments.empty() || output.segments_saved || output.segments_report ||
-                            output.segments_dir || output.stills;
-        return others ? std::optional<std::string>("audit takes --report, --metrics, --filter, --json and --csv only")
-                      : std::nullopt;
-    }
-    if (parsed.action != "list" && parsed.action != "rebuild" && parsed.items.empty()) {
-        return parsed.action + " needs at least one ITEM: a saved comparison's ID (saved list gives them)";
-    }
-    if (parsed.action != "list" && parsed.filter) {
-        return "argument --filter: only with list and audit";
-    }
-    const bool writes = output.csv || output.frames_json || output.score_summary || output.run_dir || output.worst ||
-                        !output.segments.empty() || output.segments_saved || output.segments_report ||
-                        output.segments_dir || output.stills;
-    if (parsed.action != "show" && writes) {
-        return "the scores' options (--csv, --segments...) are show's";
-    }
-    if ((parsed.action == "delete" || parsed.action == "rebuild") && output.json_path) {
-        return "argument --json: only with list, show, relocate and audit";
-    }
-    return std::nullopt;
 }
 
 // A number as Python's float() reads it, and finite.
@@ -2427,15 +2369,23 @@ Parser bdrate_parser(BdrateArguments& parsed) {
     return parser;
 }
 
-// Reads a command's strings with its parser; its errors are its own
-// (argparse's error() of the command's parser).
+// Reads a command's strings with its parser, then checks the command's rules
+// (rules.h) with `action` the action given (saved's, settings'); their errors
+// are its own (argparse's error() of the command's parser).
 std::vector<std::string> parse_command(const Parser& parser, const std::string& usage, const std::string& prog,
-                                       const std::vector<std::string>& strings) {
+                                       const std::vector<std::string>& strings, const std::string& command,
+                                       const std::string* action = nullptr) {
+    GivenArguments given;
+    std::vector<std::string> extras;
     try {
-        return parse_known(parser, strings);
+        extras = parse_known(parser, strings, &given);
     } catch (const ArgumentError& error) {
         throw UsageError(usage + prog + ": error: " + error.message);
     }
+    if (const std::optional<std::string> broken = broken_rule(command, given, action != nullptr ? *action : "")) {
+        throw UsageError(usage + prog + ": error: " + *broken);
+    }
+    return extras;
 }
 
 }  // namespace
@@ -2446,78 +2396,6 @@ std::string top_help() {
 }
 
 const std::string& version_line() { return version_text; }
-
-namespace {
-
-// An option given that only --segments uses, when --segments is not.
-std::optional<std::string> segment_option_alone(const CompareArguments& arguments) {
-    if (!arguments.segments.empty() || arguments.segments_saved) {
-        return std::nullopt;
-    }
-    if (arguments.segments_all) {
-        return "--segments-all";
-    }
-    if (arguments.segments_any) {
-        return "--segments-any";
-    }
-    if (arguments.segment_min_frames) {
-        return "--segment-min-frames";
-    }
-    if (arguments.segment_merge_frames) {
-        return "--segment-merge-frames";
-    }
-    if (arguments.segments_dir) {
-        return "--segments-dir";
-    }
-    if (arguments.segments_report) {
-        return "--segments-report";
-    }
-    if (arguments.fail_on_segments) {
-        return "--fail-on-segments";
-    }
-    return std::nullopt;
-}
-
-// Why the stills' options do not fit, or nothing: one given without
-// --stills, or the segments' stills without --segments.
-std::optional<std::string> stills_misuse(const CompareArguments& arguments) {
-    if (!arguments.stills && (arguments.stills_from || arguments.stills_count)) {
-        return std::string("argument ") + (arguments.stills_from ? "--stills-from" : "--stills-count") +
-               ": only with --stills, whose stills it picks";
-    }
-    if (arguments.stills_from == "segments" && arguments.segments.empty() && !arguments.segments_saved) {
-        return "argument --stills-from: segments only with --segments, whose segments it takes";
-    }
-    return std::nullopt;
-}
-
-// What is wrong with the videos given: REFERENCE and TEST, or --batch's or
-// --list's list in their place (as argparse words a missing argument, or a
-// conflict).
-std::optional<std::string> batch_misuse(const CompareArguments& arguments) {
-    if (arguments.list && arguments.reference) {
-        return "argument --list: not allowed with REFERENCE and TEST: its list gives the videos";
-    }
-    if (arguments.list) {
-        return std::nullopt;
-    }
-    if (!arguments.batch) {
-        // --resolution-test compares the reference with itself: no TEST needed.
-        const bool tests = !arguments.tests.empty() || !arguments.resolution_tests.empty();
-        const std::string missing = !arguments.reference ? "REFERENCE, TEST" : !tests ? "TEST" : "";
-        return missing.empty() ? std::nullopt
-                               : std::optional("the following arguments are required: " + missing);
-    }
-    if (arguments.reference) {
-        return "argument --batch: not allowed with REFERENCE and TEST: its list gives the videos";
-    }
-    if (arguments.difference) {
-        return "argument --difference: not allowed with argument --batch";
-    }
-    return std::nullopt;
-}
-
-}  // namespace
 
 namespace {
 
@@ -2695,20 +2573,8 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  parsed.compare.command_line = arguments;
                  const Parser parser = compare_parser(parsed.compare);
                  const std::string prog = std::string(program) + " compare";
-                 command_extras = parse_command(parser, compare_usage, prog, rest);
+                 command_extras = parse_command(parser, compare_usage, prog, rest, command);
                  with_scalers(parsed.compare);
-                 if (const std::optional<std::string> misuse = batch_misuse(parsed.compare)) {
-                     throw UsageError(std::string(compare_usage) + prog + ": error: " + *misuse);
-                 }
-                 if (const std::optional<std::string> option = segment_option_alone(parsed.compare)) {
-                     throw UsageError(std::string(compare_usage) + prog + ": error: argument " + *option +
-                                      (*option == "--fail-on-segments"
-                                           ? ": only with --segments, whose conditions find the weak segments"
-                                           : ": only with --segments, whose segments it shapes"));
-                 }
-                 if (const std::optional<std::string> misuse = stills_misuse(parsed.compare)) {
-                     throw UsageError(std::string(compare_usage) + prog + ": error: " + *misuse);
-                 }
                  if (parsed.compare.name) {
                      if (const std::optional<std::string> wrong =
                              name_template_error(*parsed.compare.name, parsed.compare.batch.has_value())) {
@@ -2719,11 +2585,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  parsed.command = Command::bitrate;
                  const Parser parser = bitrate_parser(parsed.bitrate);
                  const std::string prog = std::string(program) + " bitrate";
-                 command_extras = parse_command(parser, bitrate_usage, prog, rest);
-                 if (parsed.bitrate.no_adjust_start && !parsed.bitrate.csv) {
-                     throw UsageError(std::string(bitrate_usage) + prog +
-                                      ": error: argument --no-adjust-start: only with --csv, whose times it sets");
-                 }
+                 command_extras = parse_command(parser, bitrate_usage, prog, rest, command);
              } else if (command == "saved" || command == "report") {
                  const bool saved = command == "saved";
                  parsed.command = saved ? Command::saved : Command::report;
@@ -2731,41 +2593,27 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  const Parser parser = saved ? saved_parser(parsed.saved) : report_parser(parsed.saved);
                  const char* usage = saved ? saved_usage : report_usage;
                  const std::string prog = std::string(program) + " " + command;
-                 command_extras = parse_command(parser, usage, prog, rest);
-                 if (const std::optional<std::string> misuse = saved ? saved_misuse(parsed.saved) : std::nullopt) {
-                     throw UsageError(std::string(usage) + prog + ": error: " + *misuse);
-                 }
-                 if (const std::optional<std::string> option = segment_option_alone(parsed.saved.output)) {
-                     throw UsageError(std::string(usage) + prog + ": error: argument " + *option +
-                                      ": only with --segments, whose segments it shapes");
-                 }
-                 if (const std::optional<std::string> misuse = stills_misuse(parsed.saved.output)) {
-                     throw UsageError(std::string(usage) + prog + ": error: " + *misuse);
-                 }
+                 command_extras = parse_command(parser, usage, prog, rest, command, &parsed.saved.action);
              } else if (command == "target") {
                  parsed.command = Command::target;
                  const Parser parser = target_parser(parsed.target);
-                 command_extras = parse_command(parser, target_usage, std::string(program) + " target", rest);
+                 command_extras = parse_command(parser, target_usage, std::string(program) + " target", rest, command);
              } else if (command == "diff") {
                  parsed.command = Command::diff;
                  parsed.saved.action = "diff";
                  const Parser parser = diff_parser(parsed.saved);
                  const std::string prog = std::string(program) + " diff";
-                 command_extras = parse_command(parser, diff_usage, prog, rest);
-                 if (const std::optional<std::string> option = segment_option_alone(parsed.saved.output)) {
-                     throw UsageError(std::string(diff_usage) + prog + ": error: argument " + *option +
-                                      ": only with --segments, whose segments it shapes");
-                 }
+                 command_extras = parse_command(parser, diff_usage, prog, rest, command);
              } else if (command == "align") {
                  parsed.command = Command::align;
                  const Parser parser = align_parser(parsed.align);
-                 command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest);
+                 command_extras = parse_command(parser, align_usage, std::string(program) + " align", rest, command);
              } else if (command == "stills") {
                  parsed.command = Command::stills;
                  StillsArguments& stills = parsed.stills;
                  const Parser parser = stills_parser(stills);
                  const std::string prog = std::string(program) + " stills";
-                 command_extras = parse_command(parser, stills_usage, prog, rest);
+                 command_extras = parse_command(parser, stills_usage, prog, rest, command);
                  if (stills.out.empty()) {  // given, but empty (an unset variable in a script)
                      throw UsageError(std::string(stills_usage) + prog +
                                       ": error: the following arguments are required: --out");
@@ -2773,27 +2621,27 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
              } else if (command == "inspect") {
                  parsed.command = Command::inspect;
                  const Parser parser = inspect_parser(parsed.inspect);
-                 command_extras = parse_command(parser, inspect_usage, std::string(program) + " inspect", rest);
+                 command_extras =
+                     parse_command(parser, inspect_usage, std::string(program) + " inspect", rest, command);
              } else if (command == "describe") {
                  parsed.command = Command::describe;
                  const Parser parser = describe_parser(parsed.describe);
-                 command_extras = parse_command(parser, describe_usage, std::string(program) + " describe", rest);
+                 command_extras =
+                     parse_command(parser, describe_usage, std::string(program) + " describe", rest, command);
              } else if (command == "settings") {
                  parsed.command = Command::settings;
                  const Parser parser = settings_parser(parsed.settings);
                  const std::string prog = std::string(program) + " settings";
-                 command_extras = parse_command(parser, settings_usage, prog, rest);
-                 if (const std::optional<std::string> misuse = settings_misuse(parsed.settings)) {
-                     throw UsageError(std::string(settings_usage) + prog + ": error: " + *misuse);
-                 }
+                 command_extras = parse_command(parser, settings_usage, prog, rest, command, &parsed.settings.action);
              } else if (command == "bdrate") {
                  parsed.command = Command::bdrate;
                  const Parser parser = bdrate_parser(parsed.bdrate);
-                 command_extras = parse_command(parser, bdrate_usage, std::string(program) + " bdrate", rest);
+                 command_extras = parse_command(parser, bdrate_usage, std::string(program) + " bdrate", rest, command);
              } else {
                  parsed.command = Command::devices;
                  const Parser parser = devices_parser(parsed.devices);
-                 command_extras = parse_command(parser, devices_usage, std::string(program) + " devices", rest);
+                 command_extras =
+                     parse_command(parser, devices_usage, std::string(program) + " devices", rest, command);
              }
          }},
     };

@@ -1524,7 +1524,9 @@ text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.jso
   value and the value its help shows, the words it takes (as the parser refuses others),
   whether it is required, repeatable (each value kept) or hidden (an old
   option kept for scripts, `--parallel`), and its help; the options that
-  cannot be given together, and those of which one must be;
+  cannot be given together, and those of which one must be; and the rules
+  it checks once they are read, in the order it checks them, each with its
+  message (below);
 - the metrics: key (as `-m` takes it; `all` takes every one but HDR VMAF and
   the planes), label, per frame or per video, which way is better,
   decimals, unit, and the metric a plane is of;
@@ -1534,13 +1536,22 @@ text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.jso
 - the JSON documents: each one's format, the commands that write it, and
   its schema, as the results file's table lists them.
 
-A rule checked after the arguments are read is in that command's help, not
-in `describe`: compare's REFERENCE and TEST unless `--batch` or `--list`
-gives them, `--batch` and `--list` with them; the options only some of
-saved's and settings' actions take, and how many items each takes; and the
-options that work only with another (`--segments-all` with `--segments`,
-`--no-adjust-start` with `--csv`, say). A command's whole help is
-`<command> --help`. Its exit codes are in
+A command's rules are of four kinds:
+
+| Kind | Broken when | Such as |
+|---|---|---|
+| `only_with` | one of `arguments` is given (with `value`, that value of it, the last given) without any of `options`, or, in a rule of actions, with an action not in `actions` | `--segments-all` only with `--segments`; saved's `--dry-run` only with relocate; `--stills-from segments` only with `--segments` |
+| `not_with` | one of `arguments` is given with one of `options`, or, in a rule of actions, with an action in `actions` | compare's `--batch` not with REFERENCE and TEST; settings' `--no-settings` not with import |
+| `required_unless` | none of `arguments` is given, and none of `options` | compare's REFERENCE unless `--batch` or `--list` |
+| `count` | with an action in `actions`, `arguments[0]` has fewer values than `min` or more than `max` | saved relocate's two ITEMs; settings export's one FILE |
+
+The first rule broken is the command's error, with its `message` (exit code
+2): `{action}` in it is the action given, and required arguments missing
+together are named together ("the following arguments are required:
+REFERENCE, TEST"). An option is given if it is on the command line at all;
+a positional, if it has a value. A check of a value (compare's `--name` fields, an empty `--out`) and
+what is found once the videos are read are in the command's help, not in
+its rules. A command's whole help is `<command> --help`. Its exit codes are in
 [Every command's exit codes](#every-commands-exit-codes).
 
 ```powershell

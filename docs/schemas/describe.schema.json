@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/describe.schema.json",
   "title": "VideoMetricsLab command line described (describe-1)",
-  "description": "describe: what the command line takes and gives, for a program that builds its commands or reads its results without parsing help text. Rules checked after the arguments are read (compare's REFERENCE and TEST unless --batch or --list; the options and item counts of saved's and settings' actions; options that work only with another) are in each command's help, not here.",
+  "description": "describe: what the command line takes and gives, for a program that builds its commands or reads its results without parsing help text. The rules a command checks once its arguments are read are its rules; a check of a value (compare's --name fields, an empty --out) and what is found once the videos are read are in its help.",
   "type": "object",
   "required": [
     "app",
@@ -200,6 +200,7 @@
         "arguments",
         "exclusive",
         "one_required",
+        "rules",
         "exit_codes",
         "exit_codes_order"
       ],
@@ -277,7 +278,7 @@
               },
               "required": {
                 "type": "boolean",
-                "description": "Required by its parser. A requirement checked after parsing (compare's REFERENCE and TEST, unless --batch or --list) is in its help, not here."
+                "description": "Required by its parser. A requirement checked once the arguments are read (compare's REFERENCE and TEST, unless --batch or --list gives them) is in the command's rules."
               },
               "repeatable": {
                 "description": "An option whose every value is kept when it is given more than once (compare's --require, stills' --at); any other keeps the last.",
@@ -316,6 +317,81 @@
             "items": {
               "type": "string"
             }
+          }
+        },
+        "rules": {
+          "description": "The rules it checks once its parser has read the arguments, in the order it checks them: the first broken is its error (exit code 2). Arguments and options are named by names[0], actions by the action positional's choices.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "arguments",
+              "options",
+              "actions",
+              "value",
+              "min",
+              "max",
+              "message"
+            ],
+            "properties": {
+              "kind": {
+                "description": "only_with: one of arguments is given only with one of options, or with the action one of actions. not_with: none of arguments is given with one of options, or with the action one of actions. required_unless: arguments are required unless one of options is given. count: with the action one of actions, arguments[0] takes from min to max values.",
+                "enum": [
+                  "only_with",
+                  "not_with",
+                  "required_unless",
+                  "count"
+                ]
+              },
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The arguments it is about. An option is given if it is on the command line at all; a positional, if it has a value."
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The options (or positionals) its condition names; empty where it names actions."
+              },
+              "actions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The actions its condition names (saved's, settings'); empty where it names options."
+              },
+              "value": {
+                "description": "only_with: the rule is about this value of the argument alone (compare's --stills-from segments), the last given where it is given more than once; null for any value.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "min": {
+                "description": "count: the fewest values; null for no bound.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max": {
+                "description": "count: the most values; null for no bound.",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "message": {
+                "description": "What the command says after \"error: \" when it is broken; {action} is the action given. Required arguments missing together are named together: \"the following arguments are required: REFERENCE, TEST\".",
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "exit_codes": {
