@@ -18,6 +18,7 @@
 
 #include "vml/append.h"
 #include "vml/av2_probe.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/matroska.h"
 #include "vml/number_format.h"
 #include "vml/platform/process.h"
@@ -621,10 +622,11 @@ std::string run_ffprobe(const std::vector<std::string>& command, const std::file
             error.pop_back();
         }
         const std::size_t start = error.find_first_not_of(" \t\r\n");
-        // It says nothing where it crashed.
+        // It says nothing where it crashed. Without what differs from run to
+        // run: a video's error says it.
         const std::string said = start == std::string::npos
                                      ? "it ended with exit code " + platform::exit_code_text(output.exit_code)
-                                     : error.substr(start);
+                                     : repeatable_ffmpeg_text(error.substr(start));
         throw ProbeError("ffprobe failed for " + text(path) + ":\n" + said);
     }
     return output.standard_output;

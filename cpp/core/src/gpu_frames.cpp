@@ -29,6 +29,7 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/av2_stream.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
@@ -200,7 +201,7 @@ bool scale_check(const std::string& ffmpeg, const std::string& algorithm, int de
     const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * sample;
     if (exit_code != 0 || made.size() != luma * 3 / 2) {
         why = "FFmpeg did not make the check's picture (" + std::to_string(made.size()) + " bytes, exit code " +
-              platform::exit_code_text(exit_code) + "): " + child.standard_error();
+              platform::exit_code_text(exit_code) + "): " + repeatable_ffmpeg_text(child.standard_error());
         return false;
     }
     const auto* frame = reinterpret_cast<const std::uint8_t*>(made.data());
@@ -1036,9 +1037,10 @@ private:
     // messages, and its first warning about timestamps noted.
     void note_error_line(std::string_view written) {
         const std::string text = replace_invalid_utf8(written);
-        // Without its context, whose address differs from run to run: the line
-        // can end up in a video's notes, which two runs must give alike.
-        const std::string line(without_log_context(python_rstrip(text)));
+        // Without its context's address or a pipe's process number, which
+        // differ from run to run (repeatable_ffmpeg_text): the line can end up
+        // in a video's notes, which two runs must give alike.
+        const std::string line = repeatable_ffmpeg_text(python_rstrip(text));
         const std::lock_guard lock(mutex_);
         if (error_lines_.size() < 50) {
             error_lines_.push_back(line);
@@ -1889,25 +1891,6 @@ LeadingPictures::Verdict LeadingPictures::take(const std::vector<std::uint8_t>& 
     // follow it; any other ends them.
     open_ = *picture == hevc_unit::radl_n || *picture == hevc_unit::radl_r;
     return Verdict::feed;
-}
-
-std::string_view without_log_context(std::string_view line) {
-    // Only brackets that open the line, each a context ("name @ address")
-    // closed by "] ", or ending the line; any other bracket is the text's own.
-    while (line.starts_with('[')) {
-        const std::size_t end = line.find(']');
-        if (end == std::string_view::npos || line.substr(0, end).find(" @ ") == std::string_view::npos) {
-            break;
-        }
-        if (end + 1 == line.size()) {
-            return {};  // only a context
-        }
-        if (line[end + 1] != ' ') {
-            break;
-        }
-        line.remove_prefix(end + 2);
-    }
-    return line;
 }
 
 bool warns_of_changed_timestamps(std::string_view line) {

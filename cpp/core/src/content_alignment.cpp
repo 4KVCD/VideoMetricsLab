@@ -14,6 +14,7 @@
 #include <thread>
 
 #include "vml/app_log.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
@@ -1617,7 +1618,7 @@ std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& 
         cancel.throw_if_cancelled();
         if (code != 0 && handed == 0) {
             throw std::runtime_error("FFmpeg could not decode " + platform::path_text(info.path.filename()) + ": " +
-                                     std::string(python_strip(process.standard_error())));
+                                     repeatable_ffmpeg_text(python_strip(process.standard_error())));
         }
         if (code != 0) {
             // Ended by an error partway: what was read stands, but it is not the video's end.

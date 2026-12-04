@@ -11,6 +11,7 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/colour.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/grain_feed.h"
@@ -360,7 +361,9 @@ StillOutput run_still(const std::vector<std::string>& command, const CancelToken
     output.png = platform::read_to_end(process);
     output.exit_code = process.wait();
     if (output.exit_code != 0) {
-        output.error = std::string(python_strip(replace_invalid_utf8(process.standard_error())));
+        // As vml-cli stills prints it too: two runs give it alike (ffmpeg_log.h).
+        output.error =
+            std::string(python_strip(repeatable_ffmpeg_text(replace_invalid_utf8(process.standard_error()))));
     }
     return output;
 }

@@ -1,6 +1,7 @@
 // What every system's pipes share.
 #include "vml/platform/pipe.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <random>
 #include <string>
@@ -17,6 +18,41 @@ std::string random_part() {
         text += digits[random() & 0xF];
     }
     return text;
+}
+
+std::string without_pipe_ids(std::string_view text) {
+    static constexpr std::string_view prefixes[] = {"vml-vmaf-", "vml-feed-"};
+    const auto is_hex = [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); };
+    std::string kept;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t found = std::string_view::npos;
+        std::size_t prefix_size = 0;
+        for (const std::string_view prefix : prefixes) {
+            if (const std::size_t where = text.find(prefix, at); where < found) {
+                found = where;
+                prefix_size = prefix.size();
+            }
+        }
+        if (found == std::string_view::npos) {
+            break;
+        }
+        std::size_t next = found + prefix_size;
+        kept.append(text.substr(at, next - at));
+        // "<digits>-" then random_part's 12 hexadecimal digits and "-"
+        std::size_t digits = next;
+        while (digits < text.size() && text[digits] >= '0' && text[digits] <= '9') {
+            ++digits;
+        }
+        bool unique = digits > next && digits < text.size() && text[digits] == '-' && digits + 13 < text.size() &&
+                      text[digits + 13] == '-';
+        for (std::size_t i = digits + 1; unique && i < digits + 13; ++i) {
+            unique = is_hex(text[i]);
+        }
+        at = unique ? digits + 14 : next;
+    }
+    kept.append(text.substr(std::min(at, text.size())));
+    return kept;
 }
 
 PipeWriteError pipe_write_error(unsigned long code) {

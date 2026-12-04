@@ -89,7 +89,8 @@ inline constexpr const char* watched_log_level = "level+info";
 
 // The lines of an FFmpeg's error output, written at watched_log_level, that
 // "-loglevel error" writes too (errors and worse, and the lines that go on
-// one of their messages), without their levels.
+// one of their messages), without their levels or what differs from run to
+// run (repeatable_ffmpeg_text).
 std::string error_lines_of(std::string_view error_output);
 
 // The size a test video's frames are scaled to: the source's frame width,

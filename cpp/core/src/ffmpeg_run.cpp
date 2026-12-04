@@ -27,6 +27,7 @@
 #include "vml/chroma_vmaf.h"
 #include "vml/colour.h"
 #include "vml/crop_detect.h"
+#include "vml/ffmpeg_log.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
@@ -145,7 +146,9 @@ FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long tota
     }
     const int code = ffmpeg.wait();
     cancel.throw_if_cancelled();
-    std::string errors = ffmpeg.standard_error();  // waits for the error output's end, and so its lines
+    // Waits for the error output's end, and so its lines. As a failure gives
+    // it: without what differs from run to run.
+    std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
     if (*rebuilt) {
         throw VideoSizeChanged(std::nullopt, rebuilt->size());
     }
@@ -197,7 +200,8 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
                 }
             }
             const int code = ffmpeg.wait();
-            std::string errors = ffmpeg.standard_error();
+            // As a failure gives it: without what differs from run to run.
+            std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
             {
                 const std::lock_guard lock(mutex);
                 outcomes[index] = FfmpegOutcome{code, std::move(errors), index};
