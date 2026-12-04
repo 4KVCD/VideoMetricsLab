@@ -86,6 +86,16 @@ TEST(RunFile, KeepsTheVideosProfile) {
     EXPECT_EQ(loaded.distorted_info.profile, "");
 }
 
+// A part of the test video whose packets were read but gave it no rate is
+// saved with a rate of 0 (ComparisonRun's part_rate), and loads as 0, not as
+// unread.
+TEST(RunFile, KeepsAPartsRateOfZero) {
+    const nlohmann::json reference = test::load_reference("run_files.json");
+    ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
+    result.scored_bit_rate = 0;
+    EXPECT_EQ(run_from_text(run_file_text(result, "")).first.scored_bit_rate, 0);
+}
+
 // The metrics are saved in the registry's order, not the order they came
 // in: a run adds its CPU metrics before its GPU ones, its saved scores come
 // in the registry's order, and the same scores must give the same file.

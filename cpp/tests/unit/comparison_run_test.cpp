@@ -19,6 +19,7 @@
 
 #include "vml/bitrate_store.h"
 #include "vml/file_fingerprint.h"
+#include "vml/saved_results.h"
 #include "vml/session.h"
 
 namespace vml {
@@ -124,6 +125,12 @@ TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
         },
         CancelToken());
     EXPECT_EQ(rate, 0);
+    // Loaded again, still 0: an unread rate would send the next load to the packets again.
+    const std::vector<SavedComparison> list = list_saved_comparisons(base / "saved");
+    ASSERT_EQ(list.size(), 1U);
+    const std::optional<std::pair<ComparisonResult, std::string>> loaded = load_saved_comparison(list[0]);
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->first.scored_bit_rate, 0);
     std::filesystem::remove_all(base);
 }
 

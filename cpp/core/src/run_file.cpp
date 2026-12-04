@@ -351,8 +351,9 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
             result.distorted = synthetic_resample_distorted_path(result.source, *result.resample_target);
         }
         result.compared_frame_count = python_item(data, "compared_frame_count").get<long long>();
+        // 0 too: the part's packets were read and gave it no rate.
         if (const nlohmann::json rate = data.value("scored_bit_rate", nlohmann::json());
-            rate.is_number_integer() && rate.get<long long>() > 0) {
+            rate.is_number_integer() && rate.get<long long>() >= 0) {
             result.scored_bit_rate = rate.get<long long>();
         }
         if (const nlohmann::json leads = data.value("lead_frames", nlohmann::json()); leads.is_object()) {

@@ -499,8 +499,9 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         }
         result.compared_frame_count = context.value("compared_frame_count", 0LL);
         result.frames_short = frames_short_from_json(context.value("frames_short", nlohmann::json()));
+        // 0 too: the part's packets were read and gave it no rate (not read again at each load).
         if (const nlohmann::json rate = context.value("scored_bit_rate", nlohmann::json());
-            rate.is_number_integer() && rate.get<long long>() > 0) {
+            rate.is_number_integer() && rate.get<long long>() >= 0) {
             result.scored_bit_rate = rate.get<long long>();
         }
         const auto optional_string = [&context](const char* name) -> std::optional<std::string> {
