@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/inspect.schema.json",
+  "title": "VideoMetricsLab video facts (inspect-1)",
+  "description": "inspect --json: the facts of each video that decide how the app reads it, as its own checks find them.",
+  "type": "object",
+  "required": [
+    "app",
+    "version",
+    "commit",
+    "format",
+    "videos"
+  ],
+  "properties": {
+    "app": {
+      "const": "VideoMetricsLab"
+    },
+    "version": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "format": {
+      "const": "inspect-1"
+    },
+    "videos": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/video"
+      }
+    }
+  },
+  "$defs": {
+    "video": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/unread"
+        },
+        {
+          "$ref": "#/$defs/read"
+        }
+      ]
+    },
+    "unread": {
+      "description": "A video not read: why, and its code.",
+      "type": "object",
+      "required": [
+        "path",
+        "error",
+        "error_code"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "error_code": {
+          "enum": [
+            "no_match",
+            "unreadable"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "read": {
+      "description": "A video read: its facts.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        },
+        "height": {
+          "type": "integer"
+        },
+        "fps": {
+          "type": "number"
+        },
+        "codec": {
+          "type": "string"
+        },
+        "pixel_format": {
+          "type": "string"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "file_size": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bit_rate": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bit_rate_of": {
+          "enum": [
+            "file",
+            "estimate",
+            "video",
+            null
+          ]
+        },
+        "stream_bytes": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "level": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "bit_depth": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "chroma_subsampling": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colour": {
+          "type": "object",
+          "required": [
+            "range",
+            "matrix",
+            "transfer",
+            "primaries",
+            "chroma_location"
+          ],
+          "properties": {
+            "range": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "matrix": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "transfer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "primaries": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "chroma_location": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "writing_library": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "encoder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "encoder_settings": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "film_grain": {
+          "type": "object",
+          "required": [
+            "kinds",
+            "scored"
+          ],
+          "properties": {
+            "kinds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "scored": {
+              "enum": [
+                "with",
+                "without"
+              ]
+            },
+            "why_without": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "frame_rate": {
+          "type": "object",
+          "required": [
+            "stated",
+            "average",
+            "varies",
+            "soft_pulldown"
+          ],
+          "properties": {
+            "stated": {
+              "description": "ffprobe's r_frame_rate; null where it gives none.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "average": {
+              "description": "ffprobe's avg_frame_rate; null where it gives none.",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "varies": {
+              "description": "Whether the frame rate varies, by the app's own rule (soft pulldown does not); null for a raw stream. ffprobe gives some files' average as the stated rate, so false is not proof of a constant rate.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "soft_pulldown": {
+              "description": "Whether its pictures carry soft 3:2 pulldown flags (fps is then the rate of its pictures).",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "field_order": {
+          "description": "ffprobe's field order (progressive, tt, bb, tb, bt, unknown); null where it gives none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interlaced": {
+          "description": "true for fields (tt, bb, tb, bt), false for progressive, null where the stream does not say.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "hdr": {
+          "description": "Its HDR transfer: pq (SMPTE ST 2084, HDR10) or hlg; null for SDR or where it does not say.",
+          "enum": [
+            "pq",
+            "hlg",
+            null
+          ]
+        },
+        "raw_stream": {
+          "description": "A raw stream (.266, .265, .264, .obu): no container, and no timestamps.",
+          "type": "boolean"
+        },
+        "repeats_timestamps": {
+          "description": "Whether its first packets repeat a timestamp, as scoring asks it (the app then decodes it through FFmpeg); false also where ffprobe cannot say; null for a raw stream.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "keyframes": {
+          "description": "Its first keyframes (--keyframes), in decoding order; null where none were asked for or FFmpeg could not list them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "time",
+              "kind"
+            ],
+            "properties": {
+              "time": {
+                "description": "Its presentation time in seconds on the file's own timeline, as ffprobe's pts_time, or its decoding time where it has none; null where it has neither, and for a raw stream.",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "kind": {
+                "description": "idr; recovery_point (H.264: an I picture with an exact recovery point); cra (HEVC, VVC: may have leading pictures, an open GOP); bla (HEVC); gdr (VVC); other (flagged a keyframe by FFmpeg, none of those); keyframe (other codecs).",
+                "enum": [
+                  "idr",
+                  "recovery_point",
+                  "cra",
+                  "bla",
+                  "gdr",
+                  "other",
+                  "keyframe"
+                ]
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "width",
+        "height",
+        "fps",
+        "codec",
+        "pixel_format",
+        "duration",
+        "file_size",
+        "container",
+        "bit_rate",
+        "bit_rate_of",
+        "stream_bytes",
+        "profile",
+        "level",
+        "bit_depth",
+        "chroma_subsampling",
+        "colour",
+        "writing_library",
+        "encoder",
+        "encoder_settings",
+        "frame_rate",
+        "field_order",
+        "interlaced",
+        "hdr",
+        "raw_stream",
+        "repeats_timestamps",
+        "keyframes"
+      ]
+    }
+  }
+}

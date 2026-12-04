@@ -390,6 +390,16 @@ bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet);
 // an I picture with such a recovery point.
 bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet);
 
+// What kind of keyframe a keyframe's packet is (Annex B for H.264, HEVC and VVC), as vml-cli inspect lists
+// it, by the codec's own NAL types: "idr" (H.264's, HEVC's or VVC's IDR picture: nothing before it is
+// needed, and no picture after it is shown before it); "recovery_point" (H.264: an I picture with an exact
+// recovery point, h264_exact_recovery_point, as a Blu-ray's keyframes are); "cra" (HEVC's or VVC's clean
+// random access picture, whose leading pictures may need ones before it); "bla" (HEVC: a broken link);
+// "gdr" (VVC: gradual decoding refresh); "other" for a packet of those codecs that is none of them (a
+// container flags it a keyframe, its NAL units do not), and "keyframe" for any other codec, which only
+// the container flags.
+std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t>& packet);
+
 // An H.264 stream's SPS and PPS from its configuration (FFmpeg's extradata),
 // each after a 00 00 00 01 start code: an avcC record's converted, Annex B
 // ones as they are. Empty when there are none or the record is cut short.

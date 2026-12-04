@@ -92,6 +92,31 @@ const char* const bitrate_usage = R"(usage: VideoMetricsLab-cli bitrate [-h] [--
                                    VIDEO [VIDEO ...]
 )";
 
+const char* const inspect_usage = R"(usage: VideoMetricsLab-cli inspect [-h] [--keyframes N] [--json FILE]
+                                   [--settings FILE | --no-settings]
+                                   VIDEO [VIDEO ...]
+)";
+
+const char* const inspect_sections = R"(
+Shows the facts of each VIDEO that decide how the app reads it, as its own checks find them: the codec, size, pixel format, frame rate (stated, average, whether it varies, soft 3:2 pulldown), interlacing, HDR, whether its packets repeat timestamps (as scoring asks it), and what kind its first keyframes are, with their times on the file's own timeline: idr, recovery_point (H.264: an I picture with an exact recovery point, as a Blu-ray's), cra (HEVC and VVC: an open GOP's), bla, gdr, other (flagged a keyframe by FFmpeg, but none of those), or keyframe (other codecs). The keyframes are copied, not decoded. A raw stream has no times, so its rates are not called varying and its keyframes have no times. For a bug report, or a program making a clip that has the same facts.
+
+positional arguments:
+  VIDEO                 a video, or a pattern such as encodes\*.mkv
+
+options:
+  -h, --help            show this help message and exit
+  --keyframes N         list each video's first N keyframes (default 8; 0:
+                        none)
+  --json FILE           also write the facts as JSON to FILE; - prints the
+                        JSON instead of the lines
+  --settings FILE       read the settings (FFmpeg's folder) from FILE in place
+                        of the app's
+  --no-settings         every setting at its default, whatever the app's say
+
+exit codes: 0 every video read, 1 the JSON file not written, 2 a wrong
+command, 4 a video not read (the others are still given).
+)";
+
 const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
                                  [--align-whole-video {on,off}]
                                  [--source-lead LEAD | --test-lead LEAD]
@@ -305,6 +330,8 @@ const char* const examples = R"(examples:
       only JSON on the output, for a script to read
   VideoMetricsLab-cli devices
       what would calculate each metric on this PC
+  VideoMetricsLab-cli inspect clip.mkv --json -
+      the facts that decide how the app reads a video, for a bug report
   VideoMetricsLab-cli saved list --filter encode
       the saved comparisons of videos named encode..., with their IDs
   VideoMetricsLab-cli saved show 3fa9c1 --segments "vmaf<90" --json -
@@ -334,6 +361,7 @@ positional arguments:
     diff      how two runs' scores and weak segments differ
     align     whether a test video lines up with its reference, by content
     stills    save the frame pairs of two videos at given times, as PNGs
+    inspect   show the facts of videos that decide how the app reads them
     settings  export the settings or weak segment profiles to a file, or
               import one
 
@@ -2456,7 +2484,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
              try {
                  command = choice(values.front(),
                                   {"compare", "devices", "bitrate", "bdrate", "saved", "report", "target", "diff",
-                                   "align", "stills", "settings"});
+                                   "align", "stills", "inspect", "settings"});
              } catch (const ArgumentError& error) {
                  throw ArgumentError{"argument COMMAND: " + error.message};
              }
@@ -2602,6 +2630,20 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                      throw UsageError(std::string(stills_usage) + prog +
                                       ": error: one of the arguments --at --at-file is required");
                  }
+             } else if (command == "inspect") {
+                 parsed.command = Command::inspect;
+                 InspectArguments& inspect = parsed.inspect;
+                 Parser parser;
+                 parser.actions = {
+                     help(std::string(inspect_usage) + inspect_sections),
+                     {{}, "VIDEO", Nargs::one_or_more, true,
+                      [&inspect](const std::vector<std::string>& values) { inspect.videos = values; }},
+                     option({"--keyframes"},
+                            [&inspect](const std::string& value) { inspect.keyframes = int_in(value, IntRange{0, 1000}); }),
+                     option({"--json"}, [&inspect](const std::string& value) { inspect.json_path = value; }),
+                 };
+                 add_profile_options(parser, inspect.profile, false);
+                 command_extras = parse_command(parser, inspect_usage, std::string(program) + " inspect", rest);
              } else if (command == "settings") {
                  parsed.command = Command::settings;
                  const Parser parser = settings_parser(parsed.settings);

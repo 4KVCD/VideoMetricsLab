@@ -21,6 +21,7 @@
 #include "bdrate.h"
 #include "bitrate.h"
 #include "devices.h"
+#include "inspect.h"
 #include "loop.h"
 #include "report.h"
 #include "saved.h"
@@ -243,6 +244,28 @@ TEST(Schemas, HoldEveryDocument) {
     EXPECT_EQ(devices["format"], "devices-1");
     EXPECT_TRUE(devices["metrics"]["cvvdp"]["on"].is_null());  // no Vship GPU: CVVDP not available
     EXPECT_EQ(schema_errors("devices", devices), std::vector<std::string>{});
+
+    std::vector<InspectedVideo> inspected(2);
+    inspected[0].path = "a.mkv";
+    inspected[0].info = VideoInfo{};
+    inspected[0].info->codec_name = "hevc";
+    inspected[0].info->field_order = "tt";
+    inspected[0].info->color_transfer = "smpte2084";
+    inspected[0].repeats_timestamps = true;
+    inspected[0].keyframes = std::vector<ListedKeyframe>{{0.0, "idr"}, {std::nullopt, "cra"}};
+    inspected[1].path = "missing.mkv";
+    inspected[1].error = "it could not be read";
+    inspected[1].error_code = "unreadable";
+    const nlohmann::ordered_json facts = inspect_json(inspected);
+    EXPECT_EQ(facts["format"], "inspect-1");
+    EXPECT_EQ(facts["videos"][0]["interlaced"], true);
+    EXPECT_EQ(facts["videos"][0]["hdr"], "pq");
+    EXPECT_EQ(schema_errors("inspect", facts), std::vector<std::string>{});
+    nlohmann::ordered_json raw = inspect_json({InspectedVideo{"a.264", VideoInfo{}, std::nullopt, std::nullopt, {}, {}}});
+    EXPECT_TRUE(raw["videos"][0]["keyframes"].is_null());  // none asked, or not listed
+    EXPECT_EQ(schema_errors("inspect", raw), std::vector<std::string>{});
+    raw["videos"][0] = {{"path", "a.264"}};  // a video with neither its facts nor an error
+    EXPECT_FALSE(schema_errors("inspect", raw).empty());
 
     // A document that breaks its schema is caught: the validator checks.
     nlohmann::ordered_json broken = devices;

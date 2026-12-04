@@ -25,6 +25,7 @@
 #include "vml/ffprobe.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/keyframe_listing.h"
 #include "vml/model_select.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -41,6 +42,68 @@ public:
     explicit SoftwareDecode(const std::string& value)
         : test::ScopedVariable(std::string(software_decode_variable), value) {}
 };
+
+// vml-cli inspect's keyframe kinds, by each codec's NAL types: the first slice's, past parameter sets and SEI.
+TEST(GpuFrames, KeyframesAreToldByTheirCodecsNalTypes) {
+    const std::vector<std::uint8_t> sps_then_idr{0, 0, 0, 1, 0x67, 0x64, 0x80, 0, 0, 0, 1, 0x65, 0x88, 0x80};
+    EXPECT_EQ(keyframe_kind("h264", sps_then_idr), "idr");
+    const std::vector<std::uint8_t> recovery{0, 0, 0, 1, 0x06, 0x06, 0x01, 0xC0, 0x80,  // exact recovery point
+                                             0, 0, 0, 1, 0x41, 0x88, 0x80};           // then an I slice
+    EXPECT_EQ(keyframe_kind("h264", recovery), "recovery_point");
+    EXPECT_EQ(keyframe_kind("h264", {0, 0, 0, 1, 0x41, 0x88, 0x80}), "other");  // an I picture, no recovery point
+    // HEVC: the type in the header's first byte, after a VPS (type 32).
+    const auto hevc = [](std::uint8_t type) {
+        return std::vector<std::uint8_t>{0, 0, 0, 1, 0x40, 0x01, 0x0C, 0, 0, 1, static_cast<std::uint8_t>(type << 1),
+                                         0x01, 0xAF};
+    };
+    EXPECT_EQ(keyframe_kind("hevc", hevc(19)), "idr");
+    EXPECT_EQ(keyframe_kind("hevc", hevc(21)), "cra");
+    EXPECT_EQ(keyframe_kind("hevc", hevc(16)), "bla");
+    EXPECT_EQ(keyframe_kind("hevc", hevc(20)), "idr");
+    EXPECT_EQ(keyframe_kind("hevc", hevc(1)), "other");
+    EXPECT_EQ(keyframe_kind("hevc", hevc(22)), "other");  // reserved IRAP types
+    EXPECT_EQ(keyframe_kind("hevc", hevc(23)), "other");
+    // VVC: the type in the header's second byte.
+    const auto vvc = [](std::uint8_t type) {
+        return std::vector<std::uint8_t>{0, 0, 1, 0x00, static_cast<std::uint8_t>((type << 3) | 1), 0x80};
+    };
+    EXPECT_EQ(keyframe_kind("vvc", vvc(8)), "idr");
+    EXPECT_EQ(keyframe_kind("vvc", vvc(9)), "cra");
+    EXPECT_EQ(keyframe_kind("vvc", vvc(7)), "idr");
+    EXPECT_EQ(keyframe_kind("vvc", vvc(10)), "gdr");
+    EXPECT_EQ(keyframe_kind("vvc", vvc(11)), "other");  // reserved IRAP type
+    EXPECT_EQ(keyframe_kind("av1", {0x12, 0x00}), "keyframe");  // only its container flags it
+}
+
+// FFmpeg's keyframes, split from its output by the framecrc listing's sizes and timed by its time base.
+TEST(GpuFrames, KeyframesAreSplitByTheirListedSizes) {
+    const std::string listing = "#tb 0: 1/1000\n#media_type 0: video\n"
+                                "0,        -83,          0,       42,        7, 0x1\n"
+                                "0,       1960,       2002,       42,        7, 0x2\n";
+    std::string packets;
+    for (const std::uint8_t byte : std::vector<std::uint8_t>{0, 0, 0, 1, 0x65, 0x88, 0x80,
+                                                             0, 0, 0, 1, 0x41, 0x88, 0x80}) {
+        packets.push_back(static_cast<char>(byte));
+    }
+    const std::optional<std::vector<ListedKeyframe>> found = keyframes_from_listing(listing, packets, "h264");
+    ASSERT_TRUE(found);
+    ASSERT_EQ(found->size(), 2u);
+    EXPECT_EQ((*found)[0].kind, "idr");
+    EXPECT_EQ((*found)[0].time, 0.0);
+    EXPECT_EQ((*found)[1].kind, "other");
+    EXPECT_EQ((*found)[1].time, 2.002);
+    // Bytes the listing does not account for (a pipe that changed them): nothing, not a wrong split.
+    EXPECT_FALSE(keyframes_from_listing(listing, packets + "\n", "h264"));
+    EXPECT_FALSE(keyframes_from_listing(listing, packets.substr(1), "h264"));
+    // A codec without NAL units: the listing alone, no bytes; a packet with no presentation time timed by its
+    // decoding time (an MPEG-2 stream's).
+    const std::string mpeg2 = "#tb 0: 1/90000\n0,       3600, -9223372036854775808,     3003,    42000, 0x1\n";
+    const std::optional<std::vector<ListedKeyframe>> listed = keyframes_from_listing(mpeg2, "", "mpeg2video");
+    ASSERT_TRUE(listed);
+    ASSERT_EQ(listed->size(), 1u);
+    EXPECT_EQ((*listed)[0].kind, "keyframe");
+    EXPECT_EQ((*listed)[0].time, 0.04);
+}
 
 // A Blu-ray's H.264 keyframes are I pictures with a recovery point, not IDR pictures: a seek may start at one
 // where its recovery point says the pictures from it on in output order decode exactly (recovery_frame_cnt 0,

@@ -2260,6 +2260,37 @@ bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet) {
     return false;
 }
 
+std::string keyframe_kind(std::string_view codec, const std::vector<std::uint8_t>& packet) {
+    if (codec != "h264" && codec != "hevc" && codec != "vvc") {
+        return "keyframe";
+    }
+    for (const auto& [start, size] : nal_units(packet)) {
+        if (codec == "h264") {
+            const int type = packet[start] & 0x1f;
+            if (type == 5) {
+                return "idr";
+            }
+            if (type == 1) {  // the picture's first slice, not IDR
+                return h264_opens_cleanly(packet) ? "recovery_point" : "other";
+            }
+        } else if (codec == "hevc") {
+            const int type = (packet[start] >> 1) & 0x3f;
+            if (type < 32) {  // the picture's first slice (VCL NAL unit)
+                return type >= 16 && type <= 18   ? "bla"
+                       : type == 19 || type == 20 ? "idr"
+                       : type == 21               ? "cra"
+                                                  : "other";
+            }
+        } else if (size >= 2) {  // VVC: the type is in the header's second byte
+            const int type = packet[start + 1] >> 3;
+            if (type < 12) {  // a slice (VCL NAL unit)
+                return type == 7 || type == 8 ? "idr" : type == 9 ? "cra" : type == 10 ? "gdr" : "other";
+            }
+        }
+    }
+    return "other";
+}
+
 bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
     constexpr int h264_slice = 1, h264_idr = 5;
     for (const auto& [start, size] : nal_units(packet)) {

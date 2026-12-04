@@ -12,6 +12,7 @@ add_library(vml_cli STATIC
     devices.cpp
     file_names.cpp
     gates.cpp
+    inspect.cpp
     loop.cpp
     notify.cpp
     report.cpp

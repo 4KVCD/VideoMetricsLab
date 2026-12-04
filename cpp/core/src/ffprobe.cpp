@@ -508,6 +508,7 @@ VideoInfo video_info_from_probe(const std::filesystem::path& path, std::string_v
     info.codec_name = string_member(*video, "codec_name", "unknown");
     info.profile = string_member(*video, "profile");
     info.level = integer_member(*video, "level");
+    info.field_order = string_member(*video, "field_order");
     if (statistics) {
         info.stream_bytes = std::max(0LL, whole(tag(*video, "NUMBER_OF_BYTES")));
     }
@@ -705,22 +706,12 @@ bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe
     return listed_sizes_differ(listed, info.width, info.height);
 }
 
-// The video stream's field order in ffprobe's JSON ("progressive", "tt",
-// ...); empty where it gives none.
-std::string field_order_of(std::string_view probe_json) {
-    const Json data = Json::parse(replace_invalid_utf8(probe_json), nullptr, false);
-    const Json* streams = data.is_discarded() ? nullptr : member(data, "streams");
-    const Json* video = streams != nullptr ? video_stream(*streams) : nullptr;
-    return video != nullptr ? string_member(*video, "field_order") : std::string();
-}
-
 // Reads a video with soft pulldown at the rate of its pictures (VideoInfo::
 // soft_pulldown): 24000/1001 where the stream is timed at NTSC's rates, 24
 // where at whole ones. ffprobe decodes its first 12 packets' pictures (65 ms
 // for a 1080 MPEG-2 video); where it cannot, the video stays as read.
-void read_soft_pulldown(VideoInfo& info, std::string_view probe_json, const std::string& ffprobe,
-                        const CancelToken& cancel) {
-    if (!may_have_soft_pulldown(info, field_order_of(probe_json))) {
+void read_soft_pulldown(VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
+    if (!may_have_soft_pulldown(info, info.field_order)) {
         return;
     }
     std::string listed;
@@ -904,7 +895,7 @@ VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffpr
         info.lead_in = first_shown_lead_in(info, ffprobe, cancel);
     }
     info.coded_at_another_size = ascii_lower(info.codec_name) == "av1" && av1_coded_at_another_size(info, ffprobe, cancel);
-    read_soft_pulldown(info, probe, ffprobe, cancel);
+    read_soft_pulldown(info, ffprobe, cancel);
     return info;
 }
 
