@@ -86,6 +86,7 @@ const std::unordered_map<std::string, Field>& fields() {
         {"use_cache", &Settings::use_cache},
         {"check_frame_counts", &Settings::check_frame_counts},
         {"align_by_content", &Settings::align_by_content},
+        {"align_whole_video", &Settings::align_whole_video},
         {"check_for_updates", &Settings::check_for_updates},
         {"confirm_close_during_run", &Settings::confirm_close_during_run},
         {"keyboard_shortcuts", &Settings::keyboard_shortcuts},
@@ -611,6 +612,7 @@ std::string Settings::text() const {
     data["use_cache"] = use_cache;
     data["check_frame_counts"] = check_frame_counts;
     data["align_by_content"] = align_by_content;
+    data["align_whole_video"] = align_whole_video;
     data["check_for_updates"] = check_for_updates;
     data["confirm_close_during_run"] = confirm_close_during_run;
     data["keyboard_shortcuts"] = keyboard_shortcuts;

@@ -1,6 +1,6 @@
 // The Videos tab's lining up of test videos whose length differs from the
 // reference's, by content (KI-28, step 1; vml/pair_alignment.h, the command
-// line's compare --align auto by the same rules). As a video is read, a pair
+// line's compare --align on by the same rules). As a video is read, a pair
 // whose lengths alone differ is checked in the background: the row's Media
 // info cell says so, and the note on Calculate metrics' line counts its
 // progress; then says what was found. Lined up from the start, its common
@@ -70,6 +70,7 @@ void MainWindow::start_alignment_checks() {
         return;
     }
     alignment_setting_ = settings_.align_by_content;
+    alignment_whole_setting_ = settings_.align_whole_video;
     std::vector<int> cleared;
     std::vector<std::tuple<int, ComparedRange, AlignmentLeads>> to_apply;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
@@ -92,8 +93,16 @@ void MainWindow::start_alignment_checks() {
         if (alignment && !alignment->applied && !same_crops(alignment->crops, row_data->options.crop_choice())) {
             alignment.reset();  // its black bars changed: checked again as they are cut now
         }
+        // Checked, or being, with whole reads as they were: checked again as they are now (a pair that
+        // needed them lined up once they are on; a check under way that may read whole videos stopped).
+        if (alignment && alignment->whole_reads != settings_.align_whole_video &&
+            (alignment->state == RowAlignment::State::needs_whole_read ||
+             alignment->state == RowAlignment::State::checking)) {
+            alignment.reset();
+        }
         if (!alignment_due(*row_data)) {
-            if (alignment && alignment->state == RowAlignment::State::checking) {
+            if (alignment && (alignment->state == RowAlignment::State::checking ||
+                              alignment->state == RowAlignment::State::needs_whole_read)) {
                 alignment.reset();  // its range set by hand, the setting turned off...: no longer asked
             }
             continue;
@@ -149,7 +158,9 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
     request.saved_folder = cache_folder();
     request.read_saved = settings_.use_cache;
     request.save = settings_.use_cache;
+    request.whole_reads = settings_.align_whole_video;
     RowAlignment alignment;
+    alignment.whole_reads = request.whole_reads;
     alignment.reference = rows_.reference()->path;
     alignment.crops = row_data->options.crop_choice();
     alignment.id = ++next_alignment_id_;
@@ -166,6 +177,10 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
                 post([this, row, id, found = std::move(found)] { on_alignment_ended(row, id, found, {}, false); });
             } catch (const Cancelled&) {
                 post([this, row, id] { on_alignment_ended(row, id, std::nullopt, {}, true); });
+            } catch (const WholeReadNeeded& error) {
+                post([this, row, id, why = QString::fromStdString(error.what())] {
+                    on_alignment_ended(row, id, std::nullopt, why, false, true);
+                });
             } catch (const std::exception& error) {
                 post([this, row, id, why = QString::fromStdString(error.what())] {
                     on_alignment_ended(row, id, std::nullopt, why, false);
@@ -190,7 +205,7 @@ void MainWindow::on_alignment_progress(const std::weak_ptr<RowData>& row, int id
 }
 
 void MainWindow::on_alignment_ended(const std::weak_ptr<RowData>& row, int id, std::optional<PairAlignment> found,
-                                    const QString& error, bool cancelled) {
+                                    const QString& error, bool cancelled, bool whole_read_needed) {
     const std::shared_ptr<RowData> row_data = row.lock();
     if (!row_data || !row_data->alignment || row_data->alignment->id != id) {
         return;  // the row went, or another check took its place
@@ -199,9 +214,10 @@ void MainWindow::on_alignment_ended(const std::weak_ptr<RowData>& row, int id, s
     if (alignment.state != RowAlignment::State::checking) {
         return;  // stopped meanwhile (stop_alignments)
     }
-    alignment.state = cancelled ? RowAlignment::State::stopped
-                      : found   ? RowAlignment::State::done
-                                : RowAlignment::State::failed;
+    alignment.state = cancelled           ? RowAlignment::State::stopped
+                      : found             ? RowAlignment::State::done
+                      : whole_read_needed ? RowAlignment::State::needs_whole_read
+                                          : RowAlignment::State::failed;
     alignment.error = error;
     alignment.found = std::move(found);
     alignment.stopper.reset();
@@ -274,6 +290,9 @@ MainWindow::AlignmentNote MainWindow::alignment_note(const RowData& row_data) co
             return {app::tr("{name}: its length differs from the reference's, and lining them up failed: {error}",
                             {{"name", name_of(row_data.path)}, {"error", tr_message(alignment.error)}}),
                     AlignmentNote::Kind::warning};
+        case RowAlignment::State::needs_whole_read:
+            return {app::tr("{name}: {found}", {{"name", name_of(row_data.path)}, {"found", whole_read_note()}}),
+                    AlignmentNote::Kind::warning};
         case RowAlignment::State::done:
             break;
     }
@@ -314,6 +333,8 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
             return app::tr("alignment check stopped");
         case RowAlignment::State::failed:
             return app::tr("alignment check failed");
+        case RowAlignment::State::needs_whole_read:
+            return app::tr("not lined up");
         case RowAlignment::State::done:
             break;
     }
@@ -338,7 +359,19 @@ QString MainWindow::alignment_mark(const RowData& row_data) const {
     return kept ? app::tr("not sure: common length") : app::tr("not lined up");
 }
 
+QString MainWindow::whole_read_note() const {
+    return app::tr("Its length differs from the reference's, and lining them up means decoding a video from its "
+                   "start, as it can't be read from the middle; that's turned off (Settings > Storage > Reading "
+                   "videos). Set a range within both videos to score it.");
+}
+
 QString MainWindow::alignment_refusal(const RowData& row_data) const {
+    // Not lined up for want of whole reads: said as the row says it, not "Durations do not match".
+    if (row_data.alignment && row_data.alignment->state == RowAlignment::State::needs_whole_read &&
+        row_data.options.compared_range().whole() && rows_.reference() &&
+        row_data.alignment->reference == rows_.reference()->path) {
+        return whole_read_note();
+    }
     if (!row_data.alignment || row_data.alignment->state != RowAlignment::State::done ||
         row_data.alignment->found->common || !row_data.options.compared_range().whole() || !rows_.reference() ||
         row_data.alignment->reference != rows_.reference()->path) {

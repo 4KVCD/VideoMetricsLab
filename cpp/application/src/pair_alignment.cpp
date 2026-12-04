@@ -87,7 +87,8 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
         }
     }
     const Alignment alignment = align_pair(request.ffmpeg, request.ffprobe, request.reference, request.test,
-                                           reference_crop, test_crop, request.options, cancel, say, progress);
+                                           reference_crop, test_crop, request.options, cancel, request.whole_reads, say,
+                                           progress);
     if (request.save && !key.empty()) {
         try {
             save_alignment(request.saved_folder, key, alignment);

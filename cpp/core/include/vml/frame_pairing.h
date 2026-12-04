@@ -14,7 +14,7 @@
 // (count_frames_short): at once where both containers state their counts,
 // which a run always reads when it sees the sign; otherwise by reading the
 // whole of a file, which a run does only when asked (Settings::
-// check_frame_counts, the command line's --frame-counts check).
+// check_frame_counts, the command line's --frame-counts on).
 #pragma once
 
 #include <filesystem>

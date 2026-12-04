@@ -15,6 +15,7 @@
 #include "vml/app_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_range.h"
+#include "vml/frame_sync.h"
 #include "vml/geometry.h"
 #include "vml/gpu_frames.h"
 #include "vml/number_format.h"
@@ -1450,7 +1451,7 @@ std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& 
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                            const VideoInfo& reference, const VideoInfo& test,
                                            const std::optional<CropBox>& reference_crop,
-                                           const std::optional<CropBox>& test_crop) {
+                                           const std::optional<CropBox>& test_crop, bool whole_reads) {
     return [=](AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
                const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress,
                const CancelToken& cancel) {
@@ -1488,6 +1489,16 @@ FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std:
             } else {
                 from_start.push_back(i);
             }
+        }
+        // Not decoded from the start to a run well into it, where such reads are turned off: refused
+        // before any of it is read. A run in the first half minute is decoded either way (seek_is_worthwhile),
+        // and so is one further in with seeks turned off after a run distrusted one: still a whole read.
+        if (!whole_reads && std::ranges::any_of(from_start, [&runs, &info](std::size_t i) {
+                return runs[i].first > 0 && seek_is_worthwhile(runs[i].first, frame_rate(info));
+            })) {
+            throw WholeReadNeeded(platform::path_text(info.path.filename()) +
+                                  " can't be read from the middle, so lining it up means decoding it from its "
+                                  "start, and reading whole videos to line them up is turned off");
         }
         const double passes = static_cast<double>(sought.size() + (from_start.empty() ? 0 : 1));
         double pass = 0;
@@ -1542,7 +1553,7 @@ FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std:
 Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, const VideoInfo& reference,
                      const VideoInfo& test, const std::optional<CropBox>& reference_crop,
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
-                     const CancelToken& cancel, const std::function<void(const std::string&)>& say,
+                     const CancelToken& cancel, bool whole_reads, const std::function<void(const std::string&)>& say,
                      const std::function<void(double)>& progress) {
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
     if (fps <= 0) {
@@ -1557,7 +1568,8 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     }
     width = std::max(16, width / 2 * 2);
     height = std::max(16, height / 2 * 2);
-    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop), fps,
+    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop, whole_reads),
+                      fps,
                       reference.estimated_frame_count(), test.estimated_frame_count(), width, height, options, cancel,
                       say, progress);
 }

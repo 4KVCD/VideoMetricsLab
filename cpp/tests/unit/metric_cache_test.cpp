@@ -2640,7 +2640,7 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     set_stream_fingerprinter(nullptr);
 }
 
-// "Recognize test videos remuxed" off is no stream fingerprinter: a remux is
+// "Recognize scored test videos even after they're remuxed" off is no stream fingerprinter: a remux is
 // then not matched, even by a stream read while it was on, and a file looked
 // up while it is off is read once it is on again, not left unread until a
 // restart.

@@ -764,7 +764,7 @@ void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& f
     // (set_run_ui_active). The run is on until its saves are written.
     saved_results_panel_->add_run_folders({folder}, false);
     // Its test stream, for a remux of it to keep these scores (with
-    // Settings' "Recognize test videos remuxed"): read apart from the
+    // Settings' "Recognize scored test videos even after they're remuxed"): read apart from the
     // writes, which it would hold up, and after the run.
     if (settings_.recognise_test_remuxes) {
         const SaveTarget& save = *run_book_.jobs()[job].save;

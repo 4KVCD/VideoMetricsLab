@@ -185,7 +185,7 @@
           }
         },
         "alignment": {
-          "description": "compare --align auto (the default), for a test video whose length differs from the reference's: how the two line up by content (the align command's \"alignment\"). Absent otherwise.",
+          "description": "compare --align on (the default), for a test video whose length differs from the reference's: how the two line up by content (the align command's \"alignment\"). Absent otherwise.",
           "type": "object",
           "required": ["outcome", "message", "common_length_safe", "offset", "common_frames", "windows", "checks", "from_saved"],
           "properties": {

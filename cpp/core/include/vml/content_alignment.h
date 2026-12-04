@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -332,17 +333,32 @@ Alignment align_with(const FingerprintSpansReader& read, double fps, long long r
 // an error is not taken as the video's end. Throws std::runtime_error where
 // FFmpeg fails with nothing read, Cancelled (each read by the token it is
 // given: align_with stops one chain's reads when the other fails).
+//
+// With `whole_reads` false (Settings' "Align by reading whole videos where
+// needed" off), a run it cannot seek to, and that starts where a seek would
+// pay (seek_is_worthwhile: past a video's first half minute), is not decoded:
+// WholeReadNeeded is thrown before anything of that video is read for it.
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                       const VideoInfo& reference, const VideoInfo& test,
                                       const std::optional<CropBox>& reference_crop,
-                                      const std::optional<CropBox>& test_crop);
+                                      const std::optional<CropBox>& test_crop, bool whole_reads = true);
+
+// A pair that lining up would read from a video's start to a part well into
+// it, with such reads turned off (ffmpeg_fingerprints' whole_reads). Its
+// text names the video that can't be read from the middle.
+class WholeReadNeeded : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // align_with by FFmpeg (lengths_alone_differ is the caller's). The confirming
-// PSNR is at the test's cropped shape.
+// PSNR is at the test's cropped shape. `whole_reads` as ffmpeg_fingerprints':
+// false throws WholeReadNeeded where a video would be decoded from its start.
 Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, const VideoInfo& reference,
                      const VideoInfo& test, const std::optional<CropBox>& reference_crop,
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
-                     const CancelToken& cancel, const std::function<void(const std::string&)>& say = {},
+                     const CancelToken& cancel, bool whole_reads,
+                     const std::function<void(const std::string&)>& say = {},
                      const std::function<void(double)>& progress = {});
 
 // JSON --------------------------------------------------------------------

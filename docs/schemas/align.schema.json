@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/4KVCD/VideoMetricsLab/blob/release/v3.1/docs/schemas/align.schema.json",
   "title": "VideoMetricsLab alignment (align-1)",
-  "description": "align --json: whether a test video lines up with its reference by content (the alignment compare --align auto makes of a pair whose lengths differ).",
+  "description": "align --json: whether a test video lines up with its reference by content (the alignment compare --align on makes of a pair whose lengths differ).",
   "type": "object",
   "required": [
     "app",
@@ -43,7 +43,7 @@
       ]
     },
     "lead_frames": {
-      "description": "Lined up (from the start or at an offset): each video's lead compare --align auto passes over (--source-lead, --test-lead), the range counted after it. Null otherwise.",
+      "description": "Lined up (from the start or at an offset): each video's lead compare --align on passes over (--source-lead, --test-lead), the range counted after it. Null otherwise.",
       "type": ["object", "null"],
       "required": ["source", "test"],
       "properties": {
@@ -52,7 +52,7 @@
       }
     },
     "common_range_frames": {
-      "description": "Lined up from the start or at an offset: the frames compare --align auto compares, [first, end), counted after lead_frames. Null otherwise.",
+      "description": "Lined up from the start or at an offset: the frames compare --align on compares, [first, end), counted after lead_frames. Null otherwise.",
       "type": [
         "array",
         "null"

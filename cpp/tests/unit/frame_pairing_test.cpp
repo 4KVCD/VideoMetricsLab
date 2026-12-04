@@ -47,7 +47,7 @@ TEST(FramePairing, EveryResultSaysHowItsFramesWerePairedAndWhatThatMeans) {
     ComparisonResult short_of = scored(235);
     short_of.frames_short = FramesShort{235, 240};
     EXPECT_EQ(status(short_of), "may_be_out_of_sync");
-    EXPECT_NE(note(short_of).find("--frame-counts check"), std::string::npos);  // how to tell
+    EXPECT_NE(note(short_of).find("--frame-counts on"), std::string::npos);  // how to tell
     short_of.frames_short = FramesShort{235, 240, 235, 240};
     EXPECT_EQ(status(short_of), "out_of_sync");
     EXPECT_EQ(frame_pairing_json(short_of).at("test_frames"), 240);

@@ -67,10 +67,12 @@ struct CompareArguments {
     std::string model_v1 = "auto";   // a word of v1_model_choices (model_select.h)
     std::string model_hdr = "auto";  // a word of hdr_model_choices
     std::string black_bars = "auto";  // a word of crop_mode_choices but "manual"
-    // --align: "auto", a pair whose lengths alone differ is lined up by content first
-    // (pair_alignment.h), its common length compared where it lines up from the start; "off";
+    // --align: "on" ("auto" is read as it), a pair whose lengths alone differ is lined up by content
+    // first (pair_alignment.h), its common length compared where it lines up from the start; "off";
     // empty, not given: Settings' align_by_content.
     std::string align;
+    // --align-whole-video: "on" or "off" (Settings::align_whole_video, PairAlignmentRequest::whole_reads).
+    std::optional<std::string> align_whole_video;
     bool black_bars_given = false;    // --black-bars was given (refused beside a crop entered)
     // Crops entered by hand (--source-crop, --test-crop): either one makes the run's black bars
     // CropMode::manual.
@@ -116,7 +118,8 @@ struct CompareArguments {
     // --gpu: the GPU to score on, by name (gpu_choice.h); "auto" for a discrete one first (Settings::gpu)
     std::optional<std::string> gpu;
     std::optional<int> parallel;  // --parallel, no longer used: compare says it is ignored
-    std::optional<std::string> frame_counts;  // "check" or "skip" (Settings::check_frame_counts)
+    // "on" or "off", check and skip read as them (Settings::check_frame_counts)
+    std::optional<std::string> frame_counts;
     bool recalculate = false;
     bool difference = false;  // the first test video minus the second, too
     std::optional<std::string> csv;
@@ -248,6 +251,7 @@ struct AlignArguments {
     std::string reference;
     std::string test;
     std::string black_bars = "auto";       // a word of crop_mode_choices but "manual"
+    std::optional<std::string> whole_video;  // --align-whole-video: "on" or "off" (Settings::align_whole_video)
     std::optional<std::string> json_path;  // "-" prints the JSON instead of the text
     bool quiet = false;
 };

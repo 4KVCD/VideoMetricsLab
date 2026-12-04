@@ -213,6 +213,7 @@ public:
     QCheckBox* recognise_remuxes = nullptr;
     QCheckBox* check_frame_counts = nullptr;
     QCheckBox* align_by_content = nullptr;
+    QCheckBox* align_whole_video = nullptr;
     QLabel* log_label = nullptr;
     QPushButton* copy_log_button = nullptr;
     QPushButton* export_log_button = nullptr;
@@ -340,6 +341,7 @@ signals:
 private:
     QGroupBox* build_ffmpeg_box();
     QGroupBox* build_storage_box();
+    QGroupBox* build_reading_videos_box();
     QGroupBox* build_saved_results_box();
     QGroupBox* build_saved_scores_box();
     QGroupBox* build_defaults_box();
