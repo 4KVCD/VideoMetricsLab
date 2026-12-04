@@ -105,6 +105,40 @@ private:
     std::vector<RawKeyframe> keyframes_;  // completed: their leading pictures counted
 };
 
+// The same for H.264 in a container whose packets repeat timestamps (the
+// native player's counted files): each picture a packet (an access unit,
+// in Annex B form), counted from the first. A keyframe is a picture that
+// opens the video cleanly from it on (gpu_frames.h's h264_opens_cleanly:
+// an IDR picture, or an I picture with an exact recovery point, as a
+// Blu-ray's are). Every picture before it in decoding order is shown before
+// it. An I picture's leading pictures (fed after it, shown before it, which
+// a decoder starting there drops) have no NAL type of their own: they are
+// told by their times, each before the keyframe's. A picture after it timed
+// the same as it could be either (a repeated time), so such a keyframe is
+// not kept: a seek starts at the one before. An IDR picture has none. The
+// first picture must be an IDR one, or the frames cannot be numbered.
+class H264Keyframes {
+public:
+    void add_packet(std::int64_t offset, std::int64_t time, const std::vector<std::uint8_t>& annex_b);
+    void finish() { close_keyframe(); }
+    bool usable() const { return usable_; }
+    const std::vector<RawKeyframe>& keyframes() const { return keyframes_; }
+
+private:
+    void close_keyframe();
+
+    std::int64_t pictures_ = 0;
+    bool usable_ = true;
+    // The keyframe whose leading pictures are being counted.
+    std::optional<std::int64_t> open_offset_;
+    std::int64_t open_time_ = 0;
+    std::int64_t open_before_ = 0;
+    std::int64_t open_leading_ = 0;
+    bool open_idr_ = false;
+    bool open_unclear_ = false;
+    std::vector<RawKeyframe> keyframes_;
+};
+
 // The map of the raw stream at `path`, shared for the life of the process
 // by the file's path, size and time (a file written again is read again).
 std::shared_ptr<RawKeyframes> raw_keyframes(const std::filesystem::path& path, RawCodec codec);

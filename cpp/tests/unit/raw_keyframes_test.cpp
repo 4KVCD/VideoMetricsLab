@@ -121,3 +121,42 @@ TEST(RawKeyframesTest, AContainersPacketsAreCountedAsARawStreamIs) {
     EXPECT_TRUE(map.usable());
     EXPECT_EQ(found, (std::vector<std::pair<std::int64_t, std::int64_t>>{{100, 0}, {400, 3}}));
 }
+
+// H.264 in a container: an IDR picture first, then a Blu-ray's kind of
+// keyframe (an I picture with an exact recovery point) whose leading
+// pictures are told by their times; one whose next picture has its own
+// time (a repeated time: leading or not, it can't be told) is not kept.
+TEST(RawKeyframesTest, AnH264StreamsKeyframesAreCountedWithTheirLeadingPictures) {
+    const Bytes idr{0, 0, 0, 1, 0x65, 0x88, 0x80};
+    const Bytes other{0, 0, 0, 1, 0x41, 0x98, 0x80};  // a P or B slice
+    const Bytes recovery{0, 0, 0, 1, 0x06, 0x06, 0x01, 0xC0, 0x80, 0, 0, 0, 1, 0x41, 0x88, 0x80};
+    const Bytes sps{0, 0, 0, 1, 0x67, 0x64, 0x00};    // no picture: not counted
+    H264Keyframes map;
+    map.add_packet(100, 0, idr);
+    map.add_packet(150, 0, sps);
+    map.add_packet(200, 30, other);
+    map.add_packet(300, 10, other);
+    map.add_packet(400, 20, other);
+    map.add_packet(500, 70, recovery);  // after 4 pictures, 3 leading ones shown before it: frame 7
+    map.add_packet(600, 40, other);
+    map.add_packet(700, 50, other);
+    map.add_packet(800, 60, other);
+    map.add_packet(900, 80, other);
+    map.add_packet(1000, 110, recovery);
+    map.add_packet(1100, 110, other);  // the keyframe's own time: not kept
+    map.add_packet(1200, 120, other);
+    map.finish();
+    std::vector<std::pair<std::int64_t, std::int64_t>> found;
+    for (const RawKeyframe& key : map.keyframes()) {
+        found.emplace_back(key.offset, key.first_output);
+    }
+    EXPECT_TRUE(map.usable());
+    EXPECT_EQ(found, (std::vector<std::pair<std::int64_t, std::int64_t>>{{100, 0}, {500, 7}}));
+
+    // A stream that starts at an I picture with a recovery point: its leading
+    // pictures are never shown, so its frames can't be numbered.
+    H264Keyframes open_start;
+    open_start.add_packet(100, 30, recovery);
+    open_start.add_packet(200, 10, other);
+    EXPECT_FALSE(open_start.usable());
+}

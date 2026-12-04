@@ -342,11 +342,14 @@ bool decodes_on_gpu(const AVCodec* codec) {
 
 namespace {
 
-// The keyframes of an HEVC or VVC video in a container whose packets repeat
-// timestamps (always_counted_), whose frames are counted from its start:
+enum class CountedCodec { hevc, vvc, h264 };
+
+// The keyframes of an HEVC, VVC or H.264 video in a container whose packets
+// repeat timestamps (always_counted_), whose frames are counted from its start:
 // each keyframe's place in the file, its time and the number of the first
 // frame a decoder starting there gives. Counted from the packets' NAL
-// headers, as a raw stream's are (raw_keyframes.h), without decoding; read
+// headers, as a raw stream's are (raw_keyframes.h; H264Keyframes for
+// H.264, whose leading pictures are told by their times), without decoding; read
 // as far as a seek needs, once for the process. Without it, each seek back
 // decoded the file again from its start.
 class ContainerKeyframes {
@@ -357,7 +360,8 @@ public:
         std::int64_t first_output = 0;
     };
 
-    ContainerKeyframes(std::filesystem::path path, RawCodec codec) : path_(std::move(path)), counting_("", codec), codec_(codec) {}
+    ContainerKeyframes(std::filesystem::path path, CountedCodec codec)
+        : path_(std::move(path)), counting_("", codec == CountedCodec::vvc ? RawCodec::vvc : RawCodec::hevc), codec_(codec) {}
     ~ContainerKeyframes() { close(); }
     ContainerKeyframes(const ContainerKeyframes&) = delete;
     ContainerKeyframes& operator=(const ContainerKeyframes&) = delete;
@@ -368,11 +372,11 @@ public:
     std::optional<Start> start_for(std::int64_t frame, const std::function<bool()>& stop) {
         const std::lock_guard lock(mutex_);
         const auto known = [&] {
-            const std::vector<RawKeyframe>& keys = counting_.keyframes();
+            const std::vector<RawKeyframe>& keys = found_keys();
             return !keys.empty() && keys.back().first_output > frame;
         };
         bool stopped = false;
-        while (!failed_ && !ended_ && counting_.usable() && !known()) {
+        while (!failed_ && !ended_ && usable() && !known()) {
             if (stop()) {
                 stopped = true;
                 break;
@@ -382,10 +386,10 @@ public:
         // Open only while read: an open file could not be deleted or
         // written again on Windows.
         close();
-        if (stopped || failed_ || !counting_.usable()) {
+        if (stopped || failed_ || !usable()) {
             return std::nullopt;
         }
-        const std::vector<RawKeyframe>& keys = counting_.keyframes();
+        const std::vector<RawKeyframe>& keys = found_keys();
         const auto after = std::upper_bound(keys.begin(), keys.end(), frame, [](std::int64_t number, const RawKeyframe& key) {
             return number < key.first_output;
         });
@@ -404,7 +408,7 @@ public:
     // one counted (a seek can land on an earlier keyframe than asked).
     std::optional<std::int64_t> first_output_at(std::int64_t place) {
         const std::lock_guard lock(mutex_);
-        const std::vector<RawKeyframe>& keys = counting_.keyframes();
+        const std::vector<RawKeyframe>& keys = found_keys();
         const auto found = std::lower_bound(keys.begin(), keys.end(), place,
                                             [](const RawKeyframe& key, std::int64_t at) { return key.offset < at; });
         if (found == keys.end() || found->offset != place) {
@@ -414,6 +418,11 @@ public:
     }
 
 private:
+    const std::vector<RawKeyframe>& found_keys() const {
+        return codec_ == CountedCodec::h264 ? h264_.keyframes() : counting_.keyframes();
+    }
+    bool usable() const { return codec_ == CountedCodec::h264 ? h264_.usable() : counting_.usable(); }
+
     void close() {
         av_packet_free(&packet_);
         avformat_close_input(&format_);
@@ -466,14 +475,23 @@ private:
             }
         }
         // The NAL units' length fields: their size is in the stream's
-        // configuration record (hvcC, vvcC); none means start codes, not
-        // read here.
+        // configuration record (avcC, hvcC, vvcC); none means start codes,
+        // not read here.
         const AVCodecParameters* parameters = format_->streams[stream_]->codecpar;
-        if (parameters->extradata == nullptr || parameters->extradata_size < 23) {
+        const int least = codec_ == CountedCodec::h264 ? 7 : 23;
+        if (parameters->extradata == nullptr || parameters->extradata_size < least) {
             return false;
         }
         const std::uint8_t* record = parameters->extradata;
-        if (codec_ == RawCodec::hevc) {
+        if (codec_ == CountedCodec::h264) {
+            // Fields coded apart may come a packet each: one picture a
+            // packet is counted, so only frames are.
+            if (record[0] != 1 || (parameters->field_order != AV_FIELD_PROGRESSIVE &&
+                                   parameters->field_order != AV_FIELD_UNKNOWN)) {
+                return false;
+            }
+            length_size_ = (record[4] & 3) + 1;
+        } else if (codec_ == CountedCodec::hevc) {
             if (record[0] != 1) {
                 return false;
             }
@@ -494,7 +512,11 @@ private:
         const int result = av_read_frame(format_, packet_);
         if (result == AVERROR_EOF) {
             ended_ = true;
-            counting_.finish();
+            if (codec_ == CountedCodec::h264) {
+                h264_.finish();
+            } else {
+                counting_.finish();
+            }
             return;
         }
         if (result < 0) {
@@ -510,36 +532,74 @@ private:
                     last_key_time_ = packet_->pts;
                 }
                 last_place_ = packet_->pos;
-                std::vector<std::pair<int, std::uint8_t>> nals;
-                const std::uint8_t* data = packet_->data;
-                const std::size_t size = static_cast<std::size_t>(packet_->size);
-                std::size_t at = 0;
-                while (at + static_cast<std::size_t>(length_size_) <= size) {
-                    std::size_t length = 0;
-                    for (int byte = 0; byte < length_size_; ++byte) {
-                        length = length << 8 | data[at + static_cast<std::size_t>(byte)];
-                    }
-                    at += static_cast<std::size_t>(length_size_);
-                    if (length < 3 || at + length > size) {
-                        break;
-                    }
-                    // HEVC's header: forbidden zero, type (6 bits), layer and
-                    // temporal id; VVC's: forbidden zero, reserved, layer, then
-                    // type (5 bits) and temporal id. Then the payload.
-                    const int type = codec_ == RawCodec::vvc ? data[at + 1] >> 3 : (data[at] >> 1) & 0x3F;
-                    nals.emplace_back(type, data[at + 2]);
-                    at += length;
+                if (codec_ == CountedCodec::h264) {
+                    count_h264();
+                } else {
+                    count_nal_headers();
                 }
-                counting_.add_unit(packet_->pos, nals);
             }
         }
         av_packet_unref(packet_);
     }
 
+    // An H.264 packet: its NAL units after start codes, as H264Keyframes
+    // reads them, and its time.
+    void count_h264() {
+        if (packet_->pts == AV_NOPTS_VALUE) {
+            failed_ = true;  // its leading pictures could not be told
+            return;
+        }
+        std::vector<std::uint8_t> annex_b;
+        annex_b.reserve(static_cast<std::size_t>(packet_->size) + 16);
+        const std::uint8_t* data = packet_->data;
+        const std::size_t size = static_cast<std::size_t>(packet_->size);
+        std::size_t at = 0;
+        while (at + static_cast<std::size_t>(length_size_) <= size) {
+            std::size_t length = 0;
+            for (int byte = 0; byte < length_size_; ++byte) {
+                length = length << 8 | data[at + static_cast<std::size_t>(byte)];
+            }
+            at += static_cast<std::size_t>(length_size_);
+            if (length == 0 || at + length > size) {
+                break;
+            }
+            annex_b.insert(annex_b.end(), {0, 0, 0, 1});
+            annex_b.insert(annex_b.end(), data + at, data + at + length);
+            at += length;
+        }
+        h264_.add_packet(packet_->pos, packet_->pts, annex_b);
+    }
+
+    // An HEVC or VVC packet's NAL headers, as RawKeyframes counts them.
+    void count_nal_headers() {
+        std::vector<std::pair<int, std::uint8_t>> nals;
+        const std::uint8_t* data = packet_->data;
+        const std::size_t size = static_cast<std::size_t>(packet_->size);
+        std::size_t at = 0;
+        while (at + static_cast<std::size_t>(length_size_) <= size) {
+            std::size_t length = 0;
+            for (int byte = 0; byte < length_size_; ++byte) {
+                length = length << 8 | data[at + static_cast<std::size_t>(byte)];
+            }
+            at += static_cast<std::size_t>(length_size_);
+            if (length < 3 || at + length > size) {
+                break;
+            }
+            // HEVC's header: forbidden zero, type (6 bits), layer and
+            // temporal id; VVC's: forbidden zero, reserved, layer, then
+            // type (5 bits) and temporal id. Then the payload.
+            const int type = codec_ == CountedCodec::vvc ? data[at + 1] >> 3 : (data[at] >> 1) & 0x3F;
+            nals.emplace_back(type, data[at + 2]);
+            at += length;
+        }
+        counting_.add_unit(packet_->pos, nals);
+    }
+
     std::filesystem::path path_;
     std::mutex mutex_;
     RawKeyframes counting_;
-    RawCodec codec_;
+    H264Keyframes h264_;
+    CountedCodec codec_;
     AVFormatContext* format_ = nullptr;
     AVPacket* packet_ = nullptr;
     int stream_ = -1;
@@ -554,7 +614,7 @@ private:
 
 // The keyframes of the video at `path`, shared for the life of the process
 // by the file's path, size and time (a file written again is read again).
-std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::path& path, RawCodec codec) {
+std::shared_ptr<ContainerKeyframes> container_keyframes(const std::filesystem::path& path, CountedCodec codec) {
     std::error_code ignored;
     const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, ignored)) +
                             '|' + std::to_string(platform::modified_ns(path).value_or(0)) + '|' +
@@ -1290,7 +1350,7 @@ void FfmpegNativeVideo::Session::make_seek() {
         // by decoding on.
         const bool far_ahead = stream_ns - counted_time_ns(*counted_) > counted_decode_on_ns;
         // So does a video in a container whose packets repeat timestamps,
-        // from its keyframes (container_map), where it is HEVC or VVC.
+        // from its keyframes (container_map), where it is HEVC, VVC or H.264.
         std::optional<RawKeyframe> start;
         std::optional<ContainerKeyframes::Start> placed;
         bool stopped = false;
@@ -1384,7 +1444,7 @@ bool FfmpegNativeVideo::Session::start_at(const RawKeyframe& start) {
     return true;
 }
 
-// The keyframe map of an HEVC or VVC video in a container whose packets
+// The keyframe map of an HEVC, VVC or H.264 video in a container whose packets
 // repeat timestamps; nothing for any other video.
 ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
     if (!container_map_checked_) {
@@ -1393,9 +1453,11 @@ ContainerKeyframes* FfmpegNativeVideo::Session::container_map() {
         if (always_counted_ && format != nullptr) {
             const AVCodecID codec = format->streams[decoding_->stream]->codecpar->codec_id;
             if (codec == AV_CODEC_ID_HEVC) {
-                container_map_ = container_keyframes(path_, RawCodec::hevc);
+                container_map_ = container_keyframes(path_, CountedCodec::hevc);
             } else if (codec == AV_CODEC_ID_VVC) {
-                container_map_ = container_keyframes(path_, RawCodec::vvc);
+                container_map_ = container_keyframes(path_, CountedCodec::vvc);
+            } else if (codec == AV_CODEC_ID_H264) {
+                container_map_ = container_keyframes(path_, CountedCodec::h264);
             }
         }
     }
