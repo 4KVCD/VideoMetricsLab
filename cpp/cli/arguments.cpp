@@ -479,7 +479,8 @@ options:
                         lined up by content around it, which finds the frame.
                         Frames, a range and the scores' frame numbers stay the
                         reference's. Without a range, the frames both have
-                        after the leads are compared
+                        after the leads are compared. A time goes with no other
+                        lead, no range and no --resolution-test
   --test-lead LEAD      the same for the test videos: a test video that starts
                         LEAD frames (or about that time) later than the
                         reference
@@ -1973,10 +1974,7 @@ Parser compare_parser(CompareArguments& parsed) {
                    parsed.model_hdr = choice(value, model_words(hdr_model_choices()));
                }),
         option({"--black-bars"},
-               [&parsed](const std::string& value) {
-                   parsed.black_bars = choice(value, black_bars_words());
-                   parsed.black_bars_given = true;
-               }),
+               [&parsed](const std::string& value) { parsed.black_bars = choice(value, black_bars_words()); }),
         option({"--source-crop"},
                [&parsed](const std::string& value) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);

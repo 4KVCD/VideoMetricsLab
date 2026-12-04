@@ -2989,28 +2989,6 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             progress->problem(*problem);
         }
     }
-    const bool near_lead = arguments.source_lead_near || arguments.test_lead_near;
-    if (near_lead && (arguments.source_lead_near ? 1 : 0) + (arguments.test_lead_near ? 1 : 0) +
-                             (arguments.source_lead ? 1 : 0) + (arguments.test_lead ? 1 : 0) > 1) {
-        print_error("A lead given as a time cannot go with another lead: it says where the test video starts, and "
-                    "lining them up finds both leads.");
-        return exit_usage;
-    }
-    if (near_lead && (arguments.duration_ms || arguments.range_ms || arguments.frames)) {
-        print_error("A lead given as a time cannot go with a range: it says where the test video starts, and lining "
-                    "them up sets the range. Give the lead in frames to score a range of your own.");
-        return exit_usage;
-    }
-    if ((arguments.source_lead || arguments.test_lead || near_lead) && !arguments.resolution_tests.empty()) {
-        print_error("--source-lead and --test-lead cannot be given with --resolution-test: a resolution test has one "
-                    "video, the reference.");
-        return exit_usage;
-    }
-    if (arguments.black_bars_given && (arguments.source_crop || arguments.test_crop)) {
-        print_error("--black-bars cannot be given with --source-crop or --test-crop: the crops given are cut, and no "
-                    "black bars are detected.");
-        return exit_usage;
-    }
     const Settings& settings = chosen.settings;
     arguments.score_summary_columns = settings.saved_details_columns;  // --score-summary' columns, as the window's
     arguments.cvvdp_presets_json = settings.cvvdp_presets_json;

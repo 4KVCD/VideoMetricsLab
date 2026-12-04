@@ -32,12 +32,15 @@ struct ArgumentRule {
     std::vector<std::string_view> arguments;
     std::vector<std::string_view> options;  // options (or positionals), by the same names
     std::vector<std::string_view> actions;  // the command's action (saved's, settings')
-    // only_with: the rule is about this value of the argument alone (--stills-from segments), the last given.
+    // The rule is about this value of the argument alone (--stills-from segments), the last given.
     std::string_view value;
     int min = -1;  // count: the fewest and most values; -1 for no bound
     int max = -1;
     // What the command says after "error: "; "{action}" is the action given.
     std::string_view message;
+    // The rule is about the argument's values in which this regular expression (ECMAScript) finds a match, the
+    // last given: a lead given as a time ("[:.,]").
+    std::string_view value_pattern;
 };
 
 // The arguments a command was given: each by its first option string or a
