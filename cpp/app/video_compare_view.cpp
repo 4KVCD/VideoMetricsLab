@@ -23,6 +23,10 @@
 #include "vml/video_playback.h"
 #include "window_helpers.h"
 
+#ifdef _WIN32
+#include <dwmapi.h>  // DwmFlush
+#endif
+
 namespace vml::app {
 
 namespace {
@@ -266,12 +270,37 @@ bool VideoCompareView::event(QEvent* event) {
     if (event->type() == QEvent::DevicePixelRatioChange && pool_active_) {
         resize_timer_->start();
     }
+#ifdef VML_NATIVE_PLAYBACK
+    if (event->type() == QEvent::Paint && reveal_after_paint_) {
+        // Shown again: the pool's surface once this paint is on screen. It
+        // is flushed after this event, before the timer's turn; on Windows
+        // the compositor takes the window's drawing a pass later than a child
+        // window's being shown, so its next pass is waited for first (as the
+        // title bar's uncloak does): measured at 120 fps, the video showed
+        // over the Videos tab for 2 frames without it.
+        reveal_after_paint_ = false;
+        QTimer::singleShot(0, this, [this, show = shows_] {
+            if (native_pool_ && on_screen_ && show == shows_) {
+#ifdef _WIN32
+                DwmFlush();
+#endif
+                native_pool_->reveal();
+            }
+        });
+    }
+#endif
     return QWidget::event(event);
 }
 
 void VideoCompareView::showEvent(QShowEvent* event) {
     QWidget::showEvent(event);
     on_screen_ = true;
+#ifdef VML_NATIVE_PLAYBACK
+    // Any pool's surface, kept or made now, once this view is drawn.
+    ++shows_;
+    reveal_after_paint_ = true;
+    update();
+#endif
     if (pool_active_ || native_active()) {
         wake();
     }
@@ -282,6 +311,12 @@ void VideoCompareView::hideEvent(QHideEvent* event) {
     // ticking on would cost 2-4% of a core for the rest of the session.
     on_screen_ = false;
     pool_timer_->stop();
+#ifdef VML_NATIVE_PLAYBACK
+    reveal_after_paint_ = false;
+    if (native_pool_) {
+        native_pool_->conceal();
+    }
+#endif
     QWidget::hideEvent(event);
 }
 
@@ -852,6 +887,9 @@ void VideoCompareView::restart_decoder(bool realtime) {
         try {
             native_pool_ = std::make_unique<NativePool>(*this, series_, selected_, position(), colors_, realtime,
                                                         source_native_, std::move(*parts));
+            if (!on_screen_ || reveal_after_paint_) {
+                native_pool_->conceal();  // shown once this view is drawn (showEvent)
+            }
             is_playing_ = wanted_playing_ = realtime;
             native_pool_->show_source(showing_source_);
             wake();

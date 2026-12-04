@@ -110,6 +110,14 @@ public:
     void seek(int position_ms);
     void set_playing(bool playing);
     void show_source(bool showing);
+    // Off screen, or made as the view is shown, the surface (and the
+    // presenter's window in it) hidden, so that the view's being shown
+    // doesn't show it at once (conceal); shown once the view has been drawn,
+    // the frame drawn again (reveal). Shown with the view, it would show the
+    // last frame, or the new presenter's black, over the tab left, whose own
+    // drawing comes a frame or two behind.
+    void conceal();
+    void reveal();
     void set_audio_enabled(bool enabled);
     // Draws the frame again after the zoom or the view's size changed.
     void place();

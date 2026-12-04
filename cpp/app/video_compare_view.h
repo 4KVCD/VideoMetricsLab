@@ -334,6 +334,11 @@ private:
     QString last_status_;
     int decoded_videos_;
     bool on_screen_ = false;
+    // Shown: a pool's surface waits for the view's first paint
+    // (NativePool::reveal); `shows_` counts the shows, so that a reveal
+    // queued for one is not made for the next.
+    bool reveal_after_paint_ = false;
+    unsigned shows_ = 0;
     QTimer* pool_timer_ = nullptr;
     QTimer* resize_timer_ = nullptr;
     StreamSurface* source_surface_ = nullptr;

@@ -6,6 +6,9 @@
 
 #include <gtest/gtest.h>
 
+#include <QCoreApplication>
+#include <QTest>
+
 #include <condition_variable>
 #include <deque>
 #include <fstream>
@@ -186,6 +189,8 @@ protected:
         return pool.frames_[pool.source_key_];
     }
     static bool choose_pair(NativePool& pool, long long target) { return pool.choose_pair(target); }
+    static PairedFrameWidget* surface(const NativePool& pool) { return pool.surface_; }
+    static NativePool* pool_of(const VideoCompareView& view) { return view.native_pool_.get(); }
     static std::pair<NativeFramePtr, NativeFramePtr> pair(const NativePool& pool) { return *pool.pair_; }
     static long long shown_frame(const NativePool& pool) { return pool.frame_; }
     static void set_frame(NativePool& pool, long long frame) { pool.frame_ = frame; }
@@ -299,6 +304,43 @@ TEST_F(NativePoolTest, SwitchingShowsTheSameFrameOfTheOtherTestVideo) {
         drawn.push_back(item.frame);
     }
     EXPECT_EQ(drawn, (std::vector<NativeFramePtr>{d10, other10, s10}));
+}
+
+// A pool's surface shows only once the view is drawn: made while the view
+// is off screen (Video Compare opened), and kept while it is (another tab and
+// back). Shown with the view, the presenter's window would show its black, or
+// the last frame, over the tab left, whose own drawing comes a frame or two
+// later. Revealed, the frame is presented again, at the surface's size now.
+TEST_F(NativePoolTest, ASurfaceShowsOnlyAfterTheViewIsDrawn) {
+    pool_ = make_pool(1);  // the view not shown yet
+    PairedFrameWidget* shown = surface(*pool_);
+    ASSERT_NE(shown, nullptr);
+    const NativeFramePtr s10 = frame(), d10 = frame();
+    source_frames(*pool_) = {{10, s10}};
+    frames(*pool_, "d:0") = {{10, d10}};
+    ASSERT_TRUE(choose_pair(*pool_, 10));
+    // The view's paint, then the turn after it (events only; DwmFlush on
+    // Windows waits for the compositor's next pass, under a refresh).
+    const auto drawn_and_shown = [this, shown] {
+        for (int turn = 0; turn < 20 && !shown->isVisible(); ++turn) {
+            QCoreApplication::processEvents();
+        }
+        return shown->isVisible();
+    };
+    view_->resize(64, 48);
+    view_->show();
+    EXPECT_FALSE(shown->isVisible()) << "made off screen, shown with the view before it was drawn";
+    std::size_t presents = presented_.size();
+    EXPECT_TRUE(drawn_and_shown());
+    EXPECT_GT(presented_.size(), presents) << "the frame not drawn again once shown";
+    view_->hide();
+    EXPECT_FALSE(shown->isVisible());
+    view_->show();
+    EXPECT_FALSE(shown->isVisible()) << "kept, shown with the view before it was drawn";
+    presents = presented_.size();
+    EXPECT_TRUE(drawn_and_shown());
+    EXPECT_GT(presented_.size(), presents);
+    EXPECT_EQ(pool_of(*view_), pool_) << "the pool kept";
 }
 
 // Black bars found for the pairs playing (letterboxed: 16x12 cropped to
