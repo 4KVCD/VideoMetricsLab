@@ -42,7 +42,9 @@ ctest --preset windows-debug
 
 These are the tests, at most 100 ms each. Real videos are scored by the
 golden suite (`cpp/README.md`). Tests that need a GPU, or FFmpeg, skip
-themselves without it.
+themselves without it. The golden suite's synthetic cases need only FFmpeg:
+`golden.py clips --synthetic` makes their clips, and a run with your build
+compared to one with the build before your change shows what it changed.
 
 From the repository root, after changing a script or the window's text:
 

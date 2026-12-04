@@ -27,7 +27,7 @@ change that means to give another answer edits them, in the same commit.
 
 On real videos, `tests/golden/golden.py` holds the command line to an
 earlier run of it: it runs the cases in `cases.json` (70 covering the
-ways the app scores videos) with a `vml-cli`, each with a fresh profile
+ways the app scores videos, and 4 synthetic ones, below) with a `vml-cli`, each with a fresh profile
 (and the case's own settings, where it has any; some cases save scores in
 it first), and compares the exit codes, the tables, the per-frame CSV files
 character for character, the JSON results, and what each run saved in the
@@ -45,6 +45,22 @@ cases cover FFmpeg's route too.
 
     python cpp\tests\golden\golden.py run --out before --app <the last release>\vml-cli.exe
     python cpp\tests\golden\golden.py run --out after --app cpp\build\windows\cli\Release\vml-cli.exe
+    python cpp\tests\golden\golden.py compare before after
+
+Those clips are cut from videos on the maintainer's PC. The synthetic cases
+(marked `"synthetic"` in `cases.json`) need no video: their clips are made
+from FFmpeg's own test sources (`clips.json`'s `"synthetic"` list), so
+anyone with FFmpeg can run them, a contributor or a program checking a
+change. They cover what has gone wrong with real videos: a sample cut from
+inside a reference, an open GOP, packets that repeat timestamps, and a
+range in interlaced video. They hold the scores, not which decoder made
+them. `compare` passes over what differs between any two runs (when and
+how long, where the files went, which build saved a score: `VOLATILE` in
+`golden.py`) and holds everything else; `run` stops if a clip is missing.
+
+    python cpp\tests\golden\golden.py clips --synthetic
+    python cpp\tests\golden\golden.py run --synthetic --out before --app <a build before the change>\vml-cli.exe
+    python cpp\tests\golden\golden.py run --synthetic --out after --app <a build with it>\vml-cli.exe
     python cpp\tests\golden\golden.py compare before after
 
 ## Layout

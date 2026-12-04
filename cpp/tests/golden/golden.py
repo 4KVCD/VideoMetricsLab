@@ -2,13 +2,16 @@
 
 Three commands:
 
-    golden.py clips                    makes the short clips cases.json uses
-    golden.py run --out DIR --app EXE [--case NAME ...] [--seed-app EXE]
-                  [--jobs N]
-                                       runs every case (or those named) with
-                                       an app's vml-cli (--seed-app: the one
-                                       that saves scores first, in the cases
-                                       that need saved scores)
+    golden.py clips [--synthetic]      makes the short clips cases.json uses
+                                       (--synthetic: those made from FFmpeg's
+                                       own test sources, which need no video)
+    golden.py run --out DIR --app EXE [--case NAME ...] [--synthetic]
+                  [--seed-app EXE] [--jobs N]
+                                       runs every case (or those named, or
+                                       the synthetic ones) with an app's
+                                       vml-cli (--seed-app: the one that saves
+                                       scores first, in the cases that need
+                                       saved scores)
     golden.py compare DIR_A DIR_B [--digits N]
                                        holds two runs' results to each other
 
@@ -19,10 +22,15 @@ results, its --csv per-frame scores and what it saved in the saved scores.
 `compare` asks for the same exit codes, the same tables, the same CSV files
 character for character, and the same JSON results and saved scores:
 exactly, or with --digits N, numbers to N significant digits (for results
-made on another PC or system).
+made on another PC or system), but for what differs between any two runs
+(VOLATILE: timings, when, where the files went, which build saved a score).
 
 The clips live outside the repository, in the folder VML_GOLDEN_CLIPS names,
-or Documents/VideoMetricsLab-golden/clips. Run from the repository's root:
+or Documents/VideoMetricsLab-golden/clips. Most are cut from videos on the
+maintainer's PC; the synthetic ones ("synthetic" in clips.json, the cases
+marked "synthetic" in cases.json) are made from FFmpeg alone, so that anyone
+can run them: a contributor, or a program checking a change. Run from the
+repository's root:
 
     .venv\\Scripts\\python.exe cpp\\tests\\golden\\golden.py run --out run1 --app path\\to\\vml-cli.exe
 """
@@ -96,9 +104,52 @@ def make_clips() -> int:
     return 0
 
 
+def make_synthetic() -> int:
+    """Makes each clip in clips.json's "synthetic" list, in its order: from a
+    filter graph of FFmpeg's test sources ("lavfi", "seconds" long), or from
+    a clip made before it ("from"): frames FIRST to LAST of it ("frames"),
+    encoded as "encode" says, or it copied through a bitstream filter
+    ("bsf"). Clips already made are kept."""
+    spec = load("clips.json")
+    folder = clips_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    for clip in spec["synthetic"]:
+        target = folder / clip["name"]
+        if target.exists():
+            print(f"{target.name}: already made")
+            continue
+        # Made under another name first, so that a clip cut short is never taken for one.
+        partial = target.with_name(target.stem + ".part" + target.suffix)
+        if "lavfi" in clip:
+            source = ["-f", "lavfi", "-i", clip["lavfi"], "-t", str(clip["seconds"])]
+        else:
+            source = ["-i", str(folder / clip["from"]), "-map", "0:v:0"]
+        if "frames" in clip:
+            first, last = clip["frames"]
+            source += ["-vf", f"trim=start_frame={first}:end_frame={last + 1},setpts=PTS-STARTPTS"]
+        encode = clip.get("encode", ["-c", "copy"])
+        if "-vf" in encode and "frames" in clip:
+            # One chain: the trim, then the clip's own filters.
+            at = encode.index("-vf")
+            source[-1] += "," + encode[at + 1]
+            encode = encode[:at] + encode[at + 2:]
+        if "bsf" in clip:
+            encode = [*encode, "-bsf:v", clip["bsf"]]
+        command = ["ffmpeg", "-hide_banner", "-v", "error", "-y", *source, *encode, str(partial)]
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode != 0:
+            partial.unlink(missing_ok=True)
+            print(f"{target.name}: FAILED\n{result.stderr}")
+            return 1
+        partial.replace(target)
+        print(f"{target.name}: made" + (f" from {clip['from']}" if "from" in clip else " from FFmpeg's test sources"))
+    return 0
+
+
 # ---------------------------------------------------------------------- run
 
-def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = None, jobs: int = 1) -> int:
+def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = None, jobs: int = 1,
+              synthetic: bool = False) -> int:
     """Runs the cases with `app`, a vml-cli, and keeps what each gives in
     out/<case>.
 
@@ -107,13 +158,30 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
     "args", the case's own where not given, and with `seed_app` (`app` if
     None), so that one version can be held to reading another's saved
     scores."""
-    cases = [case for case in load("cases.json")["cases"] if not names or case["name"] in names]
+    # Named cases, or the synthetic ones, or every one but those (whose clips are made apart).
+    cases = [case for case in load("cases.json")["cases"]
+             if (case["name"] in names if names else case.get("synthetic", False) == synthetic)]
     missing = set(names) - {case["name"] for case in cases}
     if missing:
         print(f"no case called {', '.join(sorted(missing))}")
         return 2
     seeder = str(seed_app or app)
+    # Whole: the app runs from the repository's root, and would write a relative folder's files there.
+    out = out.resolve()
     clips = clips_folder()
+    # A clip not made yet: without it a case exits 4 with either build, and two such runs compare the same.
+    # (A case's other names, a pattern or a file meant to be missing, are not clips.)
+    spec = load("clips.json")
+    made_by = {clip["name"]: "clips --synthetic" if kind == "synthetic" else "clips"
+               for kind in ("clips", "synthetic") for clip in spec[kind]}
+    absent = sorted({name for case in cases
+                     for name in (case["reference"], *case["tests"],
+                                  *(test for seed in case.get("seeds", ()) for test in seed.get("tests", ())))
+                     if name in made_by and not (clips / name).exists()})
+    if absent:
+        print(f"not in {clips}: {', '.join(absent)}\nmake them first: golden.py "
+              + " and golden.py ".join(sorted({made_by[name] for name in absent})))
+        return 2
 
     def run_case(case: dict) -> tuple[list[str], int]:
         """Runs one case: what to print, and how many of its seeds failed."""
@@ -215,12 +283,33 @@ def same_number(a: float, b: float, digits: int | None) -> bool:
     return abs(a - b) <= 10.0 ** -digits * max(abs(a), abs(b))
 
 
+#: What differs between any two runs, whatever the app does: when and how
+#: long each step took, where its files went (each run its own folder and
+#: profile), and which build ran or saved a score. Passed over by `compare`,
+#: in the results JSON and in the saved scores; everything else is held.
+VOLATILE = re.compile(
+    r"^/commit$"
+    r"|^/run/(command_line|started_utc|finished_utc|wall_seconds)(\[|$)"
+    r"|^/profile/(app_data_folder|saved_scores/folder)$"
+    r"|^/videos\[\d+\]/csv$"
+    r"|^/videos\[\d+\]/timings/(started_utc|seconds|paused_seconds"
+    r"|passes\[\d+\]/(seconds|paused_seconds|setup_seconds|fps))$"
+    r"|/black_bars/(source|test)/(found_utc|detection_seconds)$"
+    r"|^/black_bars\.json/boxes\[\d+\]\[\d+\]/(found_utc|seconds)$"
+    r"|/(saved_by|made_by)$")
+
+
 def json_differences(a, b, digits: int | None, where: str = "") -> list[str]:
-    """Where two JSON values differ, as "path: a != b" lines."""
+    """Where two JSON values differ, as "path: a != b" lines, but for the
+    VOLATILE ones."""
+    if VOLATILE.search(where):
+        return []
     if isinstance(a, dict) and isinstance(b, dict):
         lines = []
         for key in dict.fromkeys([*a, *b]):
             if where == "" and key == "version":  # the apps' own versions differ
+                continue
+            if VOLATILE.search(f"{where}/{key}"):
                 continue
             if key not in a or key not in b:
                 lines.append(f"{where}/{key}: only in {'the second' if key not in a else 'the first'}")
@@ -319,13 +408,16 @@ def _json(path: Path):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("clips", help="make the clips")
+    clips = commands.add_parser("clips", help="make the clips")
+    clips.add_argument("--synthetic", action="store_true",
+                       help="make the clips made from FFmpeg's test sources, which need no video")
     run = commands.add_parser("run", help="run the cases")
     run.add_argument("--out", type=Path, required=True, help="the folder for the results")
     run.add_argument("--app", type=Path, required=True, help="the app's vml-cli")
     run.add_argument("--seed-app", type=Path, help="the vml-cli that saves scores first, in the cases that need "
                                                    "saved scores (default: --app)")
     run.add_argument("--case", action="append", default=[], help="run only this case (repeatable)")
+    run.add_argument("--synthetic", action="store_true", help="run the cases of the synthetic clips")
     run.add_argument("--jobs", type=int, default=4, help="cases run at once (default: 4)")
     compare = commands.add_parser("compare", help="hold two runs to each other")
     compare.add_argument("first", type=Path)
@@ -333,9 +425,9 @@ def main() -> int:
     compare.add_argument("--digits", type=int, help="numbers need only agree to this many significant digits")
     args = parser.parse_args()
     if args.command == "clips":
-        return make_clips()
+        return make_synthetic() if args.synthetic else make_clips()
     if args.command == "run":
-        return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs)
+        return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic)
     return compare_runs(args.first, args.second, args.digits)
 
 
