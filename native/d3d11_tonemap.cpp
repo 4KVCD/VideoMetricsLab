@@ -129,9 +129,25 @@ struct Presenter {
     ComPtr<ID3D11Texture2D> copy;
 };
 
+// The window paints itself black (the views' surround, video_surround.h)
+// whenever Windows asks: made, shown again, uncovered. Its swapchain's frames
+// are drawn above that, but whenever none shows (a new swapchain before its
+// first frame; a presenter going and the next not yet there, as when Video
+// Compare's Reference playback is switched), the screen shows these pixels.
+// Left unpainted, they kept whatever was drawn there last: the Videos tab.
 static LRESULT CALLBACK present_window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
-    if (message==WM_ERASEBKGND) return 1;
-    if (message==WM_PAINT) { ValidateRect(window,nullptr); return 0; }
+    if (message==WM_ERASEBKGND) {
+        RECT all={}; GetClientRect(window,&all);
+        FillRect(reinterpret_cast<HDC>(w),&all,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        return 1;
+    }
+    if (message==WM_PAINT) {
+        PAINTSTRUCT paint={};
+        HDC dc=BeginPaint(window,&paint);
+        if (dc) FillRect(dc,&paint.rcPaint,static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        EndPaint(window,&paint);
+        return 0;
+    }
     return DefWindowProcW(window,message,w,l);
 }
 
@@ -205,6 +221,7 @@ extern "C" __declspec(dllexport) void* vmaf_present_create(ID3D11Device* device,
     // Disabled: the mouse is the view's (Windows' hit testing skips it).
     p->window=CreateWindowExW(0,L"VideoMetricsLabNativeVideo",L"",WS_CHILD|WS_VISIBLE|WS_DISABLED|WS_CLIPSIBLINGS,
                               0,0,p->width,p->height,parent,nullptr,module,nullptr);
+    if (p->window) UpdateWindow(p->window);  // black under it at once (present_window_proc), shown or not yet
     ComPtr<IDXGIDevice> dxgi; ComPtr<IDXGIAdapter> adapter; ComPtr<IDXGIFactory2> factory;
     HRESULT hr=p->window?device->QueryInterface(IID_PPV_ARGS(&dxgi)):E_FAIL;
     if (SUCCEEDED(hr)) hr=dxgi->GetAdapter(&adapter);

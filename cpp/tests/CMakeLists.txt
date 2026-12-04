@@ -89,6 +89,13 @@ target_compile_definitions(vml_tests PRIVATE
     VML_FAKE_VSHIP="$<TARGET_FILE:vml_fake_vship>"
     VML_CLI="$<TARGET_FILE:vml-cli>")  # the program isolated work runs in
 
+# Video Compare's presenter window (native/d3d11_tonemap.cpp), on Direct3D
+# 11's software rasteriser: Windows only.
+if(WIN32 AND MSVC)
+    target_sources(vml_tests PRIVATE unit/present_window_test.cpp)
+    target_link_libraries(vml_tests PRIVATE d3d11 d3dcompiler dxgi gdi32 user32)
+endif()
+
 # A program for the process tests to start: it echoes, fails, or sleeps.
 add_executable(vml_test_child unit/test_child.cpp)
 target_link_libraries(vml_test_child PRIVATE vml_compile_options)
