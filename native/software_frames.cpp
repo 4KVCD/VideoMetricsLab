@@ -67,6 +67,7 @@
 #include <deque>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -143,29 +144,52 @@ static_assert(kDav1dI420 == kSplotI420, "dav1d's and splot's layouts");
 Ffmpeg g_av{};
 Dav1d g_dav1d{"dav1d", kDav1dApiMajor};
 SplotCalls g_splot;
-// Errors libavcodec has reported in this process (its log's error level),
-// and the last one's words, for the failure it ends a decoder with.
+// Errors libavcodec has reported in this process (its log's error level)
+// that no one decoder is known to have reported, and the last one's words,
+// for the failure they end every decoder with.
 std::atomic<unsigned> g_ffmpeg_errors{0};
 std::mutex g_last_error_lock;
 std::string g_last_error;
 
-void count_errors(void *, int level, const char *format, va_list arguments) {
+// One decoder's own errors: those its codec context (or a copy of it, which
+// FFmpeg's frame threads decode with) reported, told apart by the context's
+// opaque, which points here. The errors that only mark reference pictures
+// ("mmco: ...") are counted apart, as a start at a recovery point gives them
+// (error_reported). Read and written under g_last_error_lock.
+struct StreamErrors {
+    unsigned all = 0;
+    unsigned not_marking = 0;  // other than "mmco: ..."
+    std::string last;
+};
+// The StreamErrors of the decoders alive, so that a context's opaque is read
+// as one only while it is.
+std::set<const void *> g_streams;
+
+bool marks_references(const char *text) { return strncmp(text, "mmco: ", 6) == 0; }
+
+void count_errors(void *ptr, int level, const char *format, va_list arguments) {
     if (level > AV_LOG_ERROR) return;
     char text[300];
     vsnprintf(text, sizeof text, format, arguments);
     size_t length = strlen(text);
     while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r')) text[--length] = '\0';
-    {
-        std::lock_guard<std::mutex> guard(g_last_error_lock);
-        g_last_error = text;
+    const AVClass *kind = ptr != nullptr ? *static_cast<const AVClass *const *>(ptr) : nullptr;
+    const bool codec = kind != nullptr && kind->class_name != nullptr && strcmp(kind->class_name, "AVCodecContext") == 0;
+    std::lock_guard<std::mutex> guard(g_last_error_lock);
+    if (codec) {
+        void *owner = static_cast<const AVCodecContext *>(ptr)->opaque;
+        if (owner != nullptr && g_streams.count(owner) > 0) {
+            StreamErrors *errors = static_cast<StreamErrors *>(owner);
+            errors->all++;
+            if (!marks_references(text)) errors->not_marking++;
+            errors->last = text;
+            return;
+        }
     }
+    g_last_error = text;
     g_ffmpeg_errors++;
 }
 
-std::string last_ffmpeg_error() {
-    std::lock_guard<std::mutex> guard(g_last_error_lock);
-    return g_last_error;
-}
 bool g_av_ready = false, g_dav1d_ready = false, g_splot_ready = false;
 std::string g_libraries_error = "the decoding libraries were not loaded";
 // Why AV2 is not decoded where splot is not bundled: said to an AV2 video
@@ -306,6 +330,8 @@ struct Decoder : FrameQueue {
     void *dav = nullptr;                   // dav1d's or splot's decoder
     Av2DisplayOrder display_order;         // AV2: the stamps of the units fed, to time its pictures by
     unsigned errors_seen = 0;              // g_ffmpeg_errors when this decoder last looked
+    StreamErrors own_errors;               // its own (count_errors): its codec context's opaque
+    unsigned own_seen = 0;                 // own_errors.all when this decoder last looked
 
     std::vector<Slot> slots;
     std::deque<int> free_slots;
@@ -339,12 +365,34 @@ void unhold(Decoder *d, Slot &slot) {
     slot.held = false;
 }
 
-// Whether libavcodec has reported an error since this decoder last looked:
-// in this stream or the other video's (one process scores one pair), and
-// either way the run is made again through FFmpeg.
+// Whether libavcodec has reported an error since this decoder last looked,
+// which makes the run again through FFmpeg: one of this stream's own, or one
+// no decoder is known to have reported (it may be this stream's).
+//
+// Not the other video's (one process scores one pair): every error was
+// counted for every decoder, so a start at an H.264 Blu-ray's recovery point
+// failed both videos. Nor, before this stream's first picture, the errors
+// that only mark reference pictures: a decoder started at a recovery point is
+// told to drop pictures from before it, which it never had ("mmco: unref short
+// failure", once a start on an interlaced Blu-ray), and the pictures from it
+// on decode exactly (the recovery point says so: h264_opens_cleanly). A
+// picture FFmpeg finds damaged still fails (AV_FRAME_FLAG_CORRUPT).
 bool error_reported(Decoder *d) {
-    if (g_ffmpeg_errors.load() == d->errors_seen) return false;
-    const std::string said = last_ffmpeg_error();
+    std::string said;
+    bool failed = false;
+    {
+        std::lock_guard<std::mutex> queue(d->mutex);
+        std::lock_guard<std::mutex> guard(g_last_error_lock);
+        if (g_ffmpeg_errors.load() != d->errors_seen) {
+            said = g_last_error;
+            failed = true;
+        } else if (d->own_errors.all != d->own_seen) {
+            said = d->own_errors.last;
+            failed = d->own_errors.not_marking > 0 || d->info.displayed > 0;
+            d->own_seen = d->own_errors.all;
+        }
+    }
+    if (!failed) return false;
     d->fail("the decoder found an error in the video" + (said.empty() ? std::string() : ": " + said));
     return true;
 }
@@ -684,6 +732,11 @@ void destroy(Decoder *d) {
         if (slot.frame) g_av.av_frame_free(&slot.frame);
     }
     if (d->codec_context) g_av.avcodec_free_context(&d->codec_context);
+    {
+        // After the context and its threads are gone: none reports for it now.
+        std::lock_guard<std::mutex> guard(g_last_error_lock);
+        g_streams.erase(&d->own_errors);
+    }
     if (d->packet) g_av.av_packet_free(&d->packet);
     if (d->frame) g_av.av_frame_free(&d->frame);
     if (d->dav && d->engine == Engine::dav1d) g_dav1d.close(&d->dav);
@@ -837,6 +890,13 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
             return nullptr;
         }
         d->codec_context = g_av.avcodec_alloc_context3(codec);
+        if (d->codec_context) {
+            // Its errors told from the other video's (count_errors): its frame
+            // threads' copies of the context keep the opaque.
+            d->codec_context->opaque = &d->own_errors;
+            std::lock_guard<std::mutex> guard(g_last_error_lock);
+            g_streams.insert(&d->own_errors);
+        }
         d->packet = g_av.av_packet_alloc();
         d->frame = g_av.av_frame_alloc();
         for (Slot &slot : d->slots) slot.frame = g_av.av_frame_alloc();
