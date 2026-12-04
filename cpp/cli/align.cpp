@@ -212,6 +212,19 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.read_saved = saved.read;
     request.save = saved.save;
     request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
+    if ((arguments.source_lead || arguments.source_lead_near ? 1 : 0) +
+            (arguments.test_lead || arguments.test_lead_near ? 1 : 0) > 1) {
+        print_error("--source-lead and --test-lead cannot both be given: each says where the other video starts.");
+        return exit_usage;
+    }
+    const double fps = reference.fps > 0 ? reference.fps : test.fps;
+    // A lead of 0 frames is no place: the search near the start, as without one.
+    if (arguments.source_lead.value_or(0) > 0 || arguments.source_lead_near) {
+        request.center = -(arguments.source_lead ? *arguments.source_lead
+                                                 : std::llround(*arguments.source_lead_near * fps));
+    } else if (arguments.test_lead.value_or(0) > 0 || arguments.test_lead_near) {
+        request.center = arguments.test_lead ? *arguments.test_lead : std::llround(*arguments.test_lead_near * fps);
+    }
     progress.message("Reference: " + name_of(reference_path) + ", " + format_hms(reference.length_seconds(), 3) +
                      " at " + format_fixed(reference.fps, 3) + " fps");
     progress.message("Test: " + name_of(test_path) + ", " + format_hms(test.length_seconds(), 3) +
@@ -226,6 +239,13 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     } catch (const std::exception& error) {
         print_error(std::string("The alignment check failed: ") + error.what());
         return exit_failed;
+    }
+    if (found.searched_whole) {
+        progress.message("Found by searching the whole reference.");
+    }
+    if (found.whole_search_off) {
+        progress.message("Not found near the start. It may be a part of the reference from further in: give where it "
+                         "starts (--source-lead 8:00, say), or --align-whole-video on to search the whole reference.");
     }
     if (found.from_saved) {
         progress.message("Read from the saved results: checked before.");

@@ -1,5 +1,6 @@
 #include "video_compare_view.h"
 
+#include <QtConcurrent/QtConcurrentRun>
 #include <QEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -13,6 +14,7 @@
 
 #include "i18n.h"
 #include "video_surround.h"
+#include "vml/gpu_frames.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
@@ -767,6 +769,48 @@ void VideoCompareView::set_decoded_videos(int count) {
     }
 }
 
+void VideoCompareView::check_repeats() {
+    // Each file of the comparison not yet asked whether its packets repeat timestamps, asked off this thread;
+    // playing natively, one that does is played again by FFmpeg (restart_decoder), from the frame shown.
+    std::vector<std::filesystem::path> unknown;
+    const auto ask = [&unknown](const std::filesystem::path& path) {
+        if (!timestamps_repeat_known(path) && std::ranges::find(unknown, path) == unknown.end()) {
+            unknown.push_back(path);
+        }
+    };
+    if (comparison_) {
+        ask(comparison_->source_info.path);
+        ask(comparison_->distorted_info.path);
+    }
+    for (const FrameComparison& each : series_) {
+        ask(each.distorted_info.path);
+    }
+    if (unknown.empty() || repeats_check_ != nullptr) {
+        return;  // known, or being asked (asked again when that ends, for any added since)
+    }
+    repeats_check_ = new QFutureWatcher<bool>(this);
+    connect(repeats_check_, &QFutureWatcher<bool>::finished, this, [this] {
+        const bool found = repeats_check_->result();
+        repeats_check_->deleteLater();
+        repeats_check_ = nullptr;
+        if (found) {
+            log_playback("a video's packets repeat timestamps: played again, its frames counted");
+        }
+        if (found && comparison_) {
+            restart_decoder(is_playing_);
+        } else {
+            check_repeats();  // any added meanwhile
+        }
+    });
+    repeats_check_->setFuture(QtConcurrent::run([ffmpeg = ffmpeg_(), unknown] {
+        bool any = false;
+        for (const std::filesystem::path& path : unknown) {
+            any = timestamps_repeat_early(ffmpeg, path) || any;
+        }
+        return any;
+    }));
+}
+
 void VideoCompareView::restart_decoder(bool realtime) {
     // Starts playback again from the frame shown: natively where it can,
     // else with FFmpeg.
@@ -776,6 +820,11 @@ void VideoCompareView::restart_decoder(bool realtime) {
     QString reason;
 #ifdef VML_NATIVE_PLAYBACK
     std::optional<NativePool::Parts> parts;
+    // A video whose packets repeat timestamps: the native player counts its frames from its start, where
+    // their times would place two pictures on one time (FfmpegNativeVideo's always_counted_). Known here only
+    // once asked: the files are asked off this thread (check_repeats, and as each video is read), which starts
+    // playback again where one does.
+    check_repeats();
     if (const std::optional<std::string> problem = native_playback_problem(*comparison_, colors_)) {
         reason = QString::fromStdString(*problem);
     } else if (!NativePool::loaded()) {

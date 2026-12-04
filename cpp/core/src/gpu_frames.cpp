@@ -14,6 +14,7 @@
 #include <future>
 #include <limits>
 #include <map>
+#include <sstream>
 #include <mutex>
 #include <new>
 #include <numeric>
@@ -72,7 +73,7 @@ namespace {
 // packets need nothing, and FFV1's configuration goes to its decoder
 // separately (configuration()).
 //
-// HEVC's and VVC's packets are given decode times that count up from far
+// H.264's, HEVC's and VVC's packets are given decode times that count up from far
 // below any presentation time (setts). Matroska stores presentation times
 // only, and FFmpeg's demuxer gives most of a VVC stream's packets decode
 // times equal to their presentation times, out of order, and the rest none;
@@ -89,7 +90,7 @@ struct Codec {
     bool gpu;
 };
 constexpr Codec codecs[] = {
-    {"h264", 4, "h264_mp4toannexb", true},
+    {"h264", 4, "h264_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
     {"hevc", 8, "hevc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", true},
     {"av1", 11, "", true},
     {"vvc", 100, "vvc_mp4toannexb,setts=pts=PTS:dts=N-1000000000", false},
@@ -983,7 +984,7 @@ private:
         // the previous one, and the presentation time with it). It is caught
         // here, with the packet, because FFmpeg's warning about it can come
         // only after a run that stopped early has already used the packet.
-        // Codecs copied with made-up decode times (setts: HEVC, VVC) never
+        // Codecs copied with made-up decode times (setts: H.264, HEVC, VVC) never
         // have one.
         const long long dts = listing_int(fields[1]);
         if (dts != no_pts) {
@@ -1532,6 +1533,143 @@ std::optional<std::string> decoder_here(const std::optional<std::string>& hwacce
     return decoder && !decoder->library.empty() ? std::optional(std::string(decoder->name)) : std::nullopt;
 }
 
+namespace {
+
+std::mutex refused_mutex;
+std::set<std::pair<std::filesystem::path, std::filesystem::path>>& refused_pairs() {
+    static std::set<std::pair<std::filesystem::path, std::filesystem::path>> pairs;
+    return pairs;
+}
+
+}  // namespace
+
+namespace {
+
+std::mutex repeats_mutex;
+std::map<std::filesystem::path, bool>& repeats_known() {
+    static std::map<std::filesystem::path, bool> known;
+    return known;
+}
+
+}  // namespace
+
+std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
+    const std::lock_guard lock(repeats_mutex);
+    const auto found = repeats_known().find(file);
+    return found == repeats_known().end() ? std::nullopt : std::optional(found->second);
+}
+
+void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
+    const std::lock_guard lock(repeats_mutex);
+    repeats_known()[file] = repeats;
+}
+
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file) {
+    std::mutex& mutex = repeats_mutex;
+    std::map<std::filesystem::path, bool>& known = repeats_known();
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto found = known.find(file); found != known.end()) {
+            return found->second;
+        }
+    }
+    // ffprobe's packet listing, of the times as stored. Given FFmpeg (Video Compare and stills have only it),
+    // the ffprobe beside it; with none there, FFmpeg's framecrc of a stream copy ("stream, dts, pts, duration,
+    // size, crc" a packet), whose muxing may have mended some of them. The video stream the app reads (V: not
+    // cover art).
+    std::string tool = ffprobe;
+    const std::filesystem::path given = platform::path_from_text(ffprobe);
+    const std::string program = ascii_lower(platform::path_text(given.stem()));
+    if (program.find("ffprobe") == std::string::npos && program.find("ffmpeg") != std::string::npos) {
+        std::string stem = platform::path_text(given.stem());
+        stem.replace(ascii_lower(stem).find("ffmpeg"), 6, "ffprobe");
+        const std::filesystem::path beside =
+            given.parent_path() / platform::path_from_text(stem + platform::path_text(given.extension()));
+        std::error_code missing;
+        if (given.has_parent_path() ? std::filesystem::exists(beside, missing)
+                                    : platform::find_on_path(platform::path_text(beside)).has_value()) {
+            tool = platform::path_text(beside);
+        }
+    }
+    const bool probe = ascii_lower(platform::path_text(platform::path_from_text(tool).stem())).find("ffprobe") !=
+                       std::string::npos;
+    const std::vector<std::string> command =
+        probe ? std::vector<std::string>{tool, "-v", "error", "-select_streams", std::string(video_stream),
+                                         "-read_intervals", "%+#240", "-show_entries", "packet=pts", "-of", "csv=p=0",
+                                         input_path(file)}
+              : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
+                                         "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
+                                         "framecrc", "-"};
+    const std::optional<platform::ProcessOutput> output = platform::finished_program(command, std::chrono::seconds(20));
+    if (!output || output->exit_code != 0) {
+        return false;  // no answer: asked again next time, not remembered as one
+    }
+    std::vector<long long> times;
+    std::istringstream lines(output->standard_output);
+    for (std::string line; std::getline(lines, line);) {
+        if (!probe) {
+            if (line.starts_with("#")) {
+                continue;
+            }
+            // The third field: the packet's presentation time.
+            std::size_t at = 0;
+            for (int field = 0; field < 2 && at != std::string::npos; ++field) {
+                at = line.find(',', at);
+                at = at == std::string::npos ? at : at + 1;
+            }
+            if (at == std::string::npos) {
+                continue;
+            }
+            const std::size_t end = line.find(',', at);
+            line = line.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        }
+        const std::string_view value = python_strip(line);
+        if (value.empty() || !std::all_of(value.begin(), value.end(), [](char c) {
+                return (c >= '0' && c <= '9') || c == '-';
+            })) {
+            continue;  // N/A: a raw stream's, or a packet without one
+        }
+        const long long time = std::stoll(std::string(value));
+        if (time != std::numeric_limits<long long>::min()) {  // framecrc's way of saying none
+            times.push_back(time);
+        }
+    }
+    // A time repeated where a frame's time is missing beside it: two pictures put on one time and the next
+    // time left empty, as a broken stream copy leaves them. Not two fields of a picture coded apart, which
+    // share a time with none missing, nor a variable frame rate, which repeats none.
+    std::ranges::sort(times);
+    bool repeats = false;
+    const auto distinct_end = std::unique(times.begin(), times.end());
+    const auto repeated = static_cast<long long>(times.size()) - (distinct_end - times.begin());
+    if (repeated > 0 && distinct_end - times.begin() >= 3) {
+        std::vector<long long> gaps;
+        for (auto it = times.begin(); it + 1 != distinct_end; ++it) {
+            gaps.push_back(*(it + 1) - *it);
+        }
+        std::vector<long long> sorted_gaps = gaps;
+        std::ranges::nth_element(sorted_gaps, sorted_gaps.begin() + static_cast<std::ptrdiff_t>(sorted_gaps.size() / 2));
+        const long long usual = sorted_gaps[sorted_gaps.size() / 2];
+        repeats = usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
+    }
+    const std::lock_guard lock(mutex);
+    known[file] = repeats;
+    return repeats;
+}
+
+bool says_timestamps_repeat(std::string_view message) {
+    return message.find("packets repeat timestamps") != std::string_view::npos;
+}
+
+void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    const std::lock_guard lock(refused_mutex);
+    refused_pairs().emplace(source, distorted);
+}
+
+bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    const std::lock_guard lock(refused_mutex);
+    return refused_pairs().contains({source, distorted});
+}
+
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding) {
     std::vector<std::string> decoders;
     for (const std::optional<std::string>& accel : {decoding.source, decoding.distorted}) {
@@ -1782,7 +1920,7 @@ std::string failed(const std::string& failure, bool repeat_involved) {
 
 }  // namespace
 
-void PictureChecks::fed(long long pts, bool discard) {
+void PictureChecks::fed(long long pts, bool discard, bool optional) {
     const std::lock_guard lock(mutex_);
     if (waiting_.contains(pts)) {
         repeated_.insert(pts);
@@ -1791,6 +1929,9 @@ void PictureChecks::fed(long long pts, bool discard) {
     ++fed_count_;
     if (discard) {
         discard_.insert(pts);
+    }
+    if (optional) {
+        optional_.insert(pts);
     }
 }
 
@@ -1806,6 +1947,12 @@ bool PictureChecks::take(long long pts) {
         // (the second picture of one fails above), so it is why the
         // pictures and packets part.
         const bool repeat_involved = !repeated_.empty() && *repeated_.begin() <= pts;
+        // Optional pictures stamped before this one that didn't come won't: passed over.
+        while (!waiting_.empty() && *waiting_.begin() < pts && optional_.contains(*waiting_.begin())) {
+            optional_.erase(optional_.find(*waiting_.begin()));
+            waiting_.erase(waiting_.begin());
+            ++dropped_count_;
+        }
         // An earlier-stamped packet is waiting only if it was fed, so its
         // picture was due before this one. A packet fed after this picture
         // came out would come out of order, which fails above.
@@ -1818,6 +1965,9 @@ bool PictureChecks::take(long long pts) {
             throw GpuDecodeFailedError(failed(decoder_ + " gave pictures the packets do not have", repeat_involved));
         }
         waiting_.erase(waiting_.begin());  // one of them: erase(pts) would take every packet of a repeated one
+        if (const auto found = optional_.find(pts); found != optional_.end()) {
+            optional_.erase(found);
+        }
         discarded = discard_.contains(pts);
     }
     ++shown_count_;
@@ -1832,7 +1982,8 @@ std::optional<long long> PictureChecks::earliest_waiting() {
 
 void PictureChecks::check_end() {
     const std::lock_guard lock(mutex_);
-    if (shown_count_ != fed_count_) {
+    // Optional pictures still waiting at the end never came: as many as are left.
+    if (shown_count_ + dropped_count_ + static_cast<long long>(optional_.size()) != fed_count_) {
         // A repeated timestamp's packets cannot all have had their pictures
         // (the second fails take), so one is among those missing.
         throw GpuDecodeFailedError(failed(decoder_ + " gave " + std::to_string(shown_count_) + " pictures for " +
@@ -1964,12 +2115,166 @@ const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::strin
     return proved.try_emplace(file, grid).first->second;
 }
 
-// Whether a packet's picture needs none before it. H.264's keyframes may be
-// recovery points, which do: only its IDR pictures. HEVC's and VVC's random
-// access pictures don't; the leading pictures that follow them are before the
-// range (seek_seconds) and LeadingPictures passes them over.
+// An H.264 NAL unit's payload (after its header byte) with its emulation prevention bytes taken out.
+std::vector<std::uint8_t> rbsp_of(const std::uint8_t* data, std::size_t size) {
+    std::vector<std::uint8_t> out;
+    out.reserve(size);
+    int zeros = 0;
+    for (std::size_t i = 0; i < size; ++i) {
+        if (zeros >= 2 && data[i] == 3) {
+            zeros = 0;  // 00 00 03: the 03 is not the stream's
+            continue;
+        }
+        zeros = data[i] == 0 ? zeros + 1 : 0;
+        out.push_back(data[i]);
+    }
+    return out;
+}
+
+// Reads an RBSP's bits: fixed-width and Exp-Golomb. Past the end, reads fail (ok() false).
+class BitReader {
+public:
+    explicit BitReader(const std::vector<std::uint8_t>& bytes) : bytes_(bytes) {}
+    std::uint32_t bit() {
+        if (at_ >= bytes_.size() * 8) {
+            failed_ = true;
+            return 0;
+        }
+        const std::uint32_t value = (bytes_[at_ / 8] >> (7 - at_ % 8)) & 1U;
+        ++at_;
+        return value;
+    }
+    std::uint32_t ue() {
+        int zeros = 0;
+        while (bit() == 0) {
+            if (failed_ || ++zeros > 31) {
+                failed_ = true;
+                return 0;
+            }
+        }
+        std::uint32_t value = 0;
+        for (int i = 0; i < zeros; ++i) {
+            value = (value << 1) | bit();
+        }
+        return (1U << zeros) - 1 + value;
+    }
+    bool ok() const { return !failed_; }
+
+private:
+    const std::vector<std::uint8_t>& bytes_;
+    std::size_t at_ = 0;
+    bool failed_ = false;
+};
+
+// The NAL units of an Annex B packet: each one's start (its header byte) and size.
+std::vector<std::pair<std::size_t, std::size_t>> nal_units(const std::vector<std::uint8_t>& packet) {
+    std::vector<std::size_t> starts;
+    for (std::size_t at = 0; at + 3 <= packet.size(); ++at) {
+        if (packet[at] == 0 && packet[at + 1] == 0 && packet[at + 2] == 1) {
+            starts.push_back(at + 3);
+            at += 2;
+        }
+    }
+    std::vector<std::pair<std::size_t, std::size_t>> units;
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        std::size_t end = i + 1 < starts.size() ? starts[i + 1] - 3 : packet.size();
+        while (end > starts[i] && packet[end - 1] == 0) {
+            --end;  // the next start code's leading zero (00 00 00 01), or trailing zeros
+        }
+        if (end > starts[i]) {
+            units.emplace_back(starts[i], end - starts[i]);
+        }
+    }
+    return units;
+}
+
+}  // namespace
+
+bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet) {
+    constexpr int sei = 6, recovery_point = 6, h264_slice = 1, h264_idr = 5;
+    for (const auto& [start, size] : nal_units(packet)) {
+        const int type = packet[start] & 0x1f;
+        if (type == h264_slice || type == h264_idr) {
+            return false;  // only an SEI before the picture's first slice is its own
+        }
+        if (type != sei) {
+            continue;
+        }
+        const std::vector<std::uint8_t> rbsp = rbsp_of(packet.data() + start + 1, size - 1);
+        std::size_t at = 0;
+        while (at < rbsp.size() && rbsp[at] != 0x80) {  // 0x80: the RBSP's trailing bits
+            int payload_type = 0;
+            while (at < rbsp.size() && rbsp[at] == 0xff) {
+                payload_type += 255;
+                ++at;
+            }
+            if (at >= rbsp.size()) {
+                break;
+            }
+            payload_type += rbsp[at++];
+            std::size_t payload_size = 0;
+            while (at < rbsp.size() && rbsp[at] == 0xff) {
+                payload_size += 255;
+                ++at;
+            }
+            if (at >= rbsp.size()) {
+                break;
+            }
+            payload_size += rbsp[at++];
+            if (payload_size > rbsp.size() - at) {
+                break;
+            }
+            if (payload_type == recovery_point) {
+                const std::vector<std::uint8_t> payload(rbsp.begin() + static_cast<std::ptrdiff_t>(at),
+                                                        rbsp.begin() + static_cast<std::ptrdiff_t>(at + payload_size));
+                BitReader bits(payload);
+                const std::uint32_t frames = bits.ue();
+                const std::uint32_t exact = bits.bit();
+                const std::uint32_t broken = bits.bit();
+                return bits.ok() && frames == 0 && exact == 1 && broken == 0;
+            }
+            at += payload_size;
+        }
+    }
+    return false;
+}
+
+bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet) {
+    constexpr int h264_slice = 1, h264_idr = 5;
+    for (const auto& [start, size] : nal_units(packet)) {
+        const int type = packet[start] & 0x1f;
+        if (type == h264_idr) {
+            return true;
+        }
+        if (type == h264_slice) {
+            // Its first slice's type (7.3.3: first_mb_in_slice, then slice_type): I (2, 7) or SI (4, 9).
+            const std::vector<std::uint8_t> rbsp =
+                rbsp_of(packet.data() + start + 1, std::min<std::size_t>(size - 1, 16));
+            BitReader bits(rbsp);
+            bits.ue();
+            const std::uint32_t slice_type = bits.ue();
+            const bool intra = bits.ok() && (slice_type % 5 == 2 || slice_type % 5 == 4);
+            return intra && h264_exact_recovery_point(packet);
+        }
+    }
+    return false;
+}
+
+namespace {
+
+// Whether a packet's picture needs none before it, for the pictures from it on in display order. H.264's: an
+// IDR picture, or an I picture with a recovery point that says the pictures from it on in output order decode
+// exactly (h264_opens_cleanly: a Blu-ray's keyframes, which are not IDR pictures). The pictures fed after such
+// an I picture but shown before it may refer to pictures before it, as an HEVC CRA's RASL pictures do: FFmpeg's
+// decoder and the GPU's drop them, and the checks let them (PictureChecks' optional); any that come out are
+// before the range, and passed over (skip_after_seek, FFmpeg's trim). HEVC's and VVC's random access pictures
+// need none; the leading pictures that follow them are before the range (seek_seconds) and LeadingPictures
+// passes them over.
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
-    constexpr int h264_slice = 1, h264_idr = 5, vvc_first_idr = 7;
+    if (codec == "h264") {
+        return h264_opens_cleanly(packet);
+    }
+    constexpr int vvc_first_idr = 7;
     if (codec == "vvc") {
         const std::optional<int> picture = vvc_picture(packet);
         return picture && *picture >= vvc_first_idr && *picture <= vvc_unit::cra;
@@ -1978,12 +2283,7 @@ bool opens_without_earlier_pictures(std::string_view codec, const std::vector<st
         if (packet[at] != 0 || packet[at + 1] != 0 || packet[at + 2] != 1) {
             continue;
         }
-        if (codec == "h264") {
-            const int type = packet[at + 3] & 0x1f;
-            if (type == h264_idr || type == h264_slice) {
-                return type == h264_idr;
-            }
-        } else {
+        {
             const int type = hevc_unit::type_of(packet[at + 3]);
             if (type <= hevc_unit::last_picture && hevc_unit::layer_of(packet[at + 3], packet[at + 4]) == 0) {
                 return type >= hevc_unit::first_random_access && type <= hevc_unit::cra;
@@ -2175,6 +2475,7 @@ bool says_the_file_is_unsuited(std::string_view said) {
 
 struct GpuFrameStream::State {
     std::optional<RangeSeek> seek;
+    std::string codec;  // the plan's
     std::optional<Picture> first_in_range;  // skip_after_seek's, for next() to give
 
     explicit State(std::string_view backend_name)
@@ -2239,9 +2540,17 @@ struct GpuFrameStream::State {
             std::vector<std::uint8_t> data;
             long long pts = 0;
             int flags = 0;
+            // An H.264 stream sought to an I picture with a recovery point (h264_opens_cleanly): the packets
+            // after it in decode order stamped before it are its leading pictures, which may refer to pictures
+            // before the seek and which the decoders may drop; they come out, if at all, before the range.
+            const bool leading_may_drop = seek.has_value() && codec == "h264";
+            std::optional<long long> first_pts;
             while (reader->next(data, pts, flags)) {
                 if (!(flags & no_picture_flag)) {
-                    checks.fed(pts, (flags & discard_flag) != 0);
+                    if (!first_pts) {
+                        first_pts = pts;
+                    }
+                    checks.fed(pts, (flags & discard_flag) != 0, leading_may_drop && pts < *first_pts);
                 }
                 if (library->push(decoder_handle, data.data(), static_cast<int>(data.size()), pts) != 0) {
                     return;  // a decoder error, or a close: next() reports it
@@ -2290,6 +2599,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     state.software_only = plan.software_only;
     std::vector<std::string> reader_options = plan.untimed ? info.input_options() : std::vector<std::string>();
     state.seek = plan.seek;
+    state.codec = plan.codec;
     if (plan.seek) {
         reader_options.insert(reader_options.end(), {"-copyts", "-ss", format_fixed(plan.seek->start, 9)});
     }
@@ -2412,7 +2722,9 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
                 discarded = state.checks.take(pts);
             } catch (const GpuDecodeFailedError& error) {
                 release(slot);
-                throw GpuDecodeFailedError(error.what(), state.backend, state.backend != software_decoder);
+                // Repeated timestamps are the file's: the GPU's decoding stays trusted.
+                throw GpuDecodeFailedError(error.what(), state.backend,
+                                           state.backend != software_decoder && !says_timestamps_repeat(error.what()));
             }
             if (!discarded) {
                 return Picture{slot, pts};
@@ -2426,7 +2738,8 @@ std::optional<GpuFrameStream::Picture> GpuFrameStream::next_picture(const Cancel
             try {
                 state.checks.check_end();
             } catch (const GpuDecodeFailedError& error) {
-                throw GpuDecodeFailedError(error.what(), state.backend, state.backend != software_decoder);
+                throw GpuDecodeFailedError(error.what(), state.backend,
+                                           state.backend != software_decoder && !says_timestamps_repeat(error.what()));
             }
             return std::nullopt;
         }

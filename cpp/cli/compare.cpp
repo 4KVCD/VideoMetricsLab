@@ -438,6 +438,8 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
     }
     options.source_lead_frames = arguments.source_lead.value_or(0);
     options.test_lead_frames = arguments.test_lead.value_or(0);
+    options.source_lead_near = arguments.source_lead_near.value_or(0.0);
+    options.test_lead_near = arguments.test_lead_near.value_or(0.0);
     if (arguments.source_crop || arguments.test_crop) {
         options.crop_mode = CropMode::manual;
         options.manual_source_crop = arguments.source_crop.value_or(CropEdges{});
@@ -1680,11 +1682,14 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     }
     std::optional<ComparisonEntry> aligned;
     const bool aligning = arguments_.align.empty() ? settings_.align_by_content : arguments_.align == "on";
-    // Leads given (--source-lead, --test-lead) say how the two line up: no check.
-    if (aligning && progress_ != nullptr && !arguments_.source_lead && !arguments_.test_lead &&
-        !entry.options.has_lead() &&
-        needs_alignment_check(source_, *video.info, entry.options.compared_range(),
-                              entry.options.resample_test.has_value())) {
+    // Leads given in frames (--source-lead, --test-lead) say how the two line up: no check. A lead given as a
+    // time says roughly where: checked around it, whatever the lengths and --align, as asked.
+    const bool near = entry.options.lead_center(source_.fps).has_value();
+    if (progress_ != nullptr && !entry.options.resample_test &&
+        (near ? entry.options.compared_range().whole()
+              : aligning && !arguments_.source_lead && !arguments_.test_lead && !entry.options.has_lead() &&
+                    needs_alignment_check(source_, *video.info, entry.options.compared_range(),
+                                          entry.options.resample_test.has_value()))) {
         aligned = aligned_entry(video, entry, ffmpeg);
         if (!aligned) {
             return std::nullopt;
@@ -1723,6 +1728,7 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     request.save = save_;
     request.whole_reads =
         arguments_.align_whole_video ? *arguments_.align_whole_video == "on" : settings_.align_whole_video;
+    request.center = entry.options.lead_center(source_.fps);
     // Ends with the check, whichever way: back outside the run.
     struct InRun {
         std::atomic<RunStage>* stage;
@@ -1765,6 +1771,11 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
             return common;
         }
         video.error = found.message;
+        if (found.whole_search_off) {
+            video.error += " It may be a part of the reference from further in: give where it starts in the "
+                           "reference (--source-lead 8:00, say), or --align-whole-video on to search the whole "
+                           "reference.";
+        }
         // Not sure, but what matched matched from the start: the user may score the common length.
         if (const std::optional<ComparedRange> anyway =
                 common_length_range(found.alignment, source_, *video.info)) {
@@ -2978,7 +2989,19 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             progress->problem(*problem);
         }
     }
-    if ((arguments.source_lead || arguments.test_lead) && !arguments.resolution_tests.empty()) {
+    const bool near_lead = arguments.source_lead_near || arguments.test_lead_near;
+    if (near_lead && (arguments.source_lead_near ? 1 : 0) + (arguments.test_lead_near ? 1 : 0) +
+                             (arguments.source_lead ? 1 : 0) + (arguments.test_lead ? 1 : 0) > 1) {
+        print_error("A lead given as a time cannot go with another lead: it says where the test video starts, and "
+                    "lining them up finds both leads.");
+        return exit_usage;
+    }
+    if (near_lead && (arguments.duration_ms || arguments.range_ms || arguments.frames)) {
+        print_error("A lead given as a time cannot go with a range: it says where the test video starts, and lining "
+                    "them up sets the range. Give the lead in frames to score a range of your own.");
+        return exit_usage;
+    }
+    if ((arguments.source_lead || arguments.test_lead || near_lead) && !arguments.resolution_tests.empty()) {
         print_error("--source-lead and --test-lead cannot be given with --resolution-test: a resolution test has one "
                     "video, the reference.");
         return exit_usage;

@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include "vml/geometry.h"
 #include "vml/pair_alignment.h"
 
 namespace vml {
@@ -130,6 +131,43 @@ VideoInfo video_of(double seconds, long long frames = 0) {
     info.duration = seconds;
     info.nb_frames = frames;
     return info;
+}
+
+// A sample cut from far into the reference (a 30 s clip from minute 8, say): the search near the start can't
+// reach it; the whole reference, searched, gives its place, and the search around there finds the frame and
+// scores the sample. With its lead given by hand instead, the frames both have after it are scored.
+TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
+    const Video reference = film(0, 3000);
+    const Video test = film(1800, 300);
+    EXPECT_NE(align(reference, test).outcome, Alignment::Outcome::offset);  // offsets up to 2 s: not reached
+    EXPECT_TRUE(may_be_a_sample(fps, 3000, 300, small_options()));
+    EXPECT_FALSE(may_be_a_sample(fps, 400, 390, small_options()));
+    const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width, int height,
+                                         const std::function<bool(const Fingerprints&)>& enough,
+                                         const std::function<void(double)>&) {
+        return read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
+    };
+    const std::vector<long long> places = find_in_reference(read_each(reader), fps, 3000, 300, CancelToken());
+    ASSERT_FALSE(places.empty());
+    EXPECT_EQ(places.front(), -1800);
+    const Alignment found = align_with(read_each(reader), fps, 3000, 300, 32, 18, small_options(), CancelToken(), {},
+                                       {}, places.front() + 7);  // roughly there, as a lead typed as a time
+    EXPECT_EQ(found.outcome, Alignment::Outcome::offset) << alignment_message(found);
+    EXPECT_EQ(found.offset, -1800);
+    EXPECT_EQ(found.common_frames, 300);
+    EXPECT_TRUE(part_of_reference(found));
+    EXPECT_EQ(alignment_message(found),
+              "A part of the reference, from its 0:03:00.000 (frame 1800): that part is scored: 0:00:30.000.");
+
+    const std::optional<ComparedRange> by_hand = lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{},
+                                                                   1800, 0);
+    ASSERT_TRUE(by_hand);
+    EXPECT_EQ(by_hand->start, 1800);
+    EXPECT_EQ(by_hand->end, 2100);
+    EXPECT_TRUE(by_hand->in_frames);
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{}, 0, 0));  // no lead
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{1800, 2000, true}, 1800, 0));
+    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(120.0), ComparedRange{}, 1800, 0));  // as long
 }
 
 TEST(ContentAlignment, ALongerReferenceIsAlignedAtZeroAndItsCommonLengthScored) {

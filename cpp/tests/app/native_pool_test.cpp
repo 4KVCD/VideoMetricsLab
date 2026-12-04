@@ -548,4 +548,54 @@ TEST_F(NativePoolTest, ASoundWhosePrerollTimedOutIsTriedAgain) {
     EXPECT_EQ(sound_->calls.front(), (std::pair<std::string, int>{"seek", 4000}));
 }
 
+// A jump (a worst frame, a frame typed) seeks the pair to be shown first; the
+// other test videos are sought once it is there. Sought with it, they shared
+// the GPU's decoder, and a jump among three test videos took nearly twice
+// as long. One of them chosen before then is sought at once.
+TEST_F(NativePoolTest, AJumpSeeksThePairShownFirstAndTheOtherTestVideosOnceItIsShown) {
+    pool_ = make_pool(3);
+    source_frames(*pool_) = {{10, frame()}};
+    frames(*pool_, "d:0") = {{10, frame()}};
+    ASSERT_TRUE(choose_pair(*pool_, 10));
+    pool_->poll();  // the other test videos start once a pair is shown
+    ASSERT_EQ(videos_.size(), 4U);
+    ASSERT_EQ(sides_[0], FrameSide::source);
+    for (FakeVideo* video : videos_) {
+        video->sought.clear();
+    }
+    const auto at = [](double seconds) {
+        auto made = std::make_shared<NativeFrame>();
+        made->width = 16;
+        made->height = 12;
+        made->time_ns = static_cast<std::int64_t>(seconds * 1e9);
+        return NativeFramePtr(made);
+    };
+    pool_->seek(2000);  // frame 50
+    EXPECT_EQ(videos_[0]->sought, std::vector<int>{1960});  // one frame early
+    EXPECT_EQ(videos_[1]->sought, std::vector<int>{1960});
+    EXPECT_TRUE(videos_[2]->sought.empty());
+    EXPECT_TRUE(videos_[3]->sought.empty());
+    videos_[2]->pulls = 0;
+    pool_->poll();  // the pair's frames not there yet: the others still wait, their frames not taken
+    EXPECT_TRUE(videos_[2]->sought.empty());
+    EXPECT_EQ(videos_[2]->pulls, 0);
+    videos_[0]->queue = {at(2.0)};
+    videos_[1]->queue = {at(2.0)};
+    pool_->poll();
+    EXPECT_EQ(shown_frame(*pool_), 50);
+    EXPECT_EQ(videos_[2]->sought, std::vector<int>{1960});
+    EXPECT_EQ(videos_[3]->sought, std::vector<int>{1960});
+    // Another jump, and a test video not shown chosen before the pair is there.
+    for (FakeVideo* video : videos_) {
+        video->sought.clear();
+    }
+    pool_->seek(4000);  // frame 100
+    EXPECT_TRUE(videos_[2]->sought.empty());
+    pool_->sync(1);
+    // The one chosen is sought now; the other still waits for the pair.
+    const std::vector<int>& a = videos_[2]->sought;
+    const std::vector<int>& b = videos_[3]->sought;
+    EXPECT_TRUE((a == std::vector<int>{3960} && b.empty()) || (b == std::vector<int>{3960} && a.empty()));
+}
+
 }  // namespace vml::app

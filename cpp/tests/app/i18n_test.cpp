@@ -97,7 +97,8 @@ TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {
         "scored: 2:22:06.000.",
         "Starts 11.0 s earlier than the reference and lines up after that, but its pictures differ more than an "
         "encode's would: another release, it seems, so the scores compare the two masters. The common length is "
-        "scored: 0:11:59.000."};
+        "scored: 0:11:59.000.",
+        "A part of the reference, from its 0:08:00.042 (frame 11509): that part is scored: 0:00:30.030."};
     for (const Language& language : languages()) {
         if (language.code == "en" || language.code == long_text_language) {
             continue;
@@ -106,7 +107,8 @@ TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {
         for (const std::string& line : lines) {
             const std::string said = tr_message(QString::fromStdString(line)).toStdString();
             EXPECT_NE(said, line) << language.code.toStdString() << ": not translated: " << line;
-            for (const char* time : {"0:00:18.0", "1:35:19.0", "0:01:51.0", "1:45:00.0", "11.0", "0:11:59.000"}) {
+            for (const char* time : {"0:00:18.0", "1:35:19.0", "0:01:51.0", "1:45:00.0", "11.0", "0:11:59.000",
+                                     "0:08:00.042", "11509"}) {
                 if (line.find(time) != std::string::npos) {
                     EXPECT_NE(said.find(time), std::string::npos) << language.code.toStdString() << ": " << said;
                 }

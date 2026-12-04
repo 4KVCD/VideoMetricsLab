@@ -82,6 +82,7 @@ struct RowAlignment {
     QString error;                       // failed: why
     CropChoice crops;                    // the black bars it was checked with
     bool whole_reads = true;             // Settings' align_whole_video it was checked with
+    std::optional<long long> center;     // the place it was looked for around (a lead typed as a time)
     // Stopped for a run (start_alignment_checks), not by the user's Cancel:
     // started again once the run ends.
     bool waiting_for_run = false;

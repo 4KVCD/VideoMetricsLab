@@ -228,10 +228,29 @@ void MainWindow::on_panel_field_edited(const QString& field) {
             } else {
                 target.range_end = panel.range_end;
             }
-        } else if (field == "source_lead_frames") {
-            target.source_lead_frames = target.resample_test ? 0 : panel.source_lead_frames;
-        } else if (field == "test_lead_frames") {
-            target.test_lead_frames = target.resample_test ? 0 : panel.test_lead_frames;
+        } else if (field == "source_lead_frames" || field == "test_lead_frames") {
+            // One side's lead, in frames or as a time. A time is where the test starts, roughly: lining up
+            // finds both leads from it, so it clears the other side's; the same time typed again keeps the
+            // frames found for it.
+            const bool source = field == "source_lead_frames";
+            long long& frames = source ? target.source_lead_frames : target.test_lead_frames;
+            double& near = source ? target.source_lead_near : target.test_lead_near;
+            const long long panel_frames = source ? panel.source_lead_frames : panel.test_lead_frames;
+            const double panel_near = source ? panel.source_lead_near : panel.test_lead_near;
+            if (target.resample_test) {
+                frames = 0;
+                near = 0.0;
+            } else if (panel_near > 0) {
+                if (panel_near != near) {
+                    target.source_lead_frames = 0;
+                    target.test_lead_frames = 0;
+                }
+                (source ? target.test_lead_near : target.source_lead_near) = 0.0;
+                near = panel_near;
+            } else {
+                frames = panel_frames;
+                near = 0.0;
+            }
         } else if (field == "scale_algorithm") {
             target.scale_algorithm = panel.scale_algorithm;
         } else if (field == "scale_direction") {
@@ -314,7 +333,9 @@ void MainWindow::on_panel_field_edited(const QString& field) {
             }
         }
     }
-    if (filled || (unit_switched && !panel_target_rows_.empty())) {
+    // A lead as a time clears the other side's: the panel shows it.
+    const bool lead = field == "source_lead_frames" || field == "test_lead_frames";
+    if (!panel_target_rows_.empty() && (filled || unit_switched || lead)) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
     const std::vector<int> changed = execution_only ? std::vector<int>() : applied;

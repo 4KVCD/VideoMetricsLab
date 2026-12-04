@@ -34,6 +34,11 @@ struct PairAlignmentRequest {
     // from the middle isn't lined up (WholeReadNeeded), and nothing is saved.
     // A result saved before is still taken: it costs no read.
     bool whole_reads = true;
+    // Where the test starts in the reference, as given roughly (a lead typed as a time): the offset (test
+    // minus reference) the search is centred on, refined there frame by frame. None: the search starts at
+    // 0, and a test far shorter than the reference that isn't found near its start is looked for in the
+    // whole reference (find_in_reference), where whole_reads allows reading it whole.
+    std::optional<long long> center;
     AlignmentOptions options;
 };
 
@@ -47,6 +52,11 @@ struct PairAlignment {
     std::string message;  // alignment_message
     // Each video's lead, with `common`: both 0 for aligned (alignment_leads).
     AlignmentLeads leads;
+    // Found by searching the whole reference (find_in_reference), not near its start or a given place.
+    bool searched_whole = false;
+    // Not found near the start, and far shorter than the reference: it may be a part of it from further in,
+    // which wasn't searched for, whole reads being off (PairAlignmentRequest::whole_reads).
+    bool whole_search_off = false;
 };
 
 // Whether a pair gets an alignment check before a run of its whole lengths

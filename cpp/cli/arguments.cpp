@@ -40,7 +40,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--duration SECONDS | --range START-END |
                                    --frames FIRST-LAST] [--align {on,off}]
                                    [--align-whole-video {on,off}]
-                                   [--source-lead FRAMES] [--test-lead FRAMES]
+                                   [--source-lead LEAD] [--test-lead LEAD]
                                    [--colour {pq-bt2020,hlg-bt2020,bt709}]
                                    [--film-grain {with,without,both}]
                                    [--fps RATE]
@@ -94,6 +94,7 @@ const char* const bitrate_usage = R"(usage: VideoMetricsLab-cli bitrate [-h] [--
 
 const char* const align_usage = R"(usage: VideoMetricsLab-cli align [-h] [--black-bars {auto,source,none}]
                                  [--align-whole-video {on,off}]
+                                 [--source-lead LEAD | --test-lead LEAD]
                                  [--json FILE] [-q]
                                  [--settings FILE | --no-settings]
                                  [--cache-dir FOLDER] [--no-save | --no-cache]
@@ -118,6 +119,13 @@ options:
                         decoded from their start to each part checked,
                         minutes for a film; off: such a pair is not lined up
                         (default: the app's, on unless changed)
+  --source-lead LEAD    where TEST starts in REFERENCE, roughly: a time (8:00,
+                        480.0) or the reference's frame; looked for around
+                        there, offsets up to 30 s either way. Without it, a
+                        TEST far shorter than REFERENCE that isn't found near
+                        the start is looked for in the whole of REFERENCE
+                        (read whole: --align-whole-video on)
+  --test-lead LEAD      the same where REFERENCE starts later in TEST
   --json FILE           also write the result as JSON to FILE; - prints the
                         JSON instead of the text
   -q, --quiet           no progress, only the result
@@ -359,13 +367,20 @@ options:
                         from their start, minutes for a film; off, such a
                         pair is not lined up, and its error says why
                         (default: the app's, on unless changed)
-  --source-lead FRAMES  pass over the reference's first FRAMES frames before
-                        the two are paired: its frame FRAMES is compared with
-                        the test video's first. Frames, a range and the
-                        scores' frame numbers stay the reference's. Given, no
-                        alignment check is made
-  --test-lead FRAMES    the same for the test videos: a test video that starts
-                        FRAMES frames later than the reference
+  --source-lead LEAD    the reference's lead. In frames (a whole number): its
+                        first LEAD frames are passed over before the two are
+                        paired, so its frame LEAD is compared with the test
+                        video's first, and no alignment check is made. As a
+                        time (8:00, 1:02:03.5, or seconds with a decimal
+                        point: 480.0): where the test video starts in the
+                        reference, roughly (a sample cut from it); the two are
+                        lined up by content around it, which finds the frame.
+                        Frames, a range and the scores' frame numbers stay the
+                        reference's. Without a range, the frames both have
+                        after the leads are compared
+  --test-lead LEAD      the same for the test videos: a test video that starts
+                        LEAD frames (or about that time) later than the
+                        reference
   --colour, --color {pq-bt2020,hlg-bt2020,bt709}
                         the colours of a video with no colour tags (y4m, say):
                         pq-bt2020 (HDR10), hlg-bt2020 or bt709 (SDR). A tagged
@@ -1616,6 +1631,23 @@ long long lead_frames(const std::string& text) {
     return std::stoll(parts[1].str());
 }
 
+// --source-lead, --test-lead: a whole number of frames (exact), or a time with a colon or a decimal point
+// (8:00, 480.0: roughly where, in seconds above 0).
+void lead_value(const std::string& text, std::optional<long long>& frames, std::optional<double>& near) {
+    if (text.find_first_of(":.,") == std::string::npos) {
+        frames = lead_frames(text);
+        near.reset();
+        return;
+    }
+    const std::optional<long long> ms = time_ms(text, true);
+    if (!ms || *ms <= 0) {
+        throw ArgumentError{"invalid lead: " + python_string_repr(text) +
+                            " (frames, a whole number; or a time above 0, as 8:00 or 480.0)"};
+    }
+    near = static_cast<double>(*ms) / 1000.0;
+    frames.reset();
+}
+
 // A crop entered by hand (--source-crop, --test-crop): top:bottom:left:right,
 // each edge's lines taken up to an even number as the window takes them
 // (even_crop_edge), with a note in `notes` when one was odd.
@@ -1801,8 +1833,13 @@ Parser compare_parser(CompareArguments& parsed) {
                [&parsed](const std::string& value) {
                    parsed.source_crop = crop_edges("--source-crop", value, parsed.notes);
                }),
-        option({"--source-lead"}, [&parsed](const std::string& value) { parsed.source_lead = lead_frames(value); }),
-        option({"--test-lead"}, [&parsed](const std::string& value) { parsed.test_lead = lead_frames(value); }),
+        // Frames, exactly; or a time, roughly, lined up by content around it (lead_value).
+        option({"--source-lead"},
+               [&parsed](const std::string& value) {
+                   lead_value(value, parsed.source_lead, parsed.source_lead_near);
+               }),
+        option({"--test-lead"},
+               [&parsed](const std::string& value) { lead_value(value, parsed.test_lead, parsed.test_lead_near); }),
         option({"--test-crop"},
                [&parsed](const std::string& value) {
                    parsed.test_crop = crop_edges("--test-crop", value, parsed.notes);
@@ -2440,6 +2477,14 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                      option({"--align-whole-video"},
                             [&align](const std::string& value) {
                                 align.whole_video = choice(value, {"on", "off"});
+                            }),
+                     option({"--source-lead"},
+                            [&align](const std::string& value) {
+                                lead_value(value, align.source_lead, align.source_lead_near);
+                            }),
+                     option({"--test-lead"},
+                            [&align](const std::string& value) {
+                                lead_value(value, align.test_lead, align.test_lead_near);
                             }),
                      option({"--json"}, [&align](const std::string& value) { align.json_path = value; }),
                      flag({"-q", "--quiet"}, align.quiet),

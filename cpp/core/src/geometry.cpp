@@ -115,6 +115,24 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
 
 }  // namespace
 
+std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const VideoInfo& distorted,
+                                               const ComparedRange& range, long long source_lead,
+                                               long long test_lead) {
+    if ((source_lead <= 0 && test_lead <= 0) || !range.whole() || source.duration <= 0 || distorted.duration <= 0) {
+        return std::nullopt;
+    }
+    const long long source_frames = source.estimated_frame_count() - std::max(0LL, source_lead);
+    const long long test_frames = distorted.estimated_frame_count() - std::max(0LL, test_lead);
+    // As pair_problem's tolerance: within it, they are paired to the end.
+    const double fps = std::max({source.fps, distorted.fps, 1.0});
+    if (source_frames <= 0 || test_frames <= 0 ||
+        std::abs(source_frames - test_frames) <= std::max(2.0, 0.1 * fps)) {
+        return std::nullopt;
+    }
+    const long long first = std::max(0LL, source_lead);
+    return ComparedRange{first, first + std::min(source_frames, test_frames), true};
+}
+
 std::string codec_label(const std::string& codec) {
     if (codec == "h264") {
         return "H.264";

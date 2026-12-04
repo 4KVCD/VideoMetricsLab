@@ -274,6 +274,7 @@ void NativePool::sync(int selected) {
         retire_video(entry->second);
         frames_.erase(entry->first);
         eos_.erase(entry->first);
+        held_back_.erase(entry->first);
         entry = entries_.erase(entry);
     }
     // A test video decoded beside the one shown, chosen now, can be far
@@ -283,7 +284,11 @@ void NativePool::sync(int selected) {
     // it had been away; sought to the frame shown, it starts as a new
     // decoder does.
     const std::string chosen = distorted_key(selected_);
-    if (const auto entry = entries_.find(chosen); entry != entries_.end() && !entry->second->seeking()) {
+    if (const auto entry = entries_.find(chosen); entry != entries_.end() && held_back_.erase(chosen) > 0) {
+        frames_[chosen].clear();  // chosen before its seek was made: made now
+        eos_.erase(chosen);
+        seek_to_position(*entry->second);
+    } else if (entry != entries_.end() && !entry->second->seeking()) {
         std::map<long long, NativeFramePtr>& queue = frames_[chosen];
         if (!queue.empty() && queue.rbegin()->first < frame_ - static_cast<long long>(fps_ / 2)) {
             queue.clear();
@@ -362,6 +367,13 @@ void NativePool::renumber_test_videos(const std::vector<std::optional<int>>& pre
         }
     }
     eos_ = std::move(ended);
+    std::set<std::string> held;
+    for (const std::string& key : held_back_) {
+        if (const std::optional<std::string> key_now = new_key(key)) {
+            held.insert(*key_now);
+        }
+    }
+    held_back_ = std::move(held);
     // The pair on screen, at its new place; gone with its test video, the
     // pair wanted is waited for (the frame drawn last stays until then).
     if (pair_index_) {
@@ -476,18 +488,48 @@ void NativePool::seek(int position_ms) {
     late_since_.reset();
     pair_.reset();
     pair_index_.reset();
+    // The pair to be shown first: the other test videos are sought once it
+    // is (seek_held_back). Sought at once, they shared the GPU's decoder with
+    // it: with three 30 s HEVC clips and their reference, a jump to a worst
+    // frame took nearly twice as long. Their frames are not taken
+    // meanwhile, so their decoders stop once their queues are full.
+    const std::string chosen = distorted_key(selected_);
     for (const auto& [key, player] : entries_) {
         std::map<long long, NativeFramePtr>& queue = frames_[key];
-        if (!queue.contains(target)) {
-            queue.clear();
-            eos_.erase(key);
-            // One frame early: rounding a fractional frame time to
-            // milliseconds must not seek just beyond the frame wanted.
-            player->seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
+        if (queue.contains(target)) {
+            held_back_.erase(key);
+            continue;
+        }
+        queue.clear();
+        eos_.erase(key);
+        if (key == source_key_ || key == chosen) {
+            held_back_.erase(key);
+            seek_to_position(*player);
+        } else {
+            held_back_.insert(key);
         }
     }
     shown_ = choose_pair(target);
     buffering_ = !shown_;
+    if (shown_) {
+        seek_held_back();
+    }
+}
+
+void NativePool::seek_to_position(NativeVideo& player) {
+    // One frame early: rounding a fractional frame time to milliseconds must
+    // not seek just beyond the frame wanted.
+    player.seek(std::max(0, position_ - static_cast<int>(round_even(1000 / fps_))));
+}
+
+void NativePool::seek_held_back() {
+    for (const std::string& key : std::exchange(held_back_, {})) {
+        if (const auto entry = entries_.find(key); entry != entries_.end()) {
+            frames_[key].clear();
+            eos_.erase(key);
+            seek_to_position(*entry->second);
+        }
+    }
 }
 
 void NativePool::retry_audio() {
@@ -545,7 +587,9 @@ int NativePool::poll() {
     }
     const long long reach = shown_reach();
     for (const auto& [key, player] : entries_) {
-        take_frames(key, *player, target, reach);
+        if (!held_back_.contains(key)) {  // their frames are from before the seek
+            take_frames(key, *player, target, reach);
+        }
     }
     // The work above can take time with a newly selected decoder, so the
     // soundtrack's clock is read again before the pair is chosen.
@@ -560,6 +604,9 @@ int NativePool::poll() {
     clock_ms_ = clock_ms;
     clock_at_ = polled_at;
     const bool matched = shown_ = choose_pair(target);
+    if (matched && !held_back_.empty()) {
+        seek_held_back();
+    }
     keep_up(matched, target);
     check_ended();
     return position_;

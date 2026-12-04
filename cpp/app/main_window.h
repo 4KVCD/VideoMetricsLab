@@ -541,7 +541,11 @@ private:
     // Why a row whose alignment found no common length is not compared; empty otherwise.
     // Why a pair isn't lined up when that needs whole reads, turned off (RowAlignment::State::needs_whole_read).
     QString whole_read_note() const;
+    // Said after "not found" where the whole reference wasn't searched for want of whole reads.
+    QString whole_search_note() const;
     QString alignment_refusal(const RowData& row_data) const;
+    // Whether the row's range is the one its alignment set, whatever its leads now are.
+    bool alignment_range_set(const RowData& row_data) const;
     // By how much a row's video is longer (above 0) or shorter than the
     // reference, where a run of the whole videos needs their lengths to
     // match and they do not (durations_match); nothing otherwise (no range
@@ -1018,6 +1022,8 @@ private:
     int run_number_ = 0;  // counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active)
     bool defaults_changed_in_run_ = false;  // Settings' defaults changed during a run: applied as it ends
     bool closing_ = false;
+    // Closing with no run to stop: the window is invisible while the app's own work winds down (closeEvent).
+    bool closing_unseen_ = false;
     bool frame_compare_sync_due_ = false;  // sync_frame_compare_soon asked, not yet done
     // Since the window was first asked to close: a notification still being
     // sent holds the close this long at most (notification_close_wait_ms).

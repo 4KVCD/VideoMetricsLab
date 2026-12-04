@@ -139,6 +139,13 @@ std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
                                         const ComparedRange& range, long long source_lead, long long test_lead);
 
+// With leads and no range: the frames both videos have after their leads, as a range of the reference's frames
+// (frame_range.h), where what each has left differs (a sample cut from the reference, its lead given by
+// hand). Nothing without leads, with a range, or where what is left lasts as long: those are paired to the end.
+std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const VideoInfo& distorted,
+                                               const ComparedRange& range, long long source_lead,
+                                               long long test_lead);
+
 // Whether two videos last as long, to within a tenth of a second or two
 // frames: compared to their end, neither has frames the other lacks. A run
 // over the whole videos (no range end) needs it. Each from its first frame

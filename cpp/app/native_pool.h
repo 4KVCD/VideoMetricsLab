@@ -145,6 +145,10 @@ private:
     void check_ended();
     bool choose_pair(long long target);
     void present(bool source);
+    // Seeks the test videos not shown, held back by seek(), to the frame shown.
+    void seek_held_back();
+    // Seeks one decoder to where playback is (one frame early, as seek() does).
+    void seek_to_position(NativeVideo& player);
     // Stops a decoder (counted against the limit while stopping), or the
     // presenter or the sound, on a thread of its own.
     void retire_video(NativeVideo* video);
@@ -177,6 +181,9 @@ private:
     std::map<std::string, NativeVideo*> entries_;
     std::map<std::string, std::map<long long, NativeFramePtr>> frames_;
     std::set<std::string> eos_;
+    // The test videos not shown whose seek waits until the pair shown is there (seek): sought with it, they took
+    // the GPU's decoder from it, and every jump waited for all of them.
+    std::set<std::string> held_back_;
     // Each video's shading, kept when its decoder goes, so that a test video
     // chosen again before its decoder is back is not shown unshaded.
     std::map<std::string, std::optional<std::array<float, 16>>> shadings_;

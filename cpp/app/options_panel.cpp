@@ -8,7 +8,10 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
+#include <QRegularExpressionValidator>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
@@ -25,6 +28,7 @@
 
 #include "click_twice.h"
 #include "formatting.h"
+#include "frame_controls.h"
 #include "i18n.h"
 #include "theme.h"
 #include "window_helpers.h"
@@ -336,14 +340,25 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     form->addRow(QString(), range_frames_note);
     // Each video's lead: its first frames passed over before the two are
     // paired, as a pair lined up at an offset is (content_alignment.h).
-    source_lead_spin = new QSpinBox;
-    test_lead_spin = new QSpinBox;
-    for (QSpinBox* spin : {source_lead_spin, test_lead_spin}) {
-        spin->setRange(0, std::numeric_limits<int>::max());
-        spin->setKeyboardTracking(false);
+    // Frames (exact) or a time (roughly where: lined up by content around it), read when the field is left.
+    source_lead_spin = new QLineEdit;
+    test_lead_spin = new QLineEdit;
+    static const QRegularExpression lead_form(
+        QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:)?\d{1,2}:[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
+    for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
+        edit->setValidator(new QRegularExpressionValidator(lead_form, edit));
+        edit->setPlaceholderText(QStringLiteral("0"));
+        edit->setMaximumWidth(edit->fontMetrics().horizontalAdvance(QStringLiteral("0:00:00.000")) + 24);
     }
-    connect(source_lead_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("source_lead_frames"); });
-    connect(test_lead_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("test_lead_frames"); });
+    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected).
+    for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
+        connect(edit, &QLineEdit::editingFinished, this, [this, edit] {
+            if (edit->isModified()) {
+                edit->setModified(false);
+                emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
+            }
+        });
+    }
     auto* lead_row = new FlowLayout;
     auto* source_lead = new QHBoxLayout;
     source_lead->addWidget(new QLabel(app::tr("Reference")));
@@ -353,14 +368,17 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     test_lead->addWidget(test_lead_spin);
     lead_row->addLayout(source_lead);
     lead_row->addLayout(test_lead);
-    auto* lead_label = new QLabel(app::tr("Lead (frames):"));
+    auto* lead_label = new QLabel(app::tr("Lead:"));
     const QString lead_tip = app::tr(
-        "The frames passed over at the start of each video before the two are compared: a test video that starts "
-        "36 frames later than the reference has a lead of 36. Frames are still counted as the reference's: the "
-        "range, the scores and Video Compare. A test video of another length is lined up by its content, which "
-        "sets it.");
+        "In frames (a whole number): the frames passed over at the start of each video before the two are "
+        "compared, exactly. A test video that starts 36 frames later than the reference has a lead of 36.\n\n"
+        "As a time (8:00, or 480.5 seconds): where the test video starts in the reference, roughly, for a clip "
+        "cut from it. The two are lined up by their content around there, which finds the frame.\n\n"
+        "Frames are still counted as the reference's: the range, the scores and Video Compare. Without a range, "
+        "the frames both videos have after the leads are scored. A test video of another length is lined up by "
+        "its content, which sets the lead.");
     for (QWidget* widget : std::initializer_list<QWidget*>{lead_label, source_lead_spin, test_lead_spin}) {
-        widget->setToolTip(lead_tip);
+        widget->setToolTip(Qt::convertFromPlainText(lead_tip, Qt::WhiteSpaceNormal));
     }
     form->addRow(lead_label, lead_row);
     // Seconds until a row in frames is shown. Hidden, not show_range_unit():
@@ -776,13 +794,15 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         range_last_spin->setValue(options.range_in_frames ? static_cast<int>(options.range_end) - 1 : -1);
     }
     show_range_unit();  // the note, for times shown that are not whole seconds
-    if (can_show(source_lead_spin)) {
-        source_lead_spin->setValue(static_cast<int>(std::min<long long>(options.source_lead_frames,
-                                                                        std::numeric_limits<int>::max())));
+    // A lead given as a time shows the time typed; otherwise its frames (set by hand, or found).
+    const auto lead_text = [](double near, long long frames) {
+        return near > 0 ? FrameControls::time_text(near) : QString::number(std::max(0LL, frames));
+    };
+    if (!keep_typing || !source_lead_spin->hasFocus()) {
+        source_lead_spin->setText(lead_text(options.source_lead_near, options.source_lead_frames));
     }
-    if (can_show(test_lead_spin)) {
-        test_lead_spin->setValue(static_cast<int>(std::min<long long>(options.test_lead_frames,
-                                                                      std::numeric_limits<int>::max())));
+    if (!keep_typing || !test_lead_spin->hasFocus()) {
+        test_lead_spin->setText(lead_text(options.test_lead_near, options.test_lead_frames));
     }
 
     const auto any = [&selected](auto&& predicate) { return std::any_of(selected.begin(), selected.end(), predicate); };
@@ -950,8 +970,19 @@ VmafOptions OptionsPanel::read_options() const {
         options.set_time_range(QTime(0, 0).msecsTo(range_start_edit->time()),
                                QTime(0, 0).msecsTo(range_end_edit->time()));
     }
-    options.source_lead_frames = source_lead_spin->value();
-    options.test_lead_frames = test_lead_spin->value();
+    // A whole number: frames. With a colon or a decimal point: a time (roughly where), lined up around.
+    const auto read_lead = [](const QLineEdit* edit, long long& frames, double& near) {
+        const QString text = edit->text().trimmed();
+        frames = 0;
+        near = 0.0;
+        if (text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','))) {
+            near = std::max(0.0, FrameControls::parse_time(text).value_or(0.0));
+        } else {
+            frames = std::max(0LL, text.toLongLong());
+        }
+    };
+    read_lead(source_lead_spin, options.source_lead_frames, options.source_lead_near);
+    read_lead(test_lead_spin, options.test_lead_frames, options.test_lead_near);
     options.gpu_decode = gpu_checkbox->isChecked();
     options.gpu_vendor = gpu_vendor_for(gpu_checkbox->isChecked(),
                                         gpu_vendor_entries[static_cast<std::size_t>(gpu_vendor_combo->currentIndex())]);

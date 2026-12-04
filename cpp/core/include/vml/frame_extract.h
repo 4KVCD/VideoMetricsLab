@@ -149,6 +149,11 @@ std::optional<std::string> trim_filter(const SeekPoint& start);
 // frame. So it is decoded from its start, and its frames are counted.
 std::string raw_stream_start_filter(long long frame);
 
+// Whether a video's frames are found by counting from its start rather than by a seek and a time: a raw
+// stream, or a file whose packets repeat timestamps (gpu_frames.h's timestamps_repeat_early, asked of
+// `ffmpeg`), where two pictures on one time would put the wrong one at a frame.
+bool counted_from_start(const std::string& ffmpeg, const VideoInfo& info);
+
 // The HDR family a video's transfer tag declares ("HDR10 / PQ", "HLG"), or
 // nothing: never guessed from the bit depth.
 std::optional<std::string> hdr_kind(const VideoInfo& info);

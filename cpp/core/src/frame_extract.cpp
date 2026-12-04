@@ -411,13 +411,20 @@ std::string still_grain(const VideoInfo& info) {
 
 std::string raw_stream_start_filter(long long frame) { return "select=gte(n\\," + std::to_string(frame) + ")"; }
 
+bool counted_from_start(const std::string& ffmpeg, const VideoInfo& info) {
+    return info.is_raw_stream() || timestamps_repeat_early(ffmpeg, info.path);
+}
+
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame, const PreviewColorSettings& colors,
                                              double lead, PngEncoding png) {
     const SeekPoint start = frame_start(comparison, side, frame, lead);
     const VideoInfo& info = frame_video_info(comparison, side);
     std::string filters = frame_filter(comparison, side, colors);
-    if (info.is_raw_stream()) {
+    // A raw stream, or a file whose packets repeat timestamps: its frame by count from its start, not by a
+    // seek and a time (two pictures on one time would put the wrong one there).
+    const bool counted = counted_from_start(ffmpeg, info);
+    if (counted) {
         filters = raw_stream_start_filter(frame) + "," + filters;
     } else if (const std::optional<std::string> trim = trim_filter(start)) {
         filters = *trim + "," + filters;
@@ -430,7 +437,7 @@ std::vector<std::string> build_frame_command(const std::string& ffmpeg, const Fr
     if (info.is_raw_stream()) {
         const std::vector<std::string> reading = info.input_options();
         append(command, reading);
-    } else {
+    } else if (!counted) {
         command.insert(command.end(), {"-ss", format_fixed(start.seek, 9)});
     }
     command.insert(command.end(), {as_stored, "-i", platform::path_text(error ? frame_input_path(comparison, side) : input)});
@@ -450,8 +457,12 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     }
     cancel.throw_if_cancelled();
     const VideoInfo& info = frame_video_info(comparison, side);
-    const double lead = info.is_raw_stream() ? 0 : keyframe_lead(ffmpeg, path, cancel);  // a raw stream is not sought
-    if (still_from_the_app(info)) {
+    // A raw stream, or one whose timestamps repeat, is not sought (counted_from_start), nor decoded by the
+    // app's decoder, which can't match its pictures to repeated times.
+    const bool counted = counted_from_start(ffmpeg, info);
+    const bool repeats = counted && !info.is_raw_stream();  // FFmpeg's, as its scores' passes are
+    const double lead = counted ? 0 : keyframe_lead(ffmpeg, path, cancel);
+    if (still_from_the_app(info) && !repeats) {
         const SeekPoint start = frame_start(comparison, side, frame, lead);
         try {
             return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png);
@@ -462,7 +473,7 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
                                     refusal.what());
         }
     }
-    if (windows_from_the_app(info)) {  // refused before any feeding: feed_refusal
+    if (windows_from_the_app(info) && !repeats) {  // refused before any feeding: feed_refusal
         const FilmGrainRefusal refusal(feed_refusal(info).value_or("VideoMetricsLab's decoder cannot decode it here"));
         if (const std::optional<std::string> failure = unfed_failure(info, refusal)) {
             throw FrameExtractError(*failure);

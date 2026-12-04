@@ -813,6 +813,11 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         send_snapshots();
         return;
     }
+    if (status.kind == StatusKind::app_decoding_refused) {
+        // Taken by the run's process (take_child_status); its text is two paths, for it
+        logger.info(name() + ": its packets repeat timestamps: its later passes are decoded through FFmpeg");
+        return;
+    }
     logger.info(name() + ": " + status.text);
     if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
         status.kind == StatusKind::vvdec_off) {

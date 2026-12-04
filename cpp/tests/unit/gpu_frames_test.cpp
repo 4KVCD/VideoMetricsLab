@@ -42,6 +42,69 @@ public:
         : test::ScopedVariable(std::string(software_decode_variable), value) {}
 };
 
+// A Blu-ray's H.264 keyframes are I pictures with a recovery point, not IDR pictures: a seek may start at one
+// where its recovery point says the pictures from it on in output order decode exactly (recovery_frame_cnt 0,
+// exact_match_flag 1, broken_link_flag 0), and at no other non-IDR picture.
+TEST(GpuFrames, H264OpensCleanlyAtAnIdrOrAnExactRecoveryPoint) {
+    // An SEI holding one recovery point (payload type 6, one byte of bits), then an I slice (type 7).
+    const auto packet = [](std::uint8_t recovery_bits, std::uint8_t slice) {
+        return std::vector<std::uint8_t>{0, 0, 0, 1, 0x06, 0x06, 0x01, recovery_bits, 0x80,
+                                         0, 0, 0, 1, 0x41, slice, 0x80};
+    };
+    constexpr std::uint8_t i_slice = 0x88;  // first_mb_in_slice 0, slice_type 7 (I)
+    constexpr std::uint8_t p_slice = 0x98;  // slice_type 5 (P)
+    // Bits: recovery_frame_cnt (ue), exact_match_flag, broken_link_flag, changing_slice_group_idc (2).
+    constexpr std::uint8_t exact = 0xC0;          // 1 1 0 00: 0 frames, exact, unbroken
+    constexpr std::uint8_t approximate = 0x80;    // 1 0 0 00: not exact
+    constexpr std::uint8_t one_frame = 0x50;      // 010 1 0 00: recovered a frame later
+    constexpr std::uint8_t broken = 0xE0;         // 1 1 1 00: broken link
+    EXPECT_TRUE(h264_exact_recovery_point(packet(exact, i_slice)));
+    EXPECT_TRUE(h264_opens_cleanly(packet(exact, i_slice)));
+    EXPECT_FALSE(h264_opens_cleanly(packet(approximate, i_slice)));
+    EXPECT_FALSE(h264_opens_cleanly(packet(one_frame, i_slice)));
+    EXPECT_FALSE(h264_opens_cleanly(packet(broken, i_slice)));
+    EXPECT_FALSE(h264_opens_cleanly(packet(exact, p_slice)));  // a recovery point on a P picture: not here
+    const std::vector<std::uint8_t> idr{0, 0, 0, 1, 0x65, 0x88, 0x80};
+    EXPECT_TRUE(h264_opens_cleanly(idr));
+    const std::vector<std::uint8_t> bare_i{0, 0, 0, 1, 0x41, i_slice, 0x80};
+    EXPECT_FALSE(h264_opens_cleanly(bare_i));  // an I picture with no recovery point
+    // An SEI byte that needs emulation prevention (00 00 03) is read without it.
+    // (another message first, of 3 bytes 00 00 01, written 00 00 03 01)
+    const std::vector<std::uint8_t> escaped{0, 0, 0, 1, 0x06, 0x05, 0x03, 0x00, 0x00, 0x03, 0x01, 0x06, 0x01,
+                                            exact, 0x80, 0, 0, 0, 1, 0x41, i_slice, 0x80};
+    EXPECT_TRUE(h264_opens_cleanly(escaped));
+}
+
+// After a seek to an H.264 I picture with a recovery point, its leading pictures (fed after it, stamped
+// before it) may never come out: FFmpeg's decoder and the GPU's drop them. The checks let them be missing, check
+// any that come, and still fail a picture that is not optional going missing.
+TEST(GpuFrames, LeadingPicturesAfterARecoveryPointMayBeDropped) {
+    PictureChecks dropped("the decoder");
+    dropped.fed(100, false);        // the I picture
+    dropped.fed(60, false, true);   // its leading pictures
+    dropped.fed(80, false, true);
+    dropped.fed(140, false);
+    dropped.fed(120, false);
+    EXPECT_NO_THROW(dropped.take(100));
+    EXPECT_NO_THROW(dropped.take(120));
+    EXPECT_NO_THROW(dropped.take(140));
+    EXPECT_NO_THROW(dropped.check_end());
+
+    PictureChecks given("the decoder");  // the decoder gives them: checked as any other
+    given.fed(100, false);
+    given.fed(60, false, true);
+    given.fed(80, false, true);
+    EXPECT_NO_THROW(given.take(60));
+    EXPECT_NO_THROW(given.take(80));
+    EXPECT_NO_THROW(given.take(100));
+    EXPECT_NO_THROW(given.check_end());
+
+    PictureChecks missing("the decoder");  // a picture not optional, missing: as before
+    missing.fed(100, false);
+    missing.fed(60, false);
+    EXPECT_THROW(missing.take(100), GpuDecodeFailedError);
+}
+
 TEST(GpuFrames, PlansAsThePythonAppDoes) {
     const Json reference = test::load_reference("decoding.json");
     ASSERT_FALSE(reference["plans"].empty());
@@ -526,6 +589,16 @@ TEST(GpuFrames, PicturesThatDoNotMatchThePacketsFailTheRun) {
     }
     later.take(0);
     EXPECT_EQ(message([&] { later.take(2000); }), "the software decoder gave 1 pictures for 2 packets");
+}
+
+// A pass's own process takes its parent's answer to whether a video repeats timestamps (the request's
+// timestamps_repeat): it doesn't run ffprobe again for it, once a pass, for every pair.
+TEST(GpuFrames, AnAnswerGivenByTheParentProcessIsNotAskedAgain) {
+    const std::filesystem::path file = "given-by-the-parent.mkv";  // no such file: asking ffprobe would fail
+    EXPECT_FALSE(timestamps_repeat_known(file).has_value());
+    note_timestamps_repeat(file, true);
+    EXPECT_TRUE(timestamps_repeat_early("no-such-ffprobe", file));
+    EXPECT_EQ(timestamps_repeat_known(file), std::optional<bool>(true));
 }
 
 }  // namespace

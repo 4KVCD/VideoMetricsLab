@@ -88,6 +88,10 @@ enum class StatusKind {
     // way: through FFmpeg, or VVC with the app's VVdeC on the CPU. Shown as a step, and a note of the video's
     // (fallback_note_code).
     decoder_fallback,
+    // The app's decoders can't take a pair whose packets repeat timestamps (note_app_decoding_refused; the text
+    // is the source's path and the test video's, a line each): sent from a process of its own so that the run's
+    // process, and its later passes, decode the pair through FFmpeg at once. Not shown as a step.
+    app_decoding_refused,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that

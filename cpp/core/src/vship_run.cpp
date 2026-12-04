@@ -1903,7 +1903,10 @@ nlohmann::json request_json(const PerceptualRequest& request, const PassPlan& pl
             {"decoding",
              {{"source", plan.decoding.source ? nlohmann::json(*plan.decoding.source) : nlohmann::json()},
               {"distorted", plan.decoding.distorted ? nlohmann::json(*plan.decoding.distorted) : nlohmann::json()}}},
-            {"vship_build", std::string(vship_build_value(plan.build))}};
+            {"vship_build", std::string(vship_build_value(plan.build))},
+            {"app_decoding_refused", app_decoding_refused(request.source.path, request.distorted.path)},
+            {"timestamps_repeat",
+             timestamps_repeat_json(request.environment.ffprobe, request.source.path, request.distorted.path)}};
 }
 
 // One pass in this process (the Python app's _score_vship_pass), with the
@@ -1914,7 +1917,10 @@ PerceptualTaskOutput score_vship_pass(const PerceptualRequest& request, const Pa
                                       const CancelToken& cancel) {
     return remade_vship_pass(
         [&](bool native) { return VshipPass(request, plan, native, on_progress, on_status, cancel).run(); },
-        on_status, cancel);
+        on_status, cancel,
+        !app_decoding_refused(request.source.path, request.distorted.path) &&
+            !timestamps_repeat_early(request.environment.ffprobe, request.source.path) &&
+            !timestamps_repeat_early(request.environment.ffprobe, request.distorted.path));
 }
 
 // One attempt of run_vship_pass in a process of its own: the pass's output or the video it cut short,
@@ -2840,8 +2846,8 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
 }
 
 PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(bool native)>& attempt,
-                                       const StatusCallback& on_status, const CancelToken& cancel) {
-    bool native = true;
+                                       const StatusCallback& on_status, const CancelToken& cancel, bool native_first) {
+    bool native = native_first;
     bool input_retried = false;
     bool vvdec_retried = false;
     while (true) {

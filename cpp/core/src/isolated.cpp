@@ -367,6 +367,17 @@ void send_isolated_message(const nlohmann::json& message) {
                              message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
 }
 
+nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::filesystem::path& source,
+                                      const std::filesystem::path& distorted) {
+    nlohmann::json answers = nlohmann::json::object();
+    for (const auto& [side, file] : {std::pair{"source", &source}, std::pair{"distorted", &distorted}}) {
+        timestamps_repeat_early(ffprobe, *file);  // remembered here: asked once a file
+        const std::optional<bool> known = timestamps_repeat_known(*file);
+        answers[side] = known ? nlohmann::json(*known) : nlohmann::json(nullptr);
+    }
+    return answers;
+}
+
 int run_isolated_task(std::string_view task, const std::filesystem::path& request_file) {
     platform::crash_quietly();  // its parent reports a crash; no dialog waits for the user
     // What it starts (FFmpeg) is ended and paused with it, by its parent's
@@ -385,6 +396,23 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
         const nlohmann::json request = nlohmann::json::parse(file);
         if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
             turn_off_range_seek("its parent process turned them off");
+        }
+        // Its parent's answers to whether the videos repeat timestamps (timestamps_repeat_json): not asked again.
+        if (const auto repeats = request.find("timestamps_repeat");
+            repeats != request.end() && repeats->is_object() && request.contains("source") &&
+            request.contains("distorted")) {
+            for (const char* side : {"source", "distorted"}) {
+                if (const auto answer = repeats->find(side); answer != repeats->end() && answer->is_boolean()) {
+                    note_timestamps_repeat(platform::path_from_text(request[side].value("path", "")),
+                                           answer->get<bool>());
+                }
+            }
+        }
+        // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
+        if (request.value("app_decoding_refused", false) && request.contains("source") &&
+            request.contains("distorted")) {
+            note_app_decoding_refused(platform::path_from_text(request["source"].value("path", "")),
+                                      platform::path_from_text(request["distorted"].value("path", "")));
         }
         nlohmann::json result;
         if (task == "vulkan-probe") {

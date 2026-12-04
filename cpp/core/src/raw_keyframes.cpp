@@ -6,6 +6,7 @@
 #include <string>
 #include <utility>
 
+#include "vml/gpu_frames.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -97,6 +98,12 @@ void RawKeyframes::scan_buffer(std::size_t added) {
     // next: the bytes from there go first in the next.
     carried_ = size - at;
     std::memmove(buffer_.data(), bytes + at, carried_);
+}
+
+void RawKeyframes::add_unit(std::int64_t offset, const std::vector<std::pair<int, std::uint8_t>>& nals) {
+    for (const auto& [type, first_payload_byte] : nals) {
+        on_nal(offset, type, first_payload_byte);
+    }
 }
 
 void RawKeyframes::on_nal(std::int64_t offset, int type, std::uint8_t first_payload_byte) {
@@ -229,6 +236,51 @@ std::optional<RawKeyframe> RawKeyframes::start_for(std::int64_t frame, const std
         return std::nullopt;
     }
     return *std::prev(after);
+}
+
+void H264Keyframes::add_packet(std::int64_t offset, std::int64_t time, const std::vector<std::uint8_t>& annex_b) {
+    // Whether it holds a slice (a picture), and an IDR one.
+    bool slice = false;
+    bool idr = false;
+    for (std::size_t at = 0; at + 3 < annex_b.size(); ++at) {
+        if (annex_b[at] == 0 && annex_b[at + 1] == 0 && annex_b[at + 2] == 1) {
+            const int type = annex_b[at + 3] & 0x1f;
+            slice = slice || type == 1 || type == 5;
+            idr = idr || type == 5;
+            at += 2;
+        }
+    }
+    if (!slice) {
+        return;
+    }
+    if (h264_opens_cleanly(annex_b)) {
+        close_keyframe();
+        if (pictures_ == 0 && !idr) {
+            usable_ = false;  // its leading pictures are dropped from the start too: not counted as they show
+        }
+        open_offset_ = offset;
+        open_time_ = time;
+        open_before_ = pictures_;
+        open_leading_ = 0;
+        open_idr_ = idr;
+        open_unclear_ = false;
+    } else if (pictures_ == 0) {
+        usable_ = false;  // pictures before the first keyframe, which decoders drop
+    } else if (open_offset_ && !open_idr_) {
+        if (time < open_time_) {
+            ++open_leading_;
+        } else if (time == open_time_) {
+            open_unclear_ = true;
+        }
+    }
+    ++pictures_;
+}
+
+void H264Keyframes::close_keyframe() {
+    if (open_offset_ && !open_unclear_) {
+        keyframes_.push_back({*open_offset_, open_before_ + open_leading_});
+    }
+    open_offset_.reset();
 }
 
 std::shared_ptr<RawKeyframes> raw_keyframes(const std::filesystem::path& path, RawCodec codec) {

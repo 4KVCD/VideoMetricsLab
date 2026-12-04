@@ -82,6 +82,9 @@ struct CompareArguments {
     // paired (VmafOptions::source_lead_frames, test_lead_frames). Given, no alignment check is made.
     std::optional<long long> source_lead;
     std::optional<long long> test_lead;
+    // Given as a time (VmafOptions::source_lead_near, test_lead_near): lined up by content around it.
+    std::optional<double> source_lead_near;
+    std::optional<double> test_lead_near;
     std::vector<std::string> notes;  // said as the run starts: an odd crop edge taken up to even
     // A word of scale_direction_choices, or scale_both_word (each direction, a video of its own).
     std::string scale_to = "test";
@@ -252,6 +255,12 @@ struct AlignArguments {
     std::string test;
     std::string black_bars = "auto";       // a word of crop_mode_choices but "manual"
     std::optional<std::string> whole_video;  // --align-whole-video: "on" or "off" (Settings::align_whole_video)
+    // --source-lead, --test-lead: where the test starts, in frames or roughly as a time: the search's centre
+    // (PairAlignmentRequest::center).
+    std::optional<long long> source_lead;
+    std::optional<long long> test_lead;
+    std::optional<double> source_lead_near;
+    std::optional<double> test_lead_near;
     std::optional<std::string> json_path;  // "-" prints the JSON instead of the text
     bool quiet = false;
 };

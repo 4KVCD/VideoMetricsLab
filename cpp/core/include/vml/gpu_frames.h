@@ -343,6 +343,25 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
 // Two GPU makers' decoders are never used together.
 std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareDecoding& decoding);
 
+// A pair whose packets repeat timestamps (a file cut by a stream copy that left them broken): the app's own
+// decoders can't match their pictures to them and fail where they meet one, after whatever came before
+// (a whole film's start, where the other video can't be sought). Once one has, the pair's later passes in
+// this process decode through FFmpeg at once; a pass in a process of its own is told (Vship's request).
+// Not the GPU's fault: its decoding stays trusted.
+bool says_timestamps_repeat(std::string_view message);
+void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
+// Whether a video's first packets repeat a timestamp (ffprobe, once per file in this process): the usual
+// mark of such a cut, seen before a decoder of the app's is opened on it (and before the other video is
+// decoded up to the range). Nothing where ffprobe can't say.
+// `ffprobe` may be FFmpeg instead (its framecrc of a stream copy), where only it is at hand.
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file);
+// Its answer where it was given already, without asking (the window's thread): nothing where it wasn't.
+std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
+// Notes the answer for `file`, given by the process that started this one (a pass's request), so that
+// timestamps_repeat_early does not ask ffprobe again here.
+void note_timestamps_repeat(const std::filesystem::path& file, bool repeats);
+
 // The app's decoder for a video FFmpeg would decode with `hwaccel`: the GPU's,
 // or the software decoder for one FFmpeg would decode in software; nothing
 // where FFmpeg decodes it.
@@ -362,6 +381,14 @@ bool downloads_at_once(const std::string& source_decoder, const std::string& tes
 std::vector<std::string> packet_reader_command(const std::string& ffmpeg, const std::filesystem::path& video,
                                                std::string_view codec, const std::string& listing_pipe,
                                                const std::vector<std::string>& input_options = {});
+
+// An H.264 packet (Annex B) whose SEI, before its first slice, holds a recovery point that says the pictures at
+// and after it in output order decode exactly: recovery_frame_cnt 0, exact_match_flag 1, broken_link_flag 0
+// (H.264 D.2.8). A Blu-ray's keyframes are such I pictures, not IDR ones.
+bool h264_exact_recovery_point(const std::vector<std::uint8_t>& packet);
+// Whether an H.264 packet's picture opens the video cleanly from it on, in display order: an IDR picture, or
+// an I picture with such a recovery point.
+bool h264_opens_cleanly(const std::vector<std::uint8_t>& packet);
 
 // An H.264 stream's SPS and PPS from its configuration (FFmpeg's extradata),
 // each after a 00 00 00 01 start code: an avcC record's converted, Annex B
@@ -445,7 +472,10 @@ public:
     // A packet fed to the decoder; `discard`: one the demuxer marked so (the
     // frames an MP4 edit list cuts off), decoded but never handed out, as
     // FFmpeg's decoding drops them. Called by the thread that feeds it.
-    void fed(long long pts, bool discard);
+    // `optional`: one whose picture the decoder may never give (an H.264 stream sought to an I picture with a
+    // recovery point: the leading pictures fed after it but shown before it, which FFmpeg's decoder and the GPU's
+    // drop); its picture is checked where it comes, and its absence is no failure.
+    void fed(long long pts, bool discard, bool optional = false);
 
     // Checks the picture stamped `pts` as it comes out. Returns whether it
     // is one to drop. Throws GpuDecodeFailedError.
@@ -472,6 +502,8 @@ private:
     std::set<long long> repeated_;
     long long fed_count_ = 0;
     std::set<long long> discard_;
+    std::multiset<long long> optional_;  // waiting, but needn't come (fed's `optional`)
+    long long dropped_count_ = 0;        // optional ones passed over, their pictures not given
     long long shown_count_ = 0;
     std::optional<long long> last_shown_;
 };

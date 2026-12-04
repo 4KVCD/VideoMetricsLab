@@ -830,8 +830,21 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
                                    const ProgressCallback& on_progress, const StatusCallback& on_status) {
     // A video whose size changes is decoded by FFmpeg, which scales each of
     // its frames (size_changes.h); the app's decoders read one size.
-    const std::optional<std::pair<std::string, std::string>> decoders =
-        run.source.scaled_to || run.distorted.scaled_to ? std::nullopt : decoders_here(run.decoding);
+    std::optional<std::pair<std::string, std::string>> decoders =
+        run.source.scaled_to || run.distorted.scaled_to || app_decoding_refused(run.source.path, run.distorted.path)
+            ? std::nullopt
+            : decoders_here(run.decoding);
+    // A pair whose first packets repeat timestamps: FFmpeg at once, as after the app's decoder failed on one.
+    if (decoders && (timestamps_repeat_early(run.environment.ffprobe, run.source.path) ||
+                     timestamps_repeat_early(run.environment.ffprobe, run.distorted.path))) {
+        logger.info(doing(plan) + ": the videos are decoded by FFmpeg (a video's packets repeat timestamps)");
+        note_app_decoding_refused(run.source.path, run.distorted.path);
+        if (on_status) {
+            on_status({platform::path_text(run.source.path) + "\n" + platform::path_text(run.distorted.path),
+                       StatusKind::app_decoding_refused});
+        }
+        decoders.reset();
+    }
     const std::vector<std::string> keys = plan_keys(plan);
     if (decoders && (plan.backend != "cuda" || std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end() ||
                      (libvmaf_cuda_takes(decoders->first) && libvmaf_cuda_takes(decoders->second)))) {
@@ -864,6 +877,14 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
             }
             logger.warning("Decoding for " + (plan.backend == "cpu" ? metric_names(plan) : "VMAF on the GPU") +
                            " failed; decoding through FFmpeg instead: " + error.what());
+            if (says_timestamps_repeat(error.what())) {
+                // The pair's later passes too, in this process and (told) in the run's
+                note_app_decoding_refused(run.source.path, run.distorted.path);
+                if (on_status) {
+                    on_status({platform::path_text(run.source.path) + "\n" + platform::path_text(run.distorted.path),
+                               StatusKind::app_decoding_refused});
+                }
+            }
             if (on_status) {
                 on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
             }
@@ -1018,7 +1039,9 @@ bool decoded_in_app(const VideoInfo& source, const VideoInfo& distorted, const s
                     const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
                     const std::string& scale_algorithm, const HardwareDecoding& decoding, const std::string& ffmpeg) {
     const std::optional<std::pair<std::string, std::string>> decoders =
-        source.scaled_to || distorted.scaled_to ? std::nullopt : decoders_here(decoding);  // as score_plan
+        source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)
+            ? std::nullopt
+            : decoders_here(decoding);  // as score_plan
     if (!decoders || !decodes_codec(ascii_lower(source.codec_name), decoders->first) ||
         !decodes_codec(ascii_lower(distorted.codec_name), decoders->second) ||
         source.full_range() != distorted.full_range()) {  // as require_same_range
@@ -1285,7 +1308,9 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
         {"plan", plan_json(plan)},
         {"total_frames", run.total_frames},
         {"decoding",
-         {{"source", hwaccel_json(run.decoding.source)}, {"distorted", hwaccel_json(run.decoding.distorted)}}}};
+         {{"source", hwaccel_json(run.decoding.source)}, {"distorted", hwaccel_json(run.decoding.distorted)}}},
+        {"app_decoding_refused", app_decoding_refused(run.source.path, run.distorted.path)},
+        {"timestamps_repeat", timestamps_repeat_json(run.environment.ffprobe, run.source.path, run.distorted.path)}};
     ParsedScores scores;
     run_isolated(
         task, "libvmaf", request,
@@ -1650,6 +1675,12 @@ void take_child_status(const RunStatus& status, const StatusCallback& on_status,
         distrust_gpu_decoding(status.text);
     } else if (status.kind == StatusKind::vvdec_off) {
         turn_off_vvdec_vulkan(status.text);
+    } else if (status.kind == StatusKind::app_decoding_refused) {
+        const std::size_t line = status.text.find('\n');
+        if (line != std::string::npos) {
+            note_app_decoding_refused(platform::path_from_text(status.text.substr(0, line)),
+                                      platform::path_from_text(status.text.substr(line + 1)));
+        }
     } else if (status.kind == StatusKind::vvdec_used) {
         vvdec_used = true;
     }
@@ -1875,7 +1906,8 @@ bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted,
     if (ffmpeg_decodes(decoding.source) || ffmpeg_decodes(decoding.distorted)) {
         return true;
     }
-    return !source.scaled_to && !distorted.scaled_to && decoders_here(decoding).has_value();
+    return !source.scaled_to && !distorted.scaled_to && !app_decoding_refused(source.path, distorted.path) &&
+           decoders_here(decoding).has_value();
 }
 
 }  // namespace

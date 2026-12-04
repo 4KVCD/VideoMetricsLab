@@ -121,9 +121,10 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
 // partway (GpuDecodeFailedError), and once more the same way after its
 // FFmpeg failed to give it a video's frames (VshipInputError), which another
 // Vship would read the same. `attempt` is told whether the app's decoders
-// decode.
+// decode; first as `native_first` says (false for a pair they can't take, app_decoding_refused).
 PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(bool native)>& attempt,
-                                       const StatusCallback& on_status, const CancelToken& cancel);
+                                       const StatusCallback& on_status, const CancelToken& cancel,
+                                       bool native_first = true);
 
 // The isolated "vship-pass" task's work (isolated.cpp): one pass, in this
 // process, from the request the parent wrote; the scores are left in

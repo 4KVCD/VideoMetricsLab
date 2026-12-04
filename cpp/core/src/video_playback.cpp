@@ -140,10 +140,13 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
     }
     const VideoInfo& info = frame_video_info(comparison, side);
     const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps), lead);
+    // A raw stream, or a file whose packets repeat timestamps: read from its start, its frames counted, not
+    // placed by their times (counted_from_start).
+    const bool counted = counted_from_start(ffmpeg, info);
     if (info.is_raw_stream()) {
         const std::vector<std::string> reading = info.input_options();
         append(command, reading);
-    } else {
+    } else if (!counted) {
         command.insert(command.end(), {"-ss", format_fixed(start.seek, 9)});
     }
     const std::vector<std::string> accel_args = hwaccel_args(accel);
@@ -157,8 +160,14 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
 
     const std::optional<CropBox>& crop = side == FrameSide::source ? comparison.source_crop : comparison.distorted_crop;
     std::vector<std::string> ops;
-    if (info.is_raw_stream()) {
+    if (counted) {
         ops.push_back(raw_stream_start_filter(start_frame));  // likewise
+        if (!info.is_raw_stream()) {
+            // Timed by their count at once: libplacebo, below, paces pictures by their times, and drops one of
+            // two pictures on one time.
+            const std::string counted_rate = twelve_digits(fps);
+            ops.push_back("setpts=N/(" + counted_rate + "*TB)");
+        }
     } else if (const std::optional<std::string> trim = trim_filter(start)) {
         ops.push_back(*trim);  // before fps and setpts, which number the frames anew
     }
@@ -219,7 +228,12 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
         ops.insert(ops.end(), {frame_filter(comparison, side, colors, size), "format=rgba"});
     }
     const std::string rate = twelve_digits(fps);
-    ops.insert(ops.end(), {"fps=" + rate, "setpts=N/(" + rate + "*TB)", "setsar=1"});
+    if (counted && !info.is_raw_stream()) {
+        // Numbered as they come: fps would drop one of two pictures on one time and repeat another
+        ops.insert(ops.end(), {"setpts=N/(" + rate + "*TB)", "setsar=1"});
+    } else {
+        ops.insert(ops.end(), {"fps=" + rate, "setpts=N/(" + rate + "*TB)", "setsar=1"});
+    }
     std::string chain;
     for (const std::string& op : ops) {
         chain += (chain.empty() ? "" : ",") + op;

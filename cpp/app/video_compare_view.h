@@ -222,6 +222,7 @@ private:
     std::optional<Size> wanted_maximum() const;
     void follow_decode_size();
     bool decode_size_changes(std::optional<Size> maximum) const;
+    void check_repeats();
     void restart_decoder(bool realtime);
     void start_ffmpeg(bool realtime, bool keep_frame = false, const QString& reason = {});
     // Native playback failed: FFmpeg plays on, saying why.
@@ -279,6 +280,8 @@ private:
     std::optional<FrameComparison> comparison_;
     PreviewColorSettings colors_;
     std::vector<FrameComparison> series_;
+    // The comparison's files being asked whether their packets repeat timestamps (check_repeats).
+    QFutureWatcher<bool>* repeats_check_ = nullptr;
     int selected_ = 0;
     bool source_native_ = true;
     long long frame_ = 0;

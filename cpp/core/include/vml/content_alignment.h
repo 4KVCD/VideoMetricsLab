@@ -210,6 +210,9 @@ struct Alignment {
     std::vector<WindowMatch> windows;         // in the order tried
     std::vector<AlignmentCheck> checks;
     double seconds = 0.0;                     // wall time; 0 for one read back from the saved results
+    // The whole reference was searched for the test (find_in_reference), found there or not: an answer of
+    // not found without it, saved before that search was made, is asked again.
+    bool searched_whole = false;
 };
 
 std::string_view outcome_word(Alignment::Outcome outcome);  // "aligned", "offset"...
@@ -257,6 +260,10 @@ std::optional<ComparedRange> aligned_range(const Alignment& alignment, const Vid
 // offset passed by agreement (below an encode's PSNR, a clear peak, the
 // windows agreeing) and none at an encode's PSNR.
 bool compares_masters(const Alignment& alignment);
+
+// Whether a pair lined up at an offset is a part of the reference: the test starts in it, and the reference
+// goes on past the test's end (a sample cut from it).
+bool part_of_reference(const Alignment& alignment);
 
 // What was found, in a plain sentence or two for the user (the window
 // translates it: tr_message; the command line prints it as it is).
@@ -318,10 +325,27 @@ FingerprintSpansReader read_each(FingerprintReader read);
 // The alignment of two videos of `fps` and about `reference_frames` and
 // `test_frames` frames, read by `read`. `say` is told what it does (a line at
 // a time), `progress` how far it is (0 to 1, never back). Throws Cancelled.
+//
+// `center`: the offsets looked at are center - max_offset to center + max_offset (test minus reference): 0 for a
+// test that starts with the reference, -N for one that starts at the reference's frame N (a sample cut from
+// it, where it was cut is known roughly, or found by find_in_reference).
 Alignment align_with(const FingerprintSpansReader& read, double fps, long long reference_frames, long long test_frames,
                      int confirm_width, int confirm_height, const AlignmentOptions& options, const CancelToken& cancel,
                      const std::function<void(const std::string&)>& say = {},
-                     const std::function<void(double)>& progress = {});
+                     const std::function<void(double)>& progress = {}, long long center = 0);
+
+// Where a test video much shorter than the reference (a sample cut from it) may sit in it: the test's first
+// seconds of content against every place in the reference, both read at a small size (the reference whole,
+// once, by `read`'s run from its start). The offsets (test minus reference, so -N for the reference's frame
+// N) of the few best places, best first and at least a few seconds apart, for align_with's `center` to
+// confirm frame by frame; empty where nothing stands out. `progress` 0 to 1. Throws Cancelled.
+std::vector<long long> find_in_reference(const FingerprintSpansReader& read, double fps, long long reference_frames,
+                                         long long test_frames, const CancelToken& cancel,
+                                         const std::function<void(double)>& progress = {});
+
+// Whether to search the whole reference for a test (find_in_reference) that the search near the start found
+// nothing sure for: one far shorter than the reference, which could sit anywhere past the offsets looked at.
+bool may_be_a_sample(double fps, long long reference_frames, long long test_frames, const AlignmentOptions& options);
 
 // With FFmpeg --------------------------------------------------------------
 
@@ -359,7 +383,7 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
                      const CancelToken& cancel, bool whole_reads,
                      const std::function<void(const std::string&)>& say = {},
-                     const std::function<void(double)>& progress = {});
+                     const std::function<void(double)>& progress = {}, long long center = 0);
 
 // JSON --------------------------------------------------------------------
 

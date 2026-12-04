@@ -3,12 +3,14 @@
 // order, sorting, removal and best/worst highlighting.
 #include "main_window.h"
 #include "vml/comparison_list.h"
+#include "vml/gpu_frames.h"
 
 #include "bitrate_panel.h"
 #include "click_twice.h"
 #include "quick_save.h"
 
 #include <QAbstractItemView>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QCheckBox>
 #include <QDialog>
 #include <QFont>
@@ -734,6 +736,13 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
+        // Whether its packets repeat timestamps, asked now off this thread, so that Video Compare knows before it
+        // first plays it (its native player counts such a file's frames).
+        if (!info->is_raw_stream() && !timestamps_repeat_known(info->path) && !tools_status_.ffprobe.path.empty()) {
+            (void)QtConcurrent::run([ffprobe = tools_status_.ffprobe.path, path = info->path] {
+                timestamps_repeat_early(ffprobe, path);
+            });
+        }
         if (row_data.completed_run && !row_data.options.resample_test) {
             // Saved scores found before the video was read (the lookup starts
             // with the probe) kept their saved details (on_saved_found).
@@ -1215,7 +1224,10 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
     // both directions" companion) is its video's again.
     if (!rows_.reference() || rows_.reference()->frame_rate_unknown() || rows_.reference()->duration <= 0 || row_data.media_path ||
         !row_data.video_info || row_data.video_info->frame_rate_unknown() || row_data.completed_run ||
-        row_data.options.range_end > 0) {
+        row_data.options.range_end > 0 || row_data.options.has_lead() || row_data.options.source_lead_near > 0 ||
+        row_data.options.test_lead_near > 0) {
+        // (A lead given: the frames both have after it are scored, lead_common_range; one typed as a time is
+        // lined up around it, alignment_note.)
         return std::nullopt;
     }
     const VideoInfo& info = *row_data.video_info;
