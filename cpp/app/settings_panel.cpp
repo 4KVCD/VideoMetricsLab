@@ -121,7 +121,7 @@ QString keyboard_shortcuts_tip() {
     return app::tr("Off, the shortcuts in the list ({keys} and the rest) do nothing. Tab, {next_tab}, "
                    "{next_section}, the graphs' keys and Video Compare's keys still work.",
                    {{"keys", some.join(QStringLiteral(", "))},
-                    {"next_tab", native(QKeySequence(Qt::CTRL | Qt::Key_Tab))},
+                    {"next_tab", native(next_tab_keys(false))},
                     // Settings' sections, Metric Graphs' metrics (MainWindow::add_shortcuts): on with the rest off.
                     {"next_section", native(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
                                          native(QKeySequence(Qt::CTRL | Qt::Key_PageUp))}});

@@ -51,6 +51,9 @@ protected:
 private:
     void fill_table();
     void show_row(int row);
+    // The rows' reset buttons in Tab's order right after the table, in the
+    // rows' order: made as each key is changed, they came last in the window.
+    void order_resets();
     void filter(const QString& text);
     void start_editing(int row, int column);
     void finish_editing(bool take);

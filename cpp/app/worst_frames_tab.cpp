@@ -11,6 +11,7 @@
 #include <QFontMetrics>
 #include <QScopeGuard>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QSizePolicy>
 #include <QSpinBox>
 #include <QSignalBlocker>
@@ -632,6 +633,19 @@ QWidget* WorstFramesTab::build_lists() {
         show_details();
     });
     connect(segments_table_, &QTableWidget::cellDoubleClicked, this, [this](int, int) { open_selected(); });
+    // Enter opens the row as a double-click does: with no button to press,
+    // the keys had no way to Video Compare from the lists.
+    for (QTableWidget* table : {worst_table_, segments_table_}) {
+        for (const Qt::Key key : {Qt::Key_Return, Qt::Key_Enter}) {
+            auto* enter = new QShortcut(QKeySequence(key), table, nullptr, nullptr, Qt::WidgetShortcut);
+            enter->setAutoRepeat(false);  // held, it opens the row once
+            connect(enter, &QShortcut::activated, this, [this, table] {
+                if (!table->selectedItems().isEmpty()) {
+                    open_selected();
+                }
+            });
+        }
+    }
     segments->addWidget(segments_table_, 1);
     lists_layout_->addWidget(segments_card_, 3);
     return lists;

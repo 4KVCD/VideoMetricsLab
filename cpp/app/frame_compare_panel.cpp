@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -109,6 +110,34 @@ DetectedCrops compared_crops(const VideoInfo& source, const VideoInfo& distorted
         crops_of_files(crop_mode(test_full_frame), source, distorted, files.source, files.distorted, ffmpeg, cancel);
     return {source_crop, distorted_crop};
 }
+
+// Whether a key is one of an action's keys, by the key alone: a release
+// carries whatever modifiers are down by then.
+bool same_key(const QKeyEvent& key, std::string_view id) {
+    for (const QKeySequence& keys : keys_for(id)) {
+        if (keys[0].key() == key.key()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Hands the application's key events to a function, which says whether it
+// takes them.
+class KeyWatch : public QObject {
+public:
+    KeyWatch(std::function<bool(QObject*, QKeyEvent&)> on_key, QObject* parent)
+        : QObject(parent), on_key_(std::move(on_key)) {}
+
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        const QEvent::Type type = event->type();
+        return (type == QEvent::KeyPress || type == QEvent::KeyRelease) &&
+               on_key_(watched, *static_cast<QKeyEvent*>(event));
+    }
+
+private:
+    std::function<bool(QObject*, QKeyEvent&)> on_key_;
+};
 
 }  // namespace
 
@@ -591,11 +620,7 @@ void FrameComparePanel::add_seek_rows(QBoxLayout* root) {
     play_button = new PlayPauseButton;
     theme::set_role(play_button, "primary");  // the tab's own action (VML Modern)
     connect(play_button, &QPushButton::clicked, this, [this] { on_play_clicked(); });
-    audio_checkbox = new QCheckBox(app::tr("Audio"));
-    audio_checkbox->setToolTip(app::tr(
-        "Native playback plays one source soundtrack continuously across S and encode switches. "
-        "Missing/unsupported source audio stays silent. The FFmpeg fallback plays the "
-        "source's soundtrack too. Video buffering also pauses audio."));
+    audio_checkbox = new QCheckBox(app::tr("Audio"));  // its tooltip names a key in use (show_keys)
     audio_checkbox->setChecked(true);
     connect(audio_checkbox, &QCheckBox::toggled, this, [this](bool enabled) {
         if (video_view != nullptr) {
@@ -671,6 +696,21 @@ void FrameComparePanel::add_labels(QVBoxLayout* root) {
 
 void FrameComparePanel::show_keys() {
     guide_label->setText(video_compare_hint());
+    // "Hold to see the source" by its key, or by its name with none.
+    const std::vector<QKeySequence> source_keys = keys_for("show_source");
+    audio_checkbox->setToolTip(app::tr(
+        "Native playback plays one source soundtrack continuously across {source} and encode switches. "
+        "Missing/unsupported source audio stays silent. The FFmpeg fallback plays the "
+        "source's soundtrack too. Video buffering also pauses audio.",
+        {{"source", source_keys.empty() ? QStringLiteral("\"%1\"").arg(action_text("show_source"))
+                                        : key_cap_text(source_keys.front())}}));
+    // Play and the frame steps keep their (empty) tooltip, with the key in it.
+    for (const auto& [button, id] : {std::pair<QAbstractButton*, const char*>{play_button, "play_pause"},
+                                     std::pair<QAbstractButton*, const char*>{previous_frame_button, "previous_frame"},
+                                     std::pair<QAbstractButton*, const char*>{next_frame_button, "next_frame"}}) {
+        const std::vector<QKeySequence> keys = keys_for(id);
+        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), !keys.empty());
+    }
     set_tip_before_shortcut(previous_video_button, action_text("previous_video"));
     set_tip_before_shortcut(next_video_button, action_text("next_video"));
     for (const auto& [button, id] : {std::pair{previous_video_button, "previous_video"}, std::pair{next_video_button, "next_video"}}) {
@@ -1041,6 +1081,9 @@ void FrameComparePanel::hideEvent(QHideEvent* event) {
     release_stage_ = ReleaseStage::everything;
     release_timer_->start(release_after_ms);
     showing_source_ = false;
+    if (source_hold_watch_ != nullptr) {
+        QApplication::instance()->removeEventFilter(source_hold_watch_);
+    }
     update_labels();
     QWidget::hideEvent(event);
 }
@@ -1068,7 +1111,13 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     if (on_video_mouse(watched, event)) {
         return true;
     }
-    const bool key_event = type == QEvent::KeyPress || type == QEvent::KeyRelease;
+    // Keys typed in the window itself: the filter is also on the window's
+    // menus, panels and dialogs that existed when the tab was first shown
+    // (the Theme menu, the Export panel), whose keys are their own. Hold to
+    // see the source's key let go over one is watch_source_hold's.
+    const auto* watched_widget = qobject_cast<QWidget*>(watched);
+    const bool in_window = watched_widget == nullptr || watched_widget->window() == window();
+    const bool key_event = (type == QEvent::KeyPress || type == QEvent::KeyRelease) && in_window;
     const auto* key = key_event ? static_cast<QKeyEvent*>(event) : nullptr;
     if (key != nullptr) {
         if (std::optional<bool> taken = on_compare_key(*key)) {
@@ -1086,6 +1135,36 @@ bool FrameComparePanel::eventFilter(QObject* watched, QEvent* event) {
     return QWidget::eventFilter(watched, event);
 }
 
+void FrameComparePanel::watch_source_hold() {
+    // While the source is held by its key, the key's repeats and release go
+    // wherever the keys go: to a popup opened meanwhile too (a drop-down's
+    // list, a menu, Advanced info), which takes them and deactivates no
+    // window that would end the showing. Taken from it: the release ends the
+    // showing; the repeats are no letters typed in it. Watched on the
+    // application, for that while only.
+    if (source_hold_watch_ == nullptr) {
+        source_hold_watch_ = new KeyWatch(
+            [this](QObject* watched, QKeyEvent& key) {
+                if (!showing_source_) {
+                    QApplication::instance()->removeEventFilter(source_hold_watch_);
+                    return false;
+                }
+                const auto* widget = qobject_cast<QWidget*>(watched);
+                if (widget == nullptr || widget->window() == window() || !same_key(key, "show_source")) {
+                    return false;  // the window's own keys are its filter's (eventFilter)
+                }
+                if (key.type() == QEvent::KeyRelease && !key.isAutoRepeat()) {
+                    showing_source_ = false;
+                    update_labels();
+                    show_or_request();
+                }
+                return true;
+            },
+            this);
+    }
+    QApplication::instance()->installEventFilter(source_hold_watch_);
+}
+
 std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     // The tab's keys are the user's (Settings > Shortcuts), else the defaults
     // (key_bindings.h). Returns whether the key is taken, or nothing for a
@@ -1093,23 +1172,18 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     // is down; its release counts with a modifier held too, as it pressed
     // none of its own.
     const QEvent::Type type = key.type();
-    const auto same_key = [&key](std::string_view id) {
-        for (const QKeySequence& keys : keys_for(id)) {
-            if (keys[0].key() == key.key()) {
-                return true;
-            }
-        }
-        return false;
-    };
     // A box being typed in keeps its keys, "hold to see the source"'s too (a
     // digit given to it stays a digit in the frame box); a release ends a
     // showing wherever the focus went meanwhile.
     QWidget* focus = QApplication::focusWidget();
     const bool typing = takes_typing(focus);
     if ((type == QEvent::KeyPress && matches(key, "show_source") && !typing) ||
-        (type == QEvent::KeyRelease && same_key("show_source") && (showing_source_ || !typing))) {
+        (type == QEvent::KeyRelease && same_key(key, "show_source") && (showing_source_ || !typing))) {
         if (!key.isAutoRepeat()) {
             showing_source_ = type == QEvent::KeyPress;
+            if (showing_source_) {
+                watch_source_hold();
+            }
             update_labels();
             show_or_request();
         }
@@ -1118,9 +1192,9 @@ std::optional<bool> FrameComparePanel::on_compare_key(const QKeyEvent& key) {
     if (type != QEvent::KeyPress) {
         return std::nullopt;
     }
-    // The window's tab bar, where the keys start, keeps the keys it moves
-    // through the tabs with.
-    const bool tab_bar_key = qobject_cast<QTabBar*>(focus) != nullptr &&
+    // The window's tab bar, where the keys start, and the metric pills keep
+    // the keys they move through their tabs with.
+    const bool tab_bar_key = (qobject_cast<QTabBar*>(focus) != nullptr || qobject_cast<TabPills*>(focus) != nullptr) &&
                              (key.modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier &&
                              (key.key() == Qt::Key_Left || key.key() == Qt::Key_Right || key.key() == Qt::Key_Home ||
                               key.key() == Qt::Key_End);

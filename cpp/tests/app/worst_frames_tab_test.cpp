@@ -344,6 +344,50 @@ TEST(WorstFramesTab, SortsItsListsAndEachRowKeepsItsFrame) {
     EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", static_cast<int>(handed.stops[2].frame)}));
 }
 
+// Enter on a list's row opens it in Video Compare, as a double-click does:
+// the keyboard had no way there from the lists. Nothing opens with no row
+// selected.
+TEST(WorstFramesTab, EnterOnARowOpensItInVideoCompare) {
+    std::vector<float> values(90, 95.0F);
+    values[10] = 40.0F;
+    values[70] = 50.0F;
+    Settings settings;
+    Bench bench(settings);
+    WorstFramesTab& tab = bench.tab;
+    tab.set_videos({{"row:a", "a", vmaf_result("a.mkv", values)}});
+    tab.resize(1200, 800);
+    tab.show();
+    tab.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&tab));
+    int opened = 0;
+    std::pair<std::string, int> asked;
+    WorstFrameList handed;
+    QObject::connect(&tab, &WorstFramesTab::open_requested,
+                     [&](const std::string& identity, int frame, const WorstFrameList& stops) {
+                         ++opened;
+                         asked = {identity, frame};
+                         handed = stops;
+                     });
+    QTableWidget& list = *tab.worst_table();
+    list.setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), &list);
+    list.clearSelection();
+    QTest::keyClick(&list, Qt::Key_Return);
+    EXPECT_EQ(opened, 0);
+    list.selectRow(1);
+    QTest::keyClick(&list, Qt::Key_Return);
+    EXPECT_EQ(opened, 1);
+    EXPECT_EQ(asked, (std::pair<std::string, int>{"row:a", 70}));
+
+    QTableWidget& segments = *tab.segments_table();
+    ASSERT_FALSE(tab.segments().empty());
+    segments.setFocus(Qt::TabFocusReason);
+    segments.selectRow(0);
+    QTest::keyClick(&segments, Qt::Key_Enter, Qt::KeypadModifier);
+    EXPECT_EQ(opened, 2);
+    EXPECT_EQ(handed.kind, WorstFrameList::Kind::segments);
+}
+
 // Two quick clicks on a heading are two clicks: Windows sends the second as a
 // double-click (press, release, double-click, release), which the heading
 // took as no click at all, so a list clicked twice quickly stayed ascending

@@ -372,6 +372,8 @@ protected:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    // Hold to see the source's key, while held, watched wherever it goes.
+    void watch_source_hold();
     // The tab's keys (key_bindings.h): whether one is taken, or nothing for
     // a key that is none of the tab's.
     std::optional<bool> on_compare_key(const QKeyEvent& key);
@@ -560,6 +562,8 @@ private:
     std::map<PairKey, DetectedCrops> auto_crops_;
     std::map<std::string, std::optional<CropBox>> auto_crop_files_;
     bool window_filters_installed_ = false;
+    // Hold to see the source's key watched on the application while it is held (watch_source_hold).
+    QObject* source_hold_watch_ = nullptr;
     PreviewColorMode color_mode_;
     platform::DisplayHdrInfo display_hdr_;
     // Asked again once, 200 ms later, when the display could not be known

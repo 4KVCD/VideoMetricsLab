@@ -368,9 +368,11 @@ TEST(Keyboard, SavedKeysThatClashAreLeftOutAsTheyAreRead) {
     EXPECT_EQ(read.at("show_source"), std::vector<QKeySequence>{QKeySequence(Qt::Key_Delete)});
 }
 
-// Settings > Shortcuts from the keyboard: a row's reset keeps the focus on
-// that row (the table filled anew deleted the focused button, and the focus
-// went to the window's tab bar), and a held Delete removes one key.
+// Settings > Shortcuts from the keyboard: a row's reset follows the table in
+// Tab's order (made as the key changed, it came last in the window), keeps
+// the focus on that row (the table filled anew deleted the focused button,
+// and the focus went to the window's tab bar), and a held Delete removes one
+// key.
 TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) {
     window_->activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(window_));
@@ -399,6 +401,13 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     ASSERT_TRUE(page->bind("export_all", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_K)));
     QWidget* reset = table->cellWidget(row_of("export_all"), 3);
     ASSERT_NE(reset, nullptr);
+    // Tab reaches it from the table, not after the rest of the window.
+    QWidget* after = table->nextInFocusChain();
+    while (after != table && (after == table->viewport() || (after->focusPolicy() & Qt::TabFocus) == 0 ||
+                              !after->isVisible())) {
+        after = after->nextInFocusChain();
+    }
+    EXPECT_EQ(after, reset) << after->metaObject()->className();
     reset->setFocus(Qt::TabFocusReason);
     QTest::keyClick(reset, Qt::Key_Space);
     QApplication::processEvents();
@@ -662,7 +671,16 @@ TEST(Keyboard, TheShortcutsTakeNoKeyAlreadyTaken) {
         }
         for (const QKeySequence& keys : {QKeySequence(Qt::Key_Tab), QKeySequence(Qt::CTRL | Qt::Key_Tab),
                                          QKeySequence(Qt::CTRL | Qt::Key_PageDown),
-                                         QKeySequence(Qt::Key_Escape), QKeySequence(QKeySequence::Copy)}) {
+                                         QKeySequence(Qt::Key_Escape), QKeySequence(QKeySequence::Copy),
+                                         // The menus' keys and the system's window keys.
+                                         QKeySequence(Qt::Key_Menu), QKeySequence(Qt::SHIFT | Qt::Key_F10),
+                                         QKeySequence(Qt::ALT | Qt::Key_Down),
+#ifdef Q_OS_MACOS
+                                         QKeySequence(Qt::CTRL | Qt::Key_Q), QKeySequence(Qt::CTRL | Qt::Key_W)
+#else
+                                         QKeySequence(Qt::ALT | Qt::Key_F4), QKeySequence(Qt::ALT | Qt::Key_Space)
+#endif
+         }) {
             EXPECT_FALSE(refused_key(keys, group).isEmpty()) << keys.toString().toStdString();
         }
     }

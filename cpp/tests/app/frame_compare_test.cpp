@@ -20,6 +20,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -1202,6 +1203,79 @@ TEST_F(FramePanelTest, AClickOnTheTimelineLeavesTheArrowsSwitchingTheVideo) {
         QTest::keyClick(now, Qt::Key_Right);
         EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
     }
+    panel->cancel();
+}
+
+// The metric pills keep the arrows they step through the metrics with, as the
+// window's tab bar does: Right on them switched the test video.
+TEST_F(FramePanelTest, TheArrowsOnThePillsStepTheMetricNotTheVideo) {
+    const auto panel = make_panel();
+    QSignalSpy chosen(panel.get(), &FrameComparePanel::metric_chosen);
+    panel->set_runs({two_metrics(), unscored("second")});
+    panel->resize(1400, 900);
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel->window()));
+    ASSERT_EQ(panel->open_at("run:first", 60), FrameComparePanel::OpenAt::shown);
+    panel->metric_pills_->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), panel->metric_pills_);
+    QTest::keyClick(panel->metric_pills_, Qt::Key_Right);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "first");
+    ASSERT_EQ(chosen.count(), 1);
+    EXPECT_EQ(chosen.front().front().value<std::string>(), "psnr");
+    panel->cancel();
+}
+
+// Keys typed in another window of the app's (a menu, a panel, a dialog that
+// was there when the tab was first shown) are that window's: Right in the
+// title bar's Theme menu switched the test video instead of opening Light look.
+// Hold to see the source's release still counts there.
+TEST_F(FramePanelTest, KeysInTheWindowsMenusAreNotTheTabs) {
+    const auto panel = make_panel();
+    auto* menu = new QMenu(panel.get());  // a popup of the window's, before the tab is shown
+    menu->addAction(QStringLiteral("Light"));
+    panel->set_runs({scored("first"), scored("second")});
+    panel->resize(1400, 900);
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel->window()));
+    ASSERT_EQ(panel->open_at("run:first", 0), FrameComparePanel::OpenAt::shown);
+    QTest::keyClick(menu, Qt::Key_Right);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "first");
+    // S held in the window and let go over a popup opened meanwhile, which
+    // takes the release and deactivates nothing: the showing still ends.
+    // Over one made after the tab was first shown too (a drop-down's list),
+    // whose letters the held key's repeats are not.
+    auto* later = new QMenu(panel.get());
+    QAction* s_item = later->addAction(QStringLiteral("&Swap"));
+    bool swapped = false;
+    QObject::connect(s_item, &QAction::triggered, [&swapped] { swapped = true; });
+    for (QMenu* popup : {menu, later}) {
+        QTest::keyPress(panel->viewer, Qt::Key_S);
+        ASSERT_TRUE(showing_source(*panel));
+        QKeyEvent repeat(QEvent::KeyPress, Qt::Key_S, Qt::NoModifier, QStringLiteral("s"), true);
+        QApplication::sendEvent(popup, &repeat);
+        QTest::keyRelease(popup, Qt::Key_S);
+        EXPECT_FALSE(showing_source(*panel)) << (popup == menu ? "made before" : "made after");
+    }
+    EXPECT_FALSE(swapped);
+    // In the window itself the key is still the tab's.
+    QTest::keyClick(panel->viewer, Qt::Key_Right);
+    EXPECT_EQ(panel->video_combo->currentText().toStdString(), "second");
+    panel->cancel();
+}
+
+// The Audio tooltip names Hold to see the source by the key in use (it named
+// S, the default, whatever the key), and by its name with no key.
+TEST_F(FramePanelTest, TheAudioTooltipNamesTheSourcesKeyInUse) {
+    const auto panel = make_panel();
+    const auto tip = [&panel] { return panel->audio_checkbox->toolTip(); };
+    EXPECT_TRUE(tip().contains("across S and")) << tip().toStdString();
+    use_bindings({{"show_source", {QKeySequence(Qt::Key_K)}}}, {});
+    EXPECT_TRUE(tip().contains("across K and")) << tip().toStdString();
+    use_bindings({{"show_source", {}}}, {});
+    EXPECT_TRUE(tip().contains("across \"" + action_text("show_source") + "\" and")) << tip().toStdString();
+    use_bindings({}, {});
     panel->cancel();
 }
 

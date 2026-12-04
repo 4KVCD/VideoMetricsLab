@@ -161,6 +161,7 @@ void ShortcutsPage::fill_table() {
         table_->setItem(row, action_column, name);
         show_row(row);
     }
+    order_resets();
     for (const MouseGesture& gesture : mouse_gestures()) {
         QComboBox* choice = gestures_.at(gesture.id);
         const auto changed = mouse_.find(gesture.id);
@@ -288,7 +289,18 @@ bool ShortcutsPage::bind(const std::string& id, int slot, const QKeySequence& ke
             show_row(row);
         }
     }
+    order_resets();
     return true;
+}
+
+void ShortcutsPage::order_resets() {
+    QWidget* before = table_;
+    for (int row = 0; row < table_->rowCount(); ++row) {
+        if (QWidget* reset = table_->cellWidget(row, reset_column)) {
+            QWidget::setTabOrder(before, reset);
+            before = reset;
+        }
+    }
 }
 
 void ShortcutsPage::reset_row(const std::string& id) {
