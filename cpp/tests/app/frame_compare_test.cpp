@@ -1521,10 +1521,14 @@ TEST_F(FramePanelTest, FramePairsAtTimesAreCheckedThenSaved) {
     dialog.folder()->setText(QString::fromStdString(platform::path_text(folder.path())));
     dialog.times()->setPlainText(QStringLiteral("1, 2"));
     QSignalSpy failed(panel.get(), &FrameComparePanel::still_failed);
+    QSignalSpy finished(panel.get(), &FrameComparePanel::stills_finished);
     dialog.save();
     EXPECT_FALSE(dialog.save_button()->isEnabled());
     EXPECT_EQ(dialog.close_button()->text().toStdString(), "Stop");
-    ASSERT_TRUE(QTest::qWaitFor([&failed] { return failed.count() == 1; }, 5000));
+    // Its end, not only the failure: the saving's thread says the failure, then ends, and the dialog is
+    // usable again only at its end (stills_finished), which may come a moment after the failure is shown.
+    ASSERT_TRUE(QTest::qWaitFor([&finished] { return finished.count() == 1; }, 5000));
+    ASSERT_EQ(failed.count(), 1);
     EXPECT_TRUE(failed.front().front().toString().startsWith("Pair 1 of 2: "))
         << failed.front().front().toString().toStdString();
     EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
