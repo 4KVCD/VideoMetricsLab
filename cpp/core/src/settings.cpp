@@ -77,6 +77,9 @@ const std::unordered_map<std::string, Field>& fields() {
         {"graph_readout", &Settings::graph_readout},
         {"graph_readout_corner", &Settings::graph_readout_corner},
         {"graph_readout_flip", &Settings::graph_readout_flip},
+        {"graph_palette", &Settings::graph_palette},
+        {"graph_line_width", &Settings::graph_line_width},
+        {"graph_video_looks", &Settings::graph_video_looks},
         {"weak_segment_conditions", &Settings::weak_segment_conditions},
         {"weak_segments_all", &Settings::weak_segments_all},
         {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
@@ -604,6 +607,9 @@ std::string Settings::text() const {
     data["graph_readout"] = graph_readout;
     data["graph_readout_corner"] = graph_readout_corner;
     data["graph_readout_flip"] = graph_readout_flip;
+    data["graph_palette"] = graph_palette;
+    data["graph_line_width"] = graph_line_width;
+    data["graph_video_looks"] = graph_video_looks;
     data["weak_segment_conditions"] = weak_segment_conditions;
     data["weak_segments_all"] = weak_segments_all;
     data["weak_segment_min_frames"] = weak_segment_min_frames;

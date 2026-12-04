@@ -895,5 +895,81 @@ TEST_F(ChartTest, TheKeysStepZoomAndOpenTheMenuAtTheCursor) {
     EXPECT_LT(chart.x_range().second - chart.x_range().first, times.back() - times.front());
 }
 
+// A dashed line is drawn dashed both frame by frame and in min/max columns:
+// Qt starts a pen's dashes again at each of drawLines' segments, which are a
+// frame or a column long, and drew it solid. And the width set for every
+// chart is the lines' (Settings > Appearance > Graphs' Line width).
+TEST_F(ChartTest, ADashedLineHasGapsHowEverItIsDrawn) {
+    for (const std::size_t count : {std::size_t{601}, std::size_t{60001}}) {  // point by point; columns
+        SCOPED_TRACE(count);
+        std::vector<double> times(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            times[i] = static_cast<double>(i) * 100.0 / static_cast<double>(count - 1);
+        }
+        ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+        chart.resize(800, 400);
+        ChartSeries series = line_of(std::move(times), std::vector<float>(count, 50.0F));
+        series.color = QColor(255, 0, 0);
+        // The red pixels along the line's row, and how many runs they make.
+        const auto runs = [&chart] {
+            const QImage image = lines(chart, 1.0);
+            const QRect rect = chart.plot_rect();
+            // The line's row: the first with a red pixel anywhere across (a
+            // dotted line has gaps at any one column).
+            int row = -1;
+            for (int y = rect.top(); y <= rect.bottom() && row < 0; ++y) {
+                for (int x = rect.left(); x <= rect.right() && row < 0; ++x) {
+                    if (image.pixelColor(x, y).red() > 150 && image.pixelColor(x, y).green() < 120) {
+                        row = y + 1;  // within the line's rows, as wide as it is
+                    }
+                }
+            }
+            int count_runs = 0;
+            bool in_run = false;
+            for (int x = rect.left() + 2; x < rect.right() - 2; ++x) {
+                // Any of the line's rows: a gap is a column with none of them red.
+                bool red = false;
+                for (int dy = -1; dy <= 1 && row >= 0; ++dy) {
+                    const QColor colour = image.pixelColor(x, row + dy);
+                    red = red || (colour.red() > 150 && colour.green() < 120);
+                }
+                count_runs += red && !in_run ? 1 : 0;
+                in_run = red;
+            }
+            return count_runs;
+        };
+        chart.set_series(0, series);
+        EXPECT_EQ(runs(), 1);  // solid
+        chart.set_series_look(0, {.color = QColor(255, 0, 0), .dash = LineDash::dashed});
+        EXPECT_GT(runs(), 40);  // a dash about every 10 pixels across 760
+        chart.set_series_look(0, {.color = QColor(255, 0, 0), .dash = LineDash::dotted});
+        EXPECT_GT(runs(), 80);  // about every 7 pixels
+    }
+
+    // Thick: the line covers more rows than thin.
+    std::vector<double> times{0.0, 1.0, 2.0};
+    ChartWidget chart(QStringLiteral("VMAF"), 100.0);
+    chart.resize(400, 300);
+    ChartSeries series = line_of(std::move(times), std::vector<float>(3, 50.0F));
+    series.color = QColor(255, 0, 0);
+    chart.set_series(0, series);
+    const auto rows_red = [&chart] {
+        const QImage image = lines(chart, 1.0);
+        const int x = chart.plot_rect().center().x();
+        int red = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            red += image.pixelColor(x, y).red() > 150 && image.pixelColor(x, y).green() < 160 ? 1 : 0;
+        }
+        return red;
+    };
+    const int thin = rows_red();
+    set_chart_line_width(line_width_named("thick"));
+    const int thick = rows_red();
+    set_chart_line_width(line_width_named("thin"));  // as every other test draws
+    EXPECT_GT(thick, thin);
+    EXPECT_EQ(line_width_named("thin"), 1.0);
+    EXPECT_EQ(line_width_named("nonsense"), 1.0);
+}
+
 }  // namespace
 }  // namespace vml::app

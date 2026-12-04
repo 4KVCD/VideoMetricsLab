@@ -554,6 +554,7 @@ QWidget* WorstFramesTab::build_lists() {
     offer_menu(worst_table_, [this](QMenu* menu) { fill_worst_menu(menu); });
     connect(worst_table_, &QTableWidget::itemSelectionChanged, this, [this] {
         const QList<QTableWidgetItem*> selected = worst_table_->selectedItems();
+        mark_picked(selected.isEmpty() ? std::nullopt : worst_frame_of_row(selected.front()->row()));
         if (selected.isEmpty()) {
             if (!filling_ && segments_table_->selectedItems().isEmpty()) {
                 kept_.reset();  // the user's own: nothing to select again
@@ -652,6 +653,14 @@ void WorstFramesTab::set_videos(std::vector<WeakFramesVideo> videos) {
         return a.identity == b.identity && a.result == b.result && a.label == b.label && a.shown == b.shown;
     };
     if (!videos_.empty() && std::equal(videos.begin(), videos.end(), videos_.begin(), videos_.end(), same_line)) {
+        // Only a video's look may have changed (picked on Metric Graphs, or
+        // the palette): the line drawn again in it, nothing else.
+        for (std::size_t index = 0; index < videos.size(); ++index) {
+            videos_[index].look = videos[index].look;
+        }
+        if (chart_ != nullptr && chosen_video() != nullptr) {
+            chart_->set_series_look(0, line_look());
+        }
         return;
     }
     std::set<std::string> listed;  // the lines listed before
@@ -1110,14 +1119,19 @@ void WorstFramesTab::refresh_chart() {
     }
     // A dot on each worst frame listed.
     marks_.assign(samples->values.size(), 0);
+    marked_points_.clear();
     for (const WorstFrame& worst : worst_) {
         const auto at = std::lower_bound(samples->frame.begin(), samples->frame.end(), worst.frame);
         if (at != samples->frame.end() && *at == worst.frame) {
-            marks_[static_cast<std::size_t>(at - samples->frame.begin())] = 1;
+            const auto point = static_cast<std::size_t>(at - samples->frame.begin());
+            marks_[point] = 1;
+            marked_points_[worst.frame] = point;
         }
     }
-    mark_colors_ = {QColor(), palette().color(QPalette::Highlight)};
-    ChartSeries series{samples->time, samples->values, video->result, palette().color(QPalette::Link), true};
+    refresh_mark_colors();
+    const VideoLook look = line_look();
+    ChartSeries series{samples->time, samples->values, video->result, look.color, true};
+    series.dash = look.dash;
     series.marks = marks_;
     series.mark_colors = mark_colors_;
     chart_->set_series(0, series);
@@ -1552,10 +1566,42 @@ void WorstFramesTab::changeEvent(QEvent* event) {
     // another video or metric was chosen (high contrast: light's blue on
     // black). The dots' colours are read through the series' span of
     // mark_colors_, so changed in place; the line's is set, which draws again.
-    if (chart_ != nullptr && mark_colors_.size() == 2) {
-        mark_colors_[1] = palette().color(QPalette::Highlight);
-        chart_->set_series_color(0, palette().color(QPalette::Link));
-        chart_->update();
+    if (chart_ != nullptr && mark_colors_.size() == 3) {
+        refresh_mark_colors();
+        chart_->set_series_look(0, line_look());
+        chart_->restyle();
+    }
+}
+
+void WorstFramesTab::refresh_mark_colors() {
+    // In the chart's text colour, which reads on every line's colour (a
+    // purple video's line hid the old purple dots); the one picked in the
+    // accent, as every selection is. Changed in place: the series reads them
+    // through a span.
+    mark_colors_ = {QColor(), theme::chart_colours().text, theme::accent_shown()};
+}
+
+VideoLook WorstFramesTab::line_look() const {
+    // The video's own look, as on Metric Graphs; the theme's link colour
+    // where the window gave it none.
+    const WeakFramesVideo* video = chosen_video();
+    if (video != nullptr && video->look.color.isValid()) {
+        return video->look;
+    }
+    return {.color = palette().color(QPalette::Link), .dash = LineDash::solid};
+}
+
+void WorstFramesTab::mark_picked(std::optional<int> frame) {
+    bool changed = false;
+    for (const auto& [listed, point] : marked_points_) {
+        const std::uint8_t mark = frame && listed == *frame ? 2 : 1;
+        if (point < marks_.size() && marks_[point] != mark) {
+            marks_[point] = mark;
+            changed = true;
+        }
+    }
+    if (changed && chart_ != nullptr) {
+        chart_->restyle();  // the marks are read through a span: drawn again
     }
 }
 

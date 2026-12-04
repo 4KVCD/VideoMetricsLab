@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "series_colors.h"
 #include "theme.h"
 
 namespace vml::app {
@@ -29,9 +30,10 @@ inline constexpr const char* number_font_family = "Menlo";
 inline constexpr const char* number_font_family = "Consolas";
 #endif
 
-// The table under the chart: its headings, and (label, colour, cells) for
-// each line drawn, the cells one per heading after the first.
-using ExportTable = std::pair<std::vector<QString>, std::vector<std::tuple<QString, QColor, std::vector<QString>>>>;
+// The table under the chart: its headings, and (label, look, cells) for
+// each line drawn, the cells one per heading after the first; the look's
+// square keys the row to its line, dashes and all (look_swatch).
+using ExportTable = std::pair<std::vector<QString>, std::vector<std::tuple<QString, VideoLook, std::vector<QString>>>>;
 
 // A coloured word after the title, for marks the table does not key (the
 // Bitrate tab's frame types).

@@ -238,7 +238,7 @@ QWidget* SettingsPanel::build_appearance_page() {
     }
 
     auto* footnote = new QLabel(app::tr("Text on an accent button is dark or light, whichever reads on it. Exported "
-                                        "graphs keep their own colors (Storage > Exported graphs)."));
+                                        "graphs' background and text: Storage > Exported graphs."));
     footnote->setWordWrap(true);
     theme::style(footnote, "color: {muted};");
     grid->addWidget(footnote, 3, 1);
@@ -281,11 +281,39 @@ QWidget* SettingsPanel::build_appearance_page() {
     readout_flip->setChecked(settings_.graph_readout_flip);
     connect(readout_flip, &QCheckBox::toggled, this, [this] { on_edited(); });
     graphs_grid->addWidget(readout_flip, 2, 1);
-    auto* graphs_note = new QLabel(app::tr("Exported graphs have no readout."));
+    // The videos' lines: their colours, given in the Videos list's order and
+    // dashed past the palette's, and their width. Each video's own, picked
+    // on its square in Metric Graphs or the Bitrate Viewer, wins.
+    graphs_grid->addWidget(row_name(app::tr("Colors")), 3, 0);
+    graphs_grid->addLayout(
+        segments("graphPalettes", palette_buttons,
+                 {
+                     {app::tr("Standard"), "standard",
+                      app::tr("Ten colors, in the Videos list's order; the reference is gray. From the 11th video, "
+                              "the same colors dashed, then dotted, then dash-dotted.")},
+                     {app::tr("Color-blind safe"), "colorblind",
+                      app::tr("Okabe and Ito's seven colors, told apart with the commonest kinds of color "
+                              "blindness. From the 8th video, the same colors dashed, then dotted, then "
+                              "dash-dotted.")},
+                 },
+                 settings_.graph_palette, false, app::tr("The videos' colors")),
+        3, 1);
+    graphs_grid->addWidget(row_name(app::tr("Line width")), 4, 0);
+    graphs_grid->addLayout(segments("graphLineWidths", line_width_buttons,
+                                    {
+                                        {app::tr("Thin"), "thin", QString()},
+                                        {app::tr("Medium"), "medium", QString()},
+                                        {app::tr("Thick"), "thick", QString()},
+                                    },
+                                    settings_.graph_line_width, false, app::tr("The lines' width")),
+                           4, 1);
+    auto* graphs_note = new QLabel(app::tr("Exported graphs draw their lines as set here; they have no readout. "
+                                           "A video's own color or line: click its square in Metric Graphs or the "
+                                           "Bitrate Viewer."));
     graphs_note->setWordWrap(true);
     theme::style(graphs_note, "color: {muted};");
-    graphs_grid->addWidget(graphs_note, 3, 1);
-    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons}) {
+    graphs_grid->addWidget(graphs_note, 5, 1);
+    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons, palette_buttons, line_width_buttons}) {
         connect(group, &QButtonGroup::buttonClicked, this, [this] { on_edited(); });
     }
     page_layout->addWidget(graphs_box);
@@ -310,6 +338,8 @@ void SettingsPanel::show_readout_settings() {
     };
     tick(readout_mode_buttons, settings_.graph_readout);
     tick(readout_corner_buttons, settings_.graph_readout_corner);
+    tick(palette_buttons, settings_.graph_palette);
+    tick(line_width_buttons, settings_.graph_line_width);
     const QSignalBlocker quiet(readout_flip);
     readout_flip->setChecked(settings_.graph_readout_flip);
 }

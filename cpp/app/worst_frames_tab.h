@@ -18,6 +18,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +30,7 @@
 #include "dialogs.h"
 #include "panel_exports.h"
 #include "segment_rules_editor.h"
+#include "series_colors.h"
 #include "theme.h"
 #include "worst_frame_list.h"
 #include "vml/metrics.h"
@@ -62,6 +64,9 @@ struct WeakFramesVideo {
     QString label;  // its whole name: the graph's title, tooltips and exports
     std::shared_ptr<const ComparisonResult> result;
     QString shown{};  // its name in the videos list, as Metric Graphs shows it; empty: label
+    // Its line's colour and style, as on Metric Graphs (VideoColors); no
+    // colour: the theme's link colour.
+    VideoLook look{};
 };
 
 // How many dips Worst frames lists: one of these, or a number of the user's
@@ -294,6 +299,15 @@ private:
     // The graph's dots on the worst frames, one per point (ChartSeries::marks).
     std::vector<std::uint8_t> marks_;
     std::vector<QColor> mark_colors_;
+    // The worst frames' points on the line (by frame), whose dots marks_
+    // holds: 1, or 2 for the one picked in the list.
+    std::map<int, std::size_t> marked_points_;
+    // The dots' colours now: the chart's text colour, and the accent for the
+    // picked one; and the line's own look (the video's).
+    void refresh_mark_colors();
+    VideoLook line_look() const;
+    // The worst frame picked in the list (nothing: none) marked in the accent.
+    void mark_picked(std::optional<int> frame);
     bool building_ = true;
     // The row last selected: its video, its list (Worst frames' with its
     // metric), and its frame (a segment's first). Kept while the lists are

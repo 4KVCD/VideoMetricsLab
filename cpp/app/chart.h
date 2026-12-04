@@ -22,9 +22,11 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "series_colors.h"
 #include "theme.h"
 
 class QTimer;
@@ -43,7 +45,17 @@ struct ChartSeries {
     // Empty, or a value for each point: a dot on it in mark_colors[value], none for 0.
     std::span<const std::uint8_t> marks = {};
     std::span<const QColor> mark_colors = {};
+    // Its style: drawn dashed along the time axis (dash_pattern).
+    LineDash dash = LineDash::solid;
 };
+
+// Every chart's lines' width, in pixels of the mouse (Settings > Appearance
+// > Graphs' Line width: 1, 1.5 or 2), read at each drawing, so that exports
+// draw as the window does. Set, every chart is drawn again.
+double chart_line_width();
+void set_chart_line_width(double width);
+// Settings' graph_line_width ("thin", "medium" or "thick") as a width.
+double line_width_named(const std::string& name);
 
 // A line drawn in a band of its own across the bottom of the chart, under
 // the others, on the same time axis with its own value axis: Metric Graphs'
@@ -82,6 +94,10 @@ public:
     void set_series(int key, ChartSeries series);
     // Draws a line in another colour, without fitting the axes again.
     void set_series_color(int key, const QColor& color);
+    // Its colour and line style at once.
+    void set_series_look(int key, const VideoLook& look);
+    // Drawn again in the lines' width now (set_chart_line_width).
+    void restyle() { invalidate(); }
     // The value axis' name, for a chart whose lines change what they show
     // (the Bitrate tab's frame sizes or bitrates).
     void set_y_axis_label(const QString& label);

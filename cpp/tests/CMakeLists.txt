@@ -171,6 +171,7 @@ if(TARGET vml_app)
         app/window_run_test.cpp
         app/frame_compare_test.cpp
         app/graph_panel_test.cpp
+        app/series_colors_test.cpp
         app/worst_frames_tab_test.cpp
         app/title_bar_test.cpp
         app/i18n_test.cpp

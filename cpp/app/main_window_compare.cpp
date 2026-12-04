@@ -8,11 +8,13 @@
 
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
+#include "series_colors.h"
 #include "main_window.h"
 #include "window_helpers.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/metric_cache.h"
+#include "vml/options.h"
 #include "vml/still_pairs.h"
 
 namespace vml::app {
@@ -42,11 +44,35 @@ void MainWindow::sync_frame_compare() {
         }
     }
     frame_compare_panel_->set_runs(std::move(entries));
+    sync_video_looks();
     graph_panel_->set_order(std::move(graph_order));
     open_videos_changed();  // the rows removed, reordered or given a new reference
 }
 
+void MainWindow::sync_video_looks() {
+    // The videos' looks follow the list: each row its slot, the reference
+    // gray. Each row by the path its line's look is asked by (color_path):
+    // its result's once scored; else its own path, or for a scale direction
+    // companion the video it compares the other way.
+    std::vector<std::filesystem::path> tests;
+    for (const std::shared_ptr<RowData>& row_data : rows_) {
+        if (row_data->completed_run) {
+            tests.push_back(color_path(row_data->completed_run->result));
+        } else if (row_data->media_path &&
+                   row_data->path ==
+                       synthetic_scale_direction_variant_path(*row_data->media_path, row_data->options.scale_direction)) {
+            tests.push_back(*row_data->media_path);
+        } else {
+            tests.push_back(row_data->path);
+        }
+    }
+    video_colors_->set_list(rows_.reference() ? std::optional(rows_.reference()->path) : std::nullopt, tests);
+}
+
 void MainWindow::sync_frame_compare_soon() {
+    // The looks at once: a lookup before the sync (a saved result found, a
+    // bitrate read) would otherwise give a slot by who asked first.
+    sync_video_looks();
     if (frame_compare_sync_due_) {
         return;
     }

@@ -1048,7 +1048,30 @@ QColor color(const char* name, std::optional<bool> dark) {
     return QColor(dark.value_or(is_dark()) ? pair.second : pair.first);
 }
 
-QColor readable(const QColor& series_colour) { return is_dark() ? series_colour.lighter(150) : series_colour; }
+QColor readable(const QColor& series_colour) {
+    if (is_dark()) {
+        return series_colour.lighter(150);
+    }
+    // A pale colour (the color-blind palette's yellow) darkened on a light
+    // background, where it hardly reads as text.
+    const int luma = (299 * series_colour.red() + 587 * series_colour.green() + 114 * series_colour.blue()) / 1000;
+    return luma > 170 ? series_colour.darker(170) : series_colour;
+}
+
+QColor selected_column() {
+    if (in_contrast_theme()) {
+        return color("mean_selected");
+    }
+    // As the style sheet's accent_tint (26% dark, 20% light), laid on the
+    // mean columns' tint so that the cell stays opaque.
+    const QColor base = color("mean_tint");
+    const QColor accent = accent_shown();
+    const double share = is_dark() ? 0.30 : 0.24;
+    const auto mix = [share](int under, int over) {
+        return static_cast<int>(std::lround(under + (over - under) * share));
+    };
+    return {mix(base.red(), accent.red()), mix(base.green(), accent.green()), mix(base.blue(), accent.blue())};
+}
 
 ChartColours chart_colours(std::optional<bool> dark) {
     if (!dark) {  // the window's own colours, in its look

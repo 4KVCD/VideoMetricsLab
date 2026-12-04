@@ -22,10 +22,11 @@ using Json = nlohmann::ordered_json;
 constexpr std::string_view default_name = "Default";
 
 // This PC's settings: what a scrubbed export leaves out.
-constexpr std::array<std::string_view, 12> this_pc_keys{
+// The looks picked by hand are kept by this PC's paths.
+constexpr std::array<std::string_view, 13> this_pc_keys{
     "ffmpeg_dir",     "cache_dir",       "export_dir",          "gpu",
     "window_width",   "window_height",   "window_geometry",     "window_place",
-    "last_reference_dir", "last_test_dir", "remembered_reference", "remembered_tests"};
+    "last_reference_dir", "last_test_dir", "remembered_reference", "remembered_tests", "graph_video_looks"};
 
 // The settings that are the weak segment profiles: taken in as profiles,
 // each name asked about where it is taken, never as settings.

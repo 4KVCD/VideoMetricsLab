@@ -131,6 +131,15 @@ struct Settings {
     std::string graph_readout = "full";
     std::string graph_readout_corner = "upper_left";
     bool graph_readout_flip = false;
+    // The graphs' lines (Settings > Appearance > Graphs): the videos'
+    // palette, "standard" or "colorblind"; the lines' width, "thin" (as
+    // before), "medium" or "thick"; and the looks picked by hand on a
+    // video's square, by its path (series_colors.h: a JSON array of
+    // {"path", "color", "dash"}, the newest last). Exported graphs draw
+    // their lines as these say, as the window does.
+    std::string graph_palette = "standard";
+    std::string graph_line_width = "thin";
+    std::string graph_video_looks = "[]";
     // Metric Graphs' Weak segments, as last set there (saved_segment_rules,
     // weak_frames.h): its conditions as the command line's --segments writes
     // them ("vmaf<90"; none: the metric shown, from its first band of worse
@@ -448,6 +457,7 @@ inline constexpr std::array<std::string_view, 6> weak_segment_keys{
     "weak_segment_merge_frames", "weak_segment_profiles", "weak_segment_profile"};
 inline constexpr std::array<std::string_view, 3> graph_readout_keys{"graph_readout", "graph_readout_corner",
                                                                     "graph_readout_flip"};
+inline constexpr std::array<std::string_view, 2> graph_line_keys{"graph_palette", "graph_line_width"};
 inline constexpr std::array<std::string_view, 3> video_name_keys{"video_names", "video_name_start", "video_name_end"};
 inline constexpr std::array<std::string_view, 4> saved_score_keys{"saved_score_versions", "saved_score_pick",
                                                                   "saved_score_device", "saved_score_engine"};

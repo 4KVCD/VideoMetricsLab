@@ -283,7 +283,7 @@ QGroupBox* SettingsPanel::build_storage_box() {
     const QString colors_tip =
         app::tr("The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text "
                 "color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. "
-                "The lines keep their own colors.");
+                "The lines are drawn as Settings > Appearance > Graphs sets them.");
     export_graph_theme = new QComboBox;
     export_graph_theme->addItem(app::tr("Same as the window"), "window");
     export_graph_theme->addItem(app::tr("Light"), "light");
@@ -981,7 +981,7 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
     if (changed.contains("confirm_close_during_run")) {
         show_confirm_close();
     }
-    if (changed_any(changed, graph_readout_keys)) {
+    if (changed_any(changed, graph_readout_keys) || changed_any(changed, graph_line_keys)) {
         show_readout_settings();
     }
     for (const std::string& key : changed) {
@@ -1892,6 +1892,8 @@ void SettingsPanel::read_controls() {
     settings_.graph_readout_corner =
         readout_corner_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.graph_readout_flip = readout_flip->isChecked();
+    settings_.graph_palette = palette_buttons->checkedButton()->property("value").toString().toStdString();
+    settings_.graph_line_width = line_width_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.video_names = video_names->currentData().toString().toStdString();
     settings_.video_name_start = video_name_start->value();
     settings_.video_name_end = video_name_end->value();

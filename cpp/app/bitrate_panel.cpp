@@ -124,10 +124,9 @@ QString status_text(const BitrateEntry& entry) {
     return {};
 }
 
-QPixmap swatch_of(const QColor& color) {
-    QPixmap swatch(12, 12);
-    swatch.fill(color);
-    return swatch;
+// A file's square: its line's colour, and its dashes if it has any.
+QPixmap swatch_of(const BitrateEntry& entry, qreal ratio) {
+    return look_swatch({.color = entry.color, .dash = entry.dash}, 12, ratio);
 }
 
 void forget_what_was_read(BitrateEntry& entry) {
@@ -270,8 +269,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
 BitratePanel::BitratePanel(VideoColors* colors, TaskPool& pool, PanelExports& exports, Host& host, QWidget* parent)
     : QWidget(parent), colors_(colors), exports_(exports), host_(host), pool_(pool) {
     dialogs = standard_dialogs(this);
-    connect(colors_, &VideoColors::changed, this,
-            [this](const QString& key, const QColor& color) { on_video_color_changed(key, color); });
+    connect(colors_, &VideoColors::looks_changed, this, [this] { on_video_looks_changed(); });
     setAcceptDrops(true);
 
     auto* root = new QVBoxLayout(this);
@@ -558,6 +556,10 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             // the one read (its colour and line too).
             entry = std::move(aside->second);
             set_aside_.erase(aside);
+            // Its look may have changed while it was aside (its slot taken, the palette).
+            const VideoLook look = colors_->look_for(entry.look_path.empty() ? entry.path : entry.look_path);
+            entry.color = look.color;
+            entry.dash = look.dash;
             entry.reference = false;  // add_and_analyze says again
             if (file_identity(path) != entry.read_as) {
                 forget_what_was_read(entry);
@@ -565,7 +567,10 @@ void BitratePanel::add_files(const std::vector<std::filesystem::path>& paths,
             }
         } else {
             entry.path = path;
-            entry.color = colors_->for_path(path);
+            const VideoLook look = colors_->look_for(path);
+            entry.color = look.color;
+            entry.dash = look.dash;
+            entry.look_path = path;
             entry.series = next_series_++;
         }
         entry.by_hand = !analyze;
@@ -1024,8 +1029,8 @@ void BitratePanel::set_table_row(int row, const BitrateEntry& entry) {
     QTableWidgetItem* use = cell(row, col_use);
     use->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
     use->setCheckState(entry.enabled ? Qt::Checked : Qt::Unchecked);
-    use->setData(Qt::DecorationRole, swatch_of(entry.color));
-    use->setToolTip(app::tr("Click the color square to change this video's color in both graphs."));
+    use->setData(Qt::DecorationRole, swatch_of(entry, devicePixelRatioF()));
+    use->setToolTip(app::tr("Click the square to change this video's color or line, on every graph."));
     QStringList values{entry_name(entry),
                        entry.info ? media_info_string(*entry.info) : QString(),
                        entry.data ? qt_text(format_hms(entry.data->duration(), 2)) : QString(),
@@ -1069,21 +1074,25 @@ void BitratePanel::on_table_item_changed(QTableWidgetItem* item) {
 
 void BitratePanel::choose_video_color(int row) {
     if (row >= 0 && row < static_cast<int>(entries_.size())) {
-        colors_->choose(entries_[static_cast<std::size_t>(row)].second.path, this);
+        const BitrateEntry& entry = entries_[static_cast<std::size_t>(row)].second;
+        colors_->choose(entry.look_path.empty() ? entry.path : entry.look_path, this);
     }
 }
 
-void BitratePanel::on_video_color_changed(const QString& key, const QColor& color) {
-    // The swatches and lines repainted; packets, graphs and zoom kept.
+void BitratePanel::on_video_looks_changed() {
+    // The squares and lines whose look changed repainted; packets, graphs
+    // and zoom kept. Each asked by the path it was first given its look by.
     populating_ = true;
     for (std::size_t row = 0; row < entries_.size(); ++row) {
         BitrateEntry& entry = entries_[row].second;
-        if (VideoColors::path_key(entry.path) != key) {
+        const VideoLook look = colors_->look_for(entry.look_path.empty() ? entry.path : entry.look_path);
+        if (look.color == entry.color && look.dash == entry.dash) {
             continue;
         }
-        entry.color = color;
-        cell(static_cast<int>(row), col_use)->setData(Qt::DecorationRole, swatch_of(color));
-        chart->set_series_color(entry.series, color);
+        entry.color = look.color;
+        entry.dash = look.dash;
+        cell(static_cast<int>(row), col_use)->setData(Qt::DecorationRole, swatch_of(entry, devicePixelRatioF()));
+        chart->set_series_look(entry.series, look);
     }
     populating_ = false;
 }
@@ -1184,6 +1193,7 @@ void BitratePanel::refresh_plot() {
         }
         const std::vector<float>& values = mega ? line->mega_values : plot->values;
         ChartSeries series{std::span(plot->times), std::span(values), line, entry->color, true};
+        series.dash = entry->dash;
         if (line->frame_types && frame_types_box->isChecked()) {
             series.marks = *line->frame_types;
             series.mark_colors = frame_type_colors();
@@ -1516,7 +1526,8 @@ ExportTable BitratePanel::export_table() const {
         const std::optional<BitrateSummary> summary = shown_summary(entry);
         const QString name = entry_name(entry);
         exported.second.emplace_back(
-            entry.reference ? app::tr("{name} (the reference)", {{"name", name}}) : name, entry.color,
+            entry.reference ? app::tr("{name} (the reference)", {{"name", name}}) : name,
+            VideoLook{.color = entry.color, .dash = entry.dash},
             std::vector<QString>{qt_text(format_hms(entry.data->duration(), 2)),
                                  python_format("{count:,}", {{"count", entry.data->frame_count()}}),
                                  summary ? rate_text(summary->average_kbps) : QString(),
@@ -1591,7 +1602,10 @@ void BitratePanel::adopt_read(const BitratePanel& from, const std::vector<std::f
             // coloured by the key: an older comparison of the file now at
             // that path, drawn beside it, is a line of its own.
             entry.path = bitrate.info.path.empty() ? path : bitrate.info.path;
-            entry.color = colors_->for_path(path);
+            const VideoLook look = colors_->look_for(path);
+            entry.color = look.color;
+            entry.dash = look.dash;
+            entry.look_path = path;
             entry.info = bitrate.info;
             entry.data = std::make_shared<const BitrateData>(bitrate.data);
             entry.frame_types = std::make_shared<const std::vector<std::uint8_t>>(
@@ -1604,6 +1618,8 @@ void BitratePanel::adopt_read(const BitratePanel& from, const std::vector<std::f
             }
             entry.path = found->second.path;
             entry.color = found->second.color;
+            entry.dash = found->second.dash;
+            entry.look_path = found->second.look_path;
             entry.info = found->second.info;
             entry.data = found->second.data;
             entry.frame_types = found->second.frame_types;

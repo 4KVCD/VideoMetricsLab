@@ -83,6 +83,10 @@ QColor color(const char* name, std::optional<bool> dark = std::nullopt);
 // A series' colour as text: lighter on a dark window, where the palette's
 // darker blues and reds read poorly; as it is on a light one.
 QColor readable(const QColor& series_colour);
+// Metric Graphs' selected statistics column: the accent's tint on the
+// table's mean-column colour, opaque, as every selection is the accent's; a
+// contrast theme's own colour in one.
+QColor selected_column();
 
 // The chart colours for the theme in use (or for dark or light, if given).
 ChartColours chart_colours(std::optional<bool> dark = std::nullopt);
