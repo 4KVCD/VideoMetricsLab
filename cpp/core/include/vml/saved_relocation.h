@@ -34,6 +34,10 @@ enum class RelocationCheck {
     not_found,       // no file there
     different_file,  // another file: another hash
     not_recorded,    // saved before its files were recorded (no hash to check against)
+    // A resolution test's test video, the reference scaled, with no file of
+    // its own: its made-up path moves with the reference
+    // (synthetic_resample_distorted_path), nothing to check.
+    follows_reference,
 };
 
 struct RelocationSide {
@@ -42,7 +46,8 @@ struct RelocationSide {
     std::filesystem::path to;
     RelocationCheck check = RelocationCheck::same_file;
     // The file at `to` as it was hashed (file_identity: path, size, time):
-    // relocate_saved rewrites only where it is still that file.
+    // relocate_saved rewrites only where it is still that file. Empty for a
+    // side that follows the reference.
     std::string identity;
 };
 
@@ -51,15 +56,20 @@ struct PlannedRelocation {
     std::string label;
     RelocationSide reference;
     RelocationSide test;
-    // Every moving file checked to be the same file: the only ones rewritten.
+    // Every moving file checked to be the same file (a resolution test's
+    // test video following its reference): the only ones rewritten.
     bool verified() const;
 };
 
 // Each comparison of `saved` with a file under `from`, its new paths under
 // `to` checked (both folders taken as absolute paths: a relative one is of
 // the current folder, never written into the saved results as it is) (each file once: comparisons share references), in the
-// list's order. `progress` is told after each file checked (done, of how
-// many); `stopped`, asked before each, ends the plan with nothing.
+// list's order. A resolution test (as its context.json says, never by its
+// test video's name; read for those whose reference moves) has its test
+// video moved with its reference, to the path a new test of it there would
+// have, nothing to check.
+// `progress` is told after each file checked (done, of how many);
+// `stopped`, asked before each, ends the plan with nothing.
 std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
                                                const std::filesystem::path& from, const std::filesystem::path& to,
                                                const std::function<bool()>& stopped = {},
@@ -72,7 +82,8 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
 std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen);
 
 // A check said in a few words, for the command line's lines and JSON:
-// "same file", "not found", "another file", "not recorded".
+// "same file", "not found", "another file", "not recorded", "follows the
+// reference".
 const char* relocation_check_text(RelocationCheck check);
 
 }  // namespace vml

@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "vml/analysis_request.h"
+#include "vml/ffmpeg_run.h"
 #include "vml/file_fingerprint.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
@@ -73,7 +74,12 @@ std::optional<std::filesystem::path> relocated_path(const std::filesystem::path&
 }
 
 bool PlannedRelocation::verified() const {
-    const auto ok = [](const RelocationSide& side) { return !side.moves || side.check == RelocationCheck::same_file; };
+    // A test video that follows the reference moves only with it, the
+    // reference then checked like any file.
+    const auto ok = [](const RelocationSide& side) {
+        return !side.moves || side.check == RelocationCheck::same_file ||
+               side.check == RelocationCheck::follows_reference;
+    };
     return (reference.moves || test.moves) && ok(reference) && ok(test);
 }
 
@@ -123,6 +129,21 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
         planned.label = comparison.label;
         for (auto [side, path] : {std::pair(&planned.reference, &comparison.source),
                                   std::pair(&planned.test, &comparison.distorted)}) {
+            // A resolution test's test video is the reference scaled, with no
+            // file of its own: its path is made from the reference's new one,
+            // as a new test's would be. Known from what its context.json saved,
+            // read only where the reference moves (the index does not keep it).
+            if (side == &planned.test && planned.reference.moves) {
+                const std::optional<std::pair<ComparisonResult, std::string>> context =
+                    saved_comparison(comparison.folder);
+                if (context && context->first.resample_target) {
+                    side->moves = true;
+                    side->from = *path;
+                    side->to = synthetic_resample_distorted_path(planned.reference.to, *context->first.resample_target);
+                    side->check = RelocationCheck::follows_reference;
+                    continue;
+                }
+            }
             if (std::optional<std::filesystem::path> moved = moved_to(*path);
                 moved && path_text_of(*moved) != path_text_of(*path)) {
                 side->moves = true;
@@ -143,7 +164,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     std::map<std::string, Read> hashes;
     for (const PlannedRelocation& planned : plan) {
         for (const RelocationSide* side : {&planned.reference, &planned.test}) {
-            if (side->moves) {
+            if (side->moves && side->check != RelocationCheck::follows_reference) {
                 hashes.emplace(path_text_of(side->to), Read{});
             }
         }
@@ -171,7 +192,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     }
     for (PlannedRelocation& planned : plan) {
         for (auto [side, reference] : {std::pair(&planned.reference, true), std::pair(&planned.test, false)}) {
-            if (!side->moves) {
+            if (!side->moves || side->check == RelocationCheck::follows_reference) {
                 continue;
             }
             const Read& read = hashes.at(path_text_of(side->to));
@@ -206,7 +227,8 @@ std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
         }
         // Still the files the preview read: one replaced since is not vouched for.
         const auto unchanged = [](const RelocationSide& side) {
-            return !side.moves || file_identity(side.to) == side.identity;
+            return !side.moves || side.check == RelocationCheck::follows_reference ||
+                   file_identity(side.to) == side.identity;
         };
         if (!unchanged(planned.reference) || !unchanged(planned.test)) {
             continue;
@@ -233,6 +255,8 @@ const char* relocation_check_text(RelocationCheck check) {
             return "another file";
         case RelocationCheck::not_recorded:
             return "not recorded";
+        case RelocationCheck::follows_reference:
+            return "follows the reference";
     }
     return "";
 }

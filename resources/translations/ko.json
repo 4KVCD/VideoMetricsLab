@@ -1704,6 +1704,7 @@
   "Where the same files are now": "같은 파일이 지금 있는 위치",
   "another file": "다른 파일",
   "saved before its files were recorded: can't be checked": "파일이 기록되기 전에 저장됨: 확인할 수 없음",
+  "follows the reference (a resolution test, with no file of its own)": "참조 영상을 따름 (해상도 테스트로, 자체 파일이 없음)",
   "the same file": "같은 파일",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done}개를 다시 썼고 {failed}개는 쓰지 못했습니다(사용 중인 파일?).",
   "{file}: {found}": "{file}: {found}",

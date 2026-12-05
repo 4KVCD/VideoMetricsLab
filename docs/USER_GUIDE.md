@@ -1357,7 +1357,9 @@ reached by its address. Each file at its new path is read first (a few MB:
 its size, start, end and 14 pieces between) and must be the file the scores
 were made from, as they recorded it; one not found there, another file, or a
 result saved before VideoMetricsLab recorded its files is left as it is and
-said. `--dry-run` says it all and rewrites nothing; `--json` gives each
+said. A resolution test's test video, which has no file
+of its own, moves with its reference (its `check` says `follows the
+reference`). `--dry-run` says it all and rewrites nothing; `--json` gives each
 comparison's `reference` and `test` (`from`, `to`, `check`), `verified` and
 `rewritten` (format `saved-relocate-1`). FROM and TO are taken as absolute
 paths (a relative one is of the current folder). Each file is checked again

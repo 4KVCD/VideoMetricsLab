@@ -1704,6 +1704,7 @@
   "Where the same files are now": "حيث توجد الملفات نفسها الآن",
   "another file": "ملف آخر",
   "saved before its files were recorded: can't be checked": "حُفظت قبل تسجيل ملفاتها: لا يمكن التحقق",
+  "follows the reference (a resolution test, with no file of its own)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)",
   "the same file": "الملف نفسه",
   "{done} rewritten; {failed} could not be written (a file in use?).": "أُعيدت كتابة {done}؛ وتعذّرت كتابة {failed} (ملف قيد الاستخدام؟).",
   "{file}: {found}": "{file}: {found}",
