@@ -475,6 +475,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         // video shown there. Invisible at once instead, before the picture
         // is cleared; seen again only for a hold the user is told about.
         closing_unseen_ = run_ == nullptr;
+        closing_since_ = clock_();
         if (closing_unseen_) {
             setWindowOpacity(0.0);
         }
@@ -526,9 +527,14 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     const bool notifying = notifier_ != nullptr && notifier_->pending() > 0 &&
                            close_clock_.elapsed() < notification_close_wait_ms;
-    if (closing_unseen_ && (busy || notifying) && (run_ != nullptr || !written || notifying)) {
+    // Nor unseen for long: the app's own work can take a while to stop (a
+    // read on a slow share, a lookup in SQLite's busy wait), and a window
+    // gone with its process still running looks like a hang. Past the limit
+    // (counted from the close, not from the last busy pass), said, below.
+    const bool unseen_too_long = busy && clock_() - closing_since_ >= unseen_close_limit_s;
+    if (closing_unseen_ && (busy || notifying) && (run_ != nullptr || !written || notifying || unseen_too_long)) {
         closing_unseen_ = false;
-        setWindowOpacity(1.0);  // a write or a notification to wait for: said, below
+        setWindowOpacity(1.0);  // a write, a notification or slow work to wait for: said, below
     }
     if (closing_unseen_ && busy) {
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
