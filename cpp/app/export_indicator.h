@@ -109,7 +109,10 @@ public:
     //   write that failed, a run with failed videos); `details`, where set,
     //   is its tooltip.
     // A `done` or `info` note doesn't replace a failure or a kept note, nor
-    // a save under way; the others replace whatever is shown. Except that a
+    // a save under way; the others replace whatever is shown, a kept note
+    // coming back once what took its place goes (a save said, a failure
+    // clicked away), as an export's outcome and "Saving..." leave it too.
+    // Except that a
     // note `from` a sender (note_from) replaces that sender's own failed or
     // kept note: a notification service's test that now works says so over
     // its earlier failure, and "Settings saved." over "Could not save
@@ -153,6 +156,12 @@ private:
     bool shows_own(const QString& from) const;
     // A failure shown, clicked away.
     void dismiss_failure();
+    // A kept note shown, about to give its place to another line: kept
+    // behind it, to come back when that line goes.
+    void keep_behind();
+    // Nothing more to say of what is shown: hidden, or the kept note behind
+    // it shown again.
+    void go_idle();
     void fade();
 
     QLabel* label_ = nullptr;
@@ -163,6 +172,7 @@ private:
     ExportOutcome outcome_;
     QString note_;
     QString note_from_;  // its sender (note_from), where it has one
+    QString behind_;     // a kept note another line took the place of (keep_behind)
     bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
     bool note_done_ = false;    // the note shown is of something done: drawn with its check
     QString note_details_;

@@ -21,6 +21,8 @@
 #include <QToolTip>
 #include <QUrl>
 
+#include <utility>
+
 #include "i18n.h"
 #include "theme.h"
 #include "widgets.h"
@@ -149,8 +151,7 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
     fading_->setEndValue(0.0);
     connect(fading_, &QPropertyAnimation::finished, this, [this] {
         if (state_ == State::saved || state_ == State::note) {
-            state_ = State::idle;
-            hide();
+            go_idle();
         }
     });
     fade_timer_ = new QTimer(this);
@@ -170,7 +171,9 @@ ExportIndicator::ExportIndicator(QWidget* parent) : QWidget(parent) {
 
 void ExportIndicator::show_saving(const QString& why) {
     // A failure shown stays until clicked, or until the next export: what
-    // is said is always of the latest.
+    // is said is always of the latest. A kept note comes back once the
+    // save is said (go_idle).
+    keep_behind();
     state_ = State::saving;
     failed_ = false;
     saving_why_ = why;
@@ -183,11 +186,11 @@ void ExportIndicator::show_saving(const QString& why) {
 void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
     if (outcome.error.isEmpty() && outcome.files.isEmpty()) {
         if (state_ == State::saving) {  // cancelled: nothing to say
-            state_ = State::idle;
-            hide();
+            go_idle();
         }
         return;
     }
+    keep_behind();
     fading_->stop();
     opacity_->setOpacity(1.0);
     outcome_ = outcome;
@@ -210,6 +213,12 @@ void ExportIndicator::show_note(const QString& note, Note kind, const QString& d
     if (fades && !shows_own(from) && (stays() || state_ == State::saving)) {
         return;  // what stays, stays until clicked; a save under way says so
     }
+    if (!shows_own(from)) {  // the sender's own is replaced for good
+        keep_behind();
+    }
+    if (kind == Note::kept && behind_ == note) {
+        behind_.clear();  // shown again: not twice
+    }
     fading_->stop();
     fade_timer_->stop();
     opacity_->setOpacity(1.0);
@@ -227,10 +236,38 @@ void ExportIndicator::show_note(const QString& note, Note kind, const QString& d
 }
 
 void ExportIndicator::dismiss_note(const QString& note) {
+    if (behind_ == note) {
+        behind_.clear();
+    }
     if (state_ == State::kept_note && note_ == note) {
+        go_idle();
+    }
+}
+
+void ExportIndicator::keep_behind() {
+    if (state_ == State::kept_note) {
+        behind_ = note_;
+    }
+}
+
+void ExportIndicator::go_idle() {
+    failed_ = false;
+    if (behind_.isEmpty()) {
         state_ = State::idle;
         hide();
+        return;
     }
+    // The kept note another line took the place of, back until clicked.
+    fade_timer_->stop();
+    fading_->stop();
+    opacity_->setOpacity(1.0);
+    note_ = std::exchange(behind_, QString());
+    note_from_.clear();
+    note_details_.clear();
+    note_failed_ = false;
+    note_done_ = false;
+    state_ = State::kept_note;
+    show_text();
 }
 
 void ExportIndicator::dismiss_from(const QString& from) {
@@ -365,10 +402,8 @@ bool ExportIndicator::shows_own(const QString& from) const {
 
 void ExportIndicator::dismiss_failure() {
     if (stays()) {
-        state_ = State::idle;
-        failed_ = false;
         QToolTip::hideText();
-        hide();
+        go_idle();
     }
 }
 

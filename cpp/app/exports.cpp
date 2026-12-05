@@ -133,19 +133,24 @@ void Exports::report(const ExportOutcome& outcome) {
 }
 
 void Exports::submit(const QString& description, std::function<QStringList()> write, bool quiet,
-                     const QString& note) {
+                     const QString& note, const QString& lacking) {
     if (!quiet) {
         indicator_.show_saving();
     }
+    // Both said together, once the files are written.
+    const QString said = note.isEmpty() || lacking.isEmpty() ? note + lacking
+                                                             : note + QStringLiteral(" \u00B7 ") + lacking;
     auto written = std::make_shared<QStringList>();
     writes_.submit(
         description, [write = std::move(write), written] { *written = write(); },
-        [this, written, description, quiet, note](const QString& error) {
+        [this, written, description, quiet, said, lacking](const QString& error) {
             if (error.isEmpty()) {
                 if (!quiet) {
-                    report({*written, {}, {}, note});
-                } else if (!note.isEmpty()) {
-                    indicator_.show_note(note, ExportIndicator::Note::info);  // nothing failed: it fades
+                    report({*written, {}, {}, said});
+                } else if (!lacking.isEmpty()) {
+                    indicator_.show_note(said, ExportIndicator::Note::kept);  // a run's: kept until clicked
+                } else if (!said.isEmpty()) {
+                    indicator_.show_note(said, ExportIndicator::Note::info);  // nothing failed: it fades
                 }
                 return;
             }

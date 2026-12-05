@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QLabel>
+#include <QPropertyAnimation>
 #include <QTest>
 
 #include <gtest/gtest.h>
@@ -95,6 +96,11 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     EXPECT_EQ(line->toolTip(), "the whole reason");
     QTest::mouseClick(line, Qt::LeftButton);
     QCoreApplication::processEvents();
+    // Dismissed, and the kept note it took the place of is back, until
+    // clicked itself.
+    EXPECT_EQ(indicator.text().toStdString(), "The new language shows when VideoMetricsLab is next started.");
+    QTest::mouseClick(line, Qt::LeftButton);
+    QCoreApplication::processEvents();
     EXPECT_FALSE(indicator.isVisible());  // dismissed
     // From the keyboard too: Esc, with the focus on it (reached with Tab).
     indicator.show_note("Could not write a.json", ExportIndicator::Note::failed);
@@ -155,6 +161,44 @@ TEST(ExportIndicator, ASendersNewNoteReplacesItsOwnFailure) {
     indicator.show_note("The new language shows when VideoMetricsLab is next started.", ExportIndicator::Note::kept);
     indicator.show_note("Settings saved.", ExportIndicator::Note::done, {}, note_from::settings_save);
     EXPECT_TRUE(indicator.text().contains("new language"));
+}
+
+// The restart's kept note isn't lost to an export: "Saving..." and the
+// export's outcome take its place, and it comes back once they go (the
+// save faded, cancelled, or its failure clicked away). Taken away while
+// behind (the language changed back), it doesn't come back.
+TEST(ExportIndicator, AKeptNoteComesBackAfterAnExport) {
+    const QString restart = "The new language shows when VideoMetricsLab is next started.";
+    ExportIndicator indicator;
+    indicator.show();
+    auto* line = indicator.findChild<QLabel*>();
+    ASSERT_NE(line, nullptr);
+    indicator.show_note(restart, ExportIndicator::Note::kept);
+    indicator.show_saving();
+    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}, "Graphs exported to a.zip, without a bitrate graph for b.mkv"});
+    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    EXPECT_TRUE(indicator.text().contains("without a bitrate graph"));  // said with the outcome
+    auto* fading = indicator.findChild<QPropertyAnimation*>();
+    ASSERT_NE(fading, nullptr);
+    fading->start();
+    fading->setCurrentTime(fading->duration());  // faded
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    EXPECT_TRUE(indicator.isVisible());
+    // Cancelled in its Save dialog.
+    indicator.show_saving();
+    indicator.show_outcome({});
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    // Failed: back once the failure is clicked away.
+    indicator.show_outcome({{}, "Could not write a.json", {}});
+    QTest::mouseClick(line, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    // Changed back while behind a save: gone for good.
+    indicator.show_saving();
+    indicator.dismiss_note(restart);
+    indicator.show_outcome({});
+    EXPECT_FALSE(indicator.isVisible());
 }
 
 // A save that left something out (a video's weak segments, by rules with no

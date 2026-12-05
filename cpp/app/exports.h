@@ -87,8 +87,11 @@ public:
     // failed. `quiet` (the after-run export): only a failure is said.
     // `note`: what the files were made by (the weak segments' starting
     // condition), said plainly with them (or, quiet, alone), fading as they do.
+    // `lacking`: what they lack (a video's bitrate graph), said with them
+    // too; quiet, with `note`, kept until clicked: nobody watches a run's
+    // export as it is written.
     void submit(const QString& description, std::function<QStringList()> write, bool quiet = false,
-                const QString& note = {});
+                const QString& note = {}, const QString& lacking = {});
     // What every tab's save buttons save by: the export folder and Settings'
     // Quick saves formats, read at each save; their files made and written
     // on the writes (written_by), the indicator saying "Saving..." until

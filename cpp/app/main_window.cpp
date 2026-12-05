@@ -1067,9 +1067,10 @@ void MainWindow::build_ui() {
         .bitrate = *bitrate_panel_,
         .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
         .submit = [this](const QString& description, std::function<QStringList()> write, bool quiet,
-                         const QString& note) { exports_->submit(description, std::move(write), quiet, note); },
+                         const QString& note, const QString& lacking) {
+            exports_->submit(description, std::move(write), quiet, note, lacking);
+        },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
-        .show_status = [this](const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::kept); },
     });
     // Metric Graphs' statistics menu offers the Videos table's exports.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
