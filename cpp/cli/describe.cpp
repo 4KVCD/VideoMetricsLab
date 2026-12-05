@@ -238,6 +238,8 @@ HelpFacts read_help(std::string_view help) {
 
 Json describe_json() {
     Json document = document_head(describe_format);
+    // What every command finds before its own exit_codes_order, in this order.
+    document["exit_codes_order_before"] = std::string(exit_codes_order_before);
     const std::vector<std::pair<std::string, std::string>> summaries = command_summaries();
     Json commands = Json::array();
     for (const std::string& name : command_names()) {

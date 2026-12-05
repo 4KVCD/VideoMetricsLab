@@ -1194,19 +1194,20 @@ A reader should skip events and keys it does not know: later versions may
 add some.
 
 The exit code says how the run went, so that a script can act on it without
-reading the text:
-
-| Code | Meaning |
-| --- | --- |
-| 0 | Every video got every metric asked for that applies to it. A metric that does not apply to the videos, such as HDR VMAF of a video that is not PQ (HDR10), is left out with a note and its status `not applicable`, as is a metric ticked by default in the app that cannot be calculated (CVVDP with `--subsample`, say). |
-| 1 | A video failed or lost a metric (a metric asked for by name that cannot be calculated, such as `-m cvvdp` with `--subsample`, counts), or a file asked for could not be written. |
-| 2 | A wrong command: nothing is compared (some are found only once the videos are read). Among them a raw stream that stores no frame rate without `--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`, `--difference` without two test videos, patterns that find only the reference, and FFmpeg that cannot be used. |
-| 3 | A quality gate failed: every score asked for is there, but a test video misses a `--require` bar or has a weak segment with `--fail-on-segments`. |
-| 4 | An input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared, and the JSON says which could not be read), or the `--batch` list, the `--list` file (or one that says what this version cannot compare) or the `--settings` file (nothing is compared). |
-| 124 | Timed out: `--timeout` cancelled the run, or `--video-timeout` stopped a video. |
-| 130 | Cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with `--cancel-on-stdin-eof`). |
-
-When more than one applies, 130 comes first, then 124, then 4, then 1, then 3. With `--json`,
+reading the text: [Every command's exit codes](#every-commands-exit-codes)
+gives compare's with every other command's, and which it gives where more
+than one applies. A metric that does not apply to the videos, such as HDR
+VMAF of a video that is not PQ (HDR10), is left out with a note and its
+status `not applicable`, as is a metric ticked by default in the app that
+cannot be calculated (CVVDP with `--subsample`, say): neither stops a 0. A
+metric asked for by name that cannot be calculated (`-m cvvdp` with
+`--subsample`) is a lost metric: 1. Some wrong commands (2) are found only
+once the videos are read: a raw stream that stores no frame rate without
+`--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`,
+`--difference` without two test videos, and patterns that find only the
+reference. Where a reference or test video cannot be read (4), the JSON
+says which; a `--list` file that says what this version cannot compare is
+one not read (4). With `--json`,
 the results are written for every code but 2, also when nothing could be
 compared: a reference that cannot be read gives a document with its `error`
 and `error_code` and no videos, and a `--batch` list or `--list` file that
@@ -1231,9 +1232,11 @@ Each command's own, as its help ends with them and `describe` gives them.
 2 is always a wrong command too: an option that does not fit, or a value
 that is not one. An error a command does not expect is 1 (it says
 "Error: ..."). A command without a 130 row stops on Ctrl+C as the system
-stops a program. Where a command can give more than one, the second table
-says which it gives: a ranking, or the order it finds them in where it stops
-at the first.
+stops a program. Where a command can give more than one, every command
+first finds, in this order:
+a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the --settings file not read, for a command that takes one (4), then an output that names one of its inputs (2).
+After those, the second table says which it gives: a ranking, or the order
+it finds them in where it stops at the first.
 
 | Command | Code | When |
 | --- | --- | --- |
@@ -1620,6 +1623,8 @@ The keyframes are copied by FFmpeg, and only they, not decoded.
 program that builds its commands or reads its results without parsing help
 text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.json`):
 
+- what every command finds first where more than one exit code applies
+  (`exit_codes_order_before`), before its own order;
 - each command, in the top help's order: its summary, usage, description
   and exit codes (with which it gives where more than one applies), and its
   arguments as its parser reads them: their names, whether each takes a
