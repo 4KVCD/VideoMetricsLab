@@ -133,6 +133,12 @@ std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const Vi
     return ComparedRange{first, first + std::min(source_frames, test_frames), true};
 }
 
+bool compares_to_the_end(const VideoInfo& source, const VideoInfo& distorted, const ComparedRange& range,
+                         long long source_lead, long long test_lead) {
+    return range.whole() ||
+           lead_common_range(source, distorted, ComparedRange{}, source_lead, test_lead) == std::optional(range);
+}
+
 std::string codec_label(const std::string& codec) {
     if (codec == "h264") {
         return "H.264";

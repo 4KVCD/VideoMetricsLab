@@ -926,9 +926,8 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
             return std::nullopt;
         }
         const std::optional<FramesShort> seen =
-            frames_short_of_lengths(*result,
-                                    options_.range_start == 0 && options_.range_end == 0 && !options_.has_lead(),
-                                    options_.n_subsample);
+            frames_short_of_lengths(*result, compares_to_the_end(options_, job_.source_info, job_.distorted_info),
+                                    options_.n_subsample, options_.source_lead_frames, options_.test_lead_frames);
         if (!seen) {
             return std::nullopt;
         }
@@ -950,7 +949,8 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
     logger.info(name() + ": " + std::to_string(short_of.scored_pairs) + " frame pairs scored where the videos' " +
                 "lengths hold " + std::to_string(short_of.length_frames) + "; counting each video's frames");
     try {
-        return count_frames_short(short_of, job_.source_info, job_.distorted_info, scheduler_.events.count_frames);
+        return count_frames_short(short_of, job_.source_info, job_.distorted_info, scheduler_.events.count_frames,
+                                  options_.source_lead_frames, options_.test_lead_frames);
     } catch (const Cancelled&) {
         return short_of;
     }

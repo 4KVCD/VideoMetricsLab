@@ -146,6 +146,12 @@ std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const Vi
                                                const ComparedRange& range, long long source_lead,
                                                long long test_lead);
 
+// Whether `range` with each video's lead compares the two to their ends: no
+// range, or with leads only the range lead_common_range gives them (the
+// frames both have after their leads, by their lengths).
+bool compares_to_the_end(const VideoInfo& source, const VideoInfo& distorted, const ComparedRange& range,
+                         long long source_lead, long long test_lead);
+
 // Whether two videos last as long, to within a tenth of a second or two
 // frames: compared to their end, neither has frames the other lacks. A run
 // over the whole videos (no range end) needs it. Each from its first frame

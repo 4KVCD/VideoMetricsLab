@@ -359,6 +359,23 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
               std::string::npos);
     EXPECT_NE(short_run_reason(240, 187, 0, 24.0, 1, whole, false, true, checks(240, true))->find("cut short"),
               std::string::npos);  // a range of the user's: as before
+
+    // A lead typed by hand is still a run to the videos' ends, with the range
+    // pair_setup gives it where what each has left differs (lead_common_range:
+    // 220 and 216 frames); a range of the user's is not.
+    VideoInfo reference;
+    reference.duration = 10.0;
+    reference.fps = 24.0;
+    VideoInfo cut = reference;
+    cut.duration = 9.0;
+    VmafOptions options;
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.source_lead_frames = 20;
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.set_compared_range(ComparedRange{20, 236, true});
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.set_compared_range(ComparedRange{20, 200, true});
+    EXPECT_FALSE(compares_to_the_end(options, reference, cut));
 }
 
 // An FFmpeg whose write into the app's frame pipe Windows refused (its lines

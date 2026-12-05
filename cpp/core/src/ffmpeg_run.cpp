@@ -1853,6 +1853,13 @@ std::optional<std::string> short_of_its_frames(long long compared, long long fir
            "files may be damaged: a copy or download with errors.";
 }
 
+bool compares_to_the_end(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
+    // A resolution test has no lead: its range alone.
+    return options.resample_test ? options.compared_range().whole()
+                                 : compares_to_the_end(source, distorted, options.compared_range(),
+                                                       options.source_lead_frames, options.test_lead_frames);
+}
+
 bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps) {
     if (!last_end || stated_end <= 0.0) {
         return false;
@@ -1899,10 +1906,9 @@ std::optional<bool> video_runs_to_its_length(const VideoInfo& video, const std::
 }  // namespace
 
 std::optional<std::string> short_of_its_videos(long long expected, long long compared, long long first_frame,
-                                               double fps, int step, const FrameRange& range,
+                                               double fps, int step, const FrameRange& range, bool to_the_end,
                                                const VideoInfo& source, const VideoInfo* distorted,
                                                const std::string& ffprobe, const CancelToken& cancel) {
-    const bool to_the_end = range.whole() && !range.decode_end;
     const auto stated = [&](const VideoInfo& video) -> std::optional<long long> {
         try {
             return trusted_frame_count(video.path, ffprobe, cancel);
@@ -2923,9 +2929,9 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
             continue;  // a part whose only metric failed: the others stand
         }
         const long long compared = part.frame.empty() ? 0 : static_cast<long long>(part.frame.back()) + 1 - first_frame;
-        if (const std::optional<std::string> short_run =
-                short_of_its_videos(total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
-                                    source, &distorted, environment.ffprobe, cancel)) {
+        if (const std::optional<std::string> short_run = short_of_its_videos(
+                total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
+                compares_to_the_end(options, source, distorted), source, &distorted, environment.ffprobe, cancel)) {
             throw VmafCutShortError(*short_run);
         }
     }
@@ -3227,9 +3233,9 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
 
     if (!scores.order.empty() || scores.failed.empty()) {
         const long long compared = scores.frame.empty() ? 0 : static_cast<long long>(scores.frame.back()) + 1 - range.start;
-        if (const std::optional<std::string> short_run =
-                short_of_its_videos(total_frames, compared, range.start, source.fps, options.n_subsample, range,
-                                    source, nullptr, environment.ffprobe, cancel)) {
+        if (const std::optional<std::string> short_run = short_of_its_videos(
+                total_frames, compared, range.start, source.fps, options.n_subsample, range,
+                compares_to_the_end(options, source, source), source, nullptr, environment.ffprobe, cancel)) {
             throw VmafCutShortError(*short_run);
         }
     }
