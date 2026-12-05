@@ -1828,6 +1828,13 @@ void SettingsPanel::on_edited() {
 void SettingsPanel::read_controls() {
     settings_.ffmpeg_dir = ffmpeg_edit->text().toStdString();
     settings_.cache_dir = cache_edit->text().toStdString();
+    // As it will be used, and shown so: a relative folder, a trailing space
+    // or the quotes of "Copy as path" failed every save, or went elsewhere.
+    if (const QString folder = typed_folder(export_edit->text(), default_export_folder());
+        folder != export_edit->text()) {
+        const QSignalBlocker held(export_edit);
+        export_edit->setText(folder);
+    }
     settings_.export_dir = export_edit->text().toStdString();
     settings_.saved_score_versions = saved_versions_each->isChecked() ? "each" : "used";
     settings_.saved_score_pick = saved_pick->currentData().toString().toStdString();

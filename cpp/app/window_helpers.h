@@ -70,6 +70,27 @@ inline std::filesystem::path path_of(const QString& text) {
     return platform::path_from_text(text.toStdString()).make_preferred();
 }
 
+// A folder as typed or pasted into a box (Settings' Export folder):
+// trimmed, the quotes of Explorer's "Copy as path" taken off, and a
+// relative one taken in `base` (the folder used while the box is blank),
+// never in whatever folder the app was started in; with the system's
+// separators, "." and ".." worked out. Nothing typed: empty.
+inline QString typed_folder(const QString& typed, const std::filesystem::path& base) {
+    QString text = typed.trimmed();
+    while (text.startsWith(QLatin1Char('"'))) {
+        text.remove(0, 1);
+    }
+    while (text.endsWith(QLatin1Char('"'))) {
+        text.chop(1);
+    }
+    text = text.trimmed();
+    if (text.isEmpty()) {
+        return {};
+    }
+    const std::filesystem::path folder = path_of(text);
+    return text_of((folder.is_absolute() ? folder : base / folder).lexically_normal());
+}
+
 // Whether two paths name the same file as Python's Path compares them: on
 // Windows, whatever the case of their letters.
 inline bool same_path(const std::filesystem::path& a, const std::filesystem::path& b) {

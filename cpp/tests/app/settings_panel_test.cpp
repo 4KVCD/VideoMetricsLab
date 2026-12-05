@@ -51,6 +51,7 @@
 #include "vml/notifications.h"
 #include "vml/settings.h"
 #include "widgets.h"
+#include "window_helpers.h"
 #include "test_session.h"
 
 namespace vml::app {
@@ -703,6 +704,31 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     panel.show_settings({"weak_segment_profile", "weak_segment_conditions"});
     EXPECT_EQ(condition_texts(panel.weak_segments->rules().conditions), std::vector<std::string>{"ssimulacra2<70"});
     EXPECT_EQ(saves, edits);
+}
+
+// The Export folder as typed: trimmed, the quotes of Explorer's "Copy as
+// path" taken off, and a relative one taken in the default export folder
+// (Documents), as it is used and shown; a relative one went under whatever
+// folder the app was started in (C:\Windows\system32 for one started
+// from a shortcut), and a trailing space or the quotes failed every save.
+TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const auto typed = [&panel, &settings](const QString& text) {
+        panel.export_edit->setText(text);
+        emit panel.export_edit->editingFinished();
+        EXPECT_EQ(panel.export_edit->text().toStdString(), settings.export_dir);  // shown as used
+        return settings.export_dir;
+    };
+    const std::string folder = platform::path_text(path_of("Y:/vml exports"));
+    EXPECT_EQ(typed(" \"Y:/vml exports\" "), folder);
+    EXPECT_EQ(typed("Y:/vml exports\t"), folder);
+    EXPECT_EQ(typed("exports"), platform::path_text(default_export_folder() / "exports"));
+    EXPECT_EQ(typed("exports/../vml"), platform::path_text(default_export_folder() / "vml"));
+    EXPECT_EQ(typed("  "), "");  // blank: Documents
 }
 
 // Building the editor shows no window: its "No condition yet" label was
