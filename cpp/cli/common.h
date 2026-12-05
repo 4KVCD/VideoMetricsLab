@@ -84,6 +84,22 @@ std::optional<std::string> write_json_file(const std::filesystem::path& path, co
 // write_json_file for any file: `bytes` as they are.
 std::optional<std::string> write_bytes_file(const std::filesystem::path& path, const std::string& bytes);
 
+// A file an option of a command writes: the option ("--json") and its value as given (none: not given; "-", the
+// standard output, names no file).
+using OutputFile = std::pair<std::string, std::optional<std::string>>;
+// A file a command reads: its path as given, and what it is to the user ("one of the videos", "the --anchor file").
+using InputFile = std::pair<std::filesystem::path, std::string>;
+
+// Why one of `outputs` is one of `inputs`, the same file as compare's resolved() tells them (links followed, case
+// ignored on Windows), so that writing it would replace what the command reads ("--json names one of the videos:
+// a.mkv"); or nothing. Every command that writes a file checks it before it reads or writes anything: a wrong
+// command (exit_usage).
+std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
+                                                 const std::vector<InputFile>& inputs);
+
+// `inputs` with the --settings file `profile` names, where it names one.
+void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile);
+
 // A file's bytes. Throws std::runtime_error saying why it could not be read,
 // as the Python app's OSError says it.
 std::string read_whole_file(const std::filesystem::path& path);

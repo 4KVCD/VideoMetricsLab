@@ -310,6 +310,16 @@ int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
     // Ctrl+C ends the command at once: nothing it makes is left half done but a file being written, and ffprobe
     // ends with this process's job.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
+    const std::vector<std::filesystem::path> paths = expand_videos(arguments.videos, std::nullopt);
+    std::vector<InputFile> inputs;
+    for (const std::filesystem::path& path : paths) {
+        inputs.emplace_back(path, "one of the videos");
+    }
+    add_settings_input(inputs, arguments.profile);
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     const Settings& settings = chosen.settings;
     const ToolStatus ffprobe = check_tool("ffprobe", settings);
     if (!ffprobe.runnable) {
@@ -318,7 +328,6 @@ int bitrate(const BitrateArguments& arguments, const ChosenSettings& chosen) {
                     ").\nPut ffprobe on PATH, or set FFmpeg's folder in the app's Settings tab.");
         return exit_usage;
     }
-    const std::vector<std::filesystem::path> paths = expand_videos(arguments.videos, std::nullopt);
     if (arguments.difference && paths.size() != 2) {
         print_error("argument --difference: needs exactly two videos, got " + std::to_string(paths.size()));
         return exit_usage;

@@ -164,6 +164,12 @@ std::string alignment_text(const PairAlignment& found, const std::optional<std::
 int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     // Ctrl+C ends it at once, FFmpeg with it (this process's job): nothing is saved.
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
+    std::vector<InputFile> inputs{{python_path(arguments.reference), "REFERENCE"}, {python_path(arguments.test), "TEST"}};
+    add_settings_input(inputs, arguments.profile);
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     const Settings& settings = chosen.settings;
     const ToolStatus ffmpeg = check_tool("ffmpeg", settings);
     const ToolStatus ffprobe = check_tool("ffprobe", settings);

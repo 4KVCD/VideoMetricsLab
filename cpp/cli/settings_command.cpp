@@ -33,6 +33,14 @@ int write_document(const std::filesystem::path& file, const nlohmann::ordered_js
 
 int settings_command(const SettingsArguments& arguments, const ChosenSettings& chosen) {
     const std::filesystem::path file = python_path(arguments.items.front());
+    if (arguments.action != "import") {  // import writes the --settings file, as it is asked to
+        std::vector<InputFile> inputs;
+        add_settings_input(inputs, arguments.profile);
+        if (const std::optional<std::string> wrong = output_names_an_input({{"FILE", arguments.items.front()}}, inputs)) {
+            print_error(*wrong);
+            return exit_usage;
+        }
+    }
     if (arguments.action == "export") {
         const SettingsExport kind = arguments.complete ? SettingsExport::complete : SettingsExport::scrubbed;
         return write_document(file, export_settings(chosen.settings, kind),

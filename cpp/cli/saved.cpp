@@ -554,7 +554,36 @@ int audit(const SavedArguments& arguments, const Settings& settings, const std::
 
 }  // namespace
 
+std::optional<std::string> output_names_an_item(const SavedArguments& arguments) {
+    const CompareArguments& output = arguments.output;
+    std::vector<OutputFile> outputs{{"--json", output.json_path}, {"--segments-report", output.segments_report}};
+    if (arguments.action == "audit") {
+        outputs.emplace_back("--csv", output.csv);  // a file there, else the folder of one
+    }
+    // Run files (report's patterns as it finds them), diff's runs, or saved show's IDs and videos' paths (a path
+    // only matched against the saved comparisons, but the user's file).
+    std::vector<InputFile> inputs;
+    if (arguments.action == "report") {
+        for (const std::filesystem::path& item : expand_videos(arguments.items, std::nullopt)) {
+            inputs.emplace_back(item, "one of the run files");
+        }
+    } else if (arguments.action == "diff") {
+        inputs.emplace_back(python_path(arguments.items.at(0)), "OLD");
+        inputs.emplace_back(python_path(arguments.items.at(1)), "NEW");
+    } else {
+        for (const std::string& item : arguments.items) {
+            inputs.emplace_back(python_path(item), "one of the items");
+        }
+    }
+    add_settings_input(inputs, arguments.profile);
+    return output_names_an_input(outputs, inputs);
+}
+
 int saved(const SavedArguments& arguments, const Settings& settings) {
+    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     // The settings' folder, or --cache-dir's (compare's own)
     const std::filesystem::path folder = saved_scores_use(arguments.profile, settings).folder;
     if (arguments.action == "rebuild") {
@@ -681,6 +710,10 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
 }
 
 int report(const SavedArguments& arguments, const Settings& settings) {
+    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     std::vector<Group> groups;
     bool unread = false;
     // Patterns (runs\*.metrics.json) as compare finds its test videos.

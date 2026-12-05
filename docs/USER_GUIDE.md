@@ -1095,7 +1095,7 @@ $run.videos[0].metrics.vmaf.score
 | `--bitrate-stats on\|off` | On (the default): after the run, read the bitrate of each test video compared and of its reference, as the Bitrate Viewer does (from the bitrate saved with the scores where it was read before, else from the file's packets, then saved), for the bitrate statistics that `--json`, `--score-summary` and `--run-dir` write. Off: don't; they are `null`. Read only when one of those is given. |
 | `--difference` | With exactly two test videos: the first minus the second as well, frame by frame (CVVDP second by second), paired as **Difference** in Metric Graphs pairs them. The tables end with a difference table (Score: the two scores subtracted; Mean, Min, Max: of the frames' differences; Paired: the frames, or seconds, both have), the JSON gets a `difference` section, and with `--csv` it is written as `<first>_minus_<second>.csv` (the files' names). |
 | `--csv FOLDER` | Write each video's per-frame scores as `<video>.csv`, as the window's per-frame scores export writes them. |
-| `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. |
+| `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. FILE cannot be a file the command reads (below). |
 | `--frames-json FOLDER` | Write each video's per-frame scores as JSON, `<video>.frames.json`, as the window's per-frame JSON export writes them (see [The results file](RESULTS_JSON.md#per-frame-scores-as-json)). The same names and numbers after a name taken as `--csv`. |
 | `--score-summary FOLDER` | Write the videos' score summary: each metric's score with the statistics of its frames and how it was made, the columns ticked in Settings > Saved Results, as `<reference>.score-summary.json` and `.csv` (see [The results file](RESULTS_JSON.md#score-summary-as-json-and-csv)). Also with `saved show` and `report`. |
 | `--batch CSV` | Compare the videos a CSV file lists, in place of REFERENCE and TEST, all in one run (the start-up and the GPU checks once, not once per reference). A row per test video, with the columns `reference` and `test` (a file or a pattern) and, if wanted, `sequence` and any others, which `--scores-csv` keeps; paths are relative to the CSV file's folder. The tables come per reference, and `--json` writes `{"batch": [...]}`, each reference's results as without `--batch`. A reference that cannot be read is said and the others are still compared (exit code 4). Not with `--difference`. |
@@ -1128,6 +1128,15 @@ $run.videos[0].metrics.vmaf.score
 | `--cache-dir FOLDER` | Read and save the saved scores (and the black bars found) in FOLDER, in place of the folder Settings > Saved Results names. |
 | `--no-save` | Read the saved scores, but save nothing to them: no scores, black bars or records of remuxes or moved files. For a trial whose scores should not be kept. |
 | `--no-cache` | Neither read nor save the saved scores: every metric is calculated, and nothing is kept. Not with `--no-save` or `--cache-dir`. |
+
+A file an option writes (`--json`, `--save-list`, `--scores-csv`,
+`--segments-report`, `--log-file`) cannot be one the command reads: a
+video, the `--list` file, the `--batch` list, the `--model` file or the
+`--settings` file, by any spelling of its path. Every command refuses
+such an output before it reads anything, as a wrong command (exit code 2):
+`inspect`'s, `align`'s and `bitrate`'s `--json` naming one of their videos,
+`report`'s naming a run file, `bdrate`'s naming `--anchor` or `--test`,
+and so on.
 
 `compare --help` lists the same with examples. The last column of each
 video's table says where a score was calculated: a metric asked for on the
