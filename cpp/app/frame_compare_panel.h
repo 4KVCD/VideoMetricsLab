@@ -459,6 +459,10 @@ private:
     double loop_fps() const;
     // The loop's frame boxes from its seconds, at the pair shown's frame
     // rate; empty and unusable where it has none.
+    // The tab's last frame with `shown` the pair shown (tab_last_frame), and
+    // the frame boxes and timeline brought to the current pair's.
+    long long tab_last_frame(const FrameComparisonEntry* shown) const;
+    void apply_last_frame();
     void refresh_loop_frames();
     // The row's frame numbers and tooltips, the range it plays and its band
     // on the timeline, for the loop's centre now; its boxes usable only while
@@ -608,9 +612,12 @@ private:
     std::optional<WorstFrameList> worst_list_;
     std::optional<std::size_t> worst_index_;
     // Worst Frames' list handed over, and where it was left: stepped through
-    // again when its pair and metric are shown again.
+    // again when its pair and metric are shown again. The place is the stop
+    // itself (its frame; a segment's first and last), not its index: the list
+    // stepped through has the stops past the tab's last frame dropped, so its
+    // indexes are not handed_'s.
     std::optional<WorstFrameList> handed_;
-    std::optional<std::size_t> handed_index_;
+    std::optional<WorstFrameList::Stop> handed_stop_;
     std::string metric_key_;  // the metric preferred, chosen or synchronized
     std::size_t worst_count_ = 10;
     // The scores worst_list_ and handed_ were found in: either is made again,

@@ -294,7 +294,7 @@ void FrameComparePanel::set_worst_list(WorstFrameList list, std::size_t index) {
         clear_worst_list();
         return;
     }
-    handed_index_ = std::min(index, list.stops.size() - 1);
+    handed_stop_ = list.stops[std::min(index, list.stops.size() - 1)];
     // The pills show the list's metric while its pair is, without changing
     // the metric preferred elsewhere (follow_handed_), and the choice its kind.
     follow_handed_ = !list.key.empty();
@@ -315,7 +315,7 @@ void FrameComparePanel::set_worst_list(WorstFrameList list, std::size_t index) {
 
 void FrameComparePanel::clear_worst_list() {
     handed_.reset();
-    handed_index_.reset();
+    handed_stop_.reset();
     follow_handed_ = false;
     worst_list_.reset();
     update_worst_row();
@@ -393,7 +393,7 @@ void FrameComparePanel::step_worst(int direction) {
     // metric (the same segments), its worst frames' for its own metric.
     if (handed_ && handed_->identity == worst_list_->identity && handed_->kind == worst_list_->kind &&
         (worst_list_->kind == WorstFrameList::Kind::segments || handed_->key == worst_list_->key)) {
-        handed_index_ = worst_index_;
+        handed_stop_ = worst_list_->stops[*worst_index_];
     }
     const WorstFrameList::Stop& stop = worst_list_->stops[*worst_index_];
     if (open_at(worst_list_->identity, stop.frame) == OpenAt::shown) {
@@ -419,6 +419,19 @@ void drop_past(WorstFrameList& list, std::optional<std::size_t>& index, long lon
     }
 }
 
+// Where `stop` is in `list`: a segment by its frames, a worst frame by its frame.
+std::optional<std::size_t> place_of(const WorstFrameList& list, const std::optional<WorstFrameList::Stop>& stop) {
+    for (std::size_t each = 0; stop && each < list.stops.size(); ++each) {
+        const WorstFrameList::Stop& candidate = list.stops[each];
+        if (list.kind == WorstFrameList::Kind::segments
+                ? candidate.first == stop->first && candidate.last == stop->last
+                : candidate.frame == stop->frame) {
+            return each;
+        }
+    }
+    return std::nullopt;
+}
+
 // The same segments, stop by stop.
 bool same_segments(const WorstFrameList& a, const WorstFrameList& b) {
     return a.stops.size() == b.stops.size() &&
@@ -441,7 +454,7 @@ void FrameComparePanel::update_worst_row() {
         // New scores for the pair (a run's next piece, saved scores read):
         // the list handed over was found in the old ones.
         handed_.reset();
-        handed_index_.reset();
+        handed_stop_.reset();
         follow_handed_ = false;
     }
     const std::string key = entry != nullptr ? shown_metric(*entry) : std::string();
@@ -487,7 +500,7 @@ void FrameComparePanel::update_worst_row() {
         const std::optional<std::size_t> index_before = worst_index_;
         if (handed && handed_->key == key) {
             worst_list_ = *handed_;
-            worst_index_ = handed_index_;
+            worst_index_ = place_of(*worst_list_, handed_stop_);
         } else if (segments_) {
             worst_list_ = segment_list(entry->identity, *entry->scores,
                                        handed ? handed_->rules : segment_rules_for(*entry->scores, segment_rules_, key),
@@ -747,11 +760,18 @@ void FrameComparePanel::restart_loop_at_end() {
     // that playback is stopped, which called this again, and again, until the
     // stack ran out (the frame shown is still the last until the jump lands).
     if (restarting_loop_ || !loop_checkbox->isChecked() || user_paused_ || !on_screen_ || video_view == nullptr ||
-        current_entry() == nullptr || frame_ < last_frame()) {
+        current_entry() == nullptr) {
+        return;
+    }
+    const long long first = loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps);
+    // Stopped at the tab's last frame, or where a video shown ended short of its stated length (the loop's end
+    // then past it, follow_loop never jumped back): it played once and stopped. A loop starting at or past
+    // that end would only end again there.
+    if (frame_ < last_frame() && !(video_view->shown_video_ended() && first < frame_)) {
         return;
     }
     restarting_loop_ = true;
-    loop_jump_to(loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps));
+    loop_jump_to(first);
     video_view->set_playing(true);
     restarting_loop_ = false;
 }

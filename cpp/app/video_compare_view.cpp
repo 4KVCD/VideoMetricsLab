@@ -207,6 +207,7 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
                           const PreviewColorSettings& colors, std::optional<Size> maximum, QObject* owner) {
         return new StreamDecodeWorker(ffmpeg_(), comparison, side, start_frame, colors, std::nullopt, maximum, owner);
     };
+    ask_repeats = timestamps_repeat_early;
     clock = seconds_now;
 #ifdef VML_NATIVE_PLAYBACK
     native_parts = [](const PreviewColorSettings& colors, QString& why) -> std::optional<NativePool::Parts> {
@@ -649,6 +650,7 @@ bool VideoCompareView::load(const FrameComparison& comparison, int position_ms, 
     }
 #endif
     series_ = played;
+    repeats_asked_.clear();  // a load afresh: a file with no answer before is asked once more
     source_native_ = source_native;
     selected_ = selected;
     comparison_ = comparison;
@@ -669,6 +671,7 @@ void VideoCompareView::clear() {
     playing_status();
     emit playing_changed(false);
     series_.clear();
+    repeats_asked_.clear();
 }
 
 void VideoCompareView::set_position(int position_ms) {
@@ -688,8 +691,11 @@ void VideoCompareView::set_position(int position_ms) {
 }
 
 void VideoCompareView::set_playing(bool playing) {
-    if (playing && !wanted_playing_ && at_end()) {
-        set_position(0);  // played to the end: again from the start, not stuck on the last frame
+    if (playing && !wanted_playing_ && (at_end() || shown_video_ended())) {
+        // Played to the end: again from the start, not stuck on the last frame. The end is also where a video
+        // shown ended short of its stated length (an estimated count): Play there was undone at every tick
+        // (native), or waited for frames that never came (FFmpeg).
+        set_position(0);
     }
 #ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
@@ -807,22 +813,27 @@ void VideoCompareView::set_decoded_videos(int count) {
 void VideoCompareView::check_repeats() {
     // Each file of the comparison not yet asked whether its packets repeat timestamps, asked off this thread;
     // playing natively, one that does is played again by FFmpeg (restart_decoder), from the frame shown.
+    // A raw stream has no packet times to ask (counted from its start anyway, as the rows and stills skip
+    // it), and a file asked already for this load is not asked again: one ffprobe gave no answer for (a
+    // file it can't read, or a share too slow for its time limit) was asked again at once, without end.
     std::vector<std::filesystem::path> unknown;
-    const auto ask = [&unknown](const std::filesystem::path& path) {
-        if (!timestamps_repeat_known(path) && std::ranges::find(unknown, path) == unknown.end()) {
-            unknown.push_back(path);
+    const auto ask = [this, &unknown](const VideoInfo& info) {
+        if (!info.is_raw_stream() && !repeats_asked_.contains(info.path) && !timestamps_repeat_known(info.path) &&
+            std::ranges::find(unknown, info.path) == unknown.end()) {
+            unknown.push_back(info.path);
         }
     };
     if (comparison_) {
-        ask(comparison_->source_info.path);
-        ask(comparison_->distorted_info.path);
+        ask(comparison_->source_info);
+        ask(comparison_->distorted_info);
     }
     for (const FrameComparison& each : series_) {
-        ask(each.distorted_info.path);
+        ask(each.distorted_info);
     }
     if (unknown.empty() || repeats_check_ != nullptr) {
         return;  // known, or being asked (asked again when that ends, for any added since)
     }
+    repeats_asked_.insert(unknown.begin(), unknown.end());
     repeats_check_ = new QFutureWatcher<bool>(this);
     connect(repeats_check_, &QFutureWatcher<bool>::finished, this, [this] {
         const bool found = repeats_check_->result();
@@ -837,10 +848,10 @@ void VideoCompareView::check_repeats() {
             check_repeats();  // any added meanwhile
         }
     });
-    repeats_check_->setFuture(QtConcurrent::run([ffmpeg = ffmpeg_(), unknown] {
+    repeats_check_->setFuture(QtConcurrent::run([asks = ask_repeats, ffmpeg = ffmpeg_(), unknown] {
         bool any = false;
         for (const std::filesystem::path& path : unknown) {
-            any = timestamps_repeat_early(ffmpeg, path) || any;
+            any = asks(ffmpeg, path) || any;
         }
         return any;
     }));
@@ -1155,6 +1166,13 @@ void VideoCompareView::tick() {
     }
     const long long frame = *common;
     if (frame == presented_) {
+        if (wanted_playing_ && shown_video_ended()) {
+            // A video ended short of its stated length: the end, not falling behind ("Playing" and "slower than
+            // real time" for good, the button left on Pause).
+            check_end();
+            pace(true);
+            return;
+        }
         if (wanted_playing_ && target - frame > 2) {
             // The sound must not run far ahead while frames fail to come;
             // it starts again with them, once they keep up.
@@ -1440,10 +1458,38 @@ bool VideoCompareView::at_end() const {
     return shortest && (position() + 0.5) / 1000.0 >= *shortest - 1 / series_.front().fps;
 }
 
+bool VideoCompareView::shown_video_ended() const {
+#ifdef VML_NATIVE_PLAYBACK
+    if (native_pool_) {
+        return native_pool_->ended();
+    }
+#endif
+    // Played with FFmpeg: the source's or the shown test video's decoder has finished (not failed) after a pair
+    // was shown, with no frame newer than it queued or taken.
+    if (!pool_active_ || presented_ < 0) {
+        return false;
+    }
+    for (const std::string& key : {source_key(), "d:" + std::to_string(selected_)}) {
+        const auto worker = pool_.find(key);
+        if (worker == pool_.end() || !ended_.contains(worker->second) || failures_.contains(key)) {
+            continue;
+        }
+        const std::optional<long long> queued = worker->second->latest_frame_number();
+        const auto history = history_.find(key);
+        const bool newer_taken = history != history_.end() && !history->second.empty() &&
+                                 history->second.rbegin()->first > presented_;
+        if ((!queued || *queued <= presented_) && !newer_taken) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void VideoCompareView::check_end() {
-    // Stops playing at the end of the shortest video (this runs only when a
-    // frame is shown).
-    if (wanted_playing_ && at_end()) {
+    // Stops playing at the end of the shortest video, or where a video shown
+    // ended before it (this runs only when a frame is shown, and when no new
+    // pair comes while playing with FFmpeg).
+    if (wanted_playing_ && (at_end() || shown_video_ended())) {
         set_playing(false);
         log_playback("ended");
         status(QStringLiteral("Playback ended"));

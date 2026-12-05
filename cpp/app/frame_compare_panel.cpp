@@ -442,6 +442,17 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     root->addWidget(controls);
     add_labels(root);
     make_timers();
+    // A choice made with the mouse in a drop-down gives the focus back to the tab's controls, as a click on the
+    // timeline does: left on the drop-down, S (hold to see the source) picked the next entry starting with "s"
+    // (another test video), Space opened the list, and the arrows switched nothing. A keyboard user who tabbed
+    // there keeps it (the ring shows). After the list has closed and given the focus back.
+    for (QComboBox* combo : {video_combo, zoom_combo, color_mode_combo, source_resolution_combo}) {
+        connect(combo, &QComboBox::activated, this, [this] {
+            if (!keyboard::focus_visible()) {
+                QTimer::singleShot(0, this, [this] { focus_controls(); });
+            }
+        });
+    }
 
     // This panel's own widgets' keys, rather than the whole application's:
     // a filter on the application would keep every window closed alive.
@@ -838,19 +849,7 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
             video_combo->setCurrentIndex(static_cast<int>(current_index_));
         }
     }
-    long long shortest = 1;
-    if (!entries_.empty()) {
-        shortest = std::max(1LL, entries_.front().comparison.frame_count);
-        for (const FrameComparisonEntry& entry : entries_) {
-            shortest = std::min(shortest, std::max(1LL, entry.comparison.frame_count));
-        }
-    }
-    const long long maximum = shortest - 1;
-    frame_ = std::min(frame_, maximum);
-    // The loop's centre too: the row would name a frame past the end.
-    loop_centre_ = std::min(loop_centre_, maximum);
-    set_ranges(maximum);
-    sync_seek_widgets();  // the frame may have come down to the shorter video's end
+    apply_last_frame();
     update_enabled_state();
     update_labels();
     if (entries_.empty()) {
@@ -875,6 +874,33 @@ void FrameComparePanel::set_runs(std::vector<FrameComparisonEntry> entries) {
             show_or_request();
         }
     }
+}
+
+long long FrameComparePanel::tab_last_frame(const FrameComparisonEntry* shown) const {
+    // The shortest of the pairs that play and of the pair shown: the same pairs playback plays and ends at
+    // the shortest of (load_current_video's series, VideoCompareView::at_end). A row that can't play (its
+    // file gone, a resolution test) ended the tab short of the pairs that play, so the frame box, time and
+    // scores stayed on its last frame while later pictures played; it now ends it only while shown. Off
+    // screen the files are not asked of the disk (on showing, this is worked out again).
+    const VideoCompareView::Found found =
+        on_screen_ ? found_ : VideoCompareView::Found([](const std::filesystem::path&) { return true; });
+    std::optional<long long> shortest;
+    for (const FrameComparisonEntry& entry : entries_) {
+        if (&entry == shown || VideoCompareView::can_play(entry.comparison, found).first) {
+            const long long count = std::max(1LL, entry.comparison.frame_count);
+            shortest = shortest ? std::min(*shortest, count) : count;
+        }
+    }
+    return shortest.value_or(1) - 1;
+}
+
+void FrameComparePanel::apply_last_frame() {
+    const long long maximum = tab_last_frame(current_entry());
+    frame_ = std::min(frame_, maximum);
+    // The loop's centre too: the row would name a frame past the end.
+    loop_centre_ = std::min(loop_centre_, maximum);
+    set_ranges(maximum);
+    sync_seek_widgets();  // the frame may have come down to the shorter video's end
 }
 
 const FrameComparisonEntry* FrameComparePanel::current_entry() const {
@@ -914,7 +940,7 @@ FrameComparePanel::OpenAt FrameComparePanel::open_at(const std::string& identity
     if (found == entries_.end()) {
         return OpenAt::no_pair;
     }
-    if (frame < 0 || frame > last_frame()) {
+    if (frame < 0 || frame > tab_last_frame(&*found)) {  // the tab's end with that pair shown
         return OpenAt::past_end;
     }
     const auto index = static_cast<std::size_t>(found - entries_.begin());
@@ -1015,6 +1041,7 @@ void FrameComparePanel::showEvent(QShowEvent* event) {
     }
     display_retried_ = false;
     refresh_display_hdr();
+    apply_last_frame();  // its files asked now (tab_last_frame)
     if (!entries_.empty()) {
         if (is_video_mode()) {
             load_current_video();
@@ -1674,6 +1701,7 @@ void FrameComparePanel::on_video_selected(int index) {
 
 void FrameComparePanel::show_chosen_video() {
     ++generation_;
+    apply_last_frame();  // the pair shown counts, whether it plays or not
     update_labels();
     update_enabled_state();  // a pair that plays and one of still frames have other controls
     if (is_video_mode()) {

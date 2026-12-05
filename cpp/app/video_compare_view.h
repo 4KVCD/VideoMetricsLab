@@ -158,6 +158,10 @@ public:
     bool plays_with_ffmpeg() const { return pool_active_; }
     // Whether playing was asked for (it may still be buffering).
     bool playback_requested() const { return wanted_playing_; }
+    // Whether a video shown has ended at the frame shown, whatever its
+    // stated length (an estimate where the file states no count): the end
+    // of playback, as the last frame of the shortest video is.
+    bool shown_video_ended() const;
     // The position shown, in ms from the first frame.
     int position() const;
     // The decoders still running, those stopping included.
@@ -180,6 +184,10 @@ public:
     Zoom& zoom() { return zoom_; }
 
     DecoderFactory make_decoder;
+    // Asks whether a video's packets repeat timestamps (gpu_frames.h's
+    // timestamps_repeat_early, given the FFmpeg), off the window's thread:
+    // the view's tests give a stand-in.
+    std::function<bool(const std::string& ffmpeg, const std::filesystem::path& file)> ask_repeats;
     // The playback clock, in seconds (a stand-in in the tests).
     std::function<double()> clock;
 #ifdef VML_NATIVE_PLAYBACK
@@ -282,6 +290,9 @@ private:
     std::vector<FrameComparison> series_;
     // The comparison's files being asked whether their packets repeat timestamps (check_repeats).
     QFutureWatcher<bool>* repeats_check_ = nullptr;
+    // The files asked so far for what is loaded: one ffprobe gave no answer for (it can't read it, or ran out
+    // of time) is not asked again until the next load (load, from a new series; clear).
+    std::set<std::filesystem::path> repeats_asked_;
     int selected_ = 0;
     bool source_native_ = true;
     long long frame_ = 0;
