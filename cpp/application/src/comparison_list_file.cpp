@@ -1,6 +1,7 @@
 #include "vml/comparison_list_file.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <set>
@@ -102,6 +103,14 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
         // Only with a lead (a pair lined up at an offset, or a lead given), so that every other list stays as
         // it was: without it the entry would be scored out of step.
         json["lead_frames"] = {{"source", options.source_lead_frames}, {"test", options.test_lead_frames}};
+    } else if ((options.source_lead_near > 0 || options.test_lead_near > 0) && !options.resample_test &&
+               options.compared_range().whole()) {
+        // A lead given as a time, not lined up yet: kept as asked (a list holds its entries as asked, lined up
+        // when run), and only then, so that every other list stays as it was. Where its frames were found
+        // (the window's row once lined up), they are saved above, with the range lining up set; the time
+        // then says nothing more.
+        json["lead_seconds"] = options.source_lead_near > 0 ? Json{{"source", options.source_lead_near}}
+                                                            : Json{{"test", options.test_lead_near}};
     }
     json["black_bars"] = word_of(crop_mode_choices, options.crop_mode);
     json["source_crop"] = crop_edges_text(options.manual_source_crop);
@@ -288,8 +297,8 @@ private:
         }
         keys_known(json,
                    {"id", "video", "other_direction", "film_grain_twin_of", "cvvdp_display_of", "metrics", "model",
-                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "lead_frames", "black_bars",
-                    "source_crop", "test_crop", "resolution_test", "cvvdp", "film_grain"},
+                    "model_v1", "model_hdr", "subsample", "scaler", "scale_to", "range", "lead_frames", "lead_seconds",
+                    "black_bars", "source_crop", "test_crop", "resolution_test", "cvvdp", "film_grain"},
                    where);
         const long long id = number(json, "id", where);
         if (!ids_.emplace(id, before.size()).second) {
@@ -404,6 +413,7 @@ private:
                 }
             }
         }
+        read_lead_time(json, options, where);
         options.crop_mode = value_of(crop_mode_choices, text(json, "black_bars", where), where + ": black_bars");
         options.manual_source_crop = crop(json, "source_crop", where);
         options.manual_test_crop = crop(json, "test_crop", where);
@@ -417,6 +427,9 @@ private:
             if (!is_scaler(target.scaler)) {
                 refuse(where + ": \"" + target.scaler + "\" is not a scaler");
             }
+            if (options.source_lead_near > 0 || options.test_lead_near > 0) {
+                refuse(where + ": a resolution test has no lead");
+            }
             options.resample_test = std::move(target);
         }
         read_cvvdp(json, entry, where);
@@ -425,6 +438,35 @@ private:
                 value_of(film_grain_choices, text(json, "film_grain", where), where + ": film_grain");
         }
         options = options_for_metrics(std::move(options), entry.metrics);
+    }
+
+    // A lead given as a time (lead_seconds): one video's, above 0, as the command line takes it, and with
+    // what the command line takes it with (its rules.cpp): no lead in frames and no range, which lining up
+    // sets. A resolution test, which has no lead, is refused after the resolution test is read.
+    static void read_lead_time(const nlohmann::json& json, VmafOptions& options, const std::string& where) {
+        options.source_lead_near = 0.0;
+        options.test_lead_near = 0.0;
+        const auto leads = json.find("lead_seconds");
+        if (leads == json.end()) {
+            return;
+        }
+        if (!leads->is_object() || leads->size() != 1) {
+            refuse(where + ": \"lead_seconds\" must be an object with one lead, \"source\" or \"test\"");
+        }
+        keys_known(*leads, {"source", "test"}, where + ": lead_seconds");
+        const nlohmann::json& seconds = leads->begin().value();
+        if (!seconds.is_number() || !(seconds.get<double>() > 0) || !std::isfinite(seconds.get<double>())) {
+            refuse(where + ": \"lead_seconds\" is a time above 0, in seconds");
+        }
+        if (json.contains("lead_frames")) {
+            refuse(where +
+                   ": a lead given as a time cannot go with \"lead_frames\": lining them up finds both leads");
+        }
+        if (!options.compared_range().whole()) {
+            refuse(where + ": a lead given as a time cannot go with a range: lining them up sets the range");
+        }
+        (leads->begin().key() == "source" ? options.source_lead_near : options.test_lead_near) =
+            seconds.get<double>();
     }
 
     static void read_range(const nlohmann::json& json, VmafOptions& options, const std::string& where) {

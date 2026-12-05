@@ -96,6 +96,7 @@ Each entry:
 | `scaler`, `scale_to` | `--scaler`, and `--scale-to`'s `test` or `reference`. |
 | `range` | `start`, `end` and `unit` (`seconds`, `frames` or `milliseconds`); `end` 0 is the videos' end, both 0 the whole videos. |
 | `lead_frames` | Optional: `source` and `test`, the frames passed over at the start of the reference and of the test video before the two are paired (the Options panel's **Lead**, `--source-lead`, `--test-lead`; a pair lined up at an offset has one). The range counts the reference's frames. Left out: no lead. |
+| `lead_seconds` | Optional: `source` or `test` (one of them), a lead given as a time, in seconds (`--source-lead 8:00` is `{"source": 480}`): where the test video starts in the reference (or the reference in the test video), roughly. The pair is lined up by content around it when the list runs, as the command line does. As on the command line, it goes with no `lead_frames`, no range (`range` of the whole videos) and no `resolution_test`. Left out: no lead given as a time; a row lined up already keeps the `lead_frames` and `range` found instead. |
 | `black_bars`, `source_crop`, `test_crop` | `--black-bars` (`manual` where crops are given), and the crops as `top:bottom:left:right`. |
 | `resolution_test` | A resolution test's `width` and `scaler`. |
 | `cvvdp` | `{"automatic": true, "fill": ...}`: the display that suits each video; or `{"preset": NAME, "settings": {...}}`: the display, as the app's CVVDP presets save it. |
