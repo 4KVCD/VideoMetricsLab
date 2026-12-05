@@ -1499,6 +1499,8 @@
   "The whole graph": "الرسم كله",
   "The graph's menu, with Show frame in Video Compare": "قائمة الرسم، مع «عرض الإطار في مقارنة الفيديو»",
   "Hide the cursor": "إخفاء المؤشر",
+  "Open the selected row of Worst Frames' lists in Video Compare": "فتح الصف المحدد من قوائم أسوأ الإطارات في مقارنة الفيديو",
+  "Enter": "Enter",
   "Action": "الإجراء",
   "Back button": "زر الرجوع",
   "Click": "نقرة",

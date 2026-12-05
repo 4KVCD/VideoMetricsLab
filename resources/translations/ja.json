@@ -1499,6 +1499,8 @@
   "The whole graph": "グラフ全体",
   "The graph's menu, with Show frame in Video Compare": "グラフのメニュー (「このフレームを動画比較で表示」を含む)",
   "Hide the cursor": "カーソルを隠す",
+  "Open the selected row of Worst Frames' lists in Video Compare": "最悪のフレームの一覧で選んだ行を動画比較で開く",
+  "Enter": "Enter",
   "Action": "操作",
   "Back button": "戻るボタン",
   "Click": "クリック",

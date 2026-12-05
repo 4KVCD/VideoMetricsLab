@@ -7,6 +7,7 @@
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -444,6 +445,21 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     ASSERT_NE(hide, nullptr);
     EXPECT_TRUE(hide->font().italic());
     EXPECT_EQ(graphs->findItems("Hide the cursor", Qt::MatchExactly).size(), 0);
+    // Worst Frames' Enter, a QShortcut of its own outside the bindings, is
+    // listed too, and the search finds it (the graphs' card, which names
+    // Worst Frames in where its keys work, shows for "worst frames" alone).
+    const QString open_row = "Open the selected row of Worst Frames' lists in Video Compare";
+    QLabel* enter = nullptr;
+    for (QLabel* label : page->findChildren<QLabel*>()) {
+        enter = label->text() == open_row ? label : enter;
+    }
+    ASSERT_NE(enter, nullptr);
+    auto* search = page->findChild<QLineEdit*>("shortcutsSearch");
+    ASSERT_NE(search, nullptr);
+    search->setText("worst frames' lists");
+    EXPECT_FALSE(enter->isHidden());
+    EXPECT_TRUE(hide->isHidden());
+    search->clear();
     page->reset_all();
     tabs->setCurrentIndex(0);
 }
@@ -481,13 +497,16 @@ TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
     }
     ShortcutsDialog list;
     std::vector<QString> headings;
+    bool worst_enter = false;  // Worst Frames' Enter, kept by the tab itself
     for (const QLabel* label : list.findChildren<QLabel*>()) {
         if (label->property("vmlRole").toString() == QStringLiteral("title") &&
             std::find(groups.begin(), groups.end(), label->text()) != groups.end()) {
             headings.push_back(label->text());
         }
+        worst_enter = worst_enter || label->text() == "Open the selected row of Worst Frames' lists in Video Compare";
     }
     EXPECT_EQ(headings, groups);
+    EXPECT_TRUE(worst_enter);
 }
 
 // The list of keys (F1) at a large text size (Windows' Text size at 200%):

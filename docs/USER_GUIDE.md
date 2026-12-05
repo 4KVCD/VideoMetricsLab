@@ -664,7 +664,7 @@ Linux it sends it with the system's `curl`.
 ### Keyboard and mouse
 
 **F1** lists the keys as they are now, by where they work: every key that
-can be changed, and the tab and graph keys that can't. Settings > Shortcuts
+can be changed, and the tab, graph and Worst Frames keys that can't. Settings > Shortcuts
 lists them the same way, a card for each place they work, with the keys that
 can't be changed in italics after each card's actions; its search box finds an
 action, a key or a card by name ("Video Compare"). It also changes them:
