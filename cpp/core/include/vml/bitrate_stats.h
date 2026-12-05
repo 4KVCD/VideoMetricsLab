@@ -44,7 +44,7 @@ const std::vector<std::string>& bitrate_stats_keys();
 std::optional<BitrateStats> bitrate_stats_from_json(const nlohmann::json& block);
 
 // Statistics already worked out from saved bitrates, by the file's content
-// (its sampled hash, bitrate_store.h).
+// (its sampled hash, bitrate_store.h) and its size and time.
 using SavedBitrateStats = std::map<std::string, std::optional<BitrateStats>>;
 
 }  // namespace vml

@@ -1,11 +1,13 @@
 #include "vml/bitrate_store.h"
 
+#include <algorithm>
 #include <ostream>
 #include <stdexcept>
 #include <utility>
 
 #include <nlohmann/json.hpp>
 
+#include "vml/analysis_request.h"
 #include "vml/build_info.h"
 #include "vml/file_fingerprint.h"
 #include "vml/npz.h"
@@ -40,7 +42,8 @@ std::vector<int> as_ints(const std::vector<std::uint8_t>& bytes) { return {bytes
 std::filesystem::path bitrate_store_folder(const std::filesystem::path& base) { return base / "bitrate"; }
 
 std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base, const std::string& sampled_hash,
-                                               const std::filesystem::path& path) {
+                                               const std::filesystem::path& path,
+                                               const std::vector<std::string>& identities, bool older_readings) {
     if (sampled_hash.empty()) {
         return std::nullopt;
     }
@@ -54,6 +57,21 @@ std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base
         const nlohmann::json metadata = nlohmann::json::parse(python_json_readable(text.value_or("")), nullptr, false);
         if (!metadata.is_object() || metadata.value("format_version", 0) != bitrate_format_version) {
             return std::nullopt;
+        }
+        // The file wanted, known by its sampled hash, taken for the one read
+        // only where its size and time are those saved (same_size_and_time:
+        // moved, renamed, or copied keeping its time): a file changed between
+        // the hash's samples keeps the hash, not its time.
+        if (std::any_of(identities.begin(), identities.end(),
+                        [](const std::string& identity) { return identity_parts(identity).has_value(); })) {
+            const nlohmann::json read_from = metadata.value("identity", nlohmann::json());
+            const bool of_one = read_from.is_string() &&
+                                std::any_of(identities.begin(), identities.end(), [&](const std::string& identity) {
+                                    return same_size_and_time(read_from.get<std::string>(), identity);
+                                });
+            if (read_from.is_string() ? !of_one : !older_readings) {
+                return std::nullopt;
+            }
         }
         const auto numbers = [&arrays](const char* name) {
             return arrays->contains(name) ? npy_numbers(arrays->at(name)) : std::nullopt;
@@ -101,6 +119,9 @@ void save_bitrate(const std::filesystem::path& base, const std::string& sampled_
     }
     const nlohmann::json metadata = {{"format_version", bitrate_format_version},
                                      {"path", platform::path_text(bitrate.info.path)},
+                                     // Its size and time (load_saved_bitrate).
+                                     {"identity", bitrate.info.path.empty() ? std::string()
+                                                                            : file_identity(bitrate.info.path)},
                                      {"info", video_info_to_dict(bitrate.info)},
                                      {"frame_types_read", bitrate.frame_types.has_value()},
                                      // Types saved only from a file read to its end (frame_types.h).
@@ -125,7 +146,8 @@ StoredBitrate saved_or_read_bitrate(const std::string& ffprobe, const VideoInfo&
     const std::string content =
         base.empty() || info.is_raw_stream() ? std::string() : sampled_file_hash(info.path).value_or("");
     if (read) {
-        if (std::optional<SavedBitrate> kept = load_saved_bitrate(base, content, info.path)) {
+        if (std::optional<SavedBitrate> kept =
+                load_saved_bitrate(base, content, info.path, {file_identity(info.path)})) {
             return {std::move(kept->data), true};
         }
     }

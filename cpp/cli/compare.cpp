@@ -2267,11 +2267,12 @@ void read_bitrate_stats(const std::vector<std::unique_ptr<Comparison>>& comparis
 }
 
 // With --test-remuxes on (or Settings'), each test video calculated and
-// saved, its stream read once more after the results are written, for a
-// remux of it to keep its scores (record_test_stream): said first, as it
-// takes as long as reading the file, and stopped by Ctrl+C. So is each one
-// whose saved scores were found without a stream recorded (saved by an older
-// version: test_stream_wanted).
+// saved, its stream and its reference's read once more after the results are
+// written, for a remux of either to keep its scores and a reference to be
+// told from another with the same pictures (record_streams): said first, as
+// it takes as long as reading the files (each once), and stopped by Ctrl+C.
+// So is each one whose saved scores were found without those streams
+// recorded (saved by an older version: streams_wanted).
 void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& comparisons,
                          const std::filesystem::path& cache_folder, Progress& progress, const CancelToken& cancel) {
     std::vector<const TestVideo*> recorded;
@@ -2281,7 +2282,7 @@ void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& compari
             for (const TestVideo& video : comparison->planner->videos) {
                 const bool calculated = video.save_scores && video.result && !video.from_cache;
                 const bool found_without_one = video.result && video.from_cache &&
-                                               test_stream_wanted(cache_folder, video.saved_path());
+                                               streams_wanted(cache_folder, video.saved_path());
                 if ((calculated || found_without_one) && paths.insert(video.saved_path()).second) {
                     recorded.push_back(&video);
                 }
@@ -2291,8 +2292,9 @@ void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& compari
     if (recorded.empty()) {
         return;
     }
-    progress.message("Reading the stream of each test video calculated, or scored by an older version, so "
-                     "that a remux of it keeps its saved scores (--test-remuxes off skips this; Ctrl+C stops it):");
+    progress.message("Reading the stream of each test video calculated, or scored by an older version, and of its "
+                     "reference, so that a remux of either keeps its saved scores (--test-remuxes off skips this; "
+                     "Ctrl+C stops it):");
     for (const TestVideo* video : recorded) {
         if (cancel.cancelled()) {
             return;
@@ -2300,7 +2302,7 @@ void record_test_streams(const std::vector<std::unique_ptr<Comparison>>& compari
         const auto started = std::chrono::steady_clock::now();
         bool read = false;
         try {
-            read = record_test_stream(cache_folder, video->saved_path(), cancel);
+            read = record_streams(cache_folder, video->saved_path(), cancel);
         } catch (const std::exception&) {
             // a record only: the scores are saved
         }
@@ -3209,12 +3211,13 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     const std::vector<std::future<void>> gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
 
     {
-        // The saved scores' lookups may read a test video's whole stream to
-        // tell a remux of a saved encode (said first): a run saved by it
-        // takes longer than the reading.
+        // The saved scores' lookups may read a test video's or a reference's
+        // whole stream to tell a remux of a saved one, or confirm a file
+        // moved, renamed or copied (said first): a run saved by it takes
+        // longer than the reading.
         const StreamReads whole_streams(cancel, true, [&progress](const std::filesystem::path& file) {
             progress->message("Checking whether " + platform::path_text(file.filename()) +
-                              " is a remux of a test video already scored: reading its stream...");
+                              " is a video already scored (moved, renamed or remuxed): reading its stream...");
         });
         for (std::size_t index = 0; index < comparisons.size(); ++index) {
             if (const std::optional<int> wrong = plan_comparison(*comparisons[index], index, reads, arguments,

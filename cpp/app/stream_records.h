@@ -1,5 +1,5 @@
 // Records each test video's stream fingerprint after its scores are saved
-// (metric_cache.h's record_test_stream), for a remux of it to keep them. One
+// (metric_cache.h's record_streams), for a remux of it to keep them. One
 // at a time, on a thread of its own: reading a stream takes as long as
 // reading its file (minutes for a long one over a network share), which the
 // file writes (FileWrites: other saves, exports) and the window's closing
@@ -29,8 +29,9 @@ public:
     StreamRecords(const StreamRecords&) = delete;
     StreamRecords& operator=(const StreamRecords&) = delete;
 
-    // Told, on the recording thread, of each video as its stream is read,
-    // and once none is left to read (or it is paused or stopped).
+    // Told, on the recording thread, of each file as its whole stream is
+    // read (a test video or its reference), and once none is left to read
+    // (or it is paused or stopped).
     void set_reporting(std::function<void(const std::filesystem::path&)> started, std::function<void()> idle);
 
     // Queues the test video `test`, whose scores were saved under `base`.

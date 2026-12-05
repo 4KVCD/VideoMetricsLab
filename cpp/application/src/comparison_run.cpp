@@ -408,7 +408,8 @@ private:
                                        const CancelToken& cancel) const {
         const std::string content = test.is_raw_stream() ? std::string() : sampled_file_hash(test.path).value_or("");
         if (!bitrate_folder_.empty() && read_saved_bitrate_ && !content.empty()) {
-            if (std::optional<SavedBitrate> kept = load_saved_bitrate(bitrate_folder_, content, test.path)) {
+            if (std::optional<SavedBitrate> kept =
+                    load_saved_bitrate(bitrate_folder_, content, test.path, {file_identity(test.path)})) {
                 return part_bit_rate(kept->data, first, end, test.fps).value_or(0);
             }
         }

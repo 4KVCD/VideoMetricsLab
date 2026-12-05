@@ -285,7 +285,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
         [base = cache_folder(), source = rows_.reference()->path, distorted = row_data.identity_path(),
          recipe = std::move(recorded), records = stream_records_, recognise = settings_.recognise_test_remuxes] {
             record_saved_files(base, source, distorted, recipe);
-            if (recognise && test_stream_wanted(base, distorted)) {
+            if (recognise && streams_wanted(base, distorted)) {
                 records->add(base, distorted);
             }
         });

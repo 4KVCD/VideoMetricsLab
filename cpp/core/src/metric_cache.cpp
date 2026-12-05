@@ -1310,9 +1310,19 @@ namespace {
 struct RecordedComparison {
     std::filesystem::path folder;
     nlohmann::json recipe;
-    std::string source_path, source_sampled, source_video;
+    std::string source_path, source_sampled, source_video, source_stream;
+    // Whether its reference's stream was recorded, in this form: empty for a
+    // reference with none to read (raw pictures).
+    bool source_stream_recorded = false;
+    // Files confirmed since by their streams to be its reference and its test
+    // video at other paths or times (identity.json's "confirmed"): found by
+    // their paths as the recorded ones are.
+    std::vector<std::string> source_confirmed, distorted_confirmed;
     std::string distorted_path, distorted_sampled;
     std::string distorted_rate, distorted_head, distorted_stream;
+    // Whether its test video's stream was recorded, in this form: empty for
+    // one with none to read (raw pictures).
+    bool distorted_stream_recorded = false;
     // One saved before identity.json was recorded (before 2026-11-18): only
     // its recipe and the paths its context.json saved, the other texts
     // empty (folder_named_by_saved_paths).
@@ -1359,7 +1369,18 @@ struct KnownFiles {
     // The video fingerprints being made (video_of), by file: the answer, or
     // none where the one making it was stopped.
     std::map<std::string, std::shared_future<std::optional<std::optional<std::string>>>> video_pending;
-    std::map<std::pair<std::string, int>, std::optional<std::string>> stream;
+    // Read (or recorded) by file identity and packets; and those whose read
+    // failed (not cancelled), not read again in this process, nor taken for
+    // another stream.
+    std::map<std::pair<std::string, int>, std::string> stream;
+    std::set<std::pair<std::string, int>> stream_failed;
+    // The files taken for those saved by their samples, size and time
+    // (same_by_samples), by identity: said in the log once.
+    std::set<std::string> taken_by_samples;
+    // The files found by their streams to be a comparison's reference (true)
+    // or test video at another path or time, by the comparison's folder, by
+    // identity (note_confirmed), until its identity.json records them.
+    std::map<std::filesystem::path, std::set<std::pair<bool, std::string>>> confirmed;
     // By base. A Listing's folders and list are changed only by the thread
     // that holds `listing` as well as `mutex`: that thread reads them with
     // `listing` alone.
@@ -1502,10 +1523,46 @@ struct ThreadStreamReads {
 };
 thread_local ThreadStreamReads lookup_reads;
 
+// The stream of the file of identity `identity` (its first `packets`
+// packets: all, or head_packets for a test video) that a saved comparison
+// this process has read recorded for it, as its own file or as one confirmed
+// since to have its stream (a master moved once: not read again for each of
+// its comparisons); nothing for none. `known`'s mutex held.
+std::optional<std::string> recorded_stream_locked(const KnownFiles& known, const std::string& identity, int packets) {
+    const auto among = [&identity](const std::string& path, const std::vector<std::string>& confirmed) {
+        return path == identity || std::find(confirmed.begin(), confirmed.end(), identity) != confirmed.end();
+    };
+    for (const auto& [base, listing] : known.recorded) {
+        for (const auto& [folder, read] : listing.folders) {
+            const RecordedComparison* recorded = read.recorded.get();
+            if (recorded == nullptr) {
+                continue;
+            }
+            if (packets == 0 && recorded->source_stream_recorded &&
+                among(recorded->source_path, recorded->source_confirmed)) {
+                return recorded->source_stream;
+            }
+            if (recorded->distorted_stream_recorded && among(recorded->distorted_path, recorded->distorted_confirmed)) {
+                if (packets == 0) {
+                    return recorded->distorted_stream;
+                }
+                if (packets == head_packets) {
+                    return recorded->distorted_head;
+                }
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 // The stream fingerprint of `file`'s first `packets` packets (0: all), read
-// once (a read cancelled is not kept). Not `read`: only one read before.
-// Nothing without a stream fingerprinter (the setting off), not even one
-// read before, and nothing kept for when one is set.
+// once a process (a read cancelled is not kept, one failed is not tried
+// again: stream_failed), or as a saved comparison recorded it for this same
+// file (another comparison of the same reference: not read again). Not
+// `read`: only one read or recorded before. Nothing without a stream
+// fingerprinter (the setting off), not even one read before, and nothing
+// kept for when one is set. Empty for a file with no coded stream to read
+// (raw pictures).
 std::optional<std::string> stream_of(const std::filesystem::path& file, int packets, bool read = true,
                                      const CancelToken& cancel = lookup_reads.cancel.value_or(CancelToken())) {
     const std::pair<std::string, int> key{file_identity(file), packets};
@@ -1520,6 +1577,13 @@ std::optional<std::string> stream_of(const std::filesystem::path& file, int pack
         if (const auto found = known.stream.find(key); found != known.stream.end()) {
             return found->second;
         }
+        if (known.stream_failed.contains(key)) {
+            return std::nullopt;
+        }
+        if (std::optional<std::string> recorded = recorded_stream_locked(known, key.first, packets)) {
+            known.stream.emplace(key, *recorded);
+            return recorded;
+        }
     }
     if (!read || cancel.cancelled()) {
         return std::nullopt;
@@ -1529,8 +1593,169 @@ std::optional<std::string> stream_of(const std::filesystem::path& file, int pack
         return std::nullopt;
     }
     const std::lock_guard lock(known.mutex);
-    known.stream[key] = fingerprint;
+    if (fingerprint) {
+        known.stream[key] = *fingerprint;
+    } else {
+        known.stream_failed.insert(key);
+    }
     return fingerprint;
+}
+
+// Whether a read of `file`'s stream (its first `packets` packets) failed in
+// this process: not known, rather than another stream.
+bool stream_failed(const std::filesystem::path& file, int packets) {
+    KnownFiles& known = known_files();
+    const std::lock_guard lock(known.mutex);
+    return known.stream_failed.contains({file_identity(file), packets});
+}
+
+// Whether streams are read (a stream fingerprinter set: Settings' "Recognize
+// scored test videos even after they're remuxed" on).
+bool streams_read() {
+    KnownFiles& known = known_files();
+    const std::lock_guard lock(known.mutex);
+    return static_cast<bool>(known.stream_fingerprinter);
+}
+
+// Whether `file`'s whole stream is `recorded` (a saved comparison's), `head`
+// (where recorded) checked first from its first packets. The whole stream
+// is read once a process, and only where this thread's lookups may
+// (StreamReads with `whole`, told first): any other lookup reads none, says
+// one was wanted (take_whole_stream_wanted) and matches nothing. Nothing
+// (not known) where streams are not read, or the file's could not be read
+// (a share that dropped: not another stream for all that). `what` says in
+// the log what the read was for.
+std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
+                              const std::string& head, const std::string& what) {
+    if (!streams_read()) {
+        return std::nullopt;
+    }
+    if (recorded.empty()) {
+        return false;
+    }
+    if (!head.empty()) {
+        const std::optional<std::string> first = stream_of(file, head_packets);
+        if (!first) {
+            return stream_failed(file, head_packets) ? std::nullopt : std::optional(false);
+        }
+        if (*first != head) {
+            return false;  // another stream: told by its first packets
+        }
+    }
+    std::optional<std::string> whole = stream_of(file, 0, false);
+    if (!whole) {
+        if (stream_failed(file, 0)) {
+            return std::nullopt;
+        }
+        if (!lookup_reads.whole) {
+            lookup_reads.whole_wanted = true;
+            return false;
+        }
+        if (lookup_reads.cancel && lookup_reads.cancel->cancelled()) {
+            return false;  // the lookup is over: nothing to read, nor to say
+        }
+        if (lookup_reads.announce) {
+            lookup_reads.announce(file);
+        }
+        const auto started = std::chrono::steady_clock::now();
+        whole = stream_of(file, 0);
+        app_log::write(app_log::Level::info, "vml.metric_cache",
+                       "Read " + platform::path_text(file.filename()) + "'s whole stream to tell whether it is " +
+                           what + ": " +
+                           format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+                                            .count(),
+                                        1) +
+                           " s, " + (!whole ? "not read" : *whole == recorded ? "the same stream" : "another stream"));
+        if (!whole) {
+            return stream_failed(file, 0) ? std::nullopt : std::optional(false);
+        }
+    }
+    return *whole == recorded;
+}
+
+// This process found by its whole stream that the file of identity
+// `identity` is the reference (`reference`) or test video of the comparison
+// in `folder`, though at another path or time: kept until the comparison's
+// identity.json records it (record_confirmed), so that another process
+// finds it by its path without reading it again.
+void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity) {
+    KnownFiles& known = known_files();
+    const std::lock_guard lock(known.mutex);
+    known.confirmed[folder].insert({reference, identity});
+}
+
+// Whether the file of identity `identity` is the one a comparison recorded
+// as `path`, or confirmed since by its stream (`confirmed`).
+bool known_as(const std::string& identity, const std::string& path, const std::vector<std::string>& confirmed) {
+    return identity == path || std::find(confirmed.begin(), confirmed.end(), identity) != confirmed.end();
+}
+
+// Whether `file`, at another path or time than `recorded_path` (the
+// file_identity the comparison in `folder` saved for its reference or test
+// video, `reference`) but with the sampled hash saved with it, is the file
+// saved. The sampled hash reads a few megabytes: a file changed between its
+// samples keeps it (a copy damaged in its middle, a frame patched in place),
+// and its scores would be the old file's. Where the comparison recorded the
+// file's whole stream and streams are read, that stream decides (stream_is:
+// read whole once, by a lookup allowed to; `head` first), and a file found
+// so is noted for the comparison to record (note_confirmed). Else (none
+// recorded, streams not read, or the stream could not be read) only a file
+// whose size and time are those saved is taken (same_size_and_time: a move,
+// a rename, a copy that keeps the time; a file written since has a new
+// time, unless the tool that wrote it set the old one back), and the log
+// says so once; one with another time is scored again.
+bool same_by_samples(const std::filesystem::path& file, const std::filesystem::path& folder, bool reference,
+                     const std::string& recorded_path, const std::string& recorded_stream, const std::string& head) {
+    const std::string identity = file_identity(file);
+    if (!recorded_stream.empty()) {
+        if (const std::optional<bool> same =
+                stream_is(file, recorded_stream, head, "a scored video moved, renamed or copied")) {
+            if (*same) {
+                note_confirmed(folder, reference, identity);
+            }
+            return *same;
+        }
+    }
+    if (!same_size_and_time(identity, recorded_path)) {
+        return false;
+    }
+    KnownFiles& known = known_files();
+    bool first = false;
+    {
+        const std::lock_guard lock(known.mutex);
+        first = known.taken_by_samples.insert(identity).second;
+    }
+    if (first) {
+        app_log::write(app_log::Level::info, "vml.metric_cache",
+                       "Took " + platform::path_text(file.filename()) +
+                           " as the file whose scores were saved: the same by its samples, its size and its time "
+                           "(no stream recorded, or read, to confirm it)");
+    }
+    return true;
+}
+
+// Whether `candidate` was saved with the reference `source` in another file
+// (a remux): its video fingerprint the same (five pictures, a cheap first
+// check: a reference re-exported with a few frames changed shares it), and
+// then its whole stream the one recorded (noted for the comparison to record:
+// note_confirmed). With none recorded, or streams not read, it is not taken
+// for it: its scores are calculated.
+bool reference_remuxed(const RecordedComparison& candidate, const std::filesystem::path& source) {
+    if (candidate.source_video.empty() || candidate.source_stream.empty() || !streams_read()) {
+        return false;  // nothing decoded where the stream could not decide
+    }
+    // Its whole stream known already, and another: no pictures decoded.
+    if (const std::optional<std::string> known = stream_of(source, 0, false);
+        known && *known != candidate.source_stream) {
+        return false;
+    }
+    const std::string video = video_of(source).value_or("");
+    if (video.empty() || video != candidate.source_video ||
+        !stream_is(source, candidate.source_stream, {}, "a scored reference remuxed").value_or(false)) {
+        return false;
+    }
+    note_confirmed(candidate.folder, true, file_identity(source));
+    return true;
 }
 
 // A test video's frame rate as identity.json records it, to the hundredth:
@@ -1550,12 +1775,27 @@ std::string text_at(const nlohmann::json& data, const char* side, const char* fi
     return value.is_string() ? value.get<std::string>() : std::string();
 }
 
-// Whether identity.json `data` recorded its test stream in the form
-// stream_fingerprint makes now: one recorded in another (or before forms
-// were recorded: 1) is as if none were, read again and never matched.
-bool stream_of_this_format(const nlohmann::json& data) {
-    const nlohmann::json format =
-        data.value("distorted", nlohmann::json::object()).value("stream_format", nlohmann::json());
+// The texts of a list `field` of `side` in identity.json `data`: none where
+// it is not a list of texts.
+std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, const char* field) {
+    std::vector<std::string> texts;
+    const nlohmann::json value = data.value(side, nlohmann::json::object()).value(field, nlohmann::json());
+    if (value.is_array()) {
+        for (const nlohmann::json& text : value) {
+            if (text.is_string()) {
+                texts.push_back(text.get<std::string>());
+            }
+        }
+    }
+    return texts;
+}
+
+// Whether identity.json `data` recorded the stream of its test video (or
+// its reference: `side` "source") in the form stream_fingerprint makes now:
+// one recorded in another (or before forms were recorded: 1) is as if none
+// were, read again and never matched.
+bool stream_of_this_format(const nlohmann::json& data, const char* side = "distorted") {
+    const nlohmann::json format = data.value(side, nlohmann::json::object()).value("stream_format", nlohmann::json());
     return format.is_number_integer() && format.get<int>() == stream_fingerprint_format;
 }
 
@@ -1594,12 +1834,19 @@ ReadComparison recorded_as(const std::filesystem::path& folder, std::filesystem:
         recorded.source_path = text_at(*identity, "source", "path");
         recorded.source_sampled = text_at(*identity, "source", "sampled");
         recorded.source_video = text_at(*identity, "source", "video");
+        if (stream_of_this_format(*identity, "source")) {
+            recorded.source_stream = text_at(*identity, "source", "stream");
+            recorded.source_stream_recorded = true;
+        }
+        recorded.source_confirmed = texts_at(*identity, "source", "confirmed");
         recorded.distorted_path = text_at(*identity, "distorted", "path");
+        recorded.distorted_confirmed = texts_at(*identity, "distorted", "confirmed");
         recorded.distorted_sampled = text_at(*identity, "distorted", "sampled");
         recorded.distorted_rate = text_at(*identity, "distorted", "rate");
         if (stream_of_this_format(*identity)) {
             recorded.distorted_head = text_at(*identity, "distorted", "stream_head");
             recorded.distorted_stream = text_at(*identity, "distorted", "stream");
+            recorded.distorted_stream_recorded = true;
         }
         recorded.folder_time = folder_time;
         read.recorded = std::make_shared<const RecordedComparison>(std::move(recorded));
@@ -1807,34 +2054,114 @@ bool as_read(const RecordedComparison& recorded) {
     return false;
 }
 
-// Those of `candidates` saved with the reference `source`, cheapest first:
-// by its path; with none, by its sampled hash; with none, by its stream
-// (decoded only where a candidate recorded one).
-std::vector<RecordedComparison> with_same_reference(const std::vector<RecordedComparison>& candidates,
-                                                    const std::filesystem::path& source) {
-    std::vector<RecordedComparison> found;
-    const auto take = [&](const auto& same) {
-        std::copy_if(candidates.begin(), candidates.end(), std::back_inserter(found), same);
-        return !found.empty();
-    };
+// The one of `candidates` (each saved for the test video `distorted` at
+// its path or by its sampled hash) saved for these same files: the
+// reference known, cheapest first, by its path; by its sampled hash
+// (same_by_samples); by its stream (reference_remuxed: decoded only where a
+// candidate recorded its pictures and its stream). In each, the test video
+// at its path first, then one known by its sampled hash once it is known to
+// be the file saved (same_by_samples); a way that finds no such pair leaves
+// the next tried.
+std::optional<RecordedComparison> same_files(const std::vector<RecordedComparison>& candidates,
+                                             const std::filesystem::path& source,
+                                             const std::filesystem::path& distorted) {
     const std::string source_path = file_identity(source);
-    if (take([&](const RecordedComparison& candidate) { return candidate.source_path == source_path; })) {
+    const std::string distorted_path = file_identity(distorted);
+    const auto test_at_path = [&](const RecordedComparison& candidate) {
+        return known_as(distorted_path, candidate.distorted_path, candidate.distorted_confirmed);
+    };
+    // The recorded time of a comparison's file (`reference`, or its test
+    // video), -1 for none.
+    const auto time_of = [](const RecordedComparison& candidate, bool reference) {
+        const std::optional<IdentityParts> parts =
+            identity_parts(reference ? candidate.source_path : candidate.distorted_path);
+        return parts ? parts->modified_ns : -1LL;
+    };
+    // Of `passed`, those saved for files of one time, or else the one whose
+    // time is the file's own (`now`): a file near the times of comparisons
+    // saved for files of other times (2 s on a coarse grain: a copy on a FAT
+    // disk of the file scored, and of a copy of it saved a second later) is
+    // not known to be either. None: scored again.
+    const auto one_of = [&](const std::vector<const RecordedComparison*>& passed, bool reference,
+                            long long now) -> std::optional<RecordedComparison> {
+        if (passed.empty()) {
+            return std::nullopt;
+        }
+        const long long first_time = time_of(*passed.front(), reference);
+        if (std::all_of(passed.begin(), passed.end(), [&](const RecordedComparison* candidate) {
+                return time_of(*candidate, reference) == first_time;
+            })) {
+            return *passed.front();
+        }
+        const auto exact = std::find_if(passed.begin(), passed.end(), [&](const RecordedComparison* candidate) {
+            return time_of(*candidate, reference) == now;
+        });
+        return exact == passed.end() ? std::nullopt : std::optional(**exact);
+    };
+    const auto time_now = [](const std::string& identity) {
+        const std::optional<IdentityParts> parts = identity_parts(identity);
+        return parts ? parts->modified_ns : -2LL;
+    };
+    // `by_samples`: the reference known by its samples (so by its size and
+    // time, where no stream told): the same rule for it.
+    const auto first = [&](const auto& same_reference, bool by_samples) -> std::optional<RecordedComparison> {
+        std::vector<const RecordedComparison*> at_path;
+        for (const RecordedComparison& candidate : candidates) {
+            if (test_at_path(candidate) && same_reference(candidate)) {
+                if (!by_samples) {
+                    return candidate;
+                }
+                at_path.push_back(&candidate);
+            }
+        }
+        if (std::optional<RecordedComparison> found = one_of(at_path, true, time_now(source_path))) {
+            return found;
+        }
+        if (!at_path.empty()) {
+            return std::nullopt;
+        }
+        std::vector<const RecordedComparison*> passed;
+        for (const RecordedComparison& candidate : candidates) {
+            if (!test_at_path(candidate) && same_reference(candidate) &&
+                same_by_samples(distorted, candidate.folder, false, candidate.distorted_path,
+                                candidate.distorted_stream, candidate.distorted_head)) {
+                passed.push_back(&candidate);
+            }
+        }
+        if (by_samples) {
+            // Both sides by their samples: the reference's times must tell too.
+            std::vector<const RecordedComparison*> one_reference;
+            if (const std::optional<RecordedComparison> chosen = one_of(passed, true, time_now(source_path))) {
+                for (const RecordedComparison* candidate : passed) {
+                    if (time_of(*candidate, true) == time_of(*chosen, true)) {
+                        one_reference.push_back(candidate);
+                    }
+                }
+            }
+            return one_of(one_reference, false, time_now(distorted_path));
+        }
+        return one_of(passed, false, time_now(distorted_path));
+    };
+    if (auto found = first(
+            [&](const RecordedComparison& candidate) {
+                return known_as(source_path, candidate.source_path, candidate.source_confirmed);
+            },
+            false)) {
         return found;
     }
     const std::string source_sampled = sampled_of(source).value_or("");
-    if (!source_sampled.empty() &&
-        take([&](const RecordedComparison& candidate) { return candidate.source_sampled == source_sampled; })) {
-        return found;
+    if (!source_sampled.empty()) {
+        if (auto found = first(
+                [&](const RecordedComparison& candidate) {
+                    return candidate.source_sampled == source_sampled &&
+                           same_by_samples(source, candidate.folder, true, candidate.source_path,
+                                           candidate.source_stream, {});
+                },
+                true)) {
+            return found;
+        }
     }
-    if (std::none_of(candidates.begin(), candidates.end(),
-                     [](const RecordedComparison& candidate) { return !candidate.source_video.empty(); })) {
-        return found;
-    }
-    const std::string source_video = video_of(source).value_or("");
-    if (!source_video.empty()) {
-        take([&](const RecordedComparison& candidate) { return candidate.source_video == source_video; });
-    }
-    return found;
+    return first([&](const RecordedComparison& candidate) { return reference_remuxed(candidate, source); }, false);
 }
 
 // A folder saved for the same test stream in another file: a remux of it
@@ -1878,14 +2205,15 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     // hash or its stream (each read once, and only where needed).
     const std::string source_path = file_identity(source);
     std::erase_if(candidates, [&](const RecordedComparison& candidate) {
-        if (candidate.source_path == source_path) {
+        if (known_as(source_path, candidate.source_path, candidate.source_confirmed)) {
             return false;
         }
         const std::string sampled = sampled_of(source).value_or("");
-        if (!sampled.empty() && candidate.source_sampled == sampled) {
+        if (!sampled.empty() && candidate.source_sampled == sampled &&
+            same_by_samples(source, candidate.folder, true, candidate.source_path, candidate.source_stream, {})) {
             return false;
         }
-        return candidate.source_video.empty() || video_of(source).value_or("") != candidate.source_video;
+        return !reference_remuxed(candidate, source);
     });
     if (candidates.empty()) {
         return std::nullopt;
@@ -1894,6 +2222,9 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
     // lookups may (StreamReads), told first.
     std::optional<std::string> whole = stream_of(distorted, 0, false);
     if (!whole) {
+        if (stream_failed(distorted, 0)) {
+            return std::nullopt;  // not read in this process: not tried again
+        }
         if (!lookup_reads.whole) {
             lookup_reads.whole_wanted = true;
             return std::nullopt;
@@ -1917,11 +2248,16 @@ std::optional<RecordedComparison> folder_of_same_stream(const RecordedList& reco
                                             .count(),
                                         1) +
                            " s, " + (stream.empty() ? "not read" : same != candidates.end() ? "a remux" : "another encode"));
-        return same == candidates.end() ? std::nullopt : std::optional(*same);
+        if (same == candidates.end()) {
+            return std::nullopt;
+        }
+        note_confirmed(same->folder, false, file_identity(distorted));
+        return *same;
     }
     const std::string stream = whole.value_or("");
     for (const RecordedComparison& candidate : candidates) {
         if (!stream.empty() && candidate.distorted_stream == stream) {
+            note_confirmed(candidate.folder, false, file_identity(distorted));
             return candidate;
         }
     }
@@ -1955,14 +2291,9 @@ std::optional<RecordedComparison> folder_named_by_saved_paths(const RecordedList
     };
     // file_identity's ":<size>:<time>" after the path, once a lookup.
     const auto size_and_time = [](const std::filesystem::path& file) -> std::optional<std::string> {
-        const std::string text = file_identity(file);
-        const std::size_t time = text.rfind(':');
-        const std::size_t size =
-            time == std::string::npos || time == 0 ? std::string::npos : text.rfind(':', time - 1);
-        if (size == std::string::npos || text.ends_with(":-1")) {
-            return std::nullopt;
-        }
-        return text.substr(size);
+        const std::optional<IdentityParts> parts = identity_parts(file_identity(file));
+        return parts ? std::optional(":" + std::to_string(parts->size) + ":" + std::to_string(parts->modified_ns))
+                     : std::nullopt;
     };
     std::optional<std::optional<std::string>> source_tail, distorted_tail;
     for (const std::shared_ptr<const RecordedComparison>& recorded : recorded_list) {
@@ -2006,7 +2337,7 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
     // The file first, the recipe only where it is the same: comparing the
     // recipes (JSON) of thousands of comparisons takes longer.
     for (const std::shared_ptr<const RecordedComparison>& recorded : recorded_list) {
-        bool same = recorded->distorted_path == distorted_path;
+        bool same = known_as(distorted_path, recorded->distorted_path, recorded->distorted_confirmed);
         if (!same && !recorded->distorted_sampled.empty()) {
             if (!distorted_sampled) {
                 distorted_sampled = sampled_of(distorted).value_or("");
@@ -2018,9 +2349,8 @@ std::optional<RecordedComparison> folder_of_same_files_in(const RecordedList& re
         }
     }
     if (!candidates.empty()) {
-        const std::vector<RecordedComparison> same = with_same_reference(candidates, source);
-        if (!same.empty()) {
-            return same.front();
+        if (std::optional<RecordedComparison> same = same_files(candidates, source, distorted)) {
+            return same;
         }
     }
     if (std::optional<RecordedComparison> named = folder_named_by_saved_paths(recorded_list, source, distorted,
@@ -2089,29 +2419,59 @@ bool take_whole_stream_wanted() {
 
 namespace {
 
-// The folders of the comparisons saved for the file of identity `path` with
-// no test stream recorded.
-std::vector<std::filesystem::path> folders_without_stream(const std::filesystem::path& base,
-                                                          const std::string& path) {
+// A comparison saved for a test video, and which of its videos' streams it
+// has not recorded (record_streams): its test video's, and its reference's
+// where that file is still as saved (its path, size and time; a reference
+// moved since is not known for sure to be the one scored). Neither where a
+// read of it failed in this process (not tried again until the next).
+struct StreamsWanted {
+    std::filesystem::path folder;
+    bool test = false;
+    std::filesystem::path reference;  // none: its stream recorded, or the file not there as saved
+};
+
+// The comparisons saved for the test video `distorted` (of identity `path`)
+// that have not recorded a stream of their videos.
+std::vector<StreamsWanted> streams_wanted_for(const std::filesystem::path& base, const std::filesystem::path& distorted,
+                                              const std::string& path) {
+    const bool test_failed = stream_failed(distorted, head_packets) || stream_failed(distorted, 0);
     // Those saved for it, as they are now (as_read): a few times at most,
     // should another process change them as fast.
     for (int tries = 0; tries < 4; ++tries) {
-        std::vector<std::filesystem::path> folders;
+        std::vector<StreamsWanted> wanted;
         bool changed = false;
         // Held while it is looked through: in a range-for, the temporary
         // shared_ptr would be gone before the loop's body (C++20), and
         // another thread's listing would free the list under it.
         const std::shared_ptr<const RecordedList> listed = recorded_comparisons(base);
+        // Each reference's file looked at once.
+        std::map<std::string, std::filesystem::path> references;
         for (const std::shared_ptr<const RecordedComparison>& recorded : *listed) {
-            if (recorded->distorted_path == path) {
-                changed = !as_read(*recorded) || changed;
-                if (recorded->distorted_stream.empty()) {
-                    folders.push_back(recorded->folder);
+            if (recorded->distorted_path != path) {
+                continue;
+            }
+            changed = !as_read(*recorded) || changed;
+            StreamsWanted folder;
+            folder.folder = recorded->folder;
+            folder.test = !recorded->distorted_stream_recorded && !test_failed;
+            if (!recorded->source_stream_recorded && !recorded->source_path.empty()) {
+                auto reference = references.find(recorded->source_path);
+                if (reference == references.end()) {
+                    const std::optional<IdentityParts> parts = identity_parts(recorded->source_path);
+                    const std::filesystem::path file = parts ? parts->file : std::filesystem::path();
+                    const bool there = !file.empty() && file_identity(file) == recorded->source_path &&
+                                       !stream_failed(file, 0);
+                    reference = references.emplace(recorded->source_path, there ? file : std::filesystem::path())
+                                    .first;
                 }
+                folder.reference = reference->second;
+            }
+            if (folder.test || !folder.reference.empty()) {
+                wanted.push_back(std::move(folder));
             }
         }
         if (!changed) {
-            return folders;
+            return wanted;
         }
     }
     return {};
@@ -2123,49 +2483,195 @@ void saved_comparison_deleted(const std::filesystem::path& folder) {
     recorded_changed(folder);
 }
 
-bool test_stream_wanted(const std::filesystem::path& base, const std::filesystem::path& distorted) {
-    return !folders_without_stream(base, file_identity(distorted)).empty();
+bool streams_wanted(const std::filesystem::path& base, const std::filesystem::path& distorted) {
+    return !streams_wanted_for(base, distorted, file_identity(distorted)).empty();
 }
 
-bool record_test_stream(const std::filesystem::path& base, const std::filesystem::path& distorted,
-                        const CancelToken& cancel) {
+bool record_streams(const std::filesystem::path& base, const std::filesystem::path& distorted,
+                    const CancelToken& cancel, const std::function<void(const std::filesystem::path&)>& reading) {
     const std::string path = file_identity(distorted);
-    const std::vector<std::filesystem::path> folders = folders_without_stream(base, path);
-    if (folders.empty()) {
-        return false;  // nothing saved for it, or its stream recorded already: nothing read
+    const std::vector<StreamsWanted> wanted = streams_wanted_for(base, distorted, path);
+    if (wanted.empty()) {
+        return false;  // nothing saved for it, or its streams recorded already: nothing read
     }
     const auto started = std::chrono::steady_clock::now();
-    const std::optional<std::string> head = stream_of(distorted, head_packets, true, cancel);
-    const std::optional<std::string> stream = head ? stream_of(distorted, 0, true, cancel) : std::nullopt;
-    app_log::write(app_log::Level::info, "vml.metric_cache",
-                   "Read " + platform::path_text(distorted.filename()) + "'s stream for a remux of it to keep its "
-                       "saved scores: " +
-                       format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(),
-                                    1) +
-                       " s" + (cancel.cancelled() ? ", stopped" : !stream ? ", not read" : ""));
-    if (!head || !stream || file_identity(distorted) != path) {
-        return false;  // not read, or the file changed meanwhile
+    // Each file's stream as read (or recorded with another comparison of the
+    // same file: not read again), the files read named for the log.
+    std::vector<std::string> read_names, failed_names;
+    const auto stream_of_file = [&](const std::filesystem::path& file, int packets, const std::string& name) {
+        std::optional<std::string> stream = stream_of(file, packets, false);
+        if (!stream && !cancel.cancelled() && !stream_failed(file, packets)) {
+            if (reading && packets == 0) {
+                reading(file);
+            }
+            stream = stream_of(file, packets, true, cancel);
+            if (packets == 0) {
+                (stream || cancel.cancelled() ? read_names : failed_names).push_back(name);
+            }
+        }
+        return stream;
+    };
+    std::optional<std::string> head, stream;
+    if (std::any_of(wanted.begin(), wanted.end(), [](const StreamsWanted& folder) { return folder.test; })) {
+        const std::string name = platform::path_text(distorted.filename());
+        head = stream_of_file(distorted, head_packets, name);
+        stream = head ? stream_of_file(distorted, 0, name) : std::nullopt;
+        if (!head && !cancel.cancelled()) {
+            failed_names.push_back(name);
+        }
+    }
+    // Each reference once.
+    std::map<std::filesystem::path, std::optional<std::string>> references;
+    for (const StreamsWanted& folder : wanted) {
+        if (!folder.reference.empty() && !references.contains(folder.reference) && !cancel.cancelled()) {
+            references.emplace(folder.reference,
+                               stream_of_file(folder.reference, 0,
+                                              "the reference " + platform::path_text(folder.reference.filename())));
+        }
+    }
+    const auto joined = [](const std::vector<std::string>& names) {
+        std::string text;
+        for (const std::string& name : names) {
+            text += (text.empty() ? "" : ", ") + name;
+        }
+        return text;
+    };
+    if (!read_names.empty() || !failed_names.empty() || cancel.cancelled()) {
+        app_log::write(app_log::Level::info, "vml.metric_cache",
+                       "Read the streams of the videos of comparisons saved for " +
+                           platform::path_text(distorted.filename()) + ", for a remux to keep their scores: " +
+                           format_fixed(
+                               std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), 1) +
+                           " s" + (read_names.empty() ? "" : ", read " + joined(read_names)) +
+                           (failed_names.empty() ? "" : ", not read " + joined(failed_names)) +
+                           (cancel.cancelled() ? ", stopped" : ""));
+    }
+    if (cancel.cancelled() || file_identity(distorted) != path) {
+        return false;  // stopped, or the file changed meanwhile
+    }
+    // Each reference as it was before its read: one changed meanwhile is not recorded.
+    std::map<std::filesystem::path, std::string> reference_identities;
+    for (const auto& [reference, reference_stream] : references) {
+        if (reference_stream) {
+            reference_identities.emplace(reference, file_identity(reference));
+        }
     }
     bool recorded_any = false;
-    for (const std::filesystem::path& folder : folders) {
-        std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    for (const StreamsWanted& folder : wanted) {
+        std::optional<nlohmann::json> identity = read_json(folder.folder / "identity.json");
         if (!identity || !identity->is_object() || text_at(*identity, "distorted", "path") != path) {
             continue;  // saved again for another file meanwhile
         }
-        (*identity)["distorted"]["stream_head"] = *head;
-        (*identity)["distorted"]["stream"] = *stream;
-        (*identity)["distorted"]["stream_format"] = stream_fingerprint_format;
-        saved_index::changing(folder);
+        bool changed = false;
+        if (folder.test && head && stream) {
+            (*identity)["distorted"]["stream_head"] = *head;
+            (*identity)["distorted"]["stream"] = *stream;
+            // Confirmed against no stream: not vouched for by this one.
+            (*identity)["distorted"].erase("confirmed");
+            (*identity)["distorted"]["stream_format"] = stream_fingerprint_format;
+            changed = true;
+        }
+        // A reference with no coded stream to read (raw pictures) is recorded
+        // with an empty one: no other process wants it again.
+        const auto read = references.find(folder.reference);
+        if (!folder.reference.empty() && read != references.end() && read->second &&
+            reference_identities[folder.reference] == text_at(*identity, "source", "path")) {
+            (*identity)["source"]["stream"] = *read->second;
+            (*identity)["source"].erase("confirmed");  // confirmed against no stream
+            (*identity)["source"]["stream_format"] = stream_fingerprint_format;
+            changed = true;
+        }
+        if (!changed) {
+            continue;
+        }
+        saved_index::changing(folder.folder);
         try {
-            write_atomically(folder / "identity.json", python_json_compact(*identity));
-            recorded_changed(folder);
+            write_atomically(folder.folder / "identity.json", python_json_compact(*identity));
+            recorded_changed(folder.folder);
             recorded_any = true;
         } catch (const std::exception&) {
-            // a record only: the scores stay found by the file's path and sampled hash
+            // a record only: the scores stay found by the files' paths and sampled hashes
         }
-        saved_index::changed(folder);
+        saved_index::changed(folder.folder);
     }
     return recorded_any;
+}
+
+namespace {
+
+// How many files confirmed by their streams a comparison's side keeps (the
+// latest): a file kept in a few places, or moved a few times.
+constexpr std::size_t confirmed_kept = 8;
+
+// The files this process noted for the reference (`reference`) or test
+// video of the comparison in `folder` (note_confirmed), taken: recorded now.
+std::vector<std::string> take_confirmed(const std::filesystem::path& folder, bool reference) {
+    KnownFiles& known = known_files();
+    const std::lock_guard lock(known.mutex);
+    std::vector<std::string> taken;
+    const auto found = known.confirmed.find(folder);
+    if (found == known.confirmed.end()) {
+        return taken;
+    }
+    for (auto it = found->second.begin(); it != found->second.end();) {
+        if (it->first == reference) {
+            taken.push_back(it->second);
+            it = found->second.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (found->second.empty()) {
+        known.confirmed.erase(found);
+    }
+    return taken;
+}
+
+// A side's "confirmed" list: `recorded` and `noted` (the later last), its own
+// `path` and the files that could not be read left out, the latest kept.
+// Whether it holds any.
+bool set_confirmed(nlohmann::json& side, std::vector<std::string> recorded, const std::vector<std::string>& noted) {
+    const std::string path = side.value("path", std::string());
+    for (const std::string& identity : noted) {
+        std::erase(recorded, identity);
+        recorded.push_back(identity);
+    }
+    std::erase_if(recorded, [&path](const std::string& identity) { return identity == path || !identity_parts(identity); });
+    if (recorded.size() > confirmed_kept) {
+        recorded.erase(recorded.begin(), recorded.end() - static_cast<std::ptrdiff_t>(confirmed_kept));
+    }
+    if (recorded.empty()) {
+        side.erase("confirmed");
+        return false;
+    }
+    side["confirmed"] = recorded;
+    return true;
+}
+
+}  // namespace
+
+bool cache_parts::record_confirmed(const std::filesystem::path& directory) {
+    std::vector<std::string> noted[2] = {take_confirmed(directory, true), take_confirmed(directory, false)};
+    if (noted[0].empty() && noted[1].empty()) {
+        return false;
+    }
+    std::optional<nlohmann::json> identity = read_json(directory / "identity.json");
+    if (!identity || !identity->is_object()) {
+        return false;
+    }
+    for (const auto& [index, side] : {std::pair(0, "source"), std::pair(1, "distorted")}) {
+        if (!noted[index].empty() && (*identity)[side].is_object()) {
+            set_confirmed((*identity)[side], texts_at(*identity, side, "confirmed"), noted[index]);
+        }
+    }
+    const saved_index::Change change(directory);
+    try {
+        write_atomically(directory / "identity.json", python_json_compact(*identity));
+        recorded_changed(directory);
+        return true;
+    } catch (const std::exception&) {
+        return false;  // a record only: the file is read again by the next process
+    }
 }
 
 void cache_parts::record_identity(const std::filesystem::path& directory, const std::filesystem::path& source,
@@ -2188,6 +2694,18 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
     } else if (const std::optional<std::string> video = video_of(source)) {
         source_side["video"] = *video;
     }
+    // Its stream, for a remux of it to be known by (reference_remuxed),
+    // where it has been read, else as recorded before for this same file:
+    // record_streams reads it apart from the saving.
+    std::optional<std::string> source_stream = stream_of(source, 0, false);
+    if (!source_stream && before && before->is_object() && text_at(*before, "source", "path") == source_identity &&
+        !text_at(*before, "source", "stream").empty() && stream_of_this_format(*before, "source")) {
+        source_stream = text_at(*before, "source", "stream");
+    }
+    if (source_stream) {
+        source_side["stream"] = *source_stream;
+        source_side["stream_format"] = stream_fingerprint_format;
+    }
     nlohmann::json distorted_side = {{"path", file_identity(distorted)},
                                      {"sampled", sampled_of(distorted).value_or("")}};
     if (const std::string rate = rate_text(recipe.test_rate); !rate.empty()) {
@@ -2195,7 +2713,7 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
     }
     // The test stream, for a remux of it to be known by, where it has been
     // read (a lookup that matched it): reading it takes as long as reading
-    // the file, which record_test_stream does apart from the saving.
+    // the file, which record_streams does apart from the saving.
     std::optional<std::string> head = stream_of(distorted, head_packets, false);
     std::optional<std::string> stream = stream_of(distorted, 0, false);
     if (!head || !stream) {
@@ -2210,6 +2728,28 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
         distorted_side["stream_head"] = *head;
         distorted_side["stream"] = *stream;
         distorted_side["stream_format"] = stream_fingerprint_format;
+    }
+    // The files confirmed by their streams to be these (note_confirmed), as
+    // recorded before and noted since: confirmed against the stream recorded
+    // before, so dropped where the side now records another (or one where
+    // there was none), else a stale confirmation would give old files the
+    // new stream.
+    const bool before_read = before && before->is_object();
+    for (const auto& [side, name, reference] :
+         {std::tuple(&source_side, "source", true), std::tuple(&distorted_side, "distorted", false)}) {
+        std::vector<std::string> noted = take_confirmed(directory, reference);
+        std::vector<std::string> recorded =
+            before_read ? texts_at(*before, name, "confirmed") : std::vector<std::string>();
+        const std::optional<std::string> was =
+            before_read && stream_of_this_format(*before, name) ? std::optional(text_at(*before, name, "stream"))
+                                                                : std::nullopt;
+        const std::optional<std::string> now =
+            side->contains("stream") ? std::optional(side->value("stream", std::string())) : std::nullopt;
+        if (now && now != was) {
+            noted.clear();
+            recorded.clear();
+        }
+        set_confirmed(*side, std::move(recorded), noted);
     }
     const nlohmann::json identity = {
         {"format", 1}, {"source", std::move(source_side)}, {"distorted", std::move(distorted_side)}};
@@ -2628,10 +3168,12 @@ bool reference_still_there(const std::filesystem::path& source, const std::strin
     if (recorded.empty() || recorded == file_identity(source)) {
         return true;
     }
-    // Touched, or copied back, since (another time, the same bytes): known
-    // by its content, as the saved scores' lookup knows it (sampled_of,
-    // read once for each of the file's times). Else the Videos tab would use
-    // these scores while Saved Results called their reference gone.
+    // Touched, or copied back, since (another time, the same samples): still
+    // there for Saved Results (listed as found, kept by Clear), known by its
+    // sampled hash (sampled_of, read once for each of the file's times). The
+    // lookups are stricter (same_by_samples): with another time and no
+    // stream to confirm it, the Videos tab scores it again, into a
+    // comparison of its own.
     return !sampled.empty() && sampled_of(source) == sampled;
 }
 
@@ -2740,10 +3282,10 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
         return false;
     }
     const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
-    const std::string recorded =
-        identity && identity->is_object() ? text_at(*identity, reference ? "source" : "distorted", "path")
-                                          : std::string();
-    return recorded.empty() || recorded == file_identity(path);
+    const char* side = reference ? "source" : "distorted";
+    const std::string recorded = identity && identity->is_object() ? text_at(*identity, side, "path") : std::string();
+    // Or a file confirmed since by its stream to be that one (moved, copied).
+    return recorded.empty() || known_as(file_identity(path), recorded, texts_at(*identity, side, "confirmed"));
 }
 
 void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
@@ -2794,6 +3336,48 @@ void rewrite_saved_paths(const std::filesystem::path& folder, const std::optiona
     recorded_changed(folder);
 }
 
+std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bool reference,
+                                         const std::filesystem::path& file, const CancelToken& cancel) {
+    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    if (!identity || !identity->is_object()) {
+        return std::nullopt;
+    }
+    const char* side = reference ? "source" : "distorted";
+    const std::string path = text_at(*identity, side, "path");
+    const std::string now = file_identity(file);
+    if (known_as(now, path, texts_at(*identity, side, "confirmed"))) {
+        return true;
+    }
+    // Its stream, where recorded and streams are read: read here (a job of
+    // its own, so allowed to read whole streams), and it decides.
+    const std::string stream = stream_of_this_format(*identity, side) ? text_at(*identity, side, "stream") : "";
+    if (!stream.empty()) {
+        const StreamReads reads(cancel, true);
+        if (const std::optional<bool> same =
+                stream_is(file, stream, reference ? "" : text_at(*identity, side, "stream_head"),
+                          "a scored video moved to where Relocate files looks")) {
+            if (*same) {
+                note_confirmed(folder, reference, now);
+            }
+            return *same;
+        }
+    }
+    return same_size_and_time(now, path) ? std::optional(true) : std::nullopt;
+}
+
+std::vector<std::string> saved_file_identities(const std::filesystem::path& folder, bool reference) {
+    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
+    if (!identity || !identity->is_object()) {
+        return {};
+    }
+    const char* side = reference ? "source" : "distorted";
+    std::vector<std::string> identities = texts_at(*identity, side, "confirmed");
+    if (const std::string path = text_at(*identity, side, "path"); !path.empty()) {
+        identities.insert(identities.begin(), path);
+    }
+    return identities;
+}
+
 std::string saved_content_hash(const std::filesystem::path& folder, bool reference) {
     const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
     return identity && identity->is_object() ? text_at(*identity, reference ? "source" : "distorted", "sampled")
@@ -2806,15 +3390,23 @@ std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& bas
     if (content.empty()) {
         return std::nullopt;
     }
+    // The reading of the file its scores were made from (its size and time,
+    // or one confirmed since): kept by both, as two files of one sampled hash
+    // may differ.
+    const std::vector<std::string> files = saved_file_identities(folder, reference);
+    std::string key = content;
+    for (const std::string& file : files) {
+        key += "|" + file;
+    }
     if (known != nullptr) {
-        if (const auto found = known->find(content); found != known->end()) {
+        if (const auto found = known->find(key); found != known->end()) {
             return found->second;
         }
     }
-    const std::optional<SavedBitrate> saved = load_saved_bitrate(base, content, std::filesystem::path());
+    const std::optional<SavedBitrate> saved = load_saved_bitrate(base, content, std::filesystem::path(), files, true);
     const std::optional<BitrateStats> stats = saved ? std::optional(bitrate_stats(saved->data)) : std::nullopt;
     if (known != nullptr && stats) {
-        known->emplace(content, stats);
+        known->emplace(key, stats);
     }
     return stats;
 }

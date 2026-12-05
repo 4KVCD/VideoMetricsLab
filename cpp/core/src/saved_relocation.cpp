@@ -87,7 +87,8 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
                                                const std::filesystem::path& from_folder,
                                                const std::filesystem::path& to_folder,
                                                const std::function<bool()>& stopped,
-                                               const std::function<void(int, int)>& progress) {
+                                               const std::function<void(int, int)>& progress,
+                                               const CancelToken& cancel) {
     const auto absolute = [](const std::filesystem::path& folder) {
         std::error_code ignored;
         return folder.empty() ? folder : std::filesystem::absolute(folder, ignored);
@@ -169,7 +170,15 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
             }
         }
     }
-    const int total = static_cast<int>(hashes.size());
+    // Each file hashed, then each moving side checked (its size and time, or
+    // its whole stream read: as long as the file takes).
+    int sides = 0;
+    for (const PlannedRelocation& planned : plan) {
+        for (const RelocationSide* side : {&planned.reference, &planned.test}) {
+            sides += side->moves && side->check != RelocationCheck::follows_reference ? 1 : 0;
+        }
+    }
+    const int total = static_cast<int>(hashes.size()) + sides;
     int done = 0;
     for (auto& [text, read] : hashes) {
         if (stopped && stopped()) {
@@ -199,10 +208,26 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
             const std::optional<std::string>& found = read.hash;
             side->identity = read.identity;
             const std::string recorded = saved_content_hash(planned.folder, reference);
-            side->check = !found              ? RelocationCheck::not_found
-                          : recorded.empty()  ? RelocationCheck::not_recorded
-                          : *found == recorded ? RelocationCheck::same_file
-                                               : RelocationCheck::different_file;
+            side->check = !found               ? RelocationCheck::not_found
+                          : recorded.empty()   ? RelocationCheck::not_recorded
+                          : *found != recorded ? RelocationCheck::different_file
+                                               : RelocationCheck::same_file;
+            // The same samples: the same file only by the lookups' rule (its
+            // size and time, or its stream, read here: counted), as a file
+            // changed between them keeps them. Its stream another: another
+            // file.
+            if (side->check == RelocationCheck::same_file) {
+                const std::optional<bool> same = saved_file_confirmed(planned.folder, reference, side->to, cancel);
+                if (stopped && stopped()) {
+                    return {};
+                }
+                side->check = !same   ? RelocationCheck::written_since
+                              : *same ? RelocationCheck::same_file
+                                      : RelocationCheck::different_file;
+            }
+            if (progress) {
+                progress(++done, total);
+            }
         }
     }
     return plan;
@@ -255,6 +280,8 @@ const char* relocation_check_text(RelocationCheck check) {
             return "another file";
         case RelocationCheck::not_recorded:
             return "not recorded";
+        case RelocationCheck::written_since:
+            return "written since";
         case RelocationCheck::follows_reference:
             return "follows the reference";
     }

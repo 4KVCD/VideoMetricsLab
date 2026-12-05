@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <set>
 #include <stdexcept>
 #include <system_error>
@@ -255,6 +256,55 @@ std::filesystem::path identity_path(const std::filesystem::path& path) {
     const std::filesystem::path absolute = std::filesystem::absolute(path, error);
     const std::filesystem::path resolved = std::filesystem::weakly_canonical(error ? path : absolute, error);
     return error ? absolute : resolved;
+}
+
+std::optional<IdentityParts> identity_parts(const std::string& identity) {
+    const std::size_t time = identity.rfind(':');
+    const std::size_t size = time == std::string::npos || time == 0 ? std::string::npos : identity.rfind(':', time - 1);
+    if (size == std::string::npos || size == 0) {
+        return std::nullopt;
+    }
+    try {
+        std::size_t used = 0;
+        const std::string size_text = identity.substr(size + 1, time - size - 1);
+        const std::string time_text = identity.substr(time + 1);
+        IdentityParts parts;
+        if (size_text.empty() || size_text[0] == '-') {
+            return std::nullopt;  // -1: not read
+        }
+        parts.size = std::stoull(size_text, &used);
+        if (used != size_text.size()) {
+            return std::nullopt;
+        }
+        parts.modified_ns = std::stoll(time_text, &used);
+        if (used != time_text.size() || parts.modified_ns == -1) {
+            return std::nullopt;
+        }
+        parts.file = platform::path_from_text(identity.substr(0, size));
+        return parts;
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+bool same_size_and_time(const std::string& a, const std::string& b) {
+    const std::optional<IdentityParts> first = identity_parts(a);
+    const std::optional<IdentityParts> second = identity_parts(b);
+    if (!first || !second || first->size != second->size) {
+        return false;
+    }
+    if (first->modified_ns == second->modified_ns) {
+        return true;
+    }
+    // Apart only where a disk or tool kept one to its grain: FAT, exFAT,
+    // HFS+, zip and 1 s tools all stamp whole hundredths of a second, and an
+    // NTFS or APFS write lands on one once in 100,000. Else a file written
+    // within 2 s of the one scored (a copy saved a second later, damaged in
+    // its middle) would pass.
+    constexpr long long grain_ns = 2'000'000'000LL;
+    constexpr long long hundredth_ns = 10'000'000LL;
+    const bool coarse = first->modified_ns % hundredth_ns == 0 || second->modified_ns % hundredth_ns == 0;
+    return coarse && std::llabs(first->modified_ns - second->modified_ns) <= grain_ns;
 }
 
 std::string file_identity(const std::filesystem::path& path) {

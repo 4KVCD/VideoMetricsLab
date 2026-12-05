@@ -376,8 +376,20 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                       " would be rewritten (--dry-run: none was).\n"
                 : with_thousands(count) + " of " + with_thousands(planned_count) + comparisons + " rewritten.\n";
     if (verified < planned_count) {
-        text += "Left as it is: a file at its new path that is not found, another file, or one saved before its "
-                "files were recorded.\n";
+        text += "Left as it is: a file at its new path that is not found, another file, one modified since it was "
+                "scored (the same samples, another time), or one saved before its files were recorded.\n";
+    }
+    const bool written_since = std::any_of(plan.begin(), plan.end(), [](const PlannedRelocation& planned) {
+        return planned.reference.check == RelocationCheck::written_since ||
+               planned.test.check == RelocationCheck::written_since;
+    });
+    if (written_since) {
+        // Its stream tells, where it was recorded: read by the app's Relocate
+        // with the setting on, or recorded as that file by a compare.
+        text += "A file written since can be checked by its stream: in the app's Saved Results > Relocate files... "
+                "with \"Recognize scored test videos even after they're remuxed\" on, or with `vml-cli compare "
+                "REFERENCE VIDEO --test-remuxes on` at its new path, which records it as the file scored; then run "
+                "this again.\n";
     }
     // Nothing that could be rewritten is a relocation that failed at its job.
     failed = failed || (arguments.dry_run ? verified == 0 : count == 0);

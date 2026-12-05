@@ -6,6 +6,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
+#include <filesystem>
 #include <map>
 #include <optional>
 #include <string>
@@ -142,5 +144,26 @@ std::filesystem::path identity_path(const std::filesystem::path& path);
 // size and its modification time in nanoseconds, "path:size:mtime"; -1 for
 // both when it cannot be read.
 std::string file_identity(const std::filesystem::path& path);
+
+// What a file_identity text names: the file, its size and its modification
+// time; nothing for one that could not be read (or no such text).
+struct IdentityParts {
+    std::filesystem::path file;
+    std::uintmax_t size = 0;
+    long long modified_ns = 0;
+};
+std::optional<IdentityParts> identity_parts(const std::string& identity);
+
+// Whether two file_identity texts name files of the same size and the same
+// modification time, or times 2 s apart at most where one of them is a
+// whole hundredth of a second: a file moved, renamed, or copied by a tool
+// that keeps its time, kept only to the grain of the disk it is on now (FAT
+// and zip archives keep 2 s, exFAT 10 ms, HFS+ 1 s). A file written since
+// has a time later by far more, unless the tool that wrote it set the old
+// one back, and a time to the 100 ns (NTFS) or 1 ns (APFS) is not taken
+// for another. FAT's times are local: shown an hour off after a change to
+// or from summer time, they are not the same. False where either could not
+// be read.
+bool same_size_and_time(const std::string& a, const std::string& b);
 
 }  // namespace vml

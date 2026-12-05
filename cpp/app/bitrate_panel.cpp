@@ -195,7 +195,7 @@ void BitratePanel::scan(const std::string& ffprobe, const std::vector<BitrateJob
             // given, which can change: it is always read.
             const bool raw = known && known->is_raw_stream();
             const std::string content = store.empty() || raw ? std::string() : sampled_file_hash(path).value_or("");
-            std::optional<SavedBitrate> saved = load_saved_bitrate(store, content, path);
+            std::optional<SavedBitrate> saved = load_saved_bitrate(store, content, path, {read_as});
             if (saved && saved->info.is_raw_stream()) {
                 saved.reset();
             }

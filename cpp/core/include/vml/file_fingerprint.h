@@ -5,14 +5,24 @@
 // Three fingerprints, cheapest first:
 // - sampled_file_hash: the file's size and bytes from its start, its end
 //   and evenly between (a few megabytes read, whatever the file's size).
-//   The same file wherever it is; any change to the file (a remux, a tag
-//   edit in its header) makes another.
+//   The same file wherever it is; a change to the bytes it reads (a remux,
+//   a tag edit in its header) makes another, but a change between its
+//   samples does not (a copy damaged in its middle, a frame patched in
+//   place, the size kept): the saved scores take a file found by it at
+//   another path or time only where its whole stream is the one recorded,
+//   or, with none (or streams not read), where its size and time are those
+//   saved (2 s apart at most: same_size_and_time). A change in place gives
+//   the file a new time unless the tool that made it set the old one back;
+//   with no stream to read, a damaged copy that kept the time still passes.
 // - video_fingerprint: the first video stream as the app reads and decodes
 //   it, whatever container holds it: its codec, picture size, pixel
 //   format, frame rate, colour as read and length in whole seconds, and a
 //   digest of five decoded pictures spread through it. A remux of the same
-//   stream into MKV or MP4, with any other tracks, gives the same one.
-//   About a second or two: it decodes a few pictures.
+//   stream into MKV or MP4, with any other tracks, gives the same one. So
+//   does another stream whose five pictures are the same (a lossless or
+//   intra master exported again with other frames changed): a first check
+//   only, which the stream fingerprint confirms. About a second or two: it
+//   decodes a few pictures.
 // - stream_fingerprint: the first video stream's coded pictures, byte for
 //   byte, whatever holds them: a raw stream (.264, .265, .266, .obu), MKV
 //   or MP4. Only the units that carry pictures are hashed (H.264, HEVC and
@@ -57,8 +67,8 @@ std::optional<std::string> video_fingerprint(const std::filesystem::path& file, 
 // The stream fingerprint of `file`, whose first video stream `info`
 // describes (probe_video's: its codec, and the colour it is read with), read
 // by `ffmpeg`: of its first `packets` packets, or of all of them for 0. Nothing when it cannot be read or is
-// cancelled, and for raw pictures (rawvideo: a raw YUV file, whose scores
-// are not saved). A codec other than H.264, HEVC, VVC and AV1 has its
+// cancelled; empty for raw pictures (rawvideo: a .yuv or .y4m file), which
+// have no coded stream to know them by. A codec other than H.264, HEVC, VVC and AV1 has its
 // packets hashed as they are: the same in every container that keeps them
 // so.
 std::optional<std::string> stream_fingerprint(const std::filesystem::path& file, const VideoInfo& info,

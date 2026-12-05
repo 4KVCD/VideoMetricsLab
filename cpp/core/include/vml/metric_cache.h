@@ -50,11 +50,13 @@ std::filesystem::path default_cache_dir();
 // default one.
 std::filesystem::path cache_folder_of(const Settings& settings);
 
-// How the saved scores recognise a reference whose path changed: given a
-// file and what stops the decoding, its video_fingerprint
+// How the saved scores find the comparisons a remuxed reference may be in:
+// given a file and what stops the decoding, its video_fingerprint
 // (file_fingerprint.h), made with the tools of the app or the command line.
-// None set (the default): files are recognised by their path and by their
-// sampled_file_hash only.
+// Five pictures are only a first check: such a comparison is taken only
+// where its reference's whole stream is the one recorded
+// (set_stream_fingerprinter). None set (the default): files are recognised
+// by their path and by their sampled_file_hash only.
 using VideoFingerprinter =
     std::function<std::optional<std::string>(const std::filesystem::path&, const CancelToken&)>;
 void set_video_fingerprinter(VideoFingerprinter fingerprinter);
@@ -67,12 +69,12 @@ void set_video_fingerprinter(VideoFingerprinter fingerprinter);
 // `cancel`; what is stopped is not kept, and a save then makes it itself.
 void fingerprint_ahead(const std::filesystem::path& file, const CancelToken& cancel);
 
-// How the saved scores recognise a test video remuxed (raw, MKV, MP4):
-// given a file, a number of packets (0: all) and what stops the read, its
-// stream_fingerprint (file_fingerprint.h). None set (the default, and
-// Settings' "Recognize scored test videos even after they're remuxed" off): test videos are
-// recognised by their path and sampled_file_hash only, and nothing reads
-// their streams.
+// How the saved scores recognise a test video or a reference remuxed (raw,
+// MKV, MP4): given a file, a number of packets (0: all) and what stops the
+// read, its stream_fingerprint (file_fingerprint.h). None set (the default,
+// and Settings' "Recognize scored test videos even after they're remuxed"
+// off): videos are recognised by their path and sampled_file_hash only, and
+// nothing reads their streams.
 using StreamFingerprinter =
     std::function<std::optional<std::string>(const std::filesystem::path&, int, const CancelToken&)>;
 void set_stream_fingerprinter(StreamFingerprinter fingerprinter);
@@ -101,19 +103,27 @@ public:
 // `whole`). Cleared by the call.
 bool take_whole_stream_wanted();
 
-// Reads the test video `distorted`'s stream fingerprint and records it in
-// the identity.json of each comparison under `base` saved for that file
-// without one, for a remux of it to keep their scores. store_result does
-// not read it (it takes as long as reading the file: minutes for a long one
-// over a network share): this is called after it, apart from the saving.
-// Nothing is read where nothing needs it. Whether one was recorded.
-bool record_test_stream(const std::filesystem::path& base, const std::filesystem::path& distorted,
-                        const CancelToken& cancel = {});
-// Whether record_test_stream would read `distorted`: a comparison saved for
-// it has no test stream recorded, as one saved by a version before streams
-// were (its files recorded since, record_saved_files) has none until its
-// test video is calculated again. Reads nothing of the file.
-bool test_stream_wanted(const std::filesystem::path& base, const std::filesystem::path& distorted);
+// Reads the stream fingerprints of the test video `distorted` and of the
+// reference of each comparison under `base` saved for that file without
+// them (the reference's only where its file is still as it was saved), and
+// records them in those comparisons' identity.json: for a remux of either to
+// keep their scores, and a reference matched by its pictures alone to be
+// told from another with the same pictures there (a master re-exported with a
+// few frames changed). store_result does not read them (each takes as long
+// as reading the file: minutes for a long one over a network share): this is
+// called after it, apart from the saving. Nothing is read where nothing
+// needs it, nor a stream another comparison recorded for the same file; each
+// file once a process, one whose read failed not again. `reading`, where
+// given, is told of each file before its whole stream is read. Whether one
+// was recorded.
+bool record_streams(const std::filesystem::path& base, const std::filesystem::path& distorted,
+                    const CancelToken& cancel = {},
+                    const std::function<void(const std::filesystem::path&)>& reading = {});
+// Whether record_streams would read anything for `distorted`: a comparison
+// saved for it has no test stream recorded, or no reference stream, as one
+// saved by a version before streams were (its files recorded since,
+// record_saved_files) has none until read. Reads nothing of the files.
+bool streams_wanted(const std::filesystem::path& base, const std::filesystem::path& distorted);
 
 // This process deleted the comparison saved in `folder` itself (saved_results.h's
 // delete_saved_comparison): the listing of the saved comparisons that
@@ -134,8 +144,11 @@ std::string metric_identity_hash(const MetricRequestSpec& spec);
 // elsewhere), it is used where it is. With none, a folder saved for the
 // same files elsewhere (identity.json): the test video by its path or its
 // sampled_file_hash, the reference by those or, where the test video
-// matched, by its video_fingerprint, so that a renamed, moved or copied
-// file, and a remuxed reference, keep their scores. Failing that, a test
+// matched, by its video_fingerprint and then its whole stream_fingerprint,
+// so that a renamed, moved or copied file, and a remuxed reference, keep
+// their scores. A file known by its sampled hash alone at another path or
+// time is confirmed by its whole stream where one was recorded (and streams
+// are read), else taken only with the size and time saved. Failing that, a test
 // stream saved in another file (a remux) with the same recipe, reference
 // and frame rate: by its stream_fingerprint's first packets, then the
 // reference, then the whole stream. Its scores are then read and saved
@@ -241,14 +254,16 @@ std::optional<std::pair<ComparisonResult, std::string>> load_result(
 // found when the files are renamed, moved or remuxed. It reads a few MB of
 // each file and decodes five pictures of the reference (seconds for a 4K
 // film, once per reference in a process), so it is called after the saved
-// scores load_result found are shown, never before. Nothing to do for a
-// comparison not saved, or already recorded.
+// scores load_result found are shown, never before. Records too a file found
+// by its whole stream at another path or time (moved, renamed, copied or
+// remuxed), so that the next process finds it by its path without reading it
+// again. Nothing to do for a comparison not saved, or already recorded.
 void record_saved_files(const std::filesystem::path& base, const std::filesystem::path& source,
                         const std::filesystem::path& distorted, const ComparisonRecipe& recipe);
 
 // Whether a file of a comparison's folder dates it: a comparison's saved
 // time is its newest file's, but identity.json's. That one is a record of
-// its videos (record_saved_files, record_test_stream) that a later lookup
+// its videos (record_saved_files, record_streams) that a later lookup
 // may write or rewrite, which is no save: it would move a comparison saved
 // long ago to the top of the list and into a date range it was not saved in.
 inline bool dates_saved_comparison(std::string_view file_name) { return file_name != "identity.json"; }
@@ -327,21 +342,38 @@ std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const n
 // records for its reference (`reference`) or test video: the key of their
 // saved bitrate (bitrate_store.h). Empty where none is recorded.
 std::string saved_content_hash(const std::filesystem::path& folder, bool reference);
+// Whether `file`, whose sampled hash is the one the comparison saved in
+// `folder` recorded for its reference (`reference`) or test video, is the
+// file its scores were made from, by the lookups' rule: its path and size
+// and time those recorded (or confirmed since); else, where its whole
+// stream was recorded and streams are read, that stream (read here, stopped
+// by `cancel`): true, or false for another stream (another file); else its
+// size and time those recorded (same_size_and_time). Nothing where it
+// cannot be told: the same samples, written since. For Relocate files.
+std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bool reference,
+                                         const std::filesystem::path& file, const CancelToken& cancel = {});
+// The file_identity texts (path, size and time) of the files a saved
+// folder's identity.json records as its reference (`reference`) or test
+// video: the file its scores were made from, then those confirmed since by
+// their streams to be it. None where none is recorded.
+std::vector<std::string> saved_file_identities(const std::filesystem::path& folder, bool reference);
 
 // The bitrate statistics (bitrate_stats.h) of the reference (`reference`) or
 // the test video of the comparison saved in `folder`, of the file its scores
 // were saved for, from its bitrate saved under `base` (bitrate_store.h):
-// nothing where none was saved. The file is not read. `known`, where
-// given, keeps what was found by the file's content (its sampled hash), so
-// that a reference of many comparisons is loaded once; none found is not
-// kept, as the bitrate may be saved later.
+// nothing where none was saved, or only one read from another file of the
+// same sampled hash (another size or time). The file is not read. `known`,
+// where given, keeps what was found by the file's content and its size and
+// time, so that a reference of many comparisons is loaded once; none found
+// is not kept, as the bitrate may be saved later.
 std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& base, const std::filesystem::path& folder,
                                                 bool reference, SavedBitrateStats* known = nullptr);
 
 // Whether the file at `path` is the reference (`reference`) or the test
 // video of the comparison saved in `folder` as its identity.json recorded it
-// (its path, size and time); true where it recorded none (saved before it
-// was recorded), false where no file is there.
+// (its path, size and time, or one confirmed since by its stream); true
+// where it recorded none (saved before it was recorded), false where no
+// file is there.
 bool saved_file_at(const std::filesystem::path& folder, bool reference, const std::filesystem::path& path);
 
 // Records that the reference (`source`) and/or the test video (`distorted`)
