@@ -1706,6 +1706,7 @@
   "Where the same files are now": "Waar dezelfde bestanden nu staan",
   "another file": "een ander bestand",
   "saved before its files were recorded: can't be checked": "opgeslagen voordat de bestanden werden vastgelegd: niet te controleren",
+  "follows the reference (a resolution test, with no file of its own)": "volgt de referentie (een resolutietest, zonder eigen bestand)",
   "the same file": "hetzelfde bestand",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done} herschreven; {failed} konden niet worden geschreven (een bestand in gebruik?).",
   "{file}: {found}": "{file}: {found}",

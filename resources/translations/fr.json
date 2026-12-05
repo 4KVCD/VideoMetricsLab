@@ -1706,6 +1706,7 @@
   "Where the same files are now": "Où se trouvent maintenant les mêmes fichiers",
   "another file": "un autre fichier",
   "saved before its files were recorded: can't be checked": "enregistré avant que ses fichiers soient consignés : vérification impossible",
+  "follows the reference (a resolution test, with no file of its own)": "suit la référence (un test de résolution, sans fichier propre)",
   "the same file": "le même fichier",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done} réécrits ; échec d'écriture pour {failed} (un fichier en cours d'utilisation ?).",
   "{file}: {found}": "{file} : {found}",

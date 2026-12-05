@@ -3733,6 +3733,61 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
     }
 }
 
+// A resolution test moves with its reference: its test video has no file of
+// its own (a made-up path beside the reference's), so it is known as a test
+// by what its save recorded, its new path made as a new test's would be, and
+// it is written as a new save writes it (the reference's file as the test
+// video's, not the made-up path's "no file" identity).
+TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    AnalysisRequest request = one_metric(request_from(stored));
+    ResampleTarget target{1280, "720p"};
+    target.scaler = "lanczos";
+    request.recipe.resample_test = target;
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path old_folder = folder / "old";
+    const std::filesystem::path new_folder = folder / "new";
+    std::filesystem::create_directories(old_folder);
+    touch(old_folder / "r.mp4", "the reference");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = old_folder / "r.mp4";
+    result.distorted = synthetic_resample_distorted_path(result.source, target);
+    result.distorted_info.path = result.source;
+    result.resample_target = target;
+    result.scale_algorithm = target.scaler;
+    // As a run saves it (SaveTarget::test): the reference's file for the test's.
+    store_result(cache, result.source, result.source, request.recipe, result, "r [720p]", request.metrics);
+    std::filesystem::create_directories(new_folder);
+    std::filesystem::copy_file(old_folder / "r.mp4", new_folder / "r.mp4");
+    std::filesystem::remove_all(old_folder);
+    const std::vector<SavedComparison> before = list_saved_comparisons(cache);
+    ASSERT_EQ(before.size(), 1u);
+
+    const std::vector<PlannedRelocation> plan = plan_relocation(before, old_folder, new_folder);
+    ASSERT_EQ(plan.size(), 1u);
+    const std::filesystem::path test_path = synthetic_resample_distorted_path(new_folder / "r.mp4", target);
+    EXPECT_EQ(plan[0].reference.check, RelocationCheck::same_file);
+    EXPECT_TRUE(plan[0].test.moves);
+    EXPECT_EQ(plan[0].test.check, RelocationCheck::follows_reference);
+    EXPECT_EQ(plan[0].test.to, test_path);
+    EXPECT_TRUE(plan[0].verified());
+    EXPECT_EQ(relocate_saved(plan), std::vector<bool>{true});
+
+    const std::vector<SavedComparison> after = list_saved_comparisons(cache);
+    ASSERT_EQ(after.size(), 1u);
+    EXPECT_EQ(after[0].source, new_folder / "r.mp4");
+    EXPECT_EQ(after[0].distorted, test_path);
+    EXPECT_TRUE(after[0].reference_found);
+    const nlohmann::json identity = nlohmann::json::parse(std::ifstream(after[0].folder / "identity.json"));
+    EXPECT_EQ(identity["distorted"]["path"], file_identity(new_folder / "r.mp4"));
+    EXPECT_EQ(identity["distorted"]["path"], identity["source"]["path"]);
+    const nlohmann::json context = nlohmann::json::parse(std::ifstream(after[0].folder / "context.json"));
+    EXPECT_EQ(platform::path_from_text(context["distorted_info"]["path"].get<std::string>()), new_folder / "r.mp4");
+    EXPECT_TRUE(load_result(cache, new_folder / "r.mp4", new_folder / "r.mp4", request.recipe, request.metrics,
+                            request.perceptual_backends));
+}
+
 // Saved Results' reports: a comparison whose files are as scored is healthy;
 // one whose test video was written again since is stale (and its score file
 // of an older format named, its metric missing from the Card as one never

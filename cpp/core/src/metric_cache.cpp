@@ -2712,23 +2712,34 @@ void rewrite_saved_paths(const std::filesystem::path& folder, const std::optiona
     if (!context || !context->is_object() || !identity || !identity->is_object()) {
         throw std::runtime_error("The saved result's files could not be read: " + platform::path_text(folder));
     }
-    const auto rewrite = [&](const std::optional<std::filesystem::path>& path, const char* side, const char* info) {
-        if (!path) {
-            return;
-        }
-        const std::string text = python_path_text(*path);
-        (*context)[side] = text;
+    // `file` is what the side's info and identity describe: its own path,
+    // but for a resolution test's test video, which has no file of its own.
+    const auto rewrite = [&](const std::filesystem::path& path, const std::filesystem::path& file, const char* side,
+                             const char* info) {
+        (*context)[side] = python_path_text(path);
         if (auto found = context->find(info); found != context->end() && found->is_object()) {
-            (*found)["path"] = text;
+            (*found)["path"] = python_path_text(file);
         }
         auto& recorded = (*identity)[side];
         if (!recorded.is_object()) {
             recorded = nlohmann::json::object();
         }
-        recorded["path"] = file_identity(*path);
+        recorded["path"] = file_identity(file);
     };
-    rewrite(source, "source", "source_info");
-    rewrite(distorted, "distorted", "distorted_info");
+    if (source) {
+        rewrite(*source, *source, "source", "source_info");
+    }
+    if (distorted) {
+        // A resolution test's save records the reference's file as its test
+        // video's (SaveTarget::test, comparison_run.h: its info and identity),
+        // and the made-up path only as its "distorted".
+        const bool resolution_test = python_truthy(context->value("resample_target", nlohmann::json()));
+        if (resolution_test && !source) {
+            throw std::runtime_error("A resolution test's test video moves only with its reference: " +
+                                     platform::path_text(folder));
+        }
+        rewrite(*distorted, resolution_test ? *source : *distorted, "distorted", "distorted_info");
+    }
     // The saved date is context.json's time (dates_saved_comparison): kept.
     std::error_code error;
     const std::filesystem::file_time_type context_time = std::filesystem::last_write_time(context_file, error);

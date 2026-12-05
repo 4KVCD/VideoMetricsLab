@@ -1706,6 +1706,7 @@
   "Where the same files are now": "ตำแหน่งปัจจุบันของไฟล์เดียวกัน",
   "another file": "ไฟล์อื่น",
   "saved before its files were recorded: can't be checked": "บันทึกไว้ก่อนมีการบันทึกข้อมูลไฟล์: ตรวจสอบไม่ได้",
+  "follows the reference (a resolution test, with no file of its own)": "ตามวิดีโออ้างอิง (เป็นการทดสอบความละเอียด ไม่มีไฟล์ของตัวเอง)",
   "the same file": "ไฟล์เดียวกัน",
   "{done} rewritten; {failed} could not be written (a file in use?).": "เขียนใหม่แล้ว {done} รายการ เขียนไม่ได้ {failed} รายการ (ไฟล์กำลังถูกใช้อยู่?)",
   "{file}: {found}": "{file}: {found}",

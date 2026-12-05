@@ -1706,6 +1706,7 @@
   "Where the same files are now": "Aynı dosyaların şimdi bulunduğu yer",
   "another file": "başka bir dosya",
   "saved before its files were recorded: can't be checked": "dosya bilgileri tutulmadan önce kaydedilmiş: denetlenemez",
+  "follows the reference (a resolution test, with no file of its own)": "referansı izler (kendi dosyası olmayan bir çözünürlük testi)",
   "the same file": "aynı dosya",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done} yeniden yazıldı; {failed} yazılamadı (kullanımda bir dosya mı?).",
   "{file}: {found}": "{file}: {found}",

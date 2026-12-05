@@ -47,19 +47,29 @@ QString check_text(RelocationCheck check) {
             return app::tr("another file");
         case RelocationCheck::not_recorded:
             return app::tr("saved before its files were recorded: can't be checked");
+        case RelocationCheck::follows_reference:
+            return app::tr("follows the reference (a resolution test, with no file of its own)");
     }
     return {};
 }
 
-// What was found at the new paths: "The same files", or what stops it.
+// What was found at the new paths: "The same files", or what stops it. A
+// resolution test's test video, with nothing to check, says it follows.
 QString found_text(const PlannedRelocation& planned) {
+    const bool follows = planned.test.moves && planned.test.check == RelocationCheck::follows_reference;
     if (planned.verified()) {
+        if (follows) {
+            return app::tr("The same file") + QStringLiteral("; ") +
+                   app::tr("{file}: {found}",
+                           {{"file", app::tr("Test video")}, {"found", check_text(planned.test.check)}});
+        }
         return planned.reference.moves && planned.test.moves ? app::tr("The same files") : app::tr("The same file");
     }
     QStringList why;
     for (const auto& [side, name] : {std::pair(&planned.reference, app::tr("Reference")),
                                      std::pair(&planned.test, app::tr("Test video"))}) {
-        if (side->moves && side->check != RelocationCheck::same_file) {
+        if (side->moves && side->check != RelocationCheck::same_file &&
+            side->check != RelocationCheck::follows_reference) {
             why << app::tr("{file}: {found}", {{"file", name}, {"found", check_text(side->check)}});
         }
     }

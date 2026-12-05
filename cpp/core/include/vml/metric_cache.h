@@ -348,6 +348,9 @@ bool saved_file_at(const std::filesystem::path& folder, bool reference, const st
 // (saved_index::Change). Throws std::runtime_error (or a
 // filesystem_error) where a file cannot be read or written; a comparison
 // without an identity.json cannot be told to be the same files, and throws.
+// A resolution test (its context.json's resample_target) is written as a new
+// one's save writes it: `distorted` is the made-up path, its info and
+// identity the reference's file (`source`, which must then be given too).
 void rewrite_saved_paths(const std::filesystem::path& folder, const std::optional<std::filesystem::path>& source,
                          const std::optional<std::filesystem::path>& distorted);
 

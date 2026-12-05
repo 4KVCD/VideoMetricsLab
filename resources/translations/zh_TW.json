@@ -1706,6 +1706,7 @@
   "Where the same files are now": "相同檔案現在所在的位置",
   "another file": "另一個檔案",
   "saved before its files were recorded: can't be checked": "儲存時尚未記錄其檔案：無法檢查",
+  "follows the reference (a resolution test, with no file of its own)": "跟隨參考影片（解析度測試，沒有自己的檔案）",
   "the same file": "同一檔案",
   "{done} rewritten; {failed} could not be written (a file in use?).": "已改寫 {done} 個；{failed} 個無法寫入（檔案正在使用？）。",
   "{file}: {found}": "{file}：{found}",
