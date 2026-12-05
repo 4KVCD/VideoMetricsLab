@@ -411,7 +411,10 @@ private:
     void on_browse_source();
     void choose_source(const std::filesystem::path& path);
     QString shown_source_path() const;
-    void on_source_path_entered();
+    // A path typed into the reference box read as the reference (Enter, or
+    // the box left; `asked`: as Enter, by Calculate metrics). False where it
+    // is no file, which was then said.
+    bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
     void start_source_probe(const std::filesystem::path& path);

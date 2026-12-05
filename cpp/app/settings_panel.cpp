@@ -1826,8 +1826,10 @@ void SettingsPanel::on_edited() {
 }
 
 void SettingsPanel::read_controls() {
-    settings_.ffmpeg_dir = ffmpeg_edit->text().toStdString();
-    settings_.cache_dir = cache_edit->text().toStdString();
+    if (!run_active_) {  // locked: what the run uses stays as it started (set_run_active)
+        settings_.ffmpeg_dir = ffmpeg_edit->text().toStdString();
+        settings_.cache_dir = cache_edit->text().toStdString();
+    }
     settings_.export_dir = export_edit->text().toStdString();
     settings_.saved_score_versions = saved_versions_each->isChecked() ? "each" : "used";
     settings_.saved_score_pick = saved_pick->currentData().toString().toStdString();
@@ -1925,6 +1927,9 @@ void SettingsPanel::set_run_active(bool active) {
     // folder, and saved scores and black bars are written to the saved
     // results' folder as each job ends. Every other setting takes effect for
     // new videos, the next run or the next start.
+    // Set first: locking the box being typed in takes its focus, and its
+    // editingFinished then applies the rest of the panel, not the folder.
+    run_active_ = active;
     const QString why = active ? app::tr("Locked while metrics are calculated: the run uses it.") : QString();
     for (QWidget* widget : run_locked_) {
         widget->setEnabled(!active);
@@ -1943,6 +1948,16 @@ void SettingsPanel::set_run_active(bool active) {
         run_lock_note->setText(text);
     }
     run_lock_note->setVisible(active);
+    if (!active) {
+        commit_typed_folders();  // typed as the run started
+    }
+}
+
+void SettingsPanel::commit_typed_folders() {
+    if (!run_active_ && (ffmpeg_edit->text().toStdString() != settings_.ffmpeg_dir ||
+         cache_edit->text().toStdString() != settings_.cache_dir)) {
+        on_edited();
+    }
 }
 
 void SettingsPanel::apply_global_changes(const Settings& before) {

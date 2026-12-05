@@ -350,14 +350,8 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
         edit->setPlaceholderText(QStringLiteral("0"));
         edit->setMaximumWidth(edit->fontMetrics().horizontalAdvance(QStringLiteral("0:00:00.000")) + 24);
     }
-    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected).
     for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
-        connect(edit, &QLineEdit::editingFinished, this, [this, edit] {
-            if (edit->isModified()) {
-                edit->setModified(false);
-                emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
-            }
-        });
+        connect(edit, &QLineEdit::editingFinished, this, [this, edit] { commit_lead(edit); });
     }
     auto* lead_row = new FlowLayout;
     auto* source_lead = new QHBoxLayout;
@@ -736,6 +730,19 @@ void OptionsPanel::commit_typed_values() {
     for (QAbstractSpinBox* box : findChildren<QAbstractSpinBox*>()) {
         box->interpretText();
     }
+    // The leads are text boxes, applied as they are left: one still being
+    // typed in (F5, which leaves the focus where it is) is applied now.
+    commit_lead(source_lead_spin);
+    commit_lead(test_lead_spin);
+}
+
+void OptionsPanel::commit_lead(QLineEdit* edit) {
+    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected).
+    if (!edit->isModified() || !edit->hasAcceptableInput()) {
+        return;
+    }
+    edit->setModified(false);
+    emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
 }
 
 void OptionsPanel::show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected) {

@@ -104,8 +104,14 @@ public:
     // While metrics are calculated (`active`), locks what a running
     // calculation uses (the ffmpeg folder, the saved results' folder, Clear
     // saved results) and says so at the top of the panel; the rest stays
-    // editable. The window calls it as a run starts and ends.
+    // editable. The window calls it as a run starts and ends. A folder typed
+    // and not yet applied as the run starts (the box loses the focus as it is
+    // locked) is applied once the run ends: the run keeps the folders it
+    // started with.
     void set_run_active(bool active);
+    // Applies a folder (FFmpeg's, the saved results') typed and not yet
+    // applied, before a run is planned: F5 leaves the focus in the box.
+    void commit_typed_folders();
     // Saves a notification template still being typed (saved once typing
     // pauses): the window is closing.
     void save_pending_edit();
@@ -170,6 +176,7 @@ public:
     // What a running calculation uses, locked while it runs (set_run_active),
     // and the note that says so.
     std::vector<QWidget*> run_locked_;
+    bool run_active_ = false;  // set_run_active's: the folders' boxes are not read meanwhile
     QLabel* run_lock_note = nullptr;
     QLabel* ffmpeg_status = nullptr;
     QLineEdit* cache_edit = nullptr;

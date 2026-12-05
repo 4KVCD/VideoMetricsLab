@@ -69,7 +69,8 @@ QString refused(const InPlaceName* field) { return field->problem_line()->text()
 // While a run is active the ffmpeg folder, the saved results' folder and
 // deleting saved results are locked, each telling why; the export folder (and
 // the rest) can still be changed; the note shows. When the run ends all of
-// it is as before, the tooltips too.
+// it is as before, the tooltips too. A folder typed as the run starts is
+// not the run's.
 TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     Settings settings;
     FileWrites writes(test_session().writes());
@@ -110,6 +111,32 @@ TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
     EXPECT_EQ(clear->toolTip(), "its own tip");
     EXPECT_TRUE(delete_old->isEnabled());
     EXPECT_FALSE(note->isVisibleTo(&panel));
+
+    // A saved results' folder still being typed as a run is asked for (F5
+    // leaves the focus in the box): applied before the run is planned. One
+    // typed as a run starts by itself (locking the box takes its focus:
+    // editingFinished) leaves the run's folder alone, and is applied once
+    // the run ends.
+    panel.show();
+    panel.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&panel));
+    for (QWidget* page = saved_results; page != nullptr && page != &panel; page = page->parentWidget()) {
+        if (auto* stack = qobject_cast<QStackedWidget*>(page->parentWidget())) {
+            stack->setCurrentWidget(page);  // the sub-tab showing the box
+        }
+    }
+    saved_results->setFocus(Qt::TabFocusReason);
+    ASSERT_EQ(QApplication::focusWidget(), saved_results);
+
+    QTest::keyClicks(saved_results, "Y:/saved-a");
+    panel.commit_typed_folders();  // F5
+    EXPECT_EQ(settings.cache_dir, "Y:/saved-a");
+
+    QTest::keyClicks(saved_results, "b");
+    panel.set_run_active(true);  // the box locked while typed in
+    EXPECT_EQ(settings.cache_dir, "Y:/saved-a");
+    panel.set_run_active(false);
+    EXPECT_EQ(settings.cache_dir, "Y:/saved-ab");
 }
 
 // Settings > Saved Results' Delete...: the count says how many there are and

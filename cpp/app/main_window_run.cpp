@@ -132,7 +132,17 @@ void MainWindow::on_run_clicked() {
     if (run_ != nullptr) {
         return;
     }
+    // What is still being typed (F5 leaves the focus where it is) is taken
+    // before anything is read for the run: the rows' leads, Settings' two
+    // folders the run uses, and a reference path, read as Enter reads it (the
+    // run then waits for its reading: wait_for_reads).
     options_panel_->commit_typed_values();
+    if (settings_panel_ != nullptr) {
+        settings_panel_->commit_typed_folders();
+    }
+    if (source_edit_->isModified() && !on_source_path_entered(true)) {
+        return;  // no such file: said, and the run asked with it not started
+    }
     if (!refused_note_.isEmpty()) {  // asked again: said again if still so (confirm_skipping)
         refused_note_.clear();
         refused_note_tip_.clear();
