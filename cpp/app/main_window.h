@@ -770,7 +770,10 @@ private:
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
+    // The list of keys (F1), for the tab open; it follows the tab while open
+    // (on_tab_changed).
     void show_shortcuts();
+    TabKeys tab_keys(int index) const;
     // The scored test videos of the reference the Videos tab compares with,
     // in its order; a row's, when it is one of them.
     std::vector<BundleVideo> scored_videos() const;
@@ -1201,7 +1204,8 @@ private:
     QPushButton* add_resample_button_ = nullptr;
     std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
     // The list of the window's keys (shortcuts.h), made when first shown.
-    ShortcutsDialog* shortcuts_dialog_ = nullptr;
+    QPointer<ShortcutsDialog> shortcuts_dialog_;  // the list of keys while open (F1), deleted when closed
+    bool shortcuts_show_all_ = false;             // its Show all tabs, for the session
     // The panels' answers (PanelHosts), made before the panels.
     std::unique_ptr<PanelHosts> hosts_;
     // The videos' colours, shared by the graphs, and Metric Graphs.

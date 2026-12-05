@@ -576,6 +576,14 @@ void SettingsPanel::show_saved_results_section() {
     }
 }
 
+void SettingsPanel::show_shortcuts_section() {
+    for (int index = 0; index < sections->count(); ++index) {
+        if (qobject_cast<ShortcutsPage*>(sections->widget(index)) != nullptr) {
+            sections->setCurrentIndex(index);
+        }
+    }
+}
+
 QGroupBox* SettingsPanel::build_saved_results_box() {
     // Where saved results are kept, how many there are, clearing them, and
     // when they are used (Settings > Saved Results; in Storage before).

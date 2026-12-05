@@ -202,6 +202,12 @@ QString action_text(std::string_view id) {
 
 void name_tabs_by(QTabWidget* tabs) { named_tabs() = tabs; }
 
+const std::vector<KeyGroup>& key_groups() {
+    static const std::vector<KeyGroup> all{KeyGroup::window, KeyGroup::tabs,         KeyGroup::videos,
+                                           KeyGroup::graphs, KeyGroup::worst_frames, KeyGroup::video_compare};
+    return all;
+}
+
 QString group_text(KeyGroup group) {
     switch (group) {
     case KeyGroup::window:
@@ -214,6 +220,8 @@ QString group_text(KeyGroup group) {
         return app::tr("Graphs");
     case KeyGroup::video_compare:
         return app::tr("Video Compare");
+    case KeyGroup::worst_frames:
+        return app::tr("Worst Frames");
     }
     return {};
 }
@@ -242,7 +250,7 @@ std::vector<FixedKey> fixed_keys() {
          text({QKeySequence(Qt::Key_Left), QKeySequence(Qt::Key_Right), QKeySequence(Qt::Key_Home),
                QKeySequence(Qt::Key_End)}),
          app::tr("Previous, next, first or last metric, once Tab reaches the metric pills")},
-        {KeyGroup::window, enter, app::tr("Open the selected row of Worst Frames' lists in Video Compare")},
+        {KeyGroup::worst_frames, enter, app::tr("Open the selected row of Worst Frames' lists in Video Compare")},
         {KeyGroup::graphs, text({QKeySequence(Qt::Key_Menu), QKeySequence(Qt::SHIFT | Qt::Key_F10)}),
          app::tr("The graph's menu, with Show frame in Video Compare")},
         {KeyGroup::graphs, text({QKeySequence(Qt::Key_Escape)}), app::tr("Hide the cursor")},
