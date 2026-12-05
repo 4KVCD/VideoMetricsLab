@@ -132,6 +132,7 @@ void SegmentRulesEditor::set_rules(const SegmentRules& rules) {
     min_frames_spin_->setValue(rules.min_frames);
     merge_frames_spin_->setValue(rules.merge_frames);
     none_->setVisible(conditions_.empty() && !at_least_one_);
+    show_removable();
 }
 
 void SegmentRulesEditor::set_keys(std::vector<std::string> keys) {
@@ -179,6 +180,7 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
     entry.threshold->setRange(-1'000'000.0, 1'000'000.0);
     row_layout->addWidget(entry.threshold);
     auto* remove = new QPushButton(app::tr("Remove"));
+    entry.remove = remove;
     row_layout->addWidget(remove);
     row_layout->addStretch(1);
     condition_layout_->addWidget(entry.row);
@@ -199,6 +201,7 @@ void SegmentRulesEditor::add_row(const WeakCondition& condition) {
     set_condition_metric(entry, condition);
     conditions_.push_back(entry);
     none_->setVisible(false);
+    show_removable();
     order_tabs();  // made after the options: Tab reaches it where it is shown
 }
 
@@ -233,7 +236,22 @@ void SegmentRulesEditor::remove_condition(QWidget* row) {
     std::erase_if(conditions_, [row](const ConditionRow& entry) { return entry.row == row; });
     row->deleteLater();
     none_->setVisible(conditions_.empty() && !at_least_one_);
+    show_removable();
     edited();
+}
+
+void SegmentRulesEditor::show_removable() {
+    if (!at_least_one_) {
+        return;
+    }
+    // Greyed rather than doing nothing on a click: without a condition
+    // nothing is weak.
+    const bool last = conditions_.size() <= 1;
+    for (const ConditionRow& row : conditions_) {
+        row.remove->setEnabled(!last);
+        row.remove->setToolTip(
+            last ? app::tr("Worst Frames keeps one condition at least: without one, no frame is weak.") : QString());
+    }
 }
 
 WeakCondition SegmentRulesEditor::starting_condition(const std::string& key) const {

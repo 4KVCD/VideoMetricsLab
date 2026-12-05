@@ -1865,7 +1865,8 @@
   "Medium": "중간",
   "Thick": "굵게",
   "The lines' width": "선 두께",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "내보낸 그래프는 여기 설정대로 선을 그리며 판독 패널은 없습니다. 동영상별 색이나 선: 지표 그래프나 비트레이트 뷰어에서 해당 사각형을 클릭하세요."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "내보낸 그래프는 여기 설정대로 선을 그리며 판독 패널은 없습니다. 동영상별 색이나 선: 지표 그래프나 비트레이트 뷰어에서 해당 사각형을 클릭하세요.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "가장 나쁜 프레임에는 조건이 하나 이상 남아 있어야 합니다. 조건이 없으면 약한 프레임도 없습니다."
  },
  "plurals": {
   "{count} more video not shown": ["표시되지 않은 동영상 {count}개 더"],

@@ -1865,7 +1865,8 @@
   "Medium": "Middel",
   "Thick": "Dik",
   "The lines' width": "Dikte van de lijnen",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Slechtste frames houdt minstens één voorwaarde: zonder voorwaarde is geen enkel frame zwak."
  },
  "plurals": {
   "{count} more video not shown": ["Nog {count} video niet getoond", "Nog {count} video's niet getoond"],

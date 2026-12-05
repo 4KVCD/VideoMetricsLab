@@ -1865,7 +1865,8 @@
   "Medium": "กลาง",
   "Thick": "หนา",
   "The lines' width": "ความหนาของเส้น",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "กราฟที่ส่งออกวาดเส้นตามที่ตั้งไว้ที่นี่ และไม่มีแผงค่า สีหรือเส้นเฉพาะของวิดีโอ: คลิกสี่เหลี่ยมของวิดีโอนั้นในกราฟเมตริกหรือดูบิตเรต"
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "กราฟที่ส่งออกวาดเส้นตามที่ตั้งไว้ที่นี่ และไม่มีแผงค่า สีหรือเส้นเฉพาะของวิดีโอ: คลิกสี่เหลี่ยมของวิดีโอนั้นในกราฟเมตริกหรือดูบิตเรต",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "เฟรมที่แย่ที่สุดต้องคงเงื่อนไขไว้อย่างน้อยหนึ่งข้อ: หากไม่มี จะไม่มีเฟรมใดอ่อน"
  },
  "plurals": {
   "{count} more video not shown": ["ยังมีวิดีโออีก {count} รายการที่ไม่แสดง"],

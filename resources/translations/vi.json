@@ -1865,7 +1865,8 @@
   "Medium": "Vừa",
   "Thick": "Dày",
   "The lines' width": "Độ dày của các nét",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Khung tệ nhất giữ ít nhất một điều kiện: không có điều kiện, không khung nào yếu."
  },
  "plurals": {
   "{count} more video not shown": ["Còn {count} video không hiển thị"],

@@ -1865,7 +1865,8 @@
   "Medium": "Средняя",
   "Thick": "Толстая",
   "The lines' width": "Толщина линий",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта»."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта».",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Худшие кадры» оставляют хотя бы одно условие: без него ни один кадр не слабый."
  },
  "plurals": {
   "{count} more video not shown": ["Ещё {count} видео не показано", "Ещё {count} видео не показаны", "Ещё {count} видео не показано"],

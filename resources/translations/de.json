@@ -1865,7 +1865,8 @@
   "Medium": "Mittel",
   "Thick": "Dick",
   "The lines' width": "Stärke der Linien",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportierte Diagramme zeichnen ihre Linien wie hier eingestellt; sie haben keine Anzeige. Eigene Farbe oder Linie eines Videos: Klicken Sie auf sein Quadrat in den Metrik-Diagrammen oder in der Bitraten-Anzeige."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportierte Diagramme zeichnen ihre Linien wie hier eingestellt; sie haben keine Anzeige. Eigene Farbe oder Linie eines Videos: Klicken Sie auf sein Quadrat in den Metrik-Diagrammen oder in der Bitraten-Anzeige.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Schlechteste Bilder behält mindestens eine Bedingung: ohne sie ist kein Bild schwach."
  },
  "plurals": {
   "{count} more video not shown": ["{count} weiteres Video nicht angezeigt", "{count} weitere Videos nicht angezeigt"],

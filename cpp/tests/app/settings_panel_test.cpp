@@ -754,6 +754,41 @@ TEST(SegmentRulesEditor, ShowsNoWindowOfItsOwn) {
     EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
 }
 
+// With one condition at least (the Worst Frames tab), the only one's Remove
+// is greyed, saying why, rather than doing nothing on a click; with two,
+// both can go. Settings' editor, which may be empty, greys none.
+TEST(SegmentRulesEditor, TheOnlyConditionsRemoveIsGreyedWhereOneMustStay) {
+    const auto removes = [](const SegmentRulesEditor& editor) {
+        std::vector<QPushButton*> found;
+        for (QPushButton* button : editor.findChildren<QPushButton*>()) {
+            if (button->text() == "Remove") {
+                found.push_back(button);
+            }
+        }
+        return found;
+    };
+    SegmentRulesEditor editor({"vmaf", "psnr"}, true);
+    editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    ASSERT_EQ(removes(editor).size(), 1U);
+    EXPECT_FALSE(removes(editor)[0]->isEnabled());
+    EXPECT_FALSE(removes(editor)[0]->toolTip().isEmpty());
+    editor.add_condition({"psnr", '<', 35.0});
+    for (QPushButton* remove : removes(editor)) {
+        EXPECT_TRUE(remove->isEnabled());
+        EXPECT_TRUE(remove->toolTip().isEmpty());
+    }
+    QTest::mouseClick(removes(editor)[1], Qt::LeftButton);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the row deleted later
+    EXPECT_EQ(editor.condition_count(), 1);
+    const std::vector<QPushButton*> left = removes(editor);
+    ASSERT_EQ(left.size(), 1U);
+    EXPECT_FALSE(left[0]->isEnabled());
+    SegmentRulesEditor settings_editor({"vmaf"}, false);
+    settings_editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    ASSERT_EQ(removes(settings_editor).size(), 1U);
+    EXPECT_TRUE(removes(settings_editor)[0]->isEnabled());
+}
+
 // A condition is edited as it was written: vmaf>98 (what is better than it
 // need be) stays above, not turned to the metric's usual "below".
 TEST(SegmentRulesEditor, KeepsEachConditionsDirection) {

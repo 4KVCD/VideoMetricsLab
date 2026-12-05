@@ -1865,7 +1865,8 @@
   "Medium": "Střední",
   "Thick": "Silná",
   "The lines' width": "Šířka čar",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportované grafy kreslí čáry podle tohoto nastavení; odečet nemají. Vlastní barva nebo čára videa: klikněte na jeho čtvereček v Grafech metrik nebo v Prohlížeči bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportované grafy kreslí čáry podle tohoto nastavení; odečet nemají. Vlastní barva nebo čára videa: klikněte na jeho čtvereček v Grafech metrik nebo v Prohlížeči bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Nejhorší snímky ponechávají alespoň jednu podmínku: bez ní není žádný snímek slabý."
  },
  "plurals": {
   "{count} more video not shown": ["{count} další video se nezobrazuje", "{count} další videa se nezobrazují", "{count} dalších videí se nezobrazuje"],

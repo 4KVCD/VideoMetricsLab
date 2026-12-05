@@ -1865,7 +1865,8 @@
   "Medium": "中",
   "Thick": "太い",
   "The lines' width": "線の太さ",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。"
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最悪のフレームでは条件を少なくとも 1 つ残します。条件がないと、弱いフレームはありません。"
  },
  "plurals": {
   "{count} more video not shown": ["他 {count} 本の動画は表示されていません"],

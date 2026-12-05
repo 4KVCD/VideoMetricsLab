@@ -1865,7 +1865,8 @@
   "Medium": "Media",
   "Thick": "Gruesa",
   "The lines' width": "Grosor de las líneas",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Los gráficos exportados dibujan sus líneas como se configura aquí; no tienen lectura. Color o línea propios de un vídeo: haga clic en su cuadrado en Gráficos de métricas o en el Visor de tasa de bits."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Los gráficos exportados dibujan sus líneas como se configura aquí; no tienen lectura. Color o línea propios de un vídeo: haga clic en su cuadrado en Gráficos de métricas o en el Visor de tasa de bits.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Peores fotogramas conserva al menos una condición: sin ella, ningún fotograma es débil."
  },
  "plurals": {
   "{count} more video not shown": ["{count} vídeo más sin mostrar", "{count} vídeos más sin mostrar"],

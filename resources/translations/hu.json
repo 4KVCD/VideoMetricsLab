@@ -1865,7 +1865,8 @@
   "Medium": "Közepes",
   "Thick": "Vastag",
   "The lines' width": "A vonalak vastagsága",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Az exportált grafikonok az itt beállított módon rajzolják vonalaikat; leolvasójuk nincs. Egy videó saját színe vagy vonala: kattintson a négyzetére a Metrikagrafikonokban vagy a Bitrátanézőben."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Az exportált grafikonok az itt beállított módon rajzolják vonalaikat; leolvasójuk nincs. Egy videó saját színe vagy vonala: kattintson a négyzetére a Metrikagrafikonokban vagy a Bitrátanézőben.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "A Legrosszabb képkockák legalább egy feltételt megtart: anélkül egyetlen képkocka sem gyenge."
  },
  "plurals": {
   "{count} more video not shown": ["További {count} videó nem látható", "További {count} videó nem látható"],

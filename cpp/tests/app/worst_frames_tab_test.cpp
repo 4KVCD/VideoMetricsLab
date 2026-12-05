@@ -1077,7 +1077,7 @@ TEST(WorstFramesTab, TabGoesThroughTheConditionsWhereTheyAreShown) {
     ASSERT_NE(save_new, nullptr);
     save_new->setFocus(Qt::TabFocusReason);
     QStringList order;
-    for (int step = 0; step < 6; ++step) {
+    for (int step = 0; step < 5; ++step) {
         QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
         QWidget* focus = QApplication::focusWidget();
         if (auto* button = qobject_cast<QPushButton*>(focus)) {
@@ -1088,8 +1088,9 @@ TEST(WorstFramesTab, TabGoesThroughTheConditionsWhereTheyAreShown) {
             order << QString::fromLatin1(focus->metaObject()->className());
         }
     }
+    // The only condition's Remove is greyed (one must stay): Tab passes it.
     EXPECT_EQ(order.join(" | ").toStdString(),
-              "VMAF v0.6.1 | is below | QDoubleSpinBox | Remove | Add condition | any condition holds");
+              "VMAF v0.6.1 | is below | QDoubleSpinBox | Add condition | any condition holds");
 }
 
 // Tab goes down the graph's card as it is read: its ⓘ, Save graph, then the

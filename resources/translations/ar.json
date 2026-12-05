@@ -1865,7 +1865,8 @@
   "Medium": "متوسط",
   "Thick": "عريض",
   "The lines' width": "عرض الخطوط",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "ترسم الرسوم البيانية المصدَّرة خطوطها كما هو محدد هنا، ولا تحتوي على القراءة. لون فيديو أو خطه الخاص: انقر مربعه في رسوم المقاييس أو عارض معدل البت."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "ترسم الرسوم البيانية المصدَّرة خطوطها كما هو محدد هنا، ولا تحتوي على القراءة. لون فيديو أو خطه الخاص: انقر مربعه في رسوم المقاييس أو عارض معدل البت.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "تحتفظ أسوأ الإطارات بشرط واحد على الأقل: بدونه لا يكون أي إطار ضعيفًا."
  },
  "plurals": {
   "{count} more video not shown": ["{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض", "{count} فيديوهات أخرى غير معروضة", "{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض"],

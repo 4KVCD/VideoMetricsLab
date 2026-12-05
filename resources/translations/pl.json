@@ -1865,7 +1865,8 @@
   "Medium": "Średnia",
   "Thick": "Gruba",
   "The lines' width": "Grubość linii",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Najgorsze klatki zachowują co najmniej jeden warunek: bez niego żadna klatka nie jest słaba."
  },
  "plurals": {
   "{count} more video not shown": ["Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazanych"],
