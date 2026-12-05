@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "Zakres wymaga liczby klatek na sekundę wideo, która nie jest znana.",
   "The range starts after the end of one of the videos.": "Zakres zaczyna się po końcu jednego z wideo.",
   "The range contains no frame of the videos.": "Zakres nie zawiera żadnej klatki wideo.",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "Zakres nie zawiera żadnej z klatek ocenianych przy podpróbkowaniu (co {step}. klatka, licząc od pierwszej klatki wideo).",
   "The chosen size is not smaller than the video without its black bars.": "Wybrany rozmiar nie jest mniejszy niż film bez czarnych pasów.",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "Zapisany wynik powstał z innymi czarnymi pasami: zostanie obliczony ponownie przy następnym uruchomieniu.",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\nNie znaleziono obsługiwanego GPU, więc są obliczane na CPU: około 0,35 s na klatkę 4K dla obu i połowa tego dla samego SSIMULACRA2, na CPU z 24 rdzeniami, więc film zajmuje wiele godzin (powyższe szacunki zakładają CPU podobne do użytego przy pomiarach). Ustaw zakres, aby ocenić tylko część wideo.\n\nLiczyć mimo to?",

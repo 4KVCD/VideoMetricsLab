@@ -208,6 +208,18 @@ TEST(FrameRange, ATimeRangeIsWholeSecondsWhereItCanBe) {
     EXPECT_FALSE(identity(10000, 20000).contains("range_unit"));
 }
 
+// A range a subsampled run scores nothing of (every 50th frame, frames
+// 101-110) is refused before the run; one that holds a multiple of the step,
+// or a run of every frame, is not. A lead moves where the range starts.
+TEST(FrameRange, ARangeWithNoSubsampledFrameIsRefused) {
+    EXPECT_TRUE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 50, false), 50));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{100, 111, true}, 24.0, 50, false), 50));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 1, false), 1));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 0, true}, 24.0, 50, false), 50));
+    EXPECT_TRUE(subsampled_range_problem(
+        with_leads(frame_range(ComparedRange{0, 140, true}, 24.0, 50, false), 101, 0, 50), 50));
+}
+
 // The Range unit switched (Options > Range, Time or Frames): the same frames
 // in the other unit, and where it is switched back with no edit, the range
 // as it was typed rather than rounded to frames' times.

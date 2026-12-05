@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "Для діапазону потрібна частота кадрів відео, а вона невідома.",
   "The range starts after the end of one of the videos.": "Діапазон починається після кінця одного з відео.",
   "The range contains no frame of the videos.": "Діапазон не містить жодного кадру відео.",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "Діапазон не містить жодного з кадрів, які оцінює проріджування (кожен {step}-й кадр, рахуючи від першого кадру відео).",
   "The chosen size is not smaller than the video without its black bars.": "Вибраний розмір не менший за відео без чорних смуг.",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "Збережену оцінку отримано з іншими чорними смугами: її буде обчислено заново під час наступного запуску.",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\nПідтримуваний GPU не знайдено, тож вони обчислюються на CPU: близько 0,35 с на кадр 4K для обох і вдвічі менше для самої SSIMULACRA2, на 24-ядерному CPU, тож фільм займає багато годин (оцінки вище припускають CPU на кшталт того, на якому їх виміряно). Задайте діапазон, щоб оцінити лише частину відео.\n\nВсе одно обчислити?",

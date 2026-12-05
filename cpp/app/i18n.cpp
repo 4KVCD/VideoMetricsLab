@@ -413,6 +413,8 @@ const char* const templates[] = {
     "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if "
     "comparing only a part they share.",
     "The range contains no frame of the videos.",
+    "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's "
+    "first).",
     "The chosen size is not smaller than the video without its black bars.",
     "Its saved score was made with other black bars: it is calculated again on the next run.",
     "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them "

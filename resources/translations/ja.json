@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "範囲には動画のフレームレートが必要ですが、不明です。",
   "The range starts after the end of one of the videos.": "範囲がどちらかの動画の終わりより後に始まっています。",
   "The range contains no frame of the videos.": "範囲に動画のフレームが1つも含まれていません。",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "範囲に、間引きで採点されるフレーム（動画の最初のフレームから数えて {step} フレームごと）が1つも含まれていません。",
   "The chosen size is not smaller than the video without its black bars.": "選択したサイズは、黒帯を除いた動画より小さくありません。",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "保存されたスコアは別の黒帯で計算されたものです。次回の実行で計算し直します。",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\n対応する GPU が見つからないため、CPU で計算されます：24 コアの CPU で 4K フレームあたり両方で約 0.35 秒、SSIMULACRA2 だけならその半分かかるため、映画 1 本で何時間もかかります（上の見積もりは測定に使ったものと同程度の CPU を想定）。動画の一部だけを採点するには、範囲を設定してください。\n\nそれでも計算しますか？",

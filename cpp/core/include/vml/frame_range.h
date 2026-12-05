@@ -84,6 +84,12 @@ FrameRange frame_range(long long first_second, long long end_second, double fps,
 // of frames that looks around decodes a second before it too.
 FrameRange frame_range(const ComparedRange& range, double fps, int step, bool looks_around);
 
+// Why a run scoring every `step`-th frame (the whole video's multiples of
+// `step`) of `range` (a run's: with its leads) would score none: a range
+// that ends before the first of them it reaches. Nothing where it scores one,
+// or the range has no end.
+std::optional<std::string> subsampled_range_problem(const FrameRange& range, int step);
+
 // `one`'s compared frames, decoding what both decode: a pass whose metrics
 // compare different frames (CVVDP's whole seconds of a range of frames).
 FrameRange union_of(const FrameRange& one, const FrameRange& other);

@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "範圍需要影片的影格速率，但影格速率未知。",
   "The range starts after the end of one of the videos.": "範圍在其中一部影片結束之後才開始。",
   "The range contains no frame of the videos.": "範圍內沒有影片的任何一格畫面。",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "此範圍不含抽樣評分的任何畫格（從影片第一格起，每 {step} 格取一格）。",
   "The chosen size is not smaller than the video without its black bars.": "所選尺寸不小於去除黑邊後的影片。",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "其儲存的分數是以其他黑邊計算的：下次執行時會重新計算。",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\n找不到支援的 GPU，因此在 CPU 上計算：在 24 核心 CPU 上，兩者合計每個 4K 影格約 0.35 秒，僅 SSIMULACRA2 約為一半，因此一部電影需要好幾個小時（上面的估算假設 CPU 與測量時所用的相當）。設定範圍即可只為影片的一部分評分。\n\n仍要計算嗎？",

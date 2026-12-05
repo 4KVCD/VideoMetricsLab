@@ -135,6 +135,16 @@ ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long vi
     return {start, end, false};
 }
 
+std::optional<std::string> subsampled_range_problem(const FrameRange& range, int step) {
+    const long long every = std::max(1, step);
+    const long long first_scored = (range.start + every - 1) / every * every;
+    if (!range.end || first_scored < *range.end) {
+        return std::nullopt;
+    }
+    return "The range contains none of the frames subsampling scores (every " + std::to_string(every) +
+           " frames, counted from the video's first).";
+}
+
 FrameRange frame_range(const ComparedRange& given, double fps, int step, bool looks_around) {
     const ComparedRange compared = in_frames_at(given, fps);
     FrameRange range;

@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "يحتاج النطاق إلى معدلات إطارات الفيديوهات، وهي غير معروفة.",
   "The range starts after the end of one of the videos.": "يبدأ النطاق بعد نهاية أحد الفيديوين.",
   "The range contains no frame of the videos.": "لا يحتوي النطاق على أي إطار من الفيديوين.",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "لا يحوي النطاق أيًّا من الإطارات التي يقيّمها أخذ العيّنات (إطار واحد من كل {step}، بدءًا من أول إطار في الفيديو).",
   "The chosen size is not smaller than the video without its black bars.": "الحجم المختار ليس أصغر من الفيديو بدون أشرطته السوداء.",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "تم حساب درجته المحفوظة بأشرطة سوداء مختلفة: ستُحسب من جديد في التشغيل التالي.",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\nلم يُعثر على GPU مدعوم، لذا تُحسب على المعالج: نحو 0.35 ثانية لكل إطار 4K للمقياسين معًا، ونصف ذلك لـ SSIMULACRA2 وحده، على معالج بـ 24 نواة، لذا يستغرق الفيلم ساعات كثيرة (التقديرات أعلاه تفترض معالجًا مثل الذي قيست عليه). اضبط نطاقًا لتقييم جزء فقط من الفيديوهات.\n\nالحساب على أي حال؟",

@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "Rozsah potřebuje snímkové frekvence videí, které nejsou známy.",
   "The range starts after the end of one of the videos.": "Rozsah začíná po konci jednoho z videí.",
   "The range contains no frame of the videos.": "Rozsah neobsahuje žádný snímek videí.",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "Rozsah neobsahuje žádný ze snímků, které podvzorkování hodnotí (každý {step}. snímek, počítáno od prvního snímku videa).",
   "The chosen size is not smaller than the video without its black bars.": "Zvolená velikost není menší než video bez černých pruhů.",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "Jeho uložené skóre vzniklo s jinými černými pruhy: při dalším spuštění se vypočítá znovu.",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\nNebylo nalezeno žádné podporované GPU, proto se počítají na CPU: asi 0,35 s na snímek 4K pro obě metriky a polovina pro samotné SSIMULACRA2, na CPU s 24 jádry, takže film trvá mnoho hodin (odhady výše předpokládají CPU jako ten, na kterém byly změřeny). Nastavte rozsah, chcete-li hodnotit jen část videí.\n\nPřesto spočítat?",

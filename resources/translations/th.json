@@ -1174,6 +1174,7 @@
   "A range needs the videos' frame rates, which are not known.": "ช่วงต้องใช้อัตราเฟรมของวิดีโอ ซึ่งไม่ทราบค่า",
   "The range starts after the end of one of the videos.": "ช่วงเริ่มหลังจุดสิ้นสุดของวิดีโอหนึ่ง",
   "The range contains no frame of the videos.": "ช่วงนี้ไม่มีเฟรมใดของวิดีโอเลย",
+  "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's first).": "ช่วงนี้ไม่มีเฟรมใดที่การสุ่มตัวอย่างให้คะแนนเลย (ทุก {step} เฟรม นับจากเฟรมแรกของวิดีโอ)",
   "The chosen size is not smaller than the video without its black bars.": "ขนาดที่เลือกไม่เล็กกว่าวิดีโอเมื่อไม่รวมแถบสีดำ",
   "Its saved score was made with other black bars: it is calculated again on the next run.": "คะแนนที่บันทึกไว้คำนวณด้วยแถบดำอื่น จะคำนวณใหม่ในการทำงานครั้งถัดไป",
   "\n\nNo supported GPU was found, so they are calculated on the CPU: about 0.35 s per 4K frame for both, and half that for SSIMULACRA2 alone, on a 24-core CPU, so a film takes many hours (the estimates above assume a CPU like the one used to measure them). Set a range to score only a part of the videos.\n\nCalculate anyway?": "\n\nไม่พบ GPU ที่รองรับ จึงคำนวณบน CPU: ประมาณ 0.35 วินาทีต่อเฟรม 4K สำหรับทั้งสอง และครึ่งหนึ่งสำหรับ SSIMULACRA2 อย่างเดียว บน CPU 24 คอร์ ภาพยนตร์หนึ่งเรื่องจึงใช้เวลาหลายชั่วโมง (ค่าประมาณข้างต้นสมมติ CPU แบบเดียวกับที่ใช้วัด) ตั้งค่าช่วงเพื่อให้คะแนนเฉพาะบางส่วนของวิดีโอ\n\nคำนวณต่อหรือไม่",
