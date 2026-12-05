@@ -243,7 +243,7 @@ std::optional<std::string> stream_fingerprint(const std::filesystem::path& file,
     }
     const std::string name = ascii_lower(codec);
     if (name == "rawvideo") {
-        return std::nullopt;  // raw pictures (a .yuv file), whose scores are not saved: nothing to read
+        return std::string();  // raw pictures (a .yuv or .y4m file): no coded stream to read or match
     }
     const std::vector<std::string> command = stream_fingerprint_command(file, codec, ffmpeg, packets);
     platform::ProcessOutput out;

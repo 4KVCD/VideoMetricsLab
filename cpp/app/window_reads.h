@@ -121,11 +121,12 @@ struct LookupAnswers {
     // For every row whose lookup includes CVVDP, so that none found clears
     // what was found before.
     std::function<void(const OtherDisplaysFound& found)> other_displays_found = {};
-    // A row whose test video began as a saved comparison's did, with the
-    // same reference and settings: only reading its whole stream tells
-    // whether it is that encode remuxed (a lookup without whole_streams).
+    // A row whose test video, or reference, may be a saved comparison's
+    // remuxed: only reading its whole stream tells (a lookup without
+    // whole_streams).
     std::function<void(const QString& path)> stream_check_wanted = {};
-    // A row's whole test stream is being read (a lookup with whole_streams).
+    // A file's whole stream is being read for a row (a lookup with
+    // whole_streams): `path` the file's, the row's test video or its reference.
     std::function<void(const QString& path)> stream_check_started = {};
 };
 

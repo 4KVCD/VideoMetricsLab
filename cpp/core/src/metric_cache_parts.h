@@ -57,11 +57,11 @@ bool is_auto_perceptual(const MetricRequestSpec& spec);
 
 // Writes a comparison folder's identity.json: each file's path identity and
 // sampled_file_hash, the reference's video_fingerprint (where a
-// fingerprinter is set), the frame rate the test video was read at
-// (`recipe`'s) and its stream_fingerprint, of its first packets and of all
-// of them, where those were read already (record_test_stream reads them),
-// for recipe_directory to recognise them by when their paths change or the
-// test stream is remuxed. With `only_if_missing`, a folder that has one
+// fingerprinter is set) and its whole stream_fingerprint, the frame rate the
+// test video was read at (`recipe`'s) and its stream_fingerprint, of its
+// first packets and of all of them, the streams where they were read already
+// (record_streams reads them), for recipe_directory to recognise them by
+// when their paths change or they are remuxed. With `only_if_missing`, a folder that has one
 // keeps it.
 void record_identity(const std::filesystem::path& directory, const std::filesystem::path& source,
                      const std::filesystem::path& distorted, const ComparisonRecipe& recipe,

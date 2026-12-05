@@ -589,11 +589,13 @@ R"(  --no-gpu-decode       decode the videos on the CPU
   --recalculate         calculate every metric again instead of using saved
                         scores
   --test-remuxes {on,off}
-                        on: read each test video calculated once more after
-                        the run, so that a remux of it (raw, MKV, MP4) keeps
-                        its saved scores, and check a video whose stream
-                        begins as a saved one's by reading its stream; off:
-                        neither (default: the app's, off unless changed)
+                        on: read each test video calculated, and its
+                        reference, once more after the run, so that a remux
+                        of either (raw, MKV, MP4) keeps its saved scores,
+                        and check a video whose stream begins as a saved
+                        one's, or a reference whose pictures match, by
+                        reading its stream; off: neither (default: the
+                        app's, off unless changed)
   --bitrate-stats {on,off}
                         on: read the bitrate of each video compared and of
                         its reference, as the Bitrate Viewer does (its saved

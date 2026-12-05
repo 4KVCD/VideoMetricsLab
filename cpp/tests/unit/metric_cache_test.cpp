@@ -1886,8 +1886,10 @@ TEST(MetricCache, FilesAreKnownByTheirContent) {
 
 // The saved scores of files whose paths changed: a renamed or copied test
 // video or reference (their sampled hashes), a remuxed reference (its video
-// fingerprint, asked only once the test video matched); another reference
-// is not taken for it. The result has the files' paths as they are now,
+// fingerprint, asked only once the test video matched, then its whole
+// stream, recorded after the save); another reference is not taken for it,
+// nor one with the same five pictures and another stream (a master exported
+// again with a few frames changed: it took the first one's scores). The result has the files' paths as they are now,
 // its videos' details too (Video Compare decodes those, and a run file
 // exported from the row keeps them).
 TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
@@ -1929,10 +1931,31 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     EXPECT_EQ(copied->first.distorted_info.path, folder / "t renamed.mkv");
     EXPECT_EQ(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
 
-    // A remuxed reference: other bytes, the same stream.
+    // A remuxed reference: other bytes, the same stream. Not by its five
+    // pictures alone: only once its stream is recorded (record_streams, after
+    // the save, with streams read), and read whole by a lookup allowed to.
     touch(folder / "remux.mp4", std::string(5100, 'm'));
     const int before = fingerprinted;
-    ASSERT_TRUE(load("remux.mp4", "t.mkv"));
+    EXPECT_FALSE(load("remux.mp4", "t.mkv"));
+    set_stream_fingerprinter([](const std::filesystem::path& file, int,
+                                const CancelToken&) -> std::optional<std::string> {
+        const std::string name = platform::path_text(file.filename());
+        return name == "re-exported.mkv" ? std::string("another stream") : std::string("the reference's stream");
+    });
+    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
+    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
+    EXPECT_EQ(nlohmann::json::parse(*platform::read_file(saved / "identity.json"))["source"]["stream"],
+              "the reference's stream");
+    EXPECT_FALSE(load("remux.mp4", "t.mkv"));  // a lookup that may not read whole streams
+    EXPECT_TRUE(take_whole_stream_wanted());
+    {
+        const StreamReads whole(CancelToken(), true);
+        ASSERT_TRUE(load("remux.mp4", "t.mkv"));
+        // The same five pictures, another stream: not this comparison's.
+        touch(folder / "re-exported.mkv", std::string(5100, 'e'));
+        EXPECT_FALSE(load("re-exported.mkv", "t.mkv"));
+    }
     EXPECT_GT(fingerprinted, before);
 
     // Another reference: not this comparison's.
@@ -1973,6 +1996,7 @@ TEST(MetricCache, ScoresFollowRenamedAndRemuxedFiles) {
     std::filesystem::remove_all(saved);
     EXPECT_NE(recipe_directory(cache, folder / "s copy.mkv", folder / "t renamed.mkv", request.recipe), saved);
     set_video_fingerprinter(nullptr);
+    set_stream_fingerprinter(nullptr);
 }
 
 // The lookups for files renamed, moved or remuxed take what each folder
@@ -2034,12 +2058,22 @@ TEST(MetricCache, LookupsByContentReadTheIndex) {
 // copy is time on a disk, and these tests only read what it made.
 class SameFilesSaved {
 public:
-    // As the lookups' tests take videos' streams: the remux holds s.mkv's.
+    // As the lookups' tests take videos' pictures and streams: the remux
+    // holds s.mkv's.
     static void fingerprint_videos() {
         set_video_fingerprinter([](const std::filesystem::path& file, const CancelToken&) -> std::optional<std::string> {
             const std::string name = platform::path_text(file.filename());
             return name == "remux.mp4" ? std::string("s.mkv") : name;
         });
+        set_stream_fingerprinter([](const std::filesystem::path& file, int,
+                                    const CancelToken&) -> std::optional<std::string> {
+            const std::string name = platform::path_text(file.filename());
+            return name == "remux.mp4" ? std::string("s.mkv") : name;
+        });
+    }
+    static void forget_fingerprinters() {
+        set_video_fingerprinter(nullptr);
+        set_stream_fingerprinter(nullptr);
     }
 
     SameFilesSaved() : request_(request_from(stored_)) {
@@ -2051,6 +2085,8 @@ public:
         a = platform::path_text(store("s.mkv", "t.mkv").filename());
         const std::string c = platform::path_text(store("s2.mkv", "t.mkv").filename());
         const std::filesystem::path d = store("s.mkv", "g.mkv");
+        // The streams recorded after the saves (the remux is known by its reference's).
+        record_streams(cache, folder / "t.mkv");
         // Saved before identity.json was recorded, its two files moved since
         // (a move keeps their sizes and times): known by its folder's name.
         touch(folder / "s3.mkv", std::string(5300, '3'));
@@ -2084,7 +2120,7 @@ public:
         files = copy("files", false);
         held = copy("held", true);
         indexed = copy("indexed", true);
-        set_video_fingerprinter(nullptr);
+        forget_fingerprinters();
     }
 
     std::vector<std::string> expected() const {
@@ -2097,6 +2133,7 @@ public:
     // What the lookups (the first `count` of them) find in `base`.
     std::vector<std::string> found_in(const std::filesystem::path& base, std::size_t count = SIZE_MAX) const {
         std::vector<std::string> found;
+        const StreamReads whole_streams(CancelToken(), true);
         for (std::size_t i = 0; i < count && i < lookups_.size(); ++i) {
             const Lookup& lookup = lookups_[i];
             const std::filesystem::path at = recipe_directory(base, lookup.source, lookup.distorted, request_.recipe);
@@ -2149,7 +2186,7 @@ protected:
         saved = nullptr;
     }
     void SetUp() override { SameFilesSaved::fingerprint_videos(); }
-    void TearDown() override { set_video_fingerprinter(nullptr); }
+    void TearDown() override { SameFilesSaved::forget_fingerprinters(); }
     static SameFilesSaved* saved;
 };
 SameFilesSaved* SavedLookups::saved = nullptr;
@@ -2483,22 +2520,24 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     // The save reads no stream: recorded after it, once.
     EXPECT_EQ(heads + wholes, 0);
     EXPECT_FALSE(identity_of()["distorted"].contains("stream"));
-    EXPECT_TRUE(test_stream_wanted(cache, folder / "t.mkv"));
+    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
     const auto saved_time = std::filesystem::last_write_time(saved / "identity.json");
-    EXPECT_TRUE(record_test_stream(cache, folder / "t.mkv"));
-    EXPECT_EQ(wholes, 1);
+    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_EQ(wholes, 2);  // the test video's and its reference's
     // As when the save and the record fall in one tick of the clock files
     // are stamped from (about 16 ms on Windows by default): the file's time
     // does not show the record.
     std::filesystem::last_write_time(saved / "identity.json", saved_time);
-    EXPECT_FALSE(test_stream_wanted(cache, folder / "t.mkv"));
-    EXPECT_FALSE(record_test_stream(cache, folder / "t.mkv"));
-    EXPECT_EQ(wholes, 1);
-    EXPECT_FALSE(test_stream_wanted(cache, folder / "never saved.mkv"));
+    EXPECT_FALSE(streams_wanted(cache, folder / "t.mkv"));
+    EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
+    EXPECT_EQ(wholes, 2);
+    EXPECT_FALSE(streams_wanted(cache, folder / "never saved.mkv"));
     const nlohmann::json identity = identity_of();
     EXPECT_EQ(identity["distorted"]["rate"], "23.98");
     EXPECT_EQ(identity["distorted"]["stream_head"], "A");
     EXPECT_EQ(identity["distorted"]["stream"], "A/a");
+    EXPECT_EQ(identity["source"]["stream"], std::string(5000, 's'));
+    EXPECT_EQ(identity["source"]["stream_format"], stream_fingerprint_format);
     ComparisonRecipe raw = request.recipe;
     raw.test_raw = true;
     EXPECT_FALSE(request.recipe.identity().contains("test_rate"));
@@ -2572,16 +2611,97 @@ TEST(MetricCache, ARemuxedTestStreamKeepsItsScores) {
     const std::filesystem::path old_saved =
         store_result(cache, folder / "s.mkv", folder / "old.mkv", request.recipe, old_result, "old", request.metrics);
     std::filesystem::remove(old_saved / "identity.json");
-    EXPECT_FALSE(test_stream_wanted(cache, folder / "old.mkv"));  // nothing recorded of it yet
+    EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));  // nothing recorded of it yet
     ASSERT_TRUE(load("s.mkv", "old.mkv", request.recipe));
     record_saved_files(cache, folder / "s.mkv", folder / "old.mkv", request.recipe);
-    EXPECT_TRUE(test_stream_wanted(cache, folder / "old.mkv"));
+    EXPECT_TRUE(streams_wanted(cache, folder / "old.mkv"));
     touch(folder / "old.mp4", "O/o|" + std::string(4300, 'p'));
     EXPECT_FALSE(load("s.mkv", "old.mp4", request.recipe));  // its remux, before the stream is read
-    EXPECT_TRUE(record_test_stream(cache, folder / "old.mkv"));
-    EXPECT_FALSE(test_stream_wanted(cache, folder / "old.mkv"));
+    EXPECT_TRUE(record_streams(cache, folder / "old.mkv"));
+    EXPECT_FALSE(streams_wanted(cache, folder / "old.mkv"));
     EXPECT_TRUE(load("s.mkv", "old.mp4", request.recipe));
     set_stream_fingerprinter(nullptr);
+}
+
+// Comparisons saved for the stream tests below, with a stream fingerprinter
+// that counts its whole reads: raw pictures (.y4m) have no stream (empty),
+// broken.mkv cannot be read, any other file's stream is its name.
+struct StreamsSaved {
+    StreamsSaved() {
+        set_stream_fingerprinter([this](const std::filesystem::path& file, int packets,
+                                        const CancelToken&) -> std::optional<std::string> {
+            const std::string name = platform::path_text(file.filename());
+            if (packets == 0) {
+                ++reads[name];
+            }
+            if (name == "broken.mkv") {
+                return std::nullopt;
+            }
+            return name.ends_with(".y4m") ? std::string() : name;
+        });
+    }
+    ~StreamsSaved() { set_stream_fingerprinter(nullptr); }
+    StreamsSaved(const StreamsSaved&) = delete;
+    StreamsSaved& operator=(const StreamsSaved&) = delete;
+
+    std::filesystem::path store(const std::string& source, const std::string& distorted) {
+        if (!std::filesystem::exists(folder / source)) {
+            touch(folder / source, std::string(5000 + source.size(), 's'));
+        }
+        touch(folder / distorted, std::string(4000 + distorted.size(), 't'));
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = folder / source;
+        result.distorted = folder / distorted;
+        return store_result(cache, result.source, result.distorted, request.recipe, result, distorted,
+                            {*request.metric("psnr")});
+    }
+    static nlohmann::json identity_of(const std::filesystem::path& saved) {
+        return nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    }
+
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const std::filesystem::path cache = folder / "cache";
+    const AnalysisRequest request = request_from(stored);
+    std::map<std::string, int> reads;
+};
+
+// A reference's stream is read once for all its comparisons: one another
+// comparison (another process) recorded is taken by the next save and
+// record, not read again.
+TEST(MetricCache, AReferenceStreamRecordedElsewhereIsNotReadAgain) {
+    StreamsSaved saved;
+    const std::filesystem::path first = saved.store("s.mkv", "t1.mkv");
+    nlohmann::json identity = StreamsSaved::identity_of(first);
+    identity["source"]["stream"] = "recorded elsewhere";
+    identity["source"]["stream_format"] = stream_fingerprint_format;
+    touch(first / "identity.json", identity.dump());
+    const std::filesystem::path second = saved.store("s.mkv", "t2.mkv");
+    EXPECT_TRUE(record_streams(saved.cache, saved.folder / "t2.mkv"));
+    EXPECT_EQ(StreamsSaved::identity_of(second)["source"]["stream"], "recorded elsewhere");
+    EXPECT_EQ(saved.reads["s.mkv"], 0);
+    EXPECT_EQ(saved.reads["t2.mkv"], 1);
+}
+
+// Raw pictures (.y4m), reference or test video, have no coded stream: it is
+// recorded as none (empty), and neither is wanted again, nor its
+// identity.json written again. A read that failed is not wanted, nor read,
+// again in this process. Else each save or lookup that found their scores
+// read them (the command line: at every run).
+TEST(MetricCache, AVideoWithNoStreamOrAFailedReadIsNotWantedAgain) {
+    StreamsSaved saved;
+    const std::filesystem::path raw = saved.store("raw.y4m", "raw test.y4m");
+    EXPECT_TRUE(record_streams(saved.cache, saved.folder / "raw test.y4m"));
+    EXPECT_EQ(StreamsSaved::identity_of(raw)["source"]["stream"], "");
+    EXPECT_EQ(StreamsSaved::identity_of(raw)["distorted"]["stream"], "");
+    EXPECT_FALSE(streams_wanted(saved.cache, saved.folder / "raw test.y4m"));
+    EXPECT_FALSE(record_streams(saved.cache, saved.folder / "raw test.y4m"));
+
+    saved.store("broken.mkv", "t4.mkv");
+    EXPECT_TRUE(record_streams(saved.cache, saved.folder / "t4.mkv"));  // the test video's
+    EXPECT_FALSE(streams_wanted(saved.cache, saved.folder / "t4.mkv"));
+    EXPECT_FALSE(record_streams(saved.cache, saved.folder / "t4.mkv"));
+    EXPECT_EQ(saved.reads["broken.mkv"], 1);
 }
 
 // An MP4 cut with an edit list keeps the packets before its first picture
@@ -2616,7 +2736,7 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     const std::filesystem::path cache = folder / "cache";
     const std::filesystem::path saved =
         store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
-    ASSERT_TRUE(record_test_stream(cache, folder / "t.mkv"));
+    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
     nlohmann::json identity = nlohmann::json::parse(std::ifstream(saved / "identity.json"));
     EXPECT_EQ(identity["distorted"]["stream_format"], stream_fingerprint_format);
     const auto load = [&] {
@@ -2634,8 +2754,8 @@ TEST(MetricCache, AStreamRecordedInAnotherFormIsReadAgainAndNotMatched) {
     // changed (a lookup that would take it reads it again where it did: as_read).
     std::filesystem::last_write_time(saved, std::filesystem::last_write_time(saved) + std::chrono::seconds(2));
     EXPECT_FALSE(load());
-    EXPECT_TRUE(test_stream_wanted(cache, folder / "t.mkv"));
-    EXPECT_TRUE(record_test_stream(cache, folder / "t.mkv"));
+    EXPECT_TRUE(streams_wanted(cache, folder / "t.mkv"));
+    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
     EXPECT_TRUE(load());
     set_stream_fingerprinter(nullptr);
 }
@@ -2671,9 +2791,9 @@ TEST(MetricCache, TestVideosAreReadOnlyWhileRecognisingRemuxesIsOn) {
             .has_value();
     };
     set_stream_fingerprinter(nullptr);  // off
-    EXPECT_FALSE(record_test_stream(cache, folder / "t.mkv"));
+    EXPECT_FALSE(record_streams(cache, folder / "t.mkv"));
     set_stream_fingerprinter(reader);  // turned on
-    EXPECT_TRUE(record_test_stream(cache, folder / "t.mkv"));
+    EXPECT_TRUE(record_streams(cache, folder / "t.mkv"));
     EXPECT_TRUE(load());
     set_stream_fingerprinter(nullptr);  // off again: the remux's stream, read, is not used
     EXPECT_FALSE(load());

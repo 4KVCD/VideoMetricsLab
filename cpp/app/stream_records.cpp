@@ -85,11 +85,10 @@ void StreamRecords::record_all() {
             }
             return;
         }
-        if (started) {
-            started(next.second);
-        }
         try {
-            record_test_stream(next.first, next.second, cancel);
+            // Each file named as its stream is read: the test video, or its
+            // reference (minutes for a long one).
+            record_streams(next.first, next.second, cancel, started);
         } catch (const std::exception&) {
             // A background boundary: a record only, the scores are saved.
         }

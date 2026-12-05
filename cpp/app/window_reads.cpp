@@ -8,6 +8,7 @@
 #include "resolved_paths.h"
 #include "vml/metric_cache.h"
 #include "vml/platform/system.h"
+#include "window_helpers.h"
 
 namespace vml::app {
 
@@ -61,11 +62,12 @@ void look_up_row(const SavedScoresLookup& lookup, const QString& path, const Loo
     // The token first: a file replaced during a long read gives another,
     // and the window refuses the scores found under the old one.
     const std::string token = lookup_token(lookup.source, query.identity, request);
-    // A remux's test stream read to know it by stops with the lookup; a
-    // whole one is read only where this lookup is for that.
-    const StreamReads stream_reads(cancel, lookup.whole_streams, [&](const std::filesystem::path&) {
+    // A remux's stream read to know it by stops with the lookup; a whole one
+    // is read only where this lookup is for that, and named: the row's test
+    // video, or its reference.
+    const StreamReads stream_reads(cancel, lookup.whole_streams, [&](const std::filesystem::path& file) {
         if (answers.stream_check_started) {
-            post([call = answers.stream_check_started, path] { call(path); });
+            post([call = answers.stream_check_started, read = text_of(file)] { call(read); });
         }
     });
     take_whole_stream_wanted();  // none of an earlier row's

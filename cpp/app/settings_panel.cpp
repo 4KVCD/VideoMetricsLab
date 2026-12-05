@@ -455,8 +455,9 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                        "each test video once more after its scores are saved, as long as reading the file takes (a "
                        "few minutes for a film on a network share), in the background and never during a run; and "
                        "a video whose stream begins as a scored one's is read whole to tell whether it is that "
-                       "video, after the other videos' saved scores are found.\n\nA remuxed reference is always "
-                       "recognized: this is about test videos.\n\nOff: test videos are known by their files only."),
+                       "video, after the other videos' saved scores are found.\n\nA remuxed reference is recognized "
+                       "the same way: its stream is read once too, after its first scores are saved.\n\nOff: videos "
+                       "are known by their files only, and a remuxed reference is scored again."),
                app::tr("Keeps a test video's saved scores after it's remuxed (its raw stream into an MKV, an MKV into "
                        "an MP4), so it isn't scored again when added from the Videos tab, a drop or the command "
                        "line: it's known by its pictures, not its file. For that, each test video is read once more "

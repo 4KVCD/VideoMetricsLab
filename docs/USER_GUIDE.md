@@ -1105,7 +1105,7 @@ $run.videos[0].metrics.vmaf.score
 | `--threads N` | libvmaf threads. Left out: automatic. |
 | `--frame-counts on\|off` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. on: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; off: don't. `check` and `skip`, the words it took before, are on and off. Default: **Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames**. |
 | `--recalculate` | Ignore saved scores. |
-| `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (off unless changed). |
+| `--test-remuxes on\|off` | On: read each test video calculated, and its reference, once more after the run, so that a remux of either keeps its saved scores, and read a video whose stream begins as a saved one's, or a reference whose pictures match, to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (off unless changed). |
 | `--bitrate-stats on\|off` | On (the default): after the run, read the bitrate of each test video compared and of its reference, as the Bitrate Viewer does (from the bitrate saved with the scores where it was read before, else from the file's packets, then saved), for the bitrate statistics that `--json`, `--score-summary` and `--run-dir` write. Off: don't; they are `null`. Read only when one of those is given. |
 | `--difference` | With exactly two test videos: the first minus the second as well, frame by frame (CVVDP second by second), paired as **Difference** in Metric Graphs pairs them. The tables end with a difference table (Score: the two scores subtracted; Mean, Min, Max: of the frames' differences; Paired: the frames, or seconds, both have), the JSON gets a `difference` section, and with `--csv` it is written as `<first>_minus_<second>.csv` (the files' names). |
 | `--csv FOLDER` | Write each video's per-frame scores as `<video>.csv`, as the window's per-frame scores export writes them. |
@@ -2200,20 +2200,24 @@ fill missing metrics.
 
 Saved scores follow the files, not their names or folders. A file renamed,
 moved or copied is recognised by its content: its size and samples of its
-bytes from the start, the end and between (a few megabytes read). A
-reference remuxed into another container (MKV, MP4, with any other tracks)
-is recognised by its video stream: its codec, picture size, frame rate,
-colour and length, and five pictures decoded from it. The reference's
-stream is only looked at when the test video has saved scores, so a new
-encode costs nothing to look up. A remux that changes the stream's colour
-tags, or a re-encode, is another video and is scored again. Scores found
-this way belong to the files where they are now: Video Compare plays those,
-and a run file exported from the row names them.
+bytes from the start, the end and between (a few megabytes read). Scores
+found this way belong to the files where they are now: Video Compare plays
+those, and a run file exported from the row names them.
 
 With **Settings > Storage > Reading videos > Recognize scored test videos even
 after they're remuxed** (off by default; the command line's `--test-remuxes
-on`), a test video
-remuxed (its raw stream, `.264`, `.265`, `.266` or `.obu`, muxed into MKV or
+on`), a reference remuxed into another container (MKV, MP4, with any other
+tracks) keeps its scores: the comparisons it may be in are found by its codec,
+picture size, frame rate, colour and length and five pictures decoded from it,
+and one is taken only where the reference's whole stream is the one recorded
+when its scores were saved (a master re-exported with a few frames changed
+shares the five pictures, not the stream). The reference is only looked at
+when the test video has saved scores, so a new encode costs nothing to look
+up; it is read whole once, after its first scores are saved, as a test video
+is (below). A remux that changes the stream's colour tags, or a re-encode, is
+another video and is scored again; so is a remuxed reference whose scores
+were saved before its stream was recorded, or with the setting off. A test
+video remuxed (its raw stream, `.264`, `.265`, `.266` or `.obu`, muxed into MKV or
 MP4 with its audio, an MKV remuxed to MP4, a title tag edited) keeps its scores
 too, with the same reference and settings, read at the same frame rate. It
 is recognised by its coded pictures, byte for byte: any re-encode, even of
@@ -2228,14 +2232,16 @@ for a 4 GB film on a network share):
 
 Looking a new encode up reads only its first packets. A video whose first
 packets and reference match a saved comparison's (a remux, or an encode
-redone in later scenes only) is read whole to tell which: in the app after
+redone in later scenes only) is read whole to tell which, as is a reference
+whose five pictures match: in the app after
 the other videos' saved scores are shown, on the status line, and given up
 when a run starts (the video is calculated); on the command line before
 the run, said first. A test video whose colour tags were changed is read
 with another colour and is scored again, as a reference is. A test video
-recorded by an older version is read once more, as after a save, before a
-remux of it is recognised. Off, nothing reads test streams, and test videos are
-recognised by their files only.
+recorded by an older version is read once more (with its reference, where
+that is still where it was), as after a save, before a remux of it is
+recognised. Off, nothing reads streams, and videos are recognised by their
+files only.
 
 Settings and the default cache are under `~/.videometricslab/`. Back up that
 folder before maintenance; changing checkout should not require clearing it.
