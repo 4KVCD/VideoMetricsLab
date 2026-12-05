@@ -96,6 +96,22 @@ QSize default_window_size(const QScreen* screen) {
     return preferred.boundedTo(QSize(room.width() * 9 / 10, room.height() * 9 / 10));
 }
 
+// The window, not yet shown, fitted inside the room of the screen its
+// centre is on (the main screen where that is on none), so that a place or
+// size from another screen or DPI never opens it partly off screen.
+void fit_on_its_screen(QWidget& window) {
+    QScreen* screen = QGuiApplication::screenAt(window.geometry().center());
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        return;
+    }
+    const QRect fitted = fit_inside(window.geometry(), screen->availableGeometry());
+    window.resize(fitted.size());
+    window.move(fitted.topLeft());
+}
+
 // What is wrong with FFmpeg, one text each.
 QStringList tool_problems(const ToolsStatus& status) {
     QStringList problems;
@@ -239,6 +255,8 @@ MainWindow::MainWindow(Settings settings, Session& session)
         // its corner kept.
         setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
         resize(default_window_size(screen()));
+        fit_on_its_screen(*this);  // the default size kept a corner near an edge past it
+        fit_frame_due_ = true;
     } else if (read && size && !position) {
         // At its size (maximized if it was), centred in the main screen's room.
         const Qt::WindowStates state = windowState();
@@ -247,6 +265,8 @@ MainWindow::MainWindow(Settings settings, Session& session)
             setScreen(room);
             move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
         }
+        fit_on_its_screen(*this);  // a size from a larger screen: its title bar above the top
+        fit_frame_due_ = true;
         setWindowState(state);
     }
     if (!read) {
@@ -1387,6 +1407,13 @@ void MainWindow::setVisible(bool visible) {
 #ifdef _WIN32
     if (visible && title_bar_ != nullptr) {
         title_bar_->apply_place();
+    }
+    // After the title bar's own work on its frame, queued as it was shown
+    // (TitleBar::attach): the frame Windows draws, without its invisible
+    // border, inside the screen's work area.
+    if (visible && fit_frame_due_) {
+        fit_frame_due_ = false;
+        QTimer::singleShot(0, this, [this] { fit_shown_frame(this); });
     }
 #endif
 }

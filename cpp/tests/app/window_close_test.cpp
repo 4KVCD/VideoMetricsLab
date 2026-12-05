@@ -1,7 +1,7 @@
 // Closing the window (MainWindow::closeEvent): with the Settings tab never
 // opened, whose panel is built only when first wanted (settings_panel()), so
 // the close has none to save a pending edit of; and with no run, held by
-// slow work.
+// slow work. And where the window opens again: inside the screen.
 #include <QApplication>
 #include <QTest>
 
@@ -14,6 +14,7 @@
 #include "main_window.h"
 #include "settings_panel.h"
 #include "test_session.h"
+#include "window_helpers.h"
 
 namespace vml::app {
 
@@ -114,6 +115,21 @@ TEST_F(WindowCloseUnseen, ShownAgainWhenSlowWorkOutlastsTheLimit) {
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread
     close_pass();  // the next pass, without waiting for its timer
     EXPECT_FALSE(window_->isVisible());
+}
+
+// A window from a place or size remembered on its own (the other not):
+// fitted inside the screen's room, so it never opens partly off it.
+TEST(WindowPlace, FitsInsideTheScreen) {
+    const QRect room(0, 0, 1920, 1040);  // a 1080p screen less its taskbar
+    const QRect inside(200, 120, 1440, 900);
+    EXPECT_EQ(fit_inside(inside, room), inside);  // already inside: unchanged
+    // Closed near the right edge, opened at a larger default size: moved in.
+    EXPECT_EQ(fit_inside(QRect(1500, 100, 1440, 900), room), QRect(480, 100, 1440, 900));
+    // A size from a larger screen, centred: made the room's size first.
+    EXPECT_EQ(fit_inside(QRect(-320, -200, 2560, 1440), room), room);
+    // On a second screen left of the main one, with its own origin.
+    const QRect left(-2560, 0, 2560, 1400);
+    EXPECT_EQ(fit_inside(QRect(-300, 50, 1440, 900), left), QRect(-1440, 50, 1440, 900));
 }
 
 }  // namespace

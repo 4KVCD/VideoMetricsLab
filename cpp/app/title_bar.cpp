@@ -3,6 +3,7 @@
 #include "i18n.h"
 #include "progress_panel.h"
 #include "theme.h"
+#include "window_helpers.h"
 
 #include <QAbstractButton>
 #include <QActionGroup>
@@ -515,6 +516,39 @@ void TitleBar::attach() {
             handle->installEventFilter(this);
             QTimer::singleShot(500, this, [this] { uncloak(); });
         });
+    }
+}
+
+QRect frame_fitted(const QRect& outer, const QRect& visible, const QRect& work) {
+    const QRect fitted = fit_inside(visible, work);
+    return {outer.left() + fitted.left() - visible.left(), outer.top() + fitted.top() - visible.top(),
+            outer.width() - (visible.width() - fitted.width()), outer.height() - (visible.height() - fitted.height())};
+}
+
+void fit_shown_frame(QWidget* window) {
+    const HWND hwnd = hwnd_of(window);
+    if (hwnd == nullptr || IsZoomed(hwnd) || IsIconic(hwnd) || window->isFullScreen()) {
+        return;
+    }
+    // All in physical pixels: the app is per-monitor DPI aware.
+    RECT outer{};
+    RECT seen{};
+    if (!GetWindowRect(hwnd, &outer) ||
+        FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &seen, sizeof(seen)))) {
+        return;
+    }
+    MONITORINFO screen{};
+    screen.cbSize = sizeof(screen);
+    const POINT centre{(seen.left + seen.right) / 2, (seen.top + seen.bottom) / 2};
+    if (!GetMonitorInfoW(MonitorFromPoint(centre, MONITOR_DEFAULTTOPRIMARY), &screen)) {
+        return;
+    }
+    const auto rect = [](const RECT& r) { return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top); };
+    const QRect before = rect(outer);
+    const QRect after = frame_fitted(before, rect(seen), rect(screen.rcWork));
+    if (after != before) {
+        SetWindowPos(hwnd, nullptr, after.x(), after.y(), after.width(), after.height(),
+                     SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
 

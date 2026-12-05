@@ -1036,6 +1036,10 @@ private:
     bool run_active_ = false;
     int run_number_ = 0;  // counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active)
     bool defaults_changed_in_run_ = false;  // Settings' defaults changed during a run: applied as it ends
+    // A place or size remembered on its own was fitted inside the screen
+    // before the window had its frame: fitted again, by its frame, once it
+    // is first shown (setVisible).
+    bool fit_frame_due_ = false;
     bool closing_ = false;
     // Closing with no run to stop: the window is invisible while the app's own work winds down (closeEvent).
     bool closing_unseen_ = false;

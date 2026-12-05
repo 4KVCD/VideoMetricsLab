@@ -132,6 +132,16 @@ std::optional<WindowPlace> place_from_text(const std::string& text);
 // adds `frame` on each side (the window's rect less its client area).
 QRect outer_for_client(const QRect& client, const QMargins& frame);
 
+// A window's rect (`outer`, as GetWindowRect gives it) moved, and made
+// smaller first, so that what is seen of it (`visible`, without Windows'
+// invisible resize border) lies inside `work`, a screen's work area. The
+// invisible border is kept around it: fitting the outer rect would leave
+// a gap at the edge.
+QRect frame_fitted(const QRect& outer, const QRect& visible, const QRect& work);
+// The shown window, not maximized or minimized, fitted so (frame_fitted) in
+// the work area of the screen its centre is on.
+void fit_shown_frame(QWidget* window);
+
 class TitleBar : public QWidget {
 public:
     // Whether the window can have the app's title bar: Windows, VML Modern

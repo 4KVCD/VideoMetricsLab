@@ -123,6 +123,24 @@ TEST(TitleBar, PlaceKeepsTheWindowWhereItWasClosed) {
     }
 }
 
+// A window opened with one "Remember" setting on is fitted by what is seen
+// of it: Windows' invisible border (7 px at the sides and bottom here) may
+// lie past the work area's edge, the frame drawn may not. A 1920x1200
+// screen with its taskbar below 1152.
+TEST(TitleBar, FrameFittedByWhatIsSeen) {
+    const QRect work(0, 0, 1920, 1152);
+    const QMargins border(7, 0, 7, 7);
+    const auto fitted = [&](const QRect& visible) {
+        return frame_fitted(visible.marginsAdded(border), visible, work).marginsRemoved(border);
+    };
+    // Seen 8 px behind the taskbar: moved up by that, the border below kept.
+    EXPECT_EQ(fitted(QRect(479, 260, 1434, 900)), QRect(479, 252, 1434, 900));
+    // Seen flush with the right edge, its border past it: left as it is.
+    EXPECT_EQ(fitted(QRect(486, 252, 1434, 900)), QRect(486, 252, 1434, 900));
+    // Larger than the work area: its size, then inside.
+    EXPECT_EQ(fitted(QRect(-10, 0, 2000, 1200)), work);
+}
+
 }  // namespace
 }  // namespace vml::app
 
