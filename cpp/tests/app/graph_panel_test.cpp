@@ -714,6 +714,17 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     EXPECT_EQ(readout_panel(vmaf).geometry().top(), home.top());
     move_to(QPoint(middle_wide.x(), area_wide.bottom() - 2));  // off its own place
     EXPECT_EQ(readout_panel(vmaf).geometry(), home);
+    // A flip moves the panel and never resizes it: measured again, the same
+    // text can come out a pixel apart (fractional advances, as on macOS), and
+    // the panel came back a pixel off its home. A panel a pixel narrower than
+    // its text measures stands in for that here.
+    readout_panel(vmaf).setGeometry(home.adjusted(0, 0, -1, 0));
+    const QRect narrower = readout_panel(vmaf).geometry();
+    move_to(narrower.center());
+    EXPECT_GT(readout_panel(vmaf).geometry().center().x(), middle_wide.x());
+    EXPECT_EQ(readout_panel(vmaf).geometry().size(), narrower.size());
+    move_to(QPoint(middle_wide.x(), area_wide.bottom() - 2));
+    EXPECT_EQ(readout_panel(vmaf).geometry(), narrower);
     // From a lower corner: to the other side, at its own height.
     panel.set_readout_style({.compact = true, .corner = Corner::lower_right, .flip = true});
     vmaf.show_frame(5, entries(panel));
