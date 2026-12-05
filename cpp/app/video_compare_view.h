@@ -158,6 +158,10 @@ public:
     bool plays_with_ffmpeg() const { return pool_active_; }
     // Whether playing was asked for (it may still be buffering).
     bool playback_requested() const { return wanted_playing_; }
+    // Whether a video shown has ended at the frame shown, whatever its
+    // stated length (an estimate where the file states no count): the end
+    // of playback, as the last frame of the shortest video is.
+    bool shown_video_ended() const;
     // The position shown, in ms from the first frame.
     int position() const;
     // The decoders still running, those stopping included.

@@ -267,6 +267,24 @@ TEST_F(NativePoolTest, TheEndIsSaidAsPlaybackEnded) {
     EXPECT_EQ(last_status(*view_).toStdString(), "Playback ended");
 }
 
+// A video that ends 3 frames before its stated length, played natively: Play
+// after its end starts again from the first frame. The position was short of
+// the stated end, so Play went on from there, and the next tick, the pool
+// still ended, paused again: every Play undone until a seek.
+TEST_F(NativePoolTest, PlayAfterAVideoEndedShortOfItsStatedLengthStartsAgain) {
+    pool_ = make_pool(1, true);
+    set_frame(*pool_, 247);  // its last frame: 3 before the stated 250
+    set_ended(*pool_);
+    native_tick(*view_);
+    ASSERT_FALSE(view_->playback_requested());
+    EXPECT_TRUE(view_->shown_video_ended());
+    view_->set_playing(true);
+    EXPECT_EQ(view_->position(), 0);
+    EXPECT_FALSE(view_->shown_video_ended());
+    native_tick(*view_);
+    EXPECT_TRUE(view_->playback_requested());
+}
+
 // Play and Pause: the status saying so, with its details, comes before
 // playing_changed, as the frame line reads both from it (it waited for the
 // next tick, which said nothing if its text was the one said last).

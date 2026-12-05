@@ -747,11 +747,18 @@ void FrameComparePanel::restart_loop_at_end() {
     // that playback is stopped, which called this again, and again, until the
     // stack ran out (the frame shown is still the last until the jump lands).
     if (restarting_loop_ || !loop_checkbox->isChecked() || user_paused_ || !on_screen_ || video_view == nullptr ||
-        current_entry() == nullptr || frame_ < last_frame()) {
+        current_entry() == nullptr) {
+        return;
+    }
+    const long long first = loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps);
+    // Stopped at the tab's last frame, or where a video shown ended short of its stated length (the loop's end
+    // then past it, follow_loop never jumped back): it played once and stopped. A loop starting at or past
+    // that end would only end again there.
+    if (frame_ < last_frame() && !(video_view->shown_video_ended() && first < frame_)) {
         return;
     }
     restarting_loop_ = true;
-    loop_jump_to(loop_start(loop_centre_, loop_before_spin->value(), current_entry()->comparison.fps));
+    loop_jump_to(first);
     video_view->set_playing(true);
     restarting_loop_ = false;
 }

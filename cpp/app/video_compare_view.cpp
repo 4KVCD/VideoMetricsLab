@@ -691,8 +691,11 @@ void VideoCompareView::set_position(int position_ms) {
 }
 
 void VideoCompareView::set_playing(bool playing) {
-    if (playing && !wanted_playing_ && at_end()) {
-        set_position(0);  // played to the end: again from the start, not stuck on the last frame
+    if (playing && !wanted_playing_ && (at_end() || shown_video_ended())) {
+        // Played to the end: again from the start, not stuck on the last frame. The end is also where a video
+        // shown ended short of its stated length (an estimated count): Play there was undone at every tick
+        // (native), or waited for frames that never came (FFmpeg).
+        set_position(0);
     }
 #ifdef VML_NATIVE_PLAYBACK
     if (native_pool_) {
@@ -1163,6 +1166,13 @@ void VideoCompareView::tick() {
     }
     const long long frame = *common;
     if (frame == presented_) {
+        if (wanted_playing_ && shown_video_ended()) {
+            // A video ended short of its stated length: the end, not falling behind ("Playing" and "slower than
+            // real time" for good, the button left on Pause).
+            check_end();
+            pace(true);
+            return;
+        }
         if (wanted_playing_ && target - frame > 2) {
             // The sound must not run far ahead while frames fail to come;
             // it starts again with them, once they keep up.
@@ -1448,10 +1458,38 @@ bool VideoCompareView::at_end() const {
     return shortest && (position() + 0.5) / 1000.0 >= *shortest - 1 / series_.front().fps;
 }
 
+bool VideoCompareView::shown_video_ended() const {
+#ifdef VML_NATIVE_PLAYBACK
+    if (native_pool_) {
+        return native_pool_->ended();
+    }
+#endif
+    // Played with FFmpeg: the source's or the shown test video's decoder has finished (not failed) after a pair
+    // was shown, with no frame newer than it queued or taken.
+    if (!pool_active_ || presented_ < 0) {
+        return false;
+    }
+    for (const std::string& key : {source_key(), "d:" + std::to_string(selected_)}) {
+        const auto worker = pool_.find(key);
+        if (worker == pool_.end() || !ended_.contains(worker->second) || failures_.contains(key)) {
+            continue;
+        }
+        const std::optional<long long> queued = worker->second->latest_frame_number();
+        const auto history = history_.find(key);
+        const bool newer_taken = history != history_.end() && !history->second.empty() &&
+                                 history->second.rbegin()->first > presented_;
+        if ((!queued || *queued <= presented_) && !newer_taken) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void VideoCompareView::check_end() {
-    // Stops playing at the end of the shortest video (this runs only when a
-    // frame is shown).
-    if (wanted_playing_ && at_end()) {
+    // Stops playing at the end of the shortest video, or where a video shown
+    // ended before it (this runs only when a frame is shown, and when no new
+    // pair comes while playing with FFmpeg).
+    if (wanted_playing_ && (at_end() || shown_video_ended())) {
         set_playing(false);
         log_playback("ended");
         status(QStringLiteral("Playback ended"));

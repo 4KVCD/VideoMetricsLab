@@ -126,6 +126,9 @@ protected:
     static void check_audio_ended(VideoCompareView& view) { view.check_audio_ended(); }
     static const std::string& logged_sound(const VideoCompareView& view) { return view.logged_sound_; }
     static bool asking_repeats(const VideoCompareView& view) { return view.repeats_check_ != nullptr; }
+    static bool finished(const VideoCompareView& view, const FakeDecoder& worker) {
+        return view.ended_.contains(const_cast<FakeDecoder*>(&worker));
+    }
 
     // The files asked whether their packets repeat timestamps, by the stand-in that gives no answer (as
     // ffprobe gives none for a file it can't read): shared with the pool's thread that asks.
@@ -342,6 +345,37 @@ TEST_F(PlaybackTest, AFileWithNoAnswerIsAskedOnceALoad) {
     asked = asked_->taken();
     ASSERT_EQ(asked.size(), 4U);
     EXPECT_EQ(asked.back(), folder_ / "source.mkv");
+}
+
+// A test video that ends 3 frames before its stated length (a count estimated from the file's duration, or a
+// scored pair's count raised to it): playback ends at its last frame. Its decoder finished and no new pair came,
+// which was taken for falling behind: "Playing" for good, the button on Pause. Play there starts again from
+// the first frame, as at the stated end.
+TEST_F(PlaybackTest, AVideoEndingBeforeItsStatedLengthEndsPlaybackThere) {
+    const auto view = make_view(1);
+    double now = 100.0;
+    view->clock = [&now] { return now; };
+    view->set_position(9750);  // frame 234 of 240
+    view->set_playing(true);
+    ASSERT_TRUE(wait_until([&view] { return decoders(*view).size() == 2; }));
+    const FramePixels pixels = frame_pixels();
+    FakeDecoder& test_video = decoder(*view, "d:0");
+    decoder(*view, "s:").frames = {{234, pixels}, {235, pixels}, {236, pixels}, {237, pixels}};
+    test_video.frames = {{234, pixels}, {235, pixels}, {236, pixels}};  // its last: 236, not 239
+    test_video.finish();
+    ASSERT_TRUE(wait_until([&view, &test_video] { return finished(*view, test_video); }));
+    tick(*view);
+    ASSERT_EQ(presented(*view), 234);
+    now += 1.0;  // well past the end by the clock
+    tick(*view);
+    ASSERT_EQ(presented(*view), 236);
+    tick(*view);  // no new pair: the end
+    EXPECT_FALSE(view->is_playing());
+    EXPECT_FALSE(view->playback_requested());
+    EXPECT_EQ(last_status(*view).toStdString(), "Playback ended");
+    view->set_playing(true);
+    EXPECT_EQ(view->position(), 0);
+    EXPECT_TRUE(view->playback_requested());
 }
 
 // Play on the last frame starts again from the first frame (Brian
