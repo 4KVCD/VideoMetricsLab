@@ -2387,10 +2387,10 @@ std::vector<std::string> parse_command(const Parser& parser, const std::string& 
     try {
         extras = parse_known(parser, strings, &given);
     } catch (const ArgumentError& error) {
-        throw UsageError(usage + prog + ": error: " + error.message);
+        throw UsageError(usage, prog + ": error: " + error.message);
     }
     if (const std::optional<std::string> broken = broken_rule(command, given, action != nullptr ? *action : "")) {
-        throw UsageError(usage + prog + ": error: " + *broken);
+        throw UsageError(usage, prog + ": error: " + *broken);
     }
     return extras;
 }
@@ -2591,7 +2591,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  if (parsed.compare.name) {
                      if (const std::optional<std::string> wrong =
                              name_template_error(*parsed.compare.name, parsed.compare.batch.has_value())) {
-                         throw UsageError(std::string(compare_usage) + prog + ": error: argument --name: " + *wrong);
+                         throw UsageError(compare_usage, prog + ": error: argument --name: " + *wrong);
                      }
                  }
              } else if (command == "bitrate") {
@@ -2628,8 +2628,7 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
                  const std::string prog = std::string(program) + " stills";
                  command_extras = parse_command(parser, stills_usage, prog, rest, command);
                  if (stills.out.empty()) {  // given, but empty (an unset variable in a script)
-                     throw UsageError(std::string(stills_usage) + prog +
-                                      ": error: the following arguments are required: --out");
+                     throw UsageError(stills_usage, prog + ": error: the following arguments are required: --out");
                  }
              } else if (command == "inspect") {
                  parsed.command = Command::inspect;
@@ -2669,11 +2668,42 @@ Arguments parse_arguments(const std::vector<std::string>& arguments) {
             throw ArgumentError{"unrecognized arguments: " + listed};
         }
     } catch (const ArgumentError& error) {
-        throw UsageError(std::string(top_usage) + program + ": error: " + error.message);
+        throw UsageError(top_usage, std::string(program) + ": error: " + error.message);
     } catch (const Printed& printed) {
         parsed.print_and_exit = printed.text;
     }
     return parsed;
+}
+
+bool progress_jsonl_asked(const std::vector<std::string>& arguments) {
+    if (arguments.empty() || arguments.front() != "compare") {
+        return false;
+    }
+    CompareArguments ignored;
+    const Parser parser = compare_parser(ignored);
+    OptionStrings options;
+    for (const Action& action : parser.actions) {
+        for (const std::string& option : action.option_strings) {
+            options.emplace_back(option, &action);
+        }
+    }
+    const Action* progress = parser.option("--progress");
+    std::optional<std::string> value;  // the last --progress given, as its action would take it
+    for (std::size_t at = 1; at < arguments.size() && arguments[at] != "--"; ++at) {
+        const std::optional<std::vector<OptionTuple>> tuples = parse_optional(options, arguments[at]);
+        if (!tuples || tuples->size() != 1 || tuples->front().action != progress) {
+            continue;  // an argument, another option, or an abbreviation of more than one
+        }
+        if (tuples->front().explicit_argument) {
+            value = tuples->front().explicit_argument;
+        } else if (at + 1 < arguments.size() && arguments[at + 1] != "--" &&
+                   !parse_optional(options, arguments[at + 1])) {
+            value = arguments[++at];
+        } else {
+            value.reset();  // no value: --progress is the error
+        }
+    }
+    return value == "jsonl";
 }
 
 const std::vector<std::string>& command_names() {

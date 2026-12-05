@@ -315,14 +315,28 @@ struct Arguments {
     SettingsArguments settings;
 };
 
-// A wrong command; the message is argparse's (usage, then the error).
+// A wrong command; what() is argparse's message (usage, then the error), and
+// error() the error alone ("VideoMetricsLab-cli compare: error: ...").
 class UsageError : public std::runtime_error {
 public:
-    using std::runtime_error::runtime_error;
+    explicit UsageError(const std::string& error) : std::runtime_error(error), error_(error) {}
+    UsageError(const std::string& usage, const std::string& error)
+        : std::runtime_error(usage + error), error_(error) {}
+    const std::string& error() const { return error_; }
+
+private:
+    std::string error_;
 };
 
 // The arguments, without the program's name. Throws UsageError.
 Arguments parse_arguments(const std::vector<std::string>& arguments);
+
+// Whether `arguments` (as parse_arguments takes them) ask compare for
+// --progress jsonl, read as its parser reads options (abbreviations,
+// --option=value, the last one given), even where they do not parse: a wrong
+// command is then said as a problem event. False for one whose --progress
+// cannot be read itself.
+bool progress_jsonl_asked(const std::vector<std::string>& arguments);
 
 // The commands, in the order the top help lists them.
 const std::vector<std::string>& command_names();

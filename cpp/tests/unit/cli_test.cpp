@@ -1304,6 +1304,30 @@ TEST(CommandLine, TimeoutsStopTheRunOrOneVideo) {
     EXPECT_TRUE(never.jobs.empty());
 }
 
+// A wrong command with --progress jsonl is said as a problem event (main): its
+// --progress is read from the words as the parser reads options, even where
+// they do not parse, and the event's text is the error without the usage.
+TEST(CommandLine, AWrongCommandIsAProblemEventWithProgressJsonl) {
+    const std::vector<std::string> wrong{"compare", "a.mkv", "b.mkv", "--progress", "jsonl", "--subsample", "x"};
+    EXPECT_TRUE(progress_jsonl_asked(wrong));
+    EXPECT_TRUE(progress_jsonl_asked({"compare", "a.mkv", "b.mkv", "--prog=jsonl", "--frames", "banana"}));
+    EXPECT_TRUE(progress_jsonl_asked({"compare", "--progr", "jsonl", "--source-lead", "0:10", "--frames", "0-5"}));
+    EXPECT_FALSE(progress_jsonl_asked({"compare", "a.mkv", "b.mkv", "--progress", "jsonl", "--progress", "text"}));
+    EXPECT_FALSE(progress_jsonl_asked({"compare", "a.mkv", "b.mkv", "--progress", "json"}));  // itself the error
+    EXPECT_FALSE(progress_jsonl_asked({"compare", "a.mkv", "--progress", "--frames", "1-2"}));
+    EXPECT_FALSE(progress_jsonl_asked({"compare", "a.mkv", "b.mkv", "--", "--progress", "jsonl"}));
+    EXPECT_FALSE(progress_jsonl_asked({"bitrate", "a.mkv", "--progress", "jsonl"}));
+    try {
+        parse_arguments(wrong);
+        ADD_FAILURE() << "parsed";
+    } catch (const UsageError& error) {
+        EXPECT_EQ(error.error(),
+                  "VideoMetricsLab-cli compare: error: argument --subsample: invalid parse value: 'x'");
+        EXPECT_TRUE(std::string(error.what()).starts_with("usage: VideoMetricsLab-cli compare"));
+        EXPECT_TRUE(std::string(error.what()).ends_with(error.error()));
+    }
+}
+
 // --timeout ends the command at once outside the run, cancels the run, and
 // does nothing once the results are given (which say it did not time out)
 // or once Ctrl+C has cancelled the run (whose 130 it does not change).
