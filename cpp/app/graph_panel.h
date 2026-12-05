@@ -47,7 +47,6 @@
 
 class QCheckBox;
 class QLabel;
-class QScrollArea;
 class QTableWidget;
 class QTableWidgetItem;
 class QTabWidget;
@@ -286,7 +285,13 @@ private:
     static std::map<std::string, std::optional<double>> other_values(const MetricCurve& curve, int frame,
                                                                       std::size_t index);
     QString readout_missing_frame(const QString& label, int frame) const;
-    void set_hover_text(const QString& text);
+    // The readout's text: its first line (the time or frame), then a line
+    // for each of `videos` videos, then any others (the Δ line).
+    void set_hover_text(const QString& text, std::size_t videos = 0);
+    // hover_text_ as shown: wrapped to the page's width, and, where it is
+    // taller than the plot, cut after the last whole video that fits, with
+    // a line that says how many more there are.
+    QString fitted_readout() const;
     void hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor);
     bool frame_readout(int frame, const std::map<int, SeriesEntry>& entries, bool place_cursor);
     std::size_t find_hover_index(const MetricCurve& curve, double x, double y, double half_window) const;
@@ -324,6 +329,7 @@ private:
     bool highlight_due_ = false;
     std::optional<std::pair<int, int>> selected_frames_;
     QString hover_text_;
+    std::size_t hover_videos_ = 0;  // the videos' lines in it (set_hover_text)
     ReadoutStyle style_{.compact = false, .corner = ReadoutStyle::Corner::upper_left, .flip = false};
     bool flipped_ = false;  // on the side opposite style_.corner's (follow_pointer)
     // What the readout shows, for refresh_readout: nothing (the hint), the
@@ -350,8 +356,7 @@ private:
     ChartWidget* chart_ = nullptr;
     QLabel* no_data_label_ = nullptr;
     ReadoutLabel* hover_label_ = nullptr;
-    QScrollArea* readout_area_ = nullptr;  // hover_label_'s, in readout_panel_
-    QFrame* readout_panel_ = nullptr;      // over the chart, while it reads a frame (place_readout)
+    QFrame* readout_panel_ = nullptr;  // hover_label_'s, over the chart, while it reads a frame (place_readout)
 };
 
 // The line of a run file on Metric Graphs, by the file it was read from:

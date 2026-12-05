@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave."
  },
  "plurals": {
+  "{count} more video not shown": ["Nog {count} video niet getoond", "Nog {count} video's niet getoond"],
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video verwijderd: de bitrate is niet meer bekend.", "{count} video's verwijderd: de bitrate is niet meer bekend."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video niet toegevoegd: beoordeeld over een deel van de lengte, en de bitrate van dat deel is nog niet gelezen.", "{count} video's niet toegevoegd: beoordeeld over een deel van hun lengte, en de bitrates van die delen zijn nog niet gelezen."],

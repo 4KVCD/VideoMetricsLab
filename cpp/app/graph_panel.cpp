@@ -18,7 +18,6 @@
 #include <QPen>
 #include <QPointer>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QTabBar>
 #include <QTableWidget>
@@ -116,6 +115,8 @@ QString pad_right(const QString& text, int width) {
 constexpr int readout_padding = 28;
 // The readout's panel's distance from the plot's edges.
 constexpr int readout_margin = 8;
+// The readout's panel's 1 px edge, each side.
+constexpr int readout_edge = 2;
 
 // The corner on the plot's other side: left for right, the same height.
 ReadoutStyle::Corner across(ReadoutStyle::Corner corner) {
@@ -475,8 +476,10 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     // is monospaced, so that its columns line up. It floats over the chart
     // (readout_panel_, place_readout) only while it reads a frame: how to
     // read the graph is the card's hint (GraphPanel's graph_hint_), and no
-    // row of the card is kept for it. Its width is capped, and it scrolls
-    // where it is taller than the plot (fit_hover_label).
+    // row of the card is kept for it. Its width is capped, and where it is
+    // taller than the plot it shows the videos that fit and says how many
+    // more there are (fitted_readout): it takes no wheel turns or clicks
+    // (ReadoutPanel), so it could not be scrolled.
     hover_label_ = new ReadoutLabel(placeholder_);
     readout_font_ = QFont(QString::fromLatin1(number_font_family));
     readout_font_.setStyleHint(QFont::Monospace);
@@ -485,24 +488,18 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     hover_row->setContentsMargins(0, 0, 0, 0);
     hover_row->addWidget(hover_label_, 0, Qt::AlignTop);
     hover_row->addStretch(1);
-    readout_area_ = new QScrollArea;
-    readout_area_->setFrameShape(QFrame::NoFrame);
-    readout_area_->setWidgetResizable(true);
-    readout_area_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    readout_area_->setFocusPolicy(Qt::NoFocus);  // no Tab stop of its own: the wheel scrolls it
-    // See-through, on the card's colour as the label is: Modern's sheet
-    // gives a scroll area the window's.
+    // See-through, on the card's colour as the label is.
     hover_box->setObjectName("readoutBox");
-    readout_area_->setStyleSheet(
-        QStringLiteral("QScrollArea { background: transparent; } QWidget#readoutBox { background: transparent; }"));
-    readout_area_->viewport()->setAutoFillBackground(false);
+    hover_box->setStyleSheet(QStringLiteral("QWidget#readoutBox { background: transparent; }"));
     hover_box->setAutoFillBackground(false);
-    readout_area_->setWidget(hover_box);
     readout_panel_ = new ReadoutPanel(chart_);
     readout_panel_->setObjectName("readoutPanel");
     auto* panel_layout = new QVBoxLayout(readout_panel_);
     panel_layout->setContentsMargins(1, 1, 1, 1);
-    panel_layout->addWidget(readout_area_);
+    // Its size is place_readout's, never raised to the label's: a text
+    // taller than a small plot is cut at the plot's edge, not drawn past it.
+    panel_layout->setSizeConstraint(QLayout::SetNoConstraint);
+    panel_layout->addWidget(hover_box);
     readout_panel_->hide();
     chart_->installEventFilter(this);  // a new size: the panel placed again
     fit_readout_margins();
@@ -622,6 +619,7 @@ void MetricPage::remove_curves(const std::vector<int>& series_ids) {
     if (erase_curves(series_ids)) {
         hover_label_->set_text(placeholder_);  // it may be saying a gone line's numbers
         hover_text_.clear();
+        hover_videos_ = 0;
         readout_panel_->hide();
         readout_of_ = std::monostate();
         refresh_difference();
@@ -861,12 +859,9 @@ void MetricPage::fit_hover_label() {
     // A maximum, not a fixed width: the label takes no more room than its
     // text needs, and can still shrink with the window.
     hover_label_->setMaximumWidth(width + padding);
-    // The label as tall as the text it shows; the area it scrolls in as tall
-    // as the hint or a readout of two lines (the time and one line), on
-    // every metric's page alike. A taller readout (more lines, or other
-    // metrics' columns wrapped onto rows of their own) scrolls within it, so
-    // that the chart above keeps one height from metric to metric: sized to
-    // each page's own text, the chart grew and shrank at a switch.
+    // The label as tall as the text it can show; place_readout fits it to
+    // the text it shows now. It floats over the chart, so the chart keeps
+    // one height from metric to metric whatever the readout's.
     const int hint_height = static_cast<int>(placeholder_lines.size()) * hint.lineSpacing();
     hover_label_->setFixedHeight(
         (showing_readout_ ? static_cast<int>(lines.size()) * metrics.lineSpacing() : hint_height) + padding);
@@ -874,26 +869,26 @@ void MetricPage::fit_hover_label() {
 }
 
 void MetricPage::place_readout() {
-    // In the plotting area's upper left, as large as the text it shows now
+    // In its corner of the plotting area, as large as the text it shows now
     // (it floats: its size moves nothing), up to the plot's size less a
-    // margin, scrolling beyond (where many lines, or the other metrics
-    // wrapped onto rows, make it taller than the plot).
+    // margin. Where many videos, or the other metrics wrapped onto rows,
+    // make it taller than that, the text is cut to fit (fitted_readout).
     if (readout_panel_ == nullptr) {
         return;
     }
+    if (showing_readout_) {
+        hover_label_->set_text(fitted_readout());  // for the plot's height now
+    }
     const QRect plot = chart_->plot_rect();
-    constexpr int edge = 2;  // the panel's 1 px edge each side
     // Its own text's height, not the most it could show: the label's sizeHint
     // is never below its minimum, which fit_hover_label set to that most.
     hover_label_->setMinimumHeight(0);
     const QSize text = hover_label_->sizeHint();
     hover_label_->setFixedHeight(text.height());
     const int room_height = std::max(0, plot.height() - 2 * readout_margin);
-    const int text_height = text.height() + edge;
-    const int scroll_bar = text_height > room_height ? readout_area_->verticalScrollBar()->sizeHint().width() : 0;
-    const int width = std::min(std::min(text.width(), hover_label_->maximumWidth()) + edge + scroll_bar,
+    const int width = std::min(std::min(text.width(), hover_label_->maximumWidth()) + readout_edge,
                                std::max(0, plot.width() - 2 * readout_margin));
-    const QSize size(width, std::min(text_height, room_height));
+    const QSize size(width, std::min(text.height() + readout_edge, room_height));
     readout_panel_->setGeometry(readout_place(flipped_ ? flipped_corner(size) : style_.corner, size));
 }
 
@@ -1056,13 +1051,11 @@ MetricPage::ReadoutRows MetricPage::readout_rows() const {
     // columns still line up: every row is laid out from the widest prefix.
     // The room is counted in the font's own advance, not one rounded to
     // whole pixels: Menlo's 7.22 px taken as 7 let rows run 20 px past the
-    // edge on macOS. The room for the area's scroll bar is kept, shown or
-    // not: the rows don't change when it comes.
+    // edge on macOS.
     const qreal char_width = std::max<qreal>(1.0, QFontMetricsF(readout_font_).horizontalAdvance(QLatin1Char('x')));
     const QMargins margins = layout() != nullptr ? layout()->contentsMargins() : QMargins();
-    const int scroll_bar = readout_area_ != nullptr ? readout_area_->verticalScrollBar()->sizeHint().width() : 0;
-    const int room = static_cast<int>(
-        std::floor((width() - margins.left() - margins.right() - scroll_bar - readout_padding) / char_width));
+    const int room =
+        static_cast<int>(std::floor((width() - margins.left() - margins.right() - readout_padding) / char_width));
     int start = 0;
     for (const QString& label : visible_labels()) {
         start = std::max(start, length_of(readout_prefix(label, 8'888'888, 0.0)));
@@ -1130,16 +1123,51 @@ QString MetricPage::wrapped(const QString& text) const {
     return rows.join(QLatin1Char('\n'));
 }
 
+QString MetricPage::fitted_readout() const {
+    // The panel takes no wheel turns (the pointer over it still reads the
+    // chart, and with "move out of the way" it leaves when the pointer
+    // comes), so a readout taller than the plot could not be scrolled: the
+    // rows past the bottom were out of reach. Cut instead, after the last
+    // whole video that fits, the lines after the videos (Δ) with them.
+    const QStringList lines = hover_text_.split(QLatin1Char('\n'));
+    QStringList rows;  // each line's rows, as shown
+    std::vector<int> counts;
+    int total = 0;
+    for (const QString& line : lines) {
+        rows.append(wrapped(line));
+        counts.push_back(static_cast<int>(rows.back().count(QLatin1Char('\n'))) + 1);
+        total += counts.back();
+    }
+    const auto videos = std::min<qsizetype>(static_cast<qsizetype>(hover_videos_), lines.size() - 1);
+    // The rows the plot has room for: its height less the panel's margin
+    // and edge, the label's margins and the indent above its text
+    // (fit_readout_margins), in the font the label draws in.
+    const QFontMetrics metrics = hover_label_->fontMetrics();
+    const QMargins margins = hover_label_->contentsMargins();
+    const int indent = metrics.horizontalAdvance(QLatin1Char('x')) / 2;
+    const int room =
+        chart_->plot_rect().height() - 2 * readout_margin - readout_edge - margins.top() - margins.bottom() - indent;
+    const int fit = std::max(0, room) / std::max(1, metrics.lineSpacing());
+    if (total <= fit || videos <= 0) {
+        return rows.join(QLatin1Char('\n'));
+    }
+    int used = counts[0] + 1;  // the first line (the time or frame), and the line saying what is not shown
+    qsizetype kept = 0;
+    while (kept < videos && used + counts[static_cast<std::size_t>(1 + kept)] <= fit) {
+        used += counts[static_cast<std::size_t>(1 + kept)];
+        ++kept;
+    }
+    QStringList shown = rows.mid(0, 1 + kept);
+    shown.append(app::ntr("{count} more video not shown", "{count} more videos not shown", videos - kept));
+    return shown.join(QLatin1Char('\n'));
+}
+
 void MetricPage::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     // Wider or narrower, the other metrics may fit on fewer rows or need
     // more: the readout sized and written again for them.
     if (readout_rows() != rows_) {
-        fit_hover_label();
-        if (showing_readout_) {
-            hover_label_->set_text(wrapped(hover_text_));
-            place_readout();  // its panel fitted to the rewrapped text
-        }
+        fit_hover_label();  // and its panel fitted to the rewrapped text (place_readout)
     }
 }
 
@@ -1165,19 +1193,19 @@ QString MetricPage::readout_missing_frame(const QString& label, int frame) const
                    {{"series", pad_right("[" + label + "]", series_width_)}, {"frame", frame}});
 }
 
-void MetricPage::set_hover_text(const QString& text) {
+void MetricPage::set_hover_text(const QString& text, std::size_t videos) {
     // Dragging across one frame's pixels reports the same each time: not
     // drawn again.
-    if (text != hover_text_) {
+    if (text != hover_text_ || videos != hover_videos_) {
         hover_text_ = text;
+        hover_videos_ = videos;
         if (!showing_readout_) {  // the hint gives way, once
             showing_readout_ = true;
             hover_label_->setFont(readout_font_);
             fit_readout_margins();
             fit_hover_label();  // the readout's height, not the hint's
         }
-        hover_label_->set_text(wrapped(text));
-        place_readout();  // its size follows its text
+        place_readout();  // the text shown, and its size following it
     }
     if (!readout_panel_->isVisible()) {
         if (flipped_ && !chart_->underMouse()) {
@@ -1401,23 +1429,21 @@ std::vector<std::pair<const SeriesEntry*, int>> MetricPage::frames_at(double x, 
 }
 
 void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor) {
-    const QString time_line = app::tr("Time: {time}", {{"time", qt_text(format_hms(x, 2))}});
+    const auto time_line = [](double time) {
+        return app::tr("Time: {time}", {{"time", qt_text(format_hms(time, 2))}});
+    };
     const auto [picks, cursor_time] = readout_picks(x, y, entries);
     if (picks.empty()) {
         if (place_cursor) {
             chart_->set_cursor_time(x);
         }
-        set_hover_text(time_line);
+        set_hover_text(time_line(x));
         return;
     }
-    // In the compact readout the first line gives the only time: the frame
-    // read's (the first line's), not the pointer's, which a snap to a dip
+    // The first line's time is the frame read's (the first row's, as its t=
+    // gives it in the full readout), not the pointer's, which a snap to a dip
     // five steps away (seconds on a long video) would leave far from it.
-    QStringList lines{style_.compact ? app::tr("Time: {time}",
-                                                {{"time", qt_text(format_hms(start_time(*std::get<1>(picks.front()),
-                                                                                        std::get<2>(picks.front())),
-                                                                             2))}})
-                                     : time_line};
+    QStringList lines{time_line(start_time(*std::get<1>(picks.front()), std::get<2>(picks.front())))};
     for (const auto& [entry, curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
@@ -1436,7 +1462,7 @@ void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEnt
         const auto& [entry, curve, index] = picks.front();
         chart_->set_cursor_time(cursor_time.value_or(curve->times[index]));
     }
-    set_hover_text(lines.join('\n'));
+    set_hover_text(lines.join('\n'), picks.size());
 }
 
 bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entries, bool place_cursor) {
@@ -1509,7 +1535,7 @@ bool MetricPage::frame_readout(int frame, const std::map<int, SeriesEntry>& entr
         chart_->bring_into_view(*cursor_time);  // a zoomed graph moves to the frame (issue #16)
         chart_->set_cursor_time(*cursor_time);
     }
-    set_hover_text(lines.join('\n'));
+    set_hover_text(lines.join('\n'), shown.size());
     return !found.empty();
 }
 

@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта»."
  },
  "plurals": {
+  "{count} more video not shown": ["Ещё {count} видео не показано", "Ещё {count} видео не показаны", "Ещё {count} видео не показано"],
   "{count} video not added: its bitrate is not known.": ["{count} видео не добавлено: его битрейт неизвестен.", "{count} видео не добавлены: их битрейт неизвестен.", "{count} видео не добавлено: их битрейт неизвестен."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} видео убрано: его битрейт больше неизвестен.", "{count} видео убраны: их битрейт больше неизвестен.", "{count} видео убрано: их битрейт больше неизвестен."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} видео не добавлено: оно оценено на части своей длины, а битрейт этой части ещё не прочитан.", "{count} видео не добавлены: они оценены на части своей длины, а битрейт этих частей ещё не прочитан.", "{count} видео не добавлено: они оценены на части своей длины, а битрейт этих частей ещё не прочитан."],
