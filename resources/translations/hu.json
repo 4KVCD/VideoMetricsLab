@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "A mellékelt VMAF-modell hiányzik: {path}",
   "Unsupported analysis result format version: {version}": "Nem támogatott elemzésieredmény-formátumverzió: {version}",
   "Could not save settings: {error}": "A beállítások nem menthetők: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "A settings.json nem olvasható a VideoMetricsLab indulásakor: az alapértékek vannak használatban, és a fájl nem lesz felülírva a VideoMetricsLab következő indításáig",
   "{tool} could not be run ({error}).": "Nem futtatható: {tool} ({error}).",
   "not found": "nem található",
   "exited with code {code}": "kilépési kód: {code}",

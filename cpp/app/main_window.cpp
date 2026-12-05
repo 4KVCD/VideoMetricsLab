@@ -397,6 +397,11 @@ MainWindow::MainWindow(Settings settings, Session& session)
     // tools Settings name now.
     restore_open_videos();
     on_table_selection_changed();
+    if (!settings_.unopened.empty()) {
+        // Read as the defaults, and not saved over (Settings::load): said, as
+        // each save refused is after this.
+        notify_failed(tr_message(QString::fromStdString(settings_.unopened)));
+    }
 }
 
 MainWindow::~MainWindow() {

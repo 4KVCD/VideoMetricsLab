@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "Yerleşik VMAF modeli eksik: {path}",
   "Unsupported analysis result format version: {version}": "Desteklenmeyen analiz sonucu biçim sürümü: {version}",
   "Could not save settings: {error}": "Ayarlar kaydedilemedi: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "VideoMetricsLab başlarken settings.json okunamadı: varsayılan değerler kullanılıyor ve VideoMetricsLab yeniden başlatılana kadar dosyanın üzerine yazılmayacak",
   "{tool} could not be run ({error}).": "Çalıştırılamadı ({tool}): {error}.",
   "not found": "bulunamadı",
   "exited with code {code}": "şu kodla çıktı: {code}",

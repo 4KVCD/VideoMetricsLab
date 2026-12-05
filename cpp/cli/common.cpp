@@ -34,6 +34,13 @@ ChosenSettings choose_settings(const ProfileArguments& profile) {
         chosen.file = file;
     } else {
         chosen.settings = Settings::load();
+        if (!chosen.settings.unopened.empty()) {
+            // Not the defaults in its place, unsaid: a run would score and
+            // save with settings other than the user's.
+            throw SettingsUnreadable(platform::path_text(Settings::file()) +
+                                     ": it is there but could not be opened (in use by another program, or no "
+                                     "access); run again once it can be read, or use --no-settings for the defaults");
+        }
         std::error_code missing;
         if (std::filesystem::is_regular_file(Settings::file(), missing)) {
             chosen.file = Settings::file();

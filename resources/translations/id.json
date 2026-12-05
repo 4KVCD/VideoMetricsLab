@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "Model VMAF bawaan tidak ada: {path}",
   "Unsupported analysis result format version: {version}": "Versi format hasil analisis tidak didukung: {version}",
   "Could not save settings: {error}": "Tidak dapat menyimpan pengaturan: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "settings.json tidak dapat dibaca saat VideoMetricsLab dimulai: nilai bawaan digunakan, dan file itu tidak akan ditimpa sampai VideoMetricsLab dimulai lagi",
   "{tool} could not be run ({error}).": "Tidak dapat menjalankan {tool} ({error}).",
   "not found": "tidak ditemukan",
   "exited with code {code}": "keluar dengan kode {code}",

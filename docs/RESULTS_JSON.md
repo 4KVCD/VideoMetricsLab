@@ -303,7 +303,7 @@ run to look at, not how the run exits.
 | `no_test_video` | request | `error_code` | `--batch`: the reference's rows find only it. |
 | `batch_unreadable` | input | `error_code` | The `--batch` list could not be read. |
 | `list_unreadable` | input | `error_code` | The `--list` file could not be read, or says what this version cannot compare. |
-| `settings_unreadable` | input | `error_code` | The `--settings` file could not be read. |
+| `settings_unreadable` | input | `error_code` | The `--settings` file could not be read, or the profile's own settings.json is there but could not be opened. |
 | `calculation_failed` | scoring | `failed_metric_codes`, `metric_status`, `error_code` | The metric failed while it was calculated. |
 | `needs_every_frame` | request | `failed_metric_codes` | CVVDP asked for with `--subsample` above 1. |
 | `no_gpu` | hardware | `failed_metric_codes` | A metric calculated on the GPU only, and no GPU for it. |

@@ -3,12 +3,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <random>
 #include <set>
 #include <span>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <variant>
@@ -445,10 +447,31 @@ Settings Settings::load() {
     return load_from(path);
 }
 
-Settings Settings::load_from(const std::filesystem::path& path) {
+Settings Settings::load_from(const std::filesystem::path& path, std::chrono::milliseconds patience) {
     Settings settings = defaults();
+    // Not there: the defaults. There and not opened (another program holding
+    // it without sharing, as a backup or a virus scan may for a moment; no
+    // access): tried again, then the defaults for this session, the file left
+    // as it is (`unopened`). Status unknown counts as there.
+    const auto there = [&path] {
+        std::error_code error;
+        return std::filesystem::exists(path, error) || error;
+    };
     std::ifstream stream(path, std::ios::binary);
+    constexpr std::chrono::milliseconds step(100);
+    for (std::chrono::milliseconds waited(0); !stream && waited < patience && there(); waited += step) {
+        std::this_thread::sleep_for(step);
+        stream.open(path, std::ios::binary);
+    }
     if (!stream) {
+        if (there()) {
+            settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
+                                "and it is not saved over until VideoMetricsLab is started again";
+            app_log::Logger("vml.settings")
+                .warning(platform::path_text(path) +
+                         " is there but could not be opened (in use by another program, or no access): the "
+                         "defaults are used, and the file is not saved over");
+        }
         return settings;
     }
     std::stringstream contents;
@@ -760,6 +783,9 @@ std::string Settings::text() const {
 std::optional<std::string> Settings::save() const { return save_to(file()); }
 
 std::optional<std::string> Settings::save_to(const std::filesystem::path& path) const {
+    if (!unopened.empty()) {
+        return "Could not save settings: " + unopened;  // the defaults are not put over the user's settings
+    }
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
     keep_folder_private(path.parent_path());

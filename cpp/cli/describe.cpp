@@ -35,7 +35,7 @@ constexpr CodeFact table_codes[] = {
     {"no_test_video", "request", R"(`error_code`)", R"(`--batch`: the reference's rows find only it.)", "2"},
     {"batch_unreadable", "input", R"(`error_code`)", R"(The `--batch` list could not be read.)", "2"},
     {"list_unreadable", "input", R"(`error_code`)", R"(The `--list` file could not be read, or says what this version cannot compare.)", "2"},
-    {"settings_unreadable", "input", R"(`error_code`)", R"(The `--settings` file could not be read.)", "2"},
+    {"settings_unreadable", "input", R"(`error_code`)", R"(The `--settings` file could not be read, or the profile's own settings.json is there but could not be opened.)", "2"},
     {"calculation_failed", "scoring", R"(`failed_metric_codes`, `metric_status`, `error_code`)", R"(The metric failed while it was calculated.)", "2"},
     {"needs_every_frame", "request", R"(`failed_metric_codes`)", R"(CVVDP asked for with `--subsample` above 1.)", "2"},
     {"no_gpu", "hardware", R"(`failed_metric_codes`)", R"(A metric calculated on the GPU only, and no GPU for it.)", "2"},

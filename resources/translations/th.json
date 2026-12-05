@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "ไม่พบโมเดล VMAF ที่มาพร้อมแอป: {path}",
   "Unsupported analysis result format version: {version}": "ไม่รองรับเวอร์ชันรูปแบบผลการวิเคราะห์: {version}",
   "Could not save settings: {error}": "บันทึกการตั้งค่าไม่ได้: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "อ่าน settings.json ไม่ได้ขณะเริ่ม VideoMetricsLab: ใช้ค่าเริ่มต้นแทน และจะไม่บันทึกทับไฟล์นี้จนกว่าจะเริ่ม VideoMetricsLab ใหม่",
   "{tool} could not be run ({error}).": "รัน {tool} ไม่ได้ ({error})",
   "not found": "ไม่พบ",
   "exited with code {code}": "ออกด้วยรหัส {code}",
