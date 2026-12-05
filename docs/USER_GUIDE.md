@@ -664,8 +664,11 @@ Linux it sends it with the system's `curl`.
 
 **F1** lists the keys as they are now, by where they work: every key that
 can be changed, and the tab and graph keys that can't. Settings > Shortcuts
-changes them: double-click a key, or press Enter or F2 on it, then press the
-new one (Delete or Backspace takes it away, Esc keeps it). A key the window
+lists them the same way, a card for each place they work, with the keys that
+can't be changed in italics after each card's actions; its search box finds an
+action, a key or a card by name ("Video Compare"). It also changes them:
+double-click a key, or press Enter or F2 on it, then press the new one (Delete
+or Backspace takes it away, Esc keeps it). A key the window
 keeps for itself can't be given: Tab, Esc, Enter, Ctrl+Tab, Ctrl+PgDn and
 Ctrl+PgUp, the Menu key, Shift+F10 and Alt+Down, the system's window keys
 (Alt+F4 and Alt+Space on Windows; Command+Q, W, H and M on macOS), and the
@@ -682,7 +685,9 @@ tooltip. On macOS, Ctrl in these keys is Command, except in Control+Tab.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** (on macOS, Control+Tab and
   Control+Shift+Tab) go to the next and previous tab. **Ctrl+PgDn** and
   **Ctrl+PgUp** step through the shown tab's own tabs: Settings' sections,
-  and the metrics of Metric Graphs, Worst Frames and Video Compare.
+  and the metrics of Metric Graphs, Worst Frames and Video Compare. Once Tab
+  reaches a tab's metric pills, Left, Right, Home and End step through them
+  too.
 - On a graph (Metric Graphs, Worst Frames, the Bitrate Viewer), once clicked
   or reached with Tab: the arrows move the cursor a frame, Shift and the
   arrows ten frames, Home and End to the first and last frame, PgUp and PgDn

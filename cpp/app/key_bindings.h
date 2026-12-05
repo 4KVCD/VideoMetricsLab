@@ -34,7 +34,7 @@ enum class KeyGroup {
     window,         // anywhere in the window (its shortcuts)
     tabs,           // anywhere: go to a tab
     videos,         // the Videos table
-    graphs,         // Metric Graphs' and the Bitrate Viewer's graphs, once one has the focus
+    graphs,         // the graphs of Metric Graphs, Worst Frames and the Bitrate Viewer, once one has the focus
     video_compare,  // the Video Compare tab, unless a text box has the focus
 };
 
@@ -55,6 +55,20 @@ QString action_text(std::string_view id);
 void name_tabs_by(QTabWidget* tabs);
 // A group's heading (translated).
 QString group_text(KeyGroup group);
+// Where a group's keys work, where its heading alone doesn't say
+// (translated); empty where it does.
+QString group_where(KeyGroup group);
+
+// A key the window keeps for itself, which can't be changed: Qt's own tab
+// keys, the keys that step the tabs inside a tab, the metric pills' arrows,
+// the graphs' menu keys. F1's list and Settings > Shortcuts show them under
+// their group, after the actions.
+struct FixedKey {
+    KeyGroup group;
+    QString keys;    // as the system names them ("Ctrl+PgDown, Ctrl+PgUp")
+    QString action;  // translated
+};
+std::vector<FixedKey> fixed_keys();
 
 // The keys an action has with `bindings`: the user's there, else its
 // defaults. Empty when unbound there.

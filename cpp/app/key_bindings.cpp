@@ -160,8 +160,8 @@ QString action_text(std::string_view id) {
         {"settings", N_("Settings")},
         {"shortcuts", N_("Keyboard shortcuts")},
         {"remove_selected", N_("Remove selected")},
-        {"graph_previous_frame", N_("A frame back")},
-        {"graph_next_frame", N_("A frame forward")},
+        {"graph_previous_frame", N_("Previous frame")},  // as Video Compare's
+        {"graph_next_frame", N_("Next frame")},
         {"graph_back_ten", N_("Ten frames back")},
         {"graph_forward_ten", N_("Ten frames forward")},
         {"graph_first_frame", N_("The first frame")},
@@ -215,6 +215,31 @@ QString group_text(KeyGroup group) {
         return app::tr("Video Compare");
     }
     return {};
+}
+
+QString group_where(KeyGroup group) {
+    // The graphs' keys work once a graph has the focus, on three tabs; the
+    // other headings say where theirs work.
+    return group == KeyGroup::graphs
+               ? app::tr("Metric Graphs, Worst Frames and the Bitrate Viewer, once a graph is clicked or reached "
+                         "with Tab")
+               : QString();
+}
+
+std::vector<FixedKey> fixed_keys() {
+    const auto text = [](std::initializer_list<QKeySequence> keys) { return keys_text(std::vector(keys)); };
+    return {
+        {KeyGroup::window, text({next_tab_keys(false), next_tab_keys(true)}), app::tr("Next or previous tab")},
+        {KeyGroup::window, text({QKeySequence(Qt::CTRL | Qt::Key_PageDown), QKeySequence(Qt::CTRL | Qt::Key_PageUp)}),
+         app::tr("Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video Compare")},
+        {KeyGroup::window,
+         text({QKeySequence(Qt::Key_Left), QKeySequence(Qt::Key_Right), QKeySequence(Qt::Key_Home),
+               QKeySequence(Qt::Key_End)}),
+         app::tr("Previous, next, first or last metric, once Tab reaches the metric pills")},
+        {KeyGroup::graphs, text({QKeySequence(Qt::Key_Menu), QKeySequence(Qt::SHIFT | Qt::Key_F10)}),
+         app::tr("The graph's menu, with Show frame in Video Compare")},
+        {KeyGroup::graphs, text({QKeySequence(Qt::Key_Escape)}), app::tr("Hide the cursor")},
+    };
 }
 
 std::vector<QKeySequence> keys_with(std::string_view id, const KeyBindings& bindings) {

@@ -107,18 +107,10 @@ void ShortcutsDialog::fill() {
                 row(keys_text(keys), action_text(action.id));
             }
         }
-        if (group == KeyGroup::window) {  // Qt's own tab keys
-            row(key_text(next_tab_keys(false)) + QStringLiteral(", ") + key_text(next_tab_keys(true)),
-                app::tr("Next or previous tab"));
-            row(key_text(QKeySequence(Qt::CTRL | Qt::Key_PageDown)) + QStringLiteral(", ") +
-                    key_text(QKeySequence(Qt::CTRL | Qt::Key_PageUp)),
-                app::tr("Next or previous section of Settings, or metric of Metric Graphs, Worst Frames or Video "
-                        "Compare"));
-        } else if (group == KeyGroup::graphs) {  // the system's menu keys, and Esc (ChartWidget)
-            row(key_text(QKeySequence(Qt::Key_Menu)) + QStringLiteral(", ") +
-                    key_text(QKeySequence(Qt::SHIFT | Qt::Key_F10)),
-                app::tr("The graph's menu, with Show frame in Video Compare"));
-            row(key_text(QKeySequence(Qt::Key_Escape)), app::tr("Hide the cursor"));
+        for (const FixedKey& fixed : fixed_keys()) {  // the keys the window keeps (key_bindings.h)
+            if (fixed.group == group) {
+                row(fixed.keys, fixed.action);
+            }
         }
     }
 }
