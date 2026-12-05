@@ -162,5 +162,54 @@ TEST(ComparisonListFile, Review2AnEntrysLeadReadsBackAsWritten) {
     EXPECT_EQ(read.entries[0].options.test_lead_frames, 36) << "the lead is not in the list";
 }
 
+// compare --save-list kept a lead given as a time (--test-lead 0:40) out of
+// the list: replayed, the pair was not lined up, and failed. It is kept as
+// asked, to be lined up when the list runs; read with the command line's own
+// rules (one lead, no lead in frames, no range, no resolution test).
+TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
+    const VmafOptions run;
+    const VideoInfo test = video(folder / "sample.mkv", 1920, 1080);
+    ComparisonList list{folder / "ref.mkv", std::nullopt, false, {}};
+    ComparisonEntry asked = entry_for(test, run);
+    asked.options.set_compared_range(ComparedRange{});
+    asked.options.test_lead_near = 40.0;
+    list.entries.push_back(asked);
+    const nlohmann::json good = nlohmann::json::parse(comparison_list_json(list).dump());
+    EXPECT_EQ(good["entries"][0]["lead_seconds"], (nlohmann::json{{"test", 40.0}}));
+    EXPECT_FALSE(good["entries"][0].contains("lead_frames"));
+    const ComparisonList read = round_trip(list, run);
+    ASSERT_EQ(read.entries.size(), 1U);
+    EXPECT_EQ(read.entries[0].options.test_lead_near, 40.0);
+    EXPECT_EQ(read.entries[0].options.source_lead_near, 0.0);
+
+    // Lined up (the window's row once its frames are found, with the range lining up set): the frames, as before
+    ComparisonEntry found = asked;
+    found.options.test_lead_frames = 960;
+    found.options.set_compared_range(ComparedRange{0, 1200, true});
+    list.entries = {found};
+    EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("lead_seconds"));
+
+    const auto refused = [&run](const nlohmann::json& json) {
+        EXPECT_THROW(comparison_list_from(json, folder, run, {}), ComparisonListError) << json.dump();
+    };
+    nlohmann::json json = good;
+    json["entries"][0]["lead_seconds"] = {{"source", 40.0}, {"test", 40.0}};
+    refused(json);
+    json["entries"][0]["lead_seconds"] = {{"test", 0}};
+    refused(json);
+    json["entries"][0]["lead_seconds"] = {{"middle", 40.0}};
+    refused(json);
+    json = good;
+    json["entries"][0]["lead_frames"] = {{"source", 0}, {"test", 0}};
+    refused(json);
+    json = good;
+    json["entries"][0]["range"] = {{"start", 0}, {"end", 600}, {"unit", "frames"}};
+    refused(json);
+    json = good;
+    json["entries"][0]["video"] = "ref.mkv";
+    json["entries"][0]["resolution_test"] = {{"width", 1280}, {"scaler", "bicubic"}};
+    refused(json);
+}
+
 }  // namespace
 }  // namespace vml

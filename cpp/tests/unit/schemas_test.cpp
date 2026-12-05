@@ -342,6 +342,14 @@ TEST(Schemas, ComparisonListsHoldToTheirSchema) {
     ComparisonEntry base = entry;
     base.path = reference.path;
     list.entries.push_back(resolution_test_entry(base, reference, 1280, "lanczos").entry);
+    ComparisonEntry led = entry;  // a lead in frames, and one given as a time
+    led.path = "b.mkv";
+    led.options.test_lead_frames = 36;
+    list.entries.push_back(led);
+    led.path = "c.mkv";
+    led.options.test_lead_frames = 0;
+    led.options.source_lead_near = 480.5;
+    list.entries.push_back(led);
     EXPECT_EQ(schema_errors("comparison-list", comparison_list_json(list)), std::vector<std::string>{});
 }
 

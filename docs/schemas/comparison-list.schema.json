@@ -141,6 +141,32 @@
             }
           }
         },
+        "lead_frames": {
+          "description": "Optional: the frames passed over at the start of each video before the two are paired, from 0. Left out: no lead.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "integer"
+            },
+            "test": {
+              "type": "integer"
+            }
+          }
+        },
+        "lead_seconds": {
+          "description": "Optional: one video's lead given as a time, in seconds above 0, lined up by content around it when the list runs. Not with lead_frames, a range or resolution_test.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "number"
+            },
+            "test": {
+              "type": "number"
+            }
+          }
+        },
         "black_bars": {
           "enum": [
             "auto",
