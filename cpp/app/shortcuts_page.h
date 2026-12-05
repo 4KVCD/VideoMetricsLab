@@ -3,22 +3,26 @@
 // MPC-HC's Keys and Mouse pages: one row per action, a key changed in place,
 // a search, a reset per row and for all; a key another action has where
 // both work, or one the window keeps for itself, is refused and said why.
+// Each group of keys is a card of its own, saying where they work, with the
+// keys the window keeps (fixed_keys) under its table, in italics.
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "key_bindings.h"
 
-class QCheckBox;
 class QComboBox;
+class QGroupBox;
 class QKeySequenceEdit;
 class QLabel;
 class QLineEdit;
-class QPushButton;
+class QScrollArea;
 class QTableWidget;
 
 namespace vml {
@@ -31,7 +35,7 @@ class ShortcutsPage : public QWidget {
     Q_OBJECT
 
 public:
-    // `top`: the controls shown above the table (the shortcuts' on/off box,
+    // `top`: the controls shown above the cards (the shortcuts' on/off box,
     // the list's button). `changed` saves the settings.
     ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std::function<void()> changed,
                   QWidget* parent = nullptr);
@@ -42,34 +46,63 @@ public:
     bool bind(const std::string& id, int slot, const QKeySequence& keys);
     // Every key and gesture back to its default.
     void reset_all();
-    // The note under the table (tests).
+    // The note under the cards (tests).
     QString note() const;
+    // The table that lists `id` (tests); null if none does.
+    QTableWidget* table_of(const std::string& id) const;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    // A new font or look (the system's text size, High Contrast): every
+    // table measured again.
+    void changeEvent(QEvent* event) override;
 
 private:
-    void fill_table();
-    void show_row(int row);
-    // The rows' reset buttons in Tab's order right after the table, in the
+    // One group's keys: a card with its table.
+    struct Card {
+        KeyGroup group;
+        QGroupBox* box = nullptr;
+        QLabel* where = nullptr;  // group_where's, or null
+        QTableWidget* table = nullptr;
+        // The keys the window keeps for this group (fixed_keys), under the
+        // table: its keys and what they do, in italics.
+        std::vector<std::pair<QLabel*, QLabel*>> fixed;
+    };
+
+    QGroupBox* make_card(KeyGroup group);
+    void fill_tables();
+    void fill_table(Card& card);
+    void show_row(QTableWidget* table, int row);
+    // The rows' reset buttons in Tab's order right after their table, in the
     // rows' order: made as each key is changed, they came last in the window.
     void order_resets();
+    void fit_height(QTableWidget* table);
+    void refit();
+    // The cards scrolled so that `table`'s cell shows: a card is as tall as
+    // its rows, so its own view never scrolls.
+    void show_cell(QTableWidget* table, int row, int column);
+    // `table` the only one with a current cell: one cell the keys act on.
+    void current_in(const QTableWidget* table);
     void filter(const QString& text);
-    void start_editing(int row, int column);
+    void start_editing(QTableWidget* table, int row, int column);
     void finish_editing(bool take);
     void reset_row(const std::string& id);
     void save();
     void say(const QString& text);
-    std::string id_of(int row) const;
+    static std::string id_of(const QTableWidget* table, int row);
 
     Settings& settings_;
     std::function<void()> changed_;
     KeyBindings keys_;
     MouseBindings mouse_;
     QLineEdit* search_ = nullptr;
-    QTableWidget* table_ = nullptr;
+    std::vector<Card> cards_;
+    QScrollArea* scroll_ = nullptr;
+    QGroupBox* mouse_box_ = nullptr;
+    QTableWidget* mouse_table_ = nullptr;
     QLabel* note_ = nullptr;
-    QKeySequenceEdit* editor_ = nullptr;
+    QPointer<QKeySequenceEdit> editor_;
+    QTableWidget* editing_table_ = nullptr;
     int editing_row_ = -1;
     int editing_column_ = -1;
     bool editor_pressed_ = false;  // a key pressed in the box since it opened

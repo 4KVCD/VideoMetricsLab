@@ -221,6 +221,7 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     ASSERT_NE(page, nullptr);
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_2)));  // Tab 2's
     EXPECT_TRUE(page->note().contains("Metric Graphs")) << page->note().toStdString();
+    EXPECT_TRUE(page->note().contains("Go to a tab")) << page->note().toStdString();  // and its card
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::Key_Tab)));  // the window's own
     EXPECT_FALSE(page->bind("tab_3", 0, QKeySequence(Qt::Key_K)));                // would stop typing
     ASSERT_TRUE(page->bind("tab_3", 0, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_3)));
@@ -251,7 +252,7 @@ TEST_F(KeyboardInWindow, AChangedKeyWorksAndTheOldOneNoLonger) {
     ASSERT_NE(sections, nullptr);
     sections->setCurrentWidget(page);
     QApplication::processEvents();
-    auto* table = page->findChild<QTableWidget*>("shortcutsTable");
+    QTableWidget* table = page->table_of("calculate");  // its card's
     ASSERT_NE(table, nullptr);
     int calculate = -1;
     for (int row = 0; row < table->rowCount(); ++row) {
@@ -388,7 +389,7 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     ASSERT_NE(sections, nullptr);
     sections->setCurrentWidget(page);
     QApplication::processEvents();
-    auto* table = page->findChild<QTableWidget*>("shortcutsTable");
+    QTableWidget* table = page->table_of("export_all");
     ASSERT_NE(table, nullptr);
     const auto row_of = [table](const QString& id) {
         for (int row = 0; row < table->rowCount(); ++row) {
@@ -432,6 +433,17 @@ TEST_F(KeyboardInWindow, ResettingARowKeepsTheFocusAndAHeldDeleteRemovesOneKey) 
     EXPECT_EQ(keys_for("export_all").size(), 1U);
     EXPECT_EQ(table->currentRow(), row_of("export_all"));
     EXPECT_EQ(table->currentColumn(), 2);
+    // The keys the window keeps are listed in their card, under its table,
+    // in italics, and not in the table, where they could be edited.
+    QTableWidget* graphs = page->table_of("graph_zoom_in");
+    ASSERT_NE(graphs, nullptr);
+    QLabel* hide = nullptr;
+    for (QLabel* label : graphs->parentWidget()->findChildren<QLabel*>()) {
+        hide = label->text() == "Hide the cursor" ? label : hide;
+    }
+    ASSERT_NE(hide, nullptr);
+    EXPECT_TRUE(hide->font().italic());
+    EXPECT_EQ(graphs->findItems("Hide the cursor", Qt::MatchExactly).size(), 0);
     page->reset_all();
     tabs->setCurrentIndex(0);
 }
