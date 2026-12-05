@@ -177,10 +177,15 @@ void MainWindow::next_fake_state() {
         // The setup the start opens when FFmpeg cannot be run, with what it
         // would say. A setup of its own, whose buttons do nothing but close
         // it: the window's record of the tools is left as it is.
-        ToolStatus missing{"ffmpeg", "C:\\vml-dev\\missing\\ffmpeg.exe", false, std::nullopt,
-                           "not found (faked by VML_DEV)"};
-        ToolStatus probe_missing{"ffprobe", "C:\\vml-dev\\missing\\ffprobe.exe", false, std::nullopt,
-                                 "not found (faked by VML_DEV)"};
+        // Fields by name: a positional list put this text in `build` once
+        // #428 added that field, and Apple clang refused it.
+        ToolStatus missing;
+        missing.name = "ffmpeg";
+        missing.path = "C:\\vml-dev\\missing\\ffmpeg.exe";
+        missing.error = "not found (faked by VML_DEV)";
+        ToolStatus probe_missing = missing;
+        probe_missing.name = "ffprobe";
+        probe_missing.path = "C:\\vml-dev\\missing\\ffprobe.exe";
         auto* setup = new FfmpegSetupDialog(this, ffmpeg_setup_text(ToolsStatus{std::move(missing), std::move(probe_missing)}));
         setup->setAttribute(Qt::WA_DeleteOnClose);
         connect(setup, &FfmpegSetupDialog::download_requested, setup, &QDialog::reject);
