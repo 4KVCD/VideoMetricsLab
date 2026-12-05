@@ -4,6 +4,7 @@
 #include <QMenu>
 
 #include <algorithm>
+#include <numeric>
 #include <set>
 
 #include "dialogs.h"
@@ -14,6 +15,7 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
+#include "vml/python_text.h"
 #include "vml/results_document.h"
 #include "vml/results_summary.h"
 #include "vml/temp_files.h"
@@ -296,10 +298,51 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
     return paths;
 }
 
-std::vector<std::string> shared_stems(const QString& name) {
-    return {file_safe(name + QStringLiteral(" - results")).toStdString(),
-            file_safe(name + QStringLiteral(" - score summary")).toStdString(),
-            file_safe(name + QStringLiteral(" - weak segments")).toStdString()};
+std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& videos,
+                                             const std::filesystem::path& reference, const QString& name) {
+    const auto reference_of = [&reference](const BundleVideo& video) -> const std::filesystem::path& {
+        return video.result->source.empty() ? reference : video.result->source;
+    };
+    // The references, in the videos' order, each with its videos.
+    std::vector<std::pair<std::filesystem::path, std::vector<std::size_t>>> groups;
+    for (std::size_t i = 0; i < videos.size(); ++i) {
+        const std::filesystem::path& own = reference_of(videos[i]);
+        const auto found = std::find_if(groups.begin(), groups.end(),
+                                        [&own](const auto& group) { return same_path(group.first, own); });
+        if (found != groups.end()) {
+            found->second.push_back(i);
+        } else {
+            groups.push_back({own, {i}});
+        }
+    }
+    const QString suffix = QStringLiteral(" - score summary");
+    if (groups.size() <= 1) {
+        std::vector<std::size_t> all(videos.size());
+        std::iota(all.begin(), all.end(), std::size_t{0});
+        return {{file_safe(name + suffix).toStdString(), std::move(all)}};
+    }
+    std::vector<SummaryFile> files;
+    std::set<std::string> taken;
+    for (auto& [path, places] : groups) {
+        const QString base = text_of(path.stem());
+        std::string stem = file_safe(base + suffix).toStdString();
+        for (int number = 2; taken.contains(ascii_lower(stem)); ++number) {
+            stem = file_safe(base + QStringLiteral(" (%1)").arg(number) + suffix).toStdString();
+        }
+        taken.insert(ascii_lower(stem));
+        files.push_back({std::move(stem), std::move(places)});
+    }
+    return files;
+}
+
+std::vector<std::string> shared_stems(const QString& name, const std::vector<BundleVideo>& videos,
+                                      const std::filesystem::path& reference) {
+    std::vector<std::string> stems{file_safe(name + QStringLiteral(" - results")).toStdString(),
+                                   file_safe(name + QStringLiteral(" - weak segments")).toStdString()};
+    for (SummaryFile& file : score_summary_files(videos, reference, name)) {
+        stems.push_back(std::move(file.stem));
+    }
+    return stems;
 }
 
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
@@ -384,26 +427,31 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     if (wanted("score_summary") && (json || csv) && !videos.empty()) {
-        // Every video's scores in one file of each format, as the command
-        // line's --score-summary writes them.
-        std::vector<ScoreSummaryEntry> entries;
-        for (std::size_t i = 0; i < videos.size(); ++i) {
-            const BundleVideo& video = videos[i];
-            ScoreSummaryEntry& entry = entries.emplace_back(
-                ScoreSummaryEntry{video.label.toStdString(), video.path, reference,
-                                  score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
-            if (bitrate) {
-                entry.test_bitrate = bitrate(i, false);
-                entry.reference_bitrate = bitrate(i, true);
+        // Every video's scores in one file of each format for each reference,
+        // as the command line's --score-summary writes them: Saved Results
+        // exports comparisons of different references together where nothing
+        // needs one (no graphs, no weak segments), and the CSV names none.
+        for (const SummaryFile& summary : score_summary_files(videos, reference, name)) {
+            std::vector<ScoreSummaryEntry> entries;
+            for (const std::size_t i : summary.videos) {
+                const BundleVideo& video = videos[i];
+                const std::filesystem::path& own = video.result->source.empty() ? reference : video.result->source;
+                ScoreSummaryEntry& entry = entries.emplace_back(
+                    ScoreSummaryEntry{video.label.toStdString(), video.path, own,
+                                      score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
+                if (bitrate) {
+                    entry.test_bitrate = bitrate(i, false);
+                    entry.reference_bitrate = bitrate(i, true);
+                }
             }
-        }
-        const std::string stem = file_safe(name + QStringLiteral(" - score summary")).toStdString();
-        if (json) {
-            files.push_back(
-                {stem + ".json", python_json_dumps(score_summary_json(entries, settings.saved_details_columns)) + "\n"});
-        }
-        if (csv) {
-            files.push_back({stem + ".csv", score_summary_csv(entries, settings.saved_details_columns)});
+            if (json) {
+                files.push_back({summary.stem + ".json",
+                                 python_json_dumps(score_summary_json(entries, settings.saved_details_columns)) +
+                                     "\n"});
+            }
+            if (csv) {
+                files.push_back({summary.stem + ".csv", score_summary_csv(entries, settings.saved_details_columns)});
+            }
         }
     }
     if (wanted("frames") && (json || csv)) {

@@ -438,7 +438,11 @@ void MainWindow::export_saved_contents(const std::vector<LoadedSavedResult>& res
         folders.push_back(saved.folder);
         saved_folders.emplace_back(saved.folder);
     }
-    const QString name = several ? text_of(reference.stem()) : results.front().label;
+    // Several of one reference: named after it; of different references
+    // (results and score summaries only), after none of them.
+    const QString name = !several                 ? results.front().label
+                         : one_reference(results) ? text_of(reference.stem())
+                                                  : QStringLiteral("Saved Results");
     Exports::Plan plan = exports_->plan(
         std::move(videos), reference,
         [this, results] { return saved_results_document(results, current_machine(), bitrate_lookup()); },

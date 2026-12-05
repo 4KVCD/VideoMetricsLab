@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "graph_bundle.h"
 #include "results_export.h"
 #include "vml/bd_rate_report.h"
 #include "vml/python_json.h"
@@ -243,6 +244,76 @@ TEST(ResultsExport, FilesAreWrittenInTheFormatsTicked) {
     settings.export_formats.clear();
     EXPECT_EQ(names(one, false), Names{});
     EXPECT_EQ(exported_items(settings), Names{"graphs"});
+}
+
+// Saved Results exports comparisons of different references together where
+// nothing needs one reference (no graphs, no weak segments): a score summary
+// for each reference, named after it and naming it, as the command line's
+// `saved show A B --score-summary` writes them (its CSV names no reference),
+// not one of them all named after the first. Two references of one name
+// are numbered; the files stay with the archive's, out of the videos'
+// folders. One reference: one file, named after the export.
+TEST(ResultsExport, AScoreSummaryForEachReference) {
+    const auto scored = [](const char* source) {
+        auto result = std::make_shared<ComparisonResult>();
+        result->source = source;
+        FrameMetricResult vmaf;
+        vmaf.key = "vmaf";
+        vmaf.frame = {0, 1};
+        vmaf.time = {0.0, 1 / 24.0};
+        vmaf.values = {95.0F, 90.0F};
+        result->metric_results.add(vmaf);
+        return result;
+    };
+    Settings settings;
+    settings.export_items = {"score_summary"};
+    settings.export_formats = {"json", "csv"};
+    std::vector<FrameFiles> frames;
+    std::optional<WeakCondition> taken;
+    const nlohmann::ordered_json document;
+    const std::vector<BundleVideo> videos{{scored("Y:/x/refA.mkv"), QStringLiteral("a"), "a.mkv"},
+                                          {scored("Y:/x/refB.mkv"), QStringLiteral("b"), "b.mkv"},
+                                          {scored("Y:/x/refA.mkv"), QStringLiteral("c"), "c.mkv"},
+                                          {scored("Y:/y/refA.mkv"), QStringLiteral("d"), "d.mkv"}};
+    const QString name = QStringLiteral("Saved Results");
+    const std::vector<BundleFile> files = export_files(settings, videos, "Y:/x/refA.mkv",
+                                                       [&document] { return document; }, SegmentRules{}, true, name,
+                                                       frames, taken);
+    std::vector<std::string> names;
+    for (const BundleFile& file : files) {
+        names.push_back(file.first);
+    }
+    EXPECT_EQ(names, (std::vector<std::string>{"refA - score summary.json", "refA - score summary.csv",
+                                               "refB - score summary.json", "refB - score summary.csv",
+                                               "refA (2) - score summary.json", "refA (2) - score summary.csv"}));
+    const auto references = [&files](std::size_t at) {
+        std::vector<std::string> found;
+        const nlohmann::json json = nlohmann::json::parse(files.at(at).second);
+        for (const auto& comparison : json["comparisons"]) {
+            found.push_back(comparison["reference"].get<std::string>() + " " + comparison["label"].get<std::string>());
+        }
+        return found;
+    };
+    const std::string a = platform::path_text("Y:/x/refA.mkv");
+    EXPECT_EQ(references(0), (std::vector<std::string>{a + " a", a + " c"}));
+    EXPECT_EQ(references(2), (std::vector<std::string>{platform::path_text("Y:/x/refB.mkv") + " b"}));
+    EXPECT_EQ(references(4), (std::vector<std::string>{platform::path_text("Y:/y/refA.mkv") + " d"}));
+    EXPECT_NE(files[1].second.find("\r\na,"), std::string::npos);  // the CSV: refA's two
+    EXPECT_NE(files[1].second.find("\r\nc,"), std::string::npos);
+    EXPECT_EQ(files[1].second.find("\r\nb,"), std::string::npos);
+    // In a folder for each video, they stay at the archive's top.
+    const std::vector<BundleFile> placed =
+        in_video_folders(files, bundle_names(videos), shared_stems(name, videos, "Y:/x/refA.mkv"));
+    for (const BundleFile& file : placed) {
+        EXPECT_EQ(file.first.find('/'), std::string::npos) << file.first;
+    }
+    // One reference: one file of them all, named after the export.
+    const std::vector<BundleFile> one = export_files(settings, {videos[0], videos[2]}, "Y:/x/refA.mkv",
+                                                     [&document] { return document; }, SegmentRules{}, true,
+                                                     QStringLiteral("refA"), frames, taken);
+    ASSERT_EQ(one.size(), 2U);
+    EXPECT_EQ(one[0].first, "refA - score summary.json");
+    EXPECT_EQ(nlohmann::json::parse(one[0].second)["comparisons"].size(), 2U);
 }
 
 // A video whose run scored VMAF and PSNR while HDR VMAF, ticked too, failed

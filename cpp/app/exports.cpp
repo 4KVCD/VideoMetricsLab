@@ -365,7 +365,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     // with several videos; none for one.
     const std::vector<QString> folders =
         plan.several && plan.videos.size() > 1 ? bundle_names(plan.videos) : std::vector<QString>{};
-    const std::vector<std::string> shared = shared_stems(plan.name);
+    const std::vector<std::string> shared = shared_stems(plan.name, plan.videos, plan.reference);
     if (settings_.export_zip) {
         const QString file_name = file_safe(plan.name + QStringLiteral(" - VideoMetricsLab")) + ".zip";
         std::filesystem::path destination;
