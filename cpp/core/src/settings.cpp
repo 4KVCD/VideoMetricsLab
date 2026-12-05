@@ -227,7 +227,32 @@ void log_unfit(const std::string& name, const Json& value, const std::string& ki
                    "Settings: " + name + " is " + held + ", not a " + kind + "; using its default");
 }
 
+// mouse_bindings_without_clash's rule on a read object: whether it dropped
+// the click's Play/Pause.
+bool drop_click_play_pause(Json& bindings) {
+    const auto click = bindings.find("click");
+    if (click == bindings.end() || *click != "play_pause") {
+        return false;
+    }
+    const auto double_click = bindings.find("double_click");
+    if (double_click != bindings.end() && *double_click == "") {
+        return false;
+    }
+    bindings.erase("click");
+    app_log::write(app_log::Level::warning, "vml.settings",
+                   "Mouse bindings: the click's play_pause left out, as the double-click has an action");
+    return true;
+}
+
 }  // namespace
+
+std::string mouse_bindings_without_clash(const std::string& json) {
+    Json data = Json::parse(json, nullptr, false);
+    if (!data.is_object() || !drop_click_play_pause(data)) {
+        return json;
+    }
+    return data.dump();
+}
 
 const std::vector<std::pair<std::string_view, std::string Settings::*>>& secret_settings() {
     static const std::vector<std::pair<std::string_view, std::string Settings::*>> secrets{
@@ -471,6 +496,9 @@ Settings Settings::from_object_text(const std::string& text) {
         if (item.key() == "key_bindings" || item.key() == "mouse_bindings") {
             // Objects; kept as JSON for the window to read (key_bindings.h).
             if (item.value().is_object()) {
+                if (item.key() == "mouse_bindings") {
+                    drop_click_play_pause(item.value());
+                }
                 (item.key() == "key_bindings" ? settings.key_bindings_json : settings.mouse_bindings_json) =
                     item.value().dump();
             } else {

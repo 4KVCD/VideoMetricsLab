@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+滾輪向下",
   "Ctrl+wheel up": "Ctrl+滾輪向上",
   "Default: {keys}": "預設：{keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click}設為{play_pause}與{double_click}上的動作不能同時存在：另一項現已設為{nothing}。",
   "Double-click": "按兩下",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "按兩下一個按鍵，或在其上按 Enter 或 F2，然後按新的按鍵。Esc 取消；Delete 或 Backspace 移除該按鍵。",
   "Every key and mouse action back to its default.": "所有按鍵與滑鼠動作恢復預設。",

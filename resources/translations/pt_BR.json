@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+roda para baixo",
   "Ctrl+wheel up": "Ctrl+roda para cima",
   "Default: {keys}": "Padrão: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} em {play_pause} e uma ação em {double_click} não podem ficar juntos: o outro agora é {nothing}.",
   "Double-click": "Clique duplo",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Clique duas vezes em uma tecla, ou pressione Enter ou F2 nela, e depois pressione a nova tecla. Esc cancela; Delete ou Backspace remove a tecla.",
   "Every key and mouse action back to its default.": "Todas as teclas e ações do mouse voltam ao padrão.",

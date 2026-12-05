@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+tekerlek aşağı",
   "Ctrl+wheel up": "Ctrl+tekerlek yukarı",
   "Default: {keys}": "Varsayılan: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} için {play_pause} ve {double_click} için bir eylem birlikte olamaz: diğeri artık {nothing}.",
   "Double-click": "Çift tıklama",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Bir tuşa çift tıklayın ya da üzerindeyken Enter veya F2'ye basın, sonra yeni tuşa basın. Esc iptal eder; Delete veya Backspace tuşu kaldırır.",
   "Every key and mouse action back to its default.": "Tüm tuşlar ve fare eylemleri varsayılana döner.",

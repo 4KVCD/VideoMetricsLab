@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+kolečko dolů",
   "Ctrl+wheel up": "Ctrl+kolečko nahoru",
   "Default: {keys}": "Výchozí: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} na {play_pause} a akce na {double_click} nejdou dohromady: to druhé je teď {nothing}.",
   "Double-click": "Dvojklik",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Dvakrát klikněte na klávesu nebo na ní stiskněte Enter či F2 a pak stiskněte novou klávesu. Esc zruší; Delete nebo Backspace klávesu odebere.",
   "Every key and mouse action back to its default.": "Všechny klávesy a akce myši zpět na výchozí.",

@@ -4,6 +4,7 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLabel>
@@ -33,6 +34,7 @@
 #include "shortcuts.h"
 #include "shortcuts_page.h"
 #include "vml/options.h"
+#include "vml/settings.h"
 #include "widgets.h"
 
 namespace vml::app {
@@ -539,8 +541,77 @@ TEST(Keyboard, KeyBindingsAreSavedByActionAndReadBack) {
     const MouseBindings mouse{{"click", ""}, {"wheel_up", "zoom_in"}};
     EXPECT_EQ(parse_mouse_bindings(mouse_bindings_json(mouse)), mouse);
     EXPECT_TRUE(parse_mouse_bindings(R"({"click": "launch_rockets", "nope": "play_pause"})").empty());
-    // Play/Pause is the keys' alone: a click saved as it does its default.
+    // Play/Pause on a gesture is kept; on the click, only with nothing on
+    // the double-click: a file with both (hand-edited, or a double-click not
+    // saved, so zooming) keeps the double-click's and drops the click's, as
+    // a settings file read or imported does.
+    const MouseBindings play{{"click", "play_pause"}, {"double_click", ""}, {"middle", "play_pause"}};
+    EXPECT_EQ(parse_mouse_bindings(mouse_bindings_json(play)), play);
+    EXPECT_EQ(parse_mouse_bindings(R"({"click": "play_pause", "double_click": "zoom_100"})"),
+              (MouseBindings{{"double_click", "zoom_100"}}));
     EXPECT_TRUE(parse_mouse_bindings(R"({"click": "play_pause"})").empty());
+    EXPECT_EQ(Settings::from_object_text(R"({"mouse_bindings": {"click": "play_pause", "back": "play_pause"}})")
+                  .mouse_bindings_json,
+              R"({"back":"play_pause"})");
+    EXPECT_EQ(Settings::from_object_text(R"({"mouse_bindings": {"click": "play_pause", "double_click": ""}})")
+                  .mouse_bindings_json,
+              R"({"click":"play_pause","double_click":""})");
+}
+
+// Settings > Shortcuts: Play/Pause chosen for the click empties the
+// double-click, and an action chosen for the double-click then empties the
+// click; the line under the mouse's table says so, and showing it moves
+// nothing (its room is kept).
+TEST(Keyboard, PlayPauseOnTheClickAndTheDoubleClickTakeTurns) {
+    use_bindings({}, {});
+    Settings settings;
+    ShortcutsPage page(settings, {}, nullptr);
+    page.resize(1200, 900);
+    page.show();
+    QApplication::processEvents();
+    auto* table = page.findChild<QTableWidget*>("shortcutsMouseTable");
+    ASSERT_NE(table, nullptr);
+    const auto box = [&](int row) { return qobject_cast<QComboBox*>(table->cellWidget(row, 1)); };
+    ASSERT_STREQ(mouse_gestures()[0].id, "click");
+    ASSERT_STREQ(mouse_gestures()[1].id, "double_click");
+    const auto choose = [&](int row, const char* action) {
+        QComboBox* choice = box(row);
+        const int index = choice->findData(QString::fromLatin1(action));
+        ASSERT_GE(index, 0) << action;
+        choice->setCurrentIndex(index);
+        emit choice->activated(index);
+        QApplication::processEvents();
+    };
+    auto* note = page.findChild<QLabel*>("shortcutsMouseNote");
+    ASSERT_NE(note, nullptr);
+    QApplication::processEvents();  // laid out once more: the tables fitted
+    const QRect before = note->geometry();
+    const int box_height = page.findChild<QWidget*>("shortcutsMouse")->height();
+    EXPECT_TRUE(page.mouse_note().isEmpty());
+
+    choose(0, "play_pause");
+    EXPECT_EQ(action_for_gesture("click"), "play_pause");
+    EXPECT_EQ(action_for_gesture("double_click"), "");
+    EXPECT_EQ(box(1)->currentData().toString(), QString());
+    EXPECT_FALSE(page.mouse_note().isEmpty());
+    EXPECT_EQ(note->geometry(), before);
+    EXPECT_EQ(page.findChild<QWidget*>("shortcutsMouse")->height(), box_height);
+    EXPECT_EQ(parse_mouse_bindings(settings.mouse_bindings_json),
+              (MouseBindings{{"click", "play_pause"}, {"double_click", ""}}));
+
+    choose(2, "zoom_in");  // another gesture: the line goes
+    EXPECT_TRUE(page.mouse_note().isEmpty());
+    EXPECT_EQ(page.findChild<QWidget*>("shortcutsMouse")->height(), box_height);
+
+    choose(1, "zoom_100");
+    EXPECT_EQ(action_for_gesture("click"), "");
+    EXPECT_EQ(action_for_gesture("double_click"), "zoom_100");
+    EXPECT_FALSE(page.mouse_note().isEmpty());
+
+    page.reset_all();
+    EXPECT_TRUE(page.mouse_note().isEmpty());
+    EXPECT_EQ(action_for_gesture("double_click"), "zoom_toggle");
+    use_bindings({}, {});
 }
 
 // With the focus inside Settings, Ctrl+Tab switches the window's tabs, not

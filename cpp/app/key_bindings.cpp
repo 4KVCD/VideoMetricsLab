@@ -13,6 +13,7 @@
 #include "dev_tools.h"
 #include "i18n.h"
 #include "vml/app_log.h"
+#include "vml/settings.h"
 #include "zoom.h"
 
 namespace vml::app {
@@ -316,7 +317,7 @@ std::string key_bindings_json(const KeyBindings& bindings) {
 
 const std::vector<MouseGesture>& mouse_gestures() {
     // A player's: the wheel steps; Ctrl and the wheel zoom. A click does
-    // nothing unless given something (mouse_actions: never Play/Pause).
+    // nothing unless given something.
     static const std::vector<MouseGesture> all{
         {"click", ""},                     {"double_click", "zoom_toggle"},  {"middle", "show_source"},
         {"wheel_up", "previous_frame"},    {"wheel_down", "next_frame"},     {"ctrl_wheel_up", "zoom_in"},
@@ -342,20 +343,19 @@ QString gesture_text(std::string_view id) {
 }
 
 const std::vector<std::string>& mouse_actions() {
-    // The worst frames' are given to no gesture by default. Play/Pause is
-    // the keys' alone (Space): on the mouse a double-click paused and played
-    // as well, a drag could start with a pause, and a stray click paused. A
-    // saved choice of it is left out, so the gesture does its default.
-    static const std::vector<std::string> all{"",           "show_source",    "previous_video", "next_video",
-                                              "previous_frame", "next_frame", "previous_worst", "next_worst",
-                                              "worst_or_segments", "zoom_fit", "zoom_100",      "zoom_toggle",
-                                              "zoom_in",    "zoom_out"};
+    // The worst frames' are given to no gesture by default, nor is
+    // Play/Pause: a click on it can't go with an action on the double-click
+    // (mouse_bindings_without_clash), and the double-click zooms.
+    static const std::vector<std::string> all{"",           "play_pause",     "show_source",    "previous_video",
+                                              "next_video", "previous_frame", "next_frame",     "previous_worst",
+                                              "next_worst", "worst_or_segments", "zoom_fit",   "zoom_100",
+                                              "zoom_toggle", "zoom_in",       "zoom_out"};
     return all;
 }
 
 MouseBindings parse_mouse_bindings(const std::string& json) {
     MouseBindings bindings;
-    const nlohmann::json data = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json data = nlohmann::json::parse(mouse_bindings_without_clash(json), nullptr, false);
     if (!data.is_object()) {
         return bindings;
     }

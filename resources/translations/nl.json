@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+wiel omlaag",
   "Ctrl+wheel up": "Ctrl+wiel omhoog",
   "Default: {keys}": "Standaard: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} op {play_pause} en een actie op {double_click} gaan niet samen: de andere is nu {nothing}.",
   "Double-click": "Dubbelklik",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Dubbelklik op een toets, of druk er Enter of F2 op, en druk dan de nieuwe toets. Esc annuleert; Delete of Backspace verwijdert de toets.",
   "Every key and mouse action back to its default.": "Alle toetsen en muisacties terug naar hun standaard.",

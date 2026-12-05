@@ -448,6 +448,14 @@ std::vector<std::string> default_metric_keys(const Settings& settings);
 // what an edit changed, as it is saved (a key written on one side only, such
 // as key_bindings left out when empty, counts as changed).
 std::set<std::string> changed_settings(const Settings& before, const Settings& after);
+// Settings::mouse_bindings_json's text (a JSON object of gesture ids to
+// action ids) with a click on "play_pause" left out, logged, where the
+// double-click has an action too: the two can't both be, as a click acts at
+// once only with nothing on the double-click. A double-click not saved does
+// its default, the 100% zoom, so it has one unless saved as "". Read
+// settings (load and import) and the window's bindings pass through it.
+// Other text comes back as it is.
+std::string mouse_bindings_without_clash(const std::string& json);
 // Whether `changed` (changed_settings') holds any of `keys`.
 bool changed_any(const std::set<std::string>& changed, std::span<const std::string_view> keys);
 // The settings.json keys of what views show together: an edit of any one of

@@ -1289,12 +1289,14 @@ void FrameComparePanel::on_video_click() {
     // double-click. Showing the source acts at once all the same, as a
     // double-click can hide it again first; the rest wait, as a second run
     // does not undo them (zoom_toggle from a zoom in or out does not come
-    // back to that zoom). A click is never Play/Pause (mouse_actions).
+    // back to that zoom). Play/Pause on the click comes only with nothing on
+    // the double-click (mouse_bindings_without_clash, Settings > Shortcuts),
+    // so it acts at once, never undone by one.
     const std::string action = action_for_gesture("click");
     if (action.empty()) {
         return;
     }
-    if (action_for_gesture("double_click").empty()) {
+    if (action_for_gesture("double_click").empty() || action == "play_pause") {
         run_compare_action(action);
     } else if (action == "show_source") {
         run_compare_action(action);

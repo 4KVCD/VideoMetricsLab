@@ -1161,6 +1161,23 @@ TEST_F(FramePanelTest, AClickLeavesPlaybackAloneAndADoubleClickUndoesTheSource) 
     EXPECT_FALSE(showing_source(*panel));
     EXPECT_FALSE(zoom(*panel).factor);  // back to fitted
     EXPECT_TRUE(view.playback_requested());
+
+    // The click given Play/Pause (so the double-click nothing): it pauses
+    // on the release, at once (no event loop run: not the timer's), and a
+    // drag (panning a zoomed frame) leaves the video playing.
+    use_bindings({}, {{"click", "play_pause"}, {"double_click", ""}});
+    send(QEvent::MouseButtonPress, Qt::LeftButton);
+    EXPECT_TRUE(view.playback_requested());  // not on the press
+    send(QEvent::MouseButtonRelease, Qt::NoButton);
+    EXPECT_FALSE(view.playback_requested());
+    click();
+    EXPECT_TRUE(view.playback_requested());
+    send(QEvent::MouseButtonPress, Qt::LeftButton);
+    const QPointF moved = at + QPointF(QApplication::startDragDistance() + 1, 0);
+    QMouseEvent dropped(QEvent::MouseButtonRelease, moved, surface->mapToGlobal(moved), Qt::LeftButton, Qt::NoButton,
+                        Qt::NoModifier);
+    QApplication::sendEvent(surface, &dropped);
+    EXPECT_TRUE(view.playback_requested());
     use_bindings({}, {});
     panel->cancel();
 }

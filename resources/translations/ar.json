@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+العجلة لأسفل",
   "Ctrl+wheel up": "Ctrl+العجلة لأعلى",
   "Default: {keys}": "الافتراضي: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "لا يجتمع {play_pause} على {click} مع إجراء على {double_click}: أصبح الآخر الآن {nothing}.",
   "Double-click": "نقرة مزدوجة",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "انقر نقرًا مزدوجًا على مفتاح، أو اضغط Enter أو F2 عليه، ثم اضغط المفتاح الجديد. Esc للإلغاء؛ Delete أو Backspace لإزالة المفتاح.",
   "Every key and mouse action back to its default.": "كل المفاتيح وإجراءات الفأرة تعود إلى الافتراضي.",

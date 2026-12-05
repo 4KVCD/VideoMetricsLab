@@ -1507,6 +1507,7 @@
   "Ctrl+wheel down": "Ctrl+ホイール下",
   "Ctrl+wheel up": "Ctrl+ホイール上",
   "Default: {keys}": "既定: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} の {play_pause} と {double_click} の操作は同時に使えません。もう一方は {nothing} になりました。",
   "Double-click": "ダブルクリック",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "キーをダブルクリックするか、Enter または F2 を押してから、新しいキーを押します。Esc で取り消し、Delete または Backspace でキーを削除します。",
   "Every key and mouse action back to its default.": "すべてのキーとマウス操作を既定に戻します。",
