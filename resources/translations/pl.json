@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate."
  },
  "plurals": {
+  "{count} more video not shown": ["Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazanych"],
   "{count} video not added: its bitrate is not known.": ["Nie dodano {count} wideo: jego przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana.", "Nie dodano {count} wideo: ich przepływność jest nieznana."],
   "{count} video taken out: its bitrate is no longer known.": ["Usunięto {count} wideo: jego przepływność nie jest już znana.", "Usunięto {count} wideo: ich przepływność nie jest już znana.", "Usunięto {count} wideo: ich przepływność nie jest już znana."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["Nie dodano {count} wideo: oceniono tylko część jego długości, a przepływność tej części nie została jeszcze odczytana.", "Nie dodano {count} wideo: oceniono tylko część ich długości, a przepływności tych części nie zostały jeszcze odczytane.", "Nie dodano {count} wideo: oceniono tylko część ich długości, a przepływności tych części nie zostały jeszcze odczytane."],

@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "导出的图表按此处的设置绘制线条，且不含读数面板。单个视频的颜色或线型：在指标图表或码率查看器中单击其方块。"
  },
  "plurals": {
+  "{count} more video not shown": ["另有 {count} 个视频未显示"],
   "{count} video not added: its bitrate is not known.": ["{count} 个视频未添加：码率未知。"],
   "{count} video taken out: its bitrate is no longer known.": ["已移出 {count} 个视频：码率已不再可知。"],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 个视频未添加：它们只在部分时长上评分，而该部分的码率尚未读取。"],

@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。"
  },
  "plurals": {
+  "{count} more video not shown": ["他 {count} 本の動画は表示されていません"],
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
   "{count} video taken out: its bitrate is no longer known.": ["{count} 本の動画を外しました: ビットレートが不明になりました。"],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 本の動画を追加しませんでした: 長さの一部でスコア化されており、その部分のビットレートはまだ読み取っていません。"],

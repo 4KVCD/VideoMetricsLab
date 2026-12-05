@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportierte Diagramme zeichnen ihre Linien wie hier eingestellt; sie haben keine Anzeige. Eigene Farbe oder Linie eines Videos: Klicken Sie auf sein Quadrat in den Metrik-Diagrammen oder in der Bitraten-Anzeige."
  },
  "plurals": {
+  "{count} more video not shown": ["{count} weiteres Video nicht angezeigt", "{count} weitere Videos nicht angezeigt"],
   "{count} video not added: its bitrate is not known.": ["{count} Video nicht hinzugefügt: seine Bitrate ist unbekannt.", "{count} Videos nicht hinzugefügt: ihre Bitrate ist unbekannt."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} Video herausgenommen: seine Bitrate ist nicht mehr bekannt.", "{count} Videos herausgenommen: ihre Bitrate ist nicht mehr bekannt."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} Video nicht hinzugefügt: es wurde über einen Teil seiner Länge bewertet, und die Bitrate dieses Teils wurde noch nicht gelesen.", "{count} Videos nicht hinzugefügt: sie wurden über einen Teil ihrer Länge bewertet, und die Bitraten dieser Teile wurden noch nicht gelesen."],

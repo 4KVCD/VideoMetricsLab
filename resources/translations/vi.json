@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate."
  },
  "plurals": {
+  "{count} more video not shown": ["Còn {count} video không hiển thị"],
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
   "{count} video taken out: its bitrate is no longer known.": ["Đã bỏ {count} video: không còn biết tốc độ bit."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video chưa được thêm: được chấm điểm trên một phần độ dài, và tốc độ bit của phần đó chưa được đọc."],

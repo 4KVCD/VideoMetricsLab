@@ -34,7 +34,6 @@
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QResizeEvent>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
 #include <QSpinBox>
@@ -205,7 +204,6 @@ protected:
     static const QFont& readout_font(const MetricPage& page) { return page.readout_font_; }
     static int readout_height(const MetricPage& page) { return page.hover_label_->maximumHeight(); }
     static QFont shown_font(const MetricPage& page) { return page.hover_label_->font(); }
-    static QScrollArea& readout_area(MetricPage& page) { return *page.readout_area_; }
     // The readout's panel over the chart, and the chart's plotting area, in the chart's pixels.
     static QFrame& readout_panel(MetricPage& page) { return *page.readout_panel_; }
     static QRect plot(MetricPage& page) { return page.chart_->plot_rect(); }
@@ -941,6 +939,58 @@ TEST_F(GraphPanelTest, TheReadoutFollowsTheLinesShown) {
     tick_row(panel, id_of(panel, "a"), false);
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
     EXPECT_TRUE(lines_fit()) << readout(vmaf).toStdString();
+}
+
+// A readout taller than the plot: its panel takes no wheel turns (the
+// pointer over it reads the chart), so its scroll area could never be
+// scrolled and the videos past the bottom were out of reach. It shows the
+// whole videos that fit and says how many more there are, with no scroll
+// bar; on a plot tall enough, every video again.
+TEST_F(GraphPanelTest, AReadoutTallerThanThePlotSaysWhatIsNotShown) {
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.show();
+    std::vector<GraphPanel::Run> runs;
+    constexpr int videos = 12;
+    for (int video = 0; video < videos; ++video) {
+        const std::string name = "v" + std::to_string(video);
+        runs.push_back({shared(vmaf_result(name + ".mkv", std::vector<float>(10, 80.0F + static_cast<float>(video)))),
+                        QString::fromStdString(name),
+                        {}});
+    }
+    panel.add_runs(runs);
+    MetricPage& vmaf = page(panel, "vmaf");
+    const QRegularExpression note(QStringLiteral(R"(\n(\d+) more videos? not shown$)"));
+    const auto rows_of_videos = [&vmaf] {
+        return static_cast<int>(shown_readout(vmaf).count(QRegularExpression(QStringLiteral(R"((^|\n)\[v\d+\])"))));
+    };
+    for (const bool hover : {false, true}) {
+        SCOPED_TRACE(hover ? "hover" : "frame");
+        vmaf.chart().resize(800, 200);
+        if (hover) {
+            vmaf.on_hover(5 / 30.0, 1000.0, entries(panel));
+        } else {
+            vmaf.show_frame(5, entries(panel));
+        }
+        ASSERT_EQ(readout(vmaf).count(QStringLiteral("[v")), videos) << readout(vmaf).toStdString();
+        const QString shown = shown_readout(vmaf);
+        const QRegularExpressionMatch cut = note.match(shown);
+        ASSERT_TRUE(cut.hasMatch()) << shown.toStdString();
+        EXPECT_GT(rows_of_videos(), 0) << shown.toStdString();
+        EXPECT_EQ(rows_of_videos() + cut.captured(1).toInt(), videos) << shown.toStdString();
+        EXPECT_TRUE(shown.startsWith(readout(vmaf).section(QLatin1Char('\n'), 0, 0) + "\n")) << shown.toStdString();
+        // Within the plot, its text within it, and nothing to scroll.
+        EXPECT_TRUE(plot(vmaf).contains(readout_panel(vmaf).geometry()));
+        EXPECT_LE(readout_height(vmaf) + 2, readout_panel(vmaf).height()) << shown.toStdString();
+        EXPECT_TRUE(readout_panel(vmaf).findChildren<QScrollBar*>().isEmpty());
+        // Room for them all: every video, and no note.
+        vmaf.chart().resize(800, 2000);
+        EXPECT_EQ(shown_readout(vmaf), readout(vmaf));
+        EXPECT_EQ(rows_of_videos(), videos);
+        EXPECT_LE(readout_height(vmaf) + 2, readout_panel(vmaf).height());
+    }
 }
 
 // A line added or given new scores while a readout is shown (a run's next
@@ -1994,8 +2044,7 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
     const std::vector<std::string> keys = shown_metrics(panel);
     ASSERT_EQ(keys.size(), 9u);
     // Laid out, not painted: the layouts' requests, each of which may post
-    // the next (the readout's area learns its text's height a round later),
-    // and the scroll bars' queued showing or hiding.
+    // the next, and the table's scroll bars' queued showing or hiding.
     const auto settle = [] {
         for (int round = 0; round < 3; ++round) {
             QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
@@ -2019,21 +2068,16 @@ TEST_F(GraphPanelTest, SwitchingMetricsMovesNothing) {
                 settle();
                 const QRect stats(table(panel).mapTo(&window, QPoint(0, 0)), table(panel).size());
                 const QLabel& hint = stats_hint_label(panel);
-                const QScrollArea& area = readout_area(shown);
+                const QFrame& area = readout_panel(shown);
                 placed.push_back({stats.y(), stats.height(), hint.mapTo(&window, QPoint(0, 0)).y(), hint.height(),
                                   shown.chart().mapTo(&window, QPoint(0, 0)).y(), shown.chart().height(),
                                   readout ? area.mapTo(&window, QPoint(0, 0)).y() : 0, readout ? area.height() : 0,
                                   metric_hint_label(panel).mapTo(&window, QPoint(0, 0)).y(),
                                   metric_hint_label(panel).height()});
             }
-            // A readout taller than its area scrolls in it, the bar shown;
-            // one that fits has none.
-            const QScrollArea& area = readout_area(shown);
-            const bool taller = readout_height(shown) > area.viewport()->height();
-            EXPECT_EQ(area.verticalScrollBar()->isVisible(), taller)
-                << key << " label " << readout_height(shown) << " viewport " << area.viewport()->height() << " box "
-                << area.widget()->height() << " max " << area.verticalScrollBar()->maximum() << " hidden "
-                << area.verticalScrollBar()->isHidden() << " area visible " << area.isVisible();
+            // The readout's panel within the plot, its text within the panel.
+            EXPECT_TRUE(plot(shown).contains(readout_panel(shown).geometry())) << key;
+            EXPECT_LE(readout_height(shown) + 2, readout_panel(shown).height()) << key;
             // Every metric's note says what it measures, as Add/remove
             // metrics does; XPSNR's and CVVDP's go on with how to read their
             // graphs. On one line: cut where it is longer, whole in its tooltip.

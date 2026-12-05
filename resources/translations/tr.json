@@ -1859,6 +1859,7 @@
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Dışa aktarılan grafikler çizgilerini burada ayarlandığı gibi çizer; değer paneli yoktur. Bir videonun kendi rengi veya çizgisi: Metrik grafiklerinde veya Bit hızı görüntüleyicide karesine tıklayın."
  },
  "plurals": {
+  "{count} more video not shown": ["{count} video daha gösterilmiyor", "{count} video daha gösterilmiyor"],
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video çıkarıldı: bit hızı artık bilinmiyor.", "{count} video çıkarıldı: bit hızları artık bilinmiyor."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video eklenmedi: uzunluğunun bir bölümünde puanlandı ve o bölümün bit hızı henüz okunmadı.", "{count} video eklenmedi: uzunluklarının bir bölümünde puanlandılar ve o bölümlerin bit hızları henüz okunmadı."],
