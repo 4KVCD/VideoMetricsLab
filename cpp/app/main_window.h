@@ -247,6 +247,7 @@ public:
 private:
     friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
     friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
+    friend class WindowCloseRemembered;  // a close as the remembered videos are reopened (tests/app)
 
     // What the panels ask of the window (main_window_hosts.h): one adapter
     // per panel, all made before the panels (hosts_).

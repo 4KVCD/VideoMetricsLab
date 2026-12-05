@@ -586,7 +586,13 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         settings_.window_height = normal.height();
     }
     if ((keep_window || settings_.remember_videos) && !restart_for_import_) {
-        store_open_videos();
+        // Not while the videos open last time are still being looked for
+        // (restore_open_videos), with none of the window's own: the list
+        // remembered stands, not an empty one.
+        const bool still_reopening = open_videos_restoring_ && rows_.empty() && !rows_.reference() && !source_reading_;
+        if (!still_reopening) {
+            store_open_videos();
+        }
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
     if (restart_on_close_) {
@@ -646,7 +652,9 @@ void MainWindow::store_open_videos() {
     if (!settings_.remember_videos) {
         return;
     }
-    settings_.remembered_reference = shown_source_path().toStdString();
+    // A reference still being read is the one chosen: kept as it is.
+    settings_.remembered_reference =
+        source_reading_ ? platform::path_text(*source_reading_) : shown_source_path().toStdString();
     settings_.remembered_tests.clear();
     for (const std::shared_ptr<RowData>& row : rows_) {
         const std::string path = platform::path_text(row->path);
