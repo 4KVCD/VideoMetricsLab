@@ -1076,7 +1076,7 @@ $run.videos[0].metrics.vmaf.score
 
 | Option | Meaning |
 | --- | --- |
-| `-m`, `--metrics LIST` | Comma-separated: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, or `all` (every one but `vmaf_hdr`, which scores PQ (HDR10) videos only). Left out: the metrics a video added to the app starts with. |
+| `-m`, `--metrics LIST` | Comma-separated: `vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `xpsnr`, `ssimulacra2`, `butteraugli`, `cvvdp`, `psnr_yuv`, `psnr_yuv_mse`, `ssim_yuv`, `ms_ssim`, `ms_ssim_yuv`, `psnr_hvs`, `cambi`, `ciede2000`, `vmaf_yuv`; a plane of `psnr_yuv`, `ssim_yuv`, `ms_ssim_yuv`, `psnr_hvs` or `vmaf_yuv` with `_y`, `_u` or `_v` (`psnr_yuv_u`); or `all` (every one but `vmaf_hdr`, which scores PQ (HDR10) videos only, and the planes). Left out: the metrics a video added to the app starts with. |
 | `--model auto\|standard\|4k\|FILE` | VMAF v0.6.1's model. `auto` uses the 4K model for a 4K comparison. |
 | `--model-v1 MODEL` | VMAF v1's model, as the Options panel's **VMAF v1 model**: `auto` (the one for the size frames are compared at), or a bundled one by its name: `vmaf_v1_3d0h`, `vmaf_v1_5d0h` (1080p), `vmaf_v1_1d5h_2160`, `vmaf_v1_3d0h_2160` (4K), or their high frame rate models `vmaf_v1_hfr_3d0h`, `vmaf_v1_hfr_5d0h`, `vmaf_v1_hfr_1d5h_2160`, `vmaf_v1_hfr_3d0h_2160`. |
 | `--model-hdr MODEL` | HDR VMAF's model, as the Options panel's **HDR VMAF model**: `auto` (the one for the size frames are compared at), or a bundled one by its name: `hdr_vmaf_3d0h`, `hdr_vmaf_5d0h` (1080p), `hdr_vmaf_1d5h_2160`, `hdr_vmaf_3d0h_2160` (4K), or their high frame rate models `hdr_vmaf_hfr_3d0h`, `hdr_vmaf_hfr_5d0h`, `hdr_vmaf_hfr_1d5h_2160`, `hdr_vmaf_hfr_3d0h_2160`. |
