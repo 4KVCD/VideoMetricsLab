@@ -185,8 +185,9 @@ void MainWindow::on_panel_field_edited(const QString& field) {
         return;
     }
     const VmafOptions panel = read_panel_options();
+    const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     // Copies the field from the panel into `target`; whether it changed.
-    const auto apply = [&panel, &field](VmafOptions& target) {
+    const auto apply = [&panel, &field, reference_fps](VmafOptions& target) {
         const VmafOptions before = target;
         if (field == "gpu") {
             target.gpu_decode = panel.gpu_decode;
@@ -222,7 +223,13 @@ void MainWindow::on_panel_field_edited(const QString& field) {
                 long long end = target.range_time_ms(target.range_end);
                 (field == "range_start" ? start : end) =
                     panel.range_time_ms(field == "range_start" ? panel.range_start : panel.range_end);
-                target.set_time_range(start, end);
+                // A range in milliseconds (switched from frames) becomes whole seconds only where they hold the
+                // same frames; whole seconds typed stay whole seconds, as the command line's --range takes them.
+                if (target.range_in_milliseconds) {
+                    target.set_compared_range(time_range_at(start, end, reference_fps));
+                } else {
+                    target.set_time_range(start, end);
+                }
             } else if (field == "range_start") {
                 target.range_start = panel.range_start;
             } else {
@@ -310,7 +317,6 @@ void MainWindow::on_panel_field_edited(const QString& field) {
     // reference's frame rate, or the range as it was typed where it is
     // switched back with no edit; the panel then shows it.
     const bool unit_switched = field == "range_in_frames";
-    const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     for (const int row : panel_target_rows_) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         if (unit_switched) {

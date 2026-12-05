@@ -290,6 +290,16 @@ bool same_range(const ComparedRange& one, const ComparedRange& other) {
 
 }  // namespace
 
+ComparedRange time_range_at(long long start_ms, long long end_ms, double fps) {
+    const ComparedRange range = time_range_of(start_ms, end_ms);
+    const ComparedRange milliseconds{start_ms, end_ms, false, true};
+    if (range.in_seconds() && !range.whole() && fps > 0 &&
+        compared_frames(range, fps) != compared_frames(milliseconds, fps)) {
+        return milliseconds;
+    }
+    return range;
+}
+
 std::optional<ComparedRange> range_in_unit(const ComparedRange& range, bool frames, double fps) {
     if (range.whole()) {
         return ComparedRange{0, 0, frames};
@@ -306,10 +316,7 @@ std::optional<ComparedRange> range_in_unit(const ComparedRange& range, bool fram
     }
     const long long start = millisecond_of_frame(range.start, fps);
     const long long end = range.end > 0 ? millisecond_of_frame(range.end, fps) : 0;
-    if (start % 1000 == 0 && end % 1000 == 0) {
-        return ComparedRange{start / 1000, end / 1000, false};
-    }
-    return ComparedRange{start, end, false, true};
+    return time_range_at(start, end, fps);
 }
 
 ComparedRange switch_range_unit(const ComparedRange& current, const std::optional<ComparedRange>& before, bool frames,

@@ -122,6 +122,15 @@ std::optional<std::pair<long long, long long>> scored_seconds(const MetricProven
 // cover whole seconds: scored_seconds.)
 std::optional<ComparedRange> scored_frames(const MetricProvenance& provenance, double fps);
 
+// A range of time from `start_ms` to `end_ms` (an end of 0: to the end) at
+// the reference's `fps`: whole seconds where both are and the seconds hold
+// the same frames as the milliseconds (whole seconds count their frames by
+// first_frame_of_second's rule, milliseconds by the nearest millisecond: a
+// frame within half a millisecond below a second's edge shows as the edge,
+// but is in the second before), else milliseconds. Without a frame rate,
+// time_range_of's.
+ComparedRange time_range_at(long long start_ms, long long end_ms, double fps);
+
 // `range` in frames (`frames`) or in time, at the reference's `fps`: the same
 // frames. A time is a frame's to the nearest millisecond, as Metric Graphs
 // shows it (in whole seconds where both ends are). The whole videos stay the
