@@ -42,6 +42,7 @@
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
+#include "vml/number_format.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -1834,6 +1835,31 @@ std::optional<std::string> short_comparison(long long expected, long long compar
            "copy that did not finish.";
 }
 
+std::optional<std::string> short_of_its_frames(long long compared, long long first_frame, double fps, int step,
+                                               long long test_shift, std::optional<long long> source_frames,
+                                               std::optional<long long> test_frames, bool has_test) {
+    if (!source_frames || (has_test && !test_frames)) {
+        return std::nullopt;
+    }
+    // The reference's frame N pairs with the test video's N + test_shift.
+    const long long ends_at = has_test ? std::min(*source_frames, *test_frames - test_shift) : *source_frames;
+    const long long held = ends_at - first_frame;
+    // The same slack as short_comparison: a rounding, a step of subsampling.
+    if (held <= 0 || !short_comparison(held, compared, first_frame, fps, step)) {
+        return std::nullopt;
+    }
+    return "Only " + std::to_string(compared) + " of the " + std::to_string(held) +
+           " frames the videos hold could be compared: no picture could be decoded for some of them. One of the "
+           "files may be damaged: a copy or download with errors.";
+}
+
+bool compares_to_the_end(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
+    // A resolution test has no lead: its range alone.
+    return options.resample_test ? options.compared_range().whole()
+                                 : compares_to_the_end(source, distorted, options.compared_range(),
+                                                       options.source_lead_frames, options.test_lead_frames);
+}
+
 bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps) {
     if (!last_end || stated_end <= 0.0) {
         return false;
@@ -1845,34 +1871,90 @@ bool runs_to_its_length(std::optional<double> last_end, double stated_end, doubl
 namespace {
 
 // Whether `video`'s last frame comes where its stated length says it ends
-// (runs_to_its_length), both on its file's timeline (length_counts_from).
-bool video_runs_to_its_length(const VideoInfo& video, const std::string& ffprobe, const CancelToken& cancel) {
-    const std::optional<double> origin = length_counts_from(video, video_start_time(video.path, ffprobe, cancel));
-    if (!origin || video.length_seconds() <= 0.0) {
-        return false;
+// (runs_to_its_length), both on its file's timeline (length_counts_from);
+// nothing where it starts or its last frame could not be read, twice
+// (a probe that reads nothing says nothing of the file's end).
+std::optional<bool> video_runs_to_its_length(const VideoInfo& video, const std::string& ffprobe,
+                                             const CancelToken& cancel) {
+    if (video.length_seconds() <= 0.0) {
+        return std::nullopt;
     }
-    const double stated_end = *origin + video.length_seconds();
-    return runs_to_its_length(last_frame_end(video.path, stated_end, ffprobe, cancel), stated_end, video.fps);
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        const std::optional<double> origin = length_counts_from(video, video_start_time(video.path, ffprobe, cancel));
+        if (!origin) {
+            continue;  // why, in ffprobe's log
+        }
+        const double stated_end = *origin + video.length_seconds();
+        const std::optional<double> last_end = last_frame_end(video.path, stated_end, ffprobe, cancel);
+        if (!last_end) {
+            continue;
+        }
+        const bool runs = runs_to_its_length(last_end, stated_end, video.fps);
+        if (!runs) {
+            // What says the file ends early, for a log that shows it
+            logger.warning(platform::path_text(video.path) + ": its last frame ends at " + format_fixed(*last_end, 3) +
+                           " s, its stated length at " + format_fixed(stated_end, 3) + " s");
+        }
+        return runs;
+    }
+    logger.warning(platform::path_text(video.path) +
+                   ": where it starts or its last frame could not be read, twice: whether it reaches its end is "
+                   "not known");
+    return std::nullopt;
 }
 
 }  // namespace
 
 std::optional<std::string> short_of_its_videos(long long expected, long long compared, long long first_frame,
-                                               double fps, int step, const FrameRange& range,
+                                               double fps, int step, const FrameRange& range, bool to_the_end,
                                                const VideoInfo& source, const VideoInfo* distorted,
                                                const std::string& ffprobe, const CancelToken& cancel) {
+    const auto stated = [&](const VideoInfo& video) -> std::optional<long long> {
+        try {
+            return trusted_frame_count(video.path, ffprobe, cancel);
+        } catch (const Cancelled&) {
+            throw;
+        } catch (const std::exception&) {
+            return std::nullopt;  // not known: as a file that states none
+        }
+    };
+    const ShortRunChecks checks{
+        .stated_frames = [&](bool test) { return stated(test ? *distorted : source); },
+        .runs_to_its_end =
+            [&](bool test) { return video_runs_to_its_length(test ? *distorted : source, ffprobe, cancel); },
+    };
+    std::optional<std::string> reason =
+        short_run_reason(expected, compared, first_frame, fps, step, range, to_the_end, distorted != nullptr, checks);
+    if (!reason && short_comparison(expected, compared, first_frame, fps, step)) {
+        logger.info("Only " + std::to_string(compared) + " of the " + std::to_string(expected) +
+                    " frames expected were compared, but the videos run to their ends: gaps in their timestamps "
+                    "(a variable frame rate), not a video cut short");
+    }
+    return reason;
+}
+
+std::optional<std::string> short_run_reason(long long expected, long long compared, long long first_frame, double fps,
+                                            int step, const FrameRange& range, bool to_the_end, bool has_test,
+                                            const ShortRunChecks& checks) {
     std::optional<std::string> short_run = short_comparison(expected, compared, first_frame, fps, step);
-    if (!short_run || !range.whole() || range.decode_end) {
+    if (!short_run || !to_the_end) {
         return short_run;
     }
-    for (const VideoInfo* video : {&source, distorted}) {
-        if (video != nullptr && !video_runs_to_its_length(*video, ffprobe, cancel)) {
-            return short_run;
-        }
+    // First the counts the files state, which alone say it: fewer pairs than both hold is a file a decoder gave
+    // no picture for some frames of, whatever its end looks like (it is read again by another probe, which can
+    // fail where the counts were read).
+    const std::optional<long long> source_frames = checks.stated_frames(false);
+    const std::optional<long long> test_frames = has_test ? checks.stated_frames(true) : std::nullopt;
+    if (std::optional<std::string> undecoded = short_of_its_frames(compared, first_frame, fps, step, range.test_shift(),
+                                                                   source_frames, test_frames, has_test)) {
+        return undecoded;
     }
-    logger.info("Only " + std::to_string(compared) + " of the " + std::to_string(expected) +
-                " frames expected were compared, but the videos run to their ends: gaps in their timestamps "
-                "(a variable frame rate), not a video cut short");
+    // Then, a video read to end before its stated length: cut short. Both reaching their ends, or one whose end
+    // could not be read (not known, never short): gaps, and the frame pairing's verdict follows.
+    const auto ends_early = [&checks](bool test) { return checks.runs_to_its_end(test) == std::optional(false); };
+    if (ends_early(false) || (has_test && ends_early(true))) {
+        return short_run;
+    }
     return std::nullopt;
 }
 
@@ -2847,9 +2929,9 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
             continue;  // a part whose only metric failed: the others stand
         }
         const long long compared = part.frame.empty() ? 0 : static_cast<long long>(part.frame.back()) + 1 - first_frame;
-        if (const std::optional<std::string> short_run =
-                short_of_its_videos(total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
-                                    source, &distorted, environment.ffprobe, cancel)) {
+        if (const std::optional<std::string> short_run = short_of_its_videos(
+                total_frames, compared, first_frame, distorted.fps, options.n_subsample, range,
+                compares_to_the_end(options, source, distorted), source, &distorted, environment.ffprobe, cancel)) {
             throw VmafCutShortError(*short_run);
         }
     }
@@ -3151,9 +3233,9 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
 
     if (!scores.order.empty() || scores.failed.empty()) {
         const long long compared = scores.frame.empty() ? 0 : static_cast<long long>(scores.frame.back()) + 1 - range.start;
-        if (const std::optional<std::string> short_run =
-                short_of_its_videos(total_frames, compared, range.start, source.fps, options.n_subsample, range,
-                                    source, nullptr, environment.ffprobe, cancel)) {
+        if (const std::optional<std::string> short_run = short_of_its_videos(
+                total_frames, compared, range.start, source.fps, options.n_subsample, range,
+                compares_to_the_end(options, source, source), source, nullptr, environment.ffprobe, cancel)) {
             throw VmafCutShortError(*short_run);
         }
     }

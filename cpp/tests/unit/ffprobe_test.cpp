@@ -456,5 +456,26 @@ TEST(Ffprobe, SoftPulldownIsFoundByItsRepeatedFields) {
     EXPECT_EQ(video_from(video_json(dvd)), dvd);
 }
 
+// The frame counts a container states that a decoder delivers: an MP4's
+// samples and mkvmerge's NUMBER_OF_FRAMES. Not AVI's nb_frames, which
+// counts the empty frames standing for a variable rate's gaps, nor a tag
+// FFmpeg copied into what it wrote.
+TEST(Ffprobe, OnlyAFrameCountThatCanBeTrustedIsTaken) {
+    EXPECT_EQ(
+        trusted_frame_count_in(R"({"streams":[{"nb_frames":"48","tags":{}}],)"
+                               R"("format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","tags":{"encoder":"Lavf63"}}})"),
+        std::optional<long long>(48));
+    EXPECT_EQ(trusted_frame_count_in(R"({"streams":[{"nb_frames":"239"}],"format":{"format_name":"avi","tags":{}}})"),
+              std::nullopt);
+    EXPECT_EQ(trusted_frame_count_in(R"({"streams":[{"tags":{"NUMBER_OF_FRAMES-eng":"200"}}],)"
+                                     R"("format":{"format_name":"matroska,webm","tags":{"encoder":"libebml"}}})"),
+              std::optional<long long>(200));
+    EXPECT_EQ(trusted_frame_count_in(R"({"streams":[{"tags":{"NUMBER_OF_FRAMES":"200"}}],)"
+                                     R"("format":{"format_name":"matroska,webm","tags":{"ENCODER":"Lavf63"}}})"),
+              std::nullopt);
+    EXPECT_EQ(trusted_frame_count_in(R"({"streams":[]})"), std::nullopt);
+    EXPECT_EQ(trusted_frame_count_in("not json"), std::nullopt);
+}
+
 }  // namespace
 }  // namespace vml

@@ -1674,9 +1674,9 @@ private:
             throw VshipUnavailableError("FFmpeg produced no frame pairs for Vship.");
         }
         if (const std::optional<std::string> short_run =
-                short_of_its_videos(expected_frames_, frames * step_, range_.decode_start, request_.source.fps,
-                                    step_, range_, request_.source, &request_.distorted,
-                                    request_.environment.ffprobe, cancel_)) {
+                short_of_its_videos(expected_frames_, frames * step_, range_.decode_start, request_.source.fps, step_,
+                                    range_, compares_to_the_end(request_.options, request_.source, request_.distorted),
+                                    request_.source, &request_.distorted, request_.environment.ffprobe, cancel_)) {
             // (Not once seeking is off: this pass is then the one from the start.)
             if (read_near_range_ && range_may_seek(range_.decode_start, frame_rate(request_.source))) {
                 throw SeekRefused(*short_run);  // a video really cut short, or a seek short of its promise: to tell

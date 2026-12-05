@@ -44,6 +44,7 @@
 #include "vml/build_info.h"
 #include "vml/cpu_pair_scorer.h"
 #include "vml/ffmpeg_run.h"
+#include "vml/frame_pairing.h"
 #include "vml/gpu_choice.h"
 #include "vml/npz.h"
 #include "vml/platform/system.h"
@@ -477,6 +478,52 @@ TEST(MetricCache, AYuvMetricsYIsSavedOnceAsItsPlainMetricWithItsExactScores) {
     EXPECT_EQ(kept->first.metric_results.frame("psnr")->values, psnr.values);
     clear_metrics(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {y_spec});
     EXPECT_FALSE(std::filesystem::exists(metric_path(directory, psnr_spec)));
+}
+
+// A frame pairing's verdict is saved with the scores, a refused count with
+// it (not counted again at every run); one saved before verdicts were kept
+// (#40) is made on load from the saved lengths and scores, as the run makes
+// it, rather than reading as "only part of the videos was compared".
+TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    const AnalysisRequest request = request_from(stored);
+    ASSERT_TRUE(request.recipe.compared_range().whole());
+    ComparisonResult result = test::result_from(stored.at("result"));
+    const FrameMetricResult psnr = *result.metric_results.frame("psnr");
+    result.metric_results = MetricResultSet();
+    result.metric_results.add(psnr);
+    const long long pairs = scored_frame_pairs(result);
+    for (VideoInfo* video : {&result.source_info, &result.distorted_info}) {
+        video->fps = 24.0;
+        video->duration = static_cast<double>(pairs + 10) / 24.0;  // 10 frames more than were scored
+    }
+    result.frames_short = frames_short_of_lengths(result, true, 1);
+    ASSERT_TRUE(result.frames_short);
+    result.frames_short->counts_refused = true;
+    const std::filesystem::path base = folder / "cache";
+    const MetricRequestSpec psnr_spec = *request.metric("psnr");
+    const std::filesystem::path directory =
+        store_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", {psnr_spec});
+    const auto load = [&] {
+        return load_result(base, folder / "s.mp4", folder / "t.mp4", request.recipe, {psnr_spec},
+                           request.perceptual_backends);
+    };
+    std::optional<std::pair<ComparisonResult, std::string>> loaded = load();
+    ASSERT_TRUE(loaded.has_value());
+    EXPECT_EQ(loaded->first.frames_short, result.frames_short);
+
+    nlohmann::json context = nlohmann::json::parse(platform::read_file(directory / "context.json").value_or(""));
+    context.erase("frames_short");
+    std::ofstream(directory / "context.json", std::ios::binary) << context.dump();
+    loaded = load();
+    ASSERT_TRUE(loaded.has_value());
+    ASSERT_TRUE(loaded->first.frames_short);
+    EXPECT_EQ(loaded->first.frames_short->scored_pairs, pairs);
+    EXPECT_FALSE(loaded->first.frames_short->counted());
+    EXPECT_EQ(frame_pairing_json(loaded->first).at("status"), "may_be_out_of_sync");
 }
 
 // A duration limit's scores, saved before ranges under the name of the range

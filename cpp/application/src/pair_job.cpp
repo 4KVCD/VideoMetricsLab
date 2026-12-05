@@ -50,6 +50,19 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     if (!options.resample_test) {  // a resolution test compares the source with itself
         validate_video_pair(source, test, options);
     }
+    // A range with none of the frames subsampling scores: refused now, not after a run that scores none.
+    // (CVVDP, which scores every frame, is not asked for with a step.) One to the end ends at the pair's last
+    // frame, as far as their lengths say (a frame more: a duration's rounding).
+    FrameRange range = run_range(options, source);
+    if (!range.end) {
+        if (const long long pairs = estimate_total_frames(source, options, options.resample_test ? nullptr : &test);
+            pairs > 0) {
+            range.end = range.start + pairs + 1;
+        }
+    }
+    if (const std::optional<std::string> problem = subsampled_range_problem(range, options.n_subsample)) {
+        throw VmafRunError(*problem);
+    }
     // Sized by what the run will compare, not by the test video's own
     // resolution, because one side is scaled to the other before libvmaf
     // sees it; a resolution test by the source, whose black bars are not

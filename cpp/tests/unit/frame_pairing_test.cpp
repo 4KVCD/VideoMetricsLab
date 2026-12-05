@@ -56,6 +56,61 @@ TEST(FramePairing, EveryResultSaysHowItsFramesWerePairedAndWhatThatMeans) {
     EXPECT_EQ(frames_short_text(*short_of.frames_short), "");  // no command-line note
 }
 
+// A damaged file whose decoder gave no picture for some frames: 187 pairs
+// where both videos have 240 frames. Equal counts do not make them in step
+// when the pairs fall short of them (a verdict saved so by v3.0 is read so
+// too), and the note says why.
+TEST(FramePairing, FewerPairsThanBothVideosHaveFramesAreOutOfStep) {
+    ComparisonResult damaged = scored(187);
+    damaged.frames_short = FramesShort{187, 240, 240, 240, 240, 240};
+    EXPECT_TRUE(damaged.frames_short->undecoded());
+    EXPECT_FALSE(damaged.frames_short->in_step());
+    EXPECT_EQ(frame_pairing_json(damaged).at("status"), "out_of_sync");
+    EXPECT_NE(frames_short_note(*damaged.frames_short).find("No picture could be decoded"), std::string::npos);
+    // A frame's rounding still in step; a pair more than the counts (subsampled) too.
+    EXPECT_TRUE((FramesShort{239, 240, 240, 240, 240, 240}).in_step());
+    EXPECT_TRUE((FramesShort{250, 240, 240, 240, 240, 240}).in_step());
+    // One frame scored of 48 at a step of 60: it reaches past the end, so
+    // nothing is short (not "only 1 frames were compared").
+    ComparisonResult one = scored(1);
+    for (VideoInfo* video : {&one.source_info, &one.distorted_info}) {
+        video->duration = 2.0;
+    }
+    EXPECT_EQ(frames_short_of_lengths(one, true, 60), std::nullopt);
+    EXPECT_TRUE(frames_short_of_lengths(one, true, 1));
+    EXPECT_EQ(frame_pairing_json(one).at("note"), "Not checked: only one frame was scored.");
+}
+
+// #303's case: two videos that keep the same gaps (200 frames in a length of
+// 240) are confirmed in step by their counts, which are far below the length
+// but are what the check is for. A count far above it (an interlaced video's
+// fields) is refused, kept as refused so it is not read again at each run,
+// and the note does not ask for counting, which ran.
+TEST(FramePairing, CountsBelowTheLengthConfirmAndCountsFarAboveItAreRefused) {
+    const ComparisonResult gaps = scored(200);
+    const std::optional<FramesShort> short_of = frames_short_of_lengths(gaps, true, 1);
+    ASSERT_TRUE(short_of);
+    const auto counting = [](long long reference, long long test) {
+        return [reference, test](const VideoInfo& video) -> std::optional<long long> {
+            return video.path == "reference.mkv" ? reference : test;
+        };
+    };
+    VideoInfo reference = gaps.source_info;
+    reference.path = "reference.mkv";
+    const FramesShort same_gaps = count_frames_short(*short_of, reference, gaps.distorted_info, counting(200, 200));
+    EXPECT_TRUE(same_gaps.in_step());
+    EXPECT_FALSE(same_gaps.counts_refused);
+    const FramesShort filled = count_frames_short(*short_of, reference, gaps.distorted_info, counting(200, 240));
+    EXPECT_TRUE(filled.counted());
+    EXPECT_FALSE(filled.in_step());
+    const FramesShort fields = count_frames_short(*short_of, reference, gaps.distorted_info, counting(200, 480));
+    EXPECT_FALSE(fields.counted());
+    EXPECT_TRUE(fields.counts_refused);
+    EXPECT_FALSE(fields.to_count());
+    EXPECT_EQ(frames_short_note(fields).find("--frame-counts"), std::string::npos);
+    EXPECT_NE(frames_short_note(fields).find("far above"), std::string::npos);
+}
+
 // A range keeps whole-video frame numbers, so a range from the middle to
 // the end reaches the videos' length: it is still only part of them, and
 // its pairs are those from the range's start.
@@ -108,7 +163,7 @@ TEST(FramePairing, ARunCountsEachFileOnce) {
         return 240;
     });
     const ComparisonResult result = scored(200);
-    const std::optional<FramesShort> short_of = frames_short_of_lengths(result, true);
+    const std::optional<FramesShort> short_of = frames_short_of_lengths(result, true, 1);
     ASSERT_TRUE(short_of);
     VideoInfo reference = result.source_info;
     reference.path = "reference.mkv";

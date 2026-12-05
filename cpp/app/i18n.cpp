@@ -413,6 +413,8 @@ const char* const templates[] = {
     "Durations after the leads do not match ({source} vs {test} seconds). Set a range within both files if "
     "comparing only a part they share.",
     "The range contains no frame of the videos.",
+    "The range contains none of the frames subsampling scores (every {step} frames, counted from the video's "
+    "first).",
     "The chosen size is not smaller than the video without its black bars.",
     "Its saved score was made with other black bars: it is calculated again on the next run.",
     "The two videos are different shapes after cropping: reference {source} versus test video {test}. Scoring them "
@@ -440,6 +442,8 @@ const char* const templates[] = {
     "Only {compared} of the {expected} frames expected could be compared: one of the videos ends after {time}, "
     "though its file says it is longer. It may have been cut short: an encode that stopped early, or a copy that "
     "did not finish.",
+    "Only {compared} of the {frames} frames the videos hold could be compared: no picture could be decoded for some "
+    "of them. One of the files may be damaged: a copy or download with errors.",
     "Could not auto-detect black bars in {path}: {detail}. Choose 'None (use full frame)' for this video to "
     "continue without cropping.",
     // --- reading files, settings, tools

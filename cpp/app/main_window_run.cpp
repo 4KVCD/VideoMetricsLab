@@ -110,7 +110,7 @@ bool frames_to_count(const RowData& row_data) {
         return false;
     }
     // Or the bitrate of the part its scores are of, saved before it was read (KI-31).
-    return (run->result.frames_short && !run->result.frames_short->counted()) ||
+    return (run->result.frames_short && run->result.frames_short->to_count()) ||
            (!run->result.scored_bit_rate && scored_test_frames(run->result).has_value());
 }
 

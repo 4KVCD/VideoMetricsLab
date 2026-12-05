@@ -333,6 +333,68 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
     mkv.lead_in = 0.125;
     EXPECT_EQ(length_counts_from(mkv, 0.125), std::optional<double>(0.125));
     EXPECT_EQ(*length_counts_from(mkv, std::nullopt) + mkv.length_seconds(), 300.0);
+
+    // Both run to their ends, but the files hold more frames than were
+    // compared: a decoder gave no picture for some (a damaged MP4, 187 of its
+    // 240 decoded): refused. Gaps the counts share stand, as does a count not
+    // stated; the test video's frames are moved by its lead.
+    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, 240, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, 0, 200, 200, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 1, 0, 200, 240, true));  // ends with the reference's 200
+    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, 0, std::nullopt, 240, true));
+    EXPECT_FALSE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, std::nullopt, true));
+    EXPECT_FALSE(short_of_its_frames(180, 20, 24.0, 1, -20, 200, 180, true));  // a reference lead of 20
+    EXPECT_TRUE(short_of_its_frames(150, 20, 24.0, 1, -20, 200, 180, true));
+    EXPECT_FALSE(short_of_its_frames(200, 0, 24.0, 50, 0, 240, 240, true));          // within a step of subsampling
+    EXPECT_TRUE(short_of_its_frames(187, 0, 24.0, 1, 0, 240, std::nullopt, false));  // a resolution test
+
+    // The decision as a whole: a shortfall against counts both files state is
+    // the damaged-file refusal whatever the probe of the videos' ends says (on
+    // a damaged file it may be read as not reaching its end), so the reason
+    // does not depend on it; without stated counts the ends tell gaps from a
+    // video cut short.
+    const auto checks = [](std::optional<long long> stated, std::optional<bool> ends) {
+        return ShortRunChecks{.stated_frames = [stated](bool) { return stated; },
+                              .runs_to_its_end = [ends](bool) { return ends; }};
+    };
+    const FrameRange whole;
+    for (const std::optional<bool> ends : {std::optional(true), std::optional(false)}) {
+        const std::optional<std::string> damaged =
+            short_run_reason(240, 187, 0, 24.0, 1, whole, true, true, checks(240, ends));
+        ASSERT_TRUE(damaged);
+        EXPECT_NE(damaged->find("frames the videos hold"), std::string::npos) << *ends;
+    }
+    EXPECT_FALSE(short_run_reason(240, 200, 0, 24.0, 1, whole, true, true, checks(std::nullopt, true)));  // gaps
+    const std::optional<std::string> cut_short =
+        short_run_reason(240, 187, 0, 24.0, 1, whole, true, true, checks(std::nullopt, false));
+    ASSERT_TRUE(cut_short);
+    EXPECT_NE(cut_short->find("cut short"), std::string::npos);
+    EXPECT_FALSE(short_run_reason(240, 240, 0, 24.0, 1, whole, true, true, checks(240, false)));  // not short
+    // An end probe that read nothing is not known, never short: gaps, the verdict follows; a shortfall
+    // against stated counts is still the damaged-file reason.
+    EXPECT_FALSE(short_run_reason(240, 200, 0, 24.0, 1, whole, true, true, checks(std::nullopt, std::nullopt)));
+    EXPECT_NE(short_run_reason(240, 187, 0, 24.0, 1, whole, true, true, checks(240, std::nullopt))
+                  ->find("frames the videos hold"),
+              std::string::npos);
+    EXPECT_NE(short_run_reason(240, 187, 0, 24.0, 1, whole, false, true, checks(240, true))->find("cut short"),
+              std::string::npos);  // a range of the user's: as before
+
+    // A lead typed by hand is still a run to the videos' ends, with the range
+    // pair_setup gives it where what each has left differs (lead_common_range:
+    // 220 and 216 frames); a range of the user's is not.
+    VideoInfo reference;
+    reference.duration = 10.0;
+    reference.fps = 24.0;
+    VideoInfo cut = reference;
+    cut.duration = 9.0;
+    VmafOptions options;
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.source_lead_frames = 20;
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.set_compared_range(ComparedRange{20, 236, true});
+    EXPECT_TRUE(compares_to_the_end(options, reference, cut));
+    options.set_compared_range(ComparedRange{20, 200, true});
+    EXPECT_FALSE(compares_to_the_end(options, reference, cut));
 }
 
 // An FFmpeg whose write into the app's frame pipe Windows refused (its lines

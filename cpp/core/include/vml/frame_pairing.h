@@ -33,31 +33,41 @@ namespace vml {
 // The frame pairs `result` scored: of the frame metric whose scores reach
 // furthest, the frame after its last scored one counted in its own steps (a
 // metric scored every nth frame scores the frame n after its last one
-// next). 0 without frame scores.
-long long scored_frame_pairs(const ComparisonResult& result);
+// next). A metric with one scored frame shows no step of its own: the run's
+// `step` (its subsampling) stands for it. 0 without frame scores.
+long long scored_frame_pairs(const ComparisonResult& result, int step = 1);
 
-// For a run of the two whole videos (`to_the_end`: from the first frame to
-// the end), the shortfall when it scored at least 2 frame pairs fewer than
-// both videos' lengths hold (their durations times the frame rate; one frame
-// is the rounding of a duration). Nothing otherwise: a range, a resolution
-// test (whose test video is made from the source, frame for frame), or a
-// video whose length is not known.
-std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end);
+// For a run of the two videos to their ends (`to_the_end`: from the first
+// frame, or each video's lead, to the end: compares_to_the_end), the
+// shortfall when it scored at least 2 frame pairs fewer than both videos'
+// lengths hold (their durations times the frame rate; one frame is the
+// rounding of a duration). With leads (`source_lead`, `test_lead`: the run's),
+// each length is less its lead and the pairs are counted from the
+// reference's lead (as the lengths are, whatever the step). Nothing otherwise: a range, a resolution test (whose test
+// video is made from the source, frame for frame), or a video whose length is
+// not known. `step`: the run's subsampling (scored_frame_pairs).
+std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step,
+                                                   long long source_lead = 0, long long test_lead = 0);
 
 // Counts a video's frames: nothing where it cannot.
 using FrameCounter = std::function<std::optional<long long>(const VideoInfo& video)>;
 
 // `short_of` (frames_short_of_lengths) with the two videos counted by
-// `count`, both at once (FramesShort::in_step when the counts are the same);
-// uncounted when either count is missing, or far from what its video's
-// length holds (more than 1% and 10 frames off: a count of something else,
-// such as an interlaced video's fields).
+// `count`, both at once (FramesShort::in_step when the counts are the same
+// and the pairs reach them); uncounted when either count is missing, and
+// with counts_refused when either is far above what its video's length
+// holds (more than 1% and 10 frames over: a count of something else, such as
+// an interlaced video's fields). A count below the length is what the check
+// is for: gaps in the timestamps, or frames dropped.
+// With leads (frames_short_of_lengths'), each count is less its lead.
 FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& source, const VideoInfo& test,
-                               const FrameCounter& count);
+                               const FrameCounter& count, long long source_lead = 0, long long test_lead = 0);
 
 // What `short_of` means, in plain sentences: that the frames may be out of
-// step and how to tell (uncounted), that they are (counted, different), or
-// that they line up (counted, the same).
+// step and how to tell (uncounted; with counts_refused, that counting could
+// not tell), that they are (counted, different, or fewer pairs than both
+// have frames: FramesShort::undecoded), or that they line up (counted, the
+// same).
 std::string frames_short_note(const FramesShort& short_of);
 
 // frames_short_note as a command-line note and a log line (lowercase first,

@@ -147,12 +147,24 @@ struct FramesShort {
     // before they were kept: those were judged as of the same length.
     std::optional<long long> source_length{};
     std::optional<long long> test_length{};
+    // The videos were counted, but a count was far above what its length
+    // holds (count_frames_short: an interlaced video's fields, say), so the
+    // counts were set aside: kept so that a saved result is not counted
+    // again at every run.
+    bool counts_refused = false;
 
     bool counted() const { return source_frames.has_value() && test_frames.has_value(); }
+    // Neither counted nor refused: counting may still tell.
+    bool to_count() const { return !counted() && !counts_refused; }
     // Whether the lengths are known to differ by more than a duration's
     // rounding.
     bool different_lengths() const;
-    // Counted, and the counts leave the pairs in step. The pairs always end
+    // Counted, and fewer pairs were scored than both videos have frames
+    // (more than a frame's rounding): the pairs end with the video that runs
+    // out first, so a decoder gave no picture for some of the frames a file
+    // holds (a damaged file), and the pairs part where it did. Never in step.
+    bool undecoded() const;
+    // Counted, not undecoded, and the counts leave the pairs in step. The pairs always end
     // with the video that has fewer frames, so it is not enough that they
     // match its count. Of the same length, the two must have the same
     // count: the one with fewer frames lacks some the other has. Of

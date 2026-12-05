@@ -837,12 +837,45 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
     EXPECT_EQ(finished(job_scoring(short_frames), counts(235, 240)),
               (FramesShort{235, 240, 235, 240, 240, 240}));  // out of step
     EXPECT_TRUE(finished(job_scoring(short_frames), counts(235, 235))->in_step());
-    // A count far from what the length holds (an interlaced video's fields)
-    EXPECT_EQ(finished(job_scoring(short_frames), counts(470, 240)), uncounted);
+    // A count far above what the length holds (an interlaced video's fields):
+    // refused, and kept so (FramesShort::to_count).
+    FramesShort refused = uncounted;
+    refused.counts_refused = true;
+    EXPECT_EQ(finished(job_scoring(short_frames), counts(470, 240)), refused);
     EXPECT_EQ(counted, 6);
     EXPECT_EQ(finished(job_scoring(short_frames, 5), counts(235, 240)), std::nullopt);
     EXPECT_EQ(finished(job_scoring(every_second), counts(235, 240)), std::nullopt);
     EXPECT_EQ(counted, 6);  // neither counted
+    // A refusal saved with the same pairs is the run's too: not read again.
+    auto saved_refusal = job_scoring(short_frames);
+    saved_refusal.first.cached_result = result_with({{"psnr", short_frames}});
+    saved_refusal.first.cached_result->frames_short = refused;
+    EXPECT_EQ(finished(saved_refusal, counts(470, 240)), refused);
+    EXPECT_EQ(counted, 6);
+
+    // A reference lead of 20 frames: the pairs from it (frames 20 to 199,
+    // 180 of them) against each length less its lead. Counted, the reference
+    // with the gaps (200 frames, 180 after the lead) against a test that
+    // filled them (219) is out of step, not left without a verdict.
+    std::vector<int> from_the_lead(180);
+    std::iota(from_the_lead.begin(), from_the_lead.end(), 20);
+    auto led = job_scoring(from_the_lead);
+    led.first.options.source_lead_frames = 20;
+    const std::optional<FramesShort> led_short = finished(led, counts(200, 219));
+    ASSERT_TRUE(led_short);
+    EXPECT_EQ(*led_short, (FramesShort{180, 220, 180, 219, 220, 240}));
+    EXPECT_FALSE(led_short->in_step());
+    // A lead of 22 at a step of 5: the run scores frames 25, 30, ... 235 of
+    // the reference; counted from the lead, as the lengths are, nothing is
+    // short (not a pair called undecoded for the step's rounding).
+    std::vector<int> every_fifth;
+    for (int frame = 25; frame < 240; frame += 5) {
+        every_fifth.push_back(frame);
+    }
+    auto stepped = job_scoring(every_fifth);
+    stepped.first.options.source_lead_frames = 22;
+    stepped.first.options.n_subsample = 5;
+    EXPECT_EQ(finished(stepped, counts(240, 240)), std::nullopt);
 }
 
 // A video with perceptual metrics alone has a result made from its job, with

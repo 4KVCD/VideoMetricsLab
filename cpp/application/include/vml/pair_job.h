@@ -46,7 +46,7 @@ struct PairSetup {
 // comparison, resolves VMAF's model, and decides whether the two share one
 // decode (asking this PC's decoders, remembered for `ffmpeg`, only when a
 // video may be decoded on the GPU). Throws the reason the two cannot be
-// compared.
+// compared, or that subsampling would score none of the range's frames.
 PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions options, const std::string& ffmpeg);
 
 // The job that calculates what `metric_keys` asks for and `kept` (the saved

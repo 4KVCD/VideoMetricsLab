@@ -84,6 +84,12 @@ FrameRange frame_range(long long first_second, long long end_second, double fps,
 // of frames that looks around decodes a second before it too.
 FrameRange frame_range(const ComparedRange& range, double fps, int step, bool looks_around);
 
+// Why a run scoring every `step`-th frame (the whole video's multiples of
+// `step`) of `range` (a run's: with its leads) would score none: a range
+// that ends before the first of them it reaches. Nothing where it scores one,
+// or the range has no end.
+std::optional<std::string> subsampled_range_problem(const FrameRange& range, int step);
+
 // `one`'s compared frames, decoding what both decode: a pass whose metrics
 // compare different frames (CVVDP's whole seconds of a range of frames).
 FrameRange union_of(const FrameRange& one, const FrameRange& other);
@@ -115,6 +121,15 @@ std::optional<std::pair<long long, long long>> scored_seconds(const MetricProven
 // else frames. Nothing for a score of the whole videos. (CVVDP's always
 // cover whole seconds: scored_seconds.)
 std::optional<ComparedRange> scored_frames(const MetricProvenance& provenance, double fps);
+
+// A range of time from `start_ms` to `end_ms` (an end of 0: to the end) at
+// the reference's `fps`: whole seconds where both are and the seconds hold
+// the same frames as the milliseconds (whole seconds count their frames by
+// first_frame_of_second's rule, milliseconds by the nearest millisecond: a
+// frame within half a millisecond below a second's edge shows as the edge,
+// but is in the second before), else milliseconds. Without a frame rate,
+// time_range_of's.
+ComparedRange time_range_at(long long start_ms, long long end_ms, double fps);
 
 // `range` in frames (`frames`) or in time, at the reference's `fps`: the same
 // frames. A time is a frame's to the nearest millisecond, as Metric Graphs

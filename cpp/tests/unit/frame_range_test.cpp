@@ -208,6 +208,18 @@ TEST(FrameRange, ATimeRangeIsWholeSecondsWhereItCanBe) {
     EXPECT_FALSE(identity(10000, 20000).contains("range_unit"));
 }
 
+// A range a subsampled run scores nothing of (every 50th frame, frames
+// 101-110) is refused before the run; one that holds a multiple of the step,
+// or a run of every frame, is not. A lead moves where the range starts.
+TEST(FrameRange, ARangeWithNoSubsampledFrameIsRefused) {
+    EXPECT_TRUE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 50, false), 50));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{100, 111, true}, 24.0, 50, false), 50));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 1, false), 1));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 0, true}, 24.0, 50, false), 50));
+    EXPECT_TRUE(subsampled_range_problem(
+        with_leads(frame_range(ComparedRange{0, 140, true}, 24.0, 50, false), 101, 0, 50), 50));
+}
+
 // The Range unit switched (Options > Range, Time or Frames): the same frames
 // in the other unit, and where it is switched back with no edit, the range
 // as it was typed rather than rounded to frames' times.
@@ -234,6 +246,17 @@ TEST(FrameRange, SwitchingTheRangeUnitKeepsTheRange) {
             EXPECT_EQ(range_in_unit(*time, true, fps), (ComparedRange{frame, frame + 5, true})) << fps << " " << frame;
         }
     }
+    // Frame 16999 at 24000/1001 is at 708.99996 s, shown as 709.000, but
+    // second 709 starts at frame 17000: kept in milliseconds, not one frame
+    // lost to whole seconds.
+    const std::optional<ComparedRange> edge = range_in_unit(ComparedRange{16999, 0, true}, false, film);
+    ASSERT_TRUE(edge);
+    EXPECT_EQ(*edge, (ComparedRange{709000, 0, false, true}));
+    EXPECT_EQ(range_in_unit(*edge, true, film), (ComparedRange{16999, 0, true}));
+    // Its end then set to 0:12:00: still from frame 16999, not second 709's.
+    EXPECT_EQ(time_range_at(709000, 720000, film), (ComparedRange{709000, 720000, false, true}));
+    EXPECT_EQ(time_range_at(10000, 20000, 24.0), (ComparedRange{10, 20, false}));
+    EXPECT_EQ(time_range_at(709000, 720000, 0.0), (ComparedRange{709, 720, false}));  // no rate: as typed
     // To the end stays to the end; the whole videos stay whole; a unit's own range is itself.
     EXPECT_EQ(range_in_unit(ComparedRange{100, 0, true}, false, 24.0), (ComparedRange{4167, 0, false, true}));
     EXPECT_EQ(range_in_unit(ComparedRange{}, true, film), (ComparedRange{0, 0, true}));
