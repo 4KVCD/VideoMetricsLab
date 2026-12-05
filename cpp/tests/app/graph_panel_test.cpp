@@ -1,7 +1,9 @@
 // Metric Graphs, held to the Python app's own panel (reference/graph.json):
 // the table and the readouts for runs of every kind of score (but for the
 // readouts' Δ lines, cut from graph.json where the Python app paired
-// different frames or three lines were shown); and what the
+// different frames or three lines were shown, and for a hover readout's
+// "Time:", the first row's frame's here where the Python app gave the
+// pointer's); and what the
 // graph must keep: XPSNR's infinity in the scores while it is drawn at a
 // stand-in, CVVDP's seconds at their middles, one line per run, a removed
 // line kept away, an image to export.
@@ -766,6 +768,13 @@ TEST_F(GraphPanelTest, TheReadoutsStyleSetsItsMetricsCornerAndFlip) {
     ASSERT_TRUE(row.hasMatch()) << text.toStdString();
     const QString frame_time = QString::fromStdString(format_hms(row.captured(1).toInt() / 30.0, 2));
     EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
+    // The full readout's too, as its rows' t= give it: it was the pointer's
+    // (0:00:00.18 here), between the frames.
+    panel.set_readout_style({.compact = false, .corner = Corner::upper_left, .flip = false});
+    vmaf.on_hover(5.4 / 30.0, 1000.0, entries(panel));
+    text = readout(vmaf);
+    EXPECT_TRUE(text.startsWith(QStringLiteral("Time: ") + frame_time + "\n")) << text.toStdString();
+    EXPECT_TRUE(text.contains(QStringLiteral("t=") + frame_time)) << text.toStdString();
 }
 
 // Past the palette's colours, a line is dashed on the chart, in the table's

@@ -1401,23 +1401,21 @@ std::vector<std::pair<const SeriesEntry*, int>> MetricPage::frames_at(double x, 
 }
 
 void MetricPage::hover_readout(double x, double y, const std::map<int, SeriesEntry>& entries, bool place_cursor) {
-    const QString time_line = app::tr("Time: {time}", {{"time", qt_text(format_hms(x, 2))}});
+    const auto time_line = [](double time) {
+        return app::tr("Time: {time}", {{"time", qt_text(format_hms(time, 2))}});
+    };
     const auto [picks, cursor_time] = readout_picks(x, y, entries);
     if (picks.empty()) {
         if (place_cursor) {
             chart_->set_cursor_time(x);
         }
-        set_hover_text(time_line);
+        set_hover_text(time_line(x));
         return;
     }
-    // In the compact readout the first line gives the only time: the frame
-    // read's (the first line's), not the pointer's, which a snap to a dip
+    // The first line's time is the frame read's (the first row's, as its t=
+    // gives it in the full readout), not the pointer's, which a snap to a dip
     // five steps away (seconds on a long video) would leave far from it.
-    QStringList lines{style_.compact ? app::tr("Time: {time}",
-                                                {{"time", qt_text(format_hms(start_time(*std::get<1>(picks.front()),
-                                                                                        std::get<2>(picks.front())),
-                                                                             2))}})
-                                     : time_line};
+    QStringList lines{time_line(start_time(*std::get<1>(picks.front()), std::get<2>(picks.front())))};
     for (const auto& [entry, curve, index] : picks) {
         const double value = curve->values[index];
         const int frame = curve->frames[index];
