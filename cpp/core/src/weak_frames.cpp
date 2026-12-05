@@ -751,7 +751,11 @@ std::string segments_report_csv(const std::vector<SegmentsReportVideo>& videos, 
     without_ranges.ranges.clear();
     // segments_csv's header and rows, each row led by the video's cells.
     const std::string header = segments_csv({}, without_ranges);
-    std::string text = "video,reference," + header;
+    // With a BOM, as the results CSV (results_csv): the videos' names read
+    // right in Excel, which takes a CSV without one in the ANSI code page.
+    std::string text = "\xEF\xBB\xBF"
+                       "video,reference," +
+                       header;
     for (const SegmentsReportVideo& video : videos) {
         const std::string rows = segments_csv(weak_segments(*video.result, without_ranges), without_ranges);
         const std::string lead = csv_text(video.name) + "," + csv_text(video.reference) + ",";

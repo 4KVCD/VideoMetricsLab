@@ -399,7 +399,8 @@ TEST(CommandLine, SegmentsSavedTakesTheWindowsRulesAndReportsEveryVideo) {
     EXPECT_EQ(json["videos"][0]["segment_count"], 1);
     EXPECT_EQ(json["combine"], "all");
     ASSERT_EQ(write_segments_report(report, rules, temporary / "r.CSV"), std::nullopt);
-    EXPECT_TRUE(platform::read_file(temporary / "r.CSV").value_or("").starts_with("video,reference,first_frame,"));
+    EXPECT_TRUE(platform::read_file(temporary / "r.CSV").value_or("").starts_with("\xEF\xBB\xBF"
+                                                                                  "video,reference,first_frame,"));
 
 }
 
