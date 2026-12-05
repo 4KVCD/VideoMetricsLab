@@ -18,6 +18,7 @@
 #include "vml/ffprobe.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/perceptual.h"
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
@@ -222,6 +223,24 @@ TEST(FfmpegRun, AResolutionTestsTestVideoIsScaledDownAndBackInItsOwnChain) {
     // The child process that scores it is told too, or it would compare the
     // source with itself.
     EXPECT_EQ(video_from(video_json(test)), test);
+}
+
+// A child process is told of a resolution test in its options: the CPU's
+// SSIMULACRA2 and Butteraugli scale the test picture down and back there
+// (with_resample_test_video), and without the test compared the source with
+// itself (100 and 0 on every frame).
+TEST(FfmpegRun, AChildProcessIsToldOfAResolutionTest) {
+    PerceptualRequest request;
+    request.source.width = 320;
+    request.source.height = 180;
+    request.distorted = request.source;
+    request.options.resample_test = ResampleTarget{160, "160w"};
+    request.options.resample_test->scaler = "lanczos";
+    PerceptualRequest child = request;
+    child.options = options_from(options_json(request.options));
+    EXPECT_EQ(child.options.resample_test, request.options.resample_test);
+    EXPECT_EQ(with_resample_test_video(child, std::nullopt).distorted.resample_via, std::pair(160, 90));
+    EXPECT_EQ(options_from(options_json(VmafOptions{})).resample_test, std::nullopt);
 }
 
 // A Mac's GPU decoder hands its frames over in system memory itself, so a

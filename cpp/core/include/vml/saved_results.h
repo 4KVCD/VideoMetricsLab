@@ -168,8 +168,14 @@ public:
 private:
     const Settings& settings_;  // read at each question: the window's change as it is made
     std::function<bool(VshipBuild)> gpu_can_score_;
-    // Each comparison's two videos, or none where its run file can't be read.
-    std::map<std::filesystem::path, std::optional<std::pair<VideoInfo, VideoInfo>>> videos_;
+    // A comparison's two videos, and whether it is a resolution test.
+    struct Videos {
+        VideoInfo source;
+        VideoInfo distorted;
+        bool resolution_test = false;
+    };
+    // Each comparison's, or none where its run file can't be read.
+    std::map<std::filesystem::path, std::optional<Videos>> videos_;
 };
 
 // Score files read once: a file read to choose among a metric's several

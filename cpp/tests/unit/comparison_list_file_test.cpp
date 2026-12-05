@@ -211,5 +211,20 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
     refused(json);
 }
 
+// A resolution test has no lead: a list edited to give one lead_frames is
+// refused (the command line's exit 4, the window's open error) rather than
+// scored with the lead left out; leads of 0 are none.
+TEST(ComparisonListFile, AResolutionTestWithALeadIsRefused) {
+    const VmafOptions run;
+    const VideoInfo reference = video(folder / "ref.mkv", 1920, 1080);
+    ComparisonList list{reference.path, std::nullopt, false, {}};
+    list.entries.push_back(resolution_test_entry(entry_for(reference, run), reference, 1280, "bicubic").entry);
+    nlohmann::json json = nlohmann::json::parse(comparison_list_json(list).dump());
+    json["entries"][0]["lead_frames"] = {{"source", 0}, {"test", 0}};
+    EXPECT_NO_THROW(comparison_list_from(json, folder, run, {})) << json.dump();
+    json["entries"][0]["lead_frames"] = {{"test", 24}};
+    EXPECT_THROW(comparison_list_from(json, folder, run, {}), ComparisonListError) << json.dump();
+}
+
 }  // namespace
 }  // namespace vml

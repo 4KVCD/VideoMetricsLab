@@ -107,4 +107,11 @@ inline constexpr std::string_view cpu_colour_tags_unshared_matrix = "vship-5.1.1
 // one video's chroma siting given and the other's not.
 inline constexpr std::string_view vship_colour_tags_unshared_siting = "ffvship-5.1.1";
 
+// The parameter a CPU SSIMULACRA2 or Butteraugli score of a resolution test
+// records the size its test picture was scaled down to under ("[w,h]"). One
+// without it was made before the CPU's process was told of the test, which
+// scored the source against itself: it is calculated again (stale_score in
+// metric_cache.cpp).
+inline constexpr std::string_view cpu_resample_via = "resample_via";
+
 }  // namespace vml::score_identity

@@ -806,11 +806,11 @@ std::vector<std::vector<double>> score_in_app(
     }
 }
 
-// The scores `by_pair` (each pair's, in `keys`' order) as the task's
-// results: frames `step` apart from range.decode_start, those in range kept,
-// timed at `fps`, with how they were made.
+}  // namespace
+
 MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
-                            int step, double fps, bool hdr, const FrameRange& range) {
+                            int step, double fps, bool hdr, const FrameRange& range,
+                            const std::optional<std::pair<int, int>>& resample_via) {
     const auto total = static_cast<long long>(by_pair.size());
     std::vector<int> frames;
     std::vector<double> times;
@@ -843,6 +843,10 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
             parameters["intensity_target"] =
                 hdr ? nlohmann::json("picture's own").dump() : nlohmann::json(butteraugli_intensity_nits).dump();
         }
+        if (resample_via) {
+            parameters[std::string(score_identity::cpu_resample_via)] =
+                nlohmann::json::array({resample_via->first, resample_via->second}).dump();
+        }
         MetricProvenance provenance{key, std::string(in_app_scoring_version), "cpu",
                                     score_identity::libjxl_cpu(key), std::move(parameters), build_stamp()};
         mark_range(provenance, range);
@@ -850,6 +854,8 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
     }
     return results;
 }
+
+namespace {
 
 // run_cpu_perceptual_task's work in this process, with the black bars
 // `crops` found.
@@ -957,7 +963,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     if (on_progress) {
         on_progress(total * step, total * step, rate_of(total * step));
     }
-    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range);
+    MetricResultSet results = cpu_results(keys, by_pair, step, source.fps, hdr, range, distorted.resample_via);
     const long long compared = static_cast<long long>(results.frame(keys.front())->frame.size()) * step;
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }

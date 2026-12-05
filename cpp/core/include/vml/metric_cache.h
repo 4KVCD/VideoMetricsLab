@@ -159,8 +159,11 @@ ColourTags colour_tags_of(const VideoInfo& video);
 std::vector<ColourTags> colour_tags(const VideoInfo& source, const VideoInfo& distorted);
 
 // Whether a score made with `provenance` answers `spec`: made by a
-// compatible implementation, and not known to be wrong for these videos.
-bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, const std::vector<ColourTags>& infos);
+// compatible implementation, and not known to be wrong for these videos,
+// for a resolution test (`resolution_test`) too: its CPU SSIMULACRA2 and
+// Butteraugli scores made before their process scaled the test picture are.
+bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, const std::vector<ColourTags>& infos,
+             bool resolution_test);
 
 // Whether a score of `key` made on `produced` ("gpu" or "cpu") counts for
 // the metric set to `choice` ("gpu" or "cpu"; nothing for a metric with no
@@ -181,11 +184,13 @@ std::filesystem::path metric_path(const std::filesystem::path& directory, const 
 // comparison `folder`, made with `made`: a file the run reads for it
 // (metric_path; for SSIMULACRA2 and Butteraugli, the file of the
 // implementation that made it), answering the request, made where the metric
-// is set to be calculated (`choice`, made_as_chosen). Saved Results' "the one
-// the Videos tab would use".
+// is set to be calculated (`choice`, made_as_chosen), for a resolution test
+// (`resolution_test`) or not. Saved Results' "the one the Videos tab would
+// use".
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
                const MetricProvenance& made, const std::optional<std::string>& choice,
-               const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos);
+               const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
+               bool resolution_test);
 
 // The scores of `result` that a run asking for `specs` keeps instead of
 // calculating them again: those that exist, were made where their metric

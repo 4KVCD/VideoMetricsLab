@@ -26,6 +26,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/score_identity.h"
 #include "vml/size_changes.h"
 #include "vml/ssimulacra2.h"
 #include "vml/vship_run.h"
@@ -159,6 +160,37 @@ TEST(PerceptualCpu, WritesEachVideosPicturesIntoItsPipe) {
     const std::vector<std::vector<std::string>> with_feed = rgb_stream_commands(
         "ffmpeg", source, test, options, crop, std::nullopt, 2, "test-pipe", "source-pipe", fed, std::nullopt);
     EXPECT_EQ(std::vector<std::string>(with_feed[0].begin() + 7, with_feed[0].begin() + 11), fed);
+}
+
+// A resolution test's test picture is scaled down and back in its own chain,
+// with the test's scaler, and its scores record the size it was scaled down
+// to: a saved one without it is the source scored against itself, calculated
+// again (stale_score in metric_cache.cpp).
+TEST(PerceptualCpu, AResolutionTestsPictureIsScaledAndItsScoresSaySo) {
+    PerceptualRequest request;
+    request.source = plain_video("source.mkv");
+    request.distorted = request.source;
+    request.options.resample_test = ResampleTarget{960, "960w"};
+    request.options.scale_algorithm = request.options.resample_test->scaler;  // as run_perceptual_task sets it
+    const VideoInfo test = with_resample_test_video(request, std::nullopt).distorted;
+    const std::string graph = image_filtergraph(request.source, test, request.options, std::nullopt, std::nullopt, 1);
+    const std::string test_chain = graph.substr(0, graph.find(";[1:"));
+    const std::size_t down = test_chain.find("scale=960:540:flags=bicubic");
+    EXPECT_NE(down, std::string::npos) << graph;
+    EXPECT_GT(test_chain.find("scale=1920:1080:flags=bicubic"), down) << graph;
+    EXPECT_EQ(graph.substr(graph.find(";[1:")).find("scale=960:540"), std::string::npos) << graph;
+
+    const std::string via(score_identity::cpu_resample_via);
+    const FrameRange range = cpu_range(request.options, request.source, 1);
+    const std::vector<std::string> keys{"ssimulacra2", "butteraugli"};
+    const MetricResultSet scaled = cpu_results(keys, {{80.0, 1.5}}, 1, 24.0, false, range, test.resample_via);
+    const MetricResultSet plain = cpu_results(keys, {{80.0, 1.5}}, 1, 24.0, false, range, std::nullopt);
+    for (const std::string& key : keys) {
+        SCOPED_TRACE(key);
+        ASSERT_NE(scaled.frame(key), nullptr);
+        EXPECT_EQ(scaled.frame(key)->provenance.parameters.at(via), "[960,540]");
+        EXPECT_FALSE(plain.frame(key)->provenance.parameters.contains(via));
+    }
 }
 
 // The score a tool printed, or the same refusal.

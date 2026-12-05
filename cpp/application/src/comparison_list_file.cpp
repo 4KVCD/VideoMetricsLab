@@ -427,7 +427,7 @@ private:
             if (!is_scaler(target.scaler)) {
                 refuse(where + ": \"" + target.scaler + "\" is not a scaler");
             }
-            if (options.source_lead_near > 0 || options.test_lead_near > 0) {
+            if (options.has_lead() || options.source_lead_near > 0 || options.test_lead_near > 0) {
                 refuse(where + ": a resolution test has no lead");
             }
             options.resample_test = std::move(target);

@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "vml/cancel.h"
@@ -76,6 +77,16 @@ double butteraugli_norm3_top_row_first(std::span<const float> distortion_map, st
 // decodes (frame_range.h), every `step`-th: these metrics look at no frame
 // but the one they score.
 FrameRange cpu_range(const VmafOptions& options, const VideoInfo& source, int step);
+
+// The scores `by_pair` (each pair's, in `keys`' order) as a CPU task's
+// results: frames `step` apart from range.decode_start, those in range kept,
+// timed at `fps`, with how they were made: for a resolution test, the size
+// its test picture was scaled down to (`resample_via`, the test video's;
+// score_identity::cpu_resample_via), without which a saved one is
+// calculated again.
+MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vector<std::vector<double>>& by_pair,
+                            int step, double fps, bool hdr, const FrameRange& range,
+                            const std::optional<std::pair<int, int>>& resample_via);
 
 // The filter graph that makes two lossless RGB48 picture streams of the same
 // size, [distorted] and [reference], from the test video (FFmpeg's first
