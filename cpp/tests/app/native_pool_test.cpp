@@ -321,7 +321,7 @@ TEST_F(NativePoolTest, ASurfaceShowsOnlyAfterTheViewIsDrawn) {
     ASSERT_TRUE(choose_pair(*pool_, 10));
     // The view's paint, then the turn after it (events only; DwmFlush on
     // Windows waits for the compositor's next pass, under a refresh).
-    const auto drawn_and_shown = [this, shown] {
+    const auto drawn_and_shown = [shown] {
         for (int turn = 0; turn < 20 && !shown->isVisible(); ++turn) {
             QCoreApplication::processEvents();
         }
