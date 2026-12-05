@@ -1875,6 +1875,7 @@
  "plurals": {
   "{count} more video not shown": ["另有 {count} 部影片未顯示"],
   "{count} video not added: its bitrate is not known.": ["{count} 部影片未加入：位元率未知。"],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} 部影片未加入：同一檔案已在這一側，以另一種方式評分。"],
   "{count} video taken out: its bitrate is no longer known.": ["已移出 {count} 部影片：位元率已無法得知。"],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 部影片未加入：只在部分長度上評分，而該部分的位元率尚未讀取。"],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} 部影片已移出：現在只在部分長度上評分，而該部分的位元率尚未讀取。"],

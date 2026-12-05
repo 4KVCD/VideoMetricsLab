@@ -24,6 +24,7 @@
 
 #include "arguments.h"
 #include "common.h"
+#include "file_names.h"
 #include "vml/cvvdp.h"
 #include "vml/options.h"
 #include "vml/platform/system.h"
@@ -32,6 +33,8 @@
 #include "vml/video.h"
 
 namespace vml::cli {
+
+struct TestVideo;
 
 // Runs the compare command with `chosen` settings; returns the exit code.
 // `gpu_from_settings`: the GPU scored on is the settings' (no --gpu, and
@@ -133,6 +136,23 @@ std::optional<std::string> chosen_gpu_problem(const std::optional<std::string>& 
 // Why --difference cannot be used with `test_count` test videos (as
 // expand_tests finds them): it needs exactly two. Nothing when it can.
 std::optional<std::string> difference_refusal(std::size_t test_count);
+// The same once the two files are planned, as `video_count` videos: a file
+// compared twice (--scale-to both, --film-grain both) and a resolution test
+// are videos of their own, and the difference is of two. Names the options
+// of `arguments` that made the others; nothing at two.
+std::optional<std::string> difference_videos_refusal(std::size_t video_count, const CompareArguments& arguments);
+
+// --name's file names of `videos`, compared with `reference`, each after
+// `name` with `fields` and its own: {test}, and {sequence} its --batch
+// row's (TestVideo::batch_row), else the reference's name.
+void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, const std::string& name,
+                NameFields fields);
+
+// --scores-csv's line for the second take of a file (TestVideo::variant:
+// --scale-to both's other direction, --film-grain both's other choice): left
+// out, as bdrate leaves --json's variant_of entries out, so the file is one
+// point of its curve, not two at the same rate. Nothing for a file's own video.
+std::optional<std::string> another_take_left_out(const TestVideo& video);
 
 // --scores-csv's line for a test video (`video`, as the tables name it) whose
 // scores give no rate: why it is not in the file (rate_refusal_reason, the

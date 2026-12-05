@@ -23,6 +23,8 @@
 
 namespace vml::cli {
 
+struct BatchRow;
+
 struct TestVideo {
     std::filesystem::path path;
     std::optional<VideoInfo> info;
@@ -87,6 +89,11 @@ struct TestVideo {
     // (synthetic_resample_distorted_path).
     std::optional<ResampleTarget> resample_test;
     std::optional<std::filesystem::path> media_path;
+    // Its file's row in the --batch list (its sequence and other cells, for
+    // --scores-csv and --name): each video of the file has it, a file
+    // compared twice (`variant`) twice. None without --batch, and for a
+    // resolution test, which no row lists.
+    const BatchRow* batch_row = nullptr;
     // CVVDP on each further --cvvdp-display: a TestVideo of its own for each,
     // with CVVDP alone, run as a comparison of its own.
     std::vector<TestVideo> other_displays;

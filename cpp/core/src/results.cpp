@@ -72,6 +72,19 @@ void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>&
     }
 }
 
+void drop_planes_of_scored_metrics(MetricResultSet& scores) {
+    const std::vector<std::string> keys = scores.keys();  // a copy: remove changes them
+    const auto has = [&keys](std::string_view key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+    for (const std::string& key : keys) {
+        const MetricDefinition* metric = find_metric(key);
+        // (a Y saved as its plain metric, PSNR YUV's as PSNR's: saved_as, is that metric's score)
+        if (metric != nullptr && metric->is_plane() &&
+            (has(metric->plane_of) || (saved_as(key) != key && has(saved_as(key))))) {
+            scores.remove(key);
+        }
+    }
+}
+
 void MetricResultSet::add(SequenceMetricResult result) {
     remember_key(keys_, result.key);
     frames_.erase(result.key);

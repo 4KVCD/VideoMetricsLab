@@ -354,6 +354,41 @@ TEST(BdRatePanel, SaysWhyEachVideoIsLeftOut) {
 
 // A file that won't import says so where the window says what an action did
 // (the tab bar's indicator), the reason on asking: no window.
+// A file scored another way (a film grain twin, a "Test both" companion, another display's CVVDP: a row whose
+// made-up path decodes the file) is one take on a side: the second is not added, said, where both made two
+// points at one bitrate and a wrong curve with no warning. The other take alone is added, and on the other side.
+TEST(BdRatePanel, AFileIsOneTakeOnASide) {
+    const GraphPanel::Run own = scored_run("refs/clip.y4m", 2000000, false, "q27");
+    auto scored_without = std::make_shared<ComparisonResult>(*own.result);
+    scored_without->distorted = "q27 [without film grain].mkv";
+    scored_without->distorted_info.path = "q27.mkv";
+    scored_without->metric_results.add(FrameMetricResult{"vmaf", {0}, {0.0}, {80.0F}, {}});
+    const GraphPanel::Run twin{scored_without, QString(), "q27 twin"};
+    std::vector<GraphPanel::Run> runs{own, twin, scored_run("refs/clip.y4m", 1000000, false, "q32")};
+    FakeExports exports;
+    BdRatePanel panel([&runs] { return runs; }, exports);
+    std::vector<int> chosen{0, 1, 2};
+    panel.choose_videos = answer([&chosen](const QStringList&) { return chosen; });
+    panel.test.add_videos_button->click();
+    ASSERT_EQ(panel.test.sources.size(), 2U);  // q27 and q32
+    EXPECT_EQ(panel.test.sources[0].second.encodes.front().scores.at("vmaf"), 90.0);
+    EXPECT_EQ(panel.test.note->text(), "1 video not added: the same file is already on this side, scored another way.");
+    EXPECT_EQ(panel.test.note->toolTip(), panel.test.note->text() + "\nq27 [without film grain].mkv");
+    // Added again, a take replaces itself; the twin on the other side is the file's take there.
+    chosen = {0};
+    panel.test.add_videos_button->click();
+    EXPECT_EQ(panel.test.sources.size(), 2U);
+    EXPECT_TRUE(panel.test.note->text().isEmpty());
+    chosen = {1};
+    panel.anchor.add_videos_button->click();
+    ASSERT_EQ(panel.anchor.sources.size(), 1U);
+    EXPECT_EQ(panel.anchor.sources[0].second.encodes.front().scores.at("vmaf"), 80.0);
+    // Cleared, the side takes the other take.
+    panel.test.clear_button->click();
+    panel.test.add_videos_button->click();
+    EXPECT_EQ(panel.test.sources.size(), 1U);
+}
+
 TEST(BdRatePanel, AFileThatWontImportIsToldNotShownInAWindow) {
     QTemporaryDir folder;
     ASSERT_TRUE(folder.isValid());

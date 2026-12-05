@@ -1875,6 +1875,7 @@
  "plurals": {
   "{count} more video not shown": ["Mais {count} vídeo não exibido", "Mais {count} vídeos não exibidos"],
   "{count} video not added: its bitrate is not known.": ["{count} vídeo não adicionado: a taxa de bits não é conhecida.", "{count} vídeos não adicionados: a taxa de bits não é conhecida."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} vídeo não adicionado: o mesmo arquivo já está deste lado, avaliado de outra forma.", "{count} vídeos não adicionados: os mesmos arquivos já estão deste lado, avaliados de outra forma."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} vídeo retirado: a taxa de bits não é mais conhecida.", "{count} vídeos retirados: a taxa de bits não é mais conhecida."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} vídeo não adicionado: foi pontuado em parte da duração, e a taxa de bits dessa parte ainda não foi lida.", "{count} vídeos não adicionados: foram pontuados em parte da duração, e as taxas de bits dessas partes ainda não foram lidas."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} vídeo retirado: agora é pontuado em parte da duração, e a taxa de bits dessa parte ainda não foi lida.", "{count} vídeos retirados: agora são pontuados em parte da duração, e as taxas de bits dessas partes ainda não foram lidas."],
