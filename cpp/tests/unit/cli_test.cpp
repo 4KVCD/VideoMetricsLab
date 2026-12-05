@@ -563,8 +563,11 @@ TEST(CommandLine, CsvFilesKeepWhatIsThereAndSayWhereTheyWent) {
 // for what it checks), after the app's name and version, each app's own.
 TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
     const auto tool = [](const Json& status) {
-        ToolStatus found{status["name"].get<std::string>(), status["path"].get<std::string>(),
-                         status["runnable"].get<bool>(), std::nullopt, status["error"].get<std::string>()};
+        ToolStatus found;
+        found.name = status["name"].get<std::string>();
+        found.path = status["path"].get<std::string>();
+        found.runnable = status["runnable"].get<bool>();
+        found.error = status["error"].get<std::string>();
         if (!status["version"].is_null()) {
             found.version = status["version"].get<std::vector<int>>();
         }
