@@ -18,6 +18,7 @@
 
 #include "vml/analysis_request.h"
 #include "vml/append.h"
+#include "vml/frame_pairing.h"
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
@@ -517,6 +518,20 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         result.model_hdr = optional_string("model_hdr").value_or("");
         result.model_choice_hdr = optional_string("model_choice_hdr");
         result.metric_results = std::move(results);
+        if (!context.contains("frames_short")) {
+            // Saved before a run kept its frame pairing's verdict (or with none to keep): made as the run
+            // makes it, from the saved lengths and scores, for a run of the videos to their ends. Its
+            // subsampling is its requests' step.
+            int step = 1;
+            for (const MetricRequestSpec& spec : loaded_for) {
+                step = std::max(step, spec.coverage ? spec.coverage->step : 1);
+            }
+            result.frames_short = frames_short_of_lengths(
+                result,
+                compares_to_the_end(result.source_info, result.distorted_info, recipe.compared_range(),
+                                    result.source_lead_frames, result.test_lead_frames),
+                step, result.source_lead_frames, result.test_lead_frames);
+        }
         loaded_model(result.metric_results, loaded_for, "vmaf", result.model, result.model_choice);
         loaded_model(result.metric_results, loaded_for, "vmaf_v1", result.model_v1, result.model_choice_v1);
         loaded_model(result.metric_results, loaded_for, "vmaf_hdr", result.model_hdr, result.model_choice_hdr);
