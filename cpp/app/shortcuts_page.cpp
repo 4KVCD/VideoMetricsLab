@@ -80,9 +80,18 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
     columns->addLayout(right, 0, 1);
     columns->setColumnStretch(0, 1);
     columns->setColumnStretch(1, 1);
-    for (const KeyAction& action : key_actions()) {
-        if (std::none_of(cards_.begin(), cards_.end(), [&](const Card& card) { return card.group == action.group; })) {
-            (on_the_right(action.group) ? right : left)->addWidget(make_card(action.group));
+    // A card for each group with a key, those the window keeps alone too
+    // (Worst Frames', its keys' table hidden: filter): every key that does
+    // something is listed.
+    const std::vector<FixedKey> fixed = fixed_keys();
+    const auto has_keys = [&fixed](KeyGroup group) {
+        return std::any_of(key_actions().begin(), key_actions().end(),
+                           [group](const KeyAction& action) { return action.group == group; }) ||
+               std::any_of(fixed.begin(), fixed.end(), [group](const FixedKey& one) { return one.group == group; });
+    };
+    for (const KeyGroup group : key_groups()) {
+        if (has_keys(group)) {
+            (on_the_right(group) ? right : left)->addWidget(make_card(group));
         }
     }
 

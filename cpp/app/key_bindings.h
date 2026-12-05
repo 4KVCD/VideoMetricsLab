@@ -36,7 +36,15 @@ enum class KeyGroup {
     videos,         // the Videos table
     graphs,         // the graphs of Metric Graphs, Worst Frames and the Bitrate Viewer, once one has the focus
     video_compare,  // the Video Compare tab, unless a text box has the focus
+    // Worst Frames' lists: a key the tab keeps (fixed_keys), no action of the
+    // table's. Last, so the others' numbers (the Settings cards' object
+    // names) stay as they were; listed in key_groups()' order.
+    worst_frames,
 };
+
+// Every group, in the order F1's list and Settings > Shortcuts show them:
+// the key table's, with Worst Frames after the graphs.
+const std::vector<KeyGroup>& key_groups();
 
 struct KeyAction {
     const char* id;  // stable: what settings.json names it by
@@ -61,7 +69,7 @@ QString group_where(KeyGroup group);
 
 // A key the window keeps for itself, which can't be changed: Qt's own tab
 // keys, the keys that step the tabs inside a tab, the metric pills' arrows,
-// the graphs' menu keys. F1's list and Settings > Shortcuts show them under
+// the graphs' menu keys, Worst Frames' Enter. F1's list and Settings > Shortcuts show them under
 // their group, after the actions.
 struct FixedKey {
     KeyGroup group;

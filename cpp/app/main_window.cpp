@@ -1243,16 +1243,75 @@ void MainWindow::use_keyboard_shortcuts() {
     if (settings_panel_ != nullptr) {  // built when first shown (settings_panel)
         tip(settings_panel_->shortcuts_list_button, "shortcuts");
     }
+    if (shortcuts_dialog_ != nullptr) {  // its Go to a tab keys, as the window's
+        shortcuts_dialog_->set_tab_keys_on(on);
+    }
+}
+
+TabKeys MainWindow::tab_keys(int index) const {
+    // Besides the keys that work anywhere: Videos' table's; the graphs' on
+    // the three tabs with graphs, and Worst Frames' lists' on it; Video
+    // Compare's keys and mouse. The other tabs have none of their own.
+    TabKeys keys;
+    keys.tab = tabs_->tabText(index).remove(QLatin1Char('&'));
+    switch (index) {
+    case tab_videos:
+        keys.groups = {KeyGroup::videos};
+        break;
+    case tab_graph:
+    case tab_bitrate:
+        keys.groups = {KeyGroup::graphs};
+        break;
+    case tab_worst_frames:
+        keys.groups = {KeyGroup::graphs, KeyGroup::worst_frames};
+        break;
+    case tab_frame_compare:
+        keys.groups = {KeyGroup::video_compare};
+        keys.mouse = true;
+        break;
+    default:
+        break;
+    }
+    return keys;
 }
 
 void MainWindow::show_shortcuts() {
-    if (shortcuts_dialog_ == nullptr) {
-        shortcuts_dialog_ = new ShortcutsDialog(this);
+    // Open: raised again. Else made anew, deleted when closed: a dialog with
+    // the app's title bar, hidden and then resized or moved, is placed by
+    // Qt (6.12) with frame margins 3 px off Windows' own (TitleBar::
+    // apply_place), which a kept list met at each opening after the first.
+    if (shortcuts_dialog_ == nullptr || !shortcuts_dialog_->isVisible()) {
+        shortcuts_dialog_ = new ShortcutsDialog(this, shortcuts_show_all_);
+        shortcuts_dialog_->setAttribute(Qt::WA_DeleteOnClose);
+        connect(shortcuts_dialog_, &ShortcutsDialog::show_all_toggled, this,
+                [this](bool on) { shortcuts_show_all_ = on; });
+        connect(shortcuts_dialog_, &ShortcutsDialog::settings_requested, this, [this] {
+            settings_panel().show_shortcuts_section();
+            tabs_->setCurrentWidget(settings_page_);
+        });
+        // The tab keys pressed in the list: as in the window, Go to a tab's
+        // through their actions (nothing while the shortcuts are off), the
+        // next-tab key over the tabs that can be opened, as QTabWidget's.
+        connect(shortcuts_dialog_, &ShortcutsDialog::tab_action_requested, this, [this](const std::string& id) {
+            if (const auto found = shortcut_actions_.find(id);
+                found != shortcut_actions_.end() && found->second->isEnabled()) {
+                found->second->trigger();
+            }
+        });
+        connect(shortcuts_dialog_, &ShortcutsDialog::tab_step_requested, this, [this](bool back) {
+            const int count = tabs_->count();
+            for (int step = 1; step < count; ++step) {
+                const int index = (tabs_->currentIndex() + (back ? count - step : step)) % count;
+                if (tabs_->isTabEnabled(index) && tabs_->isTabVisible(index)) {
+                    tabs_->setCurrentIndex(index);
+                    return;
+                }
+            }
+        });
+        shortcuts_dialog_->set_tab_keys_on(settings_.keyboard_shortcuts);
     }
-    shortcuts_dialog_->refresh();  // the keys as they are now
-    shortcuts_dialog_->show();
-    shortcuts_dialog_->raise();
-    shortcuts_dialog_->activateWindow();
+    shortcuts_dialog_->show_tab(tab_keys(tabs_->currentIndex()));  // the keys as they are now
+    shortcuts_dialog_->present();
 }
 
 SettingsPanel& MainWindow::settings_panel() {

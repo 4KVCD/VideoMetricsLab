@@ -131,6 +131,8 @@ public:
     void show_ffmpeg_folder(const QString& directory);
     // Settings > Saved Results shown (the details panel's link).
     void show_saved_results_section();
+    // Settings > Shortcuts shown (the list of keys' button).
+    void show_shortcuts_section();
     // Delete...: the saved results delete_scope names (every one, those last
     // saved more than delete_days ago, or from delete_from to delete_to),
     // after the question every deletion of them asks (saved_deletion.h),

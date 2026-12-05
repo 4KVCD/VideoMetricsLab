@@ -666,8 +666,14 @@ Linux it sends it with the system's `curl`.
 
 ### Keyboard and mouse
 
-**F1** lists the keys as they are now, by where they work: every key that
-can be changed, and the tab, graph and Worst Frames keys that can't. Settings > Shortcuts
+**F1** lists the keys as they are now for the tab you're on: the keys that
+work anywhere in the window, and the tab's own (Videos' table; the graphs' on
+Metric Graphs, Worst Frames and the Bitrate Viewer, and on Worst Frames the
+Enter of its lists; Video Compare's keys and what each mouse gesture does
+there). Left open, it follows the tab, and the tab keys (Ctrl+Tab, Ctrl+1 to
+Ctrl+8) switch tabs from it too. **Show all tabs** lists every tab's
+keys, until the app is closed; **Change keys in Settings > Shortcuts** goes
+there. The keys that can't be changed are listed too. Settings > Shortcuts
 lists them the same way, a card for each place they work, with the keys that
 can't be changed in italics after each card's actions; its search box finds an
 action, a key or a card by name ("Video Compare"). It also changes them:
