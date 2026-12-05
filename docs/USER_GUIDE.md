@@ -274,9 +274,10 @@ shows). **Readout**
 is **Every metric** (each video's frame, its time and every metric it has
 there) or **Chosen metric** (the time, then each video's frame and its score
 in the metric shown, alone). **Corner** places it in one of the graph's four
-corners, the upper left unless changed. **Flip sides while the pointer is
-under it** moves it to the graph's other side while the pointer is over its
-corner, so that the lines there can be read; it is off unless ticked.
+corners, the upper left unless changed. **Move out of the way while the
+pointer is over it** moves it to the graph's other side while the pointer is
+over it, or above or below where the graph is too narrow, so that the lines
+there can be read; it is off unless ticked.
 Exported graphs have no readout.
 
 The same section sets the videos' lines, on Metric Graphs, Worst Frames, the

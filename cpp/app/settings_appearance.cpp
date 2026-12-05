@@ -274,10 +274,11 @@ QWidget* SettingsPanel::build_appearance_page() {
                                     },
                                     settings_.graph_readout_corner, false, app::tr("The readout's corner")),
                            1, 1);
-    readout_flip = new QCheckBox(app::tr("Flip sides while the pointer is under it"));
+    readout_flip = new QCheckBox(app::tr("Move out of the way while the pointer is over it"));
     readout_flip->setObjectName("readoutFlip");
-    readout_flip->setToolTip(app::tr("The readout moves to the graph's other side while the pointer is over its "
-                                     "corner, so that the lines under it can be read, and comes back after."));
+    readout_flip->setToolTip(app::tr("While the pointer is over the readout, it moves to the graph's other side, or "
+                                     "above or below where the graph is too narrow, so that the lines under it can "
+                                     "be read. It comes back when the pointer leaves."));
     readout_flip->setChecked(settings_.graph_readout_flip);
     connect(readout_flip, &QCheckBox::toggled, this, [this] { on_edited(); });
     graphs_grid->addWidget(readout_flip, 2, 1);
