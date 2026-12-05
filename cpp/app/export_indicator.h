@@ -65,6 +65,23 @@ QString saved_text(const QStringList& files);
 // The folder the files were saved in, for Open folder: the first file's.
 QString saved_folder(const QStringList& files);
 
+// Who says a note (ExportIndicator::show_note's `from`): a later note of the
+// same sender replaces a failure or kept note of its own, which is no longer
+// the latest word on it. None (empty): a note that only stays or fades.
+namespace note_from {
+// The settings' save: "Could not save settings: ...", then "Settings saved.".
+inline const QString settings_save = QStringLiteral("settings save");
+// Calculate metrics: what a run could not do as it ran (a result not
+// cached), and why a click on it did nothing ("... nothing to run.").
+inline const QString run = QStringLiteral("run");
+// A notification service (its name, as the notes say it): Settings' Send
+// test, and the run's notification to it.
+QString notification(const QString& service);
+// The run's notifications as a whole: those not sent for want of a setting
+// (notification_problems), which name no single service.
+inline const QString notifications = QStringLiteral("notifications");
+}  // namespace note_from
+
 // At the right of the status line: "Saving..." while an export is written,
 // "Saved 2 files · Open folder" once it is (fading after a few seconds, with
 // no window, sound or focus taken; "Saved 2 files · {note} · Open folder"
@@ -92,12 +109,21 @@ public:
     //   write that failed, a run with failed videos); `details`, where set,
     //   is its tooltip.
     // A `done` or `info` note doesn't replace a failure or a kept note, nor
-    // a save under way; the others replace whatever is shown.
+    // a save under way; the others replace whatever is shown. Except that a
+    // note `from` a sender (note_from) replaces that sender's own failed or
+    // kept note: a notification service's test that now works says so over
+    // its earlier failure, and "Settings saved." over "Could not save
+    // settings".
     enum class Note { done, info, kept, failed };
-    void show_note(const QString& note, Note kind = Note::done, const QString& details = {});
+    void show_note(const QString& note, Note kind = Note::done, const QString& details = {},
+                   const QString& from = {});
     // A kept note no longer true (a setting changed back): taken away, where
     // it is `note` that is shown.
     void dismiss_note(const QString& note);
+    // A failed or kept note of `from`'s (note_from) taken away, where it is
+    // shown: something it said went wrong has since gone right, with nothing
+    // to say of its own (a run's notification sent).
+    void dismiss_from(const QString& from);
 
     // For the tests: the text shown (rich text), and whether a failure is.
     QString text() const;
@@ -122,6 +148,9 @@ private:
     void show_text();
     // Whether what is shown stays until clicked: a failure or a kept note.
     bool stays() const;
+    // Whether a failed or kept note of `from`'s is shown (not an export's
+    // failure, which is no sender's).
+    bool shows_own(const QString& from) const;
     // A failure shown, clicked away.
     void dismiss_failure();
     void fade();
@@ -133,6 +162,7 @@ private:
     enum class State { idle, saving, saved, failed, note, kept_note } state_ = State::idle;
     ExportOutcome outcome_;
     QString note_;
+    QString note_from_;  // its sender (note_from), where it has one
     bool note_failed_ = false;  // the failure shown is a note's (show_note), not an export's
     bool note_done_ = false;    // the note shown is of something done: drawn with its check
     QString note_details_;

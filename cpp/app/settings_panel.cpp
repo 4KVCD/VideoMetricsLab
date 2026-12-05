@@ -1818,7 +1818,7 @@ void SettingsPanel::on_edited() {
     // After the restart's note is taken away, where a change went back: a
     // done note doesn't replace a kept one.
     if (!error) {  // a failure is said by the window
-        say(app::tr("Settings saved."));
+        say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
     }
     if (settings_.ffmpeg_dir != before.ffmpeg_dir || settings_.cache_dir != before.cache_dir) {
         refresh_status();
@@ -2016,7 +2016,9 @@ void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit) {
     }
 }
 
-void SettingsPanel::say(const QString& text, ExportIndicator::Note kind) const { host_.notify(text, kind); }
+void SettingsPanel::say(const QString& text, ExportIndicator::Note kind, const QString& from) const {
+    host_.notify(text, kind, from);
+}
 
 void SettingsPanel::on_copy_log() {
     std::optional<std::pair<std::string, bool>> shared;

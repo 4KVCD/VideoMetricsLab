@@ -101,6 +101,8 @@ QString saved_text(const QStringList& files) {
     return app::ntr("Saved {count} file", "Saved {count} files", files.size(), {{"count", files.size()}});
 }
 
+QString note_from::notification(const QString& service) { return QStringLiteral("notification: ") + service; }
+
 QString saved_folder(const QStringList& files) {
     return files.isEmpty() ? QString() : text_of(path_of(files.front()).parent_path());
 }
@@ -189,6 +191,7 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
     fading_->stop();
     opacity_->setOpacity(1.0);
     outcome_ = outcome;
+    note_from_.clear();
     note_failed_ = false;
     failed_ = !outcome.error.isEmpty();
     state_ = failed_ ? State::failed : State::saved;
@@ -200,15 +203,18 @@ void ExportIndicator::show_outcome(const ExportOutcome& outcome) {
     }
 }
 
-void ExportIndicator::show_note(const QString& note, Note kind, const QString& details) {
+void ExportIndicator::show_note(const QString& note, Note kind, const QString& details, const QString& from) {
     const bool fades = kind == Note::done || kind == Note::info;
-    if (fades && (stays() || state_ == State::saving)) {
+    // The sender's own failure or kept note shown: this note is the latest
+    // word on it.
+    if (fades && !shows_own(from) && (stays() || state_ == State::saving)) {
         return;  // what stays, stays until clicked; a save under way says so
     }
     fading_->stop();
     fade_timer_->stop();
     opacity_->setOpacity(1.0);
     note_ = note;
+    note_from_ = from;
     note_details_ = details;
     note_failed_ = kind == Note::failed;
     note_done_ = kind == Note::done;
@@ -224,6 +230,12 @@ void ExportIndicator::dismiss_note(const QString& note) {
     if (state_ == State::kept_note && note_ == note) {
         state_ = State::idle;
         hide();
+    }
+}
+
+void ExportIndicator::dismiss_from(const QString& from) {
+    if (shows_own(from)) {
+        dismiss_failure();
     }
 }
 
@@ -344,6 +356,11 @@ bool ExportIndicator::eventFilter(QObject* watched, QEvent* event) {
 
 bool ExportIndicator::stays() const {
     return state_ == State::failed || state_ == State::kept_note;
+}
+
+bool ExportIndicator::shows_own(const QString& from) const {
+    return !from.isEmpty() && from == note_from_ &&
+           ((state_ == State::failed && note_failed_) || state_ == State::kept_note);
 }
 
 void ExportIndicator::dismiss_failure() {

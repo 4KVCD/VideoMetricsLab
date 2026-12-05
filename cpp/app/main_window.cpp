@@ -766,10 +766,12 @@ void MainWindow::show_status(const QString& text) {
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
 
-void MainWindow::notify_info(const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::info); }
+void MainWindow::notify_info(const QString& text, const QString& from) {
+    export_indicator_->show_note(text, ExportIndicator::Note::info, {}, from);
+}
 
-void MainWindow::notify_failed(const QString& text, const QString& details) {
-    export_indicator_->show_note(text, ExportIndicator::Note::failed, details);
+void MainWindow::notify_failed(const QString& text, const QString& details, const QString& from) {
+    export_indicator_->show_note(text, ExportIndicator::Note::failed, details, from);
 }
 
 std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) {
@@ -779,7 +781,8 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
     }
     const std::optional<std::string> error = save_settings_file();
     if (error) {
-        notify_failed(tr_message(QString::fromStdString(*error)));  // tried again at the next edit
+        // Tried again at the next edit, whose "Settings saved." replaces it.
+        notify_failed(tr_message(QString::fromStdString(*error)), {}, note_from::settings_save);
     }
     // The views showing what changed, whichever view changed it.
     if (changed_any(changed, weak_segment_keys)) {
