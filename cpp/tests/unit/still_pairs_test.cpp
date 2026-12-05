@@ -9,8 +9,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vml {
@@ -159,6 +161,14 @@ TEST(StillPairs, APairsFilesShareOneNumberAndABomIsNoTime) {
     EXPECT_EQ(unused_paths(wanted)[1], folder / "b - test (3).png");
     std::filesystem::remove_all(folder);
     EXPECT_EQ(parse_time_list("\xEF\xBB\xBF" "1:00\n2"), (std::vector<double>{60.0, 2.0}));
+    // A file's BOM is dropped where its text follows other times (stills --at with --at-file, the window's box);
+    // UTF-16 is not read.
+    const std::optional<std::string> file = times_file_text("\xEF\xBB\xBF" "1.5\n");
+    ASSERT_TRUE(file);
+    EXPECT_EQ(parse_time_list("1\n" + *file), (std::vector<double>{1.0, 1.5}));
+    EXPECT_EQ(times_file_text("2,3"), "2,3");
+    EXPECT_EQ(times_file_text(std::string_view("\xFF\xFE" "1\0", 4)), std::nullopt);
+    EXPECT_EQ(times_file_text("\xFE\xFF"), std::nullopt);
 }
 
 }  // namespace

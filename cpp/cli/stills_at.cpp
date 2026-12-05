@@ -38,12 +38,13 @@ std::vector<double> asked_times(const StillsArguments& arguments) {
         }
         std::ostringstream read;
         read << file.rdbuf();
-        const std::string bytes = read.str();
-        // UTF-16 (PowerShell 5's `>` writes it): said, rather than its bytes printed as a time.
-        if (bytes.starts_with("\xFF\xFE") || bytes.starts_with("\xFE\xFF")) {
+        // As the window's Load from file reads it: a byte order mark dropped, wherever the --at lists put the
+        // file's text. UTF-16 (PowerShell 5's `>` writes it) is said, rather than its bytes printed as a time.
+        const std::optional<std::string> file_text = times_file_text(read.str());
+        if (!file_text) {
             throw std::invalid_argument("The file of times is not UTF-8 text (it is UTF-16): " + *arguments.at_file);
         }
-        text += bytes;
+        text += *file_text;
     }
     std::vector<double> times = parse_time_list(text);
     if (times.empty()) {
