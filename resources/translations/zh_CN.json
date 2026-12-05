@@ -1499,6 +1499,8 @@
   "The whole graph": "整个图表",
   "The graph's menu, with Show frame in Video Compare": "图表的菜单，含“在视频对比中显示此帧”",
   "Hide the cursor": "隐藏光标",
+  "Open the selected row of Worst Frames' lists in Video Compare": "在视频对比中打开最差帧列表中选中的行",
+  "Enter": "Enter",
   "Action": "操作",
   "Back button": "后退按钮",
   "Click": "单击",

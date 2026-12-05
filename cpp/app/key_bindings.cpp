@@ -228,6 +228,11 @@ QString group_where(KeyGroup group) {
 
 std::vector<FixedKey> fixed_keys() {
     const auto text = [](std::initializer_list<QKeySequence> keys) { return keys_text(std::vector(keys)); };
+    // Worst Frames' lists take both Return and the keypad's Enter: named as
+    // the Shortcuts page's own text names the key in each language ("press
+    // Enter or F2"), which Qt's key names don't always match (German's
+    // "Enter" against the page's "Eingabe").
+    const QString enter = app::tr("Enter");
     return {
         {KeyGroup::window, text({next_tab_keys(false), next_tab_keys(true)}), app::tr("Next or previous tab")},
         {KeyGroup::window, text({QKeySequence(Qt::CTRL | Qt::Key_PageDown), QKeySequence(Qt::CTRL | Qt::Key_PageUp)}),
@@ -236,6 +241,7 @@ std::vector<FixedKey> fixed_keys() {
          text({QKeySequence(Qt::Key_Left), QKeySequence(Qt::Key_Right), QKeySequence(Qt::Key_Home),
                QKeySequence(Qt::Key_End)}),
          app::tr("Previous, next, first or last metric, once Tab reaches the metric pills")},
+        {KeyGroup::window, enter, app::tr("Open the selected row of Worst Frames' lists in Video Compare")},
         {KeyGroup::graphs, text({QKeySequence(Qt::Key_Menu), QKeySequence(Qt::SHIFT | Qt::Key_F10)}),
          app::tr("The graph's menu, with Show frame in Video Compare")},
         {KeyGroup::graphs, text({QKeySequence(Qt::Key_Escape)}), app::tr("Hide the cursor")},

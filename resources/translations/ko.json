@@ -1499,6 +1499,8 @@
   "The whole graph": "그래프 전체",
   "The graph's menu, with Show frame in Video Compare": "그래프 메뉴('이 프레임을 영상 비교에서 보기' 포함)",
   "Hide the cursor": "커서 숨기기",
+  "Open the selected row of Worst Frames' lists in Video Compare": "가장 나쁜 프레임 목록에서 선택한 행을 영상 비교에서 열기",
+  "Enter": "Enter",
   "Action": "동작",
   "Back button": "뒤로 버튼",
   "Click": "클릭",
