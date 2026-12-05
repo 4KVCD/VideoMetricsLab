@@ -43,6 +43,38 @@ constexpr std::array<std::string_view, 13> notification_service_keys{
     "ntfy_enabled",     "ntfy_url",        "pushbullet_enabled", "pushbullet_device", "slack_enabled",
     "telegram_enabled", "telegram_chat",   "webhook_enabled"};
 
+// The changed keys and mouse gestures: settings.json holds them only once one
+// is changed (Settings::text), so a PC on the default shortcuts has neither.
+// Named here as settings this version has, and an export writes them empty
+// for the defaults: imported, an empty one puts the defaults back.
+constexpr std::array<std::string_view, 2> binding_keys{"key_bindings", "mouse_bindings"};
+
+// The settings as settings.json writes them, with the bindings always there
+// (empty for the defaults), after keyboard_shortcuts as text() puts them.
+Json settings_json(const Settings& settings) {
+    const Json written = Json::parse(settings.text());
+    Json all = Json::object();
+    const auto add_bindings = [&] {
+        for (const std::string_view key : binding_keys) {
+            const auto found = written.find(std::string(key));
+            all[std::string(key)] = found != written.end() ? *found : Json::object();
+        }
+    };
+    for (auto item = written.begin(); item != written.end(); ++item) {
+        if (std::find(binding_keys.begin(), binding_keys.end(), item.key()) != binding_keys.end()) {
+            continue;  // added below, in their place
+        }
+        all[item.key()] = item.value();
+        if (item.key() == "keyboard_shortcuts") {
+            add_bindings();
+        }
+    }
+    if (!all.contains(std::string(binding_keys[0]))) {
+        add_bindings();  // no keyboard_shortcuts written: at the end
+    }
+    return all;
+}
+
 // The folders a complete export names, said where they are not on this PC.
 constexpr std::array<std::string_view, 3> folder_keys{"ffmpeg_dir", "cache_dir", "export_dir"};
 
@@ -127,7 +159,7 @@ bool this_pcs_setting(std::string_view key) {
 }
 
 nlohmann::ordered_json export_settings(const Settings& settings, SettingsExport kind) {
-    const Json all = Json::parse(settings.text());
+    const Json all = settings_json(settings);
     Json kept = Json::object();
     for (auto item = all.begin(); item != all.end(); ++item) {
         if (never_exported(item.key()) || (kind == SettingsExport::scrubbed && this_pcs_setting(item.key()))) {
@@ -237,8 +269,9 @@ std::vector<std::string> profile_conflicts(const Settings& current, const Settin
 SettingsImported apply_settings_import(const Settings& current, const SettingsImport& incoming,
                                        const std::function<ProfileConflict(const std::string&)>& conflict) {
     SettingsImported done;
-    // The settings: the file's over this PC's, as settings.json keeps them.
-    Json merged = Json::parse(current.text());
+    // The settings: the file's over this PC's, as settings.json keeps them
+    // (with the bindings, which it leaves out while they are the defaults).
+    Json merged = settings_json(current);
     for (auto item = incoming.settings.begin(); item != incoming.settings.end(); ++item) {
         if (never_exported(item.key()) || !merged.contains(item.key())) {
             continue;  // a secret, or a setting this version doesn't have

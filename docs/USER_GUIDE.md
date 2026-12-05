@@ -211,7 +211,10 @@ webhook or token, how this PC stores them, or which services are on and
 where they send (a server, a chat): each PC's **Notifications** stay as
 they were set up there, so a key is never sent to another PC's server. A
 file exported scrubbed brings none of this PC's own settings on import,
-whatever it holds. **Import settings...** asks first, then
+whatever it holds. Both kinds hold the keys and mouse actions of
+**Settings > Shortcuts**: imported, a file from a PC on the default
+shortcuts puts this PC's back to the defaults too (an older file without
+them leaves them as they are). **Import settings...** asks first, then
 takes the file's settings in place of these and adds its weak segment
 profiles (a name already here, with other rules, is asked about:
 **Replace**, **Keep both**, the file's named "Name (2)", or **Skip**), says
@@ -1754,7 +1757,10 @@ taken here with other rules needs `--on-conflict replace`, `keep-both` (the
 file's named "Name (2)") or `skip`: without it, nothing is imported and the
 exit code is 2. `--profiles-only` takes a settings file's weak segment
 profiles alone, as **Import profiles...** does. A setting of the wrong type
-in the file is left as it is here. It says what it did, and each folder the file names that is
+in the file is left as it is here. The keys and mouse actions of
+**Settings > Shortcuts** come with the other settings, the defaults too
+(`key_bindings` and `mouse_bindings` empty): a file without them leaves
+this PC's as they are. It says what it did, and each folder the file names that is
 not on this PC. Its exit codes are in
 [Every command's exit codes](#every-commands-exit-codes).
 

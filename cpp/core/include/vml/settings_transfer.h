@@ -45,7 +45,8 @@ bool this_pcs_setting(std::string_view key);
 
 // The whole settings as a file holds them: {"app", "version", "commit",
 // "format", "export": "scrubbed"|"complete", "settings": {...}}, the
-// settings as settings.json writes them, less what the export leaves out.
+// settings as settings.json writes them, less what the export leaves out;
+// the key and mouse bindings always, empty ({}) where they are the defaults.
 nlohmann::ordered_json export_settings(const Settings& settings, SettingsExport kind);
 
 // The profiles named in `names` (any case; "Default" for Default; all where
@@ -91,9 +92,11 @@ struct SettingsImported {
 };
 
 // `current` with `incoming` taken in: each setting the file holds (never a
-// secret, nor how secrets are stored) replaces this one's; the profiles are
-// added, each conflict answered by `conflict` (asked once per name). The
-// profile in use becomes the file's where it is among them after.
+// secret, nor how secrets are stored) replaces this one's, the key and mouse
+// bindings too, which settings.json leaves out on the defaults (an empty one
+// puts the defaults back; a file without them leaves them as they are); the
+// profiles are added, each conflict answered by `conflict` (asked once per
+// name). The profile in use becomes the file's where it is among them after.
 SettingsImported apply_settings_import(const Settings& current, const SettingsImport& incoming,
                                        const std::function<ProfileConflict(const std::string&)>& conflict);
 
