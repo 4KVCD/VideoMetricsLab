@@ -24,6 +24,14 @@ struct CommandExitCodes {
     std::string_view first;
 };
 
+// What every command finds before its own order (CommandExitCodes::first):
+// the parse comes before the --settings file is read (main), and the
+// output check (output_names_an_input) before the command's own checks.
+// describe gives it, and the user guide says it (describe_test).
+inline constexpr std::string_view exit_codes_order_before =
+    "a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the "
+    "--settings file not read, for a command that takes one (4), then an output that names one of its inputs (2)";
+
 // Every command's, in the top help's order.
 std::span<const CommandExitCodes> exit_codes();
 

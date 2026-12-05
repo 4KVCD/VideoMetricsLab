@@ -261,6 +261,16 @@ std::vector<std::string> split_time_list(std::string_view text) {
     return entries;
 }
 
+std::optional<std::string> times_file_text(std::string_view bytes) {
+    if (bytes.starts_with("\xFF\xFE") || bytes.starts_with("\xFE\xFF")) {
+        return std::nullopt;
+    }
+    if (bytes.starts_with("\xEF\xBB\xBF")) {
+        bytes.remove_prefix(3);
+    }
+    return std::string(bytes);
+}
+
 std::vector<double> parse_time_list(std::string_view text) {
     std::vector<double> times;
     for (const std::string& entry : split_time_list(text)) {

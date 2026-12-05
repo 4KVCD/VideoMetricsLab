@@ -1632,4 +1632,45 @@ TEST_F(FramePanelTest, FramePairsAtTimesAreCheckedThenSaved) {
     EXPECT_EQ(dialog.close_button()->text().toStdString(), "Close");
 }
 
+// Frame pairs at times' Load from file: a UTF-16 file is not read, said
+// until a file is; a BOM file's times follow those in the box. The status
+// line's room is kept, so its line coming or going moves nothing.
+TEST_F(FramePanelTest, FramePairsAtTimesLoadsAFileWithoutMovingAnything) {
+    auto panel = make_panel();
+    panel->set_runs({unscored("first")});
+    StillsAtTimesDialog dialog(*panel, panel.host);
+    dialog.resize(900, dialog.sizeHint().height());
+    dialog.show();
+    QCoreApplication::processEvents();
+    auto* load = dialog.findChild<QPushButton*>(QStringLiteral("stillsLoad"));
+    auto* size = dialog.findChild<QComboBox*>(QStringLiteral("stillsSize"));
+    ASSERT_NE(load, nullptr);
+    ASSERT_NE(size, nullptr);
+    const auto places = [&] {
+        return std::vector<QRect>{load->geometry(), size->geometry(), dialog.folder()->geometry(),
+                                  dialog.times()->geometry()};
+    };
+    const std::vector<QRect> before = places();
+
+    const test::Folder folder;
+    std::ofstream(folder.path() / "u16.txt", std::ios::binary).write("\xFF\xFE" "1\0", 4);
+    std::ofstream(folder.path() / "bom.txt", std::ios::binary) << "\xEF\xBB\xBF" "1.5\n";
+    dialog.times()->setPlainText(QStringLiteral("1"));
+    panel.host.times_file = QString::fromStdString(platform::path_text(folder.path() / "u16.txt"));
+    load->click();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(dialog.status()->text().startsWith("Could not read")) << dialog.status()->text().toStdString();
+    EXPECT_EQ(dialog.times()->toPlainText(), QStringLiteral("1"));
+    EXPECT_EQ(places(), before);
+
+    panel.host.times_file = QString::fromStdString(platform::path_text(folder.path() / "bom.txt"));
+    load->click();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(dialog.status()->text().isEmpty()) << dialog.status()->text().toStdString();
+    EXPECT_EQ(places(), before);
+    const std::optional<std::vector<StillPair>> pairs = dialog.pairs();
+    ASSERT_TRUE(pairs);
+    EXPECT_EQ(pairs->size(), 2U);
+}
+
 }  // namespace vml::app

@@ -107,6 +107,12 @@ std::optional<double> parse_time(std::string_view text);
 // order mark before the first (Notepad's "UTF-8 with BOM") is no part of it.
 std::vector<std::string> split_time_list(std::string_view text);
 
+// The text of a file of times (stills' --at-file, the window's Load from
+// file), from its bytes: UTF-8, a byte order mark at its start dropped, so
+// that it can follow other times. Nothing for UTF-16 (PowerShell 5's `>`
+// writes it), which is not read.
+std::optional<std::string> times_file_text(std::string_view bytes);
+
 // A list of times (split_time_list) as seconds in the order given. Throws std::invalid_argument
 // naming the first entry that is not a time.
 std::vector<double> parse_time_list(std::string_view text);

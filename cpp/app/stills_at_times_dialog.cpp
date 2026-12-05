@@ -13,7 +13,10 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <optional>
 #include <set>
+#include <string>
+#include <string_view>
 
 #include "i18n.h"
 #include "quick_save.h"
@@ -46,18 +49,33 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     outer->addWidget(times_, 1);
     auto* load_row = new QHBoxLayout;
     auto* load = new QPushButton(app::tr("Load from file..."));
+    load->setObjectName(QStringLiteral("stillsLoad"));
     load->setToolTip(app::tr("Adds the times in a text file: one per line, or separated by commas."));
     connect(load, &QPushButton::clicked, this, [this, &host] {
         const QString path = host.choose_times_file();
         if (path.isEmpty()) {
             return;
         }
+        // As stills --at-file reads it (times_file_text): a byte order mark dropped, so that the times can follow
+        // those in the box; UTF-16 (PowerShell 5's `>` writes it) not read, rather than read as "Not a time".
         QFile file(path);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            status_->setText(app::tr("Could not read {path}", {{"path", QDir::toNativeSeparators(path)}}));
+        const QByteArray bytes = file.open(QIODevice::ReadOnly | QIODevice::Text) ? file.readAll() : QByteArray();
+        const std::optional<std::string> read =
+            file.isOpen() ? times_file_text(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())))
+                          : std::nullopt;
+        // A file not read is said until a file is: then its line goes (not a save's, which says how that went).
+        static constexpr const char* load_error = "vmlLoadError";
+        if (!read) {
+            const QString said = app::tr("Could not read {path}", {{"path", QDir::toNativeSeparators(path)}});
+            status_->setText(said);
+            status_->setProperty(load_error, said);
             return;
         }
-        const QString text = QString::fromUtf8(file.readAll()).trimmed();
+        if (status_->text() == status_->property(load_error).toString()) {
+            status_->clear();
+        }
+        status_->setProperty(load_error, QVariant());
+        const QString text = QString::fromStdString(*read).trimmed();
         const QString before = times_->toPlainText().trimmed();
         times_->setPlainText(before.isEmpty() ? text : before + QStringLiteral("\n") + text);
     });
@@ -97,6 +115,10 @@ StillsAtTimesDialog::StillsAtTimesDialog(FrameComparePanel& panel, FrameCompareP
     status_->setObjectName(QStringLiteral("stillsStatus"));
     status_->setWordWrap(true);
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // Two lines kept, said or not (a path wraps once in the dialog's width): a line coming or going moves
+    // nothing above it.
+    status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    status_->setMinimumHeight(status_->fontMetrics().lineSpacing() * 2);
     outer->addWidget(status_);
 
     auto* buttons = new QHBoxLayout;

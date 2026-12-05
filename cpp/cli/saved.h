@@ -70,4 +70,10 @@ int saved(const SavedArguments& arguments, const Settings& settings);
 // file could not be read (the others are still reported).
 int report(const SavedArguments& arguments, const Settings& settings);
 
+// Why a file saved, report or diff would write (--json, --segments-report;
+// audit's --csv) is one of its items (a run file, saved show's video path,
+// diff's OLD or NEW) or the --settings file (output_names_an_input), or
+// nothing.
+std::optional<std::string> output_names_an_item(const SavedArguments& arguments);
+
 }  // namespace vml::cli

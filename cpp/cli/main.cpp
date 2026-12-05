@@ -127,8 +127,16 @@ int main(int argc, char** argv) {
                 return cli::describe(arguments.describe);
             case cli::Command::inspect:
                 return cli::inspect(arguments.inspect, chosen);
-            case cli::Command::devices:
+            case cli::Command::devices: {
+                std::vector<cli::InputFile> inputs;
+                cli::add_settings_input(inputs, arguments.devices.profile);
+                if (const std::optional<std::string> wrong =
+                        cli::output_names_an_input({{"--json", arguments.devices.json_path}}, inputs)) {
+                    cli::print_error(*wrong);
+                    return cli::exit_usage;
+                }
                 return cli::devices(chosen.settings, arguments.devices.json_path);
+            }
             case cli::Command::settings:
                 return cli::settings_command(arguments.settings, chosen);
             case cli::Command::none:
@@ -136,7 +144,11 @@ int main(int argc, char** argv) {
                 return cli::exit_usage;
         }
     } catch (const cli::UsageError& error) {
-        platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
+        if (cli::progress_jsonl_asked(words)) {
+            cli::Progress(false, true).problem(error.error());  // every line an event: the error, not the usage
+        } else {
+            platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
+        }
         return cli::exit_usage;
     } catch (const std::exception& error) {
         platform::write_text(platform::Stream::error, std::string("Error: ") + error.what() + "\n");

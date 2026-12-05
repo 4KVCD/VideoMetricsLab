@@ -2481,27 +2481,44 @@ Comparisons comparisons_asked(const CompareArguments& arguments, const Settings&
     return comparisons;
 }
 
-// Why an output file the command names would replace one of the videos
-// compared (it is written after the run), or nothing.
-std::optional<std::string> output_names_a_video(const CompareArguments& arguments, const Comparisons& comparisons) {
-    const std::pair<const std::optional<std::string>*, const char*> outputs[] = {
-        {&arguments.json_path, "--json"},
-        {&arguments.scores_csv, "--scores-csv"},
-        {&arguments.segments_report, "--segments-report"},
-        {&arguments.log_file, "--log-file"}};
-    for (const auto& [output, option] : outputs) {
-        if (!*output || **output == "-") {
-            continue;
-        }
-        const std::string file = resolved(python_path(**output));
-        const auto is_it = [&file](const std::filesystem::path& video) { return resolved(video) == file; };
-        for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-            if (is_it(comparison->reference) || std::ranges::any_of(comparison->tests, is_it)) {
-                return std::string(option) + " names one of the videos: " + **output;
-            }
+// The files compare writes that its options name (each video's files go in
+// folders, under names of their own).
+std::vector<OutputFile> output_files(const CompareArguments& arguments) {
+    return {{"--json", arguments.json_path},
+            {"--scores-csv", arguments.scores_csv},
+            {"--segments-report", arguments.segments_report},
+            {"--log-file", arguments.log_file},
+            {"--save-list", arguments.save_list}};
+}
+
+// The files compare reads but its videos: --list, --batch, --model's file and --settings.
+std::vector<InputFile> files_read(const CompareArguments& arguments) {
+    std::vector<InputFile> inputs;
+    if (arguments.list) {
+        inputs.emplace_back(python_path(*arguments.list), "the --list file");
+    }
+    if (arguments.batch) {
+        inputs.emplace_back(python_path(*arguments.batch), "the --batch list");
+    }
+    if (vmaf_model_named(arguments.model) == nullptr) {
+        inputs.emplace_back(python_path(arguments.model), "the --model file");
+    }
+    add_settings_input(inputs, arguments.profile);
+    return inputs;
+}
+
+// Why an output file the command names would replace one of the files it
+// reads, the videos compared among them, or nothing.
+std::optional<std::string> output_names_a_file_read(const CompareArguments& arguments,
+                                                    const Comparisons& comparisons) {
+    std::vector<InputFile> inputs = files_read(arguments);
+    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+        inputs.emplace_back(comparison->reference, "one of the videos");
+        for (const std::filesystem::path& test : comparison->tests) {
+            inputs.emplace_back(test, "one of the videos");
         }
     }
-    return std::nullopt;
+    return output_names_an_input(output_files(arguments), inputs);
 }
 
 // What the command asked for that no comparison used (unused_argument_notes),
@@ -3003,6 +3020,10 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     if (!arguments.json_path || name_paths(arguments, {}, fields)) {
         return;
     }
+    // Not over a file the command reads: the --settings file that could not be read, say.
+    if (output_names_an_input({{"--json", arguments.json_path}}, files_read(arguments))) {
+        return;
+    }
     const std::optional<std::string> reference =
         arguments.batch || !arguments.reference
             ? std::nullopt
@@ -3052,6 +3073,18 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     // The test videos, found first (it reads only the file system), so that
     // a wrong command is said before any work.
     std::vector<BatchGroup> groups;  // --batch's rows, which the comparisons point to
+    // An output over the --list file or the --batch list, before either is
+    // read (an unreadable one's error document would replace it). The videos
+    // are checked once found, below; a path with a video's field waits for them.
+    {
+        CompareArguments named = given;
+        if (!name_paths(named, {}, fields)) {
+            if (const std::optional<std::string> wrong = output_names_an_input(output_files(named), files_read(named))) {
+                print_error(*wrong);
+                return exit_usage;
+            }
+        }
+    }
     Comparisons comparisons;
     try {
         comparisons = comparisons_asked(given, chosen.settings, groups);
@@ -3071,7 +3104,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         print_error(*wrong);
         return exit_usage;
     }
-    if (const std::optional<std::string> wrong = output_names_a_video(arguments, comparisons)) {
+    if (const std::optional<std::string> wrong = output_names_a_file_read(arguments, comparisons)) {
         print_error(*wrong);
         return exit_usage;
     }

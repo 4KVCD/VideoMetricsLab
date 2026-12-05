@@ -282,8 +282,13 @@ TEST(Describe, ExitCodesAreEachCommandsHelpAndTheGuides) {
         ++order;
     }
     EXPECT_EQ(order, orders.size());
+    // What every command finds before its own order, said once: the parse (2) comes before the --settings file
+    // (4), which comes before the command's own checks.
+    EXPECT_NE(guide.find(std::string(exit_codes_order_before)), std::string::npos);
+    EXPECT_LT(exit_codes_order_before.find("(2:"), exit_codes_order_before.find("--settings"));
     // describe gives the same.
     const nlohmann::ordered_json described = describe_json();
+    EXPECT_EQ(described["exit_codes_order_before"], std::string(exit_codes_order_before));
     for (std::size_t index = 0; index < exit_codes().size(); ++index) {
         const CommandExitCodes& codes = exit_codes()[index];
         const auto& command = described["commands"][index];

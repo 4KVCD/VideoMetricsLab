@@ -1095,7 +1095,7 @@ $run.videos[0].metrics.vmaf.score
 | `--bitrate-stats on\|off` | On (the default): after the run, read the bitrate of each test video compared and of its reference, as the Bitrate Viewer does (from the bitrate saved with the scores where it was read before, else from the file's packets, then saved), for the bitrate statistics that `--json`, `--score-summary` and `--run-dir` write. Off: don't; they are `null`. Read only when one of those is given. |
 | `--difference` | With exactly two test videos: the first minus the second as well, frame by frame (CVVDP second by second), paired as **Difference** in Metric Graphs pairs them. The tables end with a difference table (Score: the two scores subtracted; Mean, Min, Max: of the frames' differences; Paired: the frames, or seconds, both have), the JSON gets a `difference` section, and with `--csv` it is written as `<first>_minus_<second>.csv` (the files' names). |
 | `--csv FOLDER` | Write each video's per-frame scores as `<video>.csv`, as the window's per-frame scores export writes them. |
-| `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. |
+| `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. FILE cannot be a file the command reads (below). |
 | `--frames-json FOLDER` | Write each video's per-frame scores as JSON, `<video>.frames.json`, as the window's per-frame JSON export writes them (see [The results file](RESULTS_JSON.md#per-frame-scores-as-json)). The same names and numbers after a name taken as `--csv`. |
 | `--score-summary FOLDER` | Write the videos' score summary: each metric's score with the statistics of its frames and how it was made, the columns ticked in Settings > Saved Results, as `<reference>.score-summary.json` and `.csv` (see [The results file](RESULTS_JSON.md#score-summary-as-json-and-csv)). Also with `saved show` and `report`. |
 | `--batch CSV` | Compare the videos a CSV file lists, in place of REFERENCE and TEST, all in one run (the start-up and the GPU checks once, not once per reference). A row per test video, with the columns `reference` and `test` (a file or a pattern) and, if wanted, `sequence` and any others, which `--scores-csv` keeps; paths are relative to the CSV file's folder. The tables come per reference, and `--json` writes `{"batch": [...]}`, each reference's results as without `--batch`. A reference that cannot be read is said and the others are still compared (exit code 4). Not with `--difference`. |
@@ -1128,6 +1128,15 @@ $run.videos[0].metrics.vmaf.score
 | `--cache-dir FOLDER` | Read and save the saved scores (and the black bars found) in FOLDER, in place of the folder Settings > Saved Results names. |
 | `--no-save` | Read the saved scores, but save nothing to them: no scores, black bars or records of remuxes or moved files. For a trial whose scores should not be kept. |
 | `--no-cache` | Neither read nor save the saved scores: every metric is calculated, and nothing is kept. Not with `--no-save` or `--cache-dir`. |
+
+A file an option writes (`--json`, `--save-list`, `--scores-csv`,
+`--segments-report`, `--log-file`) cannot be one the command reads: a
+video, the `--list` file, the `--batch` list, the `--model` file or the
+`--settings` file, by any spelling of its path. Every command refuses
+such an output before it reads anything, as a wrong command (exit code 2):
+`inspect`'s, `align`'s and `bitrate`'s `--json` naming one of their videos,
+`report`'s naming a run file, `bdrate`'s naming `--anchor` or `--test`,
+and so on.
 
 `compare --help` lists the same with examples. The last column of each
 video's table says where a score was calculated: a metric asked for on the
@@ -1177,7 +1186,7 @@ started, then what the event says:
 | `video_started` | A job starts: its `job` (from 0) and its video's `path` (and `cvvdp_display` for a further display). |
 | `progress` | A job's figures, at most once a second: `job`, `path` and its `tasks`, each with its `metrics`, `state` (`starting`, `waiting`, `running`, `done`, `failed`), the frames `done` of `total` and `fps`. |
 | `video_done` | A job ended: `job`, `path`, `status` (`done`, `partial`, `failed`, `cancelled` or `timed_out`) and its line as `text`. |
-| `message`, `problem` | Any other progress line, as `text`; a `problem` is one `-q` would still show, and every error the command says is one. |
+| `message`, `problem` | Any other progress line, as `text`; a `problem` is one `-q` would still show, and every error the command says is one: a wrong command too (exit code 2), its `text` the error without the usage, and then no `run_done`. The one exception: when `--progress` itself cannot be read (`--progress jsonx`), the error is plain text. |
 | `log` | A line of the app's log (its failures, and everything with `-v`): its `level` (`ERROR`, `WARNING`, `INFO`), the `logger` it is from, and its `text`. |
 | `run_done` | Last, once the command got as far as reading its videos: its `exit_code`, and whether it was `cancelled` and `timed_out`. |
 
@@ -1185,19 +1194,20 @@ A reader should skip events and keys it does not know: later versions may
 add some.
 
 The exit code says how the run went, so that a script can act on it without
-reading the text:
-
-| Code | Meaning |
-| --- | --- |
-| 0 | Every video got every metric asked for that applies to it. A metric that does not apply to the videos, such as HDR VMAF of a video that is not PQ (HDR10), is left out with a note and its status `not applicable`, as is a metric ticked by default in the app that cannot be calculated (CVVDP with `--subsample`, say). |
-| 1 | A video failed or lost a metric (a metric asked for by name that cannot be calculated, such as `-m cvvdp` with `--subsample`, counts), or a file asked for could not be written. |
-| 2 | A wrong command: nothing is compared (some are found only once the videos are read). Among them a raw stream that stores no frame rate without `--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`, `--difference` without two test videos, patterns that find only the reference, and FFmpeg that cannot be used. |
-| 3 | A quality gate failed: every score asked for is there, but a test video misses a `--require` bar or has a weak segment with `--fail-on-segments`. |
-| 4 | An input could not be read: the reference, a test video or a pattern that finds no file (the other videos are still compared, and the JSON says which could not be read), or the `--batch` list, the `--list` file (or one that says what this version cannot compare) or the `--settings` file (nothing is compared). |
-| 124 | Timed out: `--timeout` cancelled the run, or `--video-timeout` stopped a video. |
-| 130 | Cancelled with Ctrl+C (or Ctrl+Break, the console window closed, or the end of the standard input with `--cancel-on-stdin-eof`). |
-
-When more than one applies, 130 comes first, then 124, then 4, then 1, then 3. With `--json`,
+reading the text: [Every command's exit codes](#every-commands-exit-codes)
+gives compare's with every other command's, and which it gives where more
+than one applies. A metric that does not apply to the videos, such as HDR
+VMAF of a video that is not PQ (HDR10), is left out with a note and its
+status `not applicable`, as is a metric ticked by default in the app that
+cannot be calculated (CVVDP with `--subsample`, say): neither stops a 0. A
+metric asked for by name that cannot be calculated (`-m cvvdp` with
+`--subsample`) is a lost metric: 1. Some wrong commands (2) are found only
+once the videos are read: a raw stream that stores no frame rate without
+`--fps`, a raw YUV file without `--size`, `--pix-fmt` and `--fps`,
+`--difference` without two test videos, and patterns that find only the
+reference. Where a reference or test video cannot be read (4), the JSON
+says which; a `--list` file that says what this version cannot compare is
+one not read (4). With `--json`,
 the results are written for every code but 2, also when nothing could be
 compared: a reference that cannot be read gives a document with its `error`
 and `error_code` and no videos, and a `--batch` list or `--list` file that
@@ -1222,9 +1232,11 @@ Each command's own, as its help ends with them and `describe` gives them.
 2 is always a wrong command too: an option that does not fit, or a value
 that is not one. An error a command does not expect is 1 (it says
 "Error: ..."). A command without a 130 row stops on Ctrl+C as the system
-stops a program. Where a command can give more than one, the second table
-says which it gives: a ranking, or the order it finds them in where it stops
-at the first.
+stops a program. Where a command can give more than one, every command
+first finds, in this order:
+a command that does not parse (2: an option or value it does not take, or one of its rules broken), then the --settings file not read, for a command that takes one (4), then an output that names one of its inputs (2).
+After those, the second table says which it gives: a ranking, or the order
+it finds them in where it stops at the first.
 
 | Command | Code | When |
 | --- | --- | --- |
@@ -1611,6 +1623,8 @@ The keyframes are copied by FFmpeg, and only they, not decoded.
 program that builds its commands or reads its results without parsing help
 text (`--json FILE` writes it to FILE instead; `docs/schemas/describe.schema.json`):
 
+- what every command finds first where more than one exit code applies
+  (`exit_codes_order_before`), before its own order;
 - each command, in the top help's order: its summary, usage, description
   and exit codes (with which it gives where more than one applies), and its
   arguments as its parser reads them: their names, whether each takes a

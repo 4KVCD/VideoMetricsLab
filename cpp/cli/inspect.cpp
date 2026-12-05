@@ -143,6 +143,16 @@ std::string inspect_text(const std::vector<InspectedVideo>& videos, bool keyfram
 
 int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
     platform::on_interrupt([] { platform::end_process_now(exit_cancelled); });
+    const std::vector<std::filesystem::path> paths = expand_videos(arguments.videos, std::nullopt);
+    std::vector<InputFile> inputs;
+    for (const std::filesystem::path& path : paths) {
+        inputs.emplace_back(path, "one of the videos");
+    }
+    add_settings_input(inputs, arguments.profile);
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     const Settings& settings = chosen.settings;
     const ToolStatus ffmpeg = check_tool("ffmpeg", settings);
     const ToolStatus ffprobe = check_tool("ffprobe", settings);
@@ -151,7 +161,7 @@ int inspect(const InspectArguments& arguments, const ChosenSettings& chosen) {
         return exit_usage;
     }
     std::vector<InspectedVideo> videos;
-    for (const std::filesystem::path& path : expand_videos(arguments.videos, std::nullopt)) {
+    for (const std::filesystem::path& path : paths) {
         InspectedVideo& video = videos.emplace_back(InspectedVideo{path, std::nullopt, std::nullopt, std::nullopt, {}, {}});
         if (std::optional<std::string> nothing = found_nothing(path)) {
             video.error = *std::move(nothing);

@@ -72,7 +72,16 @@ int target(const TargetArguments& arguments) {
     // Every file's encodes, read, as one table.
     RateTable table;
     std::string unread;
-    for (const std::filesystem::path& path : expand_videos(arguments.scores, std::nullopt)) {
+    const std::vector<std::filesystem::path> files = expand_videos(arguments.scores, std::nullopt);
+    std::vector<InputFile> inputs;
+    for (const std::filesystem::path& path : files) {
+        inputs.emplace_back(path, "one of the --scores files");
+    }
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
+    for (const std::filesystem::path& path : files) {
         try {
             if (const std::optional<std::string> nothing = found_nothing(path)) {
                 throw std::runtime_error(platform::path_text(path) + ": " + *nothing);
@@ -139,6 +148,10 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     CompareArguments output = arguments.output;
     const std::string& old_item = arguments.items.at(0);
     const std::string& new_item = arguments.items.at(1);
+    if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     std::optional<ComparisonResult> runs[2];
     std::string unread;
     for (int at = 0; at < 2; ++at) {

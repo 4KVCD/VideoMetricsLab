@@ -61,10 +61,12 @@ struct FakeFrameCompareHost final : FrameComparePanel::Host {
     std::string ffmpeg_path = "ffmpeg";
     QString folder;  // none
     QString chosen;  // Save as...'s answer; empty: Cancel
+    QString times_file;  // Load from file...'s answer; empty: Cancel
 
     std::string ffmpeg() const override { return ffmpeg_path; }
     QString export_folder() const override { return folder; }
     QString choose_folder() override { return chosen; }
+    QString choose_times_file() override { return times_file; }
 };
 
 struct FakeSavedResultsHost final : SavedResultsPanel::Host {

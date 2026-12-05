@@ -112,6 +112,28 @@ std::optional<std::string> write_bytes_file(const std::filesystem::path& path, c
     return std::nullopt;
 }
 
+std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
+                                                 const std::vector<InputFile>& inputs) {
+    for (const auto& [option, value] : outputs) {
+        if (!value || value->empty() || *value == "-") {
+            continue;
+        }
+        const std::string file = resolved(python_path(*value));
+        for (const auto& [path, what] : inputs) {
+            if (!path.empty() && resolved(path) == file) {
+                return option + " names " + what + ": " + *value;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile) {
+    if (profile.settings_file && !profile.settings_file->empty()) {
+        inputs.emplace_back(python_path(*profile.settings_file), "the --settings file");
+    }
+}
+
 std::string read_whole_file(const std::filesystem::path& path) {
     errno = 0;
     std::ifstream file(path, std::ios::binary);

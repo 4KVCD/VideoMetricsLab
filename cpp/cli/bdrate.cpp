@@ -56,6 +56,13 @@ BdRateOptions bd_rate_options(const BdrateArguments& arguments) {
 }
 
 int bdrate(const BdrateArguments& arguments) {
+    if (const std::optional<std::string> wrong =
+            output_names_an_input({{"--json", arguments.json_path}},
+                                  {{python_path(arguments.anchor), "the --anchor file"},
+                                   {python_path(arguments.test), "the --test file"}})) {
+        print_error(*wrong);
+        return exit_usage;
+    }
     std::string unread;
     const std::optional<RateTable> anchor = read_table_file(arguments.anchor, unread);
     const std::optional<RateTable> test = read_table_file(arguments.test, unread);
