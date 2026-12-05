@@ -148,5 +148,50 @@ TEST(SettingsTransfer, AnImportTakesOnlyWhatTheFileMayChange) {
     EXPECT_EQ(both.settings.weak_segment_profile, "Film (2)");
 }
 
+// settings.json holds the changed keys and mouse gestures only once one is
+// changed: an import onto a PC on the default shortcuts took none of the
+// file's, and said "0 settings changed". The mirror: an export from a PC on
+// the defaults holds them empty, which puts this PC's changed ones back to
+// the defaults, like any other setting; a file without them (an older
+// export) leaves them as they are.
+TEST(SettingsTransfer, AnImportTakesTheShortcutsAndAnEmptyOnePutsTheDefaultsBack) {
+    Settings defaults;  // no binding changed: settings.json has neither key
+    ASSERT_FALSE(nlohmann::ordered_json::parse(defaults.text()).contains("key_bindings"));
+    Settings changed;
+    changed.key_bindings_json = R"({"play_pause":["K"]})";
+    changed.mouse_bindings_json = R"({"click":"next_frame"})";
+    const auto keep = [](const std::string&) { return ProfileConflict::skip; };
+
+    const SettingsImported taken = apply_settings_import(
+        defaults, read_settings_import_text(export_settings(changed, SettingsExport::scrubbed).dump(), "a.json"), keep);
+    EXPECT_EQ(taken.settings_changed, 2);
+    EXPECT_EQ(nlohmann::json::parse(taken.settings.key_bindings_json),
+              nlohmann::json::parse(changed.key_bindings_json));
+    EXPECT_EQ(nlohmann::json::parse(taken.settings.mouse_bindings_json),
+              nlohmann::json::parse(changed.mouse_bindings_json));
+
+    const nlohmann::ordered_json plain = export_settings(defaults, SettingsExport::complete);
+    EXPECT_EQ(plain["settings"]["key_bindings"], nlohmann::ordered_json::object());
+    EXPECT_EQ(plain["settings"]["mouse_bindings"], nlohmann::ordered_json::object());
+    const SettingsImported reset =
+        apply_settings_import(changed, read_settings_import_text(plain.dump(), "b.json"), keep);
+    EXPECT_EQ(reset.settings_changed, 2);
+    EXPECT_EQ(reset.settings.key_bindings_json, "{}");
+    EXPECT_EQ(reset.settings.mouse_bindings_json, "{}");
+    EXPECT_FALSE(nlohmann::ordered_json::parse(reset.settings.text()).contains("key_bindings"));  // as on the defaults
+    // Onto the defaults, it changes nothing.
+    EXPECT_EQ(apply_settings_import(defaults, read_settings_import_text(plain.dump(), "b.json"), keep).settings_changed,
+              0);
+
+    nlohmann::ordered_json older = plain;
+    older["settings"].erase("key_bindings");
+    older["settings"].erase("mouse_bindings");
+    const SettingsImported kept =
+        apply_settings_import(changed, read_settings_import_text(older.dump(), "c.json"), keep);
+    EXPECT_EQ(kept.settings_changed, 0);
+    EXPECT_EQ(kept.settings.key_bindings_json, changed.key_bindings_json);
+    EXPECT_EQ(kept.settings.mouse_bindings_json, changed.mouse_bindings_json);
+}
+
 }  // namespace
 }  // namespace vml
