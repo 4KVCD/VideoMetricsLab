@@ -612,9 +612,12 @@ private:
     std::optional<WorstFrameList> worst_list_;
     std::optional<std::size_t> worst_index_;
     // Worst Frames' list handed over, and where it was left: stepped through
-    // again when its pair and metric are shown again.
+    // again when its pair and metric are shown again. The place is the stop
+    // itself (its frame; a segment's first and last), not its index: the list
+    // stepped through has the stops past the tab's last frame dropped, so its
+    // indexes are not handed_'s.
     std::optional<WorstFrameList> handed_;
-    std::optional<std::size_t> handed_index_;
+    std::optional<WorstFrameList::Stop> handed_stop_;
     std::string metric_key_;  // the metric preferred, chosen or synchronized
     std::size_t worst_count_ = 10;
     // The scores worst_list_ and handed_ were found in: either is made again,

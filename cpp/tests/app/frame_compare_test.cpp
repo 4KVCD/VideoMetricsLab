@@ -645,6 +645,26 @@ TEST_F(FramePanelTest, WeakSegmentsKeepTheirPlaceAndAHandOverIsStepped) {
         << panel->detail_label->full_text().toStdString();
 }
 
+// Previous / Next worst in a list handed over keep its place by the stop, not by its index: the list stepped
+// through has the stops past the tab's last frame dropped, so an index into it named another stop of the list
+// handed over once it was made again from it (another test video and back): "Worst 1 of 2" for frame 50.
+TEST_F(FramePanelTest, AHandedListKeepsItsPlaceWhereStopsPastTheEndWereDropped) {
+    const auto panel = make_panel();
+    panel->set_runs({scored("first"), scored("second", 90.0, 60)});  // the tab's frames end at 59
+    ASSERT_EQ(panel->open_at("run:first", 10), FrameComparePanel::OpenAt::shown);
+    // Worst first: frame 100 is past the tab's end.
+    panel->set_worst_list({"run:first", "vmaf", "VMAF", 3, std::nullopt, {{100, "30.00"}, {10, "40.00"}, {50, "50.00"}}},
+                          1);
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 1 of 2: VMAF 40.00");
+    panel->next_worst_button->click();
+    ASSERT_EQ(panel->frame_spin->value(), 50);
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 2 of 2: VMAF 50.00");
+    panel->cycle_distorted(1);
+    panel->cycle_distorted(-1);  // back to the list handed over, where it was left
+    EXPECT_EQ(panel->frame_spin->value(), 50);
+    EXPECT_EQ(panel->worst_label->text().toStdString(), "Worst 2 of 2: VMAF 50.00");
+}
+
 // The tab's last frame is playback's: the shortest of the pairs that play, and of the pair shown. A row that
 // can't play (its file gone; a resolution test) ended the tab at its own length while another pair played on
 // past it, the frame box, time and scores held at that end. Shown, it ends the tab at its length.
