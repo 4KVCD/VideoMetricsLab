@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["ยังมีวิดีโออีก {count} รายการที่ไม่แสดง"],
   "{count} video not added: its bitrate is not known.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไม่ทราบบิตเรต"],
+  "{count} video not added: the same file is already on this side, scored another way.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ไฟล์เดียวกันอยู่ฝั่งนี้แล้ว โดยให้คะแนนด้วยวิธีอื่น"],
   "{count} video taken out: its bitrate is no longer known.": ["นำวิดีโอ {count} รายการออก: ไม่ทราบบิตเรตอีกต่อไป"],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["ไม่ได้เพิ่มวิดีโอ {count} รายการ: ให้คะแนนเพียงบางส่วนของความยาว และยังไม่ได้อ่านบิตเรตของส่วนนั้น"],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["นำวิดีโอ {count} รายการออก: ตอนนี้ให้คะแนนเพียงบางส่วนของความยาว และยังไม่ได้อ่านบิตเรตของส่วนนั้น"],

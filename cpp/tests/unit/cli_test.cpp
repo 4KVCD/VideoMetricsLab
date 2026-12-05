@@ -667,6 +667,16 @@ TEST(CommandLine, SaysWhyAVideoIsNotInTheScoresFile) {
                                                            rate_refusal_reason(RateRefusal::resolution_test));
     ComparisonResult unknown;
     EXPECT_EQ(not_in_scores_file("crf22.mkv", unknown), "crf22.mkv: not in the scores file: its bitrate is not known");
+
+    // A file's second take (--scale-to both, --film-grain both) is left out, as bdrate leaves --json's
+    // variant_of entries out: both takes at one rate made a wrong curve (-11 % against the JSON of the same run).
+    TestVideo own;
+    own.path = "clips/crf20.mkv";
+    EXPECT_FALSE(another_take_left_out(own));
+    TestVideo twin = own;
+    twin.variant = " [without film grain]";
+    EXPECT_EQ(another_take_left_out(twin),
+              "crf20 [without film grain].mkv: not in the scores file: another take of crf20.mkv, one point per file");
 }
 
 // --difference: exactly two test videos, and the first minus the second in

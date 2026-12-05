@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["További {count} videó nem látható", "További {count} videó nem látható"],
   "{count} video not added: its bitrate is not known.": ["{count} videó nincs hozzáadva: a bitrátája nem ismert.", "{count} videó nincs hozzáadva: a bitrátájuk nem ismert."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} videó nincs hozzáadva: ugyanez a fájl már ezen az oldalon van, másképp pontozva.", "{count} videó nincs hozzáadva: ugyanezek a fájlok már ezen az oldalon vannak, másképp pontozva."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} videó kivéve: a bitrátája már nem ismert.", "{count} videó kivéve: a bitrátájuk már nem ismert."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} videó nincs hozzáadva: a hosszának csak egy részén pontozták, és ennek a résznek a bitrátája még nincs beolvasva.", "{count} videó nincs hozzáadva: a hosszuknak csak egy részén pontozták, és ezeknek a részeknek a bitrátája még nincs beolvasva."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} videó kivéve: most a hosszának csak egy részén pontozzák, és ennek a résznek a bitrátája még nincs beolvasva.", "{count} videó kivéve: most a hosszuknak csak egy részén pontozzák, és ezeknek a részeknek a bitrátája még nincs beolvasva."],

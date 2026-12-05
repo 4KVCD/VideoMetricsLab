@@ -148,6 +148,12 @@ std::optional<std::string> difference_videos_refusal(std::size_t video_count, co
 void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, const std::string& name,
                 NameFields fields);
 
+// --scores-csv's line for the second take of a file (TestVideo::variant:
+// --scale-to both's other direction, --film-grain both's other choice): left
+// out, as bdrate leaves --json's variant_of entries out, so the file is one
+// point of its curve, not two at the same rate. Nothing for a file's own video.
+std::optional<std::string> another_take_left_out(const TestVideo& video);
+
 // --scores-csv's line for a test video (`video`, as the tables name it) whose
 // scores give no rate: why it is not in the file (rate_refusal_reason, the
 // BD-rate tab's reason). Nothing for one that is in it.

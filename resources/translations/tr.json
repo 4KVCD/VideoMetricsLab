@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["{count} video daha gösterilmiyor", "{count} video daha gösterilmiyor"],
   "{count} video not added: its bitrate is not known.": ["{count} video eklenmedi: bit hızı bilinmiyor.", "{count} video eklenmedi: bit hızları bilinmiyor."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} video eklenmedi: aynı dosya bu tarafta zaten var, başka şekilde puanlanmış.", "{count} video eklenmedi: aynı dosyalar bu tarafta zaten var, başka şekilde puanlanmış."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video çıkarıldı: bit hızı artık bilinmiyor.", "{count} video çıkarıldı: bit hızları artık bilinmiyor."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video eklenmedi: uzunluğunun bir bölümünde puanlandı ve o bölümün bit hızı henüz okunmadı.", "{count} video eklenmedi: uzunluklarının bir bölümünde puanlandılar ve o bölümlerin bit hızları henüz okunmadı."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} video çıkarıldı: artık uzunluğunun bir bölümünde puanlanıyor ve o bölümün bit hızı henüz okunmadı.", "{count} video çıkarıldı: artık uzunluklarının bir bölümünde puanlanıyorlar ve o bölümlerin bit hızları henüz okunmadı."],

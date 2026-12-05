@@ -101,6 +101,11 @@ public:
         // Its scored videos' files, by source key: a line scored again has
         // another identity, and the video follows it (update_videos_of).
         std::map<QString, std::filesystem::path> video_files;
+        // Its scored videos' takes, by source key: the file each decodes (a
+        // film grain twin's, a "Test both" companion's and another display's
+        // row's is the video's own) and its reference. A file is one take on
+        // a side: two at one bitrate would make its curve wrong.
+        std::map<QString, std::pair<std::filesystem::path, std::filesystem::path>> video_takes;
     };
     Side anchor;
     Side test;
@@ -127,11 +132,16 @@ public:
     // A scored video left out of a side, or taken out of it, and why.
     struct LeftOut {
         QString video;  // its file name
-        RateRefusal reason;
+        RateRefusal reason = RateRefusal::none;
+        // Not added: its file is on the side already, scored another way
+        // (Side::video_takes); `reason` none.
+        bool another_take = false;
     };
     // The note's sentence for `count` videos left out (or `taken_out`) for
     // `reason`: rate_refusal_reason's words, as the command line says them.
     static QString left_out_text(RateRefusal reason, long long count, bool taken_out);
+    // The same for `count` videos not added as LeftOut::another_take.
+    static QString another_take_text(long long count);
 
 protected:
     void showEvent(QShowEvent* event) override;

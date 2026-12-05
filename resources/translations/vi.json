@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["Còn {count} video không hiển thị"],
   "{count} video not added: its bitrate is not known.": ["Chưa thêm {count} video: không biết tốc độ bit."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["Chưa thêm {count} video: cùng tệp đó đã có ở bên này, được chấm điểm theo cách khác."],
   "{count} video taken out: its bitrate is no longer known.": ["Đã bỏ {count} video: không còn biết tốc độ bit."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video chưa được thêm: được chấm điểm trên một phần độ dài, và tốc độ bit của phần đó chưa được đọc."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} video bị gỡ ra: giờ được chấm điểm trên một phần độ dài, và tốc độ bit của phần đó chưa được đọc."],

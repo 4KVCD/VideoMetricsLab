@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["他 {count} 本の動画は表示されていません"],
   "{count} video not added: its bitrate is not known.": ["{count} 本の動画を追加しませんでした: ビットレートが不明です。"],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} 本の動画を追加しませんでした: 同じファイルが別の方法で評価されてこちら側にすでにあります。"],
   "{count} video taken out: its bitrate is no longer known.": ["{count} 本の動画を外しました: ビットレートが不明になりました。"],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} 本の動画を追加しませんでした: 長さの一部でスコア化されており、その部分のビットレートはまだ読み取っていません。"],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} 本の動画を外しました: 長さの一部でスコア化されるようになり、その部分のビットレートはまだ読み取っていません。"],

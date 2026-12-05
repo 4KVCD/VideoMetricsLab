@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["Nog {count} video niet getoond", "Nog {count} video's niet getoond"],
   "{count} video not added: its bitrate is not known.": ["{count} video niet toegevoegd: de bitrate is onbekend.", "{count} video's niet toegevoegd: de bitrate is onbekend."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} video niet toegevoegd: hetzelfde bestand staat al aan deze kant, anders beoordeeld.", "{count} video's niet toegevoegd: dezelfde bestanden staan al aan deze kant, anders beoordeeld."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video verwijderd: de bitrate is niet meer bekend.", "{count} video's verwijderd: de bitrate is niet meer bekend."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video niet toegevoegd: beoordeeld over een deel van de lengte, en de bitrate van dat deel is nog niet gelezen.", "{count} video's niet toegevoegd: beoordeeld over een deel van hun lengte, en de bitrates van die delen zijn nog niet gelezen."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} video verwijderd: nu beoordeeld over een deel van de lengte, en de bitrate van dat deel is nog niet gelezen.", "{count} video's verwijderd: nu beoordeeld over een deel van hun lengte, en de bitrates van die delen zijn nog niet gelezen."],

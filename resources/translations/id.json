@@ -1870,6 +1870,7 @@
  "plurals": {
   "{count} more video not shown": ["{count} video lagi tidak ditampilkan"],
   "{count} video not added: its bitrate is not known.": ["{count} video tidak ditambahkan: bitratenya tidak diketahui."],
+  "{count} video not added: the same file is already on this side, scored another way.": ["{count} video tidak ditambahkan: file yang sama sudah ada di sisi ini, dinilai dengan cara lain."],
   "{count} video taken out: its bitrate is no longer known.": ["{count} video dikeluarkan: bitratenya tidak diketahui lagi."],
   "{count} video not added: it was scored over part of its length, and that part's bitrate has not been read.": ["{count} video tidak ditambahkan: diberi skor pada sebagian durasinya, dan bitrate bagian itu belum dibaca."],
   "{count} video taken out: it is now scored over part of its length, and that part's bitrate has not been read.": ["{count} video dikeluarkan: kini diberi skor pada sebagian durasinya, dan bitrate bagian itu belum dibaca."],

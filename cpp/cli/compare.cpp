@@ -1220,6 +1220,14 @@ std::optional<std::string> not_in_scores_file(const std::string& video, const Co
     return video + ": not in the scores file: " + rate_refusal_reason(refusal);
 }
 
+std::optional<std::string> another_take_left_out(const TestVideo& video) {
+    if (video.variant.empty()) {
+        return std::nullopt;
+    }
+    return video.name() + ": not in the scores file: another take of " + platform::path_text(video.path.filename()) +
+           ", one point per file";
+}
+
 std::vector<std::filesystem::path> expand_videos(const std::vector<std::string>& patterns,
                                                  const std::optional<std::filesystem::path>& excluded) {
     std::vector<std::filesystem::path> found;
@@ -2573,7 +2581,8 @@ std::vector<std::string> unused_argument_notes(const Comparisons& comparisons) {
 // score), then the test video, its reference and its --batch row's other
 // cells; the row's sequence is its list's where the list gives one. A video
 // whose scores have no rate is left out, with its reason (rate_refusal, as
-// the BD-rate tab says it). False, said, when the file cannot be written.
+// the BD-rate tab says it), and so is a file's second take
+// (another_take_left_out). False, said, when the file cannot be written.
 bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comparisons, Progress& progress) {
     RateTable table;
     std::vector<std::string> list_columns;  // the --batch list's other columns, in the order first met
@@ -2587,6 +2596,10 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
         for (const TestVideo& video : comparison->planner->videos) {
             if (!video.result) {
                 continue;  // the tables say why
+            }
+            if (const std::optional<std::string> left_out = another_take_left_out(video)) {
+                progress.problem(*left_out);
+                continue;
             }
             if (const std::optional<std::string> left_out = not_in_scores_file(video.name(), *video.result)) {
                 progress.problem(*left_out);

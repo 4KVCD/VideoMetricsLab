@@ -183,6 +183,13 @@ RateTable table_of(RateTable::Encode encode) {
     return table;
 }
 
+// The take a scored video is (BdRatePanel::Side::video_takes): the file it
+// decodes, which for a row standing in for another's file (its path made
+// up) is that file, and its reference.
+std::pair<std::filesystem::path, std::filesystem::path> take_of(const ComparisonResult& result) {
+    return {result.distorted_info.path.empty() ? result.distorted : result.distorted_info.path, result.source};
+}
+
 }  // namespace
 
 // Where a scored video's encodes are kept in a side's sources.
@@ -479,13 +486,23 @@ void BdRatePanel::add_chosen_videos(Side& side, const std::vector<GraphPanel::Ru
         const std::optional<RateTable::Encode> encode = rate_encode(*run.result);
         const QString name = qt_text(platform::path_text(run.result->distorted.filename()));
         if (!encode) {
-            refused.push_back({name, rate_refusal(*run.result)});
+            refused.push_back({.video = name, .reason = rate_refusal(*run.result)});
             continue;
         }
         const QString key = video_source_key(run);
+        // Its file scored another way (a film grain twin, a "Test both" companion, another display's CVVDP)
+        // already here: refused, said, rather than a second point at the same bitrate (the command line's
+        // bdrate leaves such takes out too). The user picks which take the side has.
+        const auto take = take_of(*run.result);
+        if (std::ranges::any_of(side.video_takes,
+                                [&key, &take](const auto& item) { return item.first != key && item.second == take; })) {
+            refused.push_back({.video = name, .another_take = true});
+            continue;
+        }
         std::erase_if(side.sources, [&key](const auto& source) { return source.first == key; });
         side.sources.emplace_back(key, table_of(*encode));
         side.video_files[key] = run.result->distorted;
+        side.video_takes[key] = take;
         side.whole_file_rates.erase(key);
         if (run.result->distorted_info.bit_rate_whole_file) {
             side.whole_file_rates[key] = name;
@@ -571,24 +588,32 @@ QString BdRatePanel::left_out_text(RateRefusal reason, long long count, bool tak
                            "{count} videos not added: their bitrate is not known.", count);
 }
 
+QString BdRatePanel::another_take_text(long long count) {
+    return ntr("{count} video not added: the same file is already on this side, scored another way.",
+               "{count} videos not added: the same files are already on this side, scored another way.", count);
+}
+
 void BdRatePanel::show_bitrate_note(Side& side, const std::vector<LeftOut>& videos, bool taken_out) {
     // Grouped by reason, in RateRefusal's order: the note says the reason
     // where there is one, and the tooltip each reason with its videos'
     // names (the card's one line cuts a long sentence off in a narrow
     // window: half of 1050 px holds about 70 characters).
-    std::map<RateRefusal, QStringList> groups;
+    // Another take of a file already here (LeftOut::another_take) comes last.
+    std::map<std::pair<bool, RateRefusal>, QStringList> groups;
     for (const LeftOut& video : videos) {
-        groups[video.reason].append(video.video);
+        groups[{video.another_take, video.reason}].append(video.video);
     }
+    const auto group_text = [taken_out](const std::pair<bool, RateRefusal>& group, long long count) {
+        return group.first ? another_take_text(count) : left_out_text(group.second, count, taken_out);
+    };
     QStringList tooltip;
-    for (const auto& [reason, names] : groups) {
-        tooltip.append(left_out_text(reason, names.size(), taken_out) + QLatin1Char('\n') +
-                       names.join(QLatin1Char('\n')));
+    for (const auto& [group, names] : groups) {
+        tooltip.append(group_text(group, names.size()) + QLatin1Char('\n') + names.join(QLatin1Char('\n')));
     }
     const auto count = static_cast<long long>(videos.size());
     QString text;
     if (groups.size() == 1) {
-        text = left_out_text(groups.begin()->first, count, taken_out);
+        text = group_text(groups.begin()->first, count);
     } else if (groups.size() > 1) {
         text = taken_out ? ntr("{count} video taken out; hover here for why.",
                                "{count} videos taken out; hover here for why.", count)
@@ -633,6 +658,8 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
         const QString now = video_source_key(*follows);
         side.video_files.erase(file);
         side.video_files[now] = follows->result->distorted;
+        side.video_takes.erase(key);
+        side.video_takes[now] = take_of(*follows->result);
         if (const auto whole = side.whole_file_rates.find(key); whole != side.whole_file_rates.end()) {
             side.whole_file_rates[now] = whole->second;
             side.whole_file_rates.erase(key);
@@ -652,7 +679,8 @@ bool BdRatePanel::update_videos_of(Side& side, const std::vector<GraphPanel::Run
             side.sources.erase(source);
             side.whole_file_rates.erase(key);
             side.video_files.erase(key);
-            without_rate.push_back({name, rate_refusal(*run.result)});
+            side.video_takes.erase(key);
+            without_rate.push_back({.video = name, .reason = rate_refusal(*run.result)});
             changed = true;
         } else if (source->second.encodes.front() != *encode) {
             source->second = table_of(*encode);
@@ -712,6 +740,7 @@ void BdRatePanel::on_clear(Side& side) {
     side.sources.clear();
     side.whole_file_rates.clear();
     side.video_files.clear();
+    side.video_takes.clear();
     side.name_edit->clear();  // it named what was cleared
     show_bitrate_note(side, {}, false);
     side_changed(side);
