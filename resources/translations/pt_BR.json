@@ -1345,7 +1345,7 @@
   "Text": "Texto",
   "Exported graphs' background": "Fundo dos gráficos exportados",
   "Exported graphs' text": "Texto dos gráficos exportados",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "As cores das imagens PNG exportadas por Gráficos de métricas e pelo Visualizador de taxa de bits. Uma cor de fundo ou de texto, quando escolhida, substitui a do tema; Redefinir cor, na caixa de diálogo, volta a ela. As linhas são desenhadas como Configurações > Aparência > Gráficos as define.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "As cores das imagens PNG exportadas por Gráficos de métricas, pelo Visualizador de taxa de bits, por Piores quadros e por BD-rate. Uma cor de fundo ou de texto, quando escolhida, substitui a do tema; Redefinir cor, na caixa de diálogo, volta a ela. As linhas são desenhadas como Configurações > Aparência > Gráficos as define.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automático (primeiro uma GPU dedicada)",
   "{name} (not found)": "{name} (não encontrada)",
@@ -1871,7 +1871,8 @@
   "Medium": "Média",
   "Thick": "Grossa",
   "The lines' width": "Espessura das linhas",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Gráficos exportados desenham suas linhas como definido aqui; não têm leitura. Cor ou linha própria de um vídeo: clique no seu quadrado em Gráficos de métricas ou no Visualizador de taxa de bits."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Gráficos exportados desenham suas linhas como definido aqui; não têm leitura. Cor ou linha própria de um vídeo: clique no seu quadrado em Gráficos de métricas ou no Visualizador de taxa de bits.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Piores quadros mantém pelo menos uma condição: sem ela, nenhum quadro é fraco."
  },
  "plurals": {
   "{count} more video not shown": ["Mais {count} vídeo não exibido", "Mais {count} vídeos não exibidos"],

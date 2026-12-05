@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QLabel>
+#include <QPropertyAnimation>
 #include <QTest>
 
 #include <gtest/gtest.h>
@@ -95,6 +96,11 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     EXPECT_EQ(line->toolTip(), "the whole reason");
     QTest::mouseClick(line, Qt::LeftButton);
     QCoreApplication::processEvents();
+    // Dismissed, and the kept note it took the place of is back, until
+    // clicked itself.
+    EXPECT_EQ(indicator.text().toStdString(), "The new language shows when VideoMetricsLab is next started.");
+    QTest::mouseClick(line, Qt::LeftButton);
+    QCoreApplication::processEvents();
     EXPECT_FALSE(indicator.isVisible());  // dismissed
     // From the keyboard too: Esc, with the focus on it (reached with Tab).
     indicator.show_note("Could not write a.json", ExportIndicator::Note::failed);
@@ -111,6 +117,87 @@ TEST(ExportIndicator, KeptAndFailedNotesStayUntilClicked) {
     indicator.dismiss_note("another note");
     EXPECT_TRUE(indicator.isVisible());
     indicator.dismiss_note("The new language shows when VideoMetricsLab is next started.");
+    EXPECT_FALSE(indicator.isVisible());
+}
+
+// A note from the sender of the failure shown is the latest word on it and
+// replaces it: a notification service's test that works after one that
+// failed, "Settings saved." after "Could not save settings", the run's
+// "nothing to run" after its own failure. Another sender's note, and any
+// note over an export's failure or the restart's kept note, still waits.
+TEST(ExportIndicator, ASendersNewNoteReplacesItsOwnFailure) {
+    ExportIndicator indicator;
+    indicator.show();
+    const QString discord = note_from::notification("Discord");
+    indicator.show_note("Couldn't send the notification to Discord: HTTP 404", ExportIndicator::Note::failed, {},
+                        discord);
+    indicator.show_note("Settings saved.", ExportIndicator::Note::done, {}, note_from::settings_save);
+    indicator.show_note("Notification sent to Slack.", ExportIndicator::Note::done, {},
+                        note_from::notification("Slack"));
+    EXPECT_TRUE(indicator.text().contains("HTTP 404"));  // others' notes wait
+    indicator.show_note("Sending a test to Discord...", ExportIndicator::Note::info, {}, discord);
+    EXPECT_EQ(indicator.text().toStdString(), "Sending a test to Discord...");
+    EXPECT_FALSE(indicator.failed());
+    indicator.show_note("Could not save settings: disk full", ExportIndicator::Note::failed, {},
+                        note_from::settings_save);
+    indicator.show_note("Settings saved.", ExportIndicator::Note::done, {}, note_from::settings_save);
+    EXPECT_TRUE(indicator.text().contains("Settings saved."));
+    indicator.show_note("Could not cache a.mkv: disk full", ExportIndicator::Note::failed, {}, note_from::run);
+    indicator.show_note("All 2 checked videos already have all requested metrics -- nothing to run.",
+                        ExportIndicator::Note::info, {}, note_from::run);
+    EXPECT_TRUE(indicator.text().contains("nothing to run"));
+    // A run's notification sent takes the service's earlier failure away.
+    indicator.show_note("Couldn't send the notification to Discord: HTTP 404", ExportIndicator::Note::failed, {},
+                        discord);
+    indicator.dismiss_from(note_from::notification("Slack"));
+    EXPECT_TRUE(indicator.isVisible());
+    indicator.dismiss_from(discord);
+    EXPECT_FALSE(indicator.isVisible());
+    // An export's failure is no sender's: it stays.
+    indicator.show_outcome({{}, "Could not write a.json", {}});
+    indicator.show_note("Settings saved.", ExportIndicator::Note::done, {}, note_from::settings_save);
+    EXPECT_TRUE(indicator.text().contains("Not saved:"));
+    // Nor does the restart's kept note give way to another sender's.
+    indicator.show_note("The new language shows when VideoMetricsLab is next started.", ExportIndicator::Note::kept);
+    indicator.show_note("Settings saved.", ExportIndicator::Note::done, {}, note_from::settings_save);
+    EXPECT_TRUE(indicator.text().contains("new language"));
+}
+
+// The restart's kept note isn't lost to an export: "Saving..." and the
+// export's outcome take its place, and it comes back once they go (the
+// save faded, cancelled, or its failure clicked away). Taken away while
+// behind (the language changed back), it doesn't come back.
+TEST(ExportIndicator, AKeptNoteComesBackAfterAnExport) {
+    const QString restart = "The new language shows when VideoMetricsLab is next started.";
+    ExportIndicator indicator;
+    indicator.show();
+    auto* line = indicator.findChild<QLabel*>();
+    ASSERT_NE(line, nullptr);
+    indicator.show_note(restart, ExportIndicator::Note::kept);
+    indicator.show_saving();
+    EXPECT_TRUE(indicator.text().contains("Saving..."));
+    indicator.show_outcome({{"Y:/out/a.zip"}, {}, {}, "Graphs exported to a.zip, without a bitrate graph for b.mkv"});
+    EXPECT_TRUE(indicator.text().contains("Saved a.zip"));
+    EXPECT_TRUE(indicator.text().contains("without a bitrate graph"));  // said with the outcome
+    auto* fading = indicator.findChild<QPropertyAnimation*>();
+    ASSERT_NE(fading, nullptr);
+    fading->start();
+    fading->setCurrentTime(fading->duration());  // faded
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    EXPECT_TRUE(indicator.isVisible());
+    // Cancelled in its Save dialog.
+    indicator.show_saving();
+    indicator.show_outcome({});
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    // Failed: back once the failure is clicked away.
+    indicator.show_outcome({{}, "Could not write a.json", {}});
+    QTest::mouseClick(line, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(indicator.text().toStdString(), restart.toStdString());
+    // Changed back while behind a save: gone for good.
+    indicator.show_saving();
+    indicator.dismiss_note(restart);
+    indicator.show_outcome({});
     EXPECT_FALSE(indicator.isVisible());
 }
 

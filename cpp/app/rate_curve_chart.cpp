@@ -79,12 +79,12 @@ namespace {
 int decimals_for(double step) { return std::max(0, static_cast<int>(std::ceil(-std::log10(step) - 1e-9))); }
 
 // The chart's label, bold, at the top left above the plotting area.
-void draw_label(QPainter& painter, const QRect& area, const QString& label) {
+void draw_label(QPainter& painter, const QRect& area, const QString& label, const QColor& text) {
     QFont bold = painter.font();
     bold.setBold(true);
     painter.save();
     painter.setFont(bold);
-    painter.setPen(theme::chart_colours().text);
+    painter.setPen(text);
     const int text_height = painter.fontMetrics().height();
     painter.drawText(QRect(area.left(), 4, area.width() / 2, text_height + 4), Qt::AlignLeft | Qt::AlignVCenter,
                      label);
@@ -117,13 +117,26 @@ std::optional<std::pair<double, double>> RateCurveChart::shared_scores() const {
 }
 
 void RateCurveChart::paintEvent(QPaintEvent*) {
-    const theme::ChartColours colours = theme::chart_colours();
     QPainter painter(this);
+    draw(painter, theme::chart_colours(), std::nullopt);
+}
+
+QPixmap RateCurveChart::render(const theme::ChartColours& colours) const {
+    const double ratio = devicePixelRatioF();
+    QPixmap pixmap(static_cast<int>(std::ceil(width() * ratio)), static_cast<int>(std::ceil(height() * ratio)));
+    pixmap.setDevicePixelRatio(ratio);
+    QPainter painter(&pixmap);
+    painter.setFont(font());
+    draw(painter, colours, colours.background.lightnessF() < 0.5);
+    return pixmap;
+}
+
+void RateCurveChart::draw(QPainter& painter, const theme::ChartColours& colours, std::optional<bool> dark) const {
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), colours.background);
     const QRect area = rect().adjusted(margin_left, margin_top, -margin_right, -margin_bottom);
     if (!plot_ || area.width() < 40 || area.height() < 40) {
-        painter.setPen(theme::color("muted"));
+        painter.setPen(theme::color("muted", dark));
         painter.drawText(rect(), Qt::AlignCenter | Qt::TextWordWrap, hint_);
         return;
     }
@@ -141,7 +154,7 @@ void RateCurveChart::paintEvent(QPaintEvent*) {
         }
     }
     if (log_rates.empty()) {
-        draw_label(painter, area, plot.label);  // the n/a and why: there is no encode to draw
+        draw_label(painter, area, plot.label, colours.text);  // the n/a and why: there is no encode to draw
         return;
     }
     const auto [x_low, x_high] = padded_range(log_rates, 0.05, 0.1);
@@ -158,7 +171,7 @@ void RateCurveChart::paintEvent(QPaintEvent*) {
     };
 
     // The scores both curves cover, shaded across the plot
-    const QColor test_colour = theme::color("link");
+    const QColor test_colour = theme::color("link", dark);
     if (const std::optional<std::pair<double, double>> shared = shared_scores()) {
         QColor shade = test_colour;
         shade.setAlpha(36);
@@ -209,7 +222,7 @@ void RateCurveChart::paintEvent(QPaintEvent*) {
 
     // The curves and their dots: the anchor's dashed and grey, the test's
     // solid in the accent colour
-    const QColor anchor_colour = theme::color("muted");
+    const QColor anchor_colour = theme::color("muted", dark);
     painter.setClipRect(area);
     for (const auto& [curve, colour, style] : {std::tuple{&plot.anchor, anchor_colour, Qt::DashLine},
                                                std::tuple{&plot.test, test_colour, Qt::SolidLine}}) {
@@ -232,7 +245,7 @@ void RateCurveChart::paintEvent(QPaintEvent*) {
     painter.setClipping(false);
 
     // The BD-rate at the top left, the legend at the top right
-    draw_label(painter, area, plot.label);
+    draw_label(painter, area, plot.label, colours.text);
     int right = area.right();
     for (const auto& [curve, colour, style] : {std::tuple{&plot.test, test_colour, Qt::SolidLine},
                                                std::tuple{&plot.anchor, anchor_colour, Qt::DashLine}}) {

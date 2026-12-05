@@ -333,6 +333,7 @@ TEST(WeakFrames, ReportHoldsEveryVideosSegments) {
     EXPECT_TRUE(report["videos"][1]["segments"].empty());
 
     EXPECT_EQ(segments_report_csv(videos, rules),
+              "\xEF\xBB\xBF"
               "video,reference,first_frame,last_frame,start_time,end_time,frames,vmaf_min,vmaf_max,vmaf_mean\r\n"
               "\"a, b\",D:/ref.mkv,3,4,0.3,0.5,2,70.0,80.0,75.0\r\n"
               "\"a, b\",D:/ref.mkv,12,12,1.2,1.3,1,85.0,85.0,85.0\r\n");

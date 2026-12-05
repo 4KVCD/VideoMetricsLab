@@ -298,8 +298,9 @@ private:
     // "Asking and telling the user"): fading, or kept in the failure colour
     // until clicked. The run line keeps what is going on.
     void notify_done(const QString& text);
-    // Why an action did nothing, plain and fading ("...nothing to run.").
-    void notify_info(const QString& text);
+    // Why an action did nothing, plain and fading ("...nothing to run.");
+    // `from`, its sender (note_from), replaces that sender's own failure.
+    void notify_info(const QString& text, const QString& from = {});
     // Offers to restart the app for a setting that shows only then (`what`
     // says which); during a run, a note kept in the title bar instead.
     void offer_restart(const QString& what);
@@ -318,7 +319,7 @@ private:
     // A failure, kept until clicked; `details`, where set, the whole reason
     // in its tooltip (a file that would not import, a video that would not
     // read).
-    void notify_failed(const QString& text, const QString& details = {});
+    void notify_failed(const QString& text, const QString& details = {}, const QString& from = {});
     // Where an edit of settings_ was made: the Settings panel shows its own.
     enum class SettingsEditedIn { window, settings_panel };
     // Every edit of settings_ ends here: saved when they differ from what

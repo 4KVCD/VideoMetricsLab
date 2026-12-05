@@ -6,12 +6,14 @@
 // the window's ChartWidget is made for long per-frame lines on a time axis.
 #pragma once
 
+#include <QPixmap>
 #include <QString>
 #include <QWidget>
 
 #include <optional>
 #include <vector>
 
+#include "theme.h"
 #include "vml/bd_rate.h"
 
 namespace vml::app {
@@ -54,10 +56,21 @@ public:
 
     QSize sizeHint() const override { return {640, 300}; }
 
+    // The chart at its size, at the screen's pixel ratio, in `colours` (an
+    // exported graph's: Settings > Storage > Exported graphs), the curves in
+    // the accent and muted colours of a light or dark window as the
+    // background is.
+    QPixmap render(const theme::ChartColours& colours) const;
+
 protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
+    // The chart over `painter`'s `rect()`, in `colours`; the named colours
+    // (the curves, the hint) of the window's theme, or of a light or dark one
+    // where `dark` is given.
+    void draw(QPainter& painter, const theme::ChartColours& colours, std::optional<bool> dark) const;
+
     std::optional<Plot> plot_;
     QString hint_;
 };

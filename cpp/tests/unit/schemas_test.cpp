@@ -314,14 +314,24 @@ TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     EXPECT_FALSE(scores[0].contains("median"));  // not asked for
     EXPECT_EQ(json["comparisons"][0]["bitrate"]["test"]["average_kbps"], 4000.0);
     EXPECT_TRUE(json["comparisons"][0]["bitrate"]["reference"].is_null());  // not read
+    // The CSV with a BOM and CR LF line ends, as the results CSV: a name
+    // with accents reads right in Excel.
     const std::string csv = score_summary_csv(entries, columns);
-    const std::size_t heading_end = csv.find('\n');
+    const std::size_t heading_end = csv.find("\r\n");
     EXPECT_EQ(csv.substr(0, heading_end),
+              "\xEF\xBB\xBF"
               "Comparison,Metric,Score,Min,Max,Score bands,Saved,Test duration (s),Test frames,Test average (kb/s),"
               "Test minimum (kb/s),Test maximum (kb/s)");
-    const std::string first_row = csv.substr(heading_end + 1, csv.find('\n', heading_end + 1) - heading_end - 1);
+    const std::string first_row = csv.substr(heading_end + 2, csv.find("\r\n", heading_end + 2) - heading_end - 2);
     EXPECT_TRUE(first_row.ends_with(",3.000,72,4000.0,2500.0,5600.0")) << first_row;  // on each of its rows
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // the heading, a row a score
+    EXPECT_EQ(std::count(csv.begin(), csv.end(), '\r'), 4);
+    // A metric with no score: its Score cell empty, as its statistics', not
+    // the window's dash.
+    const std::vector<ScoreSummaryEntry> unscored{{"a", "a.mkv", "r.mkv", {ScoreSummaryRow{.key = "vmaf"}}}};
+    const std::string empty = score_summary_csv(unscored, {"min"});
+    EXPECT_TRUE(empty.ends_with(",,,,,,,\r\n")) << empty;  // Score, Min and the five bitrate cells
+    EXPECT_EQ(empty.find("\xE2\x80\x94"), std::string::npos) << empty;
 }
 
 // A comparison list (--save-list) holds to its schema: a video, its CVVDP

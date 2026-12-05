@@ -1345,7 +1345,7 @@
   "Text": "Metin",
   "Exported graphs' background": "Dışa aktarılan grafiklerin arka planı",
   "Exported graphs' text": "Dışa aktarılan grafiklerin metni",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Metrik grafikleri ve Bit hızı görüntüleyicinin dışa aktardığı PNG görüntülerinin renkleri. Seçilen arka plan veya metin rengi temanın renginin yerini alır; iletişim kutusundaki Rengi sıfırla ona geri döner. Çizgiler Ayarlar > Görünüm > Grafikler'in belirlediği gibi çizilir.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Metrik grafikleri, Bit hızı görüntüleyici, En kötü kareler ve BD-rate'in dışa aktardığı PNG görüntülerinin renkleri. Seçilen arka plan veya metin rengi temanın renginin yerini alır; iletişim kutusundaki Rengi sıfırla ona geri döner. Çizgiler Ayarlar > Görünüm > Grafikler'in belirlediği gibi çizilir.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Otomatik (önce harici GPU)",
   "{name} (not found)": "{name} (bulunamadı)",
@@ -1871,7 +1871,8 @@
   "Medium": "Orta",
   "Thick": "Kalın",
   "The lines' width": "Çizgilerin kalınlığı",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Dışa aktarılan grafikler çizgilerini burada ayarlandığı gibi çizer; değer paneli yoktur. Bir videonun kendi rengi veya çizgisi: Metrik grafiklerinde veya Bit hızı görüntüleyicide karesine tıklayın."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Dışa aktarılan grafikler çizgilerini burada ayarlandığı gibi çizer; değer paneli yoktur. Bir videonun kendi rengi veya çizgisi: Metrik grafiklerinde veya Bit hızı görüntüleyicide karesine tıklayın.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "En kötü kareler en az bir koşulu korur: koşul olmadan hiçbir kare zayıf değildir."
  },
  "plurals": {
   "{count} more video not shown": ["{count} video daha gösterilmiyor", "{count} video daha gösterilmiyor"],

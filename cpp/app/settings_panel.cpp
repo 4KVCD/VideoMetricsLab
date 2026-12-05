@@ -278,12 +278,13 @@ QGroupBox* SettingsPanel::build_storage_box() {
     export_row->addWidget(browse_export);
     storage_form->addRow(app::tr("Export folder:"), export_row);
 
-    // The colours Metric Graphs' and the Bitrate tab's Export graph as PNG draw in:
-    // light unless chosen otherwise, whatever the window shows.
+    // The colours every tab's graph saved as PNG is drawn in (Metric Graphs,
+    // the Bitrate Viewer, Worst Frames, BD-rate): light unless chosen
+    // otherwise, whatever the window shows.
     const QString colors_tip =
-        app::tr("The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text "
-                "color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. "
-                "The lines are drawn as Settings > Appearance > Graphs sets them.");
+        app::tr("The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. "
+                "A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog "
+                "goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.");
     export_graph_theme = new QComboBox;
     export_graph_theme->addItem(app::tr("Same as the window"), "window");
     export_graph_theme->addItem(app::tr("Light"), "light");
@@ -1819,7 +1820,7 @@ void SettingsPanel::on_edited() {
     // After the restart's note is taken away, where a change went back: a
     // done note doesn't replace a kept one.
     if (!error) {  // a failure is said by the window
-        say(app::tr("Settings saved."));
+        say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
     }
     if (settings_.ffmpeg_dir != before.ffmpeg_dir || settings_.cache_dir != before.cache_dir) {
         refresh_status();
@@ -1830,6 +1831,13 @@ void SettingsPanel::read_controls() {
     if (!run_active_) {  // locked: what the run uses stays as it started (set_run_active)
         settings_.ffmpeg_dir = ffmpeg_edit->text().toStdString();
         settings_.cache_dir = cache_edit->text().toStdString();
+    }
+    // As it will be used, and shown so: a relative folder, a trailing space
+    // or the quotes of "Copy as path" failed every save, or went elsewhere.
+    if (const QString folder = typed_folder(export_edit->text(), default_export_folder());
+        folder != export_edit->text()) {
+        const QSignalBlocker held(export_edit);
+        export_edit->setText(folder);
     }
     settings_.export_dir = export_edit->text().toStdString();
     settings_.saved_score_versions = saved_versions_each->isChecked() ? "each" : "used";
@@ -2032,7 +2040,9 @@ void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit) {
     }
 }
 
-void SettingsPanel::say(const QString& text, ExportIndicator::Note kind) const { host_.notify(text, kind); }
+void SettingsPanel::say(const QString& text, ExportIndicator::Note kind, const QString& from) const {
+    host_.notify(text, kind, from);
+}
 
 void SettingsPanel::on_copy_log() {
     std::optional<std::pair<std::string, bool>> shared;

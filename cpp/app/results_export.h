@@ -159,9 +159,24 @@ std::vector<std::filesystem::path> write_loose_export(const std::filesystem::pat
 std::vector<BundleFile> in_video_folders(std::vector<BundleFile> files, const std::vector<QString>& names,
                                          const std::vector<std::string>& shared);
 
+// An export's score summary files: one of all `videos` named after `name`
+// (export_files') where they share a reference; else one for each reference
+// (a video's result's source, `reference` where it has none), named after
+// it as the command line's --score-summary names them, a second reference of
+// the same name numbered ("clip (2) - score summary"). Each file's stem,
+// and its videos' places in `videos`, in their order.
+struct SummaryFile {
+    std::string stem;
+    std::vector<std::size_t> videos;
+};
+std::vector<SummaryFile> score_summary_files(const std::vector<BundleVideo>& videos,
+                                             const std::filesystem::path& reference, const QString& name);
+
 // The stems of an archive's files of all its videos together, named after
-// `name` (export_files'): its results and its weak segments report.
-std::vector<std::string> shared_stems(const QString& name);
+// `name` (export_files'): its results, its score summaries (one for each
+// reference of `videos`: score_summary_files) and its weak segments report.
+std::vector<std::string> shared_stems(const QString& name, const std::vector<BundleVideo>& videos = {},
+                                      const std::filesystem::path& reference = {});
 
 // A video's files of its frames in an export, made only as they are written
 // (made_files), on the file-write queue: a 2-hour video's per-frame scores

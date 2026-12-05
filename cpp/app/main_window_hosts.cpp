@@ -115,8 +115,8 @@ bool MainWindow::SavedResultsHost::videos_would_use(const SavedComparison& saved
 
 ToolsStatus MainWindow::SettingsHost::tools() const { return window_.tools_status_; }
 
-void MainWindow::SettingsHost::notify(const QString& text, ExportIndicator::Note kind) {
-    window_.export_indicator_->show_note(text, kind);
+void MainWindow::SettingsHost::notify(const QString& text, ExportIndicator::Note kind, const QString& from) {
+    window_.export_indicator_->show_note(text, kind, {}, from);
 }
 
 void MainWindow::SettingsHost::report_export(const ExportOutcome& outcome) {

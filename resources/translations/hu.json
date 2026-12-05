@@ -1345,7 +1345,7 @@
   "Text": "Szöveg",
   "Exported graphs' background": "Az exportált grafikonok háttere",
   "Exported graphs' text": "Az exportált grafikonok szövege",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "A Metrikagrafikonok és a Bitrátanéző által exportált PNG-képek színei. A kiválasztott háttér- vagy szövegszín a téma színét váltja fel; a párbeszédablak Szín visszaállítása gombja visszatér hozzá. A vonalakat a Beállítások > Megjelenés > Grafikonok szerint rajzolja.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "A Metrikagrafikonok, a Bitrátanéző, a Legrosszabb képkockák és a BD-rate által exportált PNG-képek színei. A kiválasztott háttér- vagy szövegszín a téma színét váltja fel; a párbeszédablak Szín visszaállítása gombja visszatér hozzá. A vonalakat a Beállítások > Megjelenés > Grafikonok szerint rajzolja.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatikus (először dedikált GPU)",
   "{name} (not found)": "{name} (nem található)",
@@ -1871,7 +1871,8 @@
   "Medium": "Közepes",
   "Thick": "Vastag",
   "The lines' width": "A vonalak vastagsága",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Az exportált grafikonok az itt beállított módon rajzolják vonalaikat; leolvasójuk nincs. Egy videó saját színe vagy vonala: kattintson a négyzetére a Metrikagrafikonokban vagy a Bitrátanézőben."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Az exportált grafikonok az itt beállított módon rajzolják vonalaikat; leolvasójuk nincs. Egy videó saját színe vagy vonala: kattintson a négyzetére a Metrikagrafikonokban vagy a Bitrátanézőben.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "A Legrosszabb képkockák legalább egy feltételt megtart: anélkül egyetlen képkocka sem gyenge."
  },
  "plurals": {
   "{count} more video not shown": ["További {count} videó nem látható", "További {count} videó nem látható"],

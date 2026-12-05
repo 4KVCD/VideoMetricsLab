@@ -1345,7 +1345,7 @@
   "Text": "Chữ",
   "Exported graphs' background": "Nền của biểu đồ xuất",
   "Exported graphs' text": "Chữ của biểu đồ xuất",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Màu của ảnh PNG mà Biểu đồ chỉ số và Xem bitrate xuất ra. Màu nền hoặc màu chữ, khi được chọn, thay cho màu của giao diện; Đặt lại màu trong hộp thoại sẽ trở về màu đó. Các nét được vẽ như Cài đặt > Hình thức > Biểu đồ quy định.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Màu của ảnh PNG mà Biểu đồ chỉ số, Xem bitrate, Khung tệ nhất và BD-rate xuất ra. Màu nền hoặc màu chữ, khi được chọn, thay cho màu của giao diện; Đặt lại màu trong hộp thoại sẽ trở về màu đó. Các nét được vẽ như Cài đặt > Hình thức > Biểu đồ quy định.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Tự động (ưu tiên GPU rời)",
   "{name} (not found)": "{name} (không tìm thấy)",
@@ -1871,7 +1871,8 @@
   "Medium": "Vừa",
   "Thick": "Dày",
   "The lines' width": "Độ dày của các nét",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Khung tệ nhất giữ ít nhất một điều kiện: không có điều kiện, không khung nào yếu."
  },
  "plurals": {
   "{count} more video not shown": ["Còn {count} video không hiển thị"],

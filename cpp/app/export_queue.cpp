@@ -173,7 +173,6 @@ void ExportQueue::write_ready(bool now) {
             bitrate_graph_files(window_.bitrate, ready.reference, with_files, style, missing, ready.saved_bitrate);
         files.insert(files.end(), std::make_move_iterator(bitrate_graphs.begin()),
                      std::make_move_iterator(bitrate_graphs.end()));
-        const QString destination = text_of(ready.destination);
         // An archive of several videos: each one's files in a folder of its
         // own (save_export's folders). One the user asked for says how it
         // went on the indicator; the after-run one only where it fails.
@@ -191,16 +190,20 @@ void ExportQueue::write_ready(bool now) {
                 return QStringList{text_of(written)};
             };
         }
-        window_.submit(app::tr("export {name}", {{"name", name_of(ready.destination)}}), std::move(write),
-                       ready.automatic, ready.note);
+        // What the graphs lack is said with the outcome once they are
+        // written: beside "Saved", or after a run's export alone and kept
+        // until clicked. Said apart, before the write, "Saved" took its place
+        // at once.
         const QString names = QStringList(missing.begin(), missing.end()).join(", ");
+        const QString lacking =
+            missing.empty() ? QString()
+                            : app::tr("Graphs exported to {path}, without a bitrate graph for {names}: their "
+                                      "bitrate couldn't be read.",
+                                      {{"path", name_of(ready.destination)}, {"names", names}});
+        window_.submit(app::tr("export {name}", {{"name", name_of(ready.destination)}}), std::move(write),
+                       ready.automatic, ready.note, lacking);
         logger.info("Graphs exported to " + platform::path_text(ready.destination) +
                     (missing.empty() ? std::string() : " without the bitrate of " + names.toStdString()));
-        if (!missing.empty()) {  // the files are said on the indicator; what they lack, here
-            window_.show_status(app::tr("Graphs exported to {path}, without a bitrate graph for {names}: their "
-                                        "bitrate couldn't be read.",
-                                        {{"path", destination}, {"names", names}}));
-        }
     }
     if (pending_.empty() && waiting_.empty() && timer_ != nullptr) {
         timer_->stop();

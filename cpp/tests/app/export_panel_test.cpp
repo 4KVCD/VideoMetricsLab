@@ -76,6 +76,48 @@ TEST(ExportPanel, ItsTicksAreSettingsExportsInclude) {
               "Export: nothing is ticked in Settings > Storage > Exports include");
 }
 
+// Saved Results' selection of comparisons of different references can't be
+// exported with graphs or weak segments: its choice is greyed, saying why,
+// while either is ticked, and live as they are ticked and unticked (it was
+// set only as the panel opened, so unticking them left it greyed). Greyed
+// while chosen, every video is chosen, as on opening; the selection again
+// once it can be.
+TEST(ExportPanel, TheSelectionOfDifferentReferencesFollowsTheTicks) {
+    Settings settings;
+    settings.export_items = {"results", "graphs"};
+    settings.export_formats = {"json"};
+    FakeExportPanelHost host;
+    host.shown = {"The selected videos on Saved Results (2)", {}, "All scored videos (3)", {}};
+    const QString why = "Graphs and weak segments are exported for test videos of one reference";
+    host.shown.selection_mixed = why;
+    ExportPanel panel(settings, host);
+    panel.refresh();
+    EXPECT_FALSE(panel.selection_radio()->isEnabled());  // graphs ticked
+    EXPECT_EQ(panel.selection_radio()->toolTip(), why);
+    EXPECT_TRUE(panel.all_radio()->isChecked());
+    panel.item_box("graphs")->setChecked(false);
+    EXPECT_TRUE(panel.selection_radio()->isEnabled());
+    EXPECT_TRUE(panel.selection_radio()->toolTip().isEmpty());
+    EXPECT_TRUE(panel.selection_radio()->isChecked());  // as the panel would open now
+    EXPECT_TRUE(panel.export_button()->isEnabled());
+    panel.item_box("weak_segments")->setChecked(true);
+    EXPECT_FALSE(panel.selection_radio()->isEnabled());
+    EXPECT_TRUE(panel.all_radio()->isChecked());
+    EXPECT_TRUE(panel.export_button()->isEnabled());  // every video can be
+    panel.item_box("weak_segments")->setChecked(false);
+    EXPECT_TRUE(panel.selection_radio()->isChecked());
+    // Every video chosen by the user stays chosen as the ticks change.
+    panel.all_radio()->setChecked(true);
+    panel.item_box("frames")->setChecked(true);
+    EXPECT_TRUE(panel.all_radio()->isChecked());
+    // Comparisons of one reference: never greyed for it.
+    host.shown.selection_mixed.clear();
+    panel.item_box("graphs")->setChecked(true);
+    panel.refresh();
+    EXPECT_TRUE(panel.selection_radio()->isEnabled());
+    EXPECT_TRUE(panel.selection_radio()->isChecked());
+}
+
 // A second click on Export closes the panel, as Add/remove metrics' does
 // (PopupPanel): the press that closes it is not replayed to the button,
 // which would open it again at once. A press anywhere else (a tab) closes it

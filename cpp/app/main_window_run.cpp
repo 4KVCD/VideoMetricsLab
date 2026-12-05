@@ -386,7 +386,7 @@ void MainWindow::drop_waiting_run() {
     if (run_waits_for_saved_scores_) {
         stop_waiting_for_saved_scores();
     }
-    notify_info(app::tr("Calculate metrics was not started: the videos changed while it waited."));
+    notify_info(app::tr("Calculate metrics was not started: the videos changed while it waited."), note_from::run);
 }
 
 void MainWindow::show_waiting_to_run(const QString& text) {
@@ -478,7 +478,8 @@ void MainWindow::call_for_metrics(int row) {
 // metric asked for. Their scores are what was asked for: on the graph.
 void MainWindow::show_already_scored(const std::vector<int>& checked, long long count) {
     notify_info(ntr("The {count} checked video already has all requested metrics -- nothing to run.",
-                    "All {count} checked videos already have all requested metrics -- nothing to run.", count));
+                    "All {count} checked videos already have all requested metrics -- nothing to run.", count),
+                note_from::run);
     std::vector<std::shared_ptr<CompletedRun>> done;
     for (const int row : checked) {
         if (const std::shared_ptr<CompletedRun>& run = rows_[static_cast<std::size_t>(row)]->completed_run) {
@@ -698,7 +699,8 @@ void MainWindow::on_run_event(const RunEvent& event) {
                 const QString what =
                     QStringLiteral("cache %1").arg(QString::fromStdString(run_book_.jobs()[told.job].save->label));
                 notify_failed(app::tr("Could not {description}: {error}",
-                                      {{"description", what}, {"error", QString::fromStdString(told.error)}}));
+                                      {{"description", what}, {"error", QString::fromStdString(told.error)}}),
+                              {}, note_from::run);
             } else if constexpr (std::is_same_v<Event, RunCancelled>) {
                 run_book_.note_cancelled();
             } else if constexpr (std::is_same_v<Event, CountingSaved>) {
@@ -1672,7 +1674,7 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
     const NotificationPlan plan =
         plan_notification(settings_, run, QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString());
     if (const QStringList problems = notification_problems(plan); !problems.isEmpty()) {
-        notify_failed(problems.join(' '));
+        notify_failed(problems.join(' '), {}, note_from::notifications);
         const InEnglish english;  // the log is always in English
         for (const QString& problem : notification_problems(plan)) {
             logger.warning("Notification not sent: " + problem.toStdString());
@@ -1687,10 +1689,14 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
                 [this](const QString& service, const QString& error, const QString& logged) {
             if (error.isEmpty()) {
                 logger.info("Notification sent to " + service.toStdString());
-                return;  // the run's own message stays in the status bar
+                // Its earlier failure, if shown, is no longer so; the run's
+                // own message stays in the status bar.
+                export_indicator_->dismiss_from(note_from::notification(service));
+                return;
             }
             notify_failed(app::tr("Couldn't send the notification to {service}: {error}",
-                                {{"service", service}, {"error", error}}));
+                                  {{"service", service}, {"error", error}}),
+                          {}, note_from::notification(service));
             logger.warning("Notification to " + service.toStdString() + " failed: " + logged.toStdString());
         });
     }

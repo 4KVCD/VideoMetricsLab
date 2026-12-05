@@ -803,10 +803,12 @@ void MainWindow::show_status(const QString& text) {
 
 void MainWindow::notify_done(const QString& text) { export_indicator_->show_note(text); }
 
-void MainWindow::notify_info(const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::info); }
+void MainWindow::notify_info(const QString& text, const QString& from) {
+    export_indicator_->show_note(text, ExportIndicator::Note::info, {}, from);
+}
 
-void MainWindow::notify_failed(const QString& text, const QString& details) {
-    export_indicator_->show_note(text, ExportIndicator::Note::failed, details);
+void MainWindow::notify_failed(const QString& text, const QString& details, const QString& from) {
+    export_indicator_->show_note(text, ExportIndicator::Note::failed, details, from);
 }
 
 std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) {
@@ -816,7 +818,8 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
     }
     const std::optional<std::string> error = save_settings_file();
     if (error) {
-        notify_failed(tr_message(QString::fromStdString(*error)));  // tried again at the next edit
+        // Tried again at the next edit, whose "Settings saved." replaces it.
+        notify_failed(tr_message(QString::fromStdString(*error)), {}, note_from::settings_save);
     }
     // The views showing what changed, whichever view changed it.
     if (changed_any(changed, weak_segment_keys)) {
@@ -1101,9 +1104,10 @@ void MainWindow::build_ui() {
         .bitrate = *bitrate_panel_,
         .style = [this] { return BundleStyle{video_colors_, hosts_->chart_exports.export_colours()}; },
         .submit = [this](const QString& description, std::function<QStringList()> write, bool quiet,
-                         const QString& note) { exports_->submit(description, std::move(write), quiet, note); },
+                         const QString& note, const QString& lacking) {
+            exports_->submit(description, std::move(write), quiet, note, lacking);
+        },
         .show_saving = [this](const QString& why) { export_indicator_->show_saving(why); },
-        .show_status = [this](const QString& text) { export_indicator_->show_note(text, ExportIndicator::Note::kept); },
     });
     // Metric Graphs' statistics menu offers the Videos table's exports.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {

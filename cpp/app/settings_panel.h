@@ -79,8 +79,8 @@ public:
         // programs, so the panel does not check again itself.
         virtual ToolsStatus tools() const = 0;
         // Says what an action did, on the window's tab bar indicator
-        // (ExportIndicator::show_note).
-        virtual void notify(const QString& text, ExportIndicator::Note kind) = 0;
+        // (ExportIndicator::show_note; `from`, its sender: note_from).
+        virtual void notify(const QString& text, ExportIndicator::Note kind, const QString& from) = 0;
         // Says how an export of the log went, there (its show_outcome).
         virtual void report_export(const ExportOutcome& outcome) = 0;
         // Saves an edit made here: the window's settings_changed, which says
@@ -459,7 +459,8 @@ private:
     QString deleted_note_;  // what the last deletion deleted, said once under Delete...
     QVariantAnimation* delete_pulse_ = nullptr;  // that line fading from bold to muted
     void pulse_delete_preview();
-    void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done) const;
+    void say(const QString& text, ExportIndicator::Note kind = ExportIndicator::Note::done,
+             const QString& from = {}) const;
     // show_settings' parts: the export folder and Exports include; every
     // CVVDP preset, the default selected; the film grain default; "Ask before
     // closing the window during a run".

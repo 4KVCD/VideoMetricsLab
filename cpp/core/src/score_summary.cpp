@@ -1,6 +1,7 @@
 #include "vml/score_summary.h"
 
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -234,19 +235,28 @@ const std::vector<std::string>& score_summary_bitrate_headings() {
 
 std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns) {
     const std::vector<std::string> shown = known_columns(columns);
-    std::string csv = "Comparison,Metric,Score";
+    // With a BOM and CR LF line ends, as the results CSV (results_csv): a
+    // name with accents or CJK reads right in Excel, which takes a CSV
+    // without a BOM in the ANSI code page.
+    std::string csv = "\xEF\xBB\xBF"
+                      "Comparison,Metric,Score";
     for (const std::string& key : shown) {
         csv += "," + csv_quoted(score_summary_heading(key));
     }
     for (const std::string& heading : score_summary_bitrate_headings()) {
         csv += "," + csv_quoted(heading);
     }
-    csv += "\n";
+    csv += "\r\n";
     for (const ScoreSummaryEntry& entry : entries) {
         for (const ScoreSummaryRow& detail : entry.scores) {
             const MetricDefinition* metric = find_metric(detail.key);
-            const auto number = [metric](std::optional<double> value) {
-                return metric != nullptr ? metric->format_value(value) : (value ? format_general(*value) : "");
+            // A number cell, empty where there is none (a metric not
+            // scored), as the other statistics' are: not the window's dash.
+            const auto number = [metric](std::optional<double> value) -> std::string {
+                if (!value || std::isnan(*value)) {
+                    return {};
+                }
+                return metric != nullptr ? metric->format_value(value) : format_general(*value);
             };
             std::vector<std::string> cells{entry.label, short_label(detail.key), number(detail.score)};
             for (const std::string& key : shown) {
@@ -289,7 +299,7 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
             for (const std::string& cell : cells) {
                 line += (line.empty() ? "" : ",") + csv_quoted(cell);
             }
-            csv += line + "\n";
+            csv += line + "\r\n";
         }
     }
     return csv;

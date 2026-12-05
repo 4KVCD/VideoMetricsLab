@@ -11,7 +11,12 @@
 #include <memory>
 #include <vector>
 
+#include "bitrate_panel.h"
 #include "dialogs.h"
+#include "export_queue.h"
+#include "fake_hosts.h"
+#include "graph_bundle.h"
+#include "series_colors.h"
 #include "window_helpers.h"
 #include "file_writes.h"
 #include "test_session.h"
@@ -147,6 +152,75 @@ TEST(Exports, WeakSegmentsWithoutConditionsTakeTheStartingConditionWithAPlainNot
     EXPECT_TRUE(QTest::qWaitFor([&test] { return !test.indicator.text().contains("Saved"); }));
     EXPECT_FALSE(test.indicator.failed());
     EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
+}
+
+// A graph export that lacks a video's bitrate graph says so once written:
+// beside "Saved" for an export the user asked for, fading with it; alone
+// and kept until clicked after a run's (quiet) export, which nobody watches.
+TEST(Exports, WhatAnExportLacksIsSaidWithItsOutcomeAndKeptAfterARun) {
+    ExportsUnderTest test;
+    test.indicator.show();
+    const QString lacking =
+        "Graphs exported to a.zip, without a bitrate graph for b.mkv: their bitrate couldn't be read.";
+    const auto written = [] { return QStringList{"Y:/out/a.zip"}; };
+    test.exports.submit("export a.zip", written, false, {}, lacking);
+    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("Saved a.zip"); }));
+    EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph")) << test.indicator.text().toStdString();
+    test.indicator.show_note("Settings saved.");
+    EXPECT_FALSE(test.indicator.text().contains("without a bitrate graph"));  // went with "Saved"
+
+    test.exports.submit("export a.zip", written, true, "a note", lacking);
+    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
+    EXPECT_TRUE(test.indicator.text().contains("a note"));
+    EXPECT_FALSE(test.indicator.text().contains("Saved"));
+    test.indicator.show_note("Settings saved.");
+    EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));  // kept until clicked
+    test.indicator.dismiss_note("a note " + QString(QChar(0x00B7)) + " " + lacking);
+    EXPECT_FALSE(test.indicator.isVisible());
+}
+
+// The after-run export end to end, from the graph export's queue to the
+// tab bar: a saved comparison whose bitrate was not saved (nothing to read)
+// is exported with its graphs quietly, as after a run, and what its graphs
+// lack is said alone once the archive is written, kept until clicked.
+// (The window wires the queue's submit to Exports::submit as here.)
+TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
+    ExportsUnderTest test;
+    test.indicator.show();
+    VideoColors colors;
+    FakeExports chart_exports;
+    FakeBitrateHost bitrate_host;
+    BitratePanel bitrate(&colors, test_session().work(), chart_exports, bitrate_host);
+    bool quiet = false;
+    ExportQueue queue({
+        .parent = nullptr,
+        .bitrate = bitrate,
+        .style = [&colors] { return BundleStyle{&colors, theme::chart_colours(false), {320, 120}}; },
+        .submit = [&test, &quiet](const QString& description, std::function<QStringList()> write, bool automatic,
+                                  const QString& note, const QString& lacking) {
+            quiet = automatic;
+            test.exports.submit(description, std::move(write), automatic, note, lacking);
+        },
+        .show_saving = [](const QString&) {},
+    });
+    const ExportItem video = item_of("a.mkv", "ref.mkv", true);
+    QTemporaryDir folder;
+    ASSERT_TRUE(folder.isValid());
+    PendingBundle bundle;
+    bundle.videos = {video.video};
+    bundle.reference = video.reference;
+    bundle.destination = path_of(folder.path()) / "a - VideoMetricsLab.zip";
+    bundle.automatic = true;
+    bundle.numbered = true;
+    bundle.saved_bitrate = {{video.reference, std::nullopt}, {video.video.path, std::nullopt}};
+    queue.queue(std::move(bundle));
+    EXPECT_TRUE(quiet);
+    EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
+    EXPECT_TRUE(test.indicator.text().contains("ref.mkv, a.mkv")) << test.indicator.text().toStdString();
+    EXPECT_FALSE(test.indicator.text().contains("Saved"));  // quiet: no "Saved"
+    EXPECT_TRUE(QFile::exists(folder.filePath("a - VideoMetricsLab.zip")));
+    test.indicator.show_note("Settings saved.");
+    EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));  // kept until clicked
 }
 
 }  // namespace

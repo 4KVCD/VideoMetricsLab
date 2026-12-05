@@ -423,7 +423,9 @@ not the first. Each rule here is one a reviewer can check.
   never a label of its own beside it. It fades by its opacity and then
   hides keeping its room (`retainSizeWhenHidden`), so the status line is
   never laid out again as it goes. A failure stays until clicked; a note
-  never replaces one. Neither part of the status line widens the window: a
+  never replaces one, except a note from the same sender (`note_from`: a
+  notification service, the settings' save, the run), which is the latest
+  word on it. Neither part of the status line widens the window: a
   line too long for it is cut, all of it in its tooltip (`ElidedLabel` on
   the left, the indicator's own limit on the right).
 - **An action that can't run yet is disabled**, its tooltip saying why, rather

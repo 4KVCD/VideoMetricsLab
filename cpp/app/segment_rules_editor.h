@@ -72,10 +72,14 @@ private:
         QComboBox* metric = nullptr;
         QComboBox* comparison = nullptr;  // is below (<) or is above (>)
         QDoubleSpinBox* threshold = nullptr;
+        QPushButton* remove = nullptr;
     };
     void add_row(const WeakCondition& condition);
     void set_condition_metric(ConditionRow& row, const WeakCondition& condition);
     void remove_condition(QWidget* row);
+    // With `at_least_one`, the only condition's Remove greyed, its tooltip
+    // saying why, as the count changes.
+    void show_removable();
     WeakCondition starting_condition(const std::string& key) const;
     void edited();
     // The controls in the order shown, after tab_before_: a widget made or

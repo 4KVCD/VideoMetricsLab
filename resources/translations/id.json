@@ -1345,7 +1345,7 @@
   "Text": "Teks",
   "Exported graphs' background": "Latar grafik yang diekspor",
   "Exported graphs' text": "Teks grafik yang diekspor",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Warna gambar PNG yang diekspor Grafik metrik dan Penampil bitrate. Warna latar atau teks yang dipilih menggantikan warna tema; Atur ulang warna di dialognya mengembalikannya. Garis digambar seperti diatur di Pengaturan > Tampilan > Grafik.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Warna gambar PNG yang diekspor Grafik metrik, Penampil bitrate, Bingkai terburuk, dan BD-rate. Warna latar atau teks yang dipilih menggantikan warna tema; Atur ulang warna di dialognya mengembalikannya. Garis digambar seperti diatur di Pengaturan > Tampilan > Grafik.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Otomatis (GPU terpisah lebih dulu)",
   "{name} (not found)": "{name} (tidak ditemukan)",
@@ -1871,7 +1871,8 @@
   "Medium": "Sedang",
   "Thick": "Tebal",
   "The lines' width": "Tebal garis-garis",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Grafik yang diekspor menggambar garisnya seperti diatur di sini; tidak ada pembacaan. Warna atau garis video sendiri: klik kotaknya di Grafik metrik atau Penampil bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Grafik yang diekspor menggambar garisnya seperti diatur di sini; tidak ada pembacaan. Warna atau garis video sendiri: klik kotaknya di Grafik metrik atau Penampil bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Bingkai terburuk menyimpan setidaknya satu kondisi: tanpanya, tidak ada bingkai yang lemah."
  },
  "plurals": {
   "{count} more video not shown": ["{count} video lagi tidak ditampilkan"],

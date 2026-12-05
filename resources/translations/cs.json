@@ -1345,7 +1345,7 @@
   "Text": "Text",
   "Exported graphs' background": "Pozadí exportovaných grafů",
   "Exported graphs' text": "Text exportovaných grafů",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Barvy obrázků PNG, které exportují Grafy metrik a Prohlížeč bitrate. Zvolená barva pozadí nebo textu nahradí barvu motivu; Obnovit barvu v jejím dialogu ji vrátí. Čáry se kreslí podle Nastavení > Vzhled > Grafy.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Barvy obrázků PNG, které exportují Grafy metrik, Prohlížeč bitrate, Nejhorší snímky a BD-rate. Zvolená barva pozadí nebo textu nahradí barvu motivu; Obnovit barvu v jejím dialogu ji vrátí. Čáry se kreslí podle Nastavení > Vzhled > Grafy.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automaticky (nejprve samostatná GPU)",
   "{name} (not found)": "{name} (nenalezeno)",
@@ -1871,7 +1871,8 @@
   "Medium": "Střední",
   "Thick": "Silná",
   "The lines' width": "Šířka čar",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportované grafy kreslí čáry podle tohoto nastavení; odečet nemají. Vlastní barva nebo čára videa: klikněte na jeho čtvereček v Grafech metrik nebo v Prohlížeči bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportované grafy kreslí čáry podle tohoto nastavení; odečet nemají. Vlastní barva nebo čára videa: klikněte na jeho čtvereček v Grafech metrik nebo v Prohlížeči bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Nejhorší snímky ponechávají alespoň jednu podmínku: bez ní není žádný snímek slabý."
  },
  "plurals": {
   "{count} more video not shown": ["{count} další video se nezobrazuje", "{count} další videa se nezobrazují", "{count} dalších videí se nezobrazuje"],

@@ -1345,7 +1345,7 @@
   "Text": "文字",
   "Exported graphs' background": "匯出圖表的背景",
   "Exported graphs' text": "匯出圖表的文字",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標圖表與位元速率檢視器匯出的 PNG 圖片的顏色。選定的背景或文字顏色會取代主題的顏色；在其對話方塊中按「重設顏色」即可恢復。線條依 設定 > 外觀 > 圖表 中的設定繪製。",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標圖表、位元速率檢視器、最差影格與 BD-rate 匯出的 PNG 圖片的顏色。選定的背景或文字顏色會取代主題的顏色；在其對話方塊中按「重設顏色」即可恢復。線條依 設定 > 外觀 > 圖表 中的設定繪製。",
   "GPU:": "GPU：",
   "Automatic (a discrete GPU first)": "自動（優先獨立 GPU）",
   "{name} (not found)": "{name}（找不到）",
@@ -1871,7 +1871,8 @@
   "Medium": "中",
   "Thick": "粗",
   "The lines' width": "線條寬度",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "匯出的圖表依此處的設定繪製線條，且不含讀數面板。單一影片的顏色或線型：在指標圖表或位元速率檢視器中按一下其方塊。"
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "匯出的圖表依此處的設定繪製線條，且不含讀數面板。單一影片的顏色或線型：在指標圖表或位元速率檢視器中按一下其方塊。",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最差影格至少保留一個條件：沒有條件，就沒有影格是弱的。"
  },
  "plurals": {
   "{count} more video not shown": ["另有 {count} 部影片未顯示"],

@@ -1345,7 +1345,7 @@
   "Text": "Tekst",
   "Exported graphs' background": "Tło eksportowanych wykresów",
   "Exported graphs' text": "Tekst eksportowanych wykresów",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Kolory obrazów PNG eksportowanych przez Wykresy metryk i Przeglądarkę bitrate. Wybrany kolor tła lub tekstu zastępuje kolor motywu; Przywróć kolor w jego oknie dialogowym wraca do niego. Linie są rysowane tak, jak ustawia je Ustawienia > Wygląd > Wykresy.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Kolory obrazów PNG eksportowanych przez Wykresy metryk, Przeglądarkę bitrate, Najgorsze klatki i BD-rate. Wybrany kolor tła lub tekstu zastępuje kolor motywu; Przywróć kolor w jego oknie dialogowym wraca do niego. Linie są rysowane tak, jak ustawia je Ustawienia > Wygląd > Wykresy.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatycznie (najpierw dedykowany GPU)",
   "{name} (not found)": "{name} (nie znaleziono)",
@@ -1871,7 +1871,8 @@
   "Medium": "Średnia",
   "Thick": "Gruba",
   "The lines' width": "Grubość linii",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Najgorsze klatki zachowują co najmniej jeden warunek: bez niego żadna klatka nie jest słaba."
  },
  "plurals": {
   "{count} more video not shown": ["Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazanych"],

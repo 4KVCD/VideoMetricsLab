@@ -120,11 +120,13 @@ QString save_dialog_start(const QString& suggested, const QString& folder) {
     return name.is_relative() ? text_of(path_of(folder) / name) : suggested;
 }
 
+std::filesystem::path default_export_folder() { return platform::home_directory() / "Documents"; }
+
 Dialogs standard_dialogs(QWidget* parent, std::function<std::string()> export_dir) {
     // Read at each export, so that a change in Settings applies at once.
     const auto export_folder = [export_dir = std::move(export_dir)] {
         const std::string chosen = export_dir ? export_dir() : std::string();
-        return text_of(chosen.empty() ? platform::home_directory() / "Documents" : platform::path_from_text(chosen));
+        return text_of(chosen.empty() ? default_export_folder() : platform::path_from_text(chosen));
     };
     // A message with OK alone, of `kind`.
     const auto tell = [parent](MessageKind kind) {

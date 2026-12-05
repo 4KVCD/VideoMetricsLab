@@ -10,6 +10,7 @@
 
 #include "app_dialog.h"
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -87,8 +88,12 @@ QString save_dialog_start(const QString& suggested, const QString& folder);
 // where it is left blank.
 std::optional<QString> ask_graph_title(const Dialogs& dialogs, const QString& caption, const QString& standard);
 
+// Where exports go while Settings' Export folder is blank, and where a
+// relative one typed there is taken (typed_folder): the user's Documents.
+std::filesystem::path default_export_folder();
+
 // The real dialogs, over `parent`. `export_dir` gives Settings' Export
-// folder, read at each export (none, or blank: Documents).
+// folder, read at each export (none, or blank: default_export_folder).
 Dialogs standard_dialogs(QWidget* parent, std::function<std::string()> export_dir = {});
 
 }  // namespace vml::app

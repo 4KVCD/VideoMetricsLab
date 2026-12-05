@@ -1345,7 +1345,7 @@
   "Text": "文字",
   "Exported graphs' background": "エクスポートするグラフの背景",
   "Exported graphs' text": "エクスポートするグラフの文字",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標グラフとビットレートビューアーがエクスポートする PNG 画像の色です。背景または文字の色を選ぶと、テーマの色の代わりに使われます。ダイアログの「色をリセット」でテーマの色に戻ります。線は 設定 > 外観 > グラフ の設定どおりに描かれます。",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標グラフ、ビットレートビューアー、最悪のフレーム、BD-rate がエクスポートする PNG 画像の色です。背景または文字の色を選ぶと、テーマの色の代わりに使われます。ダイアログの「色をリセット」でテーマの色に戻ります。線は 設定 > 外観 > グラフ の設定どおりに描かれます。",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "自動 (単体 GPU を優先)",
   "{name} (not found)": "{name} (見つかりません)",
@@ -1871,7 +1871,8 @@
   "Medium": "中",
   "Thick": "太い",
   "The lines' width": "線の太さ",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。"
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最悪のフレームでは条件を少なくとも 1 つ残します。条件がないと、弱いフレームはありません。"
  },
  "plurals": {
   "{count} more video not shown": ["他 {count} 本の動画は表示されていません"],

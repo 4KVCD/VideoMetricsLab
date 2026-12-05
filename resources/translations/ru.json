@@ -1345,7 +1345,7 @@
   "Text": "Текст",
   "Exported graphs' background": "Фон экспортируемых графиков",
   "Exported graphs' text": "Текст экспортируемых графиков",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Цвета PNG-изображений, которые экспортируют Графики метрик и Просмотр битрейта. Выбранный цвет фона или текста заменяет цвет темы; «Сбросить цвет» в его диалоге возвращает цвет темы. Линии рисуются так, как задано в «Настройки > Оформление > Графики».",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Цвета PNG-изображений, которые экспортируют Графики метрик, Просмотр битрейта, Худшие кадры и BD-rate. Выбранный цвет фона или текста заменяет цвет темы; «Сбросить цвет» в его диалоге возвращает цвет темы. Линии рисуются так, как задано в «Настройки > Оформление > Графики».",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Автоматически (сначала дискретный GPU)",
   "{name} (not found)": "{name} (не найден)",
@@ -1871,7 +1871,8 @@
   "Medium": "Средняя",
   "Thick": "Толстая",
   "The lines' width": "Толщина линий",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта»."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта».",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Худшие кадры» оставляют хотя бы одно условие: без него ни один кадр не слабый."
  },
  "plurals": {
   "{count} more video not shown": ["Ещё {count} видео не показано", "Ещё {count} видео не показаны", "Ещё {count} видео не показано"],

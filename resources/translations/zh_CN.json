@@ -1345,7 +1345,7 @@
   "Text": "文字",
   "Exported graphs' background": "导出图表的背景",
   "Exported graphs' text": "导出图表的文字",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指标图表和码率查看器导出的 PNG 图片的颜色。选定的背景色或文字色会取代主题的颜色；在其对话框中点“重置颜色”即可恢复。线条按 设置 > 外观 > 图表 中的设置绘制。",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指标图表、码率查看器、最差帧和 BD-rate 导出的 PNG 图片的颜色。选定的背景色或文字色会取代主题的颜色；在其对话框中点“重置颜色”即可恢复。线条按 设置 > 外观 > 图表 中的设置绘制。",
   "GPU:": "GPU：",
   "Automatic (a discrete GPU first)": "自动（优先独立 GPU）",
   "{name} (not found)": "{name}（未找到）",
@@ -1871,7 +1871,8 @@
   "Medium": "中",
   "Thick": "粗",
   "The lines' width": "线条宽度",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "导出的图表按此处的设置绘制线条，且不含读数面板。单个视频的颜色或线型：在指标图表或码率查看器中单击其方块。"
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "导出的图表按此处的设置绘制线条，且不含读数面板。单个视频的颜色或线型：在指标图表或码率查看器中单击其方块。",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最差帧至少保留一个条件：没有条件，就没有帧是弱的。"
  },
  "plurals": {
   "{count} more video not shown": ["另有 {count} 个视频未显示"],

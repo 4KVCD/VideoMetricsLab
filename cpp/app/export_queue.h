@@ -69,12 +69,12 @@ public:
         std::function<BundleStyle()> style;
         // Writes an export off the window's thread, the indicator saying how
         // it went (MainWindow::submit_export); `quiet`: only a failure;
-        // `note`: what it was made by (Exports::submit).
+        // `note`: what it was made by, `lacking`: what it lacks
+        // (Exports::submit).
         std::function<void(const QString& description, std::function<QStringList()> write, bool quiet,
-                           const QString& note)>
+                           const QString& note, const QString& lacking)>
             submit;
         std::function<void(const QString&)> show_saving;  // the indicator, while an export waits
-        std::function<void(const QString&)> show_status;  // the window's status line
     };
 
     explicit ExportQueue(Window window);

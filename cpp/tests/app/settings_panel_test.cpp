@@ -51,6 +51,7 @@
 #include "vml/notifications.h"
 #include "vml/settings.h"
 #include "widgets.h"
+#include "window_helpers.h"
 #include "test_session.h"
 
 namespace vml::app {
@@ -732,6 +733,31 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(saves, edits);
 }
 
+// The Export folder as typed: trimmed, the quotes of Explorer's "Copy as
+// path" taken off, and a relative one taken in the default export folder
+// (Documents), as it is used and shown; a relative one went under whatever
+// folder the app was started in (C:\Windows\system32 for one started
+// from a shortcut), and a trailing space or the quotes failed every save.
+TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const auto typed = [&panel, &settings](const QString& text) {
+        panel.export_edit->setText(text);
+        emit panel.export_edit->editingFinished();
+        EXPECT_EQ(panel.export_edit->text().toStdString(), settings.export_dir);  // shown as used
+        return settings.export_dir;
+    };
+    const std::string folder = platform::path_text(path_of("Y:/vml exports"));
+    EXPECT_EQ(typed(" \"Y:/vml exports\" "), folder);
+    EXPECT_EQ(typed("Y:/vml exports\t"), folder);
+    EXPECT_EQ(typed("exports"), platform::path_text(default_export_folder() / "exports"));
+    EXPECT_EQ(typed("exports/../vml"), platform::path_text(default_export_folder() / "vml"));
+    EXPECT_EQ(typed("  "), "");  // blank: Documents
+}
+
 // Building the editor shows no window: its "No condition yet" label was
 // shown before it had a parent, so it opened as a window of its own for a
 // moment as Settings first opened.
@@ -753,6 +779,41 @@ TEST(SegmentRulesEditor, ShowsNoWindowOfItsOwn) {
     }
     qApp->removeEventFilter(&watch);
     EXPECT_TRUE(watch.shown.empty()) << watch.shown.front().toStdString();
+}
+
+// With one condition at least (the Worst Frames tab), the only one's Remove
+// is greyed, saying why, rather than doing nothing on a click; with two,
+// both can go. Settings' editor, which may be empty, greys none.
+TEST(SegmentRulesEditor, TheOnlyConditionsRemoveIsGreyedWhereOneMustStay) {
+    const auto removes = [](const SegmentRulesEditor& editor) {
+        std::vector<QPushButton*> found;
+        for (QPushButton* button : editor.findChildren<QPushButton*>()) {
+            if (button->text() == "Remove") {
+                found.push_back(button);
+            }
+        }
+        return found;
+    };
+    SegmentRulesEditor editor({"vmaf", "psnr"}, true);
+    editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    ASSERT_EQ(removes(editor).size(), 1U);
+    EXPECT_FALSE(removes(editor)[0]->isEnabled());
+    EXPECT_FALSE(removes(editor)[0]->toolTip().isEmpty());
+    editor.add_condition({"psnr", '<', 35.0});
+    for (QPushButton* remove : removes(editor)) {
+        EXPECT_TRUE(remove->isEnabled());
+        EXPECT_TRUE(remove->toolTip().isEmpty());
+    }
+    QTest::mouseClick(removes(editor)[1], Qt::LeftButton);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);  // the row deleted later
+    EXPECT_EQ(editor.condition_count(), 1);
+    const std::vector<QPushButton*> left = removes(editor);
+    ASSERT_EQ(left.size(), 1U);
+    EXPECT_FALSE(left[0]->isEnabled());
+    SegmentRulesEditor settings_editor({"vmaf"}, false);
+    settings_editor.set_rules(SegmentRules{{{"vmaf", '<', 90.0}}});
+    ASSERT_EQ(removes(settings_editor).size(), 1U);
+    EXPECT_TRUE(removes(settings_editor)[0]->isEnabled());
 }
 
 // A condition is edited as it was written: vmaf>98 (what is better than it

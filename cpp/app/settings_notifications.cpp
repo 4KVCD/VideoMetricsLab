@@ -78,11 +78,13 @@ void SettingsPanel::save_pending_edit() {
 QWidget* SettingsPanel::build_notifications_page() {
     test_notifier_ = new Notifier(this);
     connect(test_notifier_, &Notifier::sent, this, [this](const QString& service, const QString& error) {
+        // Each the latest word on its service: over its earlier failure.
+        const QString from = note_from::notification(service);
         if (error.isEmpty()) {
-            say(app::tr("Notification sent to {service}.", {{"service", service}}));
+            say(app::tr("Notification sent to {service}.", {{"service", service}}), ExportIndicator::Note::done, from);
         } else {
             say(app::tr("Couldn't send the notification to {service}: {error}", {{"service", service}, {"error", error}}),
-                ExportIndicator::Note::failed);
+                ExportIndicator::Note::failed, from);
         }
     });
     template_typing_ = new QTimer(this);
@@ -608,11 +610,12 @@ void SettingsPanel::send_notification_test(const QString& service) {
     const NotificationPlan plan = plan_notification(
         settings_, sample_notified_run(app::tr("Test notification")),
         QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString(), service.toStdString());
+    const QString from = note_from::notification(service);
     if (plan.requests.empty()) {
-        say(notification_problems(plan).join(' '), ExportIndicator::Note::failed);
+        say(notification_problems(plan).join(' '), ExportIndicator::Note::failed, from);
         return;
     }
-    say(app::tr("Sending a test to {service}...", {{"service", service}}), ExportIndicator::Note::info);
+    say(app::tr("Sending a test to {service}...", {{"service", service}}), ExportIndicator::Note::info, from);
     test_notifier_->send(plan.requests);
 }
 

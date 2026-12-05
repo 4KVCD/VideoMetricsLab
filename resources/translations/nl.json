@@ -1345,7 +1345,7 @@
   "Text": "Tekst",
   "Exported graphs' background": "Achtergrond van geëxporteerde grafieken",
   "Exported graphs' text": "Tekst van geëxporteerde grafieken",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "De kleuren van de PNG-afbeeldingen die Metriekgrafieken en Bitrateweergave exporteren. Een gekozen achtergrond- of tekstkleur vervangt die van het thema; Kleur herstellen in het dialoogvenster gaat daarnaar terug. De lijnen worden getekend zoals Instellingen > Weergave > Grafieken ze instelt.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "De kleuren van de PNG-afbeeldingen die Metriekgrafieken, Bitrateweergave, Slechtste frames en BD-rate exporteren. Een gekozen achtergrond- of tekstkleur vervangt die van het thema; Kleur herstellen in het dialoogvenster gaat daarnaar terug. De lijnen worden getekend zoals Instellingen > Weergave > Grafieken ze instelt.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatisch (eerst een losse GPU)",
   "{name} (not found)": "{name} (niet gevonden)",
@@ -1871,7 +1871,8 @@
   "Medium": "Middel",
   "Thick": "Dik",
   "The lines' width": "Dikte van de lijnen",
-  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave."
+  "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave.",
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Slechtste frames houdt minstens één voorwaarde: zonder voorwaarde is geen enkel frame zwak."
  },
  "plurals": {
   "{count} more video not shown": ["Nog {count} video niet getoond", "Nog {count} video's niet getoond"],
