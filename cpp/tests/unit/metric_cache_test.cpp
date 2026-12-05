@@ -42,6 +42,7 @@
 #include "reference.h"
 #include "test_videos.h"
 #include "vml/build_info.h"
+#include "vml/cpu_pair_scorer.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/gpu_choice.h"
 #include "vml/npz.h"
@@ -270,6 +271,123 @@ TEST(MetricCache, AResolutionTestsScalingAlgorithmMakesAnotherTest) {
     nlohmann::json unknown = resample_target_to_dict(lanczos.resample_test);
     unknown["scaler"] = "../x";  // it goes into a path and FFmpeg's filters
     EXPECT_THROW(resample_target_from_dict(unknown), std::invalid_argument);
+}
+
+// A resolution test's CPU SSIMULACRA2 and Butteraugli saved by the app's
+// engines before their process scaled the test picture (no
+// score_identity::cpu_resample_via: the source against itself) are outdated
+// and calculated again, from its folder and from a run's result. Those made
+// since, libjxl's tools' (made scaled, in the app's own process), the test's
+// other scores, its GPU scores and an ordinary comparison's CPU scores are
+// kept.
+TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mp4", "s");
+    touch(folder / "t.mp4", "t");
+    const ResampleTarget target{160, "160w"};
+    VmafOptions options;
+    options.resample_test = target;
+    const std::vector<std::string> keys{"psnr", "ssimulacra2", "butteraugli"};
+    const std::map<std::string, std::string> cpu{{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}};
+    const auto request_of = [&](const VmafOptions& asked, const std::map<std::string, std::string>& backends) {
+        return analysis_request(asked, keys, backends, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
+    };
+    const AnalysisRequest test_request = request_of(options, cpu);
+    const ComparisonResult stored_result = test::result_from(stored.at("result"));
+    const auto cpu_made = [](const std::string& key, const std::string& version, bool marked) {
+        MetricProvenance made{key, version, "cpu", score_identity::libjxl_cpu(key),
+                              {{"coverage_step", "1"},
+                               {"color_tags", nlohmann::json(score_identity::cpu_colour_tags).dump()}}};
+        if (marked) {
+            made.parameters[std::string(score_identity::cpu_resample_via)] = "[160,90]";
+        }
+        return made;
+    };
+    const std::string engines(in_app_scoring_version);
+    const MetricProvenance gpu_made{"Vship/ssimulacra2", "Vship-fast 5.1.2", "gpu",
+                                    score_identity::vship_gpu("ssimulacra2"),
+                                    {{"coverage_step", "1"},
+                                     {"color_tags", nlohmann::json(score_identity::vship_colour_tags).dump()}}};
+    // The result of a run that made SSIMULACRA2 and Butteraugli so.
+    const auto made = [&](const MetricProvenance& ssimulacra2_made, const MetricProvenance& butteraugli_made,
+                          bool resolution_test) {
+        ComparisonResult result = stored_result;
+        result.resample_target = resolution_test ? std::optional(target) : std::nullopt;
+        FrameMetricResult ssimulacra2 = *result.metric_results.frame("ssimulacra2");
+        FrameMetricResult butteraugli = ssimulacra2;
+        butteraugli.key = "butteraugli";
+        ssimulacra2.provenance = ssimulacra2_made;
+        butteraugli.provenance = butteraugli_made;
+        MetricResultSet metrics;
+        metrics.add(*result.metric_results.frame("psnr"));
+        metrics.add(ssimulacra2);
+        metrics.add(butteraugli);
+        result.metric_results = metrics;
+        return result;
+    };
+    // Saved in its folder, then loaded by a run asking for `request`.
+    const auto loaded = [&](const std::string& cache, const ComparisonResult& result, const AnalysisRequest& request) {
+        store_result(folder / cache, folder / "s.mp4", folder / "t.mp4", request.recipe, result, "t", request.metrics);
+        const auto read = load_result(folder / cache, folder / "s.mp4", folder / "t.mp4", request.recipe,
+                                      request.metrics, request.perceptual_backends);
+        return read ? read->first.metric_results : MetricResultSet();
+    };
+    const auto kept = [&](const ComparisonResult& result) {
+        const AnalysisRequest request = request_of(result.resample_target ? options : VmafOptions{}, cpu);
+        return reusable_keys(result, request.metrics, request.perceptual_backends,
+                             [](const std::string&) { return false; },
+                             colour_tags(result.source_info, result.distorted_info));
+    };
+
+    const ComparisonResult before =
+        made(cpu_made("ssimulacra2", engines, false), cpu_made("butteraugli", engines, false), true);
+    const MetricResultSet from_before = loaded("test", before, test_request);
+    EXPECT_TRUE(from_before.has("psnr"));
+    EXPECT_FALSE(from_before.has("ssimulacra2"));
+    EXPECT_FALSE(from_before.has("butteraugli"));
+    const std::filesystem::path directory =
+        recipe_directory(folder / "test", folder / "s.mp4", folder / "t.mp4", test_request.recipe);
+    // As Saved Results and the command line's saved scores read it.
+    const auto saved_butteraugli = [&directory] {
+        std::optional<SavedScore> found;
+        for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+            std::optional<SavedScore> score =
+                entry.path().extension() == ".npz" ? read_saved_score(entry.path()) : std::nullopt;
+            if (score && std::holds_alternative<FrameMetricResult>(score->metric) &&
+                std::get<FrameMetricResult>(score->metric).key == "butteraugli") {
+                found = std::move(score);
+            }
+        }
+        return found;
+    };
+    const std::optional<SavedScore> unscaled = saved_butteraugli();
+    ASSERT_TRUE(unscaled.has_value());
+    EXPECT_TRUE(unscaled->outdated);
+    EXPECT_EQ(kept(before), std::vector<std::string>{"psnr"});
+
+    // Butteraugli made since, beside a GPU SSIMULACRA2 of the test.
+    const ComparisonResult since = made(gpu_made, cpu_made("butteraugli", engines, true), true);
+    const MetricResultSet from_since =
+        loaded("test", since, request_of(options, {{"ssimulacra2", "gpu"}, {"butteraugli", "cpu"}}));
+    EXPECT_TRUE(from_since.has("ssimulacra2"));
+    EXPECT_TRUE(from_since.has("butteraugli"));
+    const std::optional<SavedScore> scaled = saved_butteraugli();
+    ASSERT_TRUE(scaled.has_value());
+    EXPECT_FALSE(scaled->outdated);
+    EXPECT_EQ(kept(made(cpu_made("ssimulacra2", engines, true), cpu_made("butteraugli", engines, true), true)), keys);
+    // libjxl's tools', before the engines.
+    const ComparisonResult tools =
+        made(cpu_made("ssimulacra2", "libjxl 0.12.0", false), cpu_made("butteraugli", "libjxl 0.12.0", false), true);
+    EXPECT_EQ(kept(tools), keys);
+
+    // An ordinary comparison's.
+    const ComparisonResult plain =
+        made(cpu_made("ssimulacra2", engines, false), cpu_made("butteraugli", engines, false), false);
+    const MetricResultSet from_plain = loaded("plain", plain, request_of(VmafOptions{}, cpu));
+    EXPECT_TRUE(from_plain.has("ssimulacra2"));
+    EXPECT_TRUE(from_plain.has("butteraugli"));
+    EXPECT_EQ(kept(plain), keys);
 }
 
 // A test video added again with the other film grain choice is a row of its
@@ -3139,7 +3257,7 @@ TEST(MetricCache, AnswersAsThePythonApp) {
         for (const nlohmann::json& info : item.at("infos")) {
             infos.push_back({info.at("pix_fmt"), info.at("color_transfer"), {}, {}, {}, 0});  // no siting, matrix, range
         }
-        EXPECT_EQ(answers(*request.metric(item.at("key")), test::provenance_from(item.at("provenance")), infos),
+        EXPECT_EQ(answers(*request.metric(item.at("key")), test::provenance_from(item.at("provenance")), infos, false),
                   item.at("answers").get<bool>())
             << item.dump();
     }
@@ -3195,28 +3313,28 @@ TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     MetricProvenance gpu{"Vship/ssimulacra2", "Vship 5.1.2", "gpu", "ssimulacra2-vship-gpu-v1",
                          {{"coverage_step", "1"}, {"color_tags", "\"ffvship-5.1.1\""}}};
     for (const auto& pair : {tagged, guessed_alike, siting_left, limited_gray}) {
-        EXPECT_TRUE(answers(spec, gpu, pair)) << pair[1].pix_fmt;
+        EXPECT_TRUE(answers(spec, gpu, pair, false)) << pair[1].pix_fmt;
     }
     for (const auto& pair : {guessed_apart, one_tagged, siting_apart, full_gray}) {
-        EXPECT_FALSE(answers(spec, gpu, pair)) << pair[1].pix_fmt;
+        EXPECT_FALSE(answers(spec, gpu, pair, false)) << pair[1].pix_fmt;
     }
     gpu.parameters["color_tags"] = nlohmann::json(score_identity::vship_colour_tags_unlent).dump();
-    EXPECT_FALSE(answers(spec, gpu, full_gray));
+    EXPECT_FALSE(answers(spec, gpu, full_gray, false));
     gpu.parameters["color_tags"] = nlohmann::json(score_identity::vship_colour_tags).dump();
-    EXPECT_TRUE(answers(spec, gpu, guessed_apart));
-    EXPECT_TRUE(answers(spec, gpu, siting_apart));
-    EXPECT_TRUE(answers(spec, gpu, full_gray));  // as this version saves them: not calculated again each run
+    EXPECT_TRUE(answers(spec, gpu, guessed_apart, false));
+    EXPECT_TRUE(answers(spec, gpu, siting_apart, false));
+    EXPECT_TRUE(answers(spec, gpu, full_gray, false));  // as this version saves them: not calculated again each run
     const MetricProvenance fast{"Vship/ssimulacra2", "Vship-fast 5.1.2", "gpu",
                                 score_identity::vship_gpu("ssimulacra2"), gpu.parameters};
-    EXPECT_TRUE(answers(fast_spec, fast, full_gray));
-    EXPECT_FALSE(answers(spec, fast, tagged));
-    EXPECT_FALSE(answers(fast_spec, gpu, tagged));
+    EXPECT_TRUE(answers(fast_spec, fast, full_gray, false));
+    EXPECT_FALSE(answers(spec, fast, tagged, false));
+    EXPECT_FALSE(answers(fast_spec, gpu, tagged, false));
     const MetricProvenance fast_cvvdp{"Vship/cvvdp", "Vship-fast 5.1.2", "gpu", std::string(score_identity::cvvdp), {}};
     const MetricProvenance cvvdp51{"Vship/cvvdp", "Vship 5.1.2", "gpu", std::string(score_identity::vship51_cvvdp), {}};
-    EXPECT_TRUE(answers(*fast_request.metric("cvvdp"), fast_cvvdp, tagged));
-    EXPECT_FALSE(answers(*fast_request.metric("cvvdp"), cvvdp51, tagged));
-    EXPECT_TRUE(answers(*request.metric("cvvdp"), cvvdp51, tagged));
-    EXPECT_FALSE(answers(*request.metric("cvvdp"), fast_cvvdp, tagged));
+    EXPECT_TRUE(answers(*fast_request.metric("cvvdp"), fast_cvvdp, tagged, false));
+    EXPECT_FALSE(answers(*fast_request.metric("cvvdp"), cvvdp51, tagged, false));
+    EXPECT_TRUE(answers(*request.metric("cvvdp"), cvvdp51, tagged, false));
+    EXPECT_FALSE(answers(*request.metric("cvvdp"), fast_cvvdp, tagged, false));
     // The same pairs in 10 bits, where the CPU's RGB did not change.
     const auto ten_bit = [](std::vector<ColourTags> pair) {
         for (ColourTags& info : pair) {
@@ -3227,27 +3345,27 @@ TEST(MetricCache, OldScoresAreKeptButForAPairALaterColourFixReadsOtherwise) {
     MetricProvenance cpu{"ssimulacra2", "libjxl 0.11", "cpu", "ssimulacra2-libjxl-cpu-v1",
                          {{"coverage_step", "1"}, {"color_tags", "\"vship-5.1.1/2\""}}};
     for (const MetricRequestSpec* asked : {&spec, &fast_spec}) {
-        EXPECT_FALSE(answers(*asked, cpu, ten_bit(guessed_apart)));
-        EXPECT_FALSE(answers(*asked, cpu, ten_bit(one_tagged)));
-        EXPECT_TRUE(answers(*asked, cpu, ten_bit(guessed_alike)));
-        EXPECT_TRUE(answers(*asked, cpu, ten_bit(tagged)));
-        EXPECT_FALSE(answers(*asked, cpu, tagged));  // 8-bit
+        EXPECT_FALSE(answers(*asked, cpu, ten_bit(guessed_apart), false));
+        EXPECT_FALSE(answers(*asked, cpu, ten_bit(one_tagged), false));
+        EXPECT_TRUE(answers(*asked, cpu, ten_bit(guessed_alike), false));
+        EXPECT_TRUE(answers(*asked, cpu, ten_bit(tagged), false));
+        EXPECT_FALSE(answers(*asked, cpu, tagged, false));  // 8-bit
     }
     cpu.parameters["color_tags"] = nlohmann::json(score_identity::cpu_colour_tags_8_bit_rgb).dump();
-    EXPECT_TRUE(answers(spec, cpu, ten_bit(guessed_apart)));
-    EXPECT_FALSE(answers(spec, cpu, guessed_alike));  // 8-bit
+    EXPECT_TRUE(answers(spec, cpu, ten_bit(guessed_apart), false));
+    EXPECT_FALSE(answers(spec, cpu, guessed_alike, false));  // 8-bit
     cpu.parameters["color_tags"] = nlohmann::json(score_identity::cpu_colour_tags).dump();
-    EXPECT_TRUE(answers(spec, cpu, guessed_apart));
+    EXPECT_TRUE(answers(spec, cpu, guessed_apart, false));
     // FFmpeg's XPSNR above 8 bits, which it may have read wrongly; the app's
     // is kept.
     const AnalysisRequest xpsnr_request =
         analysis_request(VmafOptions{}, {"xpsnr"}, {}, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
     const MetricRequestSpec& xpsnr_spec = *xpsnr_request.metric("xpsnr");
     MetricProvenance xpsnr = current_ffmpeg_provenance("xpsnr", "9.0.1", {});
-    EXPECT_TRUE(answers(xpsnr_spec, xpsnr, tagged));
-    EXPECT_FALSE(answers(xpsnr_spec, xpsnr, ten_bit(tagged)));
+    EXPECT_TRUE(answers(xpsnr_spec, xpsnr, tagged, false));
+    EXPECT_FALSE(answers(xpsnr_spec, xpsnr, ten_bit(tagged), false));
     xpsnr.implementation = "libvmaf";
-    EXPECT_TRUE(answers(xpsnr_spec, xpsnr, ten_bit(tagged)));
+    EXPECT_TRUE(answers(xpsnr_spec, xpsnr, ten_bit(tagged), false));
 }
 
 // Two untagged videos are read with the reference's guess, and one untagged
@@ -3304,8 +3422,8 @@ TEST(MetricCache, AnUntaggedVideoIsReadWithTheOthersColours) {
                                  score_identity::vship_gpu("ssimulacra2"),
                                  {{"coverage_step", "1"},
                                   {"color_tags", nlohmann::json(score_identity::vship_colour_tags_unlent).dump()}}};
-    EXPECT_FALSE(answers(spec, saved, colour_tags(hlg, untagged)));
-    EXPECT_TRUE(answers(spec, saved, colour_tags(hlg, hlg)));
+    EXPECT_FALSE(answers(spec, saved, colour_tags(hlg, untagged), false));
+    EXPECT_TRUE(answers(spec, saved, colour_tags(hlg, hlg), false));
 }
 
 // What each request loads from a comparison folder the Python app saved:
@@ -3456,7 +3574,7 @@ TEST(MetricCache, ARunTakesOnlyTheFileItsRequestReads) {
     const std::filesystem::path folder = "comparison";
     const auto takes = [&](const MetricRequestSpec& asked, const MetricRequestSpec& saved) {
         return run_takes(folder, asked, metric_path(folder, saved), made, std::nullopt,
-                         [](const std::string&) { return true; }, {});
+                         [](const std::string&) { return true; }, {}, false);
     };
     EXPECT_TRUE(takes(standard, standard));
     EXPECT_FALSE(takes(standard, four_k));
@@ -3482,7 +3600,7 @@ TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
         MetricRequestSpec file = asked;  // as a score made by `filed` is saved
         file.implementation_compatibility_id = filed.implementation_compatibility_id;
         return run_takes(folder, asked, metric_path(folder, file), made, std::string("gpu"),
-                         [gpu_can](const std::string&) { return gpu_can; }, {});
+                         [gpu_can](const std::string&) { return gpu_can; }, {}, false);
     };
     EXPECT_TRUE(takes(gpu, gpu, true));
     EXPECT_FALSE(takes(cpu, cpu, true));

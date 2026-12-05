@@ -6,6 +6,7 @@
 #include "vml/film_grain_detect.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
+#include "vml/result_json.h"
 
 namespace vml {
 
@@ -297,6 +298,11 @@ nlohmann::json options_json(const VmafOptions& options) {
         text["source_lead_near"] = options.source_lead_near;
         text["test_lead_near"] = options.test_lead_near;
     }
+    if (options.resample_test) {
+        // A resolution test's: the child scales its test picture down and back
+        // (with_resample_test_video) and pairs its frames as the parent does.
+        text["resample_test"] = nlohmann::json(resample_target_to_dict(options.resample_test));
+    }
     return text;
 }
 
@@ -349,6 +355,9 @@ VmafOptions options_from(const nlohmann::json& text) {
     options.test_lead_frames = std::max(0LL, text.value("test_lead_frames", 0LL));
     options.source_lead_near = std::max(0.0, text.value("source_lead_near", 0.0));
     options.test_lead_near = std::max(0.0, text.value("test_lead_near", 0.0));
+    if (const auto test = text.find("resample_test"); test != text.end() && !test->is_null()) {
+        options.resample_test = resample_target_from_dict(*test);
+    }
     for (const MetricDefinition& metric : metrics()) {
         if (metric.is_plane()) {
             options.set_metric_enabled(metric.key, text.value("compute_" + std::string(metric.key), false));

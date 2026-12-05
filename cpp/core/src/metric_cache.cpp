@@ -28,6 +28,7 @@
 #include "vml/build_info.h"
 #include "vml/cancel.h"
 #include "vml/colour.h"
+#include "vml/cpu_pair_scorer.h"
 #include "vml/crop_detect.h"
 #include "vml/file_fingerprint.h"
 #include "vml/film_grain_detect.h"
@@ -256,6 +257,29 @@ bool unsure_ffmpeg_xpsnr(const MetricProvenance& provenance, const std::vector<C
     return bit_depth(analysis_pix_fmt(pix_fmts)) > 8;
 }
 
+// Whether a saved score of a resolution test (`resolution_test`) is a CPU
+// SSIMULACRA2 or Butteraugli score of the app's own engines without the size
+// its test picture was scaled down to (score_identity::cpu_resample_via): one
+// made in their process before it was told of the test, which scored the
+// source against itself (100 and 0 on every frame). libjxl's tools' scores
+// (before the engines) were made in the app's own process, scaled: kept.
+bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool resolution_test) {
+    return resolution_test && provenance.compute_backend == "cpu" &&
+           (provenance.implementation == "ssimulacra2" || provenance.implementation == "butteraugli") &&
+           provenance.implementation_version == in_app_scoring_version &&
+           !provenance.parameters.contains(std::string(score_identity::cpu_resample_via));
+}
+
+// Whether a comparison's context.json is a resolution test's.
+bool context_resolution_test(const nlohmann::json& context) {
+    if (!context.is_object()) {
+        return false;
+    }
+    const nlohmann::json recipe = context.value("recipe", nlohmann::json());
+    return python_truthy(context.value("resample_target", nlohmann::json())) ||
+           (recipe.is_object() && python_truthy(recipe.value("resample_test", nlohmann::json())));
+}
+
 // Whether a saved score is known to be wrong and must be calculated again:
 // FFmpeg's XPSNR above 8 bits (unsure_ffmpeg_xpsnr), a stale CPU score, or a
 // Vship 5.1 GPU score of a pair a later fix reads otherwise, for a score
@@ -267,9 +291,12 @@ bool unsure_ffmpeg_xpsnr(const MetricProvenance& provenance, const std::vector<C
 // the other's where that changes what it reads (chroma_location_shared), or,
 // from app version 1.2 or 1.2.1, one with an RGB video without a transfer
 // tag. Vship-fast's scores are stale only for a pair with a video now read
-// with the other's colours.
-bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
-    if (unsure_ffmpeg_xpsnr(provenance, infos) || stale_cpu_score(provenance, infos)) {
+// with the other's colours. For a resolution test (`resolution_test`), also
+// a CPU score made before its process scaled the test picture
+// (unscaled_resolution_test_score).
+bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos, bool resolution_test) {
+    if (unsure_ffmpeg_xpsnr(provenance, infos) || stale_cpu_score(provenance, infos) ||
+        unscaled_resolution_test_score(provenance, resolution_test)) {
         return true;
     }
     if (provenance.compute_backend == "gpu" &&
@@ -951,7 +978,7 @@ std::optional<SavedScore> saved_score_of(const nlohmann::json& metadata, const s
         // Issue #133: without them, the tab showed, opened and exported
         // scores the Videos tab calculates again.
         const bool outdated = !decoded_as_now(metadata, decoding_marks(context)) ||
-                              stale_score(*provenance, context_colour_tags(context));
+                              stale_score(*provenance, context_colour_tags(context), context_resolution_test(context));
         const bool marked = metadata.value(av1_grain_dav1d, nlohmann::json()) == av1_grain_dav1d_version;
         const nlohmann::json kind = metadata.at("kind");
         if (kind == "frame") {
@@ -1144,6 +1171,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
         paths.empty() ? nlohmann::json() : read_json(directory / "context.json").value_or(nlohmann::json());
     with_profiles_read_now(context, recipe);
     const std::vector<ColourTags> infos = context_colour_tags(context);
+    const bool resolution_test = context_resolution_test(context);
     const DecodingMarks marks = decoding_marks(context);
     std::vector<std::pair<nlohmann::json, double>> found;
     for (const std::filesystem::path& path : paths) {
@@ -1165,7 +1193,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
             const nlohmann::json made = metadata.value("provenance", nlohmann::json());
             if (made.is_object()) {
                 const std::optional<MetricProvenance> provenance = provenance_from(made);
-                if (!provenance || stale_score(*provenance, infos) ||
+                if (!provenance || stale_score(*provenance, infos, resolution_test) ||
                     (ranged && !provenance->parameters.contains("range_frames"))) {
                     continue;
                 }
@@ -1192,7 +1220,10 @@ std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, 
                                         const std::string& backend, const nlohmann::json& context) {
     const std::vector<ColourTags> infos = context_colour_tags(context);
     const DecodingMarks marks = decoding_marks(context);
-    const auto stale = [&infos](const LoadedMetric& metric) { return stale_score(provenance_of(metric), infos); };
+    const bool resolution_test = context_resolution_test(context);
+    const auto stale = [&infos, resolution_test](const LoadedMetric& metric) {
+        return stale_score(provenance_of(metric), infos, resolution_test);
+    };
     if (saved_as(spec.key) != spec.key) {
         // A YUV metric's Y: the plain metric's score, from its file, or from
         // the Y's own file of before (own_metric_path).
@@ -2247,8 +2278,9 @@ std::vector<ColourTags> colour_tags(const VideoInfo& source, const VideoInfo& di
     return {colour_tags_of(source), colour_tags_of(distorted)};
 }
 
-bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
-    return compatible(spec, provenance) && !stale_score(provenance, infos);
+bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, const std::vector<ColourTags>& infos,
+             bool resolution_test) {
+    return compatible(spec, provenance) && !stale_score(provenance, infos, resolution_test);
 }
 
 bool made_as_chosen(const std::string& key, const std::optional<std::string>& choice, const std::string& produced,
@@ -2268,13 +2300,15 @@ std::filesystem::path metric_path(const std::filesystem::path& directory, const 
 
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
                const MetricProvenance& made, const std::optional<std::string>& choice,
-               const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos) {
+               const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
+               bool resolution_test) {
     // A SSIMULACRA2 or Butteraugli request that leaves the device open reads
     // each implementation's file (auto_perceptual_candidates): the one this
     // score's implementation is saved in (stored_spec).
     const MetricRequestSpec read = is_auto_perceptual(spec) ? stored_spec(spec, made) : spec;
     return file.filename() == metric_path(folder, read).filename() &&
-           made_as_chosen(spec.key, choice, made.compute_backend, gpu_can_score) && answers(spec, made, infos);
+           made_as_chosen(spec.key, choice, made.compute_backend, gpu_can_score) &&
+           answers(spec, made, infos, resolution_test);
 }
 
 std::vector<std::string> reusable_keys(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
@@ -2282,6 +2316,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos) {
     std::vector<std::string> kept;
+    const bool resolution_test = result.resample_target.has_value();
 #ifndef _WIN32
     // A score loaded without the av1_grain_dav1d mark (a run file's) of a pair
     // that must have it: its AV1 grain may be VideoToolbox's.
@@ -2297,7 +2332,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
         if (const SequenceMetricResult* sequence = result.metric_results.sequence(spec.key)) {
             // One score for the video (CVVDP).
             if (std::isfinite(sequence->score) && !unmarked(sequence->av1_grain_dav1d) &&
-                answers(spec, sequence->provenance, infos)) {
+                answers(spec, sequence->provenance, infos, resolution_test)) {
                 kept.push_back(spec.key);
             }
             continue;
@@ -2312,7 +2347,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
             choice = found->second;
         }
         if (made_as_chosen(spec.key, choice, metric->provenance.compute_backend, gpu_can_score) &&
-            answers(spec, metric->provenance, infos)) {
+            answers(spec, metric->provenance, infos, resolution_test)) {
             kept.push_back(spec.key);
         }
     }

@@ -417,16 +417,20 @@ VideosWouldUse::VideosWouldUse(const Settings& settings, std::function<bool(Vshi
 bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string& key, const SavedScoreChoice& choice) {
     auto found = videos_.find(saved.folder);
     if (found == videos_.end()) {
-        std::optional<std::pair<VideoInfo, VideoInfo>> videos;
+        std::optional<Videos> videos;
         if (const auto context = saved_comparison(saved.folder)) {
-            videos.emplace(context->first.source_info, context->first.distorted_info);
+            videos.emplace();
+            videos->source = context->first.source_info;
+            videos->distorted = context->first.distorted_info;
+            videos->resolution_test = context->first.resample_target.has_value();
         }
         found = videos_.emplace(saved.folder, std::move(videos)).first;
     }
     if (!found->second || !choice.provenance) {
         return false;
     }
-    const auto& [source, distorted] = *found->second;
+    const VideoInfo& source = found->second->source;
+    const VideoInfo& distorted = found->second->distorted;
     VmafOptions options;  // a new video's, as the Videos tab starts one
     settings_.take_default_routes(options);
     settings_.take_default_metrics(options);
@@ -445,7 +449,8 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
             return run_takes(
                 saved.folder, spec, choice.file, *choice.provenance,
                 backend == automatic_perceptual_backends.end() ? std::nullopt : std::optional(backend->second),
-                [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted));
+                [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted),
+                found->second->resolution_test);
         }
     } catch (const std::invalid_argument&) {
         // No way to calculate it with these settings: the Videos tab takes none.
