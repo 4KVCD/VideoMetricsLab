@@ -48,6 +48,9 @@ public:
     void reset_all();
     // The note under the cards (tests).
     QString note() const;
+    // The line under the mouse's table, while shown (tests): that choosing
+    // Play/Pause for the click emptied the double-click, or the other way.
+    QString mouse_note() const;
     // The table that lists `id` (tests); null if none does.
     QTableWidget* table_of(const std::string& id) const;
 
@@ -89,6 +92,10 @@ private:
     void reset_row(const std::string& id);
     void save();
     void say(const QString& text);
+    // A gesture's action as chosen here (its default unless changed), and
+    // setting it, kept only where it differs from the default.
+    std::string gesture_action(const std::string& id) const;
+    void set_gesture(const std::string& id, const std::string& action);
     static std::string id_of(const QTableWidget* table, int row);
 
     Settings& settings_;
@@ -101,6 +108,7 @@ private:
     QGroupBox* mouse_box_ = nullptr;
     QTableWidget* mouse_table_ = nullptr;
     QLabel* note_ = nullptr;
+    QLabel* mouse_note_ = nullptr;  // under the mouse's table (mouse_note)
     QPointer<QKeySequenceEdit> editor_;
     QTableWidget* editing_table_ = nullptr;
     int editing_row_ = -1;

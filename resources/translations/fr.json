@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+molette vers le bas",
   "Ctrl+wheel up": "Ctrl+molette vers le haut",
   "Default: {keys}": "Par défaut : {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} sur {play_pause} et une action sur {double_click} ne vont pas ensemble : l'autre est maintenant {nothing}.",
   "Double-click": "Double-clic",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Double-cliquez sur une touche, ou appuyez sur Entrée ou F2 dessus, puis appuyez sur la nouvelle touche. Échap annule ; Suppr ou Retour arrière retire la touche.",
   "Every key and mouse action back to its default.": "Toutes les touches et actions de la souris reviennent à leur valeur par défaut.",

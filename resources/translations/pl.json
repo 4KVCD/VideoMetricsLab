@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+kółko w dół",
   "Ctrl+wheel up": "Ctrl+kółko w górę",
   "Default: {keys}": "Domyślnie: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} jako {play_pause} i działanie dla {double_click} nie mogą iść w parze: drugie ustawiono na {nothing}.",
   "Double-click": "Dwukrotne kliknięcie",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Kliknij dwukrotnie klawisz albo naciśnij na nim Enter lub F2, a potem naciśnij nowy klawisz. Esc anuluje; Delete lub Backspace usuwa klawisz.",
   "Every key and mouse action back to its default.": "Wszystkie klawisze i akcje myszy wracają do domyślnych.",

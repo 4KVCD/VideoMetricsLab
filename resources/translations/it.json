@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+rotella giù",
   "Ctrl+wheel up": "Ctrl+rotella su",
   "Default: {keys}": "Predefinito: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} su {play_pause} e un'azione su {double_click} non possono stare insieme: l'altro ora è {nothing}.",
   "Double-click": "Doppio clic",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Fai doppio clic su un tasto, o premi Invio o F2 su di esso, poi premi il nuovo tasto. Esc annulla; Canc o Backspace rimuove il tasto.",
   "Every key and mouse action back to its default.": "Tutti i tasti e le azioni del mouse tornano al predefinito.",

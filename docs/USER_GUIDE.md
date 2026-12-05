@@ -863,7 +863,12 @@ optional. Use still mode for frame inspection or playback mode for motion.
   video** says: by default the wheel steps frames, Ctrl+wheel zooms,
   double-click fits or shows 100%, the middle button held shows the source,
   and the back and forward buttons switch encodes. A click does nothing
-  unless given something there.
+  unless given something there. Any of them can be given Play / pause, which
+  acts at once (a click on its release, and not after a drag that moves a
+  zoomed frame). A click on Play / pause can't go with an action on the
+  double-click: choosing one there sets the other to Nothing. 100% is then
+  still in the **Zoom** box, on Ctrl+wheel, and on a key given **Fit to
+  window or 100%** or **100%** in Settings > Shortcuts.
 - Use the frame/timestamp controls to select a position.
 - **Zoom** shows the frame fitted to the window, or at a size you choose or type in:
   100% is the video's own pixels. Drag a zoomed frame to move it.

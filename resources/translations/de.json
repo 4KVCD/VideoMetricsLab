@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Strg+Mausrad runter",
   "Ctrl+wheel up": "Strg+Mausrad hoch",
   "Default: {keys}": "Standard: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} auf {play_pause} und eine Aktion auf {double_click} gehen nicht zusammen: Das andere ist jetzt {nothing}.",
   "Double-click": "Doppelklick",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Doppelklicken Sie auf eine Taste oder drücken Sie Eingabe oder F2 darauf, dann die neue Taste. Esc bricht ab; Entf oder Rücktaste entfernt die Taste.",
   "Every key and mouse action back to its default.": "Alle Tasten und Mausaktionen zurück auf den Standard.",

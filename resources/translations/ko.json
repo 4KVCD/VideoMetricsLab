@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+휠 아래",
   "Ctrl+wheel up": "Ctrl+휠 위",
   "Default: {keys}": "기본값: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click}의 {play_pause}와 {double_click}의 동작은 함께 쓸 수 없습니다. 다른 하나는 이제 {nothing}입니다.",
   "Double-click": "더블클릭",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "키를 더블클릭하거나 키에서 Enter 또는 F2를 누른 다음 새 키를 누르세요. Esc는 취소, Delete 또는 Backspace는 키를 지웁니다.",
   "Every key and mouse action back to its default.": "모든 키와 마우스 동작을 기본값으로 되돌립니다.",

@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+колесо вниз",
   "Ctrl+wheel up": "Ctrl+колесо вверх",
   "Default: {keys}": "По умолчанию: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} на {play_pause} и действие на {double_click} несовместимы: другое теперь {nothing}.",
   "Double-click": "Двойной щелчок",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Дважды щёлкните клавишу или нажмите на ней Enter или F2, затем нажмите новую клавишу. Esc отменяет; Delete или Backspace удаляет клавишу.",
   "Every key and mouse action back to its default.": "Все клавиши и действия мыши — к значениям по умолчанию.",

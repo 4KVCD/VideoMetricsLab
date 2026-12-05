@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+roda ke bawah",
   "Ctrl+wheel up": "Ctrl+roda ke atas",
   "Default: {keys}": "Bawaan: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} untuk {play_pause} dan tindakan pada {double_click} tidak bisa bersamaan: yang lain sekarang {nothing}.",
   "Double-click": "Klik ganda",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Klik ganda sebuah tombol, atau tekan Enter atau F2 padanya, lalu tekan tombol baru. Esc membatalkan; Delete atau Backspace menghapus tombol.",
   "Every key and mouse action back to its default.": "Semua tombol dan tindakan mouse kembali ke bawaan.",

@@ -120,14 +120,19 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         const std::string id = gesture.id;
         connect(choice, &QComboBox::activated, this, [this, id, choice] {
             const std::string action = choice->currentData().toString().toStdString();
-            const auto& gestures = mouse_gestures();
-            const auto known = std::find_if(gestures.begin(), gestures.end(),
-                                            [&id](const MouseGesture& one) { return one.id == id; });
-            if (known != gestures.end() && action == known->default_action) {
-                mouse_.erase(id);
-            } else {
-                mouse_[id] = action;
+            set_gesture(id, action);
+            // Play/Pause on the click and an action on the double-click
+            // can't go together (mouse_bindings_without_clash): the other
+            // one is set to nothing, and the line under the table says so.
+            bool cleared = false;
+            if (id == "click" && action == "play_pause" && !gesture_action("double_click").empty()) {
+                set_gesture("double_click", "");
+                cleared = true;
+            } else if (id == "double_click" && !action.empty() && gesture_action("click") == "play_pause") {
+                set_gesture("click", "");
+                cleared = true;
             }
+            mouse_note_->setVisible(cleared);
             save();
             fill_tables();  // the combo boxes' bold for changed ones too
         });
@@ -138,6 +143,23 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
         gestures_[id] = choice;
         ++row;
     }
+    // Said when choosing Play/Pause for the click emptied the double-click,
+    // or the other way round. Its room kept while hidden: nothing below or
+    // beside it moves when it shows.
+    mouse_note_ = new QLabel(app::tr("{click} on {play_pause} and an action on {double_click} can't go together: "
+                                     "the other one is now {nothing}.",
+                                     {{"click", gesture_text("click")},
+                                      {"play_pause", action_text("play_pause")},
+                                      {"double_click", gesture_text("double_click")},
+                                      {"nothing", action_text("")}}));
+    mouse_note_->setObjectName(QStringLiteral("shortcutsMouseNote"));
+    mouse_note_->setWordWrap(true);
+    theme::set_role(mouse_note_, "notice");
+    QSizePolicy kept = mouse_note_->sizePolicy();
+    kept.setRetainSizeWhenHidden(true);
+    mouse_note_->setSizePolicy(kept);
+    mouse_note_->hide();
+    mouse_layout->addWidget(mouse_note_);
     right->addWidget(mouse_box);  // measured with the cards (fill_tables)
     left->addStretch(1);
     right->addStretch(1);
@@ -554,9 +576,34 @@ void ShortcutsPage::reset_all() {
     keys_.clear();
     mouse_.clear();
     say(QString());
+    mouse_note_->hide();
     save();
     fill_tables();
 }
+
+std::string ShortcutsPage::gesture_action(const std::string& id) const {
+    if (const auto changed = mouse_.find(id); changed != mouse_.end()) {
+        return changed->second;
+    }
+    const auto& gestures = mouse_gestures();
+    const auto known =
+        std::find_if(gestures.begin(), gestures.end(), [&id](const MouseGesture& one) { return one.id == id; });
+    return known != gestures.end() ? known->default_action : std::string();
+}
+
+void ShortcutsPage::set_gesture(const std::string& id, const std::string& action) {
+    // Only changed gestures are kept (and saved).
+    const auto& gestures = mouse_gestures();
+    const auto known =
+        std::find_if(gestures.begin(), gestures.end(), [&id](const MouseGesture& one) { return one.id == id; });
+    if (known != gestures.end() && action == known->default_action) {
+        mouse_.erase(id);
+    } else {
+        mouse_[id] = action;
+    }
+}
+
+QString ShortcutsPage::mouse_note() const { return mouse_note_->isHidden() ? QString() : mouse_note_->text(); }
 
 void ShortcutsPage::save() {
     settings_.key_bindings_json = key_bindings_json(keys_);

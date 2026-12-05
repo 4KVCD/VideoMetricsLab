@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+cuộn xuống",
   "Ctrl+wheel up": "Ctrl+cuộn lên",
   "Default: {keys}": "Mặc định: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} cho {play_pause} và một thao tác cho {double_click} không thể đi cùng nhau: cái còn lại giờ là {nothing}.",
   "Double-click": "Nhấp đúp",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Nhấp đúp vào một phím, hoặc nhấn Enter hay F2 trên đó, rồi nhấn phím mới. Esc để hủy; Delete hoặc Backspace để xóa phím.",
   "Every key and mouse action back to its default.": "Mọi phím và thao tác chuột trở về mặc định.",

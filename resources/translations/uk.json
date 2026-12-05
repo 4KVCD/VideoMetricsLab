@@ -1505,6 +1505,7 @@
   "Ctrl+wheel down": "Ctrl+коліщатко вниз",
   "Ctrl+wheel up": "Ctrl+коліщатко вгору",
   "Default: {keys}": "Типово: {keys}",
+  "{click} on {play_pause} and an action on {double_click} can't go together: the other one is now {nothing}.": "{click} на {play_pause} і дія на {double_click} несумісні: інше тепер {nothing}.",
   "Double-click": "Подвійне клацання",
   "Double-click a key, or press Enter or F2 on it, then press the new key. Esc cancels; Delete or Backspace removes the key.": "Двічі клацніть клавішу або натисніть на ній Enter чи F2, потім натисніть нову клавішу. Esc скасовує; Delete або Backspace видаляє клавішу.",
   "Every key and mouse action back to its default.": "Усі клавіші й дії миші — до типових.",
