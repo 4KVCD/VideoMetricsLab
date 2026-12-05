@@ -923,9 +923,14 @@ void MetricPage::follow_pointer(std::optional<QPoint> position) {
     if (style_.flip && position && readout_panel_ != nullptr) {
         flip = readout_place(style_.corner, readout_panel_->size()).contains(*position);
     }
-    if (flip != flipped_) {
+    if (flip != flipped_ && readout_panel_ != nullptr) {
+        // Moved, never resized: measured again, the same text can come out a
+        // pixel wider or narrower (fractional advances, as macOS draws them),
+        // and the panel would not come back exactly where it was. Its size is
+        // worked out when its text, its style or the chart changes.
         flipped_ = flip;
-        place_readout();
+        const QSize size = readout_panel_->size();
+        readout_panel_->setGeometry(readout_place(flipped_ ? flipped_corner(size) : style_.corner, size));
     }
 }
 
