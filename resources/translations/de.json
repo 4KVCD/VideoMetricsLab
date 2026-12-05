@@ -1342,7 +1342,7 @@
   "Text": "Text",
   "Exported graphs' background": "Hintergrund exportierter Diagramme",
   "Exported graphs' text": "Text exportierter Diagramme",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Die Farben der PNG-Bilder, die Metrik-Diagramme und die Bitraten-Anzeige exportieren. Eine gewählte Hintergrund- oder Textfarbe ersetzt die des Designs; „Farbe zurücksetzen“ in ihrem Dialog stellt diese wieder her. Die Linien werden gezeichnet, wie Einstellungen > Darstellung > Diagramme sie festlegt.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Die Farben der PNG-Bilder, die Metrik-Diagramme, die Bitraten-Anzeige, Schlechteste Bilder und BD-rate exportieren. Eine gewählte Hintergrund- oder Textfarbe ersetzt die des Designs; „Farbe zurücksetzen“ in ihrem Dialog stellt diese wieder her. Die Linien werden gezeichnet, wie Einstellungen > Darstellung > Diagramme sie festlegt.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatisch (zuerst eine dedizierte GPU)",
   "{name} (not found)": "{name} (nicht gefunden)",

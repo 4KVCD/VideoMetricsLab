@@ -278,12 +278,13 @@ QGroupBox* SettingsPanel::build_storage_box() {
     export_row->addWidget(browse_export);
     storage_form->addRow(app::tr("Export folder:"), export_row);
 
-    // The colours Metric Graphs' and the Bitrate tab's Export graph as PNG draw in:
-    // light unless chosen otherwise, whatever the window shows.
+    // The colours every tab's graph saved as PNG is drawn in (Metric Graphs,
+    // the Bitrate Viewer, Worst Frames, BD-rate): light unless chosen
+    // otherwise, whatever the window shows.
     const QString colors_tip =
-        app::tr("The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text "
-                "color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. "
-                "The lines are drawn as Settings > Appearance > Graphs sets them.");
+        app::tr("The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. "
+                "A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog "
+                "goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.");
     export_graph_theme = new QComboBox;
     export_graph_theme->addItem(app::tr("Same as the window"), "window");
     export_graph_theme->addItem(app::tr("Light"), "light");

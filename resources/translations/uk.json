@@ -1342,7 +1342,7 @@
   "Text": "Текст",
   "Exported graphs' background": "Тло експортованих графіків",
   "Exported graphs' text": "Текст експортованих графіків",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Кольори PNG-зображень, які експортують Графіки метрик і Перегляд бітрейту. Вибраний колір тла або тексту замінює колір теми; «Скинути колір» у його діалозі повертає колір теми. Лінії малюються так, як задано в «Налаштування > Вигляд > Графіки».",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Кольори PNG-зображень, які експортують Графіки метрик, Перегляд бітрейту, Найгірші кадри і BD-rate. Вибраний колір тла або тексту замінює колір теми; «Скинути колір» у його діалозі повертає колір теми. Лінії малюються так, як задано в «Налаштування > Вигляд > Графіки».",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Автоматично (спершу дискретний GPU)",
   "{name} (not found)": "{name} (не знайдено)",

@@ -1342,7 +1342,7 @@
   "Text": "Teks",
   "Exported graphs' background": "Latar grafik yang diekspor",
   "Exported graphs' text": "Teks grafik yang diekspor",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Warna gambar PNG yang diekspor Grafik metrik dan Penampil bitrate. Warna latar atau teks yang dipilih menggantikan warna tema; Atur ulang warna di dialognya mengembalikannya. Garis digambar seperti diatur di Pengaturan > Tampilan > Grafik.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Warna gambar PNG yang diekspor Grafik metrik, Penampil bitrate, Bingkai terburuk, dan BD-rate. Warna latar atau teks yang dipilih menggantikan warna tema; Atur ulang warna di dialognya mengembalikannya. Garis digambar seperti diatur di Pengaturan > Tampilan > Grafik.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Otomatis (GPU terpisah lebih dulu)",
   "{name} (not found)": "{name} (tidak ditemukan)",

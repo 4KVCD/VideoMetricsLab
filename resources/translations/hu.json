@@ -1342,7 +1342,7 @@
   "Text": "Szöveg",
   "Exported graphs' background": "Az exportált grafikonok háttere",
   "Exported graphs' text": "Az exportált grafikonok szövege",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "A Metrikagrafikonok és a Bitrátanéző által exportált PNG-képek színei. A kiválasztott háttér- vagy szövegszín a téma színét váltja fel; a párbeszédablak Szín visszaállítása gombja visszatér hozzá. A vonalakat a Beállítások > Megjelenés > Grafikonok szerint rajzolja.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "A Metrikagrafikonok, a Bitrátanéző, a Legrosszabb képkockák és a BD-rate által exportált PNG-képek színei. A kiválasztott háttér- vagy szövegszín a téma színét váltja fel; a párbeszédablak Szín visszaállítása gombja visszatér hozzá. A vonalakat a Beállítások > Megjelenés > Grafikonok szerint rajzolja.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatikus (először dedikált GPU)",
   "{name} (not found)": "{name} (nem található)",

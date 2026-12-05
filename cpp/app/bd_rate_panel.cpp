@@ -1079,7 +1079,9 @@ void BdRatePanel::on_export_chart() {
     }
     const QString path = dialogs.save_file(app::tr("Export graph"), chart_name(), app::tr("PNG image (*.png)"));
     report_to(exports_.reporter(),
-              save_as(path, [this](const QString& out) { return write_image_file(out, chart->grab().toImage()); }));
+              save_as(path, [this](const QString& out) {
+                  return write_image_file(out, chart->render(exports_.export_colours()).toImage());
+              }));
 }
 
 void BdRatePanel::save_table() {
@@ -1093,8 +1095,10 @@ void BdRatePanel::save_table() {
 
 void BdRatePanel::save_chart() {
     if (chart->plot()) {
-        exports_.quick_saves().save_in_export_folder({image_file(chart_name(), [this] { return chart->grab(); })},
-                                                     exports_.reporter());
+        // In Settings' Exported graphs colours, as the other tabs' graphs.
+        exports_.quick_saves().save_in_export_folder(
+            {image_file(chart_name(), [this] { return chart->render(exports_.export_colours()); })},
+            exports_.reporter());
     }
 }
 

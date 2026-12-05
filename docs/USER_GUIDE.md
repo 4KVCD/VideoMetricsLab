@@ -339,7 +339,7 @@ them. Everything else can be changed; the GPU metrics' choices apply from the
 next run.
 
 **Settings > Storage > Exported graphs** chooses the colours of the PNGs that
-Metric Graphs and the Bitrate Viewer export: Light (the default), Dark, or the
+Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export: Light (the default), Dark, or the
 same as the window, and, if you like, a **Background** and a **Text** colour of
 your own in place of the theme's (**Reset color** in their dialog goes back to
 it). The lines are drawn as Settings > Appearance > Graphs sets them.
@@ -995,7 +995,8 @@ bitrate on a log scale, a dot per encode, and the scores both curves cover
 shaded, the range the BD-rate averages over. **Copy as markdown** copies the
 table's columns as the command line prints them. **Save table** saves every number in
 full, named after the two encoders, as JSON (the command line's `bdrate
---json`) and CSV; **Save chart**, the chart as PNG. Their arrows (or a
+--json`) and CSV; **Save chart**, the chart as PNG, in Settings' Exported graphs
+colours. Their arrows (or a
 right-click) offer **Table as JSON...**, **Table as CSV...** or **Chart as
 PNG...**.
 The numbers are the command line's `bdrate`.

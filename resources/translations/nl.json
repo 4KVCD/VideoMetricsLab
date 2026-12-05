@@ -1342,7 +1342,7 @@
   "Text": "Tekst",
   "Exported graphs' background": "Achtergrond van geëxporteerde grafieken",
   "Exported graphs' text": "Tekst van geëxporteerde grafieken",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "De kleuren van de PNG-afbeeldingen die Metriekgrafieken en Bitrateweergave exporteren. Een gekozen achtergrond- of tekstkleur vervangt die van het thema; Kleur herstellen in het dialoogvenster gaat daarnaar terug. De lijnen worden getekend zoals Instellingen > Weergave > Grafieken ze instelt.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "De kleuren van de PNG-afbeeldingen die Metriekgrafieken, Bitrateweergave, Slechtste frames en BD-rate exporteren. Een gekozen achtergrond- of tekstkleur vervangt die van het thema; Kleur herstellen in het dialoogvenster gaat daarnaar terug. De lijnen worden getekend zoals Instellingen > Weergave > Grafieken ze instelt.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Automatisch (eerst een losse GPU)",
   "{name} (not found)": "{name} (niet gevonden)",

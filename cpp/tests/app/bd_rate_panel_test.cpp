@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QHeaderView>
+#include <QImage>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -447,6 +448,12 @@ TEST(BdRatePanel, DrawsOnlyWhatTheBdRateUsed) {
     EXPECT_EQ(panel.chart->plot()->label, "VMAF v0.6.1: n/a (a rate not above 0, or a number not finite)");
     panel.chart->resize(640, 300);
     EXPECT_FALSE(panel.chart->grab().isNull());
+    // Saved (Save chart, Chart as PNG...) as the other tabs' graphs are: in
+    // Settings' Exported graphs colours, not the window's.
+    theme::ChartColours exported = theme::chart_colours(false);
+    exported.background = QColor("#123456");
+    const QImage image = panel.chart->render(exported).toImage();
+    EXPECT_EQ(image.pixelColor(1, 1), QColor("#123456"));
     panel.metric_combo->setCurrentIndex(panel.metric_combo->findData("xpsnr"));  // no encode has one
     EXPECT_TRUE(panel.chart->plot()->anchor.points.empty());
     EXPECT_FALSE(panel.chart->grab().isNull());

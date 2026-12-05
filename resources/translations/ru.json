@@ -1342,7 +1342,7 @@
   "Text": "Текст",
   "Exported graphs' background": "Фон экспортируемых графиков",
   "Exported graphs' text": "Текст экспортируемых графиков",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Цвета PNG-изображений, которые экспортируют Графики метрик и Просмотр битрейта. Выбранный цвет фона или текста заменяет цвет темы; «Сбросить цвет» в его диалоге возвращает цвет темы. Линии рисуются так, как задано в «Настройки > Оформление > Графики».",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Цвета PNG-изображений, которые экспортируют Графики метрик, Просмотр битрейта, Худшие кадры и BD-rate. Выбранный цвет фона или текста заменяет цвет темы; «Сбросить цвет» в его диалоге возвращает цвет темы. Линии рисуются так, как задано в «Настройки > Оформление > Графики».",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Автоматически (сначала дискретный GPU)",
   "{name} (not found)": "{name} (не найден)",

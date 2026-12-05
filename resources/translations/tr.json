@@ -1342,7 +1342,7 @@
   "Text": "Metin",
   "Exported graphs' background": "Dışa aktarılan grafiklerin arka planı",
   "Exported graphs' text": "Dışa aktarılan grafiklerin metni",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Metrik grafikleri ve Bit hızı görüntüleyicinin dışa aktardığı PNG görüntülerinin renkleri. Seçilen arka plan veya metin rengi temanın renginin yerini alır; iletişim kutusundaki Rengi sıfırla ona geri döner. Çizgiler Ayarlar > Görünüm > Grafikler'in belirlediği gibi çizilir.",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "Metrik grafikleri, Bit hızı görüntüleyici, En kötü kareler ve BD-rate'in dışa aktardığı PNG görüntülerinin renkleri. Seçilen arka plan veya metin rengi temanın renginin yerini alır; iletişim kutusundaki Rengi sıfırla ona geri döner. Çizgiler Ayarlar > Görünüm > Grafikler'in belirlediği gibi çizilir.",
   "GPU:": "GPU:",
   "Automatic (a discrete GPU first)": "Otomatik (önce harici GPU)",
   "{name} (not found)": "{name} (bulunamadı)",

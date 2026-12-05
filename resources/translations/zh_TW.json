@@ -1342,7 +1342,7 @@
   "Text": "文字",
   "Exported graphs' background": "匯出圖表的背景",
   "Exported graphs' text": "匯出圖表的文字",
-  "The colors of the PNG images Metric Graphs and the Bitrate Viewer export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標圖表與位元速率檢視器匯出的 PNG 圖片的顏色。選定的背景或文字顏色會取代主題的顏色；在其對話方塊中按「重設顏色」即可恢復。線條依 設定 > 外觀 > 圖表 中的設定繪製。",
+  "The colors of the PNG images Metric Graphs, the Bitrate Viewer, Worst Frames and BD-rate export. A Background or Text color, when chosen, takes the place of the theme's; Reset color in its dialog goes back to it. The lines are drawn as Settings > Appearance > Graphs sets them.": "指標圖表、位元速率檢視器、最差影格與 BD-rate 匯出的 PNG 圖片的顏色。選定的背景或文字顏色會取代主題的顏色；在其對話方塊中按「重設顏色」即可恢復。線條依 設定 > 外觀 > 圖表 中的設定繪製。",
   "GPU:": "GPU：",
   "Automatic (a discrete GPU first)": "自動（優先獨立 GPU）",
   "{name} (not found)": "{name}（找不到）",
