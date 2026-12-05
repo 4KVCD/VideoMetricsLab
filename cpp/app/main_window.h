@@ -1090,6 +1090,9 @@ private:
     // What a newly added row starts with: each row's own settings are edited
     // in the Options panel.
     VmafOptions default_options_;
+    // What Settings gave default_options_ last (options_from_settings): an
+    // edit there changes only what it changed (on_default_settings_changed).
+    VmafOptions settings_options_;
     std::set<std::string> default_extra_metric_keys_;
     std::set<std::string> hidden_metrics_;
 

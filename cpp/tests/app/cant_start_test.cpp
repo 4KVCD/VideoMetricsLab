@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QTest>
 #include <QVBoxLayout>
@@ -393,13 +394,22 @@ protected:
     }
 
     // F5 and what is still being typed (on_run_clicked).
-    static void select_row(int row) {
-        window_->distorted_table_->selectRow(row);
+    static void select_row(int row) {  // -1: none
+        if (row < 0) {
+            window_->distorted_table_->clearSelection();
+        } else {
+            window_->distorted_table_->selectRow(row);
+        }
         QApplication::processEvents();
     }
     static QLineEdit* test_lead_box() { return window_->options_panel_->test_lead_spin; }
     static QLineEdit* reference_edit() { return window_->source_edit_; }
     static long long run_test_lead() { return window_->run_book_.jobs().front().options.test_lead_frames; }
+    // What new rows start with, and a Settings edit (on_edited's defaults_changed).
+    static VmafOptions& default_options() { return window_->default_options_; }
+    static Settings& settings() { return window_->settings_; }
+    static void settings_edited() { window_->on_default_settings_changed(); }
+    static QSpinBox* subsample_box() { return window_->options_panel_->subsample_spin; }
 
     static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
@@ -904,6 +914,31 @@ TEST_F(CantStartTest, F5ReadsAReferencePathStillBeingTyped) {
     QTest::keyClick(reference, Qt::Key_F5);
     EXPECT_FALSE(run_started());
     EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");  // the reference's again, as for Enter
+}
+
+// The subsample chosen in Options for a row is what new rows start with; a
+// Settings edit that has nothing to do with it (or the title bar's theme)
+// left it, and a new row started with 1 again. A default Settings does
+// give, changed there, is still taken.
+TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
+    const VmafOptions defaults = default_options();
+    const bool vmaf_on_gpu = settings().default_vmaf_on_gpu;
+    set_reference(640, 360);
+    const int row = add_psnr_row("C:/clips/crf20.mkv");
+    select_row(row);
+    subsample_box()->setValue(5);
+    EXPECT_EQ(options_of(row).n_subsample, 5);
+    select_row(-1);
+    settings().theme = settings().theme == "dark" ? "light" : "dark";  // a click in the title bar
+    settings_edited();
+    settings().default_vmaf_on_gpu = !vmaf_on_gpu;  // one that is a default for new rows
+    settings_edited();
+    const int added = add_psnr_row("C:/clips/crf22.mkv");
+    EXPECT_EQ(options_of(added).n_subsample, 5);
+    EXPECT_EQ(default_options().vmaf_on_gpu, !vmaf_on_gpu);
+    settings().default_vmaf_on_gpu = vmaf_on_gpu;
+    settings_edited();
+    default_options() = defaults;
 }
 
 }  // namespace vml::app
