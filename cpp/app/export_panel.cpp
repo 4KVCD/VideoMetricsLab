@@ -13,6 +13,7 @@
 
 #include <algorithm>
 
+#include "exports.h"
 #include "i18n.h"
 #include "results_export.h"
 #include "theme.h"
@@ -147,19 +148,16 @@ ExportPanel::ExportPanel(Settings& settings, Host& host, QWidget* parent)
 
 void ExportPanel::refresh() {
     filling_ = true;
-    const Videos shown = host_.videos();
+    shown_ = host_.videos();
+    const Videos& shown = shown_;
     selection_->setVisible(!shown.selection.isEmpty());
     selection_->setText(shown.selection);
-    selection_->setEnabled(shown.selection_refused.isEmpty());
-    selection_->setToolTip(shown.selection_refused);
     all_->setText(shown.all);
-    all_->setEnabled(shown.all_refused.isEmpty());
-    all_->setToolTip(shown.all_refused);
     // The selection where there is one to export, as the tab is looked at
     // (asked before the panel is shown: not by isVisible).
-    if (!shown.selection.isEmpty() && selection_->isEnabled()) {
-        selection_->setChecked(true);
-    } else {
+    left_selection_ = false;
+    selection_->setChecked(true);  // greyed, show_refusals leaves it
+    if (shown.selection.isEmpty()) {
         all_->setChecked(true);
     }
     for (const auto& [key, box] : items_) {
@@ -179,7 +177,29 @@ void ExportPanel::refresh() {
     }
     folder_label_->setText(host_.folder());
     filling_ = false;
+    show_refusals();
     refresh_export_button();
+}
+
+void ExportPanel::show_refusals() {
+    // Comparisons of different references can't be exported with graphs or
+    // weak segments: greyed while either is ticked, live as the boxes are
+    // (it was set only as the panel opened).
+    const QString selection_refused =
+        !shown_.selection_refused.isEmpty() ? shown_.selection_refused
+        : needs_one_reference(settings_)    ? shown_.selection_mixed
+                                            : QString();
+    selection_->setEnabled(selection_refused.isEmpty());
+    selection_->setToolTip(selection_refused);
+    all_->setEnabled(shown_.all_refused.isEmpty());
+    all_->setToolTip(shown_.all_refused);
+    if (selection_->isChecked() && !selection_->isEnabled()) {
+        all_->setChecked(true);
+        left_selection_ = true;
+    } else if (left_selection_ && selection_->isEnabled() && all_->isChecked()) {
+        selection_->setChecked(true);
+        left_selection_ = false;
+    }
 }
 
 void ExportPanel::open_under(QWidget* anchor) {
@@ -213,6 +233,7 @@ void ExportPanel::store_choices() {
     }
     settings_.export_zip = form_->currentData().toBool();
     host_.choices_changed();
+    show_refusals();
     refresh_export_button();
 }
 

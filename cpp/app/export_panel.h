@@ -35,12 +35,16 @@ public:
     // that tab lists videos ("The selected video on Videos: <name>"; empty:
     // none), and every scored video ("All scored videos (3)", with how
     // many). Why the selection or all cannot be exported, where they cannot
-    // (their radio greyed, the reason its tooltip).
+    // (their radio greyed, the reason its tooltip). `selection_mixed`: why
+    // the selection cannot be while an item that needs one reference is
+    // ticked (graphs, weak segments: needs_one_reference), its comparisons
+    // being of different references; it follows the ticks as they change.
     struct Videos {
         QString selection;
         QString selection_refused;
         QString all;
         QString all_refused;
+        QString selection_mixed{};
     };
 
     // What the panel asks of the window; what it shows is asked as it opens.
@@ -88,6 +92,10 @@ private:
     // The ticks written to the settings (choices_changed), and what that
     // changes in the panel.
     void store_choices();
+    // The videos' choices greyed or not, saying why, by `shown_` and the
+    // ticks now; the selection left for every video where it is greyed while
+    // chosen, and chosen again once it no longer is.
+    void show_refusals();
     void refresh_export_button();
 
     Settings& settings_;
@@ -101,6 +109,8 @@ private:
     QLabel* folder_label_ = nullptr;
     QPushButton* export_ = nullptr;
     bool filling_ = false;  // refresh is setting the controls: not the user's changes
+    Videos shown_;          // as the panel was opened (refresh)
+    bool left_selection_ = false;  // show_refusals moved the choice to every video
 };
 
 }  // namespace vml::app

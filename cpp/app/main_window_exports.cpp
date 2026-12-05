@@ -129,8 +129,8 @@ ExportPanel::Videos MainWindow::export_panel_videos() const {
                 names.push_back(saved.label);
             }
             videos.selection = selection_text(names);
-            if (needs_one_reference(settings_) && !one_reference(chosen)) {
-                videos.selection_refused = one_reference_text();
+            if (!one_reference(chosen)) {  // refused while graphs or weak segments are ticked (the panel)
+                videos.selection_mixed = one_reference_text();
             }
         }
         break;
