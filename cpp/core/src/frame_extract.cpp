@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -160,6 +161,52 @@ double seek_seconds(const VideoInfo& info, long long frame, double fps) {
     return std::max(0.0, info.start_offset + (static_cast<double>(frame) - 0.125) / fps);
 }
 
+double keyframe_lead_from_listing(std::string_view listing) {
+    // At most 10 s. A real lead is an open GOP's leading pictures: about
+    // 0.1 s for B-frames, 1.2 s for VVenC's random access (32 frames). A
+    // longer one is timestamps gone wrong, and believed it would start the
+    // seek that much earlier (min(seconds, lead) in seek_point: from the
+    // video's start) and decode everything up to the frame, minutes deep into
+    // a film. 10 s leaves room for a long GOP's leading pictures while
+    // costing a wrong listing only seconds of decoding.
+    constexpr double most = 10.0;
+    double time_base = 0.0;
+    double lead = 0.0;
+    std::istringstream lines{std::string(listing)};
+    for (std::string line; std::getline(lines, line);) {
+        const std::string_view text(line);
+        if (text.starts_with("#tb 0:")) {
+            const std::string_view rate = text.substr(6);
+            const std::size_t slash = rate.find('/');
+            const std::optional<long long> numerator = python_int(rate.substr(0, slash));
+            const std::optional<long long> denominator =
+                slash == std::string_view::npos ? std::nullopt : python_int(rate.substr(slash + 1));
+            if (numerator && denominator && *numerator > 0 && *denominator > 0) {
+                time_base = static_cast<double>(*numerator) / static_cast<double>(*denominator);
+            }
+        } else if (text.starts_with("0,")) {
+            const std::size_t dts_end = text.find(',', 2);
+            const std::size_t pts_end = dts_end == std::string_view::npos ? dts_end : text.find(',', dts_end + 1);
+            if (pts_end == std::string_view::npos) {
+                continue;
+            }
+            const std::optional<long long> dts = python_int(text.substr(2, dts_end - 2));
+            const std::optional<long long> pts = python_int(text.substr(dts_end + 1, pts_end - dts_end - 1));
+            // framecrc writes a time a packet has not got as the smallest
+            // 64-bit number (a VC-1 stream in Matroska: most pts), which
+            // subtracted as a number overflowed into a lead of millions of
+            // years. Such a packet says nothing; nor does one shown before it
+            // is decoded. Subtracted as doubles: no pair overflows.
+            constexpr long long none = std::numeric_limits<long long>::min();
+            if (!dts || !pts || *dts == none || *pts == none || *pts <= *dts) {
+                continue;
+            }
+            lead = std::max(lead, (static_cast<double>(*pts) - static_cast<double>(*dts)) * time_base);
+        }
+    }
+    return std::min(lead, most);
+}
+
 double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& path, const CancelToken& cancel) {
     // Kept by the file's path, size and time: a file written again is read again.
     std::error_code error;
@@ -185,34 +232,8 @@ double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& pat
         process.wait();
     }
     cancel.throw_if_cancelled();
-    double time_base = 0.0;
-    long long ticks = 0;
-    std::istringstream lines(listing);
-    for (std::string line; std::getline(lines, line);) {
-        const std::string_view text(line);
-        if (text.starts_with("#tb 0:")) {
-            const std::string_view rate = text.substr(6);
-            const std::size_t slash = rate.find('/');
-            const std::optional<long long> numerator = python_int(rate.substr(0, slash));
-            const std::optional<long long> denominator =
-                slash == std::string_view::npos ? std::nullopt : python_int(rate.substr(slash + 1));
-            if (numerator && denominator && *denominator > 0) {
-                time_base = static_cast<double>(*numerator) / static_cast<double>(*denominator);
-            }
-        } else if (text.starts_with("0,")) {
-            const std::size_t dts_end = text.find(',', 2);
-            const std::size_t pts_end = dts_end == std::string_view::npos ? dts_end : text.find(',', dts_end + 1);
-            if (pts_end != std::string_view::npos) {
-                const std::optional<long long> dts = python_int(text.substr(2, dts_end - 2));
-                const std::optional<long long> pts = python_int(text.substr(dts_end + 1, pts_end - dts_end - 1));
-                if (dts && pts) {
-                    ticks = std::max(ticks, *pts - *dts);
-                }
-            }
-        }
-    }
     // A file FFmpeg cannot read this way (0) is not read again either.
-    const double lead = static_cast<double>(ticks) * time_base;
+    const double lead = keyframe_lead_from_listing(listing);
     const std::lock_guard lock(mutex);
     leads.emplace(key, lead);
     return lead;
