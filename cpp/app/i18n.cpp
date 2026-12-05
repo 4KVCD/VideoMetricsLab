@@ -475,6 +475,8 @@ const char* const templates[] = {
     "Built-in VMAF model is missing: {path}",
     "Unsupported analysis result format version: {version}",
     "Could not save settings: {error}",
+    "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved "
+    "over until VideoMetricsLab is started again",
     "{tool} could not be run ({error}).",
     "not found",
     "exited with code {code}",

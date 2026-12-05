@@ -45,7 +45,8 @@ public:
 };
 
 // The settings `profile` asks for. Throws SettingsUnreadable for a --settings
-// file that is not there or not JSON. Only the profile's own are read as the
+// file that is not there or not JSON, and for the profile's own settings.json
+// there but not opened (Settings::unopened). Only the profile's own are read as the
 // window reads them (Settings::load, which makes its folder).
 ChosenSettings choose_settings(const ProfileArguments& profile);
 

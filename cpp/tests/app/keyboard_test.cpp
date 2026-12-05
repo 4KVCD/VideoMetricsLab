@@ -23,8 +23,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
+#include "app_dialog.h"
 #include "dev_tools.h"
 #include "keyboard.h"
 #include "main_window.h"
@@ -1170,8 +1172,7 @@ TEST(Keyboard, TabLeavesATimeBoxAtOnce) {
 }
 
 // Enter presses a button the keys moved to, as Space does; after a click
-// Enter is left alone (nothing shows where the focus is), and a dialog's
-// buttons keep Qt's own Enter, its default button's.
+// Enter is left alone (nothing shows where the focus is).
 TEST(Keyboard, EnterPressesAButtonTheKeysMovedTo) {
     keyboard::install();
     QWidget window;
@@ -1197,6 +1198,51 @@ TEST(Keyboard, EnterPressesAButtonTheKeysMovedTo) {
     QTest::keyClick(second, Qt::Key_Return);
     QApplication::processEvents();
     EXPECT_EQ(pressed, 1);
+}
+
+// In a dialog too, as on Windows: Tab to Cancel, beside the default button
+// Import, and Enter cancels; it imported (the default's) with the ring on
+// Cancel. With no ring (the focus put there otherwise, as after a click),
+// Enter is the default button's still.
+TEST(Keyboard, EnterInADialogPressesTheButtonTheKeysMovedTo) {
+    keyboard::install();
+    Message message;
+    message.title = QStringLiteral("Import settings");
+    message.text = QStringLiteral("Import?");
+    message.buttons = {{QStringLiteral("Import"), MessageButton::Role::primary},
+                       {QStringLiteral("Cancel"), MessageButton::Role::plain}};
+    message.default_button = 0;
+    for (const bool ringed : {true, false}) {
+        std::optional<int> answered;
+        QPointer<AppDialog> dialog =
+            message_dialog(nullptr, message, [&answered](const MessageAnswer& answer) { answered = answer.button; });
+        dialog->show();
+        dialog->activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(dialog));
+        QPushButton* cancel = nullptr;
+        for (QPushButton* button : dialog->findChildren<QPushButton*>()) {
+            if (button->text() == QStringLiteral("Cancel")) {
+                cancel = button;
+            }
+        }
+        ASSERT_NE(cancel, nullptr);
+        ASSERT_NE(QApplication::focusWidget(), cancel);  // on the default, Import
+        if (ringed) {
+            QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
+            ASSERT_EQ(QApplication::focusWidget(), cancel);
+            EXPECT_TRUE(keyboard::focus_visible());
+        } else {
+            keyboard::set_focus_visible(false);
+            cancel->setFocus(Qt::OtherFocusReason);
+            ASSERT_EQ(QApplication::focusWidget(), cancel);
+            EXPECT_FALSE(keyboard::focus_visible());
+        }
+        QTest::keyClick(cancel, Qt::Key_Return);
+        QApplication::processEvents();
+        EXPECT_EQ(answered, ringed ? 1 : 0) << (ringed ? "ringed" : "not ringed");
+        delete dialog.data();
+    }
+    keyboard::set_focus_visible(false);
 }
 
 // An arrow a panel takes for itself (Video Compare's switch the test

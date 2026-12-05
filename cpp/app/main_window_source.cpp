@@ -63,13 +63,13 @@ QString MainWindow::shown_source_path() const {
     return rows_.reference() ? text_of(rows_.reference()->path) : QString();
 }
 
-void MainWindow::on_source_path_entered() {
+bool MainWindow::on_source_path_entered(bool asked) {
     // A path typed or pasted into the reference box, read when Enter is
     // pressed or the box is left. Quotes, as Explorer's "Copy as path" puts
     // them, are taken off. Not as the window closes: the focus leaves the box
     // as it hides, and a reading started then would outlive the window.
     if (run_active_ || closing_ || source_edit_->isReadOnly()) {
-        return;
+        return true;
     }
     QString text = source_edit_->text().trimmed();
     while (text.startsWith('"')) {
@@ -83,23 +83,25 @@ void MainWindow::on_source_path_entered() {
     // Compared as paths (c:/v.mkv is the same file as C:/V.MKV).
     if (text.isEmpty() || (!shown.isEmpty() && same_path(path_of(text), path_of(shown)))) {
         source_edit_->setText(shown);
-        return;
+        return true;
     }
     if (source_reading_ && same_path(path_of(text), *source_reading_)) {
-        return;  // already being read: editingFinished comes for Enter and again for leaving the box
+        return true;  // already being read: editingFinished comes for Enter and again for leaving the box
     }
     const std::filesystem::path path = path_of(text);
     if (!QFileInfo(text).isFile()) {
         // Applied on Enter only. Leaving the box, say for another program to
         // copy the rest of the path, keeps what was typed.
-        if (source_edit_->hasFocus()) {
+        if (asked || source_edit_->hasFocus()) {
             source_edit_->setText(shown_source_path());
             notify_failed(app::tr("No such video: {file}", {{"file", QFileInfo(text).fileName()}}),
                           app::tr("There is no file at {path}.", {{"path", text}}));
+            return false;
         }
-        return;
+        return true;
     }
     choose_source(path);
+    return true;
 }
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {

@@ -8,12 +8,17 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
 #include <thread>
 
 #include "i18n.h"
 #include "main_window.h"
 #include "settings_panel.h"
 #include "test_session.h"
+#include "vml/settings.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -64,6 +69,66 @@ MainWindow* WindowCloseUnseen::window_ = nullptr;
 double WindowCloseUnseen::now_ = 1000.0;
 std::atomic<bool> WindowCloseUnseen::started_ = false;
 std::atomic<bool> WindowCloseUnseen::released_ = false;
+
+// Remember last open videos on: a close while they are still being
+// reopened or read keeps them. The window built outside the test's time;
+// the settings file the close saves is put back as it was, for the other
+// windows' tests.
+class WindowCloseRemembered : public ::testing::Test {
+protected:
+    static void SetUpTestSuite() {
+        std::ifstream file(Settings::file(), std::ios::binary);
+        saved_ = file ? std::optional(std::string(std::istreambuf_iterator<char>(file), {})) : std::nullopt;
+        Settings settings = Settings::load();
+        settings.remember_window_size = false;
+        settings.remember_window_position = false;
+        settings.remember_videos = false;  // none looked for: the test sets the look-up as under way
+        window_ = new MainWindow(settings, test_session());
+        window_->show();
+        QApplication::processEvents();
+        window_->settings_.remember_videos = true;
+    }
+    static void TearDownTestSuite() {
+        delete window_;
+        window_ = nullptr;
+        if (saved_) {
+            std::ofstream(Settings::file(), std::ios::binary) << *saved_;
+        } else {
+            std::error_code ignored;
+            std::filesystem::remove(Settings::file(), ignored);
+        }
+    }
+    static void store_with_reference_read(const char* path) {
+        window_->source_reading_ = std::filesystem::path(path);
+        window_->store_open_videos();
+        window_->source_reading_.reset();
+    }
+    static void close_while_looked_for() {
+        window_->open_videos_restoring_ = true;  // as restore_open_videos leaves it until its thread answers
+        window_->close();
+    }
+    static Settings& settings() { return window_->settings_; }
+    static MainWindow* window_;
+    static std::optional<std::string> saved_;
+};
+
+MainWindow* WindowCloseRemembered::window_ = nullptr;
+std::optional<std::string> WindowCloseRemembered::saved_;
+
+// A: the remembered videos still being looked for (a share slow to answer),
+// the window empty meanwhile: closed, they were saved as none. B: a
+// reference still being read is remembered, not left out.
+TEST_F(WindowCloseRemembered, ClosingAsTheVideosAreReopenedKeepsThem) {
+    store_with_reference_read("Y:/clips/other.mkv");
+    EXPECT_EQ(settings().remembered_reference, "Y:/clips/other.mkv");
+    settings().remembered_reference = "Y:/clips/reference.mkv";
+    settings().remembered_tests = {"Y:/clips/crf20.mkv", "Y:/clips/crf22.mkv"};
+
+    close_while_looked_for();
+    QTRY_VERIFY_WITH_TIMEOUT(!window_->isVisible(), 10000);
+    EXPECT_EQ(settings().remembered_reference, "Y:/clips/reference.mkv");
+    EXPECT_EQ(settings().remembered_tests, (std::vector<std::string>{"Y:/clips/crf20.mkv", "Y:/clips/crf22.mkv"}));
+}
 
 namespace {
 

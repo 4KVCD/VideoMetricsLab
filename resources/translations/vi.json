@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "Thiếu mô hình VMAF đi kèm: {path}",
   "Unsupported analysis result format version: {version}": "Không hỗ trợ phiên bản định dạng kết quả phân tích: {version}",
   "Could not save settings: {error}": "Không lưu được cài đặt: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "Không đọc được settings.json khi khởi động VideoMetricsLab: đang dùng giá trị mặc định, và tệp sẽ không bị ghi đè cho đến khi VideoMetricsLab được khởi động lại",
   "{tool} could not be run ({error}).": "Không chạy được {tool} ({error}).",
   "not found": "không tìm thấy",
   "exited with code {code}": "thoát với mã {code}",

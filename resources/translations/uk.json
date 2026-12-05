@@ -981,6 +981,7 @@
   "Built-in VMAF model is missing: {path}": "Вбудована модель VMAF відсутня: {path}",
   "Unsupported analysis result format version: {version}": "Непідтримувана версія формату результатів аналізу: {version}",
   "Could not save settings: {error}": "Не вдалося зберегти налаштування: {error}",
+  "settings.json could not be read as VideoMetricsLab started: the defaults are used, and it is not saved over until VideoMetricsLab is started again": "Не вдалося прочитати settings.json під час запуску VideoMetricsLab: використовуються типові значення, і файл не буде перезаписано до наступного запуску VideoMetricsLab",
   "{tool} could not be run ({error}).": "Не вдалося запустити {tool} ({error}).",
   "not found": "не знайдено",
   "exited with code {code}": "завершився з кодом {code}",

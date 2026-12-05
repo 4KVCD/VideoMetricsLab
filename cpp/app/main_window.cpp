@@ -84,6 +84,29 @@ namespace {
 
 const app_log::Logger logger("vml.main_window");
 
+// Into `options`, each of the defaults Settings give (take_default_routes,
+// take_default_metrics: a field added there is added here) that changed
+// from `was` to `now`.
+void take_changed_defaults(VmafOptions& options, const VmafOptions& was, const VmafOptions& now) {
+    const auto take = [&](auto member) {
+        if (!(was.*member == now.*member)) {
+            options.*member = now.*member;
+        }
+    };
+    take(&VmafOptions::gpu_decode);
+    take(&VmafOptions::vmaf_on_gpu);
+    take(&VmafOptions::cambi_on_gpu);
+    take(&VmafOptions::ciede2000_on_gpu);
+    take(&VmafOptions::ms_ssim_on_gpu);
+    take(&VmafOptions::vship_build);
+    take(&VmafOptions::extra_features);
+    for (const std::string_view key : switched_metrics()) {
+        if (was.metric_enabled(key) != now.metric_enabled(key)) {
+            options.set_metric_enabled(key, now.metric_enabled(key));
+        }
+    }
+}
+
 // The window's size where none was saved: 1440x900, at most 90 % of the
 // screen's room (a 1080p laptop at 150 % has about 1280x690 of it, where
 // 1440x900 opened past its edges). The least size (1070x650) still holds.
@@ -289,6 +312,7 @@ MainWindow::MainWindow(Settings settings, Session& session)
     // Each video's own settings; the Options panel shows and edits the
     // selected rows' settings, and there is no one global setting.
     default_options_ = options_from_settings();
+    settings_options_ = default_options_;
     default_extra_metric_keys_ = settings_.default_extra_metrics();
     hidden_metrics_ = hidden_metrics_of(settings_);
 
@@ -373,6 +397,11 @@ MainWindow::MainWindow(Settings settings, Session& session)
     // tools Settings name now.
     restore_open_videos();
     on_table_selection_changed();
+    if (!settings_.unopened.empty()) {
+        // Read as the defaults, and not saved over (Settings::load): said, as
+        // each save refused is after this.
+        notify_failed(tr_message(QString::fromStdString(settings_.unopened)));
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -586,7 +615,13 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         settings_.window_height = normal.height();
     }
     if ((keep_window || settings_.remember_videos) && !restart_for_import_) {
-        store_open_videos();
+        // Not while the videos open last time are still being looked for
+        // (restore_open_videos), with none of the window's own: the list
+        // remembered stands, not an empty one.
+        const bool still_reopening = open_videos_restoring_ && rows_.empty() && !rows_.reference() && !source_reading_;
+        if (!still_reopening) {
+            store_open_videos();
+        }
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
     if (restart_on_close_) {
@@ -646,7 +681,9 @@ void MainWindow::store_open_videos() {
     if (!settings_.remember_videos) {
         return;
     }
-    settings_.remembered_reference = shown_source_path().toStdString();
+    // A reference still being read is the one chosen: kept as it is.
+    settings_.remembered_reference =
+        source_reading_ ? platform::path_text(*source_reading_) : shown_source_path().toStdString();
     settings_.remembered_tests.clear();
     for (const std::shared_ptr<RowData>& row : rows_) {
         const std::string path = platform::path_text(row->path);
@@ -1993,7 +2030,13 @@ VmafOptions MainWindow::options_from_settings() const {
 
 void MainWindow::on_default_settings_changed() {
     use_saved_scores_settings();  // also during a run: a save then reads them
-    default_options_ = options_from_settings();
+    // Only what the settings changed: the rest of what new rows start with
+    // is the choices last made in Options (the VMAF model, the subsample,
+    // the scaler...), which no setting holds and any Settings edit, or the
+    // title bar's theme, reset.
+    const VmafOptions now = options_from_settings();
+    take_changed_defaults(default_options_, settings_options_, now);
+    settings_options_ = now;
     default_extra_metric_keys_ = settings_.default_extra_metrics();
     // Unlike the other defaults, film grain's is for every video without a
     // choice of its own, not only new ones: until then it is to be asked.

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <optional>
 #include <set>
@@ -371,10 +372,13 @@ struct Settings {
     // The saved settings: defaults for a missing or unreadable file, and
     // for each value of the wrong type (that setting alone); unknown keys
     // are ignored. Reading makes the settings folder if it is missing, as
-    // the Python app did.
+    // the Python app did. A file there that can't be opened (held by another
+    // program without sharing, no access) is tried again for `patience`,
+    // then the defaults are used with `unopened` set: never saved over.
     static Settings load();
     // load() from a given file, for tests.
-    static Settings load_from(const std::filesystem::path& file);
+    static Settings load_from(const std::filesystem::path& file,
+                              std::chrono::milliseconds patience = std::chrono::seconds(1));
     // load_from() for a file the user named (the command line's --settings),
     // which must be there and be JSON: throws std::runtime_error saying why
     // not, where load_from() would take the defaults. Writes nothing.
@@ -421,6 +425,12 @@ struct Settings {
     // default_compute_<key> setting, or nullptr for a key with none.
     bool* default_compute(std::string_view key);
     const bool* default_compute(std::string_view key) const;
+
+    // Not a setting (not saved): set by load() when settings.json was there
+    // but could not be opened, saying so. The defaults are used for the
+    // session, and save() refuses to write them over the file, which still
+    // holds the user's settings. Empty: read, or not there.
+    std::string unopened;
 };
 
 // The settings that hold a notification service's key, or a URL or header

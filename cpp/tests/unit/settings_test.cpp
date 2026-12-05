@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <chrono>
+#include <optional>
 
 #include <filesystem>
 #include <fstream>
@@ -18,6 +20,12 @@
 #include "vml/app_log.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#endif
 
 namespace vml {
 namespace {
@@ -387,6 +395,43 @@ TEST(Settings, SavesSettingsJsonAsThePythonAppDoes) {
         ++saved;
     }
     EXPECT_GT(saved, 0);
+}
+
+// A settings.json there that can't be opened (held by another program
+// without sharing, as a backup may hold it) was read as missing: the
+// defaults, saved over the user's settings at the next save. Now it is the
+// defaults with `unopened` said, and never saved over. One not there is the
+// defaults, saved, as before.
+TEST(Settings, OneThereButNotOpenedIsNeverSavedOver) {
+    const test::Folder folder;
+    const std::filesystem::path file = folder / "settings.json";
+    const std::string text = R"({"theme": "light", "language": "de"})";
+    std::ofstream(file, std::ios::binary) << text;
+#ifdef _WIN32
+    int held = -1;
+    ASSERT_EQ(_wsopen_s(&held, file.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    const Settings settings = Settings::load_from(file, std::chrono::milliseconds(0));
+    std::optional<std::string> refused = settings.save_to(file);
+    _close(held);
+#else
+    const std::filesystem::path folder_named = folder / "folder" / "settings.json";  // there, and no file to open
+    std::filesystem::create_directories(folder_named);
+    const Settings settings = Settings::load_from(folder_named, std::chrono::milliseconds(0));
+    std::optional<std::string> refused = settings.save_to(file);
+#endif
+    EXPECT_FALSE(settings.unopened.empty());
+    EXPECT_EQ(settings.theme, Settings::defaults().theme);
+    ASSERT_TRUE(refused.has_value());
+    EXPECT_TRUE(refused->starts_with("Could not save settings: settings.json could not be read")) << *refused;
+    refused = settings.save_to(file);  // no longer held: still not saved over
+    EXPECT_TRUE(refused.has_value());
+    EXPECT_EQ(platform::read_file(file), text);
+    EXPECT_EQ(Settings::load_from(file).language, "de");
+
+    const std::filesystem::path missing = folder / "missing" / "settings.json";
+    const Settings fresh = Settings::load_from(missing, std::chrono::milliseconds(0));
+    EXPECT_TRUE(fresh.unopened.empty());
+    EXPECT_EQ(fresh.save_to(missing), std::nullopt);
 }
 
 // The settings can hold Settings > Notifications' keys as plain text (on

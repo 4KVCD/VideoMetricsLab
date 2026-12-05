@@ -185,6 +185,16 @@ void same_label_width(std::initializer_list<QFormLayout*> forms) {
     }
 }
 
+// A Lead box's text: with a colon or a decimal point a time (roughly where), else frames.
+bool lead_is_time(const QString& text) {
+    return text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','));
+}
+
+// Whether a Lead box's text reads: frames, or a time FrameControls::parse_time reads.
+bool lead_reads(const QString& text) {
+    return !lead_is_time(text) || FrameControls::parse_time(text.trimmed()).has_value();
+}
+
 }  // namespace
 
 OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* parent)
@@ -344,20 +354,14 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     source_lead_spin = new QLineEdit;
     test_lead_spin = new QLineEdit;
     static const QRegularExpression lead_form(
-        QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:)?\d{1,2}:[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
+        QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:[0-5]?\d|\d{1,2}):[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
     for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
         edit->setValidator(new QRegularExpressionValidator(lead_form, edit));
         edit->setPlaceholderText(QStringLiteral("0"));
         edit->setMaximumWidth(edit->fontMetrics().horizontalAdvance(QStringLiteral("0:00:00.000")) + 24);
     }
-    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected).
     for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
-        connect(edit, &QLineEdit::editingFinished, this, [this, edit] {
-            if (edit->isModified()) {
-                edit->setModified(false);
-                emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
-            }
-        });
+        connect(edit, &QLineEdit::editingFinished, this, [this, edit] { commit_lead(edit); });
     }
     auto* lead_row = new FlowLayout;
     auto* source_lead = new QHBoxLayout;
@@ -736,6 +740,20 @@ void OptionsPanel::commit_typed_values() {
     for (QAbstractSpinBox* box : findChildren<QAbstractSpinBox*>()) {
         box->interpretText();
     }
+    // The leads are text boxes, applied as they are left: one still being
+    // typed in (F5, which leaves the focus where it is) is applied now.
+    commit_lead(source_lead_spin);
+    commit_lead(test_lead_spin);
+}
+
+void OptionsPanel::commit_lead(QLineEdit* edit) {
+    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected). Nor a time
+    // that does not read (read_lead would take it as no lead, and clear the row's).
+    if (!edit->isModified() || !edit->hasAcceptableInput() || !lead_reads(edit->text())) {
+        return;
+    }
+    edit->setModified(false);
+    emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
 }
 
 void OptionsPanel::show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected) {
@@ -975,7 +993,7 @@ VmafOptions OptionsPanel::read_options() const {
         const QString text = edit->text().trimmed();
         frames = 0;
         near = 0.0;
-        if (text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','))) {
+        if (lead_is_time(text)) {
             near = std::max(0.0, FrameControls::parse_time(text).value_or(0.0));
         } else {
             frames = std::max(0LL, text.toLongLong());

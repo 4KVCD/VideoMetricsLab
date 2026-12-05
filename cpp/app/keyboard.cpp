@@ -2,7 +2,6 @@
 
 #include <QAbstractButton>
 #include <QApplication>
-#include <QDialog>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
@@ -376,8 +375,10 @@ private:
         update_rings();
     }
 
-    // Enter on a focused button presses it, as Space does. Not in a dialog,
-    // where Enter is its default button's (Qt's own, as on Windows).
+    // Enter on a focused button presses it, as Space does, in a dialog too
+    // (as on Windows, where Enter presses the button with the focus): only
+    // while the ring shows, so after a click, or with the focus on a box,
+    // Enter stays the dialog's default button's (Qt's own).
     static bool press_with_enter(const QKeyEvent& key) {
         if ((key.key() != Qt::Key_Return && key.key() != Qt::Key_Enter) ||
             (key.modifiers() & ~Qt::KeypadModifier) != Qt::NoModifier || key.isAutoRepeat()) {
@@ -385,8 +386,7 @@ private:
         }
         auto* button = qobject_cast<QAbstractButton*>(QApplication::focusWidget());
         if (button == nullptr || !button->isEnabled() ||
-            (qobject_cast<QPushButton*>(button) == nullptr && qobject_cast<QToolButton*>(button) == nullptr) ||
-            qobject_cast<QDialog*>(button->window()) != nullptr) {
+            (qobject_cast<QPushButton*>(button) == nullptr && qobject_cast<QToolButton*>(button) == nullptr)) {
             return false;
         }
         button->click();  // pressed, then clicked: a button opening a panel on its press opens it

@@ -247,6 +247,7 @@ public:
 private:
     friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
     friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
+    friend class WindowCloseRemembered;  // a close as the remembered videos are reopened (tests/app)
 
     // What the panels ask of the window (main_window_hosts.h): one adapter
     // per panel, all made before the panels (hosts_).
@@ -411,7 +412,10 @@ private:
     void on_browse_source();
     void choose_source(const std::filesystem::path& path);
     QString shown_source_path() const;
-    void on_source_path_entered();
+    // A path typed into the reference box read as the reference (Enter, or
+    // the box left; `asked`: as Enter, by Calculate metrics). False where it
+    // is no file, which was then said.
+    bool on_source_path_entered(bool asked = false);
     QString video_dialog_dir(const QString& kind) const;
     void remember_video_dir(const QString& kind, const std::filesystem::path& path);
     void start_source_probe(const std::filesystem::path& path);
@@ -1086,6 +1090,9 @@ private:
     // What a newly added row starts with: each row's own settings are edited
     // in the Options panel.
     VmafOptions default_options_;
+    // What Settings gave default_options_ last (options_from_settings): an
+    // edit there changes only what it changed (on_default_settings_changed).
+    VmafOptions settings_options_;
     std::set<std::string> default_extra_metric_keys_;
     std::set<std::string> hidden_metrics_;
 
