@@ -1035,12 +1035,16 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
     const auto count = [](const std::optional<long long>& value) {
         return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
     };
-    return {{"scored_pairs", short_of->scored_pairs},
-            {"length_frames", short_of->length_frames},
-            {"source_frames", count(short_of->source_frames)},
-            {"test_frames", count(short_of->test_frames)},
-            {"source_length", count(short_of->source_length)},
-            {"test_length", count(short_of->test_length)}};
+    nlohmann::json saved = {{"scored_pairs", short_of->scored_pairs},
+                            {"length_frames", short_of->length_frames},
+                            {"source_frames", count(short_of->source_frames)},
+                            {"test_frames", count(short_of->test_frames)},
+                            {"source_length", count(short_of->source_length)},
+                            {"test_length", count(short_of->test_length)}};
+    if (short_of->counts_refused) {
+        saved["counts_refused"] = true;  // only where it is: a verdict saved before it has none
+    }
+    return saved;
 }
 
 std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved) {
@@ -1052,9 +1056,13 @@ std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved) {
         const nlohmann::json value = saved.value(key, nlohmann::json());
         return value.is_number_integer() ? std::optional(value.get<long long>()) : std::nullopt;
     };
-    return FramesShort{saved["scored_pairs"].get<long long>(), saved["length_frames"].get<long long>(),
-                       count("source_frames"), count("test_frames"), count("source_length"),
-                       count("test_length")};
+    return FramesShort{.scored_pairs = saved["scored_pairs"].get<long long>(),
+                       .length_frames = saved["length_frames"].get<long long>(),
+                       .source_frames = count("source_frames"),
+                       .test_frames = count("test_frames"),
+                       .source_length = count("source_length"),
+                       .test_length = count("test_length"),
+                       .counts_refused = saved.value("counts_refused", nlohmann::json()) == nlohmann::json(true)};
 }
 
 void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,

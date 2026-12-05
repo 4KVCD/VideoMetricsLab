@@ -53,7 +53,7 @@ struct RunJob {
 };
 
 // A result answered by saved scores alone whose frames are not counted
-// (frame_pairing.h: frames_short set, not counted()), and where it is saved
+// (frame_pairing.h: frames_short set, to_count()), and where it is saved
 // again once they are: none for a run that saves nothing.
 struct SavedRun {
     std::shared_ptr<const ComparisonResult> result;

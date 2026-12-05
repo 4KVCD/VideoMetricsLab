@@ -234,6 +234,32 @@ std::optional<std::string> short_comparison(long long expected, long long compar
 // known (no `last_end`, or no end): no.
 bool runs_to_its_length(std::optional<double> last_end, double stated_end, double fps);
 
+// Why `compared` pairs from frame `first_frame` (counted as short_comparison
+// counts them) are too few for the frames the videos' files hold, where
+// they state them (trusted_frame_count): `source_frames`, and
+// `test_frames` unless `has_test` is false (a resolution test, made from the
+// reference). The pairs, from the first, end with the video that runs out
+// first (the test video's frames moved by `test_shift`, FrameRange::
+// test_shift): fewer than that, and a decoder gave no picture for some
+// frames the file holds, a damaged file. Nothing where they are enough, or
+// a count is not stated.
+std::optional<std::string> short_of_its_frames(long long compared, long long first_frame, double fps, int step,
+                                               long long test_shift, std::optional<long long> source_frames,
+                                               std::optional<long long> test_frames, bool has_test);
+
+// short_of_its_videos' decision, its reads of the files given: `stated_frames(test)`, the count a file states
+// (trusted_frame_count), `runs_to_its_end(test)`, whether its last frame comes at its stated end (nothing: not
+// known, its probe read nothing). A shortfall against counts both files state is the damaged-file refusal
+// whatever the ends say; without one, only a video read to end early is cut short (short_comparison's reason),
+// and the rest gaps (nothing).
+struct ShortRunChecks {
+    std::function<std::optional<long long>(bool test)> stated_frames;
+    std::function<std::optional<bool>(bool test)> runs_to_its_end;
+};
+std::optional<std::string> short_run_reason(long long expected, long long compared, long long first_frame, double fps,
+                                            int step, const FrameRange& range, bool to_the_end, bool has_test,
+                                            const ShortRunChecks& checks);
+
 // short_comparison, for a run of `range` of `source` and, unless null,
 // `distorted`: where the range is their whole (from the first frame to the
 // end), unless both run to their stated lengths (last_frame_end, read only
@@ -241,7 +267,12 @@ bool runs_to_its_length(std::optional<double> last_end, double stated_end, doubl
 // frame rate (an encode that dropped frames, or kept a source's gaps), not
 // an end cut off: the run stands, and its frame pairing (frame_pairing.h)
 // says whether its pairs are in step. Estimated from the length, such a
-// video's frames are too many: Matroska states no count.
+// video's frames are too many: Matroska states no count. Before that, where
+// the frames both files state they hold are more than were compared
+// (short_of_its_frames): a damaged file, whose decoder gave no picture for
+// some, refused whatever its end looks like (short_run_reason). Where a file
+// states no count it is not read through here: the frame pairing's count
+// (with Settings::check_frame_counts) tells after the run.
 std::optional<std::string> short_of_its_videos(long long expected, long long compared, long long first_frame,
                                                double fps, int step, const FrameRange& range,
                                                const VideoInfo& source, const VideoInfo* distorted,

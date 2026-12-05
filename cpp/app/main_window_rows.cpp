@@ -135,6 +135,16 @@ bool sort_less(const SortKey& a, const SortKey& b) {
 // (counted) that it is. Calculate metrics leaves a finished video as it is,
 // so the note names the menu's command that calculates it again.
 QString row_frames_short_note(const FramesShort& short_of) {
+    if (short_of.undecoded()) {
+        return app::tr(
+            "Only {compared:,} frames were compared, but this video has {test:,} frames and the "
+            "reference has {source:,}. No picture could be decoded for some frames of one of them, "
+            "which may be damaged (a copy or download with errors). From the first such frame, each "
+            "frame is compared with the wrong reference frame, so every score after that point is wrong.",
+            {{"compared", short_of.scored_pairs},
+             {"source", *short_of.source_frames},
+             {"test", *short_of.test_frames}});
+    }
     if (short_of.counted() && short_of.different_lengths()) {
         return app::tr("This video has {test:,} frames for a length that should have {test_length:,}, and the "
                               "reference has {source:,} for {source_length:,}. The one with fewer frames is missing "
@@ -155,6 +165,15 @@ QString row_frames_short_note(const FramesShort& short_of) {
                               "happens when frames are duplicated or dropped during encoding. Encoding with a "
                               "variable frame rate that matches the source avoids it.",
                               {{"source", *short_of.source_frames}, {"test", *short_of.test_frames}});
+    }
+    if (short_of.counts_refused) {
+        return app::tr(
+            "This video may be out of sync with the reference. Only {compared:,} frames were "
+            "compared, but videos of this length should have {length:,}. If the scores drop suddenly "
+            "partway through and stay low, this is the likely cause. Their frames were counted, but a "
+            "count was far above what its video's length holds (an interlaced video's fields, say), so "
+            "the counts can't tell.",
+            {{"compared", short_of.scored_pairs}, {"length", short_of.length_frames}});
     }
     // The setting and the command by the names the window shows them under
     const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " + app::tr("Reading videos") +

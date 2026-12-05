@@ -79,14 +79,32 @@ std::optional<long long> ranged_pairs(const ComparisonResult& result) {
     return pairs;
 }
 
+// Whether each frame metric scored one frame alone, which shows no step.
+bool one_frame_scored(const ComparisonResult& result) {
+    bool any = false;
+    for (const std::string& key : result.metric_results.keys()) {
+        const FrameMetricResult* metric = result.metric_results.frame(key);
+        if (metric == nullptr || metric->frame.empty()) {
+            continue;
+        }
+        if (metric->frame.size() > 1) {
+            return false;
+        }
+        any = true;
+    }
+    return any;
+}
+
 }  // namespace
 
 bool FramesShort::different_lengths() const {
     return source_length && test_length && std::llabs(*source_length - *test_length) > 1;
 }
 
+bool FramesShort::undecoded() const { return counted() && scored_pairs + 1 < std::min(*source_frames, *test_frames); }
+
 bool FramesShort::in_step() const {
-    if (!counted()) {
+    if (!counted() || undecoded()) {
         return false;
     }
     if (*source_frames == *test_frames) {
@@ -101,7 +119,7 @@ bool FramesShort::in_step() const {
     return other_lacks >= fewer_lacks;
 }
 
-long long scored_frame_pairs(const ComparisonResult& result) {
+long long scored_frame_pairs(const ComparisonResult& result, int step) {
     long long reach = 0;
     for (const std::string& key : result.metric_results.keys()) {
         const FrameMetricResult* metric = result.metric_results.frame(key);
@@ -109,19 +127,19 @@ long long scored_frame_pairs(const ComparisonResult& result) {
             continue;
         }
         const std::vector<int>& frames = metric->frame;
-        const long long step = frames.size() > 1 ? std::max(1, frames[1] - frames[0]) : 1;
-        reach = std::max(reach, frames.back() + step);
+        const long long own_step = frames.size() > 1 ? std::max(1, frames[1] - frames[0]) : std::max(1, step);
+        reach = std::max(reach, frames.back() + own_step);
     }
     return reach;
 }
 
-std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end) {
+std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& result, bool to_the_end, int step) {
     if (!to_the_end || result.resample_target) {
         return std::nullopt;
     }
     const long long source = length_frames(result.source_info);
     const long long test = length_frames(result.distorted_info);
-    const long long pairs = scored_frame_pairs(result);
+    const long long pairs = scored_frame_pairs(result, step);
     if (source <= 0 || test <= 0 || pairs <= 0) {
         return std::nullopt;
     }
@@ -129,7 +147,7 @@ std::optional<FramesShort> frames_short_of_lengths(const ComparisonResult& resul
     if (shorter - pairs < 2) {
         return std::nullopt;
     }
-    return FramesShort{pairs, shorter, std::nullopt, std::nullopt, source, test};
+    return FramesShort{.scored_pairs = pairs, .length_frames = shorter, .source_length = source, .test_length = test};
 }
 
 FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& source, const VideoInfo& test,
@@ -139,17 +157,24 @@ FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& sou
         std::async(std::launch::async, [&count, &source] { return count(source); });
     const std::optional<long long> test_frames = count(test);
     const std::optional<long long> source_frames = source_count.get();
-    const auto plausible = [](const std::optional<long long>& counted, const VideoInfo& video) {
-        const long long expected = length_frames(video);
-        return counted && *counted > 0 &&
-               std::llabs(*counted - expected) <= std::max(10LL, static_cast<long long>(expected / 100));
-    };
-    if (!plausible(source_frames, source) || !plausible(test_frames, test)) {
-        return short_of;
+    if (!source_frames || !test_frames) {
+        return short_of;  // not counted: asked again at the next run
     }
+    // A count below what the length holds is what is looked for (a variable
+    // frame rate's gaps, frames dropped); one far above it is of something
+    // else (an interlaced video's fields).
+    const auto plausible = [](long long counted, const VideoInfo& video) {
+        const long long expected = length_frames(video);
+        return counted > 0 && counted <= expected + std::max(10LL, static_cast<long long>(expected / 100));
+    };
     FramesShort counted = short_of;
+    if (!plausible(*source_frames, source) || !plausible(*test_frames, test)) {
+        counted.counts_refused = true;
+        return counted;
+    }
     counted.source_frames = source_frames;
     counted.test_frames = test_frames;
+    counted.counts_refused = false;
     return counted;
 }
 
@@ -179,6 +204,14 @@ std::string frames_short_note(const FramesShort& short_of) {
                "its length than the other, so its missing frames can be gaps both videos share: nothing suggests "
                "they are out of sync.";
     }
+    if (short_of.undecoded()) {
+        return "Only " + with_thousands(short_of.scored_pairs) + " frames were compared, but this video has " +
+               with_thousands(*short_of.test_frames) + " frames and the reference has " +
+               with_thousands(*short_of.source_frames) +
+               ". No picture could be decoded for some frames of one of them, which may be damaged (a copy or "
+               "download with errors). From the first such frame, each frame is compared with the wrong reference "
+               "frame, so every score after that point is wrong.";
+    }
     if (short_of.counted() && short_of.different_lengths()) {
         return "This video has " + with_thousands(*short_of.test_frames) + " frames for a length that should have " +
                with_thousands(*short_of.test_length) + ", and the reference " +
@@ -196,13 +229,20 @@ std::string frames_short_note(const FramesShort& short_of) {
                "happens when frames are duplicated or dropped during encoding; encoding with a variable frame rate "
                "that matches the source avoids it.";
     }
-    return "This video may be out of sync with the reference: only " + with_thousands(short_of.scored_pairs) +
-           " frames were compared, but videos of this length should have " + with_thousands(short_of.length_frames) +
-           ". If the scores drop suddenly partway through and stay low, this is the likely cause. At least one of "
-           "the files doesn't store its frame count, so to find out for sure it has to be read from start to "
-           "finish: use --frame-counts on, or in the app turn on Settings > Storage > Reading videos > Confirm "
-           "\"may be out of sync\" warnings by counting frames, then recalculate the video (right-click it > "
-           "Recalculate selected metrics).";
+    const std::string may_be =
+        "This video may be out of sync with the reference: only " + with_thousands(short_of.scored_pairs) +
+        " frames were compared, but videos of this length should have " + with_thousands(short_of.length_frames) +
+        ". If the scores drop suddenly partway through and stay low, this is the likely cause.";
+    if (short_of.counts_refused) {
+        return may_be +
+               " Their frames were counted, but a count was far above what its video's length holds (an "
+               "interlaced video's fields, say), so the counts can't tell.";
+    }
+    return may_be +
+           " At least one of the files doesn't store its frame count, so to find out for sure it has to be read "
+           "from start to finish: use --frame-counts on, or in the app turn on Settings > Storage > Reading "
+           "videos > Confirm \"may be out of sync\" warnings by counting frames, then recalculate the video "
+           "(right-click it > Recalculate selected metrics).";
 }
 nlohmann::ordered_json frame_pairing_json(const ComparisonResult& result) {
     const auto count = [](const std::optional<long long>& value) {
@@ -242,6 +282,10 @@ nlohmann::ordered_json frame_pairing_json(const ComparisonResult& result) {
     } else if (shorter <= 0) {
         status = "not_checked";
         note = "Not checked: the length of one of the videos isn't known.";
+    } else if (shorter - pairs >= 2 && one_frame_scored(result)) {
+        // A subsampled run of a video shorter than its step: how far its pairs reach can't be told
+        status = "not_checked";
+        note = "Not checked: only one frame was scored.";
     } else if (shorter - pairs >= 2) {
         status = "not_checked";
         note = "Not checked: only part of the videos was compared.";

@@ -440,6 +440,8 @@ const char* const templates[] = {
     "Only {compared} of the {expected} frames expected could be compared: one of the videos ends after {time}, "
     "though its file says it is longer. It may have been cut short: an encode that stopped early, or a copy that "
     "did not finish.",
+    "Only {compared} of the {frames} frames the videos hold could be compared: no picture could be decoded for some "
+    "of them. One of the files may be damaged: a copy or download with errors.",
     "Could not auto-detect black bars in {path}: {detail}. Choose 'None (use full frame)' for this video to "
     "continue without cropping.",
     // --- reading files, settings, tools

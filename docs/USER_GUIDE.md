@@ -556,7 +556,14 @@ have the same frames. So the app then checks the frame counts the two files
 store. MP4 files store one, and so do MKV files made by mkvmerge; files made
 by FFmpeg or HandBrake don't. If the counts differ, a **⚠** appears before
 the test video's name, and its tooltip gives both counts. If they match, the
-video is in sync and nothing is shown.
+video is in sync and nothing is shown, unless fewer frames were compared than
+both have: then no picture could be decoded for some frames of one of them (a
+damaged file, such as a copy or download with errors), the frames after it
+are out of sync, and the **⚠** says so. Where both files store their counts,
+such a run is refused before anything is saved, saying a file may be
+damaged. A count far above what a video's length holds (an interlaced
+video's fields) can't tell: the **⚠** then says the video *may* be out of
+sync and that the counts couldn't tell.
 
 If a file doesn't store its frame count, the **⚠** says the video *may* be
 out of sync, and its tooltip says how to find out: turn on **Settings >

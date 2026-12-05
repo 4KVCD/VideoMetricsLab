@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/av2_probe.h"
 #include "vml/ffmpeg_log.h"
@@ -28,6 +29,8 @@
 namespace vml {
 
 namespace {
+
+const app_log::Logger logger("vml.ffprobe");
 
 // Keys in the order ffprobe wrote them, as Python's dicts keep them: a tag
 // is found by the first key that matches.
@@ -1008,8 +1011,16 @@ std::optional<double> last_frame_end(const std::filesystem::path& path, double s
                                    format_fixed(std::max(0.0, stated_end - 10.0), 3) + "%", "-show_entries",
                                    "packet=pts_time,duration_time", "-of", "csv=p=0", text(path)});
     try {
-        return latest_packet_end(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
-    } catch (const ProbeError&) {
+        const std::string listed = run_ffprobe(command, path, std::chrono::seconds(60), cancel);
+        const std::optional<double> latest = latest_packet_end(listed);
+        if (!latest) {
+            logger.warning("The last frame of " + text(path) + " could not be read: ffprobe listed " +
+                           (listed.empty() ? std::string("no packets") : "no packet with a time") + " from " +
+                           format_fixed(std::max(0.0, stated_end - 10.0), 3) + " s");
+        }
+        return latest;
+    } catch (const ProbeError& error) {
+        logger.warning("The last frame of " + text(path) + " could not be read: " + error.what());
         return std::nullopt;
     }
 }
@@ -1023,7 +1034,8 @@ std::optional<double> video_start_time(const std::filesystem::path& path, const 
         const std::optional<double> start =
             python_float(python_strip(run_ffprobe(command, path, std::chrono::seconds(60), cancel)));
         return start && std::isfinite(*start) ? start : std::nullopt;
-    } catch (const ProbeError&) {
+    } catch (const ProbeError& error) {
+        logger.warning("The start time of " + text(path) + " could not be read: " + error.what());
         return std::nullopt;
     }
 }
@@ -1087,14 +1099,11 @@ std::string listed_packets(const std::filesystem::path& path, const std::string&
 
 }  // namespace
 
-std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
-                                             const CancelToken& cancel) {
-    std::vector<std::string> command = ffprobe_command_start(ffprobe);
-    command.insert(command.end(), {"-select_streams", "v:0", "-print_format", "json", "-show_entries",
-                                   "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:"
-                                   "format_tags=encoder,ENCODER",
-                                   text(path)});
-    const Json probe = Json::parse(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
+std::optional<long long> trusted_frame_count_in(std::string_view probe_json) {
+    const Json probe = Json::parse(probe_json, nullptr, false);
+    if (probe.is_discarded()) {
+        return std::nullopt;
+    }
     const Json* streams = member(probe, "streams");
     if (streams == nullptr || streams->empty()) {
         return std::nullopt;
@@ -1105,11 +1114,15 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
                                                       : std::optional<long long>();
     };
     const Json& stream = streams->at(0);
-    std::optional<long long> stated = count_in(stream, "nb_frames");
+    const Json* format = member(probe, "format");
+    // An MP4's (or MOV's) samples, each a picture. AVI's count includes the
+    // empty frames that stand for a variable rate's gaps, which no decoder
+    // delivers, and other containers' are not checked: not stated.
+    const bool mp4 = format != nullptr && string_member(*format, "format_name").find("mov") != std::string::npos;
+    std::optional<long long> stated = mp4 ? count_in(stream, "nb_frames") : std::nullopt;
     if (!stated || *stated <= 0) {
         stated.reset();
         // FFmpeg copies a stream's tags into what it writes as they were
-        const Json* format = member(probe, "format");
         const Json* format_tags = format != nullptr ? member(*format, "tags") : nullptr;
         if (format_tags != nullptr) {
             for (const char* key : {"encoder", "ENCODER"}) {
@@ -1129,6 +1142,18 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
             }
         }
     }
+    return stated;
+}
+
+std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
+                                             const CancelToken& cancel) {
+    std::vector<std::string> command = ffprobe_command_start(ffprobe);
+    command.insert(command.end(), {"-select_streams", "v:0", "-print_format", "json", "-show_entries",
+                                   "stream=nb_frames:stream_tags=NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:"
+                                   "format=format_name:format_tags=encoder,ENCODER",
+                                   text(path)});
+    const std::optional<long long> stated =
+        trusted_frame_count_in(run_ffprobe(command, path, std::chrono::seconds(60), cancel));
     if (!stated) {
         return std::nullopt;
     }

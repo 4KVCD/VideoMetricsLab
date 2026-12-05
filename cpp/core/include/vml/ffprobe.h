@@ -185,8 +185,15 @@ std::optional<double> length_counts_from(const VideoInfo& video, std::optional<d
 // listing of packets (csv=p=0); nothing where no packet has a time.
 std::optional<double> latest_packet_end(std::string_view listed);
 
+// The count of stored pictures stated in ffprobe's JSON of a file's first
+// video stream and its format (trusted_frame_count's probe): an MP4's or
+// MOV's samples (not AVI's, whose count includes the empty frames standing
+// for a variable rate's gaps), or Matroska's NUMBER_OF_FRAMES tag unless
+// FFmpeg wrote the file. Nothing where none can be trusted.
+std::optional<long long> trusted_frame_count_in(std::string_view probe_json);
+
 // The frames a decoder delivers from a file, from the count it states, where
-// that can be trusted: its stream's own (an MP4's samples), or Matroska's
+// that can be trusted (trusted_frame_count_in): its stream's own (an MP4's samples), or Matroska's
 // NUMBER_OF_FRAMES tag unless FFmpeg wrote the file (its encoder tag is
 // "Lavf..."; FFmpeg copies a stream's tags as they were: an encode it made
 // of a Blu-ray remux states the remux's count). Less the pictures among its

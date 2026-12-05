@@ -837,12 +837,21 @@ TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
     EXPECT_EQ(finished(job_scoring(short_frames), counts(235, 240)),
               (FramesShort{235, 240, 235, 240, 240, 240}));  // out of step
     EXPECT_TRUE(finished(job_scoring(short_frames), counts(235, 235))->in_step());
-    // A count far from what the length holds (an interlaced video's fields)
-    EXPECT_EQ(finished(job_scoring(short_frames), counts(470, 240)), uncounted);
+    // A count far above what the length holds (an interlaced video's fields):
+    // refused, and kept so (FramesShort::to_count).
+    FramesShort refused = uncounted;
+    refused.counts_refused = true;
+    EXPECT_EQ(finished(job_scoring(short_frames), counts(470, 240)), refused);
     EXPECT_EQ(counted, 6);
     EXPECT_EQ(finished(job_scoring(short_frames, 5), counts(235, 240)), std::nullopt);
     EXPECT_EQ(finished(job_scoring(every_second), counts(235, 240)), std::nullopt);
     EXPECT_EQ(counted, 6);  // neither counted
+    // A refusal saved with the same pairs is the run's too: not read again.
+    auto saved_refusal = job_scoring(short_frames);
+    saved_refusal.first.cached_result = result_with({{"psnr", short_frames}});
+    saved_refusal.first.cached_result->frames_short = refused;
+    EXPECT_EQ(finished(saved_refusal, counts(470, 240)), refused);
+    EXPECT_EQ(counted, 6);
 }
 
 // A video with perceptual metrics alone has a result made from its job, with

@@ -3265,7 +3265,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         }
         for (TestVideo& video : comparison->planner->videos) {
             // Its frames to count, or the bitrate of the part its scores are of to read (KI-31).
-            const bool to_count = video.result && video.result->frames_short && !video.result->frames_short->counted();
+            const bool to_count = video.result && video.result->frames_short && video.result->frames_short->to_count();
             const bool rate_to_read =
                 video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
             if (video.from_cache && (to_count || rate_to_read)) {

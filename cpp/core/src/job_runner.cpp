@@ -926,8 +926,9 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
             return std::nullopt;
         }
         const std::optional<FramesShort> seen =
-            frames_short_of_lengths(*result, options_.range_start == 0 && options_.range_end == 0 &&
-                                                 !options_.has_lead());
+            frames_short_of_lengths(*result,
+                                    options_.range_start == 0 && options_.range_end == 0 && !options_.has_lead(),
+                                    options_.n_subsample);
         if (!seen) {
             return std::nullopt;
         }
@@ -935,9 +936,10 @@ std::optional<FramesShort> JobRun::check_frame_pairing() {
         // Counted before, for the same pairs: the counts saved with the scores.
         if (job_.cached_result) {
             const std::optional<FramesShort>& saved = job_.cached_result->frames_short;
-            if (saved && saved->counted() && saved->scored_pairs == short_of.scored_pairs) {
+            if (saved && !saved->to_count() && saved->scored_pairs == short_of.scored_pairs) {
                 short_of.source_frames = saved->source_frames;
                 short_of.test_frames = saved->test_frames;
+                short_of.counts_refused = saved->counts_refused;  // not read again to be refused again
                 return short_of;  // with the lengths, which a verdict saved before them lacks
             }
         }
