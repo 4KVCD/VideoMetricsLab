@@ -676,6 +676,17 @@ TEST(CommandLine, GivesTheDifferenceOfTwoVideos) {
     EXPECT_EQ(difference_refusal(3), "argument --difference: needs exactly two test videos, got 3");
     EXPECT_TRUE(difference_refusal(1));
     EXPECT_FALSE(difference_refusal(2));
+    // Two files, but a file compared twice or a resolution test makes more videos: refused before the run,
+    // naming what made them (it said "a video has no result" after scoring them all).
+    CompareArguments arguments;
+    EXPECT_FALSE(difference_videos_refusal(2, arguments));
+    arguments.scale_to = "both";
+    EXPECT_FALSE(difference_videos_refusal(2, arguments));  // two files the reference's size: each once
+    EXPECT_EQ(difference_videos_refusal(4, arguments),
+              "argument --difference: needs exactly two videos, and with --scale-to both the two test videos make 4 "
+              "(leave it out to subtract them)");
+    arguments.resolution_tests = {{160, "bicubic"}};
+    EXPECT_NE(difference_videos_refusal(3, arguments)->find("--scale-to both and --resolution-test"), std::string::npos);
 
     std::vector<TestVideo> videos(2);
     for (TestVideo& video : videos) {
@@ -902,6 +913,28 @@ TEST(CommandLine, AMacRefusesAGpuMaker) {
     EXPECT_FALSE(mac_gpu_decode_refusal(std::nullopt));
 }
 #endif
+
+// --name with --batch: each video named after its own file's row, a file compared twice (--scale-to both)
+// twice, and a resolution test, which no row lists, after the reference. Videos were matched to rows by
+// position, so more videos than rows read past the rows' end (a crash).
+TEST(CommandLine, NamesEachVideoAfterItsOwnBatchRow) {
+    BatchRow first;
+    first.sequence = "seqA";
+    BatchRow second;  // no sequence: the reference's name
+    std::vector<TestVideo> videos(4);
+    videos[0].path = "a.mkv";
+    videos[0].batch_row = &first;
+    videos[1].path = "a [upscale-distorted-to-source].mkv";
+    videos[1].batch_row = &first;
+    videos[2].path = "b.mkv";
+    videos[2].batch_row = &second;
+    videos[3].path = "ref [downscale-160w-upscale].mkv";  // a resolution test
+    name_files(videos, "clips/ref.mkv", "{sequence}-{test}", NameFields{});
+    EXPECT_EQ(videos[0].file_name, "seqA-a");
+    EXPECT_EQ(videos[1].file_name, "seqA-a [upscale-distorted-to-source]");
+    EXPECT_EQ(videos[2].file_name, "ref-b");
+    EXPECT_EQ(videos[3].file_name, "ref-ref [downscale-160w-upscale]");
+}
 
 // --batch's list: the groups by reference (the same file however written), in the order their references come;
 // paths relative to the list's folder; the sequence and other cells kept; what is wrong said with the file's name.

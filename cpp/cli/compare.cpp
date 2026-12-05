@@ -1186,6 +1186,32 @@ std::optional<std::string> difference_refusal(std::size_t test_count) {
     return "argument --difference: needs exactly two test videos, got " + std::to_string(test_count);
 }
 
+std::optional<std::string> difference_videos_refusal(std::size_t video_count, const CompareArguments& arguments) {
+    if (video_count == 2) {
+        return std::nullopt;
+    }
+    std::vector<std::string> making;
+    if (arguments.scale_to == "both") {
+        making.emplace_back("--scale-to both");
+    }
+    if (arguments.film_grain == "both") {
+        making.emplace_back("--film-grain both");
+    }
+    if (!arguments.resolution_tests.empty()) {
+        making.emplace_back("--resolution-test");
+    }
+    std::string options;
+    for (std::size_t at = 0; at < making.size(); ++at) {
+        options += (at == 0 ? "" : at + 1 == making.size() ? " and " : ", ") + making[at];
+    }
+    const std::string count = std::to_string(video_count);
+    if (making.empty()) {  // --list: its entries
+        return "argument --difference: needs exactly two videos, and the list compares " + count;
+    }
+    return "argument --difference: needs exactly two videos, and with " + options + " the two test videos make " +
+           count + " (" + (making.size() == 1 ? "leave it" : "leave them") + " out to subtract them)";
+}
+
 std::optional<std::string> not_in_scores_file(const std::string& video, const ComparisonResult& result) {
     const RateRefusal refusal = rate_refusal(result);
     if (refusal == RateRefusal::none) {
@@ -2174,8 +2200,10 @@ struct Comparison {
     std::vector<std::filesystem::path> tests;
     // --list's entries, which `tests` are the videos of (each once, in order).
     std::optional<ComparisonList> list;
-    // Each test video's row in the --batch list, by its index in `tests`
-    // (and in the planner's videos); empty without --batch.
+    // Each test file's row in the --batch list, by its index in `tests`;
+    // empty without --batch. Not by the planner's videos: a file can be
+    // several (--scale-to both, --film-grain both), and resolution tests
+    // follow. Each video holds its own (TestVideo::batch_row).
     std::vector<const BatchRow*> rows;
     VideoInfo source;
     std::optional<ComparisonPlanner> planner;  // once the reference is read
@@ -2556,9 +2584,7 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
         if (!comparison->planner) {
             continue;
         }
-        const std::vector<TestVideo>& videos = comparison->planner->videos;
-        for (std::size_t index = 0; index < videos.size(); ++index) {
-            const TestVideo& video = videos[index];
+        for (const TestVideo& video : comparison->planner->videos) {
             if (!video.result) {
                 continue;  // the tables say why
             }
@@ -2571,7 +2597,7 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
                           [&video](const auto& score) { return std::ranges::count(video.metrics, score.first) == 0; });
             encode->text["test"] = platform::path_text(video.path);
             encode->text["reference"] = encode->reference;
-            if (const BatchRow* row = comparison->rows.empty() ? nullptr : comparison->rows[index]) {
+            if (const BatchRow* row = video.batch_row) {
                 if (!row->sequence.empty()) {
                     encode->sequence = row->sequence;
                 }
@@ -2607,20 +2633,25 @@ bool write_scores_csv(const std::filesystem::path& file, const Comparisons& comp
     return true;
 }
 
+}  // namespace
+
 // --name: each test video's files named after `name`, its fields those of
 // the run (`fields`), the video, its reference and its --batch row (whose
 // sequence, where the list gives none, is the reference's name, as
-// --scores-csv's is).
-void name_files(std::vector<TestVideo>& videos, const Comparison& comparison, const std::string& name,
+// --scores-csv's is; a resolution test, which no row lists, has the
+// reference's name too).
+void name_files(std::vector<TestVideo>& videos, const std::filesystem::path& reference, const std::string& name,
                 NameFields fields) {
-    fields.reference = platform::path_text(comparison.reference.stem());
-    for (std::size_t index = 0; index < videos.size(); ++index) {
-        fields.test = platform::path_text(videos[index].path.stem());
-        const BatchRow* row = comparison.rows.empty() ? nullptr : comparison.rows[index];
+    fields.reference = platform::path_text(reference.stem());
+    for (TestVideo& video : videos) {
+        fields.test = platform::path_text(video.path.stem());
+        const BatchRow* row = video.batch_row;
         fields.sequence = row != nullptr && !row->sequence.empty() ? row->sequence : *fields.reference;
-        videos[index].file_name = expand_names(name, fields);
+        video.file_name = expand_names(name, fields);
     }
 }
+
+namespace {
 
 // One comparison's results: its run, CSV and segment files written
 // (`written` false where one could not be), its tables added to `tables`
@@ -2641,7 +2672,7 @@ nlohmann::ordered_json comparison_results(const CompareArguments& arguments, Com
     const auto message = [&progress](const std::string& text) { progress.message(text); };
     const auto failed = [&progress](const std::string& text) { progress.problem(text); };
     if (arguments.name) {
-        name_files(videos, comparison, *arguments.name, fields);
+        name_files(videos, comparison.reference, *arguments.name, fields);
     }
     if (arguments.run_dir) {
         written = write_run_files(videos, python_path(*arguments.run_dir), message, failed) && written;
@@ -2930,9 +2961,16 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
         planner.list.metrics_named = metrics_named;
         for (std::size_t test = 0; test < comparison.tests.size(); ++test) {
             const auto read = [&reads, index, test] { return reads.test(index, test); };
+            const std::size_t first = planner.videos.size();
             if (const std::optional<std::string> missing =
                     planner.plan(comparison.tests[test], read, tools.ffmpeg.path)) {
                 return cannot_yet(*missing);
+            }
+            // Its row goes with each video the file gives (each way it is compared).
+            if (!comparison.rows.empty()) {
+                for (std::size_t video = first; video < planner.videos.size(); ++video) {
+                    planner.videos[video].batch_row = comparison.rows[test];
+                }
             }
             if (planner.command_wrong) {
                 print_error(*planner.command_wrong);
@@ -2953,6 +2991,12 @@ std::optional<int> plan_comparison(Comparison& comparison, std::size_t index, Co
         comparison.planner.reset();
         progress.problem(platform::path_text(comparison.reference) + ": not compared: " + comparison.error);
         return std::nullopt;
+    }
+    if (arguments.difference) {  // two files checked before they were read; now their videos, before the run
+        if (const std::optional<std::string> refused = difference_videos_refusal(planner.videos.size(), arguments)) {
+            print_error(*refused);
+            return exit_usage;
+        }
     }
     report_plans(planner.videos, progress);
     return std::nullopt;
