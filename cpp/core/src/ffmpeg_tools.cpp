@@ -203,6 +203,15 @@ std::optional<std::vector<int>> parse_version(std::string_view version_output) {
     return parts;
 }
 
+std::string parse_build(std::string_view version_output) {
+    static const std::regex build(R"(\b(?:ffmpeg|ffprobe) version (\S+))");
+    std::match_results<std::string_view::const_iterator> match;
+    if (!std::regex_search(version_output.begin(), version_output.end(), match, build)) {
+        return {};
+    }
+    return match[1].str().substr(0, 200);  // a name, not a paragraph
+}
+
 std::string format_version(const std::optional<std::vector<int>>& version) {
     if (!version || version->empty()) {
         return "unknown";
@@ -261,6 +270,7 @@ ToolStatus check_tool(std::string_view name, const Settings& settings) {
     }
     status.runnable = true;
     status.version = parse_version(output.standard_output);
+    status.build = parse_build(output.standard_output);
     return status;
 }
 

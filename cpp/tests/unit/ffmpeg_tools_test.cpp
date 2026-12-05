@@ -11,6 +11,7 @@
 #include "vml/ffmpeg_log.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
+#include "vml/results.h"
 
 namespace vml {
 namespace {
@@ -29,6 +30,20 @@ TEST(FfmpegTools, ReadsTheVersionAsThePythonAppDoes) {
         }
         EXPECT_EQ(format_version(version), item["text"].get<std::string>()) << output;
     }
+}
+
+// The build is the word after "version", as each builder prints it: what
+// tells two builds of one version (9.1) apart in the results.
+TEST(FfmpegTools, ReadsTheBuildAsFfmpegPrintsIt) {
+    EXPECT_EQ(parse_build("ffmpeg version 9.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers"),
+              "9.1-full_build-www.gyan.dev");
+    EXPECT_EQ(parse_build("ffmpeg version n9.1-6-gb2efecda3d-20261128 Copyright (c) 2000-2026 the FFmpeg developers"),
+              "n9.1-6-gb2efecda3d-20261128");
+    EXPECT_EQ(parse_build("ffprobe version N-129501-g48f73e9288-20261204 Copyright"), "N-129501-g48f73e9288-20261204");
+    EXPECT_EQ(parse_build("something else entirely"), "");
+    EXPECT_EQ(made_text(current_ffmpeg_provenance("vmaf", "9.1", {}, "9.1-full_build-www.gyan.dev")),
+              "ffmpeg/libvmaf ffmpeg 9.1 (9.1-full_build-www.gyan.dev)");
+    EXPECT_EQ(made_text(current_ffmpeg_provenance("xpsnr", "9.1")), "ffmpeg/xpsnr ffmpeg 9.1");
 }
 
 // An FFmpeg older than 9 cannot be used; one with no version number can.

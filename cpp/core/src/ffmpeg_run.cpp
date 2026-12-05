@@ -2071,11 +2071,12 @@ GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, in
     return gpu;
 }
 
-// Where a run's `key` scores come from: FFmpeg (`ffmpeg_version`), with
+// Where a run's `key` scores come from: FFmpeg (`ffmpeg_version`, `ffmpeg_build`), with
 // `model` VMAF's model; or the bundled libvmaf, where it calculated them, on
 // the CPU (`cpu_keys`) or the GPU (`gpu_keys`, with `gpu_backend`).
 MetricProvenance run_provenance(const std::string& key, const std::string& model, const VmafOptions& options,
-                                const std::string& ffmpeg_version, const std::set<std::string, std::less<>>& cpu_keys,
+                                const std::string& ffmpeg_version, const std::string& ffmpeg_build,
+                                const std::set<std::string, std::less<>>& cpu_keys,
                                 const std::set<std::string, std::less<>>& gpu_keys, const std::string& gpu_backend) {
     // Each parameter's JSON text, as every provenance keeps them
     // (results.h): the saved scores write them out as JSON.
@@ -2089,7 +2090,10 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
     } else if (key == "vmaf_hdr") {
         parameters["model"] = nlohmann::json(options.model_hdr).dump();
     }
-    MetricProvenance provenance = current_ffmpeg_provenance(key, ffmpeg_version, std::move(parameters));
+    MetricProvenance provenance = current_ffmpeg_provenance(key, ffmpeg_version, std::move(parameters), ffmpeg_build);
+    if (cpu_keys.contains(key) || gpu_keys.contains(key)) {
+        provenance.implementation_build.clear();  // the bundled libvmaf's, not FFmpeg's
+    }
     if (cpu_keys.contains(key)) {
         // FFmpeg's libvmaf's scores and request, calculated by the
         // bundled build's own extractors.
@@ -2859,8 +2863,9 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
         for (const std::string& key : part.order) {
             // VMAF YUV's U and V have VMAF's model also in a task without VMAF (`model` empty).
             const std::string key_model = uses_vmaf_model(key) ? run_vmaf_model(options, width, height) : model;
-            MetricProvenance provenance = run_provenance(key, key_model, options, environment.ffmpeg_version,
-                                                         scores->cpu_keys, scores->gpu_keys, scores->gpu_backend);
+            MetricProvenance provenance =
+                run_provenance(key, key_model, options, environment.ffmpeg_version, environment.ffmpeg_build,
+                               scores->cpu_keys, scores->gpu_keys, scores->gpu_backend);
             mark_range(provenance, range);
             FrameMetricResult metric{key, part.frame, part.time, part.metrics.at(key), std::move(provenance)};
             if (const auto exact = part.exact.find(key);
@@ -3168,7 +3173,8 @@ ComparisonResult resample_test_by_ffmpeg(const RunEnvironment& environment, cons
         } else if (key == "vmaf_v1") {
             parameters["model"] = nlohmann::json(options.model_v1).dump();
         }
-        MetricProvenance provenance = current_ffmpeg_provenance(key, environment.ffmpeg_version, std::move(parameters));
+        MetricProvenance provenance =
+            current_ffmpeg_provenance(key, environment.ffmpeg_version, std::move(parameters), environment.ffmpeg_build);
         mark_range(provenance, run_range(options, source));
         result.metric_results.add(
             FrameMetricResult{key, scores.frame, scores.time, scores.metrics.at(key), std::move(provenance)});

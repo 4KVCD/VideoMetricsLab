@@ -20,11 +20,26 @@ void remember_key(std::vector<std::string>& keys, const std::string& key) {
 }  // namespace
 
 MetricProvenance current_ffmpeg_provenance(const std::string& key, const std::string& version,
-                                           std::map<std::string, std::string> parameters) {
+                                           std::map<std::string, std::string> parameters, const std::string& build) {
     const bool xpsnr = key == "xpsnr";
-    return MetricProvenance{xpsnr ? "ffmpeg/xpsnr" : "ffmpeg/libvmaf", "ffmpeg " + version, "cpu",
-                            std::string(xpsnr ? score_identity::xpsnr : score_identity::libvmaf), std::move(parameters),
-                            build_stamp()};
+    return MetricProvenance{xpsnr ? "ffmpeg/xpsnr" : "ffmpeg/libvmaf",
+                            "ffmpeg " + version,
+                            "cpu",
+                            std::string(xpsnr ? score_identity::xpsnr : score_identity::libvmaf),
+                            std::move(parameters),
+                            build_stamp(),
+                            build};
+}
+
+std::string made_text(const MetricProvenance& provenance) {
+    std::string made = provenance.implementation + " " + provenance.implementation_version;
+    while (!made.empty() && made.back() == ' ') {
+        made.pop_back();
+    }
+    if (!provenance.implementation_build.empty()) {
+        made += " (" + provenance.implementation_build + ")";
+    }
+    return made;
 }
 
 std::optional<double> FrameMetricResult::aggregate() const {

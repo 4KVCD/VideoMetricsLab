@@ -33,12 +33,25 @@ struct MetricProvenance {
     // empty for a score saved before builds said. History only: no lookup
     // reads it.
     std::string made_by{};
+    // The FFmpeg build that calculated a score FFmpeg made, as it names
+    // itself ("9.1-full_build-www.gyan.dev", parse_build):
+    // implementation_version says only "ffmpeg 9.1", which every 9.1 build
+    // shares. Empty for other scores and for scores saved before builds were
+    // kept. History only: no lookup reads it.
+    std::string implementation_build{};
 };
 
+// Who made a score, for the user: "ffmpeg/libvmaf ffmpeg 9.1", with
+// FFmpeg's build after it where it was kept
+// ("ffmpeg/libvmaf ffmpeg 9.1 (9.1-full_build-www.gyan.dev)").
+std::string made_text(const MetricProvenance& provenance);
+
 // A provenance of a metric FFmpeg calculated: its libvmaf filter, or its
-// xpsnr filter for XPSNR. `version` is FFmpeg's ("9.0.1").
+// xpsnr filter for XPSNR. `version` is FFmpeg's ("9.0.1"), `build` its
+// build (ToolStatus::build).
 MetricProvenance current_ffmpeg_provenance(const std::string& key, const std::string& version,
-                                           std::map<std::string, std::string> parameters = {});
+                                           std::map<std::string, std::string> parameters = {},
+                                           const std::string& build = {});
 
 // A metric with a score per frame.
 struct FrameMetricResult {

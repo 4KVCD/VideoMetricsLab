@@ -113,7 +113,7 @@ saved bitrate's.
 | `cpu` | The CPU's model name. |
 | `gpus` | Every GPU Vulkan lists: `name`, `vendor`, `driver_version` (as the maker numbers its drivers: `616.92` for NVIDIA, `101.8991` for Intel on Windows), `driver_version_number` (Vulkan's raw number), `driver_name`, `driver_info`. Empty until the app's GPU check has answered. |
 | `vship_gpu` | The GPU SSIMULACRA2, Butteraugli and CVVDP run on (`null` when none answered). |
-| `ffmpeg` | `version` and `path` of the FFmpeg used. |
+| `ffmpeg` | `version`, `build` and `path` of the FFmpeg used. `version` is its number (`9.1`); `build` is the build as FFmpeg prints it (`9.1-full_build-www.gyan.dev`, `n9.1-6-gb2efecda3d-20261128`), which tells two builds of one version apart, or `null` when it printed none. |
 
 ### `summary_rules`
 

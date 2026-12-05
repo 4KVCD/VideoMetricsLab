@@ -19,7 +19,8 @@ nlohmann::json provenance_json(const MetricProvenance& provenance) {
             {"compute_backend", provenance.compute_backend},
             {"implementation_compatibility_id", provenance.implementation_compatibility_id},
             {"parameters", provenance.parameters},
-            {"made_by", provenance.made_by}};
+            {"made_by", provenance.made_by},
+            {"implementation_build", provenance.implementation_build}};
 }
 
 MetricProvenance provenance_from(const nlohmann::json& text) {
@@ -30,6 +31,8 @@ MetricProvenance provenance_from(const nlohmann::json& text) {
     text.at("implementation_compatibility_id").get_to(provenance.implementation_compatibility_id);
     text.at("parameters").get_to(provenance.parameters);
     text.at("made_by").get_to(provenance.made_by);
+    // Written since FFmpeg's build was kept; absent in older files
+    provenance.implementation_build = text.value("implementation_build", std::string());
     return provenance;
 }
 

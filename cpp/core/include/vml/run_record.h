@@ -109,6 +109,7 @@ struct MachineFacts {
     std::vector<VulkanGpu> gpus;
     std::string vship_gpu;
     std::string ffmpeg_version;  // "9.0.1", or "unknown"
+    std::string ffmpeg_build;    // "9.1-full_build-www.gyan.dev" (ToolStatus::build), or ""
     std::string ffmpeg_path;
     // The GPU its GPU metrics run on (gpu_choice.h's scoring_gpu), known
     // without a probe; where the system lists no GPU and none is chosen,
@@ -120,7 +121,8 @@ struct MachineFacts {
 // This machine, as far as it is known now without waiting: the GPUs from
 // the last Vship probe that answered (none before one has), and the GPU
 // chosen or listed (scoring_gpu).
-MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version);
+MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version,
+                          const std::string& ffmpeg_build = {});
 
 // The program that made a run: written "cli" or "gui".
 enum class UserInterface { command_line, window };

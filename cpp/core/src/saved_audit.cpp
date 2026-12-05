@@ -112,8 +112,7 @@ void add_made(HealthRow& row, const nlohmann::json& metadata) {
         return;
     }
     add_once(row.builds, provenance.made_by);
-    add_once(row.implementations,
-             std::string(python_strip(provenance.implementation + " " + provenance.implementation_version)));
+    add_once(row.implementations, std::string(python_strip(made_text(provenance))));
     add_once(row.devices, provenance.compute_backend);
     const nlohmann::json key = metadata.value("key", nlohmann::json());
     if (const auto model = provenance.parameters.find("model");

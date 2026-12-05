@@ -3332,7 +3332,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                      std::chrono::duration<double>(Clock::now() - began).count(),
                      0.0,
                      1,
-                     this_machine(tools.ffmpeg.path, format_version(tools.ffmpeg.version))};
+                     this_machine(tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffmpeg.build)};
     const bool timed_out = watch.timed_out() || std::ranges::count(jobs_timed_out, true) > 0;
     // The files' bitrate statistics, for the reports that write them: after the run's record, as the run's own
     // time is the scores'.

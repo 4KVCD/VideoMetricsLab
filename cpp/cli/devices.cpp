@@ -28,7 +28,9 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
         lines.push_back("GPU chosen: " + *found.chosen_gpu);
     }
     if (found.tools.ok()) {
-        lines.push_back("FFmpeg: " + format_version(found.tools.ffmpeg.version));
+        const std::string& build = found.tools.ffmpeg.build;
+        lines.push_back("FFmpeg: " + format_version(found.tools.ffmpeg.version) +
+                        (build.empty() ? "" : " (" + build + ")"));
     } else {
         for (const std::string& problem : found.tools.problems()) {
             lines.push_back("FFmpeg: NOT USABLE: " + problem);
@@ -84,11 +86,12 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
     Json json = document_head(devices_format);
     json["gpus"] = gpus;
     json["gpu_chosen"] = found.chosen_gpu ? Json(*found.chosen_gpu) : Json(nullptr);
-    json["ffmpeg"] = Json{{"usable", found.tools.ok()},
-                          {"version", found.tools.ffmpeg.version ? Json(format_version(found.tools.ffmpeg.version))
-                                                                 : Json(nullptr)},
-                          {"path", found.tools.ffmpeg.path.empty() ? Json(nullptr) : Json(found.tools.ffmpeg.path)},
-                          {"problems", found.tools.problems()}};
+    json["ffmpeg"] =
+        Json{{"usable", found.tools.ok()},
+             {"version", found.tools.ffmpeg.version ? Json(format_version(found.tools.ffmpeg.version)) : Json(nullptr)},
+             {"build", found.tools.ffmpeg.build.empty() ? Json(nullptr) : Json(found.tools.ffmpeg.build)},
+             {"path", found.tools.ffmpeg.path.empty() ? Json(nullptr) : Json(found.tools.ffmpeg.path)},
+             {"problems", found.tools.problems()}};
     Json metrics = Json::object();
     const std::string vmaf_detail = found.vmaf.backend.empty()     ? found.vmaf.text
                                     : found.vmaf.backend == "cuda" ? std::string("libvmaf CUDA")
