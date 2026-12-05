@@ -156,6 +156,35 @@ TEST(FrameExtract, SeeksEarlierWhereKeyframesAreDecodedLongBeforeShown) {
     EXPECT_NE(argument(playback, "-filter_complex").find("[in0]trim=start=1.201200000,"), std::string::npos);
 }
 
+// The lead is read from packets that have both times. A VC-1 stream in
+// Matroska lists most of its presentation times as none (the smallest
+// 64-bit number), which once overflowed into a lead of ages: a seek an hour
+// in then started at 0 and decoded the whole hour. A wrong listing is held
+// to 10 s.
+TEST(FrameExtract, ReadsTheKeyframeLeadFromPacketsWithBothTimes) {
+    EXPECT_EQ(keyframe_lead_from_listing("#tb 0: 1/1000\n"
+                                         "0,          0, -9223372036854775808,       42,     9233, 0x99bde5a1\n"
+                                         "0,         42, -9223372036854775808,       42,        5, 0x010f0100\n"
+                                         "0,         83, -9223372036854775808,       42,     1561, 0xa6d7078b, F=0x0\n"),
+              0.0);
+    // B-frames: a P-frame shown four frames after it is decoded.
+    EXPECT_DOUBLE_EQ(keyframe_lead_from_listing("#tb 0: 1/1000\n"
+                                                "0,        -83,          0,       42,    50000, 0x00000001\n"
+                                                "0,        -42,        125,       42,     2000, 0x00000002, F=0x0\n"
+                                                "0,          0,         42,       42,      900, 0x00000003, F=0x0\n"
+                                                "0,         42,         83,       42,      900, 0x00000004, F=0x0\n"),
+                     0.167);
+    // VVenC's random access: 32 frames at 30000/1001.
+    EXPECT_DOUBLE_EQ(keyframe_lead_from_listing("#tb 0: 1/30000\n"
+                                                "0,     -36036,          0,     1001,    80000, 0x00000001\n"
+                                                "0,     -35035,       1001,     1001,     4000, 0x00000002, F=0x0\n"),
+                     36036.0 / 30000.0);
+    EXPECT_EQ(keyframe_lead_from_listing("#tb 0: 1/1000\n"
+                                         "0, -9223372036854775807, 9223372036854775807, 42, 9, 0x00000001\n"),
+              10.0);
+    EXPECT_EQ(keyframe_lead_from_listing(""), 0.0);
+}
+
 // A still the user saves is the same picture, compressed: only the PNG's
 // settings differ from the tab's own stored one.
 TEST(FrameExtract, ASavedStillIsTheSamePictureCompressed) {

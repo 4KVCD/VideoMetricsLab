@@ -128,6 +128,11 @@ double seek_seconds(const VideoInfo& info, long long frame, double fps);
 double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& path,
                      const CancelToken& cancel = CancelToken());
 
+// keyframe_lead's reading of FFmpeg's framecrc `listing` of the packets
+// ("#tb 0: N/D", then "0, dts, pts, ..." a packet): the largest pts - dts
+// in seconds, from packets that have both, at most 10 s; 0 for none.
+double keyframe_lead_from_listing(std::string_view listing);
+
 // Where a command starts, to give the frames from `seconds` (seek_seconds)
 // on of a video whose keyframes are decoded up to `lead` seconds before they
 // are shown (keyframe_lead): the time for -ss, and how long after it the
