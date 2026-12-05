@@ -126,6 +126,7 @@ Json results_entry(const ResultsEntry& video) {
     if (video.info != nullptr) {
         add_media(entry, *video.info);
     }
+    entry["bitrate"] = bitrate_stats_json(video.bitrate);
     add_error(entry, video.error, video.error_code);
     add_notes(entry, video.notes, video.note_codes);
     add_files(entry, video.csv, video.frames_json, video.run_file);
@@ -165,12 +166,13 @@ Json results_entry(const ResultsEntry& video) {
 }
 
 Json results_document(const VideoInfo* reference, const std::vector<ResultsEntry>& entries, bool cancelled,
-                      const RunRecord* record) {
+                      const RunRecord* record, const std::optional<BitrateStats>& reference_bitrate) {
     Json document = results_head(cancelled);
     Json source = nullptr;
     if (reference != nullptr) {
         source = Json{{"path", platform::path_text(reference->path)}};
         add_media(source, *reference);
+        source["bitrate"] = bitrate_stats_json(reference_bitrate);
     }
     document["reference"] = source;
     document["videos"] = Json::array();

@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "graph_bundle.h"
@@ -50,6 +51,11 @@ struct PendingBundle {
     std::vector<std::string> shared{};
     // What the export was made by, said with its files (Exports::Plan's).
     QString note{};
+    // `extra` and `frames` made again once the bitrate is read, for an
+    // export that waited for it: its results and score summary carry the
+    // files' bitrate statistics (Exports::Plan's).
+    std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> remake{};
+    bool waited = false;  // it was not written as it was queued
 };
 
 class ExportQueue : public QObject {
@@ -75,6 +81,13 @@ public:
 
     // Saves `bundle` when its bitrate is read, starting to read what is not.
     void queue(PendingBundle bundle);
+    // Runs `then` once the Bitrate tab is no longer reading any of `files`
+    // (at once where it is reading none), reading none itself: an export
+    // whose reports carry the files' bitrate statistics (results, score
+    // summary, run files), made once they are read. What the indicator says
+    // meanwhile is the caller's (Exports::when_read).
+    // Whether it waits.
+    bool when_read(std::vector<std::filesystem::path> files, std::function<void()> then);
     // Writes the exports whose bitrate is read; with `now`, every one,
     // without the bitrate of a file not read (the window closing).
     void write_ready(bool now = false);
@@ -82,6 +95,9 @@ public:
 private:
     Window window_;
     std::vector<PendingBundle> pending_;
+    // when_read's: the files, and what is run once they are read.
+    std::vector<std::pair<std::vector<std::filesystem::path>, std::function<void()>>> waiting_;
+    void poll();               // while any export waits, the timer looks again
     QTimer* timer_ = nullptr;  // looks whether their bitrate is read, while any waits
 };
 

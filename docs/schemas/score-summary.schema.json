@@ -68,6 +68,22 @@
           "reference": {
             "type": "string"
           },
+          "bitrate": {
+            "description": "The test video's and the reference's bitrate statistics (as results.schema.json's bitrate), each null where not known.",
+            "type": "object",
+            "required": [
+              "test",
+              "reference"
+            ],
+            "properties": {
+              "test": {
+                "$ref": "#/$defs/bitrate"
+              },
+              "reference": {
+                "$ref": "#/$defs/bitrate"
+              }
+            }
+          },
           "scores": {
             "type": "array",
             "items": {
@@ -165,6 +181,41 @@
         "string",
         "null"
       ]
+    },
+    "bitrate": {
+      "description": "A video's bitrate statistics, the Bitrate Viewer's figures of its whole video stream: its length in seconds, frames (packets), bytes, and its average, lowest and highest one-second bitrate in kb/s, to a tenth; null where not known.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "duration_s",
+        "frames",
+        "bytes",
+        "average_kbps",
+        "minimum_kbps",
+        "maximum_kbps"
+      ],
+      "properties": {
+        "duration_s": {
+          "type": "number"
+        },
+        "frames": {
+          "type": "integer"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "average_kbps": {
+          "type": "number"
+        },
+        "minimum_kbps": {
+          "type": "number"
+        },
+        "maximum_kbps": {
+          "type": "number"
+        }
+      }
     }
   }
 }

@@ -151,6 +151,9 @@ public:
 
     // How far `path` has got: complete once read; nothing when not listed.
     std::optional<BitrateState> state_of(const std::filesystem::path& path) const;
+    // The packets read of the file at `path`, where the tab has read them;
+    // else none.
+    std::shared_ptr<const BitrateData> data_of(const std::filesystem::path& path) const;
     // Whether an export needs `path` read (add_and_analyze): not listed, not
     // read yet or stopped, or read from a file another has replaced since
     // (an encode made again under its name). A file that could not be read

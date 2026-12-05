@@ -57,6 +57,7 @@ constexpr CodeFact table_codes[] = {
     {"frame_counts", "note", R"(`note_codes`)", R"(Fewer frames were compared than the videos' length should have (`frame_sync` says more).)", "2"},
     {"resolution_test_width", "note", R"(`note_codes`)", R"(A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have.)", "2"},
     {"long_cpu_run", "note", R"(`note_codes`)", R"(SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on.)", "2"},
+    {"bitrate_unreadable", "note", R"(`note_codes`)", R"(A video's or its reference's bitrate could not be read for its statistics (`bitrate` is null); the note says why. Its scores stand.)", "2"},
 };
 
 // The other commands' codes, as RESULTS_JSON.md's prose after the table gives them.

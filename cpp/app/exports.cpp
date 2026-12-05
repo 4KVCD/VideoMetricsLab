@@ -4,6 +4,7 @@
 #include <memory>
 #include <set>
 #include <tuple>
+#include <utility>
 
 #include "dialogs.h"
 #include "file_writes.h"
@@ -51,20 +52,40 @@ std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>&
 }
 
 nlohmann::ordered_json saved_results_document(const std::vector<LoadedSavedResult>& results,
-                                              const MachineFacts& machine) {
+                                              const MachineFacts& machine, const BitrateLookup& bitrate) {
     std::vector<ExportedRun> runs;
     for (const LoadedSavedResult& saved : results) {
-        runs.push_back({saved.result, saved.label});
+        ExportedRun& run = runs.emplace_back(ExportedRun{saved.result, saved.label});
+        run.saved_folder = saved.folder;
     }
     const bool one = !results.empty() && one_reference(results);
-    return export_document(one ? std::optional(results.front().result->source_info) : std::nullopt, runs, machine);
+    return export_document(one ? std::optional(results.front().result->source_info) : std::nullopt, runs, machine,
+                           bitrate);
 }
 
-std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json) {
+std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items) {
+    std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
+    for (const ExportItem& item : items) {
+        results.emplace_back(item.video.result.get(), item.video.path);
+    }
+    return bitrate_files_of(results);
+}
+
+std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json,
+                                               const BitrateLookup& bitrate) {
     std::vector<ScoreSummaryEntry> entries;
     for (const ExportItem& item : items) {
-        entries.push_back({item.video.label.toStdString(), item.video.path, item.reference,
-                           score_summary(*item.video.result, presets_json, item.saved)});
+        const ComparisonResult& result = *item.video.result;
+        ScoreSummaryEntry& entry =
+            entries.emplace_back(ScoreSummaryEntry{item.video.label.toStdString(), item.video.path, item.reference,
+                                                   score_summary(result, presets_json, item.saved)});
+        if (bitrate) {
+            // Its own file (a companion row's result names a stand-in).
+            if (const std::optional<std::filesystem::path> test = bitrate_file(result, item.video.path)) {
+                entry.test_bitrate = bitrate(*test, false, result, item.saved_folder);
+            }
+            entry.reference_bitrate = bitrate(result.source, true, result, item.saved_folder);
+        }
     }
     return entries;
 }
@@ -90,7 +111,19 @@ Exports::Exports(Parts parts)
       dialogs_(parts.dialogs),
       writes_(parts.writes),
       indicator_(parts.indicator),
-      queue_bundle_(std::move(parts.queue_bundle)) {}
+      queue_bundle_(std::move(parts.queue_bundle)),
+      bitrate_(std::move(parts.bitrate)),
+      when_read_(std::move(parts.when_read)) {}
+
+void Exports::when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet) {
+    if (when_read_ && !files.empty()) {
+        if (when_read_(std::move(files), std::move(then)) && !quiet) {
+            indicator_.show_saving();  // until what `then` saves says how it went
+        }
+    } else {
+        then();
+    }
+}
 
 void Exports::report(const ExportOutcome& outcome) {
     if (!outcome.error.isEmpty()) {
@@ -131,52 +164,60 @@ QuickSaves Exports::quick_saves() {
             }};
 }
 
-void Exports::quick_save_results(nlohmann::ordered_json document, const QString& name) {
+void Exports::quick_save_results(std::function<nlohmann::ordered_json()> document,
+                                 std::vector<std::filesystem::path> files, const QString& name) {
     // Named as Export results names it; JSON and CSV numbered alike. Their
     // text is made as they are written, off the window's thread: a 2-hour
-    // film's frames, each video's.
-    const auto shared = std::make_shared<const nlohmann::ordered_json>(std::move(document));
-    std::vector<QuickFile> files;
-    for (const std::string& format : quick_formats(settings_)) {
-        const bool csv = format == "csv";
-        files.push_back(
-            {file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
-             [shared, csv](const QString& path) { return write_export_file(path, results_bytes(*shared, csv)); }});
-    }
-    quick_saves().save(dialogs_.export_folder(), std::move(files),
-                       [this](const ExportOutcome& outcome) { report(outcome); });
+    // film's frames, each video's. The document is made once its files'
+    // bitrate is read, for their statistics.
+    when_read(std::move(files), [this, document = std::move(document), name] {
+        const auto shared = std::make_shared<const nlohmann::ordered_json>(document());
+        std::vector<QuickFile> quick;
+        for (const std::string& format : quick_formats(settings_)) {
+            const bool csv = format == "csv";
+            quick.push_back(
+                {file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
+                 [shared, csv](const QString& path) { return write_export_file(path, results_bytes(*shared, csv)); }});
+        }
+        quick_saves().save(dialogs_.export_folder(), std::move(quick),
+                           [this](const ExportOutcome& outcome) { report(outcome); });
+    });
 }
 
-void Exports::quick_save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name) {
+void Exports::quick_save_score_summary(std::vector<ExportItem> items, const QString& name) {
     // As quick_save_results.
-    const auto shared = std::make_shared<const std::vector<ScoreSummaryEntry>>(std::move(entries));
-    const std::vector<std::string> columns = settings_.saved_details_columns;
-    std::vector<QuickFile> files;
-    for (const std::string& format : quick_formats(settings_)) {
-        const bool csv = format == "csv";
-        files.push_back({file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
-                         [shared, columns, csv](const QString& path) {
-                             return write_export_file(path, summary_bytes(*shared, columns, csv));
-                         }});
-    }
-    quick_saves().save(dialogs_.export_folder(), std::move(files),
-                       [this](const ExportOutcome& outcome) { report(outcome); });
+    std::vector<std::filesystem::path> files = bitrate_files_of(items);
+    when_read(std::move(files), [this, items = std::move(items), name] {
+        const auto shared = std::make_shared<const std::vector<ScoreSummaryEntry>>(
+            summary_entries(items, settings_.cvvdp_presets_json, bitrate_));
+        const std::vector<std::string> columns = settings_.saved_details_columns;
+        std::vector<QuickFile> quick;
+        for (const std::string& format : quick_formats(settings_)) {
+            const bool csv = format == "csv";
+            quick.push_back({file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
+                             [shared, columns, csv](const QString& path) {
+                                 return write_export_file(path, summary_bytes(*shared, columns, csv));
+                             }});
+        }
+        quick_saves().save(dialogs_.export_folder(), std::move(quick),
+                           [this](const ExportOutcome& outcome) { report(outcome); });
+    });
 }
 
-void Exports::save_run_files(const std::vector<std::pair<const ComparisonResult*, QString>>& runs) {
-    if (runs.empty()) {
+void Exports::save_run_files(const std::vector<ExportItem>& items) {
+    if (items.empty()) {
         return;
     }
     const QString suffix = qt_text(result_suffix);
-    // Each result copied now, while it is the window's, with where it goes.
-    std::vector<std::tuple<ComparisonResult, std::filesystem::path, std::string>> files;
-    if (runs.size() == 1) {
+    // Where each goes.
+    std::vector<std::pair<ExportItem, std::filesystem::path>> files;
+    if (items.size() == 1) {
         const QString chosen =
-            dialogs_.save_file(app::tr("Export run file"), runs.front().second + suffix, run_file_filter());
+            dialogs_.save_file(app::tr("Export run file"), items.front().video.label + suffix, run_file_filter());
         if (chosen.isEmpty()) {
             return;
         }
-        files.emplace_back(*runs.front().first, path_of(chosen), runs.front().second.toStdString());
+        files.emplace_back(items.front(), path_of(chosen));
     } else {
         const QString folder =
             dialogs_.choose_folder(app::tr("Choose folder to save runs into"), dialogs_.export_folder());
@@ -184,40 +225,57 @@ void Exports::save_run_files(const std::vector<std::pair<const ComparisonResult*
             return;
         }
         std::set<std::filesystem::path> reserved;
-        for (const auto& [result, label] : runs) {
-            files.emplace_back(*result,
-                               unique_output_path(path_of(folder), label.toStdString(), suffix.toStdString(), reserved),
-                               label.toStdString());
+        for (const ExportItem& item : items) {
+            files.emplace_back(item, unique_output_path(path_of(folder), item.video.label.toStdString(),
+                                                        suffix.toStdString(), reserved));
         }
     }
-    // Saved off the window's thread (a long video's takes a while), the
-    // indicator saying how it went.
-    const QString name =
-        files.size() == 1 ? name_of(std::get<1>(files.front())) : text_of(std::get<1>(files.front()).parent_path());
-    submit(app::tr("save {name}", {{"name", name}}), [files = std::move(files)] {
-        QStringList written;
-        for (const auto& [result, path, label] : files) {
-            save_run(result, path, label);
-            written.append(text_of(path));
+    when_read(bitrate_files_of(items), [this, files = std::move(files)] {
+        // Each result copied now, while it is the window's, with its files'
+        // bitrate statistics, which the run file keeps.
+        std::vector<std::tuple<ComparisonResult, std::filesystem::path, std::string>> runs;
+        for (const auto& [item, path] : files) {
+            ComparisonResult result = *item.video.result;
+            if (bitrate_) {
+                result.source_bitrate = bitrate_(result.source, true, result, item.saved_folder);
+                const std::optional<std::filesystem::path> test = bitrate_file(result, item.video.path);
+                result.distorted_bitrate = test ? bitrate_(*test, false, result, item.saved_folder) : std::nullopt;
+            }
+            runs.emplace_back(std::move(result), path, item.video.label.toStdString());
         }
-        return written;
+        // Saved off the window's thread (a long video's takes a while), the
+        // indicator saying how it went.
+        const QString name =
+            runs.size() == 1 ? name_of(std::get<1>(runs.front())) : text_of(std::get<1>(runs.front()).parent_path());
+        submit(app::tr("save {name}", {{"name", name}}), [runs = std::move(runs)] {
+            QStringList written;
+            for (const auto& [result, path, label] : runs) {
+                save_run(result, path, label);
+                written.append(text_of(path));
+            }
+            return written;
+        });
     });
 }
 
 void Exports::save_text_file(const QString& title, const QString& suggested, const QString& filter,
-                             const std::function<std::string(const QString& path)>& bytes, const QString& note) {
+                             std::function<std::string(const QString& path)> bytes, const QString& note,
+                             std::vector<std::filesystem::path> files) {
     const QString path = dialogs_.save_file(title, suggested, filter);
     if (path.isEmpty()) {
         return;
     }
-    // Made now, while the results are the window's; written on the worker.
-    submit(
-        app::tr("export {name}", {{"name", name_of(path_of(path))}}),
-        [bytes = bytes(path), out = path_of(path)] {
-            write_file_whole(out, bytes);
-            return QStringList{text_of(out)};
-        },
-        false, note);
+    // Made once the files' bitrate is read, while the results are the
+    // window's; written on the worker.
+    when_read(std::move(files), [this, bytes = std::move(bytes), path, note] {
+        submit(
+            app::tr("export {name}", {{"name", name_of(path_of(path))}}),
+            [bytes = bytes(path), out = path_of(path)] {
+                write_file_whole(out, bytes);
+                return QStringList{text_of(out)};
+            },
+            false, note);
+    });
 }
 
 void Exports::save_per_frame_files(
@@ -250,10 +308,39 @@ void Exports::save_per_frame_files(
 
 Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
                             const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
-                            bool several, const QString& name) {
+                            bool several, const QString& name,
+                            std::vector<std::optional<std::filesystem::path>> saved_folders) {
     Plan plan{std::move(videos), reference, {}, {}, ticked(exported_items(settings_), "graphs"), several, name};
+    // The score summary's files' bitrate statistics, by each video's place.
+    const VideoBitrate bitrate = [this, videos = plan.videos, saved_folders](std::size_t index, bool is_reference) {
+        const ComparisonResult& result = *videos[index].result;
+        const std::optional<std::filesystem::path> folder =
+            index < saved_folders.size() ? saved_folders[index] : std::nullopt;
+        const std::optional<std::filesystem::path> file =
+            is_reference ? std::optional(result.source) : bitrate_file(result, videos[index].path);
+        return file && bitrate_ ? bitrate_(*file, is_reference, result, folder) : std::nullopt;
+    };
     std::optional<WeakCondition> taken;
-    plan.files = export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, taken);
+    plan.files =
+        export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, taken, bitrate);
+    // The results' and score summary's files' bitrate statistics: those read
+    // once the export has waited for them (`document` makes the results at
+    // each call). Nothing waits for an export of neither.
+    const std::vector<std::string> items = exported_items(settings_);
+    if (ticked(items, "results") || ticked(items, "score_summary")) {
+        std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
+        for (const BundleVideo& video : plan.videos) {
+            results.emplace_back(video.result.get(), video.path);
+        }
+        plan.bitrate_files = bitrate_files_of(results);
+        plan.remake = [this, videos = plan.videos, reference, document, rules, several, name, bitrate] {
+            std::pair<std::vector<BundleFile>, std::vector<FrameFiles>> made;
+            std::optional<WeakCondition> taken_again;
+            made.first = export_files(settings_, videos, reference, document, rules, several, name, made.second,
+                                      taken_again, bitrate);
+            return made;
+        };
+    }
     if (taken) {
         logger.info("Weak segments of " + name.toStdString() + " by " + taken->text() +
                     ": the profile has no condition on the metrics scored");
@@ -298,19 +385,23 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
         if (plan.graphs) {
             queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic,
                            false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared,
-                           plan.note});
+                           plan.note, std::move(plan.remake)});
             return;
         }
-        // After a run (`automatic`): said only where it fails, on the indicator.
-        submit(
-            app::tr("export {name}", {{"name", name_of(destination)}}),
-            [files = std::move(plan.files), frames = std::move(plan.frames), out = destination, numbered, folders,
-             shared] {
-                const std::filesystem::path written = numbered ? free_path(out) : out;
-                write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
-                return QStringList{text_of(written)};
-            },
-            automatic, plan.note);
+        // After a run (`automatic`): said only where it fails, on the indicator. Once the files' bitrate is
+        // read, for the results' statistics.
+        when_ready(std::move(plan), automatic,
+                   [this, out = destination, numbered, folders, shared, automatic](
+                       std::vector<BundleFile> files, std::vector<FrameFiles> frames, const QString& note) {
+                       submit(
+                           app::tr("export {name}", {{"name", name_of(out)}}),
+                           [files = std::move(files), frames = std::move(frames), out, numbered, folders, shared] {
+                               const std::filesystem::path written = numbered ? free_path(out) : out;
+                               write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
+                               return QStringList{text_of(written)};
+                           },
+                           automatic, note);
+                   });
         return;
     }
     std::filesystem::path destination;
@@ -328,15 +419,40 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     // they are all numbered alike (write_loose_export).
     if (plan.graphs) {
         queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, true,
-                       false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note});
+                       false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
+                       std::move(plan.remake)});
         return;
     }
-    submit(
-        app::tr("export {name}", {{"name", plan.name}}),
-        [files = std::move(plan.files), frames = std::move(plan.frames), destination, folders, shared] {
-            return write_loose(destination, in_video_folders(made_files(files, frames), folders, shared));
+    const QString name = plan.name;
+    when_ready(std::move(plan), automatic,
+               [this, name, destination, folders, shared, automatic](
+                   std::vector<BundleFile> files, std::vector<FrameFiles> frames, const QString& note) {
+                   submit(
+                       app::tr("export {name}", {{"name", name}}),
+                       [files = std::move(files), frames = std::move(frames), destination, folders, shared] {
+                           return write_loose(destination,
+                                              in_video_folders(made_files(files, frames), folders, shared));
+                       },
+                       automatic, note);
+               });
+}
+
+void Exports::when_ready(
+    Plan plan, bool automatic,
+    std::function<void(std::vector<BundleFile> files, std::vector<FrameFiles> frames, const QString& note)> write) {
+    // Made again where it waited: its results' bitrate statistics are those read since.
+    auto waiting = std::make_shared<bool>(true);
+    std::vector<std::filesystem::path> files = plan.bitrate_files;
+    when_read(
+        std::move(files),
+        [plan = std::move(plan), write = std::move(write), waiting]() mutable {
+            if (!*waiting && plan.remake) {
+                std::tie(plan.files, plan.frames) = plan.remake();
+            }
+            write(std::move(plan.files), std::move(plan.frames), plan.note);
         },
-        automatic, plan.note);
+        automatic);
+    *waiting = false;  // run at once where nothing was being read: made already
 }
 
 SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,
@@ -364,22 +480,17 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
     switch (kind) {
     case Export::contents:
         return;  // the window's own choice (export_rows, export_saved_contents)
-    case Export::run_file: {
-        std::vector<std::pair<const ComparisonResult*, QString>> runs;
-        for (const ExportItem& item : set.items) {
-            runs.emplace_back(item.video.result.get(), item.video.label);
-        }
-        save_run_files(runs);
+    case Export::run_file:
+        save_run_files(set.items);
         return;
-    }
     case Export::results_json:
     case Export::results_csv: {
         const bool csv = kind == Export::results_csv;
-        const nlohmann::ordered_json document = set.document();
-        save_text_file(app::tr("Export results"),
-                       file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
-                       csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"),
-                       [&document, csv](const QString&) { return results_bytes(document, csv); });
+        save_text_file(
+            app::tr("Export results"), file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
+            csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"),
+            [document = set.document, csv](const QString&) { return results_bytes(document(), csv); }, {},
+            bitrate_files_of(set.items));
         return;
     }
     case Export::frames_json:
@@ -395,13 +506,15 @@ void Exports::export_as(SavedResultsPanel::Export kind, const ExportSet& set) {
     case Export::score_summary_csv: {
         // With the columns Settings > Saved Results ticks.
         const bool csv = kind == Export::score_summary_csv;
-        const std::vector<ScoreSummaryEntry> entries = summary_entries(set.items, settings_.cvvdp_presets_json);
-        save_text_file(app::tr("Export score summary"),
-                       file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
-                       csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"),
-                       [this, &entries, csv](const QString&) {
-                           return summary_bytes(entries, settings_.saved_details_columns, csv);
-                       });
+        save_text_file(
+            app::tr("Export score summary"),
+            file_safe(name + QStringLiteral(" - score summary")) + (csv ? ".csv" : ".json"),
+            csv ? app::tr("CSV file (*.csv)") : app::tr("JSON file (*.json)"),
+            [this, items = set.items, csv](const QString&) {
+                return summary_bytes(summary_entries(items, settings_.cvvdp_presets_json, bitrate_),
+                                     settings_.saved_details_columns, csv);
+            },
+            {}, bitrate_files_of(set.items));
         return;
     }
     case Export::graphs: {

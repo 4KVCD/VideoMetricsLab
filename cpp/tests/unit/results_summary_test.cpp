@@ -71,7 +71,14 @@ TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
     display.error_code = "no_gpu";
     full.displays = {display};
     full.gate = {{"passed", true}};
+    full.bitrate = BitrateStats{3.0, 72, 1500000, 3999.96, 2500.0, 5600.04};
     const nlohmann::ordered_json entry = results_entry(full);
+    EXPECT_EQ(entry.at("bitrate"), nlohmann::ordered_json({{"duration_s", 3.0},
+                                                           {"frames", 72},
+                                                           {"bytes", 1500000},
+                                                           {"average_kbps", 4000.0},
+                                                           {"minimum_kbps", 2500.0},
+                                                           {"maximum_kbps", 5600.0}}));
     std::vector<std::string> keys;
     for (const auto& item : entry.items()) {
         keys.push_back(item.key());
@@ -80,6 +87,7 @@ TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
                                          "reference",
                                          "label",
                                          "status",
+                                         "bitrate",
                                          "notes",
                                          "note_codes",
                                          "csv",
@@ -118,6 +126,7 @@ TEST(ResultsDocument, WritesWhatAnEntryHasInOneOrder) {
     bare.failures = {{"vmaf", "it failed", ""}};
     const nlohmann::ordered_json plain = results_entry(bare);
     EXPECT_TRUE(plain.contains("failed_metrics"));
+    EXPECT_TRUE(plain.at("bitrate").is_null());  // there, but not known
     for (const char* key :
          {"failed_metric_codes", "metrics", "from_saved_scores", "cvvdp_displays", "gate", "notes", "csv", "stills"}) {
         EXPECT_FALSE(plain.contains(key)) << key;

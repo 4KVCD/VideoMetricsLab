@@ -117,6 +117,8 @@ struct CompareArguments {
     std::optional<std::string> gpu_decode;  // "auto", or the maker: "nvidia", "intel" or "amd"
     std::optional<std::string> vvc_decoder;  // "gpu" or "cpu" (Settings::vvc_decode_on_gpu)
     std::optional<std::string> test_remuxes;  // "on" or "off" (Settings::recognise_test_remuxes)
+    // "on" or "off": each file's bitrate read for the reports' statistics (on when not given)
+    std::optional<std::string> bitrate_stats;
     // --gpu: the GPU to score on, by name (gpu_choice.h); "auto" for a discrete one first (Settings::gpu)
     std::optional<std::string> gpu;
     std::optional<int> parallel;  // --parallel, no longer used: compare says it is ignored

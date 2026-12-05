@@ -2746,4 +2746,23 @@ std::string saved_content_hash(const std::filesystem::path& folder, bool referen
                                              : std::string();
 }
 
+std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& base, const std::filesystem::path& folder,
+                                                bool reference, SavedBitrateStats* known) {
+    const std::string content = saved_content_hash(folder, reference);
+    if (content.empty()) {
+        return std::nullopt;
+    }
+    if (known != nullptr) {
+        if (const auto found = known->find(content); found != known->end()) {
+            return found->second;
+        }
+    }
+    const std::optional<SavedBitrate> saved = load_saved_bitrate(base, content, std::filesystem::path());
+    const std::optional<BitrateStats> stats = saved ? std::optional(bitrate_stats(saved->data)) : std::nullopt;
+    if (known != nullptr && stats) {
+        known->emplace(content, stats);
+    }
+    return stats;
+}
+
 }  // namespace vml

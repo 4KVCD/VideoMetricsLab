@@ -1571,6 +1571,16 @@ std::optional<BitrateState> BitratePanel::state_of(const std::filesystem::path& 
     return std::nullopt;
 }
 
+std::shared_ptr<const BitrateData> BitratePanel::data_of(const std::filesystem::path& path) const {
+    const QString key = path_key(path);
+    for (const auto& [listed, entry] : entries_) {
+        if (listed == key) {
+            return entry.data;
+        }
+    }
+    return nullptr;
+}
+
 bool BitratePanel::wants_reading(const std::filesystem::path& path) const {
     const QString key = path_key(path);
     for (const auto& [listed, entry] : entries_) {

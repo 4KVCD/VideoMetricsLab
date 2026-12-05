@@ -96,6 +96,24 @@ TEST(RunFile, KeepsAPartsRateOfZero) {
     EXPECT_EQ(run_from_text(run_file_text(result, "")).first.scored_bit_rate, 0);
 }
 
+// The files' bitrate statistics read for a report are kept in the run file,
+// as the reports write them (kb/s to a tenth), and read back for a report of
+// it; a run file without them stays as it was.
+TEST(RunFile, KeepsTheFilesBitrateStatistics) {
+    const nlohmann::json reference = test::load_reference("run_files.json");
+    ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
+    EXPECT_EQ(nlohmann::json::parse(run_file_text(result, "")).count("bitrate"), 0U);
+    result.distorted_bitrate = BitrateStats{3.0, 72, 1500000, 3999.96, 2500.0, 5600.04};
+    const std::string text = run_file_text(result, "");
+    const nlohmann::json saved = nlohmann::json::parse(text);
+    EXPECT_TRUE(saved.at("bitrate").at("source").is_null());
+    EXPECT_EQ(saved.at("bitrate").at("distorted").at("average_kbps"), 4000.0);
+    const ComparisonResult loaded = run_from_text(text).first;
+    EXPECT_FALSE(loaded.source_bitrate);
+    ASSERT_TRUE(loaded.distorted_bitrate);
+    EXPECT_EQ(*loaded.distorted_bitrate, (BitrateStats{3.0, 72, 1500000, 4000.0, 2500.0, 5600.0}));
+}
+
 // The metrics are saved in the registry's order, not the order they came
 // in: a run adds its CPU metrics before its GPU ones, its saved scores come
 // in the registry's order, and the same scores must give the same file.

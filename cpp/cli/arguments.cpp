@@ -59,6 +59,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--vvc-decoder {gpu,cpu}] [--gpu NAME]
                                    [--frame-counts {on,off}] [--recalculate]
                                    [--difference] [--test-remuxes {on,off}]
+                                   [--bitrate-stats {on,off}]
                                    [--csv FOLDER] [--json FILE]
                                    [--frames-json FOLDER] [--batch CSV]
                                    [--list FILE] [--save-list FILE]
@@ -593,6 +594,12 @@ R"(  --no-gpu-decode       decode the videos on the CPU
                         its saved scores, and check a video whose stream
                         begins as a saved one's by reading its stream; off:
                         neither (default: the app's, off unless changed)
+  --bitrate-stats {on,off}
+                        on: read the bitrate of each video compared and of
+                        its reference, as the Bitrate Viewer does (its saved
+                        packets first), for the bitrate statistics --json,
+                        --score-summary and --run-dir write; off: don't, and
+                        they are null (default: on)
   --difference          with two test videos: the first minus the second as
                         well, frame by frame (CVVDP second by second); with
                         --csv also in FOLDER as <first>_minus_<second>.csv
@@ -2081,6 +2088,8 @@ Parser compare_parser(CompareArguments& parsed) {
         flag({"--recalculate"}, parsed.recalculate),
         option({"--test-remuxes"},
                [&parsed](const std::string& value) { parsed.test_remuxes = choice(value, {"on", "off"}); }),
+        option({"--bitrate-stats"},
+               [&parsed](const std::string& value) { parsed.bitrate_stats = choice(value, {"on", "off"}); }),
         flag({"--difference"}, parsed.difference),
         option({"--csv"}, [&parsed](const std::string& value) { parsed.csv = value; }),
         option({"--json"}, [&parsed](const std::string& value) { parsed.json_path = value; }),

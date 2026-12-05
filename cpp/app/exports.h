@@ -72,6 +72,11 @@ public:
         // the files' bitrates: called only as an export is made, after the
         // window is built.
         std::function<void(PendingBundle)> queue_bundle;
+        // The files' bitrate statistics the reports carry, and an export of
+        // them run once the files' bitrate is read (ExportQueue::when_read).
+        BitrateLookup bitrate{};
+        // Whether it waits.
+        std::function<bool(std::vector<std::filesystem::path>, std::function<void()>)> when_read{};
     };
     explicit Exports(Parts parts);
 
@@ -90,15 +95,18 @@ public:
     // they are.
     QuickSaves quick_saves();
 
-    // Saves `document` (Export results') in Settings' Quick saves formats,
-    // into the export folder, named after `name`: a save button's results.
-    void quick_save_results(nlohmann::ordered_json document, const QString& name);
-    // The score summary (score_summary.h) at one click, in the quick saves'
-    // formats, with the columns Settings > Saved Results ticks.
-    void quick_save_score_summary(std::vector<ScoreSummaryEntry> entries, const QString& name);
-    // Saves `runs` (a result and its name) as run files (.metrics.json):
-    // one where the user says, several into a folder, each named after it.
-    void save_run_files(const std::vector<std::pair<const ComparisonResult*, QString>>& runs);
+    // Saves `document` (Export results', made once the bitrate of `files`
+    // is read: bitrate_files_of) in Settings' Quick saves formats, into the
+    // export folder, named after `name`: a save button's results.
+    void quick_save_results(std::function<nlohmann::ordered_json()> document, std::vector<std::filesystem::path> files,
+                            const QString& name);
+    // The score summary (score_summary.h) of `items` at one click, in the
+    // quick saves' formats, with the columns Settings > Saved Results ticks.
+    void quick_save_score_summary(std::vector<ExportItem> items, const QString& name);
+    // Saves `items` as run files (.metrics.json), with their files' bitrate
+    // statistics: one where the user says, several into a folder, each
+    // named after it.
+    void save_run_files(const std::vector<ExportItem>& items);
 
     // What an export holds, by Settings' Exports include: for one video, its
     // results (alone in the document) and its weak segments; for several,
@@ -114,10 +122,17 @@ public:
         QString name;
         SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
         QString note{};                 // the weak segments' starting condition, said once saved (submit)
+        // The files whose bitrate the results and score summary report
+        // (bitrate_files_of), and `files` and `frames` made again for an
+        // export that waited for it; neither where it has neither.
+        std::vector<std::filesystem::path> bitrate_files{};
+        std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> remake{};
     };
+    // `saved_folders`: each video's saved comparison, in their order, where
+    // any (Saved Results'), whose files' bitrate is as saved with it.
     Plan plan(std::vector<BundleVideo> videos, const std::filesystem::path& reference,
               const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules, bool several,
-              const QString& name);
+              const QString& name, std::vector<std::optional<std::filesystem::path>> saved_folders = {});
     // Saves `plan` as Settings' Exports include say (a .zip file, or loose
     // files): where a dialog asks, or into `folder` (the Export panel's, or
     // the after-run export's), its names numbered where taken. `automatic`:
@@ -136,10 +151,22 @@ public:
 
 private:
     // Asks where a file goes (`title`, `suggested`, `filter`), then writes the
-    // bytes `bytes` makes for the path chosen: nothing made on Cancel.
-    // `note`: said with the file (submit's).
+    // bytes `bytes` makes for the path chosen, once the bitrate of `files`
+    // is read (when_read): nothing made on Cancel. `note`: said with the
+    // file (submit's).
     void save_text_file(const QString& title, const QString& suggested, const QString& filter,
-                        const std::function<std::string(const QString& path)>& bytes, const QString& note = {});
+                        std::function<std::string(const QString& path)> bytes, const QString& note = {},
+                        std::vector<std::filesystem::path> files = {});
+    // Runs `then` once the bitrate of `files` is read (Parts' when_read),
+    // the indicator saying "Saving..." while it waits unless `quiet` (the
+    // after-run export, which says only a failure).
+    void when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet = false);
+    // `write`s `plan`'s files (made again where it waited) once its results'
+    // files' bitrate is read (when_read).
+    // `automatic`: the after-run export, quiet while it waits.
+    void when_ready(
+        Plan plan, bool automatic,
+        std::function<void(std::vector<BundleFile> files, std::vector<FrameFiles> frames, const QString& note)> write);
     // Writes each result's per-frame scores, JSON or CSV, into a folder the
     // user picks, each file named after its label.
     void save_per_frame_files(const std::vector<std::pair<std::shared_ptr<const ComparisonResult>, QString>>& results,
@@ -150,6 +177,8 @@ private:
     FileWrites& writes_;
     ExportIndicator& indicator_;
     std::function<void(PendingBundle)> queue_bundle_;
+    BitrateLookup bitrate_;
+    std::function<bool(std::vector<std::filesystem::path>, std::function<void()>)> when_read_;
 };
 
 // An export that cannot be made: said on the indicator, as one that failed,
@@ -160,12 +189,16 @@ bool one_reference(const std::vector<LoadedSavedResult>& results);
 // Saved Results' comparisons as an Export menu's items, in their order.
 std::vector<ExportItem> saved_export_items(const std::vector<LoadedSavedResult>& results);
 // Their results document (export_document): an entry each, and the
-// reference's facts where they have one reference.
+// reference's facts where they have one reference; their files' bitrate
+// statistics as `bitrate` finds them.
 nlohmann::ordered_json saved_results_document(const std::vector<LoadedSavedResult>& results,
-                                              const MachineFacts& machine);
+                                              const MachineFacts& machine, const BitrateLookup& bitrate = {});
+// The files whose bitrate an export of `items` reports (bitrate_files_of).
+std::vector<std::filesystem::path> bitrate_files_of(const std::vector<ExportItem>& items);
 // The score summary's entries of `items` (score_summary.h); `presets_json`
-// names CVVDP's displays.
-std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json);
+// names CVVDP's displays; each file's bitrate statistics as `bitrate` finds them.
+std::vector<ScoreSummaryEntry> summary_entries(const std::vector<ExportItem>& items, const std::string& presets_json,
+                                               const BitrateLookup& bitrate = {});
 // Whether Settings' Exports include ticks what needs one reference: the
 // graphs or the weak segments.
 bool needs_one_reference(const Settings& settings);

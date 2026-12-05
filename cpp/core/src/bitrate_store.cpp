@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "vml/build_info.h"
+#include "vml/file_fingerprint.h"
 #include "vml/npz.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
@@ -116,6 +117,27 @@ void save_bitrate(const std::filesystem::path& base, const std::string& sampled_
     std::filesystem::create_directories(bitrate_store_folder(base));
     write_file_whole(bitrate_store_folder(base) / (sampled_hash + ".npz"),
                      [&bytes](std::ostream& out) { out.write(bytes.data(), static_cast<std::streamsize>(bytes.size())); });
+}
+
+StoredBitrate saved_or_read_bitrate(const std::string& ffprobe, const VideoInfo& info,
+                                    const std::filesystem::path& base, bool read, bool save, const CancelToken& cancel,
+                                    const std::function<void(long long, long long)>& on_progress) {
+    const std::string content =
+        base.empty() || info.is_raw_stream() ? std::string() : sampled_file_hash(info.path).value_or("");
+    if (read) {
+        if (std::optional<SavedBitrate> kept = load_saved_bitrate(base, content, info.path)) {
+            return {std::move(kept->data), true};
+        }
+    }
+    StoredBitrate stored{analyze_video_bitrate(ffprobe, info, cancel, on_progress), false};
+    if (save) {
+        try {
+            save_bitrate(base, content, {info, stored.data, std::nullopt});
+        } catch (const std::exception&) {
+            // Not saved: read again next time.
+        }
+    }
+    return stored;
 }
 
 }  // namespace vml

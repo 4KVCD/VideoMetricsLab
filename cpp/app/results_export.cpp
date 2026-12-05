@@ -53,12 +53,15 @@ MetricSummaries summaries_of(const ComparisonResult& result) {
 
 // A run's entry, as the command line's --json writes a video's, with its
 // metrics' `summaries`.
-ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries) {
+ResultsEntry entry_of(const ExportedRun& run, const MetricSummaries& summaries, const BitrateLookup& bitrate) {
     const ComparisonResult& result = *run.result;
     // Its metrics each have their score or failed (settled_for_export).
     ResultsEntry entry{result.distorted, result.source, run.label.toStdString(),
                        results_status(run.failures.empty(), true, !run.failures.empty(), false)};
     entry.info = &result.distorted_info;
+    if (const std::optional<std::filesystem::path> file = bitrate_file(result, run.variant_of); file && bitrate) {
+        entry.bitrate = bitrate(*file, false, result, run.saved_folder);
+    }
     for (const auto& [key, why] : run.failures) {
         entry.failures.push_back({key, why.toStdString(), ""});
     }
@@ -123,8 +126,34 @@ RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& 
 
 }  // namespace
 
+std::optional<std::filesystem::path> bitrate_file(const ComparisonResult& result,
+                                                  const std::optional<std::filesystem::path>& variant_of) {
+    if (result.resample_target) {
+        return std::nullopt;
+    }
+    return variant_of.value_or(result.distorted);
+}
+
+std::vector<std::filesystem::path> bitrate_files_of(
+    const std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>>& results) {
+    std::vector<std::filesystem::path> files;
+    std::set<std::filesystem::path> listed;
+    const auto add = [&files, &listed](const std::filesystem::path& file) {
+        if (listed.insert(file).second) {
+            files.push_back(file);
+        }
+    };
+    for (const auto& [result, test_file] : results) {
+        add(result->source);
+        if (const std::optional<std::filesystem::path> test = bitrate_file(*result, test_file)) {
+            add(*test);
+        }
+    }
+    return files;
+}
+
 Json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
-                     const MachineFacts& machine) {
+                     const MachineFacts& machine, const BitrateLookup& bitrate) {
     std::vector<MetricSummaries> summaries;  // the entries point into it: made whole first
     summaries.reserve(runs.size());
     for (const ExportedRun& run : runs) {
@@ -133,10 +162,20 @@ Json export_document(const std::optional<VideoInfo>& reference, const std::vecto
     std::vector<ResultsEntry> entries;
     entries.reserve(runs.size());
     for (std::size_t i = 0; i < runs.size(); ++i) {
-        entries.push_back(entry_of(runs[i], summaries[i]));
+        entries.push_back(entry_of(runs[i], summaries[i], bitrate));
     }
     const RunRecord record = runs_record(runs, machine);
-    return results_document(reference ? &*reference : nullptr, entries, false, &record);
+    // The reference's, as the first run of it knows it (a saved one's as saved with it).
+    std::optional<BitrateStats> reference_bitrate;
+    if (reference && bitrate) {
+        const auto of_it = std::find_if(runs.begin(), runs.end(), [&reference](const ExportedRun& run) {
+            return same_path(run.result->source, reference->path);
+        });
+        if (of_it != runs.end()) {
+            reference_bitrate = bitrate(reference->path, true, *of_it->result, of_it->saved_folder);
+        }
+    }
+    return results_document(reference ? &*reference : nullptr, entries, false, &record, reference_bitrate);
 }
 
 QString export_contents(const std::vector<std::string>& items) {
@@ -319,10 +358,10 @@ std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vec
 }
 
 std::vector<BundleFile> export_files(const Settings& settings, const std::vector<BundleVideo>& videos,
-                                     const std::filesystem::path& reference,
-                                     const std::function<Json()>& document, const SegmentRules& rules,
-                                     bool several, const QString& name, std::vector<FrameFiles>& frames,
-                                     std::optional<WeakCondition>& taken) {
+                                     const std::filesystem::path& reference, const std::function<Json()>& document,
+                                     const SegmentRules& rules, bool several, const QString& name,
+                                     std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken,
+                                     const VideoBitrate& bitrate) {
     const std::vector<std::string> items = exported_items(settings);
     const auto wanted = [&items](std::string_view key) {
         return std::find(items.begin(), items.end(), key) != items.end();
@@ -348,9 +387,15 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         // Every video's scores in one file of each format, as the command
         // line's --score-summary writes them.
         std::vector<ScoreSummaryEntry> entries;
-        for (const BundleVideo& video : videos) {
-            entries.push_back({video.label.toStdString(), video.path, reference,
-                               score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
+        for (std::size_t i = 0; i < videos.size(); ++i) {
+            const BundleVideo& video = videos[i];
+            ScoreSummaryEntry& entry = entries.emplace_back(
+                ScoreSummaryEntry{video.label.toStdString(), video.path, reference,
+                                  score_summary(*video.result, settings.cvvdp_presets_json, video.saved)});
+            if (bitrate) {
+                entry.test_bitrate = bitrate(i, false);
+                entry.reference_bitrate = bitrate(i, true);
+            }
         }
         const std::string stem = file_safe(name + QStringLiteral(" - score summary")).toStdString();
         if (json) {

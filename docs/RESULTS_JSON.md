@@ -51,7 +51,10 @@ tests hold the app's output to.
 The results' format is a number, `2`, as it was before the others had one;
 the others are `<kind>-<version>`. A run file (`.metrics.json`) is the app's
 own, which it reads back: its `format_version` is not part of this
-convention.
+convention. Where the two files' bitrate was read when it was written, it
+keeps their statistics as `bitrate`: `{"source": ..., "distorted": ...}`,
+each as [File details](#file-details) describes it or `null`; `report`
+gives them back.
 
 ## The document
 
@@ -65,7 +68,7 @@ convention.
 | `run` | The run the scores come from (below). |
 | `machine` | The machine that scored them (below). |
 | `summary_rules` | How each score and statistic is worked out from the frames (below). |
-| `reference` | The reference video: `path` and its file details (see [File details](#file-details)). `null` when the window has no reference. |
+| `reference` | The reference video: `path`, its file details and its `bitrate` (see [File details](#file-details)). `null` when the window has no reference. |
 | `videos` | One entry for each test video (below). |
 | `difference` | Command line with `--difference` only: the first video minus the second. |
 | `log_file` | Command line with `--log-file` only: the log's file, its fields filled in. |
@@ -138,7 +141,7 @@ the `low` or `high` ones, and its `bands`.
 | `alignment` | Command line only, `--align on` (the default), for a test video whose length differs from the reference's (frame rates equal, no range given): how the two line up by content, as the `align` command finds it: `outcome` (`aligned`, `offset`, `drift`, `uncertain`, `no_match`), the plain `message`, `common_length_safe` (an `uncertain` one whose common length could be scored all the same: `--frames 0-N`, as its error says), the `offset` (test frame minus reference frame of one picture) and, for a drift, `end_offset` and `drift_between_test_frames`, each video's frames (`*_counted`: read to its end), `common_frames`, `head_frames` and `tail_frames` (the test video's first and last frames left out, their pictures not the reference's: another opening or ending), the `windows` tried and the PSNR `checks` (each with `passed`, `by_agreement`: passed on its peak alone, below an encode's PSNR, the windows agreeing, as another release's master does; and `flat`: no peak either way), and `from_saved` (read from the saved results: checked before). `aligned` and `offset`: the video is compared over `common_frames` frames from the test's frame `max(lead, head_frames)` (`settings`' range, in the reference's frames, and `lead_frames`) and has the note `aligned_by_content`; any other outcome: not compared, `error_code` `not_aligned`. |
 | `stills` | Command line only, with `--stills`: each frame it made stills of, in frame order: `frame`, `time`, `from` (`"worst"` or `"segment"`), the `metrics` that chose it, the first one's `score` there, the weak `segment`'s index (in `weak_segments`' list) for `"segment"`, and the paths of its `reference`, `test` and `side_by_side` PNGs. |
 | `csv`, `frames_json`, `run_file`, `segment_files` | Command line only: where `--csv`, `--frames-json`, `--run-dir` and `--segments-dir` wrote this video's files (the `.<metrics>.segments.json`, then the `.csv`), for a script to find them under the names they were given (`--name`, or a number after a name taken). A further CVVDP display's entry in `cvvdp_displays` has its own `csv` and `run_file`. |
-| `width` ... `encoder_settings` | The test video's details (see [File details](#file-details)). |
+| `width` ... `encoder_settings`, `bitrate` | The test video's details and its bitrate statistics (see [File details](#file-details)). |
 | `film_grain` | Where the stream carries film grain: its `kinds` and whether it was `scored` `with` or `without` it (and `why_without`). |
 | `compared_frames` | How many frame pairs were compared. |
 | `frame_sync` | Whether the video's frames are in sync with the reference's (see the user guide on frames being compared in order). `status`: `no_mismatch_seen` (the number of frames compared matches the videos' length); `may_be_out_of_sync` (at least 2 fewer were compared, and at least one file doesn't store its frame count, so the frames weren't counted: turn on Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames, or use `--frame-counts on`); `out_of_sync` (the two have different numbers of frames, so the scores from where they differ are wrong); `in_sync` (fewer were compared, but both have the same number of frames); or `not_checked` (only part of the videos, a resolution test, a length that isn't known, or no per-frame metric). `note`: what it means, in plain words, and for `may_be_out_of_sync` how to find out. `compared_pairs`, `length_frames` (the frames the shorter video's length should have), and `reference_frames` and `test_frames` (`null` when not counted). |
@@ -255,6 +258,7 @@ For the reference and each test video:
 | `bit_depth`, `chroma_subsampling` | From the pixel format (`4:2:0`). |
 | `colour` | `range`, `matrix`, `transfer`, `primaries`, `chroma_location`, as the app reads the video: its tags, or those given or taken from the other video where it has none. |
 | `writing_library`, `encoder`, `encoder_settings` | The container's and the stream's encoder tags (`Lavf63.1.101`, `Lavc63.1.101 libx264`) and the encoder settings tag where the file has one. |
+| `bitrate` | After the details (and the test video's `film_grain`): the Bitrate Viewer's statistics of the whole video stream, read from its packets as its table shows them. `duration_s` (from the first packet's start to the last one's end), `frames` (its packets), `bytes` (the stream's, without the container's), and `average_kbps`, `minimum_kbps` and `maximum_kbps` (the lowest and highest one-second bitrate), to a tenth of a kb/s; the same keys as `bitrate --json`. They are of the whole file, not of the part scored (`scored_bit_rate` is that). `null` where not known: on the command line with `--bitrate-stats off` or a cancelled run, for a video not compared, a resolution test's test video, a raw YUV file, or a file whose bitrate could not be read (a `bitrate_unreadable` note says why); in the window, for a file the Bitrate Viewer has not read and whose bitrate was not saved. `saved show` takes them from the bitrate saved with the scores, and `report` from the run files, without reading the videos. |
 
 ## Codes
 
@@ -321,6 +325,7 @@ run to look at, not how the run exits.
 | `frame_counts` | note | `note_codes` | Fewer frames were compared than the videos' length should have (`frame_sync` says more). |
 | `resolution_test_width` | note | `note_codes` | A `--resolution-test` width is tested at another one: made even and kept within the widths the reference can have. |
 | `long_cpu_run` | note | `note_codes` | SSIMULACRA2 or Butteraugli is calculated on the CPU (no GPU for them) over more than 10 minutes of video: many hours. The window asks first; the command line goes on. |
+| `bitrate_unreadable` | note | `note_codes` | A video's or its reference's bitrate could not be read for its statistics (`bitrate` is null); the note says why. Its scores stand. |
 
 The `bitrate` command's videos have an `error_code` too: `no_match`,
 `unreadable`, or `no_packets` (a raw YUV file, which has no encoded packets).
@@ -371,11 +376,13 @@ settings, or the command line's `--settings`).
 | --- | --- |
 | `app`, `url`, `version`, `commit`, `format` | As in [every file](#the-format-of-each-file), with the program's home; `format` is `"score-summary-1"`. |
 | `columns` | The columns each score has, in order: `median`, `stdev`, `min`, `max`, `worst_10`, `worst_5`, `worst_1`, `worst_0_1` (the score the worst 10% ... 0.1% of the frames are worse than), `bands` (each of the metric's score bands, `band` as Metric Graphs heads it and `share` of the frames in it, in percent), `model` (VMAF's model, CVVDP's display), `made` (what calculated it, and its version), `device` (`cpu` or `gpu`), `saved` (when the score was saved, in UTC; `null` where not known). |
-| `comparisons` | Each comparison: `label` (its test video, as the window names it), `test` and `reference` (their paths), and `scores`: a row a metric, `metric` (its key), `label` (its name) and `score` (the whole video's), then the columns. |
+| `comparisons` | Each comparison: `label` (its test video, as the window names it), `test` and `reference` (their paths), `bitrate` (`test` and `reference`: each file's bitrate statistics as [File details](#file-details) describes them, or `null`), and `scores`: a row a metric, `metric` (its key), `label` (its name) and `score` (the whole video's), then the columns. |
 
 The CSV has a row a score, headed `Comparison`, `Metric`, `Score` and the
-columns' names; numbers at their metric's precision, the bands as `> 90:
-98.3%; ...`.
+columns' names, then the test video's bitrate statistics on each of its rows
+(`Test duration (s)`, `Test frames`, `Test average (kb/s)`, `Test minimum
+(kb/s)`, `Test maximum (kb/s)`; empty where not known); numbers at their
+metric's precision, the bands as `> 90: 98.3%; ...`.
 
 ## Worst frames as JSON and CSV
 

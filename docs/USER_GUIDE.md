@@ -933,6 +933,14 @@ With two videos shown, **Difference** draws the first minus the second in a
 band under the graph with its own scale: frame by frame in the frame view, and
 at each moment in the second and GOP views (where two encodes' GOPs differ,
 each moment's GOP bitrate is subtracted).
+
+The table's figures of each file (Duration, Frames, Average, Minimum,
+Maximum, of the whole stream) also go into the results exports (JSON, and
+CSV as `bitrate.*` columns), the score summary and run files, for the
+reference and each test video, as the command line's `--json` writes them
+([The results file](RESULTS_JSON.md#file-details)). A file whose bitrate is
+still being read is waited for, as the graphs are; one the Bitrate Viewer
+has not read, and whose bitrate was not saved, has none.
 Under the graph, **Go to frame** and **Go to time**, and the range from
 frame or from time, work as on Metric Graphs: the table then gives the
 range's figures. **Save graph**, at the graph card's top right, saves the
@@ -1078,6 +1086,7 @@ $run.videos[0].metrics.vmaf.score
 | `--frame-counts on\|off` | When a video may be out of sync with the reference, the frame counts stored in the files are always checked. on: also read a file that doesn't store one from start to finish to count its frames, which can add minutes per video; off: don't. `check` and `skip`, the words it took before, are on and off. Default: **Settings > Storage > Reading videos > Confirm "may be out of sync" warnings by counting frames**. |
 | `--recalculate` | Ignore saved scores. |
 | `--test-remuxes on\|off` | On: read each test video calculated once more after the run, so that a remux of it keeps its saved scores, and read a video whose stream begins as a saved one's to tell whether it is that video (see [Saved results and caches](#saved-results-and-caches)). Off: neither. Left out: as **Settings > Storage > Reading videos > Recognize scored test videos even after they're remuxed** (off unless changed). |
+| `--bitrate-stats on\|off` | On (the default): after the run, read the bitrate of each test video compared and of its reference, as the Bitrate Viewer does (from the bitrate saved with the scores where it was read before, else from the file's packets, then saved), for the bitrate statistics that `--json`, `--score-summary` and `--run-dir` write. Off: don't; they are `null`. Read only when one of those is given. |
 | `--difference` | With exactly two test videos: the first minus the second as well, frame by frame (CVVDP second by second), paired as **Difference** in Metric Graphs pairs them. The tables end with a difference table (Score: the two scores subtracted; Mean, Min, Max: of the frames' differences; Paired: the frames, or seconds, both have), the JSON gets a `difference` section, and with `--csv` it is written as `<first>_minus_<second>.csv` (the files' names). |
 | `--csv FOLDER` | Write each video's per-frame scores as `<video>.csv`, as the window's per-frame scores export writes them. |
 | `--json FILE` | Also write the results as JSON. `--json -` prints the JSON instead of the tables, for a script to read. |

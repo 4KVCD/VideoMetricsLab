@@ -9,13 +9,13 @@
 #include "codes.h"
 #include "common.h"
 #include "compare.h"
+#include "vml/bitrate_stats.h"
 #include "vml/bitrate_store.h"
 #include "vml/build_info.h"
 #include "vml/cancel.h"
 #include "vml/export_csv.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
-#include "vml/file_fingerprint.h"
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
 #include "vml/number_format.h"
@@ -38,10 +38,6 @@ constexpr const char* bitrate_format = "bitrate-1";
 
 // kb/s as the table shows it: Mb/s, to a thousandth.
 std::string mbps_text(double kbps) { return format_fixed(kbps / 1000, 3); }
-
-// kb/s in the JSON: to a tenth (the summary comes from float rates, exact to
-// a tenth at film bitrates and no finer).
-double kbps_value(double kbps) { return std::round(kbps * 10) / 10; }
 
 // Each video named (files, or what patterns find), each read by ffprobe
 // first, so that a command that cannot be followed (a raw stream that stores
@@ -98,21 +94,11 @@ std::optional<std::vector<BitrateVideo>> read_videos(const std::vector<std::file
 // when read (`saved.save`).
 void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe, const SavedScoresUse& saved,
                   Progress& progress) {
-    const std::filesystem::path& store = saved.folder;
     for (std::size_t index = 0; index < videos.size(); ++index) {
         BitrateVideo& video = videos[index];
         const std::string name = name_of(video.path);
         if (!video.info) {
             progress.problem(name + ": not read: " + video.error);
-            continue;
-        }
-        // A raw stream's times are counted from --fps, which can change: it is always read.
-        const std::string content =
-            video.info->is_raw_stream() ? std::string() : sampled_file_hash(video.path).value_or("");
-        if (std::optional<SavedBitrate> kept = saved.read ? load_saved_bitrate(store, content, video.path)
-                                                          : std::nullopt) {
-            video.data = std::move(kept->data);
-            progress.finished(index, name + ": " + with_thousands(video.data->frame_count()) + " packets saved before");
             continue;
         }
         // The frames expected only where the file says (a raw stream's are counted as its packets are read)
@@ -123,15 +109,11 @@ void read_packets(std::vector<BitrateVideo>& videos, const std::string& ffprobe,
                          LineShape{});
         };
         try {
-            video.data = analyze_video_bitrate(ffprobe, *video.info, CancelToken(), on_progress);
-            progress.finished(index, name + ": " + with_thousands(video.data->frame_count()) + " packets read");
-            try {
-                if (saved.save) {
-                    save_bitrate(store, content, {*video.info, *video.data, std::nullopt});
-                }
-            } catch (const std::exception&) {
-                // Not saved: read again next time.
-            }
+            StoredBitrate stored = saved_or_read_bitrate(ffprobe, *video.info, saved.folder, saved.read, saved.save,
+                                                         CancelToken(), on_progress);
+            video.data = std::move(stored.data);
+            progress.finished(index, name + ": " + with_thousands(video.data->frame_count()) +
+                                         (stored.from_saved ? " packets saved before" : " packets read"));
         } catch (const std::exception& error) {
             video.error = error.what();
             video.error_code = codes::unreadable;
@@ -271,12 +253,8 @@ Json bitrate_json(const std::vector<BitrateVideo>& videos, const std::optional<B
         entry["width"] = info.width;
         entry["height"] = info.height;
         entry["fps"] = info.fps;
-        entry["duration_s"] = data.duration();
-        entry["frames"] = data.frame_count();
-        entry["bytes"] = data.total_bytes();
-        entry["average_kbps"] = kbps_value(data.summary.average_kbps);
-        entry["minimum_kbps"] = kbps_value(data.summary.minimum_kbps);
-        entry["maximum_kbps"] = kbps_value(data.summary.maximum_kbps);
+        // Its statistics as every report has them (bitrate_stats.h), here beside its details.
+        entry.update(bitrate_stats_json(bitrate_stats(data)));
         entries.push_back(entry);
     }
     Json document{{"app", "VideoMetricsLab"}, {"version", VML_VERSION}, {"commit", build_commit()}, {"format", bitrate_format}, {"videos", entries}};

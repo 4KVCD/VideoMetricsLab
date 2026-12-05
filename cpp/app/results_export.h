@@ -63,14 +63,40 @@ struct ExportedRun {
     std::shared_ptr<const RunRecord> record{};
     std::optional<std::filesystem::path> variant_of{};
     std::optional<bool> from_saved_scores{};
+    // The saved comparison it is (Saved Results'), whose files' bitrate is
+    // as it was saved with it; none for the Videos table's.
+    std::optional<std::filesystem::path> saved_folder{};
 };
+
+// A file's bitrate statistics as the window knows them
+// (MainWindow::bitrate_stats_of): of `file`, the reference (`reference`) or
+// the test video of `result`, of the saved comparison in `saved_folder`
+// (none: not a saved one). None where they are not known.
+using BitrateLookup = std::function<std::optional<BitrateStats>(
+    const std::filesystem::path& file, bool reference, const ComparisonResult& result,
+    const std::optional<std::filesystem::path>& saved_folder)>;
+
+// The test video's file of `result` whose bitrate it has: its own, or
+// (`variant_of`) the file a companion row scores another way; none for a
+// resolution test, which has no test file of its own.
+std::optional<std::filesystem::path> bitrate_file(const ComparisonResult& result,
+                                                  const std::optional<std::filesystem::path>& variant_of = {});
+// The files whose bitrate an export of `results` reports: each one's
+// reference and test video (bitrate_file, of the test file given with it:
+// BundleVideo::path, ExportedRun::variant_of), each once.
+std::vector<std::filesystem::path> bitrate_files_of(
+    const std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>>& results);
+// The bitrate statistics of an export's video (`video`, its place in the
+// export's videos): of its reference (`reference`), or its test video.
+using VideoBitrate = std::function<std::optional<BitrateStats>(std::size_t video, bool reference)>;
 
 // The runs as one document: the reference the Videos tab compares with
 // (none without one), the window's runs they came from with the machine
 // (the latest run's, or `machine` without one), and an entry for each run,
-// which names its own and records how it was made (run_record.h).
-nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference,
-                                       const std::vector<ExportedRun>& runs, const MachineFacts& machine);
+// which names its own and records how it was made (run_record.h); each
+// file's bitrate statistics as `bitrate` finds them (none: null).
+nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
+                                       const MachineFacts& machine, const BitrateLookup& bitrate = {});
 
 // What an export includes (Settings > Storage > Exports include), as the
 // right-click menus say it: the kinds of `items` (exported_items), in a
@@ -167,11 +193,12 @@ std::vector<BundleFile> made_files(std::vector<BundleFile> files, const std::vec
 // `videos`; each video's per-frame scores ("<video> - frames", named as its
 // graphs are) in `frames`, made later. Where none of `rules`' conditions is
 // on a metric scored, the weak segments take the starting condition
-// (report_starting_condition), put in `taken`.
+// (report_starting_condition), put in `taken`. The score summary's files'
+// bitrate statistics as `bitrate` finds them.
 std::vector<BundleFile> export_files(const Settings& settings, const std::vector<BundleVideo>& videos,
                                      const std::filesystem::path& reference,
-                                     const std::function<nlohmann::ordered_json()>& document,
-                                     const SegmentRules& rules, bool several, const QString& name,
-                                     std::vector<FrameFiles>& frames, std::optional<WeakCondition>& taken);
+                                     const std::function<nlohmann::ordered_json()>& document, const SegmentRules& rules,
+                                     bool several, const QString& name, std::vector<FrameFiles>& frames,
+                                     std::optional<WeakCondition>& taken, const VideoBitrate& bitrate = {});
 
 }  // namespace vml::app

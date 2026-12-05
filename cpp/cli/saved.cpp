@@ -640,6 +640,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
     }
     std::vector<Group> groups;
     VideosWouldUse would_use = videos_would_use(settings);
+    SavedBitrateStats bitrates;  // each file's loaded once
     for (const SavedComparison* comparison : named) {
         // Which file each metric's score came from (the first usable, the
         // rule's pick first, as load_saved_comparison takes them): its time
@@ -662,6 +663,12 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
         if (!settings.show_yuv_planes) {
             // Saved with their metrics (with_planes); reported where the window shows them.
             drop_planes_not_in(loaded->first.metric_results, {});
+        }
+        // The files' bitrate statistics as their bitrate was saved with the scores: the files are not read.
+        loaded->first.source_bitrate = saved_bitrate_stats(folder, comparison->folder, true, &bitrates);
+        // A resolution test's test video is the reference scaled: no file of its own.
+        if (!loaded->first.resample_target) {
+            loaded->first.distorted_bitrate = saved_bitrate_stats(folder, comparison->folder, false, &bitrates);
         }
         TestVideo video = video_of(std::move(loaded->first));
         video.saved_times = std::move(times);

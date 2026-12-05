@@ -13,11 +13,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "vml/bitrate.h"
+#include "vml/cancel.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -43,5 +45,20 @@ std::optional<SavedBitrate> load_saved_bitrate(const std::filesystem::path& base
 // Saves `bitrate` for the file of `sampled_hash`. Throws when the file
 // cannot be written.
 void save_bitrate(const std::filesystem::path& base, const std::string& sampled_hash, const SavedBitrate& bitrate);
+
+// A file's packets as the Bitrate tab reads them (analyze_video_bitrate),
+// for the command line: those saved under `base` for it where `read`, else
+// read with ffprobe and saved there where `save` (one that cannot be saved
+// is read again next time); no folder: neither. A raw stream, whose times
+// come from the frame rate it is read at, is always read and never saved.
+// `from_saved` says which. Throws BitrateError when they cannot be read,
+// Cancelled once `cancel` is.
+struct StoredBitrate {
+    BitrateData data;
+    bool from_saved = false;
+};
+StoredBitrate saved_or_read_bitrate(const std::string& ffprobe, const VideoInfo& info,
+                                    const std::filesystem::path& base, bool read, bool save, const CancelToken& cancel,
+                                    const std::function<void(long long, long long)>& on_progress = nullptr);
 
 }  // namespace vml

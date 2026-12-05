@@ -323,6 +323,16 @@ std::optional<std::pair<ComparisonResult, std::string>> saved_comparison(const n
 // saved bitrate (bitrate_store.h). Empty where none is recorded.
 std::string saved_content_hash(const std::filesystem::path& folder, bool reference);
 
+// The bitrate statistics (bitrate_stats.h) of the reference (`reference`) or
+// the test video of the comparison saved in `folder`, of the file its scores
+// were saved for, from its bitrate saved under `base` (bitrate_store.h):
+// nothing where none was saved. The file is not read. `known`, where
+// given, keeps what was found by the file's content (its sampled hash), so
+// that a reference of many comparisons is loaded once; none found is not
+// kept, as the bitrate may be saved later.
+std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& base, const std::filesystem::path& folder,
+                                                bool reference, SavedBitrateStats* known = nullptr);
+
 // Whether the file at `path` is the reference (`reference`) or the test
 // video of the comparison saved in `folder` as its identity.json recorded it
 // (its path, size and time); true where it recorded none (saved before it
