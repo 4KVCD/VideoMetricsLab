@@ -300,12 +300,14 @@ std::string outcome_code(const MetricOutcome& outcome) {
                                                      : calculation_failed_code;
 }
 
-MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version) {
+MachineFacts this_machine(const std::string& ffmpeg_path, const std::string& ffmpeg_version,
+                          const std::string& ffmpeg_build) {
     MachineFacts machine;
     machine.os = platform::system_description();
     machine.cpu = platform::cpu_model_name();
     machine.ffmpeg_path = ffmpeg_path;
     machine.ffmpeg_version = ffmpeg_version;
+    machine.ffmpeg_build = ffmpeg_build;
     for (const VshipBuild build : {VshipBuild::fast, VshipBuild::stock}) {
         const auto known = known_vship_device(build);
         if (known && known->first) {
@@ -345,7 +347,10 @@ void add_run_record(Json& document, const RunRecord& record) {
                                {"cpu", machine.cpu},
                                {"gpus", std::move(gpus)},
                                {"vship_gpu", machine.vship_gpu.empty() ? Json(nullptr) : Json(machine.vship_gpu)},
-                               {"ffmpeg", Json{{"version", machine.ffmpeg_version}, {"path", machine.ffmpeg_path}}}};
+                               {"ffmpeg", Json{{"version", machine.ffmpeg_version},
+                                               {"build", machine.ffmpeg_build.empty() ? Json(nullptr)
+                                                                                      : Json(machine.ffmpeg_build)},
+                                               {"path", machine.ffmpeg_path}}}};
     document["summary_rules"] = summary_rules();
 }
 

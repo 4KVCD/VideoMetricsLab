@@ -84,12 +84,19 @@ std::optional<std::vector<int>> parse_version(std::string_view version_output);
 // A version as text, such as "9.0.1", or "unknown".
 std::string format_version(const std::optional<std::vector<int>>& version);
 
+// The build a tool's -version output names, as it prints it: the word after
+// "ffmpeg version" ("9.1-full_build-www.gyan.dev",
+// "n9.1-6-gb2efecda3d-20261128", "N-113411-g1234567"); "" when it names none.
+// Two builds of one version (9.1) tell apart only by this.
+std::string parse_build(std::string_view version_output);
+
 // The result of checking one tool.
 struct ToolStatus {
     std::string name;
     std::string path;
     bool runnable = false;
     std::optional<std::vector<int>> version;
+    std::string build;  // parse_build's: "9.1-full_build-www.gyan.dev", or ""
     std::string error;
 };
 

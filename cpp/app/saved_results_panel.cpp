@@ -786,7 +786,7 @@ SavedResultsPanel::Made SavedResultsPanel::made_of(
     const MetricProvenance& provenance =
         std::visit([](const auto& metric) -> const MetricProvenance& { return metric.provenance; }, score);
     made.device = provenance.compute_backend == "gpu" ? QStringLiteral("GPU") : QStringLiteral("CPU");
-    made.made = qt_text(provenance.implementation + " " + provenance.implementation_version).trimmed();
+    made.made = qt_text(made_text(provenance)).trimmed();
     if (const auto model = provenance.parameters.find("model"); model != provenance.parameters.end()) {
         // The model's own name for a bundled model, not its file's path
         // ("path=C:/.../vmaf_v1.0.16_3d0h.json").

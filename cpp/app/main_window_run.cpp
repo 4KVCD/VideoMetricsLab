@@ -1693,13 +1693,14 @@ void MainWindow::complete_run_record() {
     const RunEnvironment* used = run_ != nullptr ? &run_->environment() : nullptr;
     run_book_.complete_record(clock_(), utc_text(std::chrono::system_clock::now()),
                               used != nullptr && !used->ffmpeg.empty()
-                                  ? this_machine(used->ffmpeg, used->ffmpeg_version)
+                                  ? this_machine(used->ffmpeg, used->ffmpeg_version, used->ffmpeg_build)
                                   : current_machine());
 }
 
 MachineFacts MainWindow::current_machine() const {
     return this_machine(tools_status_.ffmpeg.path,
-                        tools_status_.ffmpeg.path.empty() ? "unknown" : format_version(tools_status_.ffmpeg.version));
+                        tools_status_.ffmpeg.path.empty() ? "unknown" : format_version(tools_status_.ffmpeg.version),
+                        tools_status_.ffmpeg.build);
 }
 
 void MainWindow::on_run_ended() {

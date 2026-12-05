@@ -680,7 +680,10 @@ void run_comparisons(Session& session, RunRequest request, const RunEventSink& o
 RunEnvironment run_environment(const ToolsStatus& tools, const std::vector<RunJob>& jobs) {
     const bool gpu_decode =
         std::any_of(jobs.begin(), jobs.end(), [](const RunJob& job) { return job.job.options.gpu_decode; });
-    return RunEnvironment{tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffprobe.path,
+    return RunEnvironment{tools.ffmpeg.path,
+                          format_version(tools.ffmpeg.version),
+                          tools.ffmpeg.build,
+                          tools.ffprobe.path,
                           gpu_decode ? DecodingCapabilities::remembered(tools.ffmpeg.path) : DecodingCapabilities{},
                           platform::logical_cores()};
 }

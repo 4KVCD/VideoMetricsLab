@@ -2791,6 +2791,7 @@ TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
     ASSERT_TRUE(result.metric_results.frame("vmaf"));
     FrameMetricResult vmaf = *result.metric_results.frame("vmaf");
     vmaf.provenance.made_by = "2.3 (0123456789ab)";
+    vmaf.provenance.implementation_build = "9.1-full_build-www.gyan.dev";  // and FFmpeg's
     result.metric_results.add(vmaf);
     const auto stored_and_loaded = [&](const ComparisonResult& saved) {
         store_result(folder / "cache", folder / "s.mp4", folder / "t.mp4", request.recipe, saved, "t", request.metrics);
@@ -2803,9 +2804,13 @@ TEST(MetricCache, AScoreKeepsTheBuildThatMadeIt) {
     const auto again = stored_and_loaded(loaded->first);
     ASSERT_TRUE(again.has_value());
     EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.made_by, "2.3 (0123456789ab)");
+    EXPECT_EQ(again->first.metric_results.frame("vmaf")->provenance.implementation_build,
+              "9.1-full_build-www.gyan.dev");
     for (const std::string& key : result.metric_results.keys()) {
         if (key != "vmaf" && again->first.metric_results.frame(key)) {
+            // Saved before builds were kept: read as none
             EXPECT_EQ(again->first.metric_results.frame(key)->provenance.made_by, "") << key;
+            EXPECT_EQ(again->first.metric_results.frame(key)->provenance.implementation_build, "") << key;
         }
     }
 }

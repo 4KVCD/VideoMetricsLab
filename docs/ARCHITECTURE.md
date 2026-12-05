@@ -167,8 +167,11 @@ Each score's provenance says which build of the app calculated it
 (`made_by`, "2.4 (0123456789ab)": the version and the commit,
 `vml/build_info.h`), kept as it was when the score is saved again; a
 `context.json`, a saved run and the JSON exports say which build saved them
-(`saved_by`, `commit`). They are history only: no lookup reads them, so an
-older app reads these files as before.
+(`saved_by`, `commit`). A score FFmpeg made also names FFmpeg's build as it
+prints it (`implementation_build`, "9.1-full_build-www.gyan.dev"), since
+`implementation_version` ("ffmpeg 9.1") is the same for every 9.1 build. They
+are history only: no lookup reads them, so an older app reads these files as
+before.
 
 The saved comparisons are listed (the Saved Results tab, Settings > Saved
 Results, `vml-cli saved`) from an index beside them, `<cache>/saved_results.sqlite`

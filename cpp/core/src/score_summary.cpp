@@ -161,11 +161,7 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
             detail.stats = compute_stats(scores, metric.thresholds, metric.aggregation, metric.direction);
         }
         detail.device = provenance.compute_backend == "gpu" ? "gpu" : "cpu";
-        std::string made = provenance.implementation + " " + provenance.implementation_version;
-        while (!made.empty() && made.back() == ' ') {
-            made.pop_back();
-        }
-        detail.made = made;
+        detail.made = made_text(provenance);
         if (const auto model = provenance.parameters.find("model"); model != provenance.parameters.end()) {
             std::string value = model->second;
             value.erase(std::remove(value.begin(), value.end(), '"'), value.end());

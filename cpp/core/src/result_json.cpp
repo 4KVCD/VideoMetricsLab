@@ -132,6 +132,10 @@ nlohmann::ordered_json provenance_to_dict(const MetricProvenance& provenance) {
     if (!provenance.made_by.empty()) {
         dict["made_by"] = provenance.made_by;
     }
+    // Only for a score FFmpeg made, by an app that kept its build
+    if (!provenance.implementation_build.empty()) {
+        dict["implementation_build"] = provenance.implementation_build;
+    }
     return dict;
 }
 
@@ -150,6 +154,9 @@ MetricProvenance provenance_from_dict(const nlohmann::json& data) {
     }
     if (const auto made_by = data.find("made_by"); made_by != data.end() && made_by->is_string()) {
         provenance.made_by = made_by->get<std::string>();
+    }
+    if (const auto build = data.find("implementation_build"); build != data.end() && build->is_string()) {
+        provenance.implementation_build = build->get<std::string>();
     }
     return provenance;
 }
