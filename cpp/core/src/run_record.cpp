@@ -1,11 +1,13 @@
 #include "vml/run_record.h"
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 
 #include "vml/bd_rate_report.h"
 #include "vml/analysis_request.h"
 #include "vml/compared_range.h"
+#include "vml/frame_range.h"
 #include "vml/gpu_choice.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
@@ -187,6 +189,37 @@ Json model_json(const std::string& choice, const std::string& resolved) {
                 {"id", shown.starts_with(version) ? Json(shown.substr(version.size())) : Json(nullptr)}};
 }
 
+// The first frame a run compared, the reference's: the earliest any frame
+// metric's scores start at (count_scored_frames counts the longest span), as
+// the run numbered them, after the range and each video's lead; a subsampled
+// run's metrics can start at different frames. Else CVVDP's timeline (its
+// whole seconds start before a range of frames: only where no frame metric
+// says). With no frame numbers at all: the range with the result's leads
+// (none for a resolution test), as the run applies them.
+long long first_compared_frame(const ComparisonResult& result, const ComparedRange& range, double fps, int step) {
+    std::optional<long long> first;
+    const auto earliest = [&first](const std::vector<int>& frames) {
+        if (!frames.empty()) {
+            first = std::min(first.value_or(frames.front()), static_cast<long long>(frames.front()));
+        }
+    };
+    for (const bool frame_metrics : {true, false}) {
+        for (const std::string& key : result.metric_results.keys()) {
+            if (const FrameMetricResult* scored = result.metric_results.frame(key); scored && frame_metrics) {
+                earliest(scored->frame);
+            } else if (const SequenceMetricResult* whole = result.metric_results.sequence(key);
+                       whole && !frame_metrics) {
+                earliest(whole->frame);
+            }
+        }
+        if (first) {
+            return *first;
+        }
+    }
+    return with_leads(frame_range(range, fps, step, false), result.source_lead_frames, result.test_lead_frames, step)
+        .start;
+}
+
 Json settings_json(const VideoSettings& settings, const ComparisonResult* result, const std::string& cvvdp_display) {
     const VmafOptions& options = settings.options;
     Json json{{"metrics", settings.metrics}};
@@ -241,7 +274,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         json["range"]["cvvdp_seconds"] = Json{{"start", seconds.start}, {"end", seconds.end}};
     }
     if (result && result->compared_frame_count > 0) {
-        const long long first = compared_frames(range, settings.source.fps).first;
+        const long long first = first_compared_frame(*result, range, settings.source.fps, options.n_subsample);
         json["compared_frames"] = Json{
             {"first", first}, {"last", first + result->compared_frame_count - 1}, {"count", result->compared_frame_count}};
     } else {

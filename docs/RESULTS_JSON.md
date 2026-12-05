@@ -195,7 +195,7 @@ Each metric's key (`vmaf`, `vmaf_neg`, `vmaf_v1`, `vmaf_hdr`, `psnr`, `ssim`, `x
 | `cvvdp` | `display` (the preset's name, `""` for a display that is no preset) and its `parameters`; `null` without CVVDP. |
 | `frame_subsample` | `asked` (every n-th frame) and `every_nth_frame` per metric: libvmaf's metrics follow it, XPSNR and CVVDP score every frame. |
 | `range` | The range asked for: `whole`, or `start` and `end` in `unit` (`seconds` or `frames`). With CVVDP and a range of frames, `cvvdp_seconds` (`start`, `end`): the whole seconds CVVDP scored, those nearest the frames (an `end` of 0: to the videos' end). |
-| `compared_frames` | The frames compared, counted from the first frame: `first`, `last`, `count`. |
+| `compared_frames` | The frames compared, the reference's (with a lead, from its lead on, as `lead_frames` says): `first`, `last`, `count`. Where metrics start at different frames (a subsampled run with a lead), `first` is the earliest. |
 | `frame_pairing` | `frame number`: frame N of one video is compared with frame N of the other, each counted from its own first frame; nothing is dropped or repeated to line them up. |
 | `scaling` | `direction` (`source_to_distorted` scales the reference to the test video's size, `distorted_to_source` the other way), `algorithm`, `compared_at` (the size compared), and for `source` and `test` the scaling each had (`from`, `to`) or `null` when left at its size. A resolution test gives `resolution_test` (`label`, `width`, `scaler`) instead. |
 | `decoding` | `gpu_decode` (whether videos may be decoded on the GPU), `gpu_maker` (`automatic`, the maker chosen, or `none` where no GPU decodes), `vvc` (`gpu` or `cpu`: VVdeC decodes VVC either way). |

@@ -502,6 +502,73 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     EXPECT_EQ(gpu->end, "failed");
 }
 
+// The results JSON's compared frames are the reference's frames the run
+// compared, after its lead: from the earliest any metric's scores start at
+// (a CPU metric scores every frame of a subsampled run from the lead, the
+// libvmaf pass from its first multiple of the step), not from the range as
+// typed. Without frame numbers, from the result's own leads: none for a
+// resolution test, whatever the options say.
+TEST(JobRunner, TheComparedFramesStartAtTheLead) {
+    const auto compared = [](const VmafOptions& options, const ComparisonResult& result) {
+        RunFacts facts;
+        facts.settings.source.fps = 24.0;
+        facts.settings.options = options;
+        nlohmann::ordered_json entry;
+        add_video_record(entry, &facts, &result, "");
+        return entry["settings"]["compared_frames"];
+    };
+    VmafOptions options;
+    options.source_lead_frames = 24;
+    std::vector<int> every;
+    std::vector<int> fifth;
+    for (int frame = 24; frame < 72; ++frame) {
+        every.push_back(frame);
+        if (frame % 5 == 0) {
+            fifth.push_back(frame);
+        }
+    }
+    ComparisonResult led = result_with({{"psnr", every}});
+    led.source_lead_frames = 24;
+    led.compared_frame_count = 48;
+    EXPECT_EQ(compared(options, led), (nlohmann::ordered_json{{"first", 24}, {"last", 71}, {"count", 48}}));
+
+    options.n_subsample = 5;
+    ComparisonResult subsampled = result_with({{"psnr", fifth}, {"ssimulacra2", every}});
+    subsampled.source_lead_frames = 24;
+    subsampled.compared_frame_count = 48;
+    EXPECT_EQ(compared(options, subsampled)["first"], 24);
+
+    // CVVDP's whole seconds start before the frame metrics' range: the frame metrics say
+    options.n_subsample = 1;
+    ComparisonResult with_cvvdp = result_with({{"psnr", every}});
+    SequenceMetricResult seconds;
+    seconds.key = "cvvdp";
+    seconds.frame = {0, 24, 48};
+    seconds.values = {9.0F, 9.0F, 9.0F};
+    with_cvvdp.metric_results.add(std::move(seconds));
+    with_cvvdp.compared_frame_count = 48;
+    EXPECT_EQ(compared(options, with_cvvdp)["first"], 24);
+
+    // No frame numbers: the range from frame 10, with the result's lead of 24, starts at 24 (25 at every 5th)
+    options.n_subsample = 1;
+    options.range_start = 10;
+    options.range_end = 72;
+    options.range_in_frames = true;
+    ComparisonResult whole_score;
+    SequenceMetricResult cvvdp;
+    cvvdp.key = "cvvdp";
+    cvvdp.score = 9.5;
+    whole_score.metric_results.add(std::move(cvvdp));
+    whole_score.source_lead_frames = 24;
+    whole_score.compared_frame_count = 48;
+    EXPECT_EQ(compared(options, whole_score)["first"], 24);
+    options.n_subsample = 5;
+    EXPECT_EQ(compared(options, whole_score)["first"], 25);
+    whole_score.source_lead_frames = 0;  // a resolution test's result: no lead applied
+    options.n_subsample = 1;
+    EXPECT_EQ(compared(options, whole_score)["first"], 10);
+}
+
 // An FFmpeg pass whose metrics the GPU calculated all (MS-SSIM without VMAF)
 // is a GPU pass; one with a metric on the CPU beside them stays a CPU pass.
 TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
