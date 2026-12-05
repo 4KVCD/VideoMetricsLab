@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "vml/bitrate_stats.h"
 #include "vml/options.h"
 #include "vml/video.h"
 
@@ -190,6 +191,12 @@ struct ComparisonResult {
     // which BD-rate rates them by (rate_of_scores). Nothing where the scores are
     // of the whole video, or the part's packets were not read.
     std::optional<long long> scored_bit_rate;
+    // The bitrate statistics of the reference's and the test video's whole
+    // streams (bitrate_stats.h) where they were read for a report: kept in a
+    // saved run, so that a report of it has them without the videos. Nothing
+    // where they were not read.
+    std::optional<BitrateStats> source_bitrate;
+    std::optional<BitrateStats> distorted_bitrate;
 
     bool has_metric(const std::string& key) const { return metric_results.has(key); }
     bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }

@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <utility>
 
 #include "bitrate_panel.h"
@@ -96,12 +97,8 @@ void ExportQueue::queue(PendingBundle bundle) {
     pending_.push_back(std::move(bundle));
     write_ready();
     if (!pending_.empty()) {
-        if (timer_ == nullptr) {
-            timer_ = new QTimer(this);
-            timer_->setInterval(bundle_poll_ms);
-            connect(timer_, &QTimer::timeout, this, [this] { write_ready(); });
-        }
-        timer_->start();
+        pending_.back().waited = true;
+        poll();
         if (!pending_.back().automatic) {
             window_.show_saving(app::tr("The bitrate graphs are still being built; the graphs will be exported to "
                                         "{path} as soon as they're done.",
@@ -110,7 +107,44 @@ void ExportQueue::queue(PendingBundle bundle) {
     }
 }
 
+bool ExportQueue::when_read(std::vector<std::filesystem::path> files, std::function<void()> then) {
+    const bool reading = std::any_of(files.begin(), files.end(), [this](const std::filesystem::path& path) {
+        return still_reading(window_.bitrate, path);
+    });
+    if (!reading) {
+        then();
+        return false;
+    }
+    waiting_.emplace_back(std::move(files), std::move(then));
+    poll();
+    return true;
+}
+
+void ExportQueue::poll() {
+    if (timer_ == nullptr) {
+        timer_ = new QTimer(this);
+        timer_->setInterval(bundle_poll_ms);
+        connect(timer_, &QTimer::timeout, this, [this] { write_ready(); });
+    }
+    timer_->start();
+}
+
 void ExportQueue::write_ready(bool now) {
+    // when_read's exports first, each run as its files are read: what it runs
+    // may wait again, or queue a bundle.
+    std::vector<std::function<void()>> ready_now;
+    for (auto waiting = waiting_.begin(); waiting != waiting_.end();) {
+        if (!now && std::any_of(waiting->first.begin(), waiting->first.end(),
+                                [this](const auto& path) { return still_reading(window_.bitrate, path); })) {
+            ++waiting;
+            continue;
+        }
+        ready_now.push_back(std::move(waiting->second));
+        waiting = waiting_.erase(waiting);
+    }
+    for (const std::function<void()>& then : ready_now) {
+        then();
+    }
     const BundleStyle style = window_.style();
     for (auto bundle = pending_.begin(); bundle != pending_.end();) {
         const std::vector<std::filesystem::path> paths =
@@ -124,6 +158,10 @@ void ExportQueue::write_ready(bool now) {
         const PendingBundle ready = std::move(*bundle);
         bundle = pending_.erase(bundle);
         std::vector<BundleFile> files = ready.extra;
+        std::vector<FrameFiles> frames = ready.frames;
+        if (ready.waited && ready.remake) {
+            std::tie(files, frames) = ready.remake();  // its results with the bitrate read since
+        }
         std::vector<BundleFile> metric_graphs = metric_graph_files(ready.videos, style, ready.together);
         files.insert(files.end(), std::make_move_iterator(metric_graphs.begin()),
                      std::make_move_iterator(metric_graphs.end()));
@@ -141,12 +179,12 @@ void ExportQueue::write_ready(bool now) {
         // went on the indicator; the after-run one only where it fails.
         std::function<QStringList()> write;
         if (ready.loose) {
-            write = [files = std::move(files), frames = ready.frames, out = ready.destination, folders = ready.folders,
-                     shared = ready.shared] {
+            write = [files = std::move(files), frames = std::move(frames), out = ready.destination,
+                     folders = ready.folders, shared = ready.shared] {
                 return write_loose(out, in_video_folders(made_files(files, frames), folders, shared));
             };
         } else {
-            write = [files = std::move(files), frames = ready.frames, out = ready.destination,
+            write = [files = std::move(files), frames = std::move(frames), out = ready.destination,
                      numbered = ready.numbered, folders = ready.folders, shared = ready.shared] {
                 const std::filesystem::path written = numbered ? free_path(out) : out;
                 write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
@@ -164,7 +202,7 @@ void ExportQueue::write_ready(bool now) {
                                         {{"path", destination}, {"names", names}}));
         }
     }
-    if (pending_.empty() && timer_ != nullptr) {
+    if (pending_.empty() && waiting_.empty() && timer_ != nullptr) {
         timer_->stop();
     }
 }

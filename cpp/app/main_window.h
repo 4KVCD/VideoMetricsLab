@@ -839,6 +839,17 @@ private:
     // makes with the video of `row` alone.
     std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
     std::optional<nlohmann::ordered_json> row_document(int row) const;
+    // A file's bitrate statistics for the reports (BitrateLookup): a saved
+    // comparison's as its bitrate was saved with it, else as the Bitrate tab
+    // has read the file, else as a run file recorded them.
+    std::optional<BitrateStats> bitrate_stats_of(const std::filesystem::path& file, bool reference,
+                                                 const ComparisonResult& result,
+                                                 const std::optional<std::filesystem::path>& saved_folder) const;
+    BitrateLookup bitrate_lookup() const;
+    // The saved bitrates' statistics loaded for the reports, by content
+    // (saved_bitrate_stats): a reference of many saved comparisons is read
+    // once. Kept for the session: a file's content has the same bitrate.
+    mutable SavedBitrateStats saved_bitrate_stats_;
 
     // ------------------------------------------------------------ the scores
     std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;

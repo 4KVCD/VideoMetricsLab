@@ -103,6 +103,7 @@ ResultsEntry entry_of(const TestVideo& video, const std::filesystem::path& refer
                       bool cancelled) {
     ResultsEntry entry{video.path, reference, video.label(), video_status(video, cancelled)};
     entry.info = video.info ? &*video.info : nullptr;
+    entry.bitrate = video.result ? video.result->distorted_bitrate : std::nullopt;
     entry.error = video.error;
     entry.error_code = video.error_code;
     entry.notes = video.notes;
@@ -397,6 +398,21 @@ Json error_document(const std::optional<std::string>& reference, const std::stri
     return document;
 }
 
+namespace {
+
+// The reference's bitrate statistics, as read with its videos' (the first
+// one's that has them).
+std::optional<BitrateStats> reference_bitrate(const std::vector<TestVideo>& videos) {
+    for (const TestVideo& video : videos) {
+        if (video.result && video.result->source_bitrate) {
+            return video.result->source_bitrate;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
 Json results_document(const VideoInfo& source, const std::vector<TestVideo>& videos,
                       const std::vector<Summaries>& summaries, bool cancelled, const std::optional<Json>& difference,
                       const RunRecord* record) {
@@ -407,7 +423,7 @@ Json results_document(const VideoInfo& source, const std::vector<TestVideo>& vid
         // whose videos can have different ones.
         entries.push_back(entry_of(videos[v], source.path, summaries[v], cancelled));
     }
-    Json document = vml::results_document(&source, entries, cancelled, record);
+    Json document = vml::results_document(&source, entries, cancelled, record, reference_bitrate(videos));
     if (difference) {
         document["difference"] = Json{{"first", platform::path_text(videos[0].path)},
                                       {"second", platform::path_text(videos[1].path)},
@@ -483,12 +499,14 @@ bool write_score_summary(const std::vector<TestVideo>& videos, const std::filesy
     for (const TestVideo& video : videos) {
         if (video.result) {
             entries.push_back({video.label(), video.path, reference,
-                               score_summary(*video.result, arguments.cvvdp_presets_json, video.saved_times)});
+                               score_summary(*video.result, arguments.cvvdp_presets_json, video.saved_times),
+                               video.result->distorted_bitrate, video.result->source_bitrate});
         }
         for (const TestVideo& other : video.other_displays) {
             if (other.result) {
                 entries.push_back({other.label(), other.path, reference,
-                                   score_summary(*other.result, arguments.cvvdp_presets_json)});
+                                   score_summary(*other.result, arguments.cvvdp_presets_json),
+                                   other.result->distorted_bitrate, other.result->source_bitrate});
             }
         }
     }

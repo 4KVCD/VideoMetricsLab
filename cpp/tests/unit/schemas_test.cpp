@@ -190,6 +190,8 @@ TEST(Schemas, ConditionsAVideoHasNoScoresOfAreSaidLeftOut) {
 
 TEST(Schemas, HoldEveryDocument) {
     std::vector<TestVideo> videos{scored_video()};
+    videos[0].result->distorted_bitrate = BitrateStats{3.0, 72, 1500000, 4000.0, 2500.0, 5600.0};
+    videos[0].result->source_bitrate = BitrateStats{3.0, 72, 3000000, 8000.0, 7000.0, 9000.0};
     TestVideo& unread = videos.emplace_back();
     unread.path = "missing.mkv";
     unread.error = "it could not be read";
@@ -197,6 +199,15 @@ TEST(Schemas, HoldEveryDocument) {
     nlohmann::ordered_json results = results_document(VideoInfo{}, videos, summarize(videos), false);
     add_segments_json(results, videos, rules);
     EXPECT_EQ(schema_errors("results", results), std::vector<std::string>{});
+    // The files' bitrate statistics, the reference's as its video's result has them; null for a video not compared.
+    EXPECT_EQ(results["reference"]["bitrate"]["average_kbps"], 8000.0);
+    EXPECT_EQ(results["videos"][0]["bitrate"]["frames"], 72);
+    EXPECT_TRUE(results["videos"][1]["bitrate"].is_null());
+    // The CSV's columns too: the video not compared has them empty, not a column "bitrate" of its own.
+    const std::string table = results_csv(results);
+    const std::string headings = table.substr(0, table.find('\r'));
+    EXPECT_NE(headings.find(",bitrate.average_kbps,"), std::string::npos) << headings;
+    EXPECT_EQ(headings.find(",bitrate,"), std::string::npos) << headings;
     EXPECT_EQ(results["url"], "https://github.com/4KVCD/VideoMetricsLab");  // the program's home, after its name
     const nlohmann::ordered_json batch{
         {"batch", {results, {{"reference", "gone.mkv"}, {"error", "it could not be read"}}}}};
@@ -283,8 +294,9 @@ TEST(Schemas, HoldEveryDocument) {
 TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     const TestVideo video = scored_video();
     const auto saved = std::chrono::system_clock::from_time_t(1764079331);  // 2025-11-25T14:02:11Z
-    const std::vector<ScoreSummaryEntry> entries{
-        {"a", "a.mkv", "r.mkv", score_summary(*video.result, "", {{"vmaf", saved}})}};
+    const std::vector<ScoreSummaryEntry> entries{{"a", "a.mkv", "r.mkv",
+                                                  score_summary(*video.result, "", {{"vmaf", saved}}),
+                                                  BitrateStats{3.0, 72, 1500000, 3999.96, 2500.0, 5600.04}}};
     const std::vector<std::string> columns{"saved", "max", "bands", "no_such_column", "min"};
     const nlohmann::ordered_json json = score_summary_json(entries, columns);
     EXPECT_EQ(schema_errors("score-summary", json), std::vector<std::string>{});
@@ -300,8 +312,15 @@ TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     EXPECT_EQ(scores[1]["max"], "inf");
     EXPECT_TRUE(scores[1]["saved"].is_null());
     EXPECT_FALSE(scores[0].contains("median"));  // not asked for
+    EXPECT_EQ(json["comparisons"][0]["bitrate"]["test"]["average_kbps"], 4000.0);
+    EXPECT_TRUE(json["comparisons"][0]["bitrate"]["reference"].is_null());  // not read
     const std::string csv = score_summary_csv(entries, columns);
-    EXPECT_EQ(csv.substr(0, csv.find('\n')), "Comparison,Metric,Score,Min,Max,Score bands,Saved");
+    const std::size_t heading_end = csv.find('\n');
+    EXPECT_EQ(csv.substr(0, heading_end),
+              "Comparison,Metric,Score,Min,Max,Score bands,Saved,Test duration (s),Test frames,Test average (kb/s),"
+              "Test minimum (kb/s),Test maximum (kb/s)");
+    const std::string first_row = csv.substr(heading_end + 1, csv.find('\n', heading_end + 1) - heading_end - 1);
+    EXPECT_TRUE(first_row.ends_with(",3.000,72,4000.0,2500.0,5600.0")) << first_row;  // on each of its rows
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\n'), 4);  // the heading, a row a score
 }
 

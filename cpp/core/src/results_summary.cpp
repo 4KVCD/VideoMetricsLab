@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "vml/bitrate_stats.h"
 #include "vml/build_info.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
@@ -293,7 +294,16 @@ std::string results_csv(const Json& document) {
     std::vector<std::map<std::size_t, std::string>> rows;
     for (const Json& video : document.at("videos")) {
         std::vector<std::pair<std::string, std::string>> cells;
-        flatten(video, "", cells);
+        if (const auto bitrate = video.find("bitrate"); bitrate != video.end() && bitrate->is_null()) {
+            // Not known: its columns empty, as every row has them, not a column of its own.
+            Json filled = video;
+            for (const std::string& key : bitrate_stats_keys()) {
+                filled["bitrate"][key] = nullptr;
+            }
+            flatten(filled, "", cells);
+        } else {
+            flatten(video, "", cells);
+        }
         std::map<std::size_t, std::string>& row = rows.emplace_back();
         for (auto& [name, text] : cells) {
             const auto [found, added] = column_of.try_emplace(name, columns.size());

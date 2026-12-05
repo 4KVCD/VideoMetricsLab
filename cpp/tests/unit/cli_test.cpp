@@ -1311,6 +1311,9 @@ TEST(CommandLine, TimeoutActsByTheRunsStage) {
     EXPECT_EQ(on_run_timeout(RunStage::running, false), TimeoutAction::cancel_run);
     EXPECT_EQ(on_run_timeout(RunStage::running, true), TimeoutAction::nothing);
     EXPECT_EQ(on_run_timeout(RunStage::results_given, false), TimeoutAction::nothing);
+    // The bitrate read after the run for the reports: only the reading stops.
+    EXPECT_EQ(on_run_timeout(RunStage::reading_bitrate, false), TimeoutAction::stop_reading);
+    EXPECT_EQ(on_run_timeout(RunStage::reading_bitrate, true), TimeoutAction::nothing);
 }
 
 // The automation contract: every error, failure, note and why in the JSON has

@@ -276,6 +276,11 @@ std::string run_file_text(const ComparisonResult& result, const std::string& lab
         // Only for scores of a part of the test video whose packets were read (KI-31).
         payload["scored_bit_rate"] = *result.scored_bit_rate;
     }
+    if (result.source_bitrate || result.distorted_bitrate) {
+        // Only where read for a report, so every other run file stays as it was.
+        payload["bitrate"] = {{"source", bitrate_stats_json(result.source_bitrate)},
+                              {"distorted", bitrate_stats_json(result.distorted_bitrate)}};
+    }
     if (result.has_lead()) {
         // Only with a lead, so every other run file stays as it was.
         payload["lead_frames"] = {{"source", result.source_lead_frames}, {"distorted", result.test_lead_frames}};
@@ -355,6 +360,10 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
         if (const nlohmann::json rate = data.value("scored_bit_rate", nlohmann::json());
             rate.is_number_integer() && rate.get<long long>() >= 0) {
             result.scored_bit_rate = rate.get<long long>();
+        }
+        if (const nlohmann::json bitrate = data.value("bitrate", nlohmann::json()); bitrate.is_object()) {
+            result.source_bitrate = bitrate_stats_from_json(bitrate.value("source", nlohmann::json()));
+            result.distorted_bitrate = bitrate_stats_from_json(bitrate.value("distorted", nlohmann::json()));
         }
         if (const nlohmann::json leads = data.value("lead_frames", nlohmann::json()); leads.is_object()) {
             result.source_lead_frames = std::max(0LL, leads.value("source", 0LL));

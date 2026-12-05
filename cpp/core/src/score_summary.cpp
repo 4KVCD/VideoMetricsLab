@@ -222,9 +222,18 @@ nlohmann::ordered_json score_summary_json(const std::vector<ScoreSummaryEntry>& 
         document["comparisons"].push_back({{"label", entry.label},
                                            {"test", platform::path_text(entry.test)},
                                            {"reference", platform::path_text(entry.reference)},
+                                           {"bitrate",
+                                            {{"test", bitrate_stats_json(entry.test_bitrate)},
+                                             {"reference", bitrate_stats_json(entry.reference_bitrate)}}},
                                            {"scores", std::move(scores)}});
     }
     return document;
+}
+
+const std::vector<std::string>& score_summary_bitrate_headings() {
+    static const std::vector<std::string> headings{"Test duration (s)", "Test frames", "Test average (kb/s)",
+                                                   "Test minimum (kb/s)", "Test maximum (kb/s)"};
+    return headings;
 }
 
 std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns) {
@@ -232,6 +241,9 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
     std::string csv = "Comparison,Metric,Score";
     for (const std::string& key : shown) {
         csv += "," + csv_quoted(score_summary_heading(key));
+    }
+    for (const std::string& heading : score_summary_bitrate_headings()) {
+        csv += "," + csv_quoted(heading);
     }
     csv += "\n";
     for (const ScoreSummaryEntry& entry : entries) {
@@ -264,6 +276,18 @@ std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, con
                 } else if (key == "saved") {
                     cells.push_back(detail.saved ? iso_time(*detail.saved) : std::string());
                 }
+            }
+            // The test video's bitrate statistics, rounded as the JSON rounds them (bitrate_stats_json).
+            const nlohmann::ordered_json bitrate = bitrate_stats_json(entry.test_bitrate);
+            for (const std::string& key : bitrate_stats_keys()) {
+                if (key == "bytes") {
+                    continue;  // the table's five
+                }
+                const nlohmann::ordered_json& value = bitrate.is_null() ? bitrate : bitrate[key];
+                cells.push_back(value.is_null() ? std::string()
+                                : value.is_number_integer()
+                                    ? std::to_string(value.get<long long>())
+                                    : format_fixed(value.get<double>(), key == "duration_s" ? 3 : 1));
             }
             std::string line;
             for (const std::string& cell : cells) {

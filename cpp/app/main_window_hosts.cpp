@@ -80,8 +80,15 @@ void MainWindow::SavedResultsHost::save_results(const std::vector<LoadedSavedRes
     if (results.empty()) {
         return;
     }
+    std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> compared;
+    for (const LoadedSavedResult& saved : results) {
+        compared.emplace_back(saved.result.get(), std::nullopt);
+    }
     window_.exports_->quick_save_results(
-        saved_results_document(results, window_.current_machine()),
+        [&window = window_, results] {
+            return saved_results_document(results, window.current_machine(), window.bitrate_lookup());
+        },
+        bitrate_files_of(compared),
         results.size() == 1 ? results.front().label : text_of(results.front().result->source.stem()));
 }
 
@@ -91,8 +98,7 @@ std::vector<std::string> MainWindow::SavedResultsHost::quick_formats() const {
 
 void MainWindow::SavedResultsHost::save_score_summary(const std::vector<LoadedSavedResult>& results) {
     if (!results.empty()) {
-        window_.exports_->quick_save_score_summary(
-            summary_entries(saved_export_items(results), window_.settings_.cvvdp_presets_json), results.front().label);
+        window_.exports_->quick_save_score_summary(saved_export_items(results), results.front().label);
     }
 }
 

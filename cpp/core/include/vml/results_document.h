@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "vml/bitrate_stats.h"
 #include "vml/results.h"
 #include "vml/run_record.h"
 #include "vml/video.h"
@@ -63,6 +64,9 @@ struct ResultsEntry {
     std::string label;                // the name the program gives it
     std::string status;               // results_status
     const VideoInfo* info = nullptr;  // the test video's details, where read
+    // Its whole stream's bitrate statistics, written after its details as
+    // "bitrate" (null where not read, or they could not be).
+    std::optional<BitrateStats> bitrate{};
     std::string error{};              // why it was not compared at all
     std::string error_code{};
     std::vector<std::string> notes{};  // each with its code, in step
@@ -100,10 +104,12 @@ nlohmann::ordered_json results_head(bool cancelled);
 // One video's entry.
 nlohmann::ordered_json results_entry(const ResultsEntry& entry);
 
-// The document: the head, the reference's path and details (null for none:
-// the window's videos of several references), an entry for each video and
-// the run's record (none where unknown).
+// The document: the head, the reference's path, details and bitrate
+// statistics (`reference_bitrate`; the reference null for none: the window's
+// videos of several references), an entry for each video and the run's
+// record (none where unknown).
 nlohmann::ordered_json results_document(const VideoInfo* reference, const std::vector<ResultsEntry>& entries,
-                                        bool cancelled, const RunRecord* record);
+                                        bool cancelled, const RunRecord* record,
+                                        const std::optional<BitrateStats>& reference_bitrate = std::nullopt);
 
 }  // namespace vml

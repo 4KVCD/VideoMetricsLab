@@ -15,6 +15,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "vml/bitrate_stats.h"
 #include "vml/results.h"
 #include "vml/stats.h"
 
@@ -66,15 +67,26 @@ struct ScoreSummaryEntry {
     std::filesystem::path test;
     std::filesystem::path reference;
     std::vector<ScoreSummaryRow> scores;
+    // The two files' bitrate statistics (bitrate_stats.h): none where not
+    // read, or they could not be.
+    std::optional<BitrateStats> test_bitrate{};
+    std::optional<BitrateStats> reference_bitrate{};
 };
 
 // The file: {app, url, version, commit, format, columns, comparisons: [{label,
-// test, reference, scores: [{metric, label, score, <columns>}]}]}, with
-// `columns` (unknown keys left out, in score_summary_column_keys' order).
+// test, reference, bitrate: {test, reference}, scores: [{metric, label,
+// score, <columns>}]}]}, with `columns` (unknown keys left out, in
+// score_summary_column_keys' order); each bitrate the block every report
+// has (bitrate_stats_json), null where not known.
 nlohmann::ordered_json score_summary_json(const std::vector<ScoreSummaryEntry>& entries,
                                           const std::vector<std::string>& columns);
 // The same as CSV: a row a score, headed Comparison, Metric, Score and the
-// columns' headings; numbers at their metric's precision.
+// columns' headings, then the test video's bitrate statistics on each of its
+// rows (score_summary_bitrate_headings; empty where not known); numbers at
+// their metric's precision.
+// The CSV's last columns' headings: the test video's length in seconds, its
+// frames, and its average, lowest and highest bitrate in kb/s.
+const std::vector<std::string>& score_summary_bitrate_headings();
 std::string score_summary_csv(const std::vector<ScoreSummaryEntry>& entries, const std::vector<std::string>& columns);
 
 }  // namespace vml

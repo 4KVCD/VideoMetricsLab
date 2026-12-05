@@ -291,6 +291,11 @@ MainWindow::MainWindow(Settings settings, Session& session)
         .writes = *file_writes_,
         .indicator = *export_indicator_,
         .queue_bundle = [this](PendingBundle bundle) { export_queue_->queue(std::move(bundle)); },
+        .bitrate = bitrate_lookup(),
+        .when_read =
+            [this](std::vector<std::filesystem::path> files, std::function<void()> then) {
+                return export_queue_->when_read(std::move(files), std::move(then));
+            },
     });
     update_offer_ = new UpdateOffer({this, settings_, [this] { settings_changed(); }, [this] { return title_buttons_; },
                                      [this] { return cache_folder(); }});
