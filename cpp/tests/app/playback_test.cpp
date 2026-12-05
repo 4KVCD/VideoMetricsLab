@@ -125,6 +125,18 @@ protected:
     static bool sound_playing(const VideoCompareView& view) { return view.audio_.has_value(); }
     static void check_audio_ended(VideoCompareView& view) { view.check_audio_ended(); }
     static const std::string& logged_sound(const VideoCompareView& view) { return view.logged_sound_; }
+    static bool asking_repeats(const VideoCompareView& view) { return view.repeats_check_ != nullptr; }
+
+    // The files asked whether their packets repeat timestamps, by the stand-in that gives no answer (as
+    // ffprobe gives none for a file it can't read): shared with the pool's thread that asks.
+    struct Asked {
+        std::mutex mutex;
+        std::vector<std::filesystem::path> files;
+        std::vector<std::filesystem::path> taken() {
+            const std::lock_guard lock(mutex);
+            return files;
+        }
+    };
 
     // Lets the events run until `done`, for at most 30 seconds.
     static bool wait_until(const std::function<bool()>& done) {
@@ -174,6 +186,11 @@ protected:
         auto view = std::make_unique<VideoCompareView>([] { return std::string("ffmpeg"); }, zoom_);
         view->make_decoder = [](const FrameComparison&, FrameSide, long long start, const PreviewColorSettings&,
                                 std::optional<Size>, QObject* parent) { return new FakeDecoder(start, parent); };
+        view->ask_repeats = [asked = asked_](const std::string&, const std::filesystem::path& file) {
+            const std::lock_guard lock(asked->mutex);
+            asked->files.push_back(file);
+            return false;  // no answer
+        };
         view->set_audio_enabled(false);
         items_ = series(count);
         EXPECT_TRUE(view->load(items_.front(), 1000, false, {}, items_, true));
@@ -183,6 +200,7 @@ protected:
     test::Folder folder_;
     Zoom zoom_;
     std::vector<FrameComparison> items_;
+    std::shared_ptr<Asked> asked_ = std::make_shared<Asked>();
 };
 
 namespace {
@@ -286,6 +304,44 @@ TEST_F(PlaybackTest, ASeekReplacesEveryDecoderAndAPauseDoesNot) {
         EXPECT_EQ(std::find(old.begin(), old.end(), worker), old.end()) << "an old decoder kept";
         EXPECT_EQ(worker->start_frame, 48);
     }
+}
+
+// A file ffprobe gives no answer for (a raw .yuv it can't read, an AV2 file, a share too slow for its time
+// limit) is asked once for what is loaded: it was asked again as soon as the answer was missing, without end,
+// a process started dozens of times a second beside playback. A raw stream is not asked (it has no packet
+// times; it is counted from its start anyway). A fresh load asks once more.
+TEST_F(PlaybackTest, AFileWithNoAnswerIsAskedOnceALoad) {
+    const auto view = make_view(2);
+    const auto settled = [&view] {
+        // Several turns of the event loop with nothing being asked: a new ask would have started by then.
+        for (int turn = 0; turn < 5; ++turn) {
+            if (!wait_until([&view] { return !asking_repeats(*view); })) {
+                return false;
+            }
+            QApplication::processEvents();
+        }
+        return !asking_repeats(*view);
+    };
+    ASSERT_TRUE(settled());
+    std::vector<std::filesystem::path> asked = asked_->taken();
+    std::ranges::sort(asked);
+    const std::vector<std::filesystem::path> files{folder_ / "0.mkv", folder_ / "1.mkv", folder_ / "source.mkv"};
+    EXPECT_EQ(asked, files);
+    view->set_playing(true);  // restarts the decoders, which asks the unknown files: not these again
+    view->set_position(2000);
+    ASSERT_TRUE(settled());
+    EXPECT_EQ(asked_->taken().size(), 3U);
+
+    std::vector<FrameComparison> raw = items_;
+    for (FrameComparison& item : raw) {
+        item.distorted_info.format_name = "rawvideo";
+        item.distorted_info.timed_raw = true;  // its frame rate entered: it plays
+    }
+    ASSERT_TRUE(view->load(raw.front(), 1000, false, {}, raw, true));  // a fresh load: only the source again
+    ASSERT_TRUE(settled());
+    asked = asked_->taken();
+    ASSERT_EQ(asked.size(), 4U);
+    EXPECT_EQ(asked.back(), folder_ / "source.mkv");
 }
 
 // Play on the last frame starts again from the first frame (Brian
