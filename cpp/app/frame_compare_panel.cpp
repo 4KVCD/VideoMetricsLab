@@ -442,6 +442,17 @@ FrameComparePanel::FrameComparePanel(PreviewColorMode color_mode, int decoded_vi
     root->addWidget(controls);
     add_labels(root);
     make_timers();
+    // A choice made with the mouse in a drop-down gives the focus back to the tab's controls, as a click on the
+    // timeline does: left on the drop-down, S (hold to see the source) picked the next entry starting with "s"
+    // (another test video), Space opened the list, and the arrows switched nothing. A keyboard user who tabbed
+    // there keeps it (the ring shows). After the list has closed and given the focus back.
+    for (QComboBox* combo : {video_combo, zoom_combo, color_mode_combo, source_resolution_combo}) {
+        connect(combo, &QComboBox::activated, this, [this] {
+            if (!keyboard::focus_visible()) {
+                QTimer::singleShot(0, this, [this] { focus_controls(); });
+            }
+        });
+    }
 
     // This panel's own widgets' keys, rather than the whole application's:
     // a filter on the application would keep every window closed alive.

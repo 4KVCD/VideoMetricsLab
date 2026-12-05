@@ -4,6 +4,7 @@
 // panel.
 #include "frame_compare_panel.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -28,6 +29,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QStyleHints>
 #include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QTest>
@@ -54,6 +56,7 @@
 #include "fake_hosts.h"
 #include "i18n.h"
 #include "key_bindings.h"
+#include "keyboard.h"
 #include "stills_at_times_dialog.h"
 #include "test_names.h"
 #include "test_session.h"
@@ -258,6 +261,19 @@ FrameComparisonEntry tagged(const test::Folder& folder, const std::string& trans
     comparison.fps = 24.0;
     comparison.frame_count = 120;
     return {"row:hdr", QStringLiteral("hdr"), comparison, nullptr, "row:hdr"};
+}
+
+// A pair of `count` frames that plays: its two files there (empty: nothing reads them here).
+FrameComparisonEntry playable(const test::Folder& folder, const std::string& name, long long count = 120) {
+    FrameComparison comparison;
+    comparison.source_info = video(platform::path_text(folder / "source.mkv"), 1920, 1080, count);
+    comparison.distorted_info = video(platform::path_text(folder / (name + ".mkv")), 1920, 1080, count);
+    for (const VideoInfo* info : {&comparison.source_info, &comparison.distorted_info}) {
+        std::ofstream(info->path).put('\0');
+    }
+    comparison.fps = 24.0;
+    comparison.frame_count = count;
+    return {"row:" + name, QString::fromStdString(name), comparison, nullptr, "row:" + name};
 }
 
 // A pair that has only been read: no run, no scores.
@@ -627,6 +643,58 @@ TEST_F(FramePanelTest, WeakSegmentsKeepTheirPlaceAndAHandOverIsStepped) {
     EXPECT_TRUE(shown.front().at(3).toBool());  // a segment's
     EXPECT_TRUE(panel->detail_label->full_text().contains(QString::fromUtf8("   \xC2\xB7   ")))
         << panel->detail_label->full_text().toStdString();
+}
+
+// A test video picked with the mouse from its drop-down gives the focus back to the tab's controls, as a click
+// on the timeline does: left on the drop-down, S picked the next entry starting with "s" (another test video)
+// instead of showing the source. A keyboard user who tabbed to the drop-down keeps the focus there.
+TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
+    keyboard::install();
+    const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
+    idle_view(*panel);
+    const test::Folder folder;
+    panel->set_runs({playable(folder, "first"), playable(folder, "second"), playable(folder, "svt")});
+    panel->resize(1400, 900);
+    panel->show();
+    panel->activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
+    QComboBox* combo = panel->video_combo;
+
+    // The mouse: the list opened by a click, an entry clicked. (The list ignores a release within a
+    // double-click's time of opening: none here.)
+    QStyleHints* hints = QGuiApplication::styleHints();
+    const int double_click = hints->mouseDoubleClickInterval();
+    hints->setMouseDoubleClickInterval(0);
+    QTest::mouseClick(combo, Qt::LeftButton);
+    QAbstractItemView* list = combo->view();
+    ASSERT_TRUE(list->isVisible());
+    QApplication::processEvents();
+    const QPoint second = list->visualRect(list->model()->index(1, 0)).center();
+    QTest::mousePress(list->viewport(), Qt::LeftButton, Qt::NoModifier, second);
+    QTest::mouseRelease(list->viewport(), Qt::LeftButton, Qt::NoModifier, second);
+    hints->setMouseDoubleClickInterval(double_click);
+    QApplication::processEvents();
+    ASSERT_EQ(combo->currentText().toStdString(), "second");
+    EXPECT_FALSE(list->isVisible());
+    QWidget* focus = QApplication::focusWidget();
+    EXPECT_EQ(focus, panel->play_button);
+    ASSERT_NE(focus, nullptr);
+    QTest::keyPress(focus, Qt::Key_S);
+    EXPECT_TRUE(showing_source(*panel));
+    EXPECT_EQ(combo->currentText().toStdString(), "second");
+    QTest::keyRelease(focus, Qt::Key_S);
+    EXPECT_FALSE(showing_source(*panel));
+
+    // The keyboard: tabbed to, an arrow picks; the focus stays.
+    combo->setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_TRUE(keyboard::focus_visible());
+    QTest::keyClick(combo, Qt::Key_Up);
+    QApplication::processEvents();
+    EXPECT_EQ(combo->currentText().toStdString(), "first");
+    EXPECT_EQ(QApplication::focusWidget(), combo);
+    keyboard::set_focus_visible(false);
+    panel->cancel();
 }
 
 // Previous worst and Next worst have keys (Page Up and Page Down unless
