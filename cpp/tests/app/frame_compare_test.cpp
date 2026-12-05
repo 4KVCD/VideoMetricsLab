@@ -645,6 +645,32 @@ TEST_F(FramePanelTest, WeakSegmentsKeepTheirPlaceAndAHandOverIsStepped) {
         << panel->detail_label->full_text().toStdString();
 }
 
+// The tab's last frame is playback's: the shortest of the pairs that play, and of the pair shown. A row that
+// can't play (its file gone; a resolution test) ended the tab at its own length while another pair played on
+// past it, the frame box, time and scores held at that end. Shown, it ends the tab at its length.
+TEST_F(FramePanelTest, TheTabsLastFrameIsThePlayablePairsAndTheShownPairs) {
+    const auto panel = make_panel("ffmpeg", PreviewColorMode::unmanaged);
+    idle_view(*panel);
+    const test::Folder folder;
+    FrameComparisonEntry gone = playable(folder, "gone", 60);
+    std::filesystem::remove(gone.comparison.distorted_info.path);
+    FrameComparisonEntry resized = playable(folder, "resized", 80);
+    resized.comparison.resample_target = ResampleTarget{1280, "720p"};
+    panel->resize(1400, 900);
+    panel->show();
+    panel->set_runs({playable(folder, "first"), gone, resized, playable(folder, "second")});
+    EXPECT_EQ(panel->last_frame(), 119);
+    panel->cycle_distorted(1);  // the missing file's row, shown
+    EXPECT_EQ(panel->last_frame(), 59);
+    panel->cycle_distorted(1);  // the resolution test's
+    EXPECT_EQ(panel->last_frame(), 79);
+    panel->cycle_distorted(1);
+    EXPECT_EQ(panel->last_frame(), 119);
+    EXPECT_EQ(panel->open_at("row:first", 100), FrameComparePanel::OpenAt::shown);
+    EXPECT_EQ(panel->open_at("row:gone", 100), FrameComparePanel::OpenAt::past_end);
+    panel->cancel();
+}
+
 // A test video picked with the mouse from its drop-down gives the focus back to the tab's controls, as a click
 // on the timeline does: left on the drop-down, S picked the next entry starting with "s" (another test video)
 // instead of showing the source. A keyboard user who tabbed to the drop-down keeps the focus there.
