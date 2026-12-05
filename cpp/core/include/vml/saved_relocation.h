@@ -5,7 +5,8 @@
 // Videos tab's lookups take them by their new paths. Planned first, as a
 // list to look over: each file at its new path is checked to be the file
 // the scores were made from (its sampled hash, as identity.json recorded
-// it) before anything is rewritten. Saved Results' "Relocate files..." and
+// it, and its size and time, or its whole stream: saved_file_confirmed)
+// before anything is rewritten. Saved Results' "Relocate files..." and
 // `vml-cli saved relocate FROM TO`.
 #pragma once
 
@@ -15,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "vml/cancel.h"
 #include "vml/saved_results.h"
 
 namespace vml {
@@ -30,10 +32,14 @@ std::optional<std::filesystem::path> relocated_path(const std::filesystem::path&
 
 // What a file at its new path was found to be.
 enum class RelocationCheck {
-    same_file,       // its sampled hash is the one recorded: rewritten
+    same_file,       // its sampled hash is the one recorded, and its size and time or its stream: rewritten
     not_found,       // no file there
     different_file,  // another file: another hash
     not_recorded,    // saved before its files were recorded (no hash to check against)
+    // Its sampled hash the one recorded, but written since (another size or
+    // time) and no stream to tell: changed between the hash's samples, for
+    // all that is known. Not rewritten.
+    written_since,
     // A resolution test's test video, the reference scaled, with no file of
     // its own: its made-up path moves with the reference
     // (synthetic_resample_distorted_path), nothing to check.
@@ -69,11 +75,13 @@ struct PlannedRelocation {
 // video moved with its reference, to the path a new test of it there would
 // have, nothing to check.
 // `progress` is told after each file checked (done, of how many);
-// `stopped`, asked before each, ends the plan with nothing.
+// `stopped`, asked before each, ends the plan with nothing; `cancel` stops a
+// whole stream being read to check one.
 std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
                                                const std::filesystem::path& from, const std::filesystem::path& to,
                                                const std::function<bool()>& stopped = {},
-                                               const std::function<void(int, int)>& progress = {});
+                                               const std::function<void(int, int)>& progress = {},
+                                               const CancelToken& cancel = {});
 
 // Rewrites the paths of each verified one of `chosen` (rewrite_saved_paths),
 // the index told once for them all: whether each was rewritten, in the
@@ -82,8 +90,8 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
 std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen);
 
 // A check said in a few words, for the command line's lines and JSON:
-// "same file", "not found", "another file", "not recorded", "follows the
-// reference".
+// "same file", "not found", "another file", "not recorded", "written since",
+// "follows the reference".
 const char* relocation_check_text(RelocationCheck check);
 
 }  // namespace vml

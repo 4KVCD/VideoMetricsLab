@@ -5,8 +5,15 @@
 // Three fingerprints, cheapest first:
 // - sampled_file_hash: the file's size and bytes from its start, its end
 //   and evenly between (a few megabytes read, whatever the file's size).
-//   The same file wherever it is; any change to the file (a remux, a tag
-//   edit in its header) makes another.
+//   The same file wherever it is; a change to the bytes it reads (a remux,
+//   a tag edit in its header) makes another, but a change between its
+//   samples does not (a copy damaged in its middle, a frame patched in
+//   place, the size kept): the saved scores take a file found by it at
+//   another path or time only where its whole stream is the one recorded,
+//   or, with none (or streams not read), where its size and time are those
+//   saved (2 s apart at most: same_size_and_time). A change in place gives
+//   the file a new time unless the tool that made it set the old one back;
+//   with no stream to read, a damaged copy that kept the time still passes.
 // - video_fingerprint: the first video stream as the app reads and decodes
 //   it, whatever container holds it: its codec, picture size, pixel
 //   format, frame rate, colour as read and length in whole seconds, and a

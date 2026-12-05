@@ -728,6 +728,9 @@ void record_saved_files(const std::filesystem::path& base, const std::filesystem
         const saved_index::Change change(directory);
         record_identity(directory, source, distorted, recipe, true);
     }
+    // A file found by its stream at another path or time: recorded, for the
+    // next process to find it by its path.
+    record_confirmed(directory);
 }
 
 std::optional<OtherCvvdpScores> other_cvvdp_scores(const std::filesystem::path& base,

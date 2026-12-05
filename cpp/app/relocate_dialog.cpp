@@ -47,6 +47,8 @@ QString check_text(RelocationCheck check) {
             return app::tr("another file");
         case RelocationCheck::not_recorded:
             return app::tr("saved before its files were recorded: can't be checked");
+        case RelocationCheck::written_since:
+            return app::tr("modified since it was scored: can't be checked");
         case RelocationCheck::follows_reference:
             return app::tr("follows the reference (a resolution test, with no file of its own)");
     }
@@ -230,11 +232,13 @@ void RelocateDialog::stop_preview() {
     if (stopped_) {
         *stopped_ = true;
     }
+    preview_cancel_.cancel();  // a whole stream being read to check a file
 }
 
 void RelocateDialog::preview() {
     stop_preview();
     stopped_ = std::make_shared<std::atomic<bool>>(false);
+    preview_cancel_ = CancelToken();
     *checked_ = 0;
     *to_check_ = 0;
     plan_.clear();
@@ -243,13 +247,16 @@ void RelocateDialog::preview() {
     const std::filesystem::path from = platform::path_from_text(from_->currentText().trimmed().toStdString());
     const std::filesystem::path to = platform::path_from_text(to_->text().trimmed().toStdString());
     planning_->setFuture(QtConcurrent::run([base = base_, from, to, stopped = stopped_, checked = checked_,
-                                            to_check = to_check_] {
+                                            to_check = to_check_, cancel = preview_cancel_] {
         const auto stop = [&stopped] { return stopped->load(); };
         const std::vector<SavedComparison> saved = list_saved_comparisons(base, stop, ReferenceCheck::later);
-        return plan_relocation(saved, from, to, stop, [&](int done, int total) {
-            *checked = done;
-            *to_check = total;
-        });
+        return plan_relocation(
+            saved, from, to, stop,
+            [&](int done, int total) {
+                *checked = done;
+                *to_check = total;
+            },
+            cancel);
     }));
     update_buttons();
 }

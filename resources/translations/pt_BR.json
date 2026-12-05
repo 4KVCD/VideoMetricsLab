@@ -1712,6 +1712,7 @@
   "Where the same files are now": "Onde os mesmos arquivos estão agora",
   "another file": "outro arquivo",
   "saved before its files were recorded: can't be checked": "salvo antes de seus arquivos serem registrados: não é possível verificar",
+  "modified since it was scored: can't be checked": "modificado depois de avaliado: não é possível verificar",
   "follows the reference (a resolution test, with no file of its own)": "acompanha a referência (um teste de resolução, sem arquivo próprio)",
   "the same file": "o mesmo arquivo",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done} reescritos; {failed} não puderam ser gravados (um arquivo em uso?).",

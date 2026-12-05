@@ -3212,11 +3212,12 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
 
     {
         // The saved scores' lookups may read a test video's or a reference's
-        // whole stream to tell a remux of a saved one (said first): a run
-        // saved by it takes longer than the reading.
+        // whole stream to tell a remux of a saved one, or confirm a file
+        // moved, renamed or copied (said first): a run saved by it takes
+        // longer than the reading.
         const StreamReads whole_streams(cancel, true, [&progress](const std::filesystem::path& file) {
             progress->message("Checking whether " + platform::path_text(file.filename()) +
-                              " is a remux of a video already scored: reading its stream...");
+                              " is a video already scored (moved, renamed or remuxed): reading its stream...");
         });
         for (std::size_t index = 0; index < comparisons.size(); ++index) {
             if (const std::optional<int> wrong = plan_comparison(*comparisons[index], index, reads, arguments,

@@ -1712,6 +1712,7 @@
   "Where the same files are now": "Nơi các tệp đó hiện nằm",
   "another file": "tệp khác",
   "saved before its files were recorded: can't be checked": "lưu trước khi tệp được ghi nhận: không kiểm tra được",
+  "modified since it was scored: can't be checked": "đã sửa đổi sau khi chấm điểm: không kiểm tra được",
   "follows the reference (a resolution test, with no file of its own)": "theo tham chiếu (một phép thử độ phân giải, không có tệp riêng)",
   "the same file": "đúng tệp đó",
   "{done} rewritten; {failed} could not be written (a file in use?).": "Đã ghi lại {done}; không ghi được {failed} (tệp đang được dùng?).",

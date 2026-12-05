@@ -973,8 +973,9 @@ CSV...**. A time is the first video shown's, from its
 start when **Adjust stream start time to zero** is ticked.
 The command line's `bitrate` command (below) reads the same numbers.
 Each file's reading is saved with the saved results and is not read again:
-the file adds at once the next time, renamed, moved or copied too (it is
-known by its content, as saved scores are). A remux is read again.
+the file adds at once the next time, renamed, moved, or copied keeping its
+modification time too (it is known by its content, its size and its time). A
+remux, or a file written or touched since, is read again.
 
 ## BD-rate
 
@@ -1381,9 +1382,12 @@ gives each comparison's `id`, `test`, `reference`, `reference_found`,
 FROM to the same names under TO: a drive that became a share, a server
 reached by its address. Each file at its new path is read first (a few MB:
 its size, start, end and 14 pieces between) and must be the file the scores
-were made from, as they recorded it; one not found there, another file, or a
-result saved before VideoMetricsLab recorded its files is left as it is and
-said. A resolution test's test video, which has no file
+were made from, as they recorded it, with its size and modification time (to
+within 2 s; the app's **Relocate files...**, with the setting that recognises
+remuxes on, reads instead the whole stream where one was recorded: see
+[Saved results and caches](#saved-results-and-caches)); one not found there, another file, one modified since (`check`: `written
+since`), or a result saved before VideoMetricsLab recorded its files is left
+as it is and said. A resolution test's test video, which has no file
 of its own, moves with its reference (its `check` says `follows the
 reference`). `--dry-run` says it all and rewrites nothing; `--json` gives each
 comparison's `reference` and `test` (`from`, `to`, `check`), `verified` and
@@ -2200,9 +2204,22 @@ fill missing metrics.
 
 Saved scores follow the files, not their names or folders. A file renamed,
 moved or copied is recognised by its content: its size and samples of its
-bytes from the start, the end and between (a few megabytes read). Scores
-found this way belong to the files where they are now: Video Compare plays
-those, and a run file exported from the row names them.
+bytes from the start, the end and between (a few megabytes read). Samples
+cannot see a change between them (a copy damaged in its middle, a frame
+patched in place), so a file found by them at another path is taken only
+where its size and modification time are those it was saved with (a move,
+a rename, or a copy that keeps the time, as Explorer's and Finder's do; the
+time to within 2 s, as FAT and exFAT disks and zip archives keep it), or,
+with the setting below on, where its whole stream is the one recorded when
+its scores were saved (read once, then remembered with the scores, as a
+remux is). A file written or touched since is scored again; a change made
+in place gives the file a new time unless the tool that made it sets the old
+one back, and with the setting off a damaged copy that kept the time still
+passes. FAT disks keep local times, shown an hour off after a change to or
+from summer time: their files are then scored again too. Scores found this
+way belong to the files where they are now: Video Compare plays those, and a
+run file exported from the row names them. **Relocate files...** checks a
+file at its new path by the same rule.
 
 With **Settings > Storage > Reading videos > Recognize scored test videos even
 after they're remuxed** (off by default; the command line's `--test-remuxes

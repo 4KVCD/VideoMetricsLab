@@ -63,6 +63,13 @@ bool is_auto_perceptual(const MetricRequestSpec& spec);
 // (record_streams reads them), for recipe_directory to recognise them by
 // when their paths change or they are remuxed. With `only_if_missing`, a folder that has one
 // keeps it.
+// Records in the identity.json of the comparison in `directory` the files
+// this process found by their streams to be its reference or test video at
+// other paths or times (identity.json's "confirmed"), so that the next
+// process finds them by their paths without reading them whole again.
+// Whether any was recorded.
+bool record_confirmed(const std::filesystem::path& directory);
+
 void record_identity(const std::filesystem::path& directory, const std::filesystem::path& source,
                      const std::filesystem::path& distorted, const ComparisonRecipe& recipe,
                      bool only_if_missing);
