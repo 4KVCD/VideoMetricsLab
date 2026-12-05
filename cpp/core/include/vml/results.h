@@ -121,6 +121,14 @@ private:
 // calculates (with_planes), and shows only those asked for.
 void drop_planes_not_in(MetricResultSet& scores, const std::vector<std::string>& wanted);
 
+// Leaves out of saved `scores` the planes whose metric is among them: saved
+// with it (with_planes), they were not asked for; and a Y that is the
+// score of a plain metric among them (saved_as: PSNR's for PSNR YUV's Y). A plane saved without its
+// metric was asked for by name (-m psnr_yuv_u) and stays: dropped, the
+// comparison read as failed. For saved scores shown with the planes hidden
+// (Settings' show_yuv_planes off).
+void drop_planes_of_scored_metrics(MetricResultSet& scores);
+
 // The frame metrics that share one frame axis: the first one present, in
 // the registry's order, sets the frames, and the others with the same frame
 // numbers come with it (the Python app's FrameScores view).

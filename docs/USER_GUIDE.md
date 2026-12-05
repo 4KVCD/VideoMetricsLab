@@ -853,7 +853,9 @@ columns until they are calculated again. The planes are saved, exported and
 graphed as metrics of their own (`psnr_yuv_y`, `psnr_yuv_u`, `psnr_yuv_v`,
 and so on), and the command line takes them by these names with `-m`; its
 `all` leaves them out. With the switch on, its default metrics include the
-planes of the YUV metrics it calculates.
+planes of the YUV metrics it calculates. With it off, Saved Results, `saved show` and
+`diff` leave out the planes saved with their metric, and show those asked for
+by name alone (`-m psnr_yuv_u`); `diff` and `report` show a run file whole.
 
 Subsampling reduces libvmaf-backed scored frames. XPSNR-only currently keeps
 every frame; do not interpret different coverage as identical measurements.

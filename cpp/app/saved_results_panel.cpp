@@ -1076,8 +1076,9 @@ std::vector<LoadedSavedResult> SavedResultsPanel::selected_results() const {
             // A run saves every plane of the metrics it calculates (with_planes):
             // opened or exported, they come only where the window shows them.
             auto result = std::make_shared<ComparisonResult>(loaded->first);
+            // Planes saved alone were asked for by name (the command line's -m psnr_yuv_u), and stay.
             if (!settings_.show_yuv_planes) {
-                drop_planes_not_in(result->metric_results, {});
+                drop_planes_of_scored_metrics(result->metric_results);
             }
             // When each score used was saved: the one picked, else its newest.
             std::map<std::string, std::chrono::system_clock::time_point> times;

@@ -157,12 +157,10 @@ int diff(const SavedArguments& arguments, const Settings& settings) {
     for (int at = 0; at < 2; ++at) {
         try {
             // The settings' folder, or --cache-dir's, as saved and report take it.
+            // A saved comparison's planes saved with their metrics left out as saved show leaves them
+            // (read_comparison); a run file's scores are what its run asked for, all compared.
             runs[at] =
                 read_comparison(arguments.items.at(at), saved_scores_use(arguments.profile, settings).folder, settings);
-            if (!settings.show_yuv_planes) {
-                // Saved with their metrics (with_planes); compared where the window shows them.
-                drop_planes_not_in(runs[at]->metric_results, {});
-            }
         } catch (const std::exception& error) {
             unread += (unread.empty() ? "" : "\n") + arguments.items.at(at) + ": " + error.what();
         }

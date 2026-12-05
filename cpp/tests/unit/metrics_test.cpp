@@ -163,6 +163,17 @@ TEST(Metrics, PlanesAreSavedWithTheirMetricAndDroppedWhereNotShown) {
     }
     drop_planes_not_in(scores, {"psnr_yuv_u"});
     EXPECT_EQ(scores.keys(), (std::vector<std::string>{"psnr_yuv", "psnr_yuv_u", "vmaf"}));
+
+    // Saved scores with the planes hidden: a plane goes where its metric is there (saved with it), and stays
+    // where it was saved alone, asked for by name (saved show called such a comparison FAILED, with no scores).
+    MetricResultSet saved;
+    for (const char* key : {"psnr_yuv", "psnr_yuv_y", "ssim", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v", "vmaf_yuv_u"}) {
+        saved.add(FrameMetricResult{key, {0}, {0.0}, {1.0F}, {}});
+    }
+    drop_planes_of_scored_metrics(saved);
+    // (SSIM YUV's Y is SSIM's score, as it is saved: saved_as)
+    EXPECT_EQ(saved.keys(),
+              (std::vector<std::string>{"psnr_yuv", "ssim", "ssim_yuv_u", "ssim_yuv_v", "vmaf_yuv_u"}));
 }
 
 TEST(Metrics, SectionsComeFromTheListHiddenAtFirst) {

@@ -426,6 +426,10 @@ ComparisonResult read_comparison(const std::string& item, const std::filesystem:
     if (!loaded) {
         throw std::runtime_error("its saved scores could not be read");
     }
+    if (!settings.show_yuv_planes) {
+        // As saved show reports them (a run file holds what was asked for, and keeps it all).
+        drop_planes_of_scored_metrics(loaded->first.metric_results);
+    }
     return std::move(loaded->first);
 }
 
@@ -690,8 +694,9 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
             continue;
         }
         if (!settings.show_yuv_planes) {
-            // Saved with their metrics (with_planes); reported where the window shows them.
-            drop_planes_not_in(loaded->first.metric_results, {});
+            // Saved with their metrics (with_planes); reported where the window shows them. Planes asked
+            // for by name, saved alone, stay.
+            drop_planes_of_scored_metrics(loaded->first.metric_results);
         }
         // The files' bitrate statistics as their bitrate was saved with the scores: the files are not read.
         loaded->first.source_bitrate = saved_bitrate_stats(folder, comparison->folder, true, &bitrates);
