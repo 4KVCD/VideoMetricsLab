@@ -245,7 +245,8 @@ public:
     void setVisible(bool visible) override;
 
 private:
-    friend class CantStartTest;  // the "Can't start yet" tests (tests/app)
+    friend class CantStartTest;      // the "Can't start yet" tests (tests/app)
+    friend class WindowCloseUnseen;  // a close with no run, held by slow work (tests/app)
 
     // What the panels ask of the window (main_window_hosts.h): one adapter
     // per panel, all made before the panels (hosts_).
@@ -1035,9 +1036,17 @@ private:
     bool run_active_ = false;
     int run_number_ = 0;  // counts runs: a run's saved-scores folders, told later, are its own (set_run_ui_active)
     bool defaults_changed_in_run_ = false;  // Settings' defaults changed during a run: applied as it ends
+    // A place or size remembered on its own was fitted inside the screen
+    // before the window had its frame: fitted again, by its frame, once it
+    // is first shown (setVisible).
+    bool fit_frame_due_ = false;
     bool closing_ = false;
     // Closing with no run to stop: the window is invisible while the app's own work winds down (closeEvent).
     bool closing_unseen_ = false;
+    // When that close began (clock_): still busy unseen_close_limit_s later,
+    // the window is shown again and says it is finishing up.
+    double closing_since_ = 0.0;
+    static constexpr double unseen_close_limit_s = 1.0;
     bool frame_compare_sync_due_ = false;  // sync_frame_compare_soon asked, not yet done
     // Since the window was first asked to close: a notification still being
     // sent holds the close this long at most (notification_close_wait_ms).

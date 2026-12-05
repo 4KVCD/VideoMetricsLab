@@ -2,6 +2,7 @@
 // window shows them, and what the GPU check found (vship_available).
 #pragma once
 
+#include <QRect>
 #include <QString>
 
 #include <chrono>
@@ -29,6 +30,26 @@ inline constexpr std::string_view no_audio_track_reason = "the reference has no 
 // A steady clock in seconds: for the differences between two readings.
 inline double seconds_now() {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// `window` inside `room` (a screen's available area): made smaller first
+// where it is larger, then moved in as little as it takes. Inside already,
+// unchanged.
+inline QRect fit_inside(const QRect& window, const QRect& room) {
+    QRect fitted(window.topLeft(), window.size().boundedTo(room.size()));
+    if (fitted.right() > room.right()) {
+        fitted.moveRight(room.right());
+    }
+    if (fitted.bottom() > room.bottom()) {
+        fitted.moveBottom(room.bottom());
+    }
+    if (fitted.left() < room.left()) {
+        fitted.moveLeft(room.left());
+    }
+    if (fitted.top() < room.top()) {
+        fitted.moveTop(room.top());
+    }
+    return fitted;
 }
 
 inline QString text_of(const std::filesystem::path& path) { return QString::fromStdString(platform::path_text(path)); }
