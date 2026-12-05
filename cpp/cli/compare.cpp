@@ -3077,8 +3077,18 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     if (!arguments.json_path || name_paths(arguments, {}, fields)) {
         return;
     }
-    // Not over a file the command reads: the --settings file that could not be read, say.
-    if (output_names_an_input({{"--json", arguments.json_path}}, files_read(arguments))) {
+    // Not over a file the command reads: the --settings file that could not be read, say, or a video on
+    // the command line (an error before the videos are checked: --settings, or --list or --batch's file,
+    // which take none).
+    std::vector<InputFile> inputs = files_read(arguments);
+    if (!arguments.batch && !arguments.list && arguments.reference) {
+        const std::filesystem::path reference = absolute_path(python_path(*arguments.reference));
+        inputs.emplace_back(reference, "one of the videos");
+        for (std::filesystem::path& test : expand_tests(arguments.tests, reference)) {
+            inputs.emplace_back(std::move(test), "one of the videos");
+        }
+    }
+    if (output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
         return;
     }
     const std::optional<std::string> reference =

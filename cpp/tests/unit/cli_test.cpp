@@ -1495,6 +1495,18 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     EXPECT_EQ(output_names_an_item(compared), "--json names the --settings file: " + *compared.output.json_path);
     compared.output.json_path = platform::path_text(folder / "diff.json");
     EXPECT_EQ(output_names_an_item(compared), std::nullopt);
+
+    // compare's error document, written before the videos are checked (an unreadable --settings file), is not
+    // written over a video on the command line: it once replaced the test video named as --json.
+    CompareArguments compare_arguments;
+    compare_arguments.reference = platform::path_text(folder / "ref.mkv");
+    compare_arguments.tests = {platform::path_text(folder / "a.mkv")};
+    compare_arguments.json_path = other_spelling;
+    write_error_json(compare_arguments, "--settings: s.json: it could not be read", "settings_unreadable");
+    EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
+    compare_arguments.json_path = platform::path_text(folder / "error.json");
+    write_error_json(compare_arguments, "--settings: s.json: it could not be read", "settings_unreadable");
+    EXPECT_EQ(Json::parse(read_whole_file(folder / "error.json"))["error_code"], "settings_unreadable");
     std::filesystem::remove_all(folder);
 }
 
