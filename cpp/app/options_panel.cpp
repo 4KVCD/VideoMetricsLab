@@ -185,6 +185,16 @@ void same_label_width(std::initializer_list<QFormLayout*> forms) {
     }
 }
 
+// A Lead box's text: with a colon or a decimal point a time (roughly where), else frames.
+bool lead_is_time(const QString& text) {
+    return text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','));
+}
+
+// Whether a Lead box's text reads: frames, or a time FrameControls::parse_time reads.
+bool lead_reads(const QString& text) {
+    return !lead_is_time(text) || FrameControls::parse_time(text.trimmed()).has_value();
+}
+
 }  // namespace
 
 OptionsPanel::OptionsPanel(const std::vector<GpuVendor>& gpu_vendors, QWidget* parent)
@@ -344,7 +354,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     source_lead_spin = new QLineEdit;
     test_lead_spin = new QLineEdit;
     static const QRegularExpression lead_form(
-        QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:)?\d{1,2}:[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
+        QStringLiteral(R"(^\s*(\d{0,12}|(\d{1,4}:[0-5]?\d|\d{1,2}):[0-5]\d([.,]\d{1,3})?|\d{1,6}[.,]\d{1,3})\s*$)"));
     for (QLineEdit* edit : {source_lead_spin, test_lead_spin}) {
         edit->setValidator(new QRegularExpressionValidator(lead_form, edit));
         edit->setPlaceholderText(QStringLiteral("0"));
@@ -737,8 +747,9 @@ void OptionsPanel::commit_typed_values() {
 }
 
 void OptionsPanel::commit_lead(QLineEdit* edit) {
-    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected).
-    if (!edit->isModified() || !edit->hasAcceptableInput()) {
+    // Only an edit: Enter or leaving the field unchanged applies nothing (to every row selected). Nor a time
+    // that does not read (read_lead would take it as no lead, and clear the row's).
+    if (!edit->isModified() || !edit->hasAcceptableInput() || !lead_reads(edit->text())) {
         return;
     }
     edit->setModified(false);
@@ -982,7 +993,7 @@ VmafOptions OptionsPanel::read_options() const {
         const QString text = edit->text().trimmed();
         frames = 0;
         near = 0.0;
-        if (text.contains(QLatin1Char(':')) || text.contains(QLatin1Char('.')) || text.contains(QLatin1Char(','))) {
+        if (lead_is_time(text)) {
             near = std::max(0.0, FrameControls::parse_time(text).value_or(0.0));
         } else {
             frames = std::max(0LL, text.toLongLong());

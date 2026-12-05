@@ -6,12 +6,14 @@
 #include <QComboBox>
 #include <QImage>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSpinBox>
 #include <QTimeEdit>
+#include <QValidator>
 #include <QWidgetAction>
 
 #include <gtest/gtest.h>
@@ -115,6 +117,37 @@ TEST(OptionsPanel, ARangeOfTimeIsShownAndReadToTheMillisecond) {
     EXPECT_FALSE(panel.range_frames_note->isVisibleTo(&panel));
     read = panel.read_options();
     EXPECT_EQ(read.compared_range(), (ComparedRange{62, 90, false}));
+}
+
+// A Lead's minutes after hours are 00 to 59, as the time is read: the box
+// took "1:75:30", which then read as no time and cleared the row's lead.
+// A time that does not read is not applied at all.
+TEST(OptionsPanel, ALeadTakesOnlyATimeThatReads) {
+    OptionsPanel panel({});
+    QLineEdit* lead = panel.test_lead_spin;
+    const QValidator* form = lead->validator();
+    ASSERT_NE(form, nullptr);
+    for (const char* text : {"1:75:30", "1:60:00", "0:61"}) {
+        QString typed = QString::fromLatin1(text);
+        int at = 0;
+        EXPECT_NE(form->validate(typed, at), QValidator::Acceptable) << text;
+    }
+    for (const char* text : {"1:05:30", "1:5:30", "75:30", "480.5", "36"}) {
+        QString typed = QString::fromLatin1(text);
+        int at = 0;
+        EXPECT_EQ(form->validate(typed, at), QValidator::Acceptable) << text;
+    }
+    const QSignalSpy edited(&panel, &OptionsPanel::field_edited);
+    lead->setText(QStringLiteral("1:75:30"));  // pasted past the box's check
+    lead->setModified(true);
+    panel.commit_typed_values();
+    EXPECT_EQ(edited.count(), 0);
+    lead->setText(QStringLiteral("1:05:30"));
+    lead->setModified(true);
+    panel.commit_typed_values();
+    ASSERT_EQ(edited.count(), 1);
+    EXPECT_EQ(edited.front().front().toString(), QStringLiteral("test_lead_frames"));
+    EXPECT_DOUBLE_EQ(panel.read_options().test_lead_near, 3930.0);
 }
 
 // Manual shows its crop fields with the crops entered and reads them back, an
