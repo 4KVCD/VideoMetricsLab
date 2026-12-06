@@ -3079,15 +3079,21 @@ void write_error_json(const CompareArguments& given, const std::string& error, c
     if (!arguments.json_path || name_paths(arguments, {}, fields)) {
         return;
     }
-    // Not over a file the command reads: the --settings file that could not be read, say, or a video on
-    // the command line (an error before the videos are checked: --settings, or --list or --batch's file,
-    // which take none).
+    // Not over a file the command reads: the --settings file that could not be read, say, or one of the
+    // videos (an error before the videos are checked): those on the command line, or those the --list file or
+    // the --batch list names, found as the run finds them. An unreadable list names none.
     std::vector<InputFile> inputs = files_read(arguments);
-    if (!arguments.batch && !arguments.list && arguments.reference) {
-        const std::filesystem::path reference = absolute_path(python_path(*arguments.reference));
-        inputs.emplace_back(reference, "one of the videos");
-        for (std::filesystem::path& test : expand_tests(arguments.tests, reference)) {
-            inputs.emplace_back(std::move(test), "one of the videos");
+    if (arguments.batch || arguments.list || arguments.reference) {
+        try {
+            std::vector<BatchGroup> groups;
+            for (const std::unique_ptr<Comparison>& comparison :
+                 comparisons_asked(arguments, Settings::defaults(), groups)) {
+                inputs.emplace_back(comparison->reference, "one of the videos");
+                for (const std::filesystem::path& test : comparison->tests) {
+                    inputs.emplace_back(test, "one of the videos");
+                }
+            }
+        } catch (const std::exception&) {
         }
     }
     if (output_names_an_input({{"--json", arguments.json_path}}, inputs)) {

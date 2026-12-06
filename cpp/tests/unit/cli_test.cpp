@@ -29,9 +29,12 @@
 #include "reference.h"
 #include "report.h"
 #include "saved.h"
+#include "settings_command.h"
 #include "test_videos.h"
 #include "vml/metric_cache.h"
 #include "watch.h"
+#include "vml/comparison_list.h"
+#include "vml/comparison_list_file.h"
 #include "vml/deadlines.h"
 #include "vml/model_select.h"
 #include "vml/option_values.h"
@@ -1508,7 +1511,54 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     compare_arguments.json_path = platform::path_text(folder / "error.json");
     write_error_json(compare_arguments, "--settings: s.json: it could not be read", "settings_unreadable");
     EXPECT_EQ(Json::parse(read_whole_file(folder / "error.json"))["error_code"], "settings_unreadable");
+
+    // Nor over a video the --batch list or the --list file names: it once replaced one with --batch or --list.
+    std::ofstream(folder / "b.csv", std::ios::binary) << "reference,test\nref.mkv,a.mkv\n";
+    CompareArguments batch;
+    batch.batch = platform::path_text(folder / "b.csv");
+    batch.json_path = other_spelling;
+    write_error_json(batch, "--settings: s.json: it could not be read", "settings_unreadable");
+    EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
+    ComparisonList list{folder / "ref.mkv", std::nullopt, false, {}};
+    list.entries.emplace_back().path = folder / "a.mkv";
+    list.entries.back().metrics = {"psnr"};
+    std::ofstream(folder / "l.json", std::ios::binary) << comparison_list_json(list).dump();
+    CompareArguments listed;
+    listed.list = platform::path_text(folder / "l.json");
+    listed.json_path = other_spelling;
+    write_error_json(listed, "--settings: s.json: it could not be read", "settings_unreadable");
+    EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
     std::filesystem::remove_all(folder);
+}
+
+// The profile's own settings.json, read where no --settings is given, is an input too: settings export or a --json
+// naming it once replaced the user's settings. --no-settings reads none.
+TEST(CommandLine, AnOutputCannotReplaceTheProfilesSettings) {
+    const std::filesystem::path home =
+        std::filesystem::temp_directory_path() / ("vml_outputs_home_" + std::to_string(std::random_device{}()));
+    std::filesystem::create_directories(home);
+    platform::set_environment_variable("VML_HOME", platform::path_text(home));
+    ProfileArguments profile;
+    std::vector<InputFile> inputs;
+    add_settings_input(inputs, profile);
+    EXPECT_TRUE(inputs.empty());  // none there, none read
+    ASSERT_FALSE(Settings::defaults().save_to(home / "settings.json"));
+    const std::string named = platform::path_text(home / "settings.json");
+    add_settings_input(inputs, profile);
+    EXPECT_EQ(output_names_an_input({{"FILE", named}}, inputs), "FILE names the profile's settings.json: " + named);
+    profile.no_settings = true;
+    inputs.clear();
+    add_settings_input(inputs, profile);
+    EXPECT_TRUE(inputs.empty());
+
+    SettingsArguments exported;
+    exported.action = "export";
+    exported.items = {named};
+    const std::string before = read_whole_file(home / "settings.json");
+    EXPECT_EQ(settings_command(exported, choose_settings(exported.profile)), exit_usage);
+    EXPECT_EQ(read_whole_file(home / "settings.json"), before);
+    platform::set_environment_variable("VML_HOME", "");
+    std::filesystem::remove_all(home);
 }
 
 // A pair of one length with a frame dropped near its end: compare pairs it from

@@ -98,7 +98,9 @@ using InputFile = std::pair<std::filesystem::path, std::string>;
 std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& outputs,
                                                  const std::vector<InputFile>& inputs);
 
-// `inputs` with the --settings file `profile` names, where it names one.
+// `inputs` with the settings file the command reads (choose_settings): the --settings file `profile` names, else the
+// profile's own settings.json where it is there; none with --no-settings. Not for `settings import`, which writes
+// that file as it is asked to.
 void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile);
 
 // A file's bytes. Throws std::runtime_error saying why it could not be read,
