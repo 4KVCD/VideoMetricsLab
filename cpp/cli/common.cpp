@@ -138,6 +138,13 @@ std::optional<std::string> output_names_an_input(const std::vector<OutputFile>& 
 void add_settings_input(std::vector<InputFile>& inputs, const ProfileArguments& profile) {
     if (profile.settings_file && !profile.settings_file->empty()) {
         inputs.emplace_back(python_path(*profile.settings_file), "the --settings file");
+    } else if (!profile.no_settings) {
+        // The profile's own, which choose_settings reads where it is there: `settings export` or a --json
+        // naming it once replaced the user's settings with the document.
+        std::error_code missing;
+        if (std::filesystem::is_regular_file(Settings::file(), missing)) {
+            inputs.emplace_back(Settings::file(), "the profile's settings.json");
+        }
     }
 }
 

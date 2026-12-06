@@ -1,6 +1,7 @@
 #include "compare.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -3073,24 +3074,66 @@ bool save_list(const std::filesystem::path& file, const Comparison& comparison) 
     }
 }
 
+namespace {
+
+// Whether the file already looks like a JSON document: after a UTF-8 byte
+// order mark and white space, its first byte is `{`. A video never does; a
+// file that cannot be read does not. One small read.
+bool looks_like_a_json_document(const std::filesystem::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::array<char, 4096> bytes{};
+    file.read(bytes.data(), bytes.size());
+    std::string_view text(bytes.data(), static_cast<std::size_t>(std::max<std::streamsize>(file.gcount(), 0)));
+    if (text.starts_with("\xEF\xBB\xBF")) {
+        text.remove_prefix(3);
+    }
+    const std::size_t first = text.find_first_not_of(" \t\r\n");
+    return first != std::string_view::npos && text[first] == '{';
+}
+
+}  // namespace
+
 void write_error_json(const CompareArguments& given, const std::string& error, const std::string& code) {
     CompareArguments arguments = given;
     const NameFields fields = run_fields(platform::local_time(std::time(nullptr)));
     if (!arguments.json_path || name_paths(arguments, {}, fields)) {
         return;
     }
-    // Not over a file the command reads: the --settings file that could not be read, say, or a video on
-    // the command line (an error before the videos are checked: --settings, or --list or --batch's file,
-    // which take none).
+    // Not over a file the command reads: the --settings file that could not be read, say, or one of the
+    // videos (an error before the videos are checked): those on the command line, or those the --list file or
+    // the --batch list names, found as the run finds them. A --json file not there (or -) is none of them, so
+    // the videos are not looked for. Where they cannot be found (a list that cannot be read), an existing
+    // file is written over only if it already looks like a JSON document: it may be any of them otherwise.
+    // Held back, the document is said not to be written, so that a script does not read an earlier run's.
     std::vector<InputFile> inputs = files_read(arguments);
-    if (!arguments.batch && !arguments.list && arguments.reference) {
-        const std::filesystem::path reference = absolute_path(python_path(*arguments.reference));
-        inputs.emplace_back(reference, "one of the videos");
-        for (std::filesystem::path& test : expand_tests(arguments.tests, reference)) {
-            inputs.emplace_back(std::move(test), "one of the videos");
+    std::error_code missing;
+    const bool there = *arguments.json_path != "-" &&
+                       std::filesystem::status(python_path(*arguments.json_path), missing).type() !=
+                           std::filesystem::file_type::not_found;
+    std::optional<std::string> unchecked;  // why the videos could not be found
+    if (there && (arguments.batch || arguments.list || arguments.reference)) {
+        try {
+            std::vector<BatchGroup> groups;
+            for (const std::unique_ptr<Comparison>& comparison :
+                 comparisons_asked(arguments, Settings::defaults(), groups)) {
+                inputs.emplace_back(comparison->reference, "one of the videos");
+                for (const std::filesystem::path& test : comparison->tests) {
+                    inputs.emplace_back(test, "one of the videos");
+                }
+            }
+        } catch (const std::exception&) {
+            unchecked = arguments.list    ? "the --list file could not be read"
+                        : arguments.batch ? "the --batch list could not be read"
+                                          : "the videos could not be found";
         }
     }
-    if (output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+    if (const std::optional<std::string> wrong = output_names_an_input({{"--json", arguments.json_path}}, inputs)) {
+        print_error(*wrong + "; the error document was not written");
+        return;
+    }
+    if (unchecked && !looks_like_a_json_document(python_path(*arguments.json_path))) {
+        print_error("--json " + *arguments.json_path + ": the error document was not written: the file there is not "
+                    "a JSON document, and " + *unchecked + " to make sure it is not one of the videos");
         return;
     }
     const std::optional<std::string> reference =
