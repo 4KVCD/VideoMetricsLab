@@ -1873,7 +1873,18 @@
   "Thick": "Vastag",
   "The lines' width": "A vonalak vastagsága",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Az exportált grafikonok az itt beállított módon rajzolják vonalaikat; leolvasójuk nincs. Egy videó saját színe vagy vonala: kattintson a négyzetére a Metrikagrafikonokban vagy a Bitrátanézőben.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "A Legrosszabb képkockák legalább egy feltételt megtart: anélkül egyetlen képkocka sem gyenge."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "A Legrosszabb képkockák legalább egy feltételt megtart: anélkül egyetlen képkocka sem gyenge.",
+  "Shows": "Megjelenítés",
+  "Text color": "Szövegszín",
+  "The window's text color.": "Az ablak szövegszíne.",
+  "The accent in use, as Theme and accent sets it.": "A használt kiemelőszín, ahogy a Téma és kiemelőszín beállítja.",
+  "A color of your own, picked on the button beside.": "Saját szín, a mellette lévő gombbal választva.",
+  "The readouts' text color": "A leolvasók szövegszíne",
+  "The readouts' own text color": "A leolvasók saját szövegszíne",
+  "Pick the readouts' own text color: Custom uses it.": "Válassza ki a leolvasók saját szövegszínét: az Egyéni ezt használja.",
+  "Pick a color...": "Szín választása...",
+  "Readout text color": "Leolvasó szövegszíne",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "A szövegszín minden leolvasóé: a Metrikagrafikonoké és a Bitrátanézőé. A Windows kontrasztos témája megtartja a saját színeit."
  },
  "plurals": {
   "{count} more video not shown": ["További {count} videó nem látható", "További {count} videó nem látható"],

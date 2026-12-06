@@ -256,14 +256,26 @@ public:
     QButtonGroup* theme_buttons = nullptr;
     QButtonGroup* light_look_buttons = nullptr;  // Settings.light_look's
     QButtonGroup* dark_look_buttons = nullptr;   // Settings.dark_look's
-    // Settings > Appearance > Graphs: Metric Graphs' readout.
+    // Settings > Appearance > Readout: Metric Graphs' readout, and every
+    // readout's text colour.
     QButtonGroup* readout_mode_buttons = nullptr;    // Settings.graph_readout's
     QButtonGroup* readout_corner_buttons = nullptr;  // Settings.graph_readout_corner's
     QCheckBox* readout_flip = nullptr;               // Settings.graph_readout_flip
-    QButtonGroup* palette_buttons = nullptr;         // Settings.graph_palette's
-    QButtonGroup* line_width_buttons = nullptr;      // Settings.graph_line_width's
-    // The readout's controls ticked as settings_ has them (show_settings).
+    QButtonGroup* readout_text_buttons = nullptr;    // Settings.readout_text's
+    QPushButton* readout_custom_button = nullptr;    // Settings.readout_text_custom, picked on it
+    QString readout_custom_value;                    // "#rrggbb", or none picked yet
+    // Settings > Appearance > Graphs: the videos' lines.
+    QButtonGroup* palette_buttons = nullptr;     // Settings.graph_palette's
+    QButtonGroup* line_width_buttons = nullptr;  // Settings.graph_line_width's
+    // The readout's and the graphs' controls ticked as settings_ has them
+    // (show_settings).
     void show_readout_settings();
+    // The custom readout colour's button: its swatch and code, or a prompt
+    // to pick one.
+    void show_readout_custom();
+    // Picks the readouts' own colour; chosen, it is the one shown. From the
+    // Custom choice (`from_choice`), Cancel goes back to the choice before.
+    void choose_readout_colour(bool from_choice);
     QWidget* look_controls = nullptr;            // both, VML Modern's alone
     // How test videos' names are shown (video_names.h), and for "ends" how
     // many characters of each end.

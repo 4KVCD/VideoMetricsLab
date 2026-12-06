@@ -1873,7 +1873,18 @@
   "Thick": "Kalın",
   "The lines' width": "Çizgilerin kalınlığı",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Dışa aktarılan grafikler çizgilerini burada ayarlandığı gibi çizer; değer paneli yoktur. Bir videonun kendi rengi veya çizgisi: Metrik grafiklerinde veya Bit hızı görüntüleyicide karesine tıklayın.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "En kötü kareler en az bir koşulu korur: koşul olmadan hiçbir kare zayıf değildir."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "En kötü kareler en az bir koşulu korur: koşul olmadan hiçbir kare zayıf değildir.",
+  "Shows": "Gösterilen",
+  "Text color": "Metin rengi",
+  "The window's text color.": "Pencerenin metin rengi.",
+  "The accent in use, as Theme and accent sets it.": "Kullanımdaki vurgu; Tema ve vurgu bölümünde ayarlandığı gibi.",
+  "A color of your own, picked on the button beside.": "Yandaki düğmeyle seçilen size ait bir renk.",
+  "The readouts' text color": "Değer panellerinin metin rengi",
+  "The readouts' own text color": "Değer panellerinin kendi metin rengi",
+  "Pick the readouts' own text color: Custom uses it.": "Değer panellerinin kendi metin rengini seçin: Özel bunu kullanır.",
+  "Pick a color...": "Renk seçin...",
+  "Readout text color": "Değer paneli metin rengi",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Metin rengi her değer panelinindir: Metrik grafiklerinin ve Bit hızı görüntüleyicinin. Windows'un karşıtlık teması kendi renklerini korur."
  },
  "plurals": {
   "{count} more video not shown": ["{count} video daha gösterilmiyor", "{count} video daha gösterilmiyor"],

@@ -1873,7 +1873,18 @@
   "Thick": "Dày",
   "The lines' width": "Độ dày của các nét",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Biểu đồ đã xuất vẽ các nét như đặt ở đây; không có bảng giá trị. Màu hoặc nét riêng của video: nhấp ô vuông của nó trong Biểu đồ chỉ số hoặc Xem bitrate.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Khung tệ nhất giữ ít nhất một điều kiện: không có điều kiện, không khung nào yếu."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Khung tệ nhất giữ ít nhất một điều kiện: không có điều kiện, không khung nào yếu.",
+  "Shows": "Hiển thị",
+  "Text color": "Màu chữ",
+  "The window's text color.": "Màu chữ của cửa sổ.",
+  "The accent in use, as Theme and accent sets it.": "Màu nhấn đang dùng, theo cài đặt ở Chủ đề và màu nhấn.",
+  "A color of your own, picked on the button beside.": "Màu riêng của bạn, chọn bằng nút bên cạnh.",
+  "The readouts' text color": "Màu chữ của bảng giá trị",
+  "The readouts' own text color": "Màu chữ riêng của bảng giá trị",
+  "Pick the readouts' own text color: Custom uses it.": "Chọn màu chữ riêng của bảng giá trị: Tùy chỉnh sẽ dùng màu này.",
+  "Pick a color...": "Chọn màu...",
+  "Readout text color": "Màu chữ bảng giá trị",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Màu chữ áp dụng cho mọi bảng giá trị: của Biểu đồ chỉ số và của Xem bitrate. Chủ đề tương phản của Windows giữ màu riêng của nó."
  },
  "plurals": {
   "{count} more video not shown": ["Còn {count} video không hiển thị"],

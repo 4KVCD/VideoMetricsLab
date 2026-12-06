@@ -1873,7 +1873,18 @@
   "Thick": "Grossa",
   "The lines' width": "Espessura das linhas",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Gráficos exportados desenham suas linhas como definido aqui; não têm leitura. Cor ou linha própria de um vídeo: clique no seu quadrado em Gráficos de métricas ou no Visualizador de taxa de bits.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Piores quadros mantém pelo menos uma condição: sem ela, nenhum quadro é fraco."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Piores quadros mantém pelo menos uma condição: sem ela, nenhum quadro é fraco.",
+  "Shows": "Mostra",
+  "Text color": "Cor do texto",
+  "The window's text color.": "A cor do texto da janela.",
+  "The accent in use, as Theme and accent sets it.": "O destaque em uso, como Tema e destaque o define.",
+  "A color of your own, picked on the button beside.": "Uma cor própria, escolhida no botão ao lado.",
+  "The readouts' text color": "Cor do texto das leituras",
+  "The readouts' own text color": "Cor de texto própria das leituras",
+  "Pick the readouts' own text color: Custom uses it.": "Escolher a cor de texto própria das leituras: Personalizado a usa.",
+  "Pick a color...": "Escolher uma cor...",
+  "Readout text color": "Cor do texto da leitura",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "A cor do texto vale para todas as leituras: a dos Gráficos de métricas e a do Visualizador de taxa de bits. O tema de contraste do Windows mantém suas próprias cores."
  },
  "plurals": {
   "{count} more video not shown": ["Mais {count} vídeo não exibido", "Mais {count} vídeos não exibidos"],

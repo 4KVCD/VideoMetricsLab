@@ -1873,7 +1873,18 @@
   "Thick": "عريض",
   "The lines' width": "عرض الخطوط",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "ترسم الرسوم البيانية المصدَّرة خطوطها كما هو محدد هنا، ولا تحتوي على القراءة. لون فيديو أو خطه الخاص: انقر مربعه في رسوم المقاييس أو عارض معدل البت.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "تحتفظ أسوأ الإطارات بشرط واحد على الأقل: بدونه لا يكون أي إطار ضعيفًا."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "تحتفظ أسوأ الإطارات بشرط واحد على الأقل: بدونه لا يكون أي إطار ضعيفًا.",
+  "Shows": "يعرض",
+  "Text color": "لون النص",
+  "The window's text color.": "لون نص النافذة.",
+  "The accent in use, as Theme and accent sets it.": "لون التمييز المستخدم، كما يحدده قسم السمة ولون التمييز.",
+  "A color of your own, picked on the button beside.": "لون خاص بك، يُختار من الزر المجاور.",
+  "The readouts' text color": "لون نص القراءات",
+  "The readouts' own text color": "لون النص الخاص بالقراءات",
+  "Pick the readouts' own text color: Custom uses it.": "اختر لون النص الخاص بالقراءات: يستخدمه خيار مخصص.",
+  "Pick a color...": "اختيار لون...",
+  "Readout text color": "لون نص القراءة",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "لون النص هو لون كل القراءات: قراءة رسوم المقاييس وقراءة عارض معدل البت. تحتفظ سمة التباين في Windows بألوانها."
  },
  "plurals": {
   "{count} more video not shown": ["{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض", "{count} فيديوهات أخرى غير معروضة", "{count} فيديو آخر غير معروض", "{count} فيديو آخر غير معروض"],

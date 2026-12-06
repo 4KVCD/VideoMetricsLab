@@ -271,19 +271,23 @@ Phosphor) is the one the theme
 shows, the accent's first choice reads **Theme default** and gives that
 accent.
 
-**Graphs** sets Metric Graphs' readout, the panel over the graph that reads
+**Readout** sets Metric Graphs' readout, the panel over the graph that reads
 the frame under the pointer (or at the keys' cursor, or the one **Go to frame**
-shows). **Readout**
+shows). **Shows**
 is **Every metric** (each video's frame, its time and every metric it has
 there) or **Chosen metric** (the time, then each video's frame and its score
 in the metric shown, alone). **Corner** places it in one of the graph's four
 corners, the upper left unless changed. **Move out of the way while the
 pointer is over it** moves it to the graph's other side while the pointer is
 over it, or above or below where the graph is too narrow, so that the lines
-there can be read; it is off unless ticked.
+there can be read; it is off unless ticked. **Text color** is every
+readout's, Metric Graphs' and the Bitrate Viewer's: **Default** (the window's
+text color), **Accent** (the accent in use) or **Custom** (a color of your
+own, picked on the button beside it, and kept while another is chosen).
+Windows' contrast theme keeps its own colors.
 Exported graphs have no readout.
 
-The same section sets the videos' lines, on Metric Graphs, Worst Frames, the
+**Graphs** sets the videos' lines, on Metric Graphs, Worst Frames, the
 Bitrate Viewer and every exported graph alike:
 
 - **Colors**: **Standard** (ten colors) or **Color-blind safe** (Okabe and

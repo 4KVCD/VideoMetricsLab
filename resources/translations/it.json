@@ -1873,7 +1873,18 @@
   "Thick": "Spesso",
   "The lines' width": "Spessore delle linee",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "I grafici esportati disegnano le linee come impostato qui; non hanno la lettura. Colore o linea propri di un video: fai clic sul suo quadrato in Grafici metriche o nel Visualizzatore bitrate.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Fotogrammi peggiori mantiene almeno una condizione: senza, nessun fotogramma è debole."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Fotogrammi peggiori mantiene almeno una condizione: senza, nessun fotogramma è debole.",
+  "Shows": "Mostra",
+  "Text color": "Colore del testo",
+  "The window's text color.": "Il colore del testo della finestra.",
+  "The accent in use, as Theme and accent sets it.": "L'accento in uso, come lo imposta Tema e accento.",
+  "A color of your own, picked on the button beside.": "Un colore tuo, scelto con il pulsante accanto.",
+  "The readouts' text color": "Colore del testo delle letture",
+  "The readouts' own text color": "Colore del testo proprio delle letture",
+  "Pick the readouts' own text color: Custom uses it.": "Scegli il colore del testo proprio delle letture: Personalizzato lo usa.",
+  "Pick a color...": "Scegli un colore...",
+  "Readout text color": "Colore del testo della lettura",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Il colore del testo vale per ogni lettura: quella di Grafici metriche e quella del Visualizzatore bitrate. Il tema a contrasto di Windows mantiene i propri colori."
  },
  "plurals": {
   "{count} more video not shown": ["{count} altro video non mostrato", "{count} altri video non mostrati"],

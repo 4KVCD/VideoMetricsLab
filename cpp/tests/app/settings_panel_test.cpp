@@ -500,7 +500,7 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     EXPECT_EQ(settings.light_look, "dim");
 }
 
-// Settings > Appearance > Graphs: Metric Graphs' readout, each choice saved
+// Settings > Appearance > Readout: Metric Graphs' readout, each choice saved
 // as clicked, its rows named for a screen reader and reached with Tab, and
 // shown again when the settings change elsewhere (a settings file read in).
 TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
@@ -555,8 +555,49 @@ TEST(SettingsPanel, AppearanceGraphsSavesTheReadoutsChoices) {
     EXPECT_EQ(settings.graph_readout_corner, "upper_right");  // shown, not saved over
 }
 
+// Settings > Appearance > Readout's text colour: Default, Accent or Custom,
+// reached with Tab after the readout's check box, then the button the custom
+// colour is picked on; each saved as clicked, the custom colour kept while
+// another is chosen, and a "custom" without a colour shown as the default.
+TEST(SettingsPanel, AppearanceReadoutTextColor) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const QList<QAbstractButton*> choices = panel.readout_text_buttons->buttons();
+    ASSERT_EQ(choices.size(), 3);  // Default, Accent, Custom
+    EXPECT_TRUE(choices[0]->isChecked());
+    QWidget* at = panel.readout_flip;
+    for (QAbstractButton* button : choices + QList<QAbstractButton*>{panel.readout_custom_button}) {
+        do {
+            at = at->nextInFocusChain();
+        } while (!(at->focusPolicy() & Qt::TabFocus) || !at->isEnabled());
+        EXPECT_EQ(at, button) << button->text().toStdString();
+        EXPECT_FALSE(button->accessibleDescription().isEmpty() && button->accessibleName().isEmpty())
+            << button->text().toStdString();
+    }
+    choices[1]->click();
+    EXPECT_EQ(settings.readout_text, "accent");
+
+    settings.readout_text = "custom";
+    settings.readout_text_custom = "#12ab34";
+    panel.show_settings({"readout_text", "readout_text_custom"});
+    EXPECT_TRUE(choices[2]->isChecked());
+    EXPECT_EQ(panel.readout_custom_button->text(), "#12AB34");
+    choices[0]->click();
+    EXPECT_EQ(settings.readout_text, "default");
+    EXPECT_EQ(settings.readout_text_custom, "#12ab34");  // kept for Custom
+    choices[2]->click();  // a colour picked already: no dialog
+    EXPECT_EQ(settings.readout_text, "custom");
+
+    settings.readout_text_custom.clear();
+    panel.show_settings({"readout_text_custom"});
+    EXPECT_TRUE(choices[0]->isChecked());  // custom, with no colour: the default
+}
+
 // Settings > Appearance > Graphs' lines: the palette and the width, each
-// saved as clicked and reached with Tab after the readout's check box.
+// saved as clicked and reached with Tab after the readout's text colour.
 TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
     Settings settings;
     FileWrites writes(test_session().writes());
@@ -569,7 +610,7 @@ TEST(SettingsPanel, AppearanceGraphsSavesThePaletteAndTheLineWidth) {
     ASSERT_EQ(widths.size(), 3);    // Thin, Medium, Thick
     EXPECT_TRUE(palettes[0]->isChecked());
     EXPECT_TRUE(widths[0]->isChecked());  // as before
-    QWidget* at = panel.readout_flip;
+    QWidget* at = panel.readout_custom_button;
     for (QAbstractButton* button : palettes + widths) {
         do {
             at = at->nextInFocusChain();

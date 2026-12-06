@@ -63,6 +63,8 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"graph_readout", [](const Settings& s) { return Json(s.graph_readout); }},
         {"graph_readout_corner", [](const Settings& s) { return Json(s.graph_readout_corner); }},
         {"graph_readout_flip", [](const Settings& s) { return Json(s.graph_readout_flip); }},
+        {"readout_text", [](const Settings& s) { return Json(s.readout_text); }},
+        {"readout_text_custom", [](const Settings& s) { return Json(s.readout_text_custom); }},
         {"graph_palette", [](const Settings& s) { return Json(s.graph_palette); }},
         {"graph_line_width", [](const Settings& s) { return Json(s.graph_line_width); }},
         {"graph_video_looks", [](const Settings& s) { return Json(s.graph_video_looks); }},
@@ -359,7 +361,7 @@ TEST(Settings, SpecializedMetricsStartTickedButHiddenInNewSettingsOnly) {
               (Keys{"ms_ssim", "ms_ssim_yuv", "psnr_hvs", "cambi", "ciede2000", "psnr_yuv_mse", "vmaf_yuv"}));
 }
 
-// Settings > Appearance > Graphs' readout: read back as saved, and the
+// Settings > Appearance > Readout: read back as saved, and the
 // defaults (every metric, upper left, no flipping) for a file without them.
 TEST(Settings, TheGraphReadoutsSettingsAreReadBack) {
     const test::Folder folder;

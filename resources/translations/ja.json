@@ -1873,7 +1873,18 @@
   "Thick": "太い",
   "The lines' width": "線の太さ",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "エクスポートしたグラフの線はここでの設定どおりに描かれ、読み取り表示はありません。動画ごとの色や線は、指標グラフまたはビットレートビューアーでその四角をクリックしてください。",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最悪のフレームでは条件を少なくとも 1 つ残します。条件がないと、弱いフレームはありません。"
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最悪のフレームでは条件を少なくとも 1 つ残します。条件がないと、弱いフレームはありません。",
+  "Shows": "表示内容",
+  "Text color": "文字色",
+  "The window's text color.": "ウィンドウの文字色です。",
+  "The accent in use, as Theme and accent sets it.": "テーマとアクセントで設定されている、使用中のアクセントです。",
+  "A color of your own, picked on the button beside.": "横のボタンで選んだ独自の色です。",
+  "The readouts' text color": "読み取り表示の文字色",
+  "The readouts' own text color": "読み取り表示独自の文字色",
+  "Pick the readouts' own text color: Custom uses it.": "読み取り表示独自の文字色を選びます。カスタムではこの色を使います。",
+  "Pick a color...": "色を選択...",
+  "Readout text color": "読み取り表示の文字色",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "文字色は、指標グラフとビットレートビューアーのすべての読み取り表示に適用されます。Windows のコントラスト テーマは独自の色を保ちます。"
  },
  "plurals": {
   "{count} more video not shown": ["他 {count} 本の動画は表示されていません"],
