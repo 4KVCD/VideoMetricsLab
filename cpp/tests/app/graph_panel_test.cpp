@@ -1439,6 +1439,43 @@ std::shared_ptr<const ComparisonResult> range_run(const std::string& name, const
     return std::make_shared<const ComparisonResult>(std::move(result));
 }
 
+// The full readout on a frame metric's page reports CVVDP beside the other
+// metrics: the JOD of the second the frame is in (it was left out, CVVDP
+// being a whole-video metric), and none past its last second: where its run
+// reached, as saved, else as long as its longest second (a ranged run's
+// seconds, rounded to whole ones, can end before its frames do).
+TEST_F(GraphPanelTest, TheReadoutReportsCvvdpsSecond) {
+    VideoColors colors;
+    FakeExports exports;
+    FakeGraphHost host;
+    GraphPanel panel(&colors, test_session().writes(), exports, host);
+    panel.show();
+    panel.add_run({range_run("a.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99}), "a", {}});
+    MetricPage& vmaf = page(panel, "vmaf");
+    const std::string cvvdp(find_metric("cvvdp")->label);
+    const auto shown = [&](int frame) {
+        vmaf.show_frame(frame, entries(panel));
+        return readout(vmaf).toStdString();
+    };
+    const auto jod = [&](double value) { return cvvdp + "=" + find_metric("cvvdp")->format_value(value); };
+    EXPECT_NE(shown(0).find(jod(8.5)), std::string::npos) << shown(0);
+    EXPECT_NE(shown(5).find(jod(9.0)), std::string::npos) << shown(5);  // frames 3 to 5
+    EXPECT_NE(shown(8).find(jod(8.0)), std::string::npos) << shown(8);  // the last second, 6 to 8
+    EXPECT_EQ(shown(9).find(cvvdp + "="), std::string::npos) << shown(9);  // past it
+
+    // Its run saved as reaching frame 10: the last second is 6 to 9.
+    ComparisonResult reached = *range_run("b.mkv", {80, 82, 84, 86, 88, 90, 70, 60, 95, 99});
+    SequenceMetricResult seconds = *reached.metric_results.sequence("cvvdp");
+    seconds.provenance.parameters["cvvdp_frames_reached"] = "10";
+    reached.metric_results.add(std::move(seconds));
+    GraphPanel whole(&colors, test_session().writes(), exports, host);
+    whole.show();
+    whole.add_run({shared(std::move(reached)), "b", {}});
+    MetricPage& whole_vmaf = page(whole, "vmaf");
+    whole_vmaf.show_frame(9, entries(whole));
+    EXPECT_NE(readout(whole_vmaf).toStdString().find(jod(8.0)), std::string::npos) << readout(whole_vmaf).toStdString();
+}
+
 // A film-length name (test_names.h) in the stats table, held to a few rows:
 // its row is shown whole, not under a sideways scroll bar.
 TEST_F(GraphPanelTest, TheStatsTableShowsAFilmLengthNamesRowWhole) {
