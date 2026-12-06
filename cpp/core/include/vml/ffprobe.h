@@ -202,12 +202,23 @@ std::optional<long long> trusted_frame_count_in(std::string_view probe_json);
 std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                              const CancelToken& cancel);
 
-// The packets of the file's first video stream that are shown, read through
-// without decoding: those with a presentation time and not flagged to be
-// discarded. A stream cut by copying can begin with pictures that refer to
-// ones before the cut (an open GOP's leading pictures), which Matroska gives
-// no time and MP4 the discard flag, and which no decoder delivers; they are
-// left out, so the count is of the frames a decoder delivers.
+// The packets shown in ffprobe's listing of a video stream's packets and
+// then its format ("packet=pts,dts,flags:format=format_name", csv=p=1):
+// those not flagged to be discarded, and in Matroska only those with a
+// presentation or a decoding time. A stream cut by copying can begin with
+// pictures that refer to ones before the cut (an open GOP's leading
+// pictures), which Matroska gives neither time and MP4 the discard flag, and
+// which no decoder delivers. A packet with a decoding time alone is shown:
+// Matroska's VFW-mode tracks (remuxed from AVI, a Blu-ray's VC-1) give one
+// to their pictures before B-frames. Elsewhere a packet with no time is
+// shown too: AVI and bare elementary streams give none to some or all of
+// theirs (H.264 in AVI, a .264 file: all; an MPEG-4 ASP AVI with B-frames:
+// its I and P pictures), and their decoders deliver every one.
+long long shown_video_packets_in(std::string_view listed);
+
+// The packets of the file's first video stream that are shown
+// (shown_video_packets_in), read through without decoding: the frames a
+// decoder delivers.
 long long count_shown_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                                     const CancelToken& cancel);
 

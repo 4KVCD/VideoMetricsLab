@@ -1049,41 +1049,69 @@ std::optional<double> length_counts_from(const VideoInfo& video, std::optional<d
 
 namespace {
 
-// In ffprobe's "pts,flags" listing of packets (csv=p=0), how many are shown
-// (with a presentation time, not flagged to be discarded) and how many are
-// not. A stream cut by copying can begin with pictures that refer to ones
-// before the cut (an open GOP's leading pictures): Matroska gives them no
-// time, MP4 a time before the start and the discard flag, and no decoder
-// delivers them.
-std::pair<long long, long long> shown_and_unshown(const std::string& listed) {
-    long long shown = 0;
-    long long unshown = 0;
+// In ffprobe's listing of packets (listed_packets), those flagged to be
+// discarded, those with neither a presentation nor a decoding time, and the
+// rest; and whether the file is Matroska. A stream cut by copying can begin
+// with pictures that refer to ones before the cut (an open GOP's leading
+// pictures): MP4 gives them a time before the start and the discard flag,
+// Matroska neither time, and no decoder delivers them. Matroska gives a
+// track stored as AVI stores it (VFW mode: from an AVI, or a Blu-ray's VC-1)
+// a decoding time alone on its pictures before their B-frames, and AVI and
+// bare elementary streams give some or all packets no time at all: each of
+// those is a picture shown.
+struct PacketTally {
+    long long timed = 0;
+    long long untimed = 0;
+    long long discarded = 0;
+    bool matroska = false;
+
+    long long unshown() const { return discarded + (matroska ? untimed : 0); }
+    long long shown() const { return timed + (matroska ? 0 : untimed); }
+};
+
+PacketTally tally_packets(std::string_view listed) {
+    PacketTally tally;
     std::size_t start = 0;
     while (start < listed.size()) {
         std::size_t end = listed.find('\n', start);
-        end = end == std::string::npos ? listed.size() : end;
+        end = end == std::string_view::npos ? listed.size() : end;
         std::string_view line(listed.data() + start, end - start);
         while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
             line.remove_suffix(1);
         }
         start = end + 1;
+        if (line.starts_with("format,")) {
+            tally.matroska = line.find("matroska") != std::string_view::npos;
+            continue;
+        }
+        if (line.starts_with("packet,")) {
+            line.remove_prefix(7);
+        }
         if (line.empty()) {
             continue;
         }
-        const std::size_t comma = line.find(',');
-        const std::string_view pts = line.substr(0, comma);
-        const std::string_view flags = comma == std::string_view::npos ? std::string_view() : line.substr(comma + 1);
-        if (pts.empty() || pts == "N/A" || flags.find('D') != std::string_view::npos) {
-            ++unshown;
+        // "pts,dts,flags"
+        std::array<std::string_view, 3> fields{};
+        for (std::string_view& field : fields) {
+            const std::size_t comma = line.find(',');
+            field = line.substr(0, comma);
+            line = comma == std::string_view::npos ? std::string_view() : line.substr(comma + 1);
+        }
+        const auto no_time = [](std::string_view time) { return time.empty() || time == "N/A"; };
+        if (fields[2].find('D') != std::string_view::npos) {
+            ++tally.discarded;
+        } else if (no_time(fields[0]) && no_time(fields[1])) {
+            ++tally.untimed;
         } else {
-            ++shown;
+            ++tally.timed;
         }
     }
-    return {shown, unshown};
+    return tally;
 }
 
-// The packets' "pts,flags" listing of `path`'s first video stream, the
-// first `first_packets` of them when above 0, otherwise all.
+// The packets' "pts,dts,flags" listing of `path`'s first video stream, the
+// first `first_packets` of them when above 0, otherwise all, then its
+// "format_name": each line with its section's name (csv=p=1).
 std::string listed_packets(const std::filesystem::path& path, const std::string& ffprobe, int first_packets,
                            const CancelToken& cancel) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
@@ -1091,7 +1119,8 @@ std::string listed_packets(const std::filesystem::path& path, const std::string&
     if (first_packets > 0) {
         command.insert(command.end(), {"-read_intervals", "%+#" + std::to_string(first_packets)});
     }
-    command.insert(command.end(), {"-show_entries", "packet=pts,flags", "-print_format", "csv=p=0", text(path)});
+    command.insert(command.end(),
+                   {"-show_entries", "packet=pts,dts,flags:format=format_name", "-print_format", "csv=p=1", text(path)});
     // A film on a network drive is read through: minutes, not seconds
     return run_ffprobe(command, path, first_packets > 0 ? std::chrono::seconds(60) : std::chrono::minutes(30),
                        cancel);
@@ -1159,13 +1188,17 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
     }
     // A count states every picture stored: less the leading pictures a cut
     // left, which are only at the start, read from its first packets.
-    const long long unshown = shown_and_unshown(listed_packets(path, ffprobe, 64, cancel)).second;
-    return *stated - unshown;
+    const PacketTally first = tally_packets(listed_packets(path, ffprobe, 64, cancel));
+    return *stated - first.unshown();
+}
+
+long long shown_video_packets_in(std::string_view listed) {
+    return tally_packets(listed).shown();
 }
 
 long long count_shown_video_packets(const std::filesystem::path& path, const std::string& ffprobe,
                                     const CancelToken& cancel) {
-    return shown_and_unshown(listed_packets(path, ffprobe, 0, cancel)).first;
+    return shown_video_packets_in(listed_packets(path, ffprobe, 0, cancel));
 }
 
 namespace {

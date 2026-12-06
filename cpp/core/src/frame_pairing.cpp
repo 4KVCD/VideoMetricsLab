@@ -163,15 +163,16 @@ FramesShort count_frames_short(const FramesShort& short_of, const VideoInfo& sou
         std::async(std::launch::async, [&count, &source] { return count(source); });
     const std::optional<long long> test_frames = count(test);
     const std::optional<long long> source_frames = source_count.get();
-    if (!source_frames || !test_frames) {
-        return short_of;  // not counted: asked again at the next run
+    if (!source_frames || !test_frames || *source_frames <= 0 || *test_frames <= 0) {
+        // Not counted (no packet found is no count): asked again at the next run
+        return short_of;
     }
     // A count below what the length holds is what is looked for (a variable
     // frame rate's gaps, frames dropped); one far above it is of something
     // else (an interlaced video's fields).
     const auto plausible = [](long long counted, const VideoInfo& video) {
         const long long expected = length_frames(video);
-        return counted > 0 && counted <= expected + std::max(10LL, static_cast<long long>(expected / 100));
+        return counted <= expected + std::max(10LL, static_cast<long long>(expected / 100));
     };
     FramesShort counted = short_of;
     if (!plausible(*source_frames, source) || !plausible(*test_frames, test)) {

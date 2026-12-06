@@ -477,5 +477,31 @@ TEST(Ffprobe, OnlyAFrameCountThatCanBeTrustedIsTaken) {
     EXPECT_EQ(trusted_frame_count_in("not json"), std::nullopt);
 }
 
+// A file's frames counted from its packets (--frame-counts on), listed as
+// "pts,dts,flags": AVI and bare streams give some or all packets no time,
+// and each is still a frame; so is a Matroska VFW-mode packet with a
+// decoding time alone (an AVI remuxed by mkvmerge). Matroska's packets with
+// neither time are a cut's leading pictures, and a packet flagged to be
+// discarded is never shown. An H.264 AVI once counted 0 (and was refused as
+// "far above its length"), an Xvid AVI with B-frames only its B-frames (and
+// was called out of sync), and the same remuxed to Matroska too.
+TEST(Ffprobe, PacketsWithoutATimeAreFramesOutsideMatroska) {
+    EXPECT_EQ(shown_video_packets_in("packet,N/A,0,K__\r\npacket,N/A,1,___\r\npacket,N/A,2,___\r\nformat,avi\r\n"), 3);
+    EXPECT_EQ(shown_video_packets_in("packet,N/A,N/A,K__\npacket,N/A,N/A,___\nformat,h264\n"), 2);
+    EXPECT_EQ(shown_video_packets_in("packet,N/A,0,K__\npacket,1,1,___\npacket,2,2,___\npacket,N/A,3,___\n"
+                                     "format,avi\n"),
+              4);
+    EXPECT_EQ(shown_video_packets_in("packet,N/A,N/A,___\npacket,N/A,N/A,___\npacket,0,N/A,K__\npacket,42,42,___\n"
+                                     "format,\"matroska,webm\"\n"),
+              2);
+    EXPECT_EQ(shown_video_packets_in("packet,N/A,0,K__\npacket,42,42,___\npacket,N/A,83,___\n"
+                                     "format,\"matroska,webm\"\n"),
+              3);
+    EXPECT_EQ(shown_video_packets_in("packet,-2,-2,_D_\npacket,0,0,K__\npacket,1,1,___\n"
+                                     "format,\"mov,mp4,m4a,3gp,3g2,mj2\"\n"),
+              2);
+    EXPECT_EQ(shown_video_packets_in("format,avi\n"), 0);
+}
+
 }  // namespace
 }  // namespace vml

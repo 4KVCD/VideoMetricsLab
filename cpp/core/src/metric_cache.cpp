@@ -1071,10 +1071,12 @@ nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of) {
     if (short_of->counts_refused) {
         saved["counts_refused"] = true;  // only where it is: a verdict saved before it has none
     }
+    saved["counts_rule"] = frame_counts_rule_version;
     return saved;
 }
 
-std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved) {
+std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,
+                                                  const std::filesystem::path& test) {
     if (!saved.is_object() || !saved.value("scored_pairs", nlohmann::json()).is_number_integer() ||
         !saved.value("length_frames", nlohmann::json()).is_number_integer()) {
         return std::nullopt;
@@ -1083,13 +1085,36 @@ std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved) {
         const nlohmann::json value = saved.value(key, nlohmann::json());
         return value.is_number_integer() ? std::optional(value.get<long long>()) : std::nullopt;
     };
-    return FramesShort{.scored_pairs = saved["scored_pairs"].get<long long>(),
-                       .length_frames = saved["length_frames"].get<long long>(),
-                       .source_frames = count("source_frames"),
-                       .test_frames = count("test_frames"),
-                       .source_length = count("source_length"),
-                       .test_length = count("test_length"),
-                       .counts_refused = saved.value("counts_refused", nlohmann::json()) == nlohmann::json(true)};
+    FramesShort short_of{.scored_pairs = saved["scored_pairs"].get<long long>(),
+                         .length_frames = saved["length_frames"].get<long long>(),
+                         .source_frames = count("source_frames"),
+                         .test_frames = count("test_frames"),
+                         .source_length = count("source_length"),
+                         .test_length = count("test_length"),
+                         .counts_refused = saved.value("counts_refused", nlohmann::json()) == nlohmann::json(true)};
+    const nlohmann::json rule = saved.value("counts_rule", nlohmann::json());
+    if (rule.is_number_integer() && rule.get<long long>() >= frame_counts_rule_version) {
+        return short_of;
+    }
+    // Counted by an earlier rule, which only an MP4's counts still match (its
+    // stated samples, less its first packets flagged to be discarded). An
+    // AVI's were its stated count (v3.0: with the empty frames that stand for
+    // its gaps, so two AVIs with the same gaps read as damaged now) or its
+    // packets with a presentation time (test builds of v3.1: none for H.264,
+    // only the B-frames of MPEG-4 ASP), and so were those of Matroska's
+    // VFW-mode tracks, program streams and bare streams; a refusal could be
+    // of a count of 0. Set aside, to be counted again (or "may be out of
+    // sync" until then), unless both videos are MP4s.
+    const auto mp4 = [](const std::filesystem::path& path) {
+        const std::string extension = ascii_lower(platform::path_text(path.extension()));
+        return extension == ".mp4" || extension == ".m4v" || extension == ".mov";
+    };
+    if ((short_of.counted() || short_of.counts_refused) && !(mp4(source) && mp4(test))) {
+        short_of.source_frames.reset();
+        short_of.test_frames.reset();
+        short_of.counts_refused = false;
+    }
+    return short_of;
 }
 
 void loaded_model(const MetricResultSet& results, const std::vector<MetricRequestSpec>& specs, const std::string& key,

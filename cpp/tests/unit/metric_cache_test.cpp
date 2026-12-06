@@ -560,6 +560,64 @@ TEST(MetricCache, AFramePairingVerdictIsSavedOrMadeOnLoad) {
     EXPECT_EQ(frame_pairing_json(loaded->first).at("status"), "may_be_out_of_sync");
 }
 
+// Counts saved by an earlier counting rule (an older "counts_rule", or none):
+// v3.0 took an AVI's stated count, which holds the empty frames of its gaps,
+// so two AVIs with the same gaps (200 pairs, 240/240) would now read as
+// damaged, and test builds miscounted AVI, Matroska VFW-mode tracks and bare
+// streams (a count of 0 refused). Such counts and refusals are dropped on
+// load, to be counted again, unless both videos are MP4s, whose counting is
+// unchanged: a damaged MP4 stays out of sync.
+TEST(MetricCache, FrameCountsOfAnEarlierRuleStandOnlyForMp4sOnLoad) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const MetricRequestSpec psnr_spec = *request.metric("psnr");
+    const FramesShort undecoded{200, 240, 240, 240, 240, 240};
+    // The verdict loaded from a pair saved with `verdict` under `rule` (none: no marker).
+    int pair = 0;
+    const auto reloaded = [&](const std::string& extension, const FramesShort& verdict, std::optional<int> rule) {
+        const std::string name = std::to_string(++pair);
+        const std::filesystem::path source = folder / ("s" + name + extension);
+        const std::filesystem::path test = folder / ("t" + name + extension);
+        touch(source, "s");
+        touch(test, "t");
+        ComparisonResult result = test::result_from(stored.at("result"));
+        result.source = source;
+        result.distorted = test;
+        result.frames_short = verdict;
+        const std::filesystem::path base = folder / ("cache" + name);
+        const std::filesystem::path directory =
+            store_result(base, source, test, request.recipe, result, "t", {psnr_spec});
+        nlohmann::json context = nlohmann::json::parse(platform::read_file(directory / "context.json").value_or(""));
+        EXPECT_TRUE(context.at("frames_short").contains("counts_rule"));
+        if (rule != context["frames_short"]["counts_rule"].get<int>()) {
+            if (rule) {
+                context["frames_short"]["counts_rule"] = *rule;
+            } else {
+                context["frames_short"].erase("counts_rule");
+            }
+            std::ofstream(directory / "context.json", std::ios::binary) << context.dump();
+        }
+        const auto loaded = load_result(base, source, test, request.recipe, {psnr_spec}, request.perceptual_backends);
+        EXPECT_TRUE(loaded && loaded->first.frames_short);
+        return loaded && loaded->first.frames_short ? *loaded->first.frames_short : FramesShort{};
+    };
+    const FramesShort old_avi = reloaded(".avi", undecoded, std::nullopt);
+    EXPECT_TRUE(old_avi.to_count());
+    EXPECT_EQ(old_avi.scored_pairs, 200);
+    EXPECT_EQ(old_avi.source_length, 240);
+    EXPECT_TRUE(reloaded(".DivX", undecoded, std::nullopt).to_count());
+    EXPECT_TRUE(reloaded(".mkv", undecoded, 2).to_count());   // VFW-mode tracks were miscounted under 2
+    EXPECT_EQ(reloaded(".avi", undecoded, 3), undecoded);     // counted by this rule: stands
+    const FramesShort old_mp4 = reloaded(".mp4", undecoded, std::nullopt);
+    EXPECT_EQ(old_mp4, undecoded);
+    EXPECT_FALSE(old_mp4.in_step());  // still out of sync
+    FramesShort refused{200, 240};
+    refused.counts_refused = true;
+    EXPECT_TRUE(reloaded(".264", refused, std::nullopt).to_count());
+    EXPECT_FALSE(reloaded(".mov", refused, std::nullopt).to_count());
+}
+
 // A duration limit's scores, saved before ranges under the name of the range
 // from 0, answer that range when they reach its end (VMAF with the frame
 // after it, which its last frame's motion looked at), cut to it, CVVDP's
