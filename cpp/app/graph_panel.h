@@ -17,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -120,14 +121,20 @@ struct MetricCurve {
     // A per-second line (CVVDP): each second's start; each point is drawn at
     // the middle of its second. Empty for a per-frame line.
     std::vector<double> starts;
-    // The run's other frame metrics with any score, in the app's order, for
-    // the readout after the "|": with the same frame numbers as this line
-    // (the usual case, read by index) or not (a subsampled one, by frame).
+    // The run's other metrics with any score, in the app's order, for the
+    // readout after the "|": with the same frame numbers as this line (the
+    // usual case, read by index) or not (a subsampled one, by frame), or a
+    // per-second one (CVVDP), read as the second the frame is in: `frames`
+    // are the seconds' first frames, and `seconds_end` the frame after the
+    // last second (its start and a typical second's length: a ranged run's
+    // seconds can end before its frames do).
     struct Other {
         const MetricDefinition* metric = nullptr;
         std::span<const int> frames;
         std::span<const float> values;
         bool same_frames = false;
+        bool by_second = false;
+        int seconds_end = std::numeric_limits<int>::max();
     };
     std::vector<Other> others;
 };

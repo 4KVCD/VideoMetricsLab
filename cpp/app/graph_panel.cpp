@@ -115,8 +115,15 @@ QString pad_right(const QString& text, int width) {
 constexpr int readout_padding = 28;
 // The readout's panel's distance from the plot's edges.
 constexpr int readout_margin = 8;
-// The readout's panel's 1 px edge, each side.
-constexpr int readout_edge = 2;
+// The readout's place inside its panel, each side: its 1 px edge, and room
+// that keeps the readout's square corners inside the edge's rounded ones
+// (radius 6: the arc is 1.8 px in from the corner; 1 px in, the readout drew
+// over it and broke the corners).
+constexpr int readout_inset = 3;
+// The panel's edge and that room, both sides.
+constexpr int readout_edge = 2 * readout_inset;
+// The panel's corners' radius.
+constexpr qreal readout_radius = 6.0;
 
 // The corner on the plot's other side: left for right, the same height.
 ReadoutStyle::Corner across(ReadoutStyle::Corner corner) {
@@ -156,17 +163,6 @@ QString trimmed_right(QString text) {
         text.chop(1);
     }
     return text;
-}
-
-// The frame metrics, in the order shown (shown_metrics).
-std::vector<const MetricDefinition*> frame_metrics() {
-    std::vector<const MetricDefinition*> found;
-    for (const MetricDefinition* metric : shown_metrics()) {
-        if (metric->kind == MetricKind::frame) {
-            found.push_back(metric);
-        }
-    }
-    return found;
 }
 
 }  // namespace
@@ -226,6 +222,49 @@ std::optional<double> value_at_frame(std::span<const int> frames, std::span<cons
     }
     const double value = values[static_cast<std::size_t>(found - frames.begin())];
     return std::isnan(value) ? std::nullopt : std::optional(value);
+}
+
+// A per-second line's value for `frame`: its second's, the last to start at or
+// before it (`starts`, the seconds' first frames). Nothing before the first
+// second, or at or past `end`, the frame after the last.
+std::optional<double> value_in_second(std::span<const int> starts, std::span<const float> values, int end,
+                                      int frame) {
+    const auto after = std::upper_bound(starts.begin(), starts.end(), frame);
+    if (after == starts.begin() || frame >= end) {
+        return std::nullopt;
+    }
+    const double value = values[static_cast<std::size_t>(after - starts.begin()) - 1];
+    return std::isnan(value) ? std::nullopt : std::optional(value);
+}
+
+// The frame after a per-second line's last second: where its run reached, as
+// it was saved (a ranged run's range_frames end, a whole run's
+// cvvdp_frames_reached; vship_run.cpp's cvvdp_result). A ranged run's seconds
+// are rounded to whole ones, so they can end before its frames do. Saved
+// without either: the last second as long as the longest (seconds at 29.97
+// fps are 29 or 30 frames), and a run of one second to the end.
+int seconds_end(const SequenceMetricResult& seconds) {
+    const auto saved = [&seconds](const char* key, bool second) -> std::optional<int> {
+        const auto found = seconds.provenance.parameters.find(key);
+        if (found == seconds.provenance.parameters.end()) {
+            return std::nullopt;
+        }
+        const nlohmann::json value = nlohmann::json::parse(found->second, nullptr, false);
+        const nlohmann::json& reach = second ? (value.is_array() && value.size() == 2 ? value[1] : nlohmann::json())
+                                             : value;
+        return reach.is_number_integer() ? std::optional(reach.get<int>()) : std::nullopt;
+    };
+    if (const std::optional<int> reached = saved("range_frames", true)) {
+        return *reached;
+    }
+    if (const std::optional<int> reached = saved("cvvdp_frames_reached", false)) {
+        return *reached;
+    }
+    int longest = 0;
+    for (std::size_t i = 1; i < seconds.frame.size(); ++i) {
+        longest = std::max(longest, seconds.frame[i] - seconds.frame[i - 1]);
+    }
+    return longest == 0 ? std::numeric_limits<int>::max() : seconds.frame.back() + longest;
 }
 
 // The index of a per-frame line's point at exactly `frame`, or nothing.
@@ -408,10 +447,10 @@ std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& se
 
 namespace {
 
-// The readout's panel over the chart: the chart's own colours, read at each
-// paint (a theme or look changed live is followed), its background nearly
-// opaque so that the lines under it don't show through the text, a rounded
-// edge in the axes' colour. It takes no clicks or wheel turns: the pointer
+// The readout's panel over the chart: the readout's own background (the
+// tab's colour, which it is opaque in, so that a new text repaints the text
+// alone and not the chart under it) out to a rounded edge in the axes'
+// colour, read at each paint (a theme or look changed live is followed). It takes no clicks or wheel turns: the pointer
 // over it still reads, zooms and drags the chart under it.
 class ReadoutPanel : public QFrame {
 public:
@@ -421,14 +460,11 @@ protected:
     void paintEvent(QPaintEvent* /*event*/) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        const theme::ChartColours colours = theme::chart_colours();
-        QColor fill = colours.background;
-        fill.setAlpha(240);
-        QColor edge = colours.axis;
+        QColor edge = theme::chart_colours().axis;
         edge.setAlpha(150);
         painter.setPen(QPen(edge, 1.0));
-        painter.setBrush(fill);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+        painter.setBrush(palette().color(QPalette::Base));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), readout_radius, readout_radius);
     }
 };
 
@@ -495,7 +531,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     readout_panel_ = new ReadoutPanel(chart_);
     readout_panel_->setObjectName("readoutPanel");
     auto* panel_layout = new QVBoxLayout(readout_panel_);
-    panel_layout->setContentsMargins(1, 1, 1, 1);
+    panel_layout->setContentsMargins(readout_inset, readout_inset, readout_inset, readout_inset);
     // Its size is place_readout's, never raised to the label's: a text
     // taller than a small plot is cut at the plot's edge, not drawn past it.
     panel_layout->setSizeConstraint(QLayout::SetNoConstraint);
@@ -559,16 +595,24 @@ void MetricPage::set_frame_curve(int series_id, const SeriesEntry& entry) {
     curve.owner = entry.result;
     curve.label = shown_label(entry);
     curve.visible = entry.visible;
-    for (const MetricDefinition* metric : frame_metrics()) {
+    // The other metrics in the app's order: the frame metrics, and a whole-
+    // video one's seconds (CVVDP's), read as the second the frame is in.
+    const auto scored = [](std::span<const float> values) {
+        return std::any_of(values.begin(), values.end(), [](float v) { return !std::isnan(v); });
+    };
+    for (const MetricDefinition* metric : shown_metrics()) {
         if (metric == metric_) {
             continue;
         }
-        const FrameMetricResult* other = entry.result->metric_results.frame(std::string(metric->key));
-        if (other == nullptr || other->values.empty() ||
-            std::all_of(other->values.begin(), other->values.end(), [](float v) { return std::isnan(v); })) {
-            continue;
+        const std::string key(metric->key);
+        if (const FrameMetricResult* other = entry.result->metric_results.frame(key);
+            other != nullptr && scored(other->values)) {
+            curve.others.push_back({metric, other->frame, other->values, other->frame == result->frame, false});
+        } else if (const SequenceMetricResult* seconds = entry.result->metric_results.sequence(key);
+                   seconds != nullptr && !seconds->frame.empty() && seconds->frame.size() == seconds->values.size() &&
+                   scored(seconds->values)) {
+            curve.others.push_back({metric, seconds->frame, seconds->values, false, true, seconds_end(*seconds)});
         }
-        curve.others.push_back({metric, other->frame, other->values, other->frame == result->frame});
     }
     curves_[series_id] = std::move(curve);
     update_no_data_label();
@@ -998,7 +1042,7 @@ std::vector<const MetricDefinition*> MetricPage::extra_columns() const {
         }
     }
     std::vector<const MetricDefinition*> columns;
-    for (const MetricDefinition* metric : frame_metrics()) {
+    for (const MetricDefinition* metric : shown_metrics()) {
         if (present.contains(metric)) {
             columns.push_back(metric);
         }
@@ -1178,7 +1222,9 @@ std::map<std::string, std::optional<double>> MetricPage::other_values(const Metr
     std::map<std::string, std::optional<double>> values;
     for (const MetricCurve::Other& other : curve.others) {
         const std::string key(other.metric->key);
-        if (other.same_frames) {
+        if (other.by_second) {
+            values[key] = value_in_second(other.frames, other.values, other.seconds_end, frame);
+        } else if (other.same_frames) {
             const double value = other.values[index];
             values[key] = std::isnan(value) ? std::nullopt : std::optional(value);  // NaN: not scored here
         } else {
