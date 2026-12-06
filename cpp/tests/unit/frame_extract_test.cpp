@@ -142,16 +142,17 @@ TEST(FrameExtract, SeeksEarlierWhereKeyframesAreDecodedLongBeforeShown) {
         return *(std::find(command.begin(), command.end(), name) + 1);
     };
     const std::vector<std::string> plain = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460);
-    EXPECT_EQ(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, 0.08), plain);
-    const std::vector<std::string> early = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, 1.2012);
+    const SeekTiming vvenc{.lead = 1.2012};
+    EXPECT_EQ(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, SeekTiming{.lead = 0.08}), plain);
+    const std::vector<std::string> early = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, vvenc);
     EXPECT_EQ(argument(plain, "-ss"), "15.344495833");
     EXPECT_EQ(argument(early, "-ss"), "14.143295833");
     EXPECT_EQ(argument(early, "-vf"), "trim=start=1.201200000," + argument(plain, "-vf"));
-    const std::vector<std::string> start = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 10, {}, 1.2012);
+    const std::vector<std::string> start = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 10, {}, vvenc);
     EXPECT_EQ(argument(start, "-ss"), "0.000000000");
     EXPECT_EQ(argument(start, "-vf").substr(0, 23), "trim=start=0.329495833,");
     const std::vector<std::string> playback = build_playback_command(
-        "<ffmpeg>", comparison, FrameSide::source, 460, {}, {}, std::nullopt, PlaybackProcessing::cpu, 1.2012);
+        "<ffmpeg>", comparison, FrameSide::source, 460, {}, {}, std::nullopt, PlaybackProcessing::cpu, vvenc);
     EXPECT_EQ(argument(playback, "-ss"), "14.143295833");
     EXPECT_NE(argument(playback, "-filter_complex").find("[in0]trim=start=1.201200000,"), std::string::npos);
 }
@@ -185,6 +186,51 @@ TEST(FrameExtract, ReadsTheKeyframeLeadFromPacketsWithBothTimes) {
     EXPECT_EQ(keyframe_lead_from_listing(""), 0.0);
 }
 
+// A VC-1 Blu-ray remux in Matroska has no presentation times: FFmpeg stamps
+// each picture with the next packet's decoding time, so its first picture is
+// at 0.042 s, not at the 0.000 the container states, and a frame sought from
+// 0.000 came out as the one before it. Its frames are sought from its first
+// picture; a video whose packets have their times is sought as it was.
+TEST(FrameExtract, AVideoWithoutPresentationTimesIsSoughtFromItsFirstPicture) {
+    const std::string vc1 = "#tb 0: 1/1000\n"
+                            "0,          0, -9223372036854775808,       42,     9233, 0x99bde5a1\n"
+                            "0,         42, -9223372036854775808,       42,        5, 0x010f0100\n";
+    const std::string b_frames = "#tb 0: 1/1000\n"
+                                 "0,        -83,          0,       42,    50000, 0x00000001\n"
+                                 "0,        -42,        125,       42,     2000, 0x00000002, F=0x0\n";
+    EXPECT_TRUE(packets_lack_pts(vc1));
+    EXPECT_FALSE(packets_lack_pts(b_frames));
+    EXPECT_FALSE(packets_lack_pts(""));
+    EXPECT_DOUBLE_EQ(*first_picture_from_listing("#tb 0: 1/1000\n"
+                                                 "0,         42,         42,       42,  3110400, 0xeb53d44d\n"),
+                     0.042);
+    EXPECT_EQ(first_picture_from_listing(""), std::nullopt);
+    EXPECT_EQ(first_picture_from_listing("#tb 0: 1/1000\n0, 0, -9223372036854775808, 42, 5, 0x00000001\n"),
+              std::nullopt);
+
+    FrameComparison comparison;
+    comparison.source_info.path = "source.mkv";
+    comparison.source_info.width = 1920;
+    comparison.source_info.height = 1080;
+    comparison.distorted_info = comparison.source_info;
+    comparison.fps = 24000.0 / 1001.0;
+    const auto argument = [](const std::vector<std::string>& command, const std::string& name) {
+        return *(std::find(command.begin(), command.end(), name) + 1);
+    };
+    const std::vector<std::string> stated = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 1000);
+    EXPECT_EQ(argument(stated, "-ss"), "41.703119792");
+    const SeekTiming late{.first_picture = 0.042};
+    EXPECT_EQ(argument(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 1000, {}, late), "-ss"),
+              "41.745119792");
+    EXPECT_EQ(argument(build_playback_command("<ffmpeg>", comparison, FrameSide::source, 1000, {}, {}, std::nullopt,
+                                              PlaybackProcessing::cpu, late),
+                       "-ss"),
+              "41.745119792");
+    // Its first frame: from its first picture, not before it.
+    EXPECT_DOUBLE_EQ(seek_seconds(comparison.source_info, 0, comparison.fps, 0.042),
+                     0.042 - 0.125 / comparison.fps);
+}
+
 // A still the user saves is the same picture, compressed: only the PNG's
 // settings differ from the tab's own stored one.
 TEST(FrameExtract, ASavedStillIsTheSamePictureCompressed) {
@@ -196,7 +242,7 @@ TEST(FrameExtract, ASavedStillIsTheSamePictureCompressed) {
     comparison.fps = 24;
     const std::vector<std::string> shown = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 100);
     const std::vector<std::string> saved =
-        build_frame_command("<ffmpeg>", comparison, FrameSide::source, 100, {}, 0.0, PngEncoding::compressed);
+        build_frame_command("<ffmpeg>", comparison, FrameSide::source, 100, {}, {}, PngEncoding::compressed);
     const std::vector<std::string> stored = {"-compression_level", "0", "-pred", "none", "pipe:1"};
     const std::vector<std::string> compressed = {"-compression_level", "2", "-pred", "paeth", "pipe:1"};
     ASSERT_GT(shown.size(), stored.size());

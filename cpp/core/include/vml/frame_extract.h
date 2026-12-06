@@ -115,27 +115,57 @@ inline long long video_frame(const FrameComparison& comparison, FrameSide side, 
 
 // FFmpeg's input -ss for `frame`, counted from the video's first frame as
 // the metrics count it (the file's start can come before it), an eighth of
-// a frame early so that seeking lands on the frame and not the next.
-double seek_seconds(const VideoInfo& info, long long frame, double fps);
+// a frame early so that seeking lands on the frame and not the next. The
+// first frame is at the video's start_offset, or at `first_picture`
+// (SeekTiming's) where that is given.
+double seek_seconds(const VideoInfo& info, long long frame, double fps,
+                    std::optional<double> first_picture = std::nullopt);
 
-// How much earlier than they are shown the video's keyframes are decoded, at
-// most (s): the largest gap between a packet's presentation and decoding
-// times among the video's first 200 packets, read (not decoded) by `ffmpeg`.
-// An MP4's or MOV's seek finds keyframes by their decoding time, so -ss can
-// land this much late (seek_point). Kept for each file once found; 0
-// where FFmpeg cannot read the packets. Throws Cancelled once `cancel` ends
-// it.
-double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& path,
-                     const CancelToken& cancel = CancelToken());
+// What seeking to a frame of a video needs to know of its packets (seek_timing).
+struct SeekTiming {
+    // How much earlier than they are shown the video's keyframes are decoded,
+    // at most (s): the largest gap between a packet's presentation and
+    // decoding times among its first 200 packets. An MP4's or MOV's seek
+    // finds keyframes by their decoding time, so -ss can land this much late
+    // (seek_point).
+    double lead = 0.0;
+    // Where FFmpeg puts the video's first decoded picture, in seconds from
+    // the file's start as -ss counts them, for a video whose packets have no
+    // presentation times (a VC-1 Blu-ray remux in Matroska): FFmpeg stamps
+    // each picture with a later packet's decoding time, as the decoder holds
+    // one back, so the first is a frame after the start the container states
+    // (VideoInfo::start_offset), and a frame sought from that start would
+    // come out as the one before. Nothing for a video whose packets have
+    // them: its start_offset.
+    std::optional<double> first_picture;
 
-// keyframe_lead's reading of FFmpeg's framecrc `listing` of the packets
+    bool operator==(const SeekTiming&) const = default;
+};
+
+// The video's SeekTiming, read by `ffmpeg`: its first 200 packets (not
+// decoded), and for packets without presentation times its first picture,
+// decoded. Kept for each file once found; nothing found (a lead of 0) where
+// FFmpeg cannot read them. Throws Cancelled once `cancel` ends it.
+SeekTiming seek_timing(const std::string& ffmpeg, const std::filesystem::path& path,
+                       const CancelToken& cancel = CancelToken());
+
+// seek_timing's reading of FFmpeg's framecrc `listing` of the packets
 // ("#tb 0: N/D", then "0, dts, pts, ..." a packet): the largest pts - dts
 // in seconds, from packets that have both, at most 10 s; 0 for none.
 double keyframe_lead_from_listing(std::string_view listing);
 
+// Whether that listing has a packet without a presentation time (FFmpeg's
+// smallest 64-bit number) but with a decoding time.
+bool packets_lack_pts(std::string_view listing);
+
+// The time of the first picture in FFmpeg's framecrc `listing` of decoded
+// pictures ("#tb 0: N/D", then "0, dts, pts, ..."), in seconds; nothing
+// where it has none with a time.
+std::optional<double> first_picture_from_listing(std::string_view listing);
+
 // Where a command starts, to give the frames from `seconds` (seek_seconds)
 // on of a video whose keyframes are decoded up to `lead` seconds before they
-// are shown (keyframe_lead): the time for -ss, and how long after it the
+// are shown (SeekTiming's): the time for -ss, and how long after it the
 // frames to give start (a trim filter's start, first in the filters, by the
 // frames' times: before a filter that numbers them anew) where -ss must
 // seek earlier.
@@ -188,12 +218,11 @@ enum class StillSize { compared, native };
 std::optional<Size> still_output_size(const FrameComparison& comparison, FrameSide side, StillSize size);
 
 // The FFmpeg command that writes frame `frame` of `side` (that video's own
-// number: video_frame) as a PNG to its standard output, its keyframes decoded `lead` seconds before they are
-// shown (keyframe_lead). Throws FrameExtractError when the video has no
-// usable frame rate, std::invalid_argument for a negative frame.
+// number: video_frame) as a PNG to its standard output, sought by the video's `timing` (seek_timing). Throws
+// FrameExtractError when the video has no usable frame rate, std::invalid_argument for a negative frame.
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame,
-                                             const PreviewColorSettings& colors = {}, double lead = 0.0,
+                                             const PreviewColorSettings& colors = {}, const SeekTiming& timing = {},
                                              PngEncoding png = PngEncoding::stored,
                                              StillSize size = StillSize::compared);
 

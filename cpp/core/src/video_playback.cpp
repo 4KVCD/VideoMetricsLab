@@ -116,7 +116,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
                                                 FrameSide side, long long start_frame,
                                                 const PreviewColorSettings& colors, const HardwareDecoding& plan,
                                                 std::optional<Size> maximum, PlaybackProcessing processing,
-                                                double lead) {
+                                                const SeekTiming& timing) {
     const double fps = comparison.fps;
     if (fps <= 0 || start_frame < 0) {
         throw std::invalid_argument("invalid playback frame rate or start frame");
@@ -139,7 +139,7 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
         accel.reset();
     }
     const VideoInfo& info = frame_video_info(comparison, side);
-    const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps), lead);
+    const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps, timing.first_picture), timing.lead);
     // A raw stream, or a file whose packets repeat timestamps: read from its start, its frames counted, not
     // placed by their times (counted_from_start).
     const bool counted = counted_from_start(ffmpeg, info);
