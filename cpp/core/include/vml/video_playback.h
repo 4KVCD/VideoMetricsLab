@@ -75,9 +75,11 @@ std::optional<std::filesystem::path> ffplay_beside(const std::string& ffmpeg);
 
 // The command playing the source's soundtrack from `start_frame` with
 // `ffplay` (it has no picture): the comparison's one soundtrack, whichever
-// test video is shown. Nothing without a frame rate.
+// test video is shown. For an MPEG-TS or MPEG-PS source, from its
+// `first_picture` (SeekTiming's) where that is known, as its frames are.
+// Nothing without a frame rate.
 std::optional<std::vector<std::string>> build_audio_command(const std::filesystem::path& ffplay,
-                                                            const FrameComparison& comparison,
-                                                            long long start_frame);
+                                                            const FrameComparison& comparison, long long start_frame,
+                                                            std::optional<double> first_picture = std::nullopt);
 
 }  // namespace vml

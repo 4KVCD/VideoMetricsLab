@@ -487,10 +487,12 @@ bool VideoCompareView::plays_alike(const FrameComparison& a, const FrameComparis
         info.encoder = from.encoder;
         info.encoder_settings = from.encoder_settings;
         // The container is read only as a raw stream or not, rawvideo or
-        // not (is_raw_stream, the input and probe options): one known since
-        // ("matroska,webm" for none) plays alike.
+        // not (is_raw_stream, the input and probe options), and as seeking
+        // to any packet or to keyframes (seeks_to_any_packet: an MPEG-TS's
+        // seeks): one known since ("matroska,webm" for none) plays alike.
         if (info.is_raw_stream() == from.is_raw_stream() &&
-            (info.format_name == "rawvideo") == (from.format_name == "rawvideo")) {
+            (info.format_name == "rawvideo") == (from.format_name == "rawvideo") &&
+            seeks_to_any_packet(info) == seeks_to_any_packet(from)) {
             info.format_name = from.format_name;
         }
     };
@@ -1525,7 +1527,14 @@ void VideoCompareView::start_audio(long long frame) {
         }
         return;
     }
-    const std::optional<std::vector<std::string>> command = build_audio_command(*ffplay, source, frame);
+    // An MPEG-TS's or MPEG-PS's pictures count from its first decoded one,
+    // found by the pictures' decoders (seek_timing); not read here, on the
+    // window's thread: until found, from the container's start.
+    const std::optional<SeekTiming> timing = seeks_to_any_packet(source.source_info)
+                                                 ? known_seek_timing(source.source_info)
+                                                 : std::nullopt;
+    const std::optional<std::vector<std::string>> command =
+        build_audio_command(*ffplay, source, frame, timing ? timing->first_picture : std::nullopt);
     if (!command) {
         return;
     }

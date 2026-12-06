@@ -278,12 +278,16 @@ TEST_F(PlaybackTest, FactsNothingPlayingReadsKeepTheDecoders) {
         EXPECT_FALSE(worker->cancelled);
     }
     // Anything else that differs still loads them afresh, a container that
-    // makes the file a raw stream among them.
+    // makes the file a raw stream among them, and an MPEG-TS's, which seeks
+    // otherwise (a saved run's container is read after it is shown).
     std::vector<FrameComparison> other = rated;
     other.front().distorted_info.width = 8;
     EXPECT_FALSE(VideoCompareView::plays_alike(rated.front(), other.front()));
     other = rated;
     other.front().distorted_info.format_name = "hevc";
+    EXPECT_FALSE(VideoCompareView::plays_alike(rated.front(), other.front()));
+    other = rated;
+    other.front().distorted_info.format_name = "mpegts";
     EXPECT_FALSE(VideoCompareView::plays_alike(rated.front(), other.front()));
 }
 

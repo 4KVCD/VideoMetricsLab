@@ -139,7 +139,8 @@ std::vector<std::string> build_playback_command(const std::string& ffmpeg, const
         accel.reset();
     }
     const VideoInfo& info = frame_video_info(comparison, side);
-    const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps, timing.first_picture), timing.lead);
+    const SeekPoint start = seek_point(seek_seconds(info, start_frame, fps, timing.first_picture), timing.lead,
+                                       timing.reach, read_origin(info));
     // A raw stream, or a file whose packets repeat timestamps: read from its start, its frames counted, not
     // placed by their times (counted_from_start).
     const bool counted = counted_from_start(ffmpeg, info);
@@ -253,13 +254,20 @@ std::optional<std::filesystem::path> ffplay_beside(const std::string& ffmpeg) {
 }
 
 std::optional<std::vector<std::string>> build_audio_command(const std::filesystem::path& ffplay,
-                                                            const FrameComparison& comparison,
-                                                            long long start_frame) {
+                                                            const FrameComparison& comparison, long long start_frame,
+                                                            std::optional<double> first_picture) {
     if (comparison.fps <= 0) {
         return std::nullopt;
     }
-    // From the file's start, as the frames are (seek_seconds).
-    const double timestamp = comparison.source_info.start_offset + static_cast<double>(start_frame) / comparison.fps;
+    // From the file's start, as the frames are (seek_seconds). An MPEG-TS's
+    // or MPEG-PS's frames count from its first decoded picture (a capture cut
+    // mid-GOP: its first keyframe, up to an interval after its first packet);
+    // another's from the container's start, also where its packets have no
+    // presentation times (a frame or two off, kept as it was).
+    const double start = seeks_to_any_packet(comparison.source_info) && first_picture
+                             ? *first_picture
+                             : comparison.source_info.start_offset;
+    const double timestamp = start + static_cast<double>(start_frame) / comparison.fps;
     return std::vector<std::string>{platform::path_text(ffplay), "-nodisp", "-autoexit", "-loglevel", "error", "-ss",
                                     format_fixed(timestamp, 9), "-i",
                                     resolved_text(frame_input_path(comparison, FrameSide::source)), "-vn", "-sn"};
