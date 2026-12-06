@@ -54,7 +54,8 @@ using FrameCounter = std::function<std::optional<long long>(const VideoInfo& vid
 
 // `short_of` (frames_short_of_lengths) with the two videos counted by
 // `count`, both at once (FramesShort::in_step when the counts are the same
-// and the pairs reach them); uncounted when either count is missing, and
+// and the pairs reach them); uncounted when either count is missing or 0
+// (no packet found: not a count, and asked again at the next run), and
 // with counts_refused when either is far above what its video's length
 // holds (more than 1% and 10 frames over: a count of something else, such as
 // an interlaced video's fields). A count below the length is what the check

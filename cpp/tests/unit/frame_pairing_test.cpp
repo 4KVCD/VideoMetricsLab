@@ -109,6 +109,11 @@ TEST(FramePairing, CountsBelowTheLengthConfirmAndCountsFarAboveItAreRefused) {
     EXPECT_FALSE(fields.to_count());
     EXPECT_EQ(frames_short_note(fields).find("--frame-counts"), std::string::npos);
     EXPECT_NE(frames_short_note(fields).find("far above"), std::string::npos);
+    // No packet found is no count: left to count again, not refused (and saved so for good).
+    const FramesShort none = count_frames_short(*short_of, reference, gaps.distorted_info, counting(200, 0));
+    EXPECT_FALSE(none.counted());
+    EXPECT_FALSE(none.counts_refused);
+    EXPECT_TRUE(none.to_count());
 }
 
 // A range keeps whole-video frame numbers, so a range from the middle to

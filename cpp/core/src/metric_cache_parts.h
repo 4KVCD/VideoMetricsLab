@@ -118,8 +118,20 @@ std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, 
 
 // A result's FramesShort as context.json keeps it (null without one), and
 // read back (nothing from null, a missing key or anything malformed): a run
-// that loads the scores then need not count the frames again.
+// that loads the scores then need not count the frames again. A verdict
+// saved under an earlier "counts_rule" (frame_counts_rule_version), or
+// none, loses its counts or refusal unless `source` and `test` (its videos'
+// saved paths) are both MP4s: counted again, or "may be out of sync" until
+// then.
 nlohmann::json frames_short_json(const std::optional<FramesShort>& short_of);
-std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved);
+std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, const std::filesystem::path& source,
+                                                  const std::filesystem::path& test);
+
+// The rule a saved verdict's frame counts were made by ("counts_rule" in
+// context.json's "frames_short"; none before 3). 3: an AVI counted by its
+// packets, a packet without a presentation time left out only in Matroska
+// and only where it has no decoding time either, and a count of 0 not
+// taken as one.
+inline constexpr int frame_counts_rule_version = 3;
 
 }  // namespace vml::cache_parts
