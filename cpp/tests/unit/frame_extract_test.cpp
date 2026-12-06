@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -229,6 +230,79 @@ TEST(FrameExtract, AVideoWithoutPresentationTimesIsSoughtFromItsFirstPicture) {
     // Its first frame: from its first picture, not before it.
     EXPECT_DOUBLE_EQ(seek_seconds(comparison.source_info, 0, comparison.fps, 0.042),
                      0.042 - 0.125 / comparison.fps);
+}
+
+// An MPEG-TS's (or MPEG-PS's) seek lands on the packet at the time asked,
+// keyframe or not, and decoding starts at the next keyframe: frame 30 of a
+// video with a keyframe every 48 frames came out as frame 48, and a frame in
+// the last keyframe interval as none. Such a video is sought its longest
+// keyframe interval (plus its lead) earlier, the frames before trimmed; other
+// containers, which seek to keyframes, as they were. Read from its start, an
+// MPEG-TS's frames are timed from its video's first, not from an earlier
+// sound's start.
+TEST(FrameExtract, AnMpegTsIsSoughtAKeyframeIntervalEarly) {
+    // Keyframes (no flags, or odd ones) 3 frames apart, then a part of the
+    // next interval 4 frames long, at 90 kHz.
+    const std::string listing = "#tb 0: 1/90000\n"
+                                "0,      -7508,          0,     3753,    11823, 0x1, S=1, MPEGTS Stream ID, 1, 0xe0\n"
+                                "0,      -3754,      11261,     3753,     4000, 0x2, F=0x0, S=1, MPEGTS Stream ID, 1\n"
+                                "0,          0,       3754,     3753,     4000, 0x3, F=0x0\n"
+                                "0,       3754,       7508,     3753,    11823, 0x4, F=0x5\n"
+                                "0,       7508,      26276,     3753,     4000, 0x5, F=0x0\n"
+                                "0,      11261,      15015,     3753,     4000, 0x6, F=0x0\n"
+                                "0,      15015,      18769,     3753,     4000, 0x7, F=0x0\n"
+                                "0,      18769,      22523,     3753,     4000, 0x8, F=0x0\n";
+    EXPECT_DOUBLE_EQ(*keyframe_interval_from_listing(listing), 15015.0 / 90000.0);
+    EXPECT_EQ(keyframe_interval_from_listing("#tb 0: 1/90000\n0, -7508, 0, 3753, 11823, 0x1\n"
+                                             "0, -3754, 11261, 3753, 4000, 0x2, F=0x0\n"),
+              std::nullopt);
+    EXPECT_EQ(keyframe_interval_from_listing(""), std::nullopt);
+
+    FrameComparison comparison;
+    comparison.source_info.path = "source.ts";
+    comparison.source_info.format_name = "mpeg";
+    EXPECT_TRUE(seeks_to_any_packet(comparison.source_info));
+    comparison.source_info.format_name = "matroska,webm";
+    EXPECT_FALSE(seeks_to_any_packet(comparison.source_info));
+    comparison.source_info.format_name = "mpegts";
+    EXPECT_TRUE(seeks_to_any_packet(comparison.source_info));
+    comparison.source_info.start_offset = 0.5;  // the sound starts half a second earlier
+    comparison.source_info.width = 1920;
+    comparison.source_info.height = 1080;
+    comparison.distorted_info = comparison.source_info;
+    comparison.fps = 24000.0 / 1001.0;
+    const auto argument = [](const std::vector<std::string>& command, const std::string& name) {
+        return *(std::find(command.begin(), command.end(), name) + 1);
+    };
+    // 48 frames (2.002 s), a lead of 0.0834 s and a tenth of a second.
+    const SeekTiming ts{.lead = 0.0834, .reach = 2.1854};
+    const std::vector<std::string> still = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 200, {}, ts);
+    EXPECT_EQ(argument(still, "-ss"), "6.651053125");
+    EXPECT_EQ(argument(still, "-vf").substr(0, 23), "trim=start=2.185400000,");
+    const std::vector<std::string> playback = build_playback_command(
+        "<ffmpeg>", comparison, FrameSide::source, 200, {}, {}, std::nullopt, PlaybackProcessing::cpu, ts);
+    EXPECT_EQ(argument(playback, "-ss"), "6.651053125");
+    EXPECT_NE(argument(playback, "-filter_complex").find("[in0]trim=start=2.185400000,"), std::string::npos);
+    // Near the start, or without two keyframes known, from the start, timed from the video's.
+    const std::vector<std::string> near = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 30, {}, ts);
+    EXPECT_EQ(argument(near, "-ss"), "0.000000000");
+    EXPECT_EQ(argument(near, "-vf").substr(0, 23), "trim=start=1.246036458,");
+    const SeekTiming unknown{.reach = std::numeric_limits<double>::infinity()};
+    const std::vector<std::string> far =
+        build_frame_command("<ffmpeg>", comparison, FrameSide::source, 200, {}, unknown);
+    EXPECT_EQ(argument(far, "-ss"), "0.000000000");
+    EXPECT_EQ(argument(far, "-vf").substr(0, 23), "trim=start=8.336453125,");
+    // Cut mid-GOP, its first picture 1.25 s after its first packet: the sound
+    // starts with the frames, from that picture.
+    EXPECT_EQ(argument(*build_audio_command("ffplay", comparison, 200, 1.75), "-ss"), "10.091666667");
+    // Another container read from its start: on the file's clock, as before,
+    // its sound too.
+    comparison.source_info.format_name = "matroska,webm";
+    comparison.distorted_info = comparison.source_info;
+    EXPECT_EQ(argument(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 200, {}, unknown), "-vf")
+                  .substr(0, 23),
+              "trim=start=8.836453125,");
+    EXPECT_EQ(argument(*build_audio_command("ffplay", comparison, 200, 1.75), "-ss"), "8.841666667");
 }
 
 // A still the user saves is the same picture, compressed: only the PNG's

@@ -172,6 +172,9 @@ constexpr long long no_time = std::numeric_limits<long long>::min();
 struct ListedTimes {
     double time_base = 0.0;
     std::vector<std::pair<std::optional<long long>, std::optional<long long>>> packets;
+    // Each packet's: whether it is a keyframe (framecrc writes "F=0x.." only
+    // for flags other than the keyframe's alone).
+    std::vector<bool> keyframes;
 };
 
 ListedTimes listed_times(std::string_view listing) {
@@ -196,6 +199,14 @@ ListedTimes listed_times(std::string_view listing) {
             }
             listed.packets.emplace_back(python_int(text.substr(2, dts_end - 2)),
                                         python_int(text.substr(dts_end + 1, pts_end - dts_end - 1)));
+            const std::size_t flags = text.find(", F=0x");
+            bool keyframe = flags == std::string_view::npos;
+            if (!keyframe) {
+                const std::string_view digits = text.substr(flags + 6, text.find(',', flags + 6) - flags - 6);
+                keyframe = !digits.empty() &&
+                           std::string_view("13579BDFbdf").find(digits.back()) != std::string_view::npos;
+            }
+            listed.keyframes.push_back(keyframe);
         }
     }
     return listed;
@@ -248,15 +259,56 @@ std::optional<double> first_picture_from_listing(std::string_view listing) {
     return static_cast<double>(*pts) * listed.time_base;
 }
 
+std::optional<double> keyframe_interval_from_listing(std::string_view listing) {
+    const ListedTimes listed = listed_times(listing);
+    // A packet's decoding time, the one an MPEG-TS or MPEG-PS seek finds it
+    // by; its presentation time where it has none.
+    const auto time_of = [](const auto& packet) -> std::optional<long long> {
+        for (const std::optional<long long>& time : {packet.first, packet.second}) {
+            if (time && *time != no_time) {
+                return time;
+            }
+        }
+        return std::nullopt;
+    };
+    std::optional<long long> previous;
+    std::optional<long long> last;
+    long long longest = 0;
+    int keyframes = 0;
+    for (std::size_t index = 0; index < listed.packets.size(); ++index) {
+        const std::optional<long long> time = time_of(listed.packets[index]);
+        if (!time) {
+            continue;
+        }
+        last = last ? std::max(*last, *time) : *time;
+        if (!listed.keyframes[index]) {
+            continue;
+        }
+        if (previous) {
+            longest = std::max(longest, *time - *previous);
+        }
+        previous = time;
+        ++keyframes;
+    }
+    if (keyframes < 2 || listed.time_base <= 0) {
+        return std::nullopt;
+    }
+    // The interval the listing ends in is at least as long as its part listed.
+    longest = std::max(longest, *last - *previous);
+    return static_cast<double>(longest) * listed.time_base;
+}
+
 namespace {
 
 // FFmpeg's framecrc listing of `path`'s video run with `options` (after its
-// input), read whole; "" where FFmpeg cannot read it. Throws Cancelled once
-// `cancel` ends it.
+// input) and `input_options` (before it), read whole; "" where FFmpeg cannot
+// read it. Throws Cancelled once `cancel` ends it.
 std::string framecrc_listing(const std::string& ffmpeg, const std::filesystem::path& path,
-                             std::vector<std::string> options, const CancelToken& cancel) {
-    std::vector<std::string> command{ffmpeg,    "-nostdin", "-hide_banner", "-loglevel", "error", "-i",
-                                     input_path(path), "-map", "0:" + std::string(video_stream)};
+                             std::vector<std::string> options, const CancelToken& cancel,
+                             std::vector<std::string> input_options = {}) {
+    std::vector<std::string> command{ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error"};
+    append(command, input_options);
+    command.insert(command.end(), {"-i", input_path(path), "-map", "0:" + std::string(video_stream)});
     append(command, options);
     command.insert(command.end(), {"-f", "framecrc", "-"});
     platform::ChildProcess process = platform::ChildProcess::start(command);
@@ -272,15 +324,40 @@ std::string framecrc_listing(const std::string& ffmpeg, const std::filesystem::p
 
 }  // namespace
 
-SeekTiming seek_timing(const std::string& ffmpeg, const std::filesystem::path& path, const CancelToken& cancel) {
-    // Kept by the file's path, size and time: a file written again is read again.
+bool seeks_to_any_packet(const VideoInfo& info) { return info.format_name == "mpegts" || info.format_name == "mpeg"; }
+
+namespace {
+
+// seek_timing's, kept for each file.
+std::mutex timings_mutex;
+std::map<std::string, SeekTiming> timings;
+
+// Kept by the file's path, size and time: a file written again is read
+// again. And by how its container seeks, read again with the file's details
+// (a saved run's are read after its first stills may be asked for).
+std::string timing_key(const VideoInfo& info) {
     std::error_code error;
-    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, error)) +
-                            '|' + std::to_string(platform::modified_ns(path).value_or(0));
-    static std::mutex mutex;
-    static std::map<std::string, SeekTiming> timings;
+    return platform::path_text(info.path) + '|' + std::to_string(std::filesystem::file_size(info.path, error)) + '|' +
+           std::to_string(platform::modified_ns(info.path).value_or(0)) + '|' +
+           (seeks_to_any_packet(info) ? "any" : "key");
+}
+
+}  // namespace
+
+std::optional<SeekTiming> known_seek_timing(const VideoInfo& info) {
+    const std::string key = timing_key(info);
+    const std::lock_guard lock(timings_mutex);
+    if (const auto found = timings.find(key); found != timings.end()) {
+        return found->second;
+    }
+    return std::nullopt;
+}
+
+SeekTiming seek_timing(const std::string& ffmpeg, const VideoInfo& info, const CancelToken& cancel) {
+    const std::filesystem::path& path = info.path;
+    const std::string key = timing_key(info);
     {
-        const std::lock_guard lock(mutex);
+        const std::lock_guard lock(timings_mutex);
         if (const auto found = timings.find(key); found != timings.end()) {
             return found->second;
         }
@@ -290,32 +367,106 @@ SeekTiming seek_timing(const std::string& ffmpeg, const std::filesystem::path& p
     const std::string packets = framecrc_listing(ffmpeg, path, {"-c", "copy", "-frames:v", "200"}, cancel);
     SeekTiming timing;
     timing.lead = keyframe_lead_from_listing(packets);
-    if (packets_lack_pts(packets)) {
+    const bool any_packet = seeks_to_any_packet(info);
+    if (packets_lack_pts(packets) || any_packet) {
         // The first picture as FFmpeg decodes it, on the times -ss seeks by
         // (the file's start taken off, as without -copyts), in the file's own
-        // time base, not rounded to the frame rate.
-        timing.first_picture = first_picture_from_listing(framecrc_listing(
+        // time base, not rounded to the frame rate. An MPEG-TS's or MPEG-PS's
+        // pictures read from its start are timed from its video's start
+        // (read_origin): a capture cut mid-GOP decodes its first picture at
+        // its first keyframe, frames after its first packet, which the
+        // metrics count as frame 0.
+        const std::optional<double> first = first_picture_from_listing(framecrc_listing(
             ffmpeg, path, {"-frames:v", "1", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"}, cancel));
-        logger.info(platform::path_text(path.filename()) + ": its packets have no presentation times; its first " +
-                    "picture is decoded at " +
-                    (timing.first_picture ? format_fixed(*timing.first_picture, 6) + " s" : std::string("no time")));
+        timing.first_picture = first && any_packet ? std::optional<double>(read_origin(info) + *first) : first;
+        logger.info(platform::path_text(path.filename()) + ": its first picture is decoded at " +
+                    (timing.first_picture ? format_fixed(*timing.first_picture, 6) + " s" : std::string("no time")) +
+                    (any_packet ? " (an MPEG-TS or MPEG-PS)" : " (its packets have no presentation times)"));
+    }
+    if (any_packet) {
+        std::optional<double> interval = keyframe_interval_from_listing(packets);
+        if (!interval) {
+            // A keyframe interval longer than the packets listed (x264's
+            // default is 250 frames): its first three keyframes alone, the
+            // other packets dropped by a bitstream filter, none decoded.
+            interval = keyframe_interval_from_listing(framecrc_listing(
+                ffmpeg, path, {"-c", "copy", "-bsf:v", "noise=drop=not(key)", "-frames:v", "3"}, cancel));
+        }
+        // The frame is shown before the next keyframe is, at most its lead
+        // after that keyframe is decoded; a tenth of a second more for the
+        // times' rounding. Without two keyframes, from the start.
+        timing.reach = interval ? *interval + timing.lead + 0.1 : std::numeric_limits<double>::infinity();
+        logger.info(platform::path_text(path.filename()) + ": its container seeks to any packet; frames are sought " +
+                    (interval ? format_fixed(timing.reach, 3) + " s early" : std::string("from its start")));
     }
     // A file FFmpeg cannot read this way (nothing found) is not read again either.
-    const std::lock_guard lock(mutex);
+    const std::lock_guard lock(timings_mutex);
     timings.emplace(key, timing);
     return timing;
 }
 
-SeekPoint seek_point(double seconds, double lead) {
+SeekPoint seek_point(double seconds, double lead, double reach, double origin) {
     // FFmpeg's command line already seeks a video with B-frames 3/23 s
     // (0.13 s) earlier, enough for a lead up to 0.1 s. A longer one (VVenC's
     // random access, an open GOP of 32 frames: 1.2 s) lands -ss on the
     // keyframe after the frame, whose leading frames, the frame among them,
     // cannot be decoded from it: this seeks that much earlier, and the trim
-    // filter drops the frames before the frame.
+    // filter drops the frames before the frame. An MPEG-TS's or MPEG-PS's
+    // seek lands on any packet, and decoding starts at the next keyframe:
+    // `reach` (SeekTiming's) earlier lands it before the frame's.
     constexpr double allowance = 0.1;
-    const double early = lead > allowance ? std::min(seconds, lead) : 0.0;
+    const double early = std::min(seconds, std::max(lead > allowance ? lead : 0.0, reach));
+    // A seek before the video's first picture (an MPEG-TS whose sound starts
+    // first) times the pictures from that picture, not from the file's start:
+    // there, from the start, timed from `origin`. A tenth of a second to
+    // spare, as the change of clocks comes at about the first picture's time.
+    constexpr double spare = 0.1;
+    if (origin > 0.0 && seconds - early < origin + spare) {
+        return {0.0, std::max(0.0, seconds - origin)};
+    }
     return {seconds - early, early};
+}
+
+double read_origin(const VideoInfo& info) {
+    // Seen with FFmpeg 9.1: an MPEG-TS's or MPEG-PS's pictures read from
+    // before its video's first are timed from that first one (0), with -ss 0
+    // or none; a Matroska's or MP4's from the file's start.
+    return seeks_to_any_packet(info) ? info.start_offset : 0.0;
+}
+
+SeekTiming seek_timing_at(const std::string& ffmpeg, const FrameComparison& comparison, FrameSide side,
+                          long long frame, const CancelToken& cancel) {
+    const VideoInfo& info = frame_video_info(comparison, side);
+    SeekTiming timing = seek_timing(ffmpeg, info, cancel);
+    if (!seeks_to_any_packet(info) || !std::isfinite(timing.reach) || comparison.fps <= 0 || frame < 0) {
+        return timing;
+    }
+    // The reach is the longest keyframe interval among the video's first
+    // packets; a later one can be longer (x264's scene cuts: 25 to 250
+    // frames). Where decoding will start is asked of FFmpeg: the first packet
+    // it copies from the seek, the keyframe after it. Past the frame, the
+    // reach is doubled, three times at most, then the video is read from its
+    // start.
+    const double seconds = seek_seconds(info, frame, comparison.fps, timing.first_picture);
+    for (int tries = 0; tries < 4; ++tries) {
+        const SeekPoint start = seek_point(seconds, timing.lead, timing.reach, read_origin(info));
+        if (start.seek <= 0.0) {
+            return timing;
+        }
+        const std::string copied = framecrc_listing(ffmpeg, info.path, {"-c", "copy", "-frames:v", "1"}, cancel,
+                                                    {"-ss", format_fixed(start.seek, 9)});
+        if (copied.empty()) {
+            return timing;  // FFmpeg could not read it: as without the check
+        }
+        // In seconds after the seek; nothing where no keyframe follows it.
+        const std::optional<double> keyframe = first_picture_from_listing(copied);
+        if (keyframe && *keyframe <= start.skip + 0.5 / comparison.fps) {
+            return timing;
+        }
+        timing.reach *= 2.0;
+    }
+    timing.reach = std::numeric_limits<double>::infinity();
+    return timing;
 }
 
 std::optional<std::string> trim_filter(const SeekPoint& start) {
@@ -405,17 +556,20 @@ std::string frame_filter(const FrameComparison& comparison, FrameSide side, cons
 
 namespace {
 
-// Where `frame` of `side` is decoded from (seek_point). Throws as
-// build_frame_command does.
-SeekPoint frame_start(const FrameComparison& comparison, FrameSide side, long long frame, const SeekTiming& timing) {
+// Where `frame` of `side` is decoded from (seek_point): by FFmpeg, or by the
+// app's decoder (`by_ffmpeg` false: placed as before, by the lead alone).
+// Throws as build_frame_command does.
+SeekPoint frame_start(const FrameComparison& comparison, FrameSide side, long long frame, const SeekTiming& timing,
+                      bool by_ffmpeg = true) {
     if (frame < 0) {
         throw std::invalid_argument("frame number must be non-negative");
     }
     if (comparison.fps <= 0) {
         throw FrameExtractError("This video has no usable frame rate.");
     }
-    return seek_point(seek_seconds(frame_video_info(comparison, side), frame, comparison.fps, timing.first_picture),
-                      timing.lead);
+    const VideoInfo& info = frame_video_info(comparison, side);
+    return seek_point(seek_seconds(info, frame, comparison.fps, timing.first_picture), timing.lead, timing.reach,
+                      by_ffmpeg ? read_origin(info) : 0.0);
 }
 
 // A still's command after its input: the first frame through `filters`, as a
@@ -561,11 +715,11 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     // app's decoder, which can't match its pictures to repeated times.
     const bool counted = counted_from_start(ffmpeg, info);
     const bool repeats = counted && !info.is_raw_stream();  // FFmpeg's, as its scores' passes are
-    const SeekTiming timing = counted ? SeekTiming{} : seek_timing(ffmpeg, path, cancel);
+    const SeekTiming timing = counted ? SeekTiming{} : seek_timing_at(ffmpeg, comparison, side, frame, cancel);
     if (still_from_the_app(info) && !repeats) {
         // By the lead alone, as before: the app's decoder's times for pictures whose packets have no
         // presentation times are its own, not FFmpeg's (SeekTiming::first_picture).
-        const SeekPoint start = frame_start(comparison, side, frame, SeekTiming{.lead = timing.lead});
+        const SeekPoint start = frame_start(comparison, side, frame, SeekTiming{.lead = timing.lead}, false);
         try {
             return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png, size);
         } catch (const FilmGrainRefusal& refusal) {

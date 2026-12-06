@@ -2092,7 +2092,8 @@ std::optional<FrameComparePanel::CacheKey> FrameComparePanel::cache_key(FrameSid
                     std::max(0LL, video_frame(comparison, side, frame_)),
                     static_cast<int>(side),
                     platform::path_text(info.path),
-                    python_repr(info.start_offset) + " " + python_repr(comparison.fps),
+                    python_repr(info.start_offset) + " " + python_repr(comparison.fps) +
+                        (seeks_to_any_packet(info) ? " any packet" : ""),
                     colors.cache_token(),
                     frame_filter(comparison, side, colors),
                     still_grain(info)};
