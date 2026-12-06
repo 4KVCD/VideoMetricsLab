@@ -115,8 +115,15 @@ QString pad_right(const QString& text, int width) {
 constexpr int readout_padding = 28;
 // The readout's panel's distance from the plot's edges.
 constexpr int readout_margin = 8;
-// The readout's panel's 1 px edge, each side.
-constexpr int readout_edge = 2;
+// The readout's place inside its panel, each side: its 1 px edge, and room
+// that keeps the readout's square corners inside the edge's rounded ones
+// (radius 6: the arc is 1.8 px in from the corner; 1 px in, the readout drew
+// over it and broke the corners).
+constexpr int readout_inset = 3;
+// The panel's edge and that room, both sides.
+constexpr int readout_edge = 2 * readout_inset;
+// The panel's corners' radius.
+constexpr qreal readout_radius = 6.0;
 
 // The corner on the plot's other side: left for right, the same height.
 ReadoutStyle::Corner across(ReadoutStyle::Corner corner) {
@@ -440,10 +447,10 @@ std::vector<float> difference_of(const MetricCurve& first, const MetricCurve& se
 
 namespace {
 
-// The readout's panel over the chart: the chart's own colours, read at each
-// paint (a theme or look changed live is followed), its background nearly
-// opaque so that the lines under it don't show through the text, a rounded
-// edge in the axes' colour. It takes no clicks or wheel turns: the pointer
+// The readout's panel over the chart: the readout's own background (the
+// tab's colour, which it is opaque in, so that a new text repaints the text
+// alone and not the chart under it) out to a rounded edge in the axes'
+// colour, read at each paint (a theme or look changed live is followed). It takes no clicks or wheel turns: the pointer
 // over it still reads, zooms and drags the chart under it.
 class ReadoutPanel : public QFrame {
 public:
@@ -453,14 +460,11 @@ protected:
     void paintEvent(QPaintEvent* /*event*/) override {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
-        const theme::ChartColours colours = theme::chart_colours();
-        QColor fill = colours.background;
-        fill.setAlpha(240);
-        QColor edge = colours.axis;
+        QColor edge = theme::chart_colours().axis;
         edge.setAlpha(150);
         painter.setPen(QPen(edge, 1.0));
-        painter.setBrush(fill);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+        painter.setBrush(palette().color(QPalette::Base));
+        painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), readout_radius, readout_radius);
     }
 };
 
@@ -527,7 +531,7 @@ MetricPage::MetricPage(const MetricDefinition& metric, QWidget* parent)
     readout_panel_ = new ReadoutPanel(chart_);
     readout_panel_->setObjectName("readoutPanel");
     auto* panel_layout = new QVBoxLayout(readout_panel_);
-    panel_layout->setContentsMargins(1, 1, 1, 1);
+    panel_layout->setContentsMargins(readout_inset, readout_inset, readout_inset, readout_inset);
     // Its size is place_readout's, never raised to the label's: a text
     // taller than a small plot is cut at the plot's edge, not drawn past it.
     panel_layout->setSizeConstraint(QLayout::SetNoConstraint);
