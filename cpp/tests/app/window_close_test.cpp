@@ -108,12 +108,41 @@ protected:
         window_->close();
     }
     static Settings& settings() { return window_->settings_; }
+    // A task that runs until released, which holds the close up.
+    static void start_slow_work() {
+        window_->tasks_.run(window_->session_.work(), TaskPool::When::now,
+                            [](const BackgroundTasks::Post&, const CancelToken&) {
+                                started_ = true;
+                                while (!released_) {
+                                    std::this_thread::yield();
+                                }
+                            });
+        while (!started_) {
+            std::this_thread::yield();
+        }
+    }
+    static void look_up_answers() { window_->reopen_videos({}, {}); }  // none of them found in time
+    static void close_pass() { window_->close_when_idle(); }
+    static bool busy() { return window_->tasks_.busy(); }
     static MainWindow* window_;
     static std::optional<std::string> saved_;
+    static std::atomic<bool> started_;
+    static std::atomic<bool> released_;
 };
 
 MainWindow* WindowCloseRemembered::window_ = nullptr;
 std::optional<std::string> WindowCloseRemembered::saved_;
+std::atomic<bool> WindowCloseRemembered::started_ = false;
+std::atomic<bool> WindowCloseRemembered::released_ = false;
+
+// The same with a window of its own, closed while slow work holds it up.
+class WindowCloseRememberedHeld : public WindowCloseRemembered {
+protected:
+    static void TearDownTestSuite() {
+        released_ = true;  // a failed test's task ends too
+        WindowCloseRemembered::TearDownTestSuite();
+    }
+};
 
 // A: the remembered videos still being looked for (a share slow to answer),
 // the window empty meanwhile: closed, they were saved as none. B: a
@@ -128,6 +157,24 @@ TEST_F(WindowCloseRemembered, ClosingAsTheVideosAreReopenedKeepsThem) {
     QTRY_VERIFY_WITH_TIMEOUT(!window_->isVisible(), 10000);
     EXPECT_EQ(settings().remembered_reference, "Y:/clips/reference.mkv");
     EXPECT_EQ(settings().remembered_tests, (std::vector<std::string>{"Y:/clips/crf20.mkv", "Y:/clips/crf22.mkv"}));
+}
+
+// The look-up answering while the close is held up (by slow work here):
+// the next pass of the close saved both lists as none.
+TEST_F(WindowCloseRememberedHeld, TheLookUpAnsweringDuringAHeldCloseKeepsThem) {
+    settings().remembered_reference = "Y:/clips/reference.mkv";
+    settings().remembered_tests = {"Y:/clips/crf20.mkv"};
+    start_slow_work();
+    close_while_looked_for();
+    ASSERT_TRUE(window_->isVisible());  // held
+
+    look_up_answers();
+    released_ = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread
+    close_pass();  // the next pass, without waiting for its timer
+    EXPECT_FALSE(window_->isVisible());
+    EXPECT_EQ(settings().remembered_reference, "Y:/clips/reference.mkv");
+    EXPECT_EQ(settings().remembered_tests, std::vector<std::string>{"Y:/clips/crf20.mkv"});
 }
 
 namespace {

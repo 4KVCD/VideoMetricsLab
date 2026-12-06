@@ -267,7 +267,7 @@ QGroupBox* SettingsPanel::build_ffmpeg_box() {
 QGroupBox* SettingsPanel::build_storage_box() {
     auto* storage_box = new QGroupBox(app::tr("Storage"));
     auto* storage_form = new QFormLayout(storage_box);
-    export_edit = new QLineEdit(text_of(settings_.export_dir));
+    export_edit = new QLineEdit(export_folder_in_use(settings_.export_dir));  // as used
     export_edit->setPlaceholderText(app::tr("blank = Documents"));
     connect(export_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     auto* browse_export = new QPushButton(app::tr("Browse"));
@@ -809,7 +809,7 @@ void SettingsPanel::show_export_choices() {
     // Set without being taken as the user's edits here (on_edited would read
     // every control back, which these already match).
     const QSignalBlocker edit_held(export_edit);
-    export_edit->setText(text_of(settings_.export_dir));
+    export_edit->setText(export_folder_in_use(settings_.export_dir));  // as used
     for (const auto& [key, box] : export_item_boxes) {
         const QSignalBlocker held(box);
         box->setChecked(std::find(settings_.export_items.begin(), settings_.export_items.end(), key) !=

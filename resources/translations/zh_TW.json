@@ -1673,6 +1673,7 @@
   "Import profiles": "匯入方案",
   "Import settings": "匯入設定",
   "This file can't be imported.": "無法匯入此檔案。",
+  "Settings can't be imported now.": "目前無法匯入設定。",
   "Replace these settings with the file's?": "要以檔案中的設定取代這些設定嗎？",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "完整匯出：其中的資料夾、FFmpeg 的資料夾、GPU 和視窗也會取代這台電腦的。",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "不含本機設定的匯出：這台電腦的資料夾、FFmpeg 的資料夾、GPU 和視窗保持不變。",

@@ -1292,6 +1292,14 @@ TEST_F(FramePanelTest, AClickLeavesPlaybackAloneAndADoubleClickUndoesTheSource) 
                         Qt::NoModifier);
     QApplication::sendEvent(surface, &dropped);
     EXPECT_TRUE(view.playback_requested());
+    // Two quick clicks as Windows sends them (the second press comes as a
+    // double-click only): each one toggles.
+    click();
+    EXPECT_FALSE(view.playback_requested());
+    send(QEvent::MouseButtonDblClick, Qt::LeftButton);
+    EXPECT_FALSE(view.playback_requested());  // not on the press
+    send(QEvent::MouseButtonRelease, Qt::NoButton);
+    EXPECT_TRUE(view.playback_requested());
     use_bindings({}, {});
     panel->cancel();
 }

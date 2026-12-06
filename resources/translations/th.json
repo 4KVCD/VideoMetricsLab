@@ -1673,6 +1673,7 @@
   "Import profiles": "นำเข้าโปรไฟล์",
   "Import settings": "นำเข้าการตั้งค่า",
   "This file can't be imported.": "นำเข้าไฟล์นี้ไม่ได้",
+  "Settings can't be imported now.": "ไม่สามารถนำเข้าการตั้งค่าได้ในขณะนี้",
   "Replace these settings with the file's?": "แทนที่การตั้งค่าเหล่านี้ด้วยของไฟล์หรือไม่",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "การส่งออกแบบครบถ้วน: โฟลเดอร์ โฟลเดอร์ FFmpeg GPU และหน้าต่างในไฟล์จะแทนที่ของพีซีเครื่องนี้ด้วย",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "การส่งออกแบบไม่รวมข้อมูลเครื่อง: โฟลเดอร์ โฟลเดอร์ FFmpeg GPU และหน้าต่างของพีซีเครื่องนี้จะคงเดิม",

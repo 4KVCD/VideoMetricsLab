@@ -1673,6 +1673,7 @@
   "Import profiles": "Importar perfis",
   "Import settings": "Importar configurações",
   "This file can't be imported.": "Este arquivo não pode ser importado.",
+  "Settings can't be imported now.": "Não é possível importar as configurações agora.",
   "Replace these settings with the file's?": "Substituir estas configurações pelas do arquivo?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Uma exportação completa: as pastas, a pasta do FFmpeg, a GPU e a janela dela também substituem as deste PC.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Uma exportação limpa: as pastas deste PC, a pasta do FFmpeg, a GPU e a janela ficam como estão.",

@@ -142,6 +142,19 @@ void SettingsPanel::export_profiles_file(bool all) {
 }
 
 void SettingsPanel::import_file(bool profiles_only) {
+    if (!profiles_only && !settings_.unopened.empty()) {
+        // settings.json could not be read as the app started: an import
+        // would save over it (the defaults merged with the file's), which
+        // every other save is refused (Settings::save_to). Said up front,
+        // with the save's reason.
+        Message refused;
+        refused.kind = MessageKind::failure;
+        refused.title = app::tr("Import settings");
+        refused.headline = app::tr("Settings can't be imported now.");
+        refused.text = tr_message(QString::fromStdString(settings_.unopened));
+        dialogs_.message(refused);
+        return;
+    }
     const QString file = dialogs_.open_file(profiles_only ? app::tr("Import profiles") : app::tr("Import settings"),
                                             json_filter());
     if (file.isEmpty()) {

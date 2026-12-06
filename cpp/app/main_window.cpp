@@ -755,12 +755,17 @@ void MainWindow::restore_open_videos() {
 }
 
 void MainWindow::reopen_videos(const QString& reference, const QStringList& tests) {
+    // Nothing while closing: their reading would hold the close up, and the
+    // flag still says the remembered list was never taken, so a close held
+    // up (closeEvent's retries) keeps it rather than saving none.
+    if (closing_) {
+        return;
+    }
     // Saved from now on, the videos added meanwhile too (save_open_videos).
     open_videos_restoring_ = false;
     open_videos_changed();
-    // Added unless the window has gained videos of its own since, or is
-    // closing: their reading would hold the close up.
-    if (!rows_.empty() || rows_.reference() || source_reading_ || run_active_ || closing_) {
+    // Added unless the window has gained videos of its own since.
+    if (!rows_.empty() || rows_.reference() || source_reading_ || run_active_) {
         return;
     }
     const std::size_t remembered = settings_.remembered_tests.size();
@@ -1981,7 +1986,7 @@ QWidget* MainWindow::build_run_panel() {
     auto* run_row = new QHBoxLayout;
     run_button_ = new QPushButton(app::tr("Calculate metrics"));
     theme::set_role(run_button_, "primary");  // the tab's own action (VML Modern)
-    connect(run_button_, &QPushButton::clicked, this, [this] { on_run_clicked(); });
+    connect(run_button_, &QPushButton::clicked, this, [this] { on_run_clicked(true); });  // not clicked(bool checked)
     pause_button_ = new QPushButton(app::tr("Pause"));
     pause_button_->setEnabled(false);
     pause_button_->setCheckable(true);

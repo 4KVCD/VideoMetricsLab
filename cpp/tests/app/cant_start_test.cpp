@@ -916,6 +916,32 @@ TEST_F(CantStartTest, F5ReadsAReferencePathStillBeingTyped) {
     EXPECT_EQ(reference->text(), "C:/clips/reference.mkv");  // the reference's again, as for Enter
 }
 
+// A path begun in the reference box while the run waits for reads: the run
+// starts by itself with the reference it was asked with, and the typing is
+// left alone. The start read the half-typed path as F5 does, said "No such
+// video", put the old path back over it and dropped the run.
+TEST_F(CantStartTest, ARunStartingByItselfLeavesAReferencePathBeingTyped) {
+    fake_the_run();  // first: the reference read again would look up saved scores
+    set_reference(640, 360);
+    int batch = 0;
+    ReadAnswers answers = start_fake_read(batch);
+    add_unread_row("C:/clips/crf20.mkv", batch);
+    reference_read_again();  // as a reference read after the videos were added does
+    run_button()->click();
+    ASSERT_FALSE(run_started());
+    ASSERT_TRUE(reads_note()->isVisible());
+
+    QLineEdit* reference = reference_edit();
+    reference->setFocus(Qt::TabFocusReason);
+    reference->selectAll();
+    QTest::keyClicks(reference, "Y:/vml");
+    answers.probed(read("C:/clips/crf20.mkv"));
+    answers.lane_probed();
+    settle();
+    EXPECT_TRUE(run_started());
+    EXPECT_EQ(reference->text(), "Y:/vml");
+}
+
 // The subsample chosen in Options for a row is what new rows start with; a
 // Settings edit that has nothing to do with it (or the title bar's theme)
 // left it, and a new row started with 1 again. A default Settings does

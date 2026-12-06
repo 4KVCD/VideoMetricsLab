@@ -758,6 +758,59 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
     EXPECT_EQ(typed("  "), "");  // blank: Documents
 }
 
+// One already in settings.json, relative or quoted (by hand, an older
+// version, an import): the exports go where the box would take it, and the
+// box shows it so. Used as it was, it went to the folder the app was
+// started in, or failed.
+TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
+    const QString documents_exports = text_of(default_export_folder() / "exports");
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("exports"); }).export_folder(), documents_exports);
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("\"Y:/vml exports\" "); }).export_folder(),
+              text_of(path_of("Y:/vml exports")));
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string(); }).export_folder(),
+              text_of(default_export_folder()));
+
+    Settings settings;
+    settings.export_dir = "exports";
+    FileWrites writes(test_session().writes());
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, standard_dialogs(nullptr), host);
+    EXPECT_EQ(panel.export_edit->text(), documents_exports);
+}
+
+// settings.json there but not read as the app started (Settings::load):
+// Import settings is refused up front with the save's reason, as the import
+// would save the defaults merged with the file's over it. Profiles alone
+// are still asked for (their save keeps the refusal).
+TEST(SettingsPanel, ImportSettingsIsRefusedWhenSettingsWereNotOpened) {
+    Settings settings;
+    settings.unopened = "settings.json could not be read as VideoMetricsLab started: the defaults are used, "
+                        "and it is not saved over until VideoMetricsLab is started again";
+    FileWrites writes(test_session().writes());
+    Dialogs dialogs = standard_dialogs(nullptr);
+    int files_asked = 0;
+    dialogs.open_file = [&files_asked](const QString&, const QString&) {
+        ++files_asked;
+        return QString();  // cancelled
+    };
+    std::vector<Message> said;
+    dialogs.message = [&said](const Message& message) {
+        said.push_back(message);
+        return MessageAnswer{};
+    };
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+
+    panel.import_file(false);
+    EXPECT_EQ(files_asked, 0);
+    ASSERT_EQ(said.size(), 1u);
+    EXPECT_EQ(said[0].kind, MessageKind::failure);
+    EXPECT_EQ(said[0].text, QString::fromStdString(settings.unopened));
+
+    panel.import_file(true);
+    EXPECT_EQ(files_asked, 1);
+}
+
 // Building the editor shows no window: its "No condition yet" label was
 // shown before it had a parent, so it opened as a window of its own for a
 // moment as Settings first opened.

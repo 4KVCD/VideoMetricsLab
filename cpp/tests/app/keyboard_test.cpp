@@ -831,6 +831,20 @@ TEST(Keyboard, TheListOfKeysHasEveryGroupInTheTablesOrder) {
               (std::vector<QString>{group_text(KeyGroup::window), group_text(KeyGroup::tabs)}));
 }
 
+// Show all tabs ticked, then cleared: the list is as high as one never
+// ticked. The longer list's gap rows past the shorter one's last row kept
+// their 8 px (a grid's rows never go), blank space at the bottom.
+TEST(Keyboard, TheListOfKeysShrinksBackAfterShowAllTabs) {
+    const auto list_size = [](ShortcutsDialog& list) { return list.findChild<QScrollArea*>()->widget()->sizeHint(); };
+    ShortcutsDialog fresh;
+    ShortcutsDialog list;
+    auto* all = list.findChild<QCheckBox*>("shortcutsShowAll");
+    all->setChecked(true);
+    ASSERT_GT(list_size(list).height(), list_size(fresh).height());
+    all->setChecked(false);
+    EXPECT_EQ(list_size(list), list_size(fresh));
+}
+
 // The list of keys (F1) at a large text size (Windows' Text size at 200%):
 // no higher than the screen has room for, the rest a scroll away.
 TEST(Keyboard, TheListOfKeysFitsTheScreenAtALargeTextSize) {

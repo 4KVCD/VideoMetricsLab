@@ -1673,6 +1673,7 @@
   "Import profiles": "Nhập hồ sơ",
   "Import settings": "Nhập cài đặt",
   "This file can't be imported.": "Không thể nhập tệp này.",
+  "Settings can't be imported now.": "Hiện không thể nhập cài đặt.",
   "Replace these settings with the file's?": "Thay các cài đặt này bằng cài đặt của tệp?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Bản xuất đầy đủ: các thư mục, thư mục FFmpeg, GPU và cửa sổ của nó cũng thay thế của PC này.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Bản xuất đã lược bỏ: các thư mục, thư mục FFmpeg, GPU và cửa sổ của PC này được giữ nguyên.",
