@@ -503,5 +503,20 @@ TEST(Ffprobe, PacketsWithoutATimeAreFramesOutsideMatroska) {
     EXPECT_EQ(shown_video_packets_in("format,avi\n"), 0);
 }
 
+// A stated count less the unshown among the first packets; none where all of
+// them are unshown: an MP4 cut by copying 120 frames from its only keyframe
+// lists 120 packets flagged to be discarded, and 240 - 64 (176) refused two
+// copies of it as damaged ("Only 120 of the 176 frames ...").
+TEST(Ffprobe, AStatedCountIsNotTrustedWhenItsFirstPacketsAreAllUnshown) {
+    const std::string mp4 = "format,\"mov,mp4,m4a,3gp,3g2,mj2\"\n";
+    EXPECT_EQ(stated_count_shown(240, "packet,-2,-3,_D_\npacket,-1,-2,_D_\npacket,0,-1,K__\n" + mp4), 238);
+    std::string cut;
+    for (int packet = 0; packet < 64; ++packet) {
+        cut += "packet," + std::to_string(packet - 120) + "," + std::to_string(packet - 121) + ",_D_\n";
+    }
+    EXPECT_EQ(stated_count_shown(240, cut + mp4), std::nullopt);
+    EXPECT_EQ(stated_count_shown(200, "packet,N/A,N/A,___\npacket,0,N/A,K__\nformat,\"matroska,webm\"\n"), 199);
+}
+
 }  // namespace
 }  // namespace vml

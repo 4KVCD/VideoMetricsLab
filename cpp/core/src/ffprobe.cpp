@@ -1186,10 +1186,19 @@ std::optional<long long> trusted_frame_count(const std::filesystem::path& path, 
     if (!stated) {
         return std::nullopt;
     }
+    return stated_count_shown(*stated, listed_packets(path, ffprobe, 64, cancel));
+}
+
+std::optional<long long> stated_count_shown(long long stated, std::string_view first_listed) {
     // A count states every picture stored: less the leading pictures a cut
     // left, which are only at the start, read from its first packets.
-    const PacketTally first = tally_packets(listed_packets(path, ffprobe, 64, cancel));
-    return *stated - first.unshown();
+    const PacketTally first = tally_packets(first_listed);
+    if (first.shown() == 0) {
+        // All of them unshown (an MP4 cut by copying far from a keyframe):
+        // more may follow, so what the count holds is not known.
+        return std::nullopt;
+    }
+    return stated - first.unshown();
 }
 
 long long shown_video_packets_in(std::string_view listed) {

@@ -198,9 +198,14 @@ std::optional<long long> trusted_frame_count_in(std::string_view probe_json);
 // "Lavf..."; FFmpeg copies a stream's tags as they were: an encode it made
 // of a Blu-ray remux states the remux's count). Less the pictures among its
 // first 64 packets that are not shown (count_shown_video_packets), which a
-// count of stored pictures includes. Nothing where it states none.
+// count of stored pictures includes. Nothing where it states none, or where
+// none of those 64 is shown (a cut far from a keyframe: more may follow).
 std::optional<long long> trusted_frame_count(const std::filesystem::path& path, const std::string& ffprobe,
                                              const CancelToken& cancel);
+
+// trusted_frame_count's count from the `stated` one and the listing of the
+// file's first 64 packets (shown_video_packets_in's listing).
+std::optional<long long> stated_count_shown(long long stated, std::string_view first_listed);
 
 // The packets shown in ffprobe's listing of a video stream's packets and
 // then its format ("packet=pts,dts,flags:format=format_name", csv=p=1):
