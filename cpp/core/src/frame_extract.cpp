@@ -157,21 +157,25 @@ long long side_lead(const FrameComparison& comparison, FrameSide side) {
     return std::max(0LL, comparison.distorted_lead) - std::max(0LL, comparison.source_lead);
 }
 
-double seek_seconds(const VideoInfo& info, long long frame, double fps) {
-    return std::max(0.0, info.start_offset + (static_cast<double>(frame) - 0.125) / fps);
+double seek_seconds(const VideoInfo& info, long long frame, double fps, std::optional<double> first_picture) {
+    return std::max(0.0, first_picture.value_or(info.start_offset) + (static_cast<double>(frame) - 0.125) / fps);
 }
 
-double keyframe_lead_from_listing(std::string_view listing) {
-    // At most 10 s. A real lead is an open GOP's leading pictures: about
-    // 0.1 s for B-frames, 1.2 s for VVenC's random access (32 frames). A
-    // longer one is timestamps gone wrong, and believed it would start the
-    // seek that much earlier (min(seconds, lead) in seek_point: from the
-    // video's start) and decode everything up to the frame, minutes deep into
-    // a film. 10 s leaves room for a long GOP's leading pictures while
-    // costing a wrong listing only seconds of decoding.
-    constexpr double most = 10.0;
+namespace {
+
+// What framecrc writes for a time a packet or picture has not got.
+constexpr long long no_time = std::numeric_limits<long long>::min();
+
+// A framecrc listing's lines for the first stream ("0, dts, pts, ..."), each as
+// its dts and pts (either nothing where the text is no number), and its "#tb 0:
+// N/D" time base in seconds (0 where it has none).
+struct ListedTimes {
     double time_base = 0.0;
-    double lead = 0.0;
+    std::vector<std::pair<std::optional<long long>, std::optional<long long>>> packets;
+};
+
+ListedTimes listed_times(std::string_view listing) {
+    ListedTimes listed;
     std::istringstream lines{std::string(listing)};
     for (std::string line; std::getline(lines, line);) {
         const std::string_view text(line);
@@ -182,7 +186,7 @@ double keyframe_lead_from_listing(std::string_view listing) {
             const std::optional<long long> denominator =
                 slash == std::string_view::npos ? std::nullopt : python_int(rate.substr(slash + 1));
             if (numerator && denominator && *numerator > 0 && *denominator > 0) {
-                time_base = static_cast<double>(*numerator) / static_cast<double>(*denominator);
+                listed.time_base = static_cast<double>(*numerator) / static_cast<double>(*denominator);
             }
         } else if (text.starts_with("0,")) {
             const std::size_t dts_end = text.find(',', 2);
@@ -190,41 +194,72 @@ double keyframe_lead_from_listing(std::string_view listing) {
             if (pts_end == std::string_view::npos) {
                 continue;
             }
-            const std::optional<long long> dts = python_int(text.substr(2, dts_end - 2));
-            const std::optional<long long> pts = python_int(text.substr(dts_end + 1, pts_end - dts_end - 1));
-            // framecrc writes a time a packet has not got as the smallest
-            // 64-bit number (a VC-1 stream in Matroska: most pts), which
-            // subtracted as a number overflowed into a lead of millions of
-            // years. Such a packet says nothing; nor does one shown before it
-            // is decoded. Subtracted as doubles: no pair overflows.
-            constexpr long long none = std::numeric_limits<long long>::min();
-            if (!dts || !pts || *dts == none || *pts == none || *pts <= *dts) {
-                continue;
-            }
-            lead = std::max(lead, (static_cast<double>(*pts) - static_cast<double>(*dts)) * time_base);
+            listed.packets.emplace_back(python_int(text.substr(2, dts_end - 2)),
+                                        python_int(text.substr(dts_end + 1, pts_end - dts_end - 1)));
         }
+    }
+    return listed;
+}
+
+}  // namespace
+
+double keyframe_lead_from_listing(std::string_view listing) {
+    // At most 10 s. A real lead is an open GOP's leading pictures: about
+    // 0.1 s for B-frames, 1.2 s for VVenC's random access (32 frames). A
+    // longer one is timestamps gone wrong, and believed it would start the
+    // seek that much earlier (min(seconds, lead) in seek_point: from the
+    // video's start) and decode everything up to the frame, minutes deep into
+    // a film. 10 s leaves room for a long GOP's leading pictures while
+    // costing a wrong listing only seconds of decoding.
+    constexpr double most = 10.0;
+    const ListedTimes listed = listed_times(listing);
+    double lead = 0.0;
+    for (const auto& [dts, pts] : listed.packets) {
+        // framecrc writes a time a packet has not got as the smallest
+        // 64-bit number (a VC-1 stream in Matroska: every pts), which
+        // subtracted as a number overflowed into a lead of millions of
+        // years. Such a packet says nothing; nor does one shown before it
+        // is decoded. Subtracted as doubles: no pair overflows.
+        if (!dts || !pts || *dts == no_time || *pts == no_time || *pts <= *dts) {
+            continue;
+        }
+        lead = std::max(lead, (static_cast<double>(*pts) - static_cast<double>(*dts)) * listed.time_base);
     }
     return std::min(lead, most);
 }
 
-double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& path, const CancelToken& cancel) {
-    // Kept by the file's path, size and time: a file written again is read again.
-    std::error_code error;
-    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, error)) +
-                            '|' + std::to_string(platform::modified_ns(path).value_or(0));
-    static std::mutex mutex;
-    static std::map<std::string, double> leads;
-    {
-        const std::lock_guard lock(mutex);
-        if (const auto found = leads.find(key); found != leads.end()) {
-            return found->second;
-        }
+bool packets_lack_pts(std::string_view listing) {
+    const ListedTimes listed = listed_times(listing);
+    return std::ranges::any_of(listed.packets, [](const auto& packet) {
+        const auto& [dts, pts] = packet;
+        return dts && *dts != no_time && pts && *pts == no_time;
+    });
+}
+
+std::optional<double> first_picture_from_listing(std::string_view listing) {
+    const ListedTimes listed = listed_times(listing);
+    if (listed.time_base <= 0 || listed.packets.empty()) {
+        return std::nullopt;
     }
-    // FFmpeg's framecrc lists each packet copied as "stream, dts, pts, ...",
-    // in the time base its "#tb 0: N/D" line gives.
-    platform::ChildProcess process = platform::ChildProcess::start(
-        {ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", input_path(path), "-map",
-         "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "200", "-f", "framecrc", "-"});
+    const std::optional<long long> pts = listed.packets.front().second;
+    if (!pts || *pts == no_time) {
+        return std::nullopt;
+    }
+    return static_cast<double>(*pts) * listed.time_base;
+}
+
+namespace {
+
+// FFmpeg's framecrc listing of `path`'s video run with `options` (after its
+// input), read whole; "" where FFmpeg cannot read it. Throws Cancelled once
+// `cancel` ends it.
+std::string framecrc_listing(const std::string& ffmpeg, const std::filesystem::path& path,
+                             std::vector<std::string> options, const CancelToken& cancel) {
+    std::vector<std::string> command{ffmpeg,    "-nostdin", "-hide_banner", "-loglevel", "error", "-i",
+                                     input_path(path), "-map", "0:" + std::string(video_stream)};
+    append(command, options);
+    command.insert(command.end(), {"-f", "framecrc", "-"});
+    platform::ChildProcess process = platform::ChildProcess::start(command);
     std::string listing;
     {
         const CancelToken::Attached attached = cancel.attach(process);
@@ -232,11 +267,43 @@ double keyframe_lead(const std::string& ffmpeg, const std::filesystem::path& pat
         process.wait();
     }
     cancel.throw_if_cancelled();
-    // A file FFmpeg cannot read this way (0) is not read again either.
-    const double lead = keyframe_lead_from_listing(listing);
+    return listing;
+}
+
+}  // namespace
+
+SeekTiming seek_timing(const std::string& ffmpeg, const std::filesystem::path& path, const CancelToken& cancel) {
+    // Kept by the file's path, size and time: a file written again is read again.
+    std::error_code error;
+    const std::string key = platform::path_text(path) + '|' + std::to_string(std::filesystem::file_size(path, error)) +
+                            '|' + std::to_string(platform::modified_ns(path).value_or(0));
+    static std::mutex mutex;
+    static std::map<std::string, SeekTiming> timings;
+    {
+        const std::lock_guard lock(mutex);
+        if (const auto found = timings.find(key); found != timings.end()) {
+            return found->second;
+        }
+    }
+    // FFmpeg's framecrc lists each packet copied as "stream, dts, pts, ...",
+    // in the time base its "#tb 0: N/D" line gives.
+    const std::string packets = framecrc_listing(ffmpeg, path, {"-c", "copy", "-frames:v", "200"}, cancel);
+    SeekTiming timing;
+    timing.lead = keyframe_lead_from_listing(packets);
+    if (packets_lack_pts(packets)) {
+        // The first picture as FFmpeg decodes it, on the times -ss seeks by
+        // (the file's start taken off, as without -copyts), in the file's own
+        // time base, not rounded to the frame rate.
+        timing.first_picture = first_picture_from_listing(framecrc_listing(
+            ffmpeg, path, {"-frames:v", "1", "-fps_mode", "passthrough", "-enc_time_base:v", "demux"}, cancel));
+        logger.info(platform::path_text(path.filename()) + ": its packets have no presentation times; its first " +
+                    "picture is decoded at " +
+                    (timing.first_picture ? format_fixed(*timing.first_picture, 6) + " s" : std::string("no time")));
+    }
+    // A file FFmpeg cannot read this way (nothing found) is not read again either.
     const std::lock_guard lock(mutex);
-    leads.emplace(key, lead);
-    return lead;
+    timings.emplace(key, timing);
+    return timing;
 }
 
 SeekPoint seek_point(double seconds, double lead) {
@@ -340,14 +407,15 @@ namespace {
 
 // Where `frame` of `side` is decoded from (seek_point). Throws as
 // build_frame_command does.
-SeekPoint frame_start(const FrameComparison& comparison, FrameSide side, long long frame, double lead) {
+SeekPoint frame_start(const FrameComparison& comparison, FrameSide side, long long frame, const SeekTiming& timing) {
     if (frame < 0) {
         throw std::invalid_argument("frame number must be non-negative");
     }
     if (comparison.fps <= 0) {
         throw FrameExtractError("This video has no usable frame rate.");
     }
-    return seek_point(seek_seconds(frame_video_info(comparison, side), frame, comparison.fps), lead);
+    return seek_point(seek_seconds(frame_video_info(comparison, side), frame, comparison.fps, timing.first_picture),
+                      timing.lead);
 }
 
 // A still's command after its input: the first frame through `filters`, as a
@@ -449,8 +517,8 @@ std::optional<Size> still_output_size(const FrameComparison& comparison, FrameSi
 
 std::vector<std::string> build_frame_command(const std::string& ffmpeg, const FrameComparison& comparison,
                                              FrameSide side, long long frame, const PreviewColorSettings& colors,
-                                             double lead, PngEncoding png, StillSize size) {
-    const SeekPoint start = frame_start(comparison, side, frame, lead);
+                                             const SeekTiming& timing, PngEncoding png, StillSize size) {
+    const SeekPoint start = frame_start(comparison, side, frame, timing);
     const VideoInfo& info = frame_video_info(comparison, side);
     std::string filters = frame_filter(comparison, side, colors, still_output_size(comparison, side, size));
     // A raw stream, or a file whose packets repeat timestamps: its frame by count from its start, not by a
@@ -493,9 +561,11 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     // app's decoder, which can't match its pictures to repeated times.
     const bool counted = counted_from_start(ffmpeg, info);
     const bool repeats = counted && !info.is_raw_stream();  // FFmpeg's, as its scores' passes are
-    const double lead = counted ? 0 : keyframe_lead(ffmpeg, path, cancel);
+    const SeekTiming timing = counted ? SeekTiming{} : seek_timing(ffmpeg, path, cancel);
     if (still_from_the_app(info) && !repeats) {
-        const SeekPoint start = frame_start(comparison, side, frame, lead);
+        // By the lead alone, as before: the app's decoder's times for pictures whose packets have no
+        // presentation times are its own, not FFmpeg's (SeekTiming::first_picture).
+        const SeekPoint start = frame_start(comparison, side, frame, SeekTiming{.lead = timing.lead});
         try {
             return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png, size);
         } catch (const FilmGrainRefusal& refusal) {
@@ -513,7 +583,7 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
         logger.info("A still of " + platform::path_text(path.filename()) +
                     " decoded by FFmpeg, as the app's decoder could not feed it (" + refusal.what() + ")");
     }
-    return still_png(run_still(build_frame_command(ffmpeg, comparison, side, frame, colors, lead, png, size), cancel),
+    return still_png(run_still(build_frame_command(ffmpeg, comparison, side, frame, colors, timing, png, size), cancel),
                      frame, cancel);
 }
 

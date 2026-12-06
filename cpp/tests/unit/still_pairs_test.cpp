@@ -108,7 +108,7 @@ TEST(StillPairs, NativeStillsKeepEachVideosOwnSize) {
     EXPECT_EQ(still_output_size(comparison, FrameSide::distorted, StillSize::native), (Size{1280, 534}));
     const auto command = [&comparison](FrameSide side, StillSize size) {
         std::string joined;
-        for (const std::string& part : build_frame_command("ffmpeg", comparison, side, 10, {}, 0.0,
+        for (const std::string& part : build_frame_command("ffmpeg", comparison, side, 10, {}, {},
                                                            PngEncoding::stored, size)) {
             joined += part + " ";
         }
