@@ -1528,6 +1528,37 @@ TEST(CommandLine, AnOutputCannotReplaceAnInput) {
     listed.json_path = other_spelling;
     write_error_json(listed, "--settings: s.json: it could not be read", "settings_unreadable");
     EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
+
+    // Nor where the list itself cannot be read, so its videos cannot be found (a batch without its header row,
+    // a list that is not JSON; each once replaced a video it names): an existing file is written over only if
+    // it already looks like a JSON document, and the document held back is said. A file not there is written.
+    std::vector<std::string> said;
+    print_errors_to([&said](const std::string& text) { said.push_back(text); });
+    std::ofstream(folder / "bad.csv", std::ios::binary) << "ref.mkv,a.mkv\n";
+    std::ofstream(folder / "bad.json", std::ios::binary) << R"({"reference": "ref.mkv", "entries": [{"path": "a.mkv"},]})";
+    CompareArguments unreadable_batch;
+    unreadable_batch.batch = platform::path_text(folder / "bad.csv");
+    CompareArguments unreadable_list;
+    unreadable_list.list = platform::path_text(folder / "bad.json");
+    for (CompareArguments* unreadable : {&unreadable_batch, &unreadable_list}) {
+        unreadable->json_path = other_spelling;
+        said.clear();
+        write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
+        EXPECT_EQ(read_whole_file(folder / "a.mkv"), "video");
+        ASSERT_EQ(said.size(), 1U);
+        EXPECT_NE(said[0].find("the error document was not written: the file there is not a JSON document"),
+                  std::string::npos)
+            << said[0];
+        std::ofstream(folder / "old.json", std::ios::binary) << "\xEF\xBB\xBF \r\n{\"error_code\": \"an earlier run's\"}";
+        unreadable->json_path = platform::path_text(folder / "old.json");
+        write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
+        EXPECT_EQ(Json::parse(read_whole_file(folder / "old.json"))["error_code"], "batch_unreadable");
+        std::filesystem::remove(folder / "new.json");
+        unreadable->json_path = platform::path_text(folder / "new.json");
+        write_error_json(*unreadable, "it cannot be read", "batch_unreadable");
+        EXPECT_EQ(Json::parse(read_whole_file(folder / "new.json"))["error_code"], "batch_unreadable");
+    }
+    print_errors_to({});
     std::filesystem::remove_all(folder);
 }
 

@@ -1237,7 +1237,10 @@ one not read (4). With `--json`,
 the results are written for every code but 2, also when nothing could be
 compared: a reference that cannot be read gives a document with its `error`
 and `error_code` and no videos, and a `--batch` list or `--list` file that
-cannot be read one with an empty `batch`. Each error, failure, note and reason in the JSON
+cannot be read one with an empty `batch`. That document is not written over a file the command reads;
+and where the `--batch` list or `--list` file cannot be read, so its videos cannot be checked, it is
+written over an existing file only if that file is already a JSON document (its first character, after
+white space, is `{`), and the command says on standard error when it was not written. Each error, failure, note and reason in the JSON
 has a code beside it, a word that stays the same from version to version
 where the text may change; [The results file](RESULTS_JSON.md#codes) lists
 them.

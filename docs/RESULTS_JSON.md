@@ -74,7 +74,7 @@ gives them back.
 | `log_file` | Command line with `--log-file` only: the log's file, its fields filled in. |
 | `profile` | Command line only: the settings and saved scores the run used (below). |
 | `read_from` | `saved show` and `report` only: `"saved results"` or `"run files"`, where the scores were read without their videos. |
-| `error`, `error_code` | Command line only, when nothing was compared: why, and its [code](#codes). The reference could not be read (`reference_unreadable`): `reference` has only its `path` and `videos` is empty; or the `--batch` list could not be read (`batch_unreadable`): no `reference`, an empty `batch`, and no `run` or `machine`; or the `--list` file could not be read (`list_unreadable`): the same. |
+| `error`, `error_code` | Command line only, when nothing was compared: why, and its [code](#codes). The reference could not be read (`reference_unreadable`): `reference` has only its `path` and `videos` is empty; or the `--batch` list could not be read (`batch_unreadable`): no `reference`, an empty `batch`, and no `run` or `machine`; or the `--list` file could not be read (`list_unreadable`): the same. Not written over a file the command reads; and where the `--batch` list or `--list` file cannot be read, so its videos cannot be checked, not over an existing file that is not already a JSON document (one whose first character, after white space, is not `{`): the command says so on standard error. |
 
 With `--batch`, the command line's `--json` is `{"batch": [...]}`: this document
 for each reference in turn, or `{"reference": path, "error": why, "error_code":
