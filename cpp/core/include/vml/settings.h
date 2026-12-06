@@ -123,7 +123,7 @@ struct Settings {
     // too, where it has scores (graph_metric holds it); off, each tab keeps
     // its own.
     bool sync_metric_across_tabs = true;
-    // Metric Graphs' readout over the graph (Settings > Appearance > Graphs):
+    // Metric Graphs' readout over the graph (Settings > Appearance > Readout):
     // "full" (every metric a line has) or "compact" (the metric shown only);
     // the corner of the plot it sits in, "upper_left", "upper_right",
     // "lower_left" or "lower_right"; and whether it moves to the other side
@@ -132,6 +132,14 @@ struct Settings {
     std::string graph_readout = "full";
     std::string graph_readout_corner = "upper_left";
     bool graph_readout_flip = false;
+    // Every readout's text colour (Settings > Appearance > Readout: Metric
+    // Graphs' and the Bitrate Viewer's): "default" (the window's text
+    // colour), "accent" (the accent in use) or "custom"; and the custom
+    // colour ("#rrggbb"), kept while another is chosen. An unknown choice, or
+    // "custom" without a colour, is the default. A contrast theme's own
+    // colours are kept whatever is chosen.
+    std::string readout_text = "default";
+    std::string readout_text_custom;
     // The graphs' lines (Settings > Appearance > Graphs): the videos'
     // palette, "standard" or "colorblind"; the lines' width, "thin" (as
     // before), "medium" or "thick"; and the looks picked by hand on a
@@ -476,6 +484,7 @@ inline constexpr std::array<std::string_view, 6> weak_segment_keys{
 inline constexpr std::array<std::string_view, 3> graph_readout_keys{"graph_readout", "graph_readout_corner",
                                                                     "graph_readout_flip"};
 inline constexpr std::array<std::string_view, 2> graph_line_keys{"graph_palette", "graph_line_width"};
+inline constexpr std::array<std::string_view, 2> readout_text_keys{"readout_text", "readout_text_custom"};
 inline constexpr std::array<std::string_view, 3> video_name_keys{"video_names", "video_name_start", "video_name_end"};
 inline constexpr std::array<std::string_view, 4> saved_score_keys{"saved_score_versions", "saved_score_pick",
                                                                   "saved_score_device", "saved_score_engine"};

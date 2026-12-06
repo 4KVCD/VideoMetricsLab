@@ -79,6 +79,8 @@ const std::unordered_map<std::string, Field>& fields() {
         {"graph_readout", &Settings::graph_readout},
         {"graph_readout_corner", &Settings::graph_readout_corner},
         {"graph_readout_flip", &Settings::graph_readout_flip},
+        {"readout_text", &Settings::readout_text},
+        {"readout_text_custom", &Settings::readout_text_custom},
         {"graph_palette", &Settings::graph_palette},
         {"graph_line_width", &Settings::graph_line_width},
         {"graph_video_looks", &Settings::graph_video_looks},
@@ -658,6 +660,8 @@ std::string Settings::text() const {
     data["graph_readout"] = graph_readout;
     data["graph_readout_corner"] = graph_readout_corner;
     data["graph_readout_flip"] = graph_readout_flip;
+    data["readout_text"] = readout_text;
+    data["readout_text_custom"] = readout_text_custom;
     data["graph_palette"] = graph_palette;
     data["graph_line_width"] = graph_line_width;
     data["graph_video_looks"] = graph_video_looks;

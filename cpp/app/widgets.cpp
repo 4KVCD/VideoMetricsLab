@@ -1119,6 +1119,12 @@ void WarningNote::clear() {
 
 namespace {
 
+// The colour set_readout_text chose.
+ReadoutText& chosen_readout_text() {
+    static ReadoutText chosen;
+    return chosen;
+}
+
 // A text's line count and its longest line's length in characters.
 std::pair<int, qsizetype> text_extent(const QString& text) {
     int lines = 1;
@@ -1136,6 +1142,40 @@ std::pair<int, qsizetype> text_extent(const QString& text) {
 
 }  // namespace
 
+ReadoutText readout_text_of(const std::string& choice, const std::string& custom) {
+    if (choice == "accent") {
+        return {.kind = ReadoutText::Kind::accent};
+    }
+    // As a typed accent is checked (theme::accent_of): "#rrggbb" alone.
+    const QString hex = QString::fromStdString(custom);
+    if (choice == "custom" && hex.size() == 7 && QColor::isValidColorName(hex) && hex.startsWith(QLatin1Char('#'))) {
+        return {.kind = ReadoutText::Kind::custom, .custom = QColor(hex)};
+    }
+    return {};
+}
+
+void set_readout_text(const ReadoutText& text) {
+    if (text == chosen_readout_text()) {
+        return;
+    }
+    chosen_readout_text() = text;
+    for (QWidget* widget : QApplication::allWidgets()) {
+        if (auto* label = qobject_cast<ReadoutLabel*>(widget); label != nullptr && label->isVisible()) {
+            label->update();
+        }
+    }
+}
+
+QColor readout_text_colour(const QPalette& palette) {
+    // The accent read at each paint: a new accent, or the system's or the
+    // look's changing, is followed as the rest of the window follows it.
+    const ReadoutText& chosen = chosen_readout_text();
+    if (chosen.kind == ReadoutText::Kind::standard || theme::in_contrast_theme()) {
+        return palette.color(QPalette::WindowText);
+    }
+    return chosen.kind == ReadoutText::Kind::accent ? theme::accent_shown() : chosen.custom;
+}
+
 ReadoutLabel::ReadoutLabel(const QString& text, QWidget* parent) : QWidget(parent), text_(text) {
     // The tab's colour, which the pane it sits on is drawn in, and a label's
     // text colour.
@@ -1146,9 +1186,10 @@ ReadoutLabel::ReadoutLabel(const QString& text, QWidget* parent) : QWidget(paren
 }
 
 void ReadoutLabel::set_text(const QString& text) {
-    if (text == text_) {
+    if (text == text_ && !hint_) {
         return;
     }
+    hint_ = false;
     text_ = text;
     right_to_left_ = text_.isRightToLeft();
     text_size_.reset();
@@ -1162,6 +1203,15 @@ void ReadoutLabel::set_text(const QString& text) {
         updateGeometry();
     }
     update(contentsRect());  // the text's room; its indent moves to the right for right-to-left text
+}
+
+void ReadoutLabel::set_hint(const QString& text) {
+    const bool was_reading = !hint_;
+    set_text(text);
+    hint_ = true;  // drawn in the window's text colour (paintEvent)
+    if (was_reading) {
+        update(contentsRect());  // its colour changes even where its text does not
+    }
 }
 
 void ReadoutLabel::set_indent(int indent, int trailing) {
@@ -1215,6 +1265,11 @@ void ReadoutLabel::paintEvent(QPaintEvent* /*event*/) {
     QPainter painter(this);
     QStyleOption option;
     option.initFrom(this);
+    // A reading in the readouts' colour (set_readout_text).
+    if (isEnabled() && !hint_) {
+        option.palette.setColor(option.palette.currentColorGroup(), QPalette::WindowText,
+                                readout_text_colour(option.palette));
+    }
     const int flags = alignment() | (right_to_left_ ? Qt::TextForceRightToLeft : Qt::TextForceLeftToRight);
     style()->drawItemText(&painter, text_rect(), flags, option.palette, isEnabled(), text_, foregroundRole());
 }

@@ -132,7 +132,7 @@ struct MetricCurve {
     std::vector<Other> others;
 };
 
-// How the readout over the graph is shown (Settings > Appearance > Graphs:
+// How the readout over the graph is shown (Settings > Appearance > Readout:
 // Settings' graph_readout, graph_readout_corner and graph_readout_flip).
 struct ReadoutStyle {
     enum class Corner { upper_left, upper_right, lower_left, lower_right };
@@ -432,7 +432,7 @@ public:
     // A run's look on the graphs (its video's: VideoColors), for the other
     // tabs that draw it (Worst Frames).
     VideoLook look_of(const ComparisonResult& result);
-    // The readout's mode and place, on every page (Settings > Appearance > Graphs).
+    // The readout's mode and place, on every page (Settings > Appearance > Readout).
     void set_readout_style(const ReadoutStyle& style);
     // The frames highlighted (Highlight range), the Worst Frames tab's too;
     // nothing: none.

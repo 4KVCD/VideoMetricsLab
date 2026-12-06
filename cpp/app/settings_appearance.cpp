@@ -1,6 +1,8 @@
 // Settings > Appearance: the accent (the system's, a preset, or a colour of
-// one's own), and light or dark and their looks (theme.h); and Graphs: how
-// Metric Graphs' readout is shown (graph_panel.h, ReadoutStyle).
+// one's own), and light or dark and their looks (theme.h); Readout: how
+// Metric Graphs' readout is shown (graph_panel.h, ReadoutStyle) and every
+// readout's text colour (widgets.h, ReadoutText); and Graphs: the videos'
+// lines.
 #include <QAbstractButton>
 #include <QApplication>
 #include <QButtonGroup>
@@ -11,13 +13,16 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPainter>
 #include <QPalette>
+#include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <optional>
@@ -27,6 +32,7 @@
 #include "app_dialog.h"
 #include "settings_panel.h"
 #include "theme.h"
+#include "widgets.h"
 
 namespace vml::app {
 
@@ -244,17 +250,18 @@ QWidget* SettingsPanel::build_appearance_page() {
     grid->addWidget(footnote, 3, 1);
     page_layout->addWidget(look_box);
 
-    // Graphs: Metric Graphs' readout, the panel over the graph that reads
-    // the frame under the pointer.
-    auto* graphs_box = new QGroupBox(app::tr("Graphs"));
-    graphs_box->setObjectName("graphsBox");
-    auto* graphs_grid = new QGridLayout(graphs_box);
-    graphs_grid->setHorizontalSpacing(20);
-    graphs_grid->setVerticalSpacing(14);
-    graphs_grid->setColumnMinimumWidth(0, 180);
-    graphs_grid->setColumnStretch(1, 1);
-    graphs_grid->addWidget(row_name(app::tr("Readout")), 0, 0);
-    graphs_grid->addLayout(
+    // Readout: Metric Graphs' readout, the panel over the graph that reads
+    // the frame under the pointer, and the colour of every readout's text
+    // (the Bitrate Viewer's too).
+    auto* readout_box = new QGroupBox(app::tr("Readout"));
+    readout_box->setObjectName("readoutGroup");
+    auto* readout_grid = new QGridLayout(readout_box);
+    readout_grid->setHorizontalSpacing(20);
+    readout_grid->setVerticalSpacing(14);
+    readout_grid->setColumnMinimumWidth(0, 180);
+    readout_grid->setColumnStretch(1, 1);
+    readout_grid->addWidget(row_name(app::tr("Shows")), 0, 0);
+    readout_grid->addLayout(
         segments("readoutModes", readout_mode_buttons,
                  {
                      {app::tr("Every metric"), "full",
@@ -264,16 +271,16 @@ QWidget* SettingsPanel::build_appearance_page() {
                  },
                  settings_.graph_readout, false, app::tr("Metric Graphs' readout")),
         0, 1);
-    graphs_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
-    graphs_grid->addLayout(segments("readoutCorners", readout_corner_buttons,
-                                    {
-                                        {app::tr("Upper left"), "upper_left", QString()},
-                                        {app::tr("Upper right"), "upper_right", QString()},
-                                        {app::tr("Lower left"), "lower_left", QString()},
-                                        {app::tr("Lower right"), "lower_right", QString()},
-                                    },
-                                    settings_.graph_readout_corner, false, app::tr("The readout's corner")),
-                           1, 1);
+    readout_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
+    readout_grid->addLayout(segments("readoutCorners", readout_corner_buttons,
+                                     {
+                                         {app::tr("Upper left"), "upper_left", QString()},
+                                         {app::tr("Upper right"), "upper_right", QString()},
+                                         {app::tr("Lower left"), "lower_left", QString()},
+                                         {app::tr("Lower right"), "lower_right", QString()},
+                                     },
+                                     settings_.graph_readout_corner, false, app::tr("The readout's corner")),
+                            1, 1);
     readout_flip = new QCheckBox(app::tr("Move out of the way while the pointer is over it"));
     readout_flip->setObjectName("readoutFlip");
     readout_flip->setToolTip(app::tr("While the pointer is over the readout, it moves to the graph's other side, or "
@@ -281,11 +288,59 @@ QWidget* SettingsPanel::build_appearance_page() {
                                      "be read. It comes back when the pointer leaves."));
     readout_flip->setChecked(settings_.graph_readout_flip);
     connect(readout_flip, &QCheckBox::toggled, this, [this] { on_edited(); });
-    graphs_grid->addWidget(readout_flip, 2, 1);
-    // The videos' lines: their colours, given in the Videos list's order and
-    // dashed past the palette's, and their width. Each video's own, picked
-    // on its square in Metric Graphs or the Bitrate Viewer, wins.
-    graphs_grid->addWidget(row_name(app::tr("Colors")), 3, 0);
+    readout_grid->addWidget(readout_flip, 2, 1);
+    // The text's colour: the window's text colour, the accent in use, or one
+    // picked on the button beside the choices (kept while another is chosen).
+    readout_grid->addWidget(row_name(app::tr("Text color")), 3, 0);
+    QBoxLayout* text_line =
+        segments("readoutTextColors", readout_text_buttons,
+                 {
+                     {app::tr("Default"), "default", app::tr("The window's text color.")},
+                     {app::tr("Accent"), "accent", app::tr("The accent in use, as Theme and accent sets it.")},
+                     {app::tr("Custom"), "custom", app::tr("A color of your own, picked on the button beside.")},
+                 },
+                 readout_text_of(settings_.readout_text, settings_.readout_text_custom).kind ==
+                         ReadoutText::Kind::standard
+                     ? std::string("default")
+                     : settings_.readout_text,
+                 false, app::tr("The readouts' text color"));
+    readout_custom_value = QString::fromStdString(settings_.readout_text_custom).toLower();
+    readout_custom_button = new QPushButton;
+    readout_custom_button->setObjectName("readoutCustomColor");
+    readout_custom_button->setAccessibleName(app::tr("The readouts' own text color"));
+    readout_custom_button->setToolTip(app::tr("Pick the readouts' own text color: Custom uses it."));
+    connect(readout_custom_button, &QPushButton::clicked, this, [this] { choose_readout_colour(false); });
+    text_line->insertSpacing(1, theme::scaled(8));  // apart from the choices: not a fourth one
+    text_line->insertWidget(2, readout_custom_button);
+    show_readout_custom();
+    readout_grid->addLayout(text_line, 3, 1);
+    auto* readout_note = new QLabel(app::tr("The text color is every readout's: Metric Graphs' and the Bitrate "
+                                            "Viewer's. Windows' contrast theme keeps its own colors."));
+    readout_note->setWordWrap(true);
+    theme::style(readout_note, "color: {muted};");
+    readout_grid->addWidget(readout_note, 4, 1);
+    connect(readout_text_buttons, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
+        // Custom with no colour picked yet (or none that reads): one picked now.
+        if (button->property("value").toString() == "custom" &&
+            readout_text_of("custom", readout_custom_value.toStdString()).kind != ReadoutText::Kind::custom) {
+            choose_readout_colour(true);
+            return;
+        }
+        on_edited();
+    });
+    page_layout->addWidget(readout_box);
+
+    // Graphs: the videos' lines: their colours, given in the Videos list's
+    // order and dashed past the palette's, and their width. Each video's own,
+    // picked on its square in Metric Graphs or the Bitrate Viewer, wins.
+    auto* graphs_box = new QGroupBox(app::tr("Graphs"));
+    graphs_box->setObjectName("graphsBox");
+    auto* graphs_grid = new QGridLayout(graphs_box);
+    graphs_grid->setHorizontalSpacing(20);
+    graphs_grid->setVerticalSpacing(14);
+    graphs_grid->setColumnMinimumWidth(0, 180);
+    graphs_grid->setColumnStretch(1, 1);
+    graphs_grid->addWidget(row_name(app::tr("Colors")), 0, 0);
     graphs_grid->addLayout(
         segments("graphPalettes", palette_buttons,
                  {
@@ -298,8 +353,8 @@ QWidget* SettingsPanel::build_appearance_page() {
                               "dash-dotted.")},
                  },
                  settings_.graph_palette, false, app::tr("The videos' colors")),
-        3, 1);
-    graphs_grid->addWidget(row_name(app::tr("Line width")), 4, 0);
+        0, 1);
+    graphs_grid->addWidget(row_name(app::tr("Line width")), 1, 0);
     graphs_grid->addLayout(segments("graphLineWidths", line_width_buttons,
                                     {
                                         {app::tr("Thin"), "thin", QString()},
@@ -307,13 +362,13 @@ QWidget* SettingsPanel::build_appearance_page() {
                                         {app::tr("Thick"), "thick", QString()},
                                     },
                                     settings_.graph_line_width, false, app::tr("The lines' width")),
-                           4, 1);
+                           1, 1);
     auto* graphs_note = new QLabel(app::tr("Exported graphs draw their lines as set here; they have no readout. "
                                            "A video's own color or line: click its square in Metric Graphs or the "
                                            "Bitrate Viewer."));
     graphs_note->setWordWrap(true);
     theme::style(graphs_note, "color: {muted};");
-    graphs_grid->addWidget(graphs_note, 5, 1);
+    graphs_grid->addWidget(graphs_note, 2, 1);
     for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons, palette_buttons, line_width_buttons}) {
         connect(group, &QButtonGroup::buttonClicked, this, [this] { on_edited(); });
     }
@@ -341,8 +396,65 @@ void SettingsPanel::show_readout_settings() {
     tick(readout_corner_buttons, settings_.graph_readout_corner);
     tick(palette_buttons, settings_.graph_palette);
     tick(line_width_buttons, settings_.graph_line_width);
+    // "custom" with no colour is the default, as the readouts take it.
+    const bool known = readout_text_of(settings_.readout_text, settings_.readout_text_custom).kind !=
+                       ReadoutText::Kind::standard;
+    tick(readout_text_buttons, known ? settings_.readout_text : std::string("default"));
+    readout_custom_value = QString::fromStdString(settings_.readout_text_custom).toLower();
+    show_readout_custom();
     const QSignalBlocker quiet(readout_flip);
     readout_flip->setChecked(settings_.graph_readout_flip);
+}
+
+void SettingsPanel::show_readout_custom() {
+    // Its swatch and code, or, with none picked yet, what it does.
+    const ReadoutText custom = readout_text_of("custom", readout_custom_value.toStdString());
+    if (custom.kind != ReadoutText::Kind::custom) {
+        readout_custom_button->setIcon(QIcon());
+        readout_custom_button->setText(app::tr("Pick a color..."));
+        readout_custom_button->setAccessibleDescription(QString());
+        return;
+    }
+    const int side = theme::scaled(14);
+    QPixmap swatch(side, side);
+    swatch.fill(custom.custom);
+    QPainter painter(&swatch);
+    painter.setPen(QColor(128, 128, 128));
+    painter.drawRect(0, 0, side - 1, side - 1);
+    painter.end();
+    readout_custom_button->setIcon(QIcon(swatch));
+    readout_custom_button->setText(custom.custom.name().toUpper());
+    readout_custom_button->setAccessibleDescription(custom.custom.name().toUpper());  // its name replaces the text
+}
+
+void SettingsPanel::choose_readout_colour(bool from_choice) {
+    // Starts at the colour picked before, else the readouts' colour now.
+    const ReadoutText picked = readout_text_of("custom", readout_custom_value.toStdString());
+    const QColor start =
+        picked.kind == ReadoutText::Kind::custom ? picked.custom : readout_text_colour(readout_custom_button->palette());
+    const ColorChoice choice = choose_color(this, app::tr("Readout text color"), start);
+    if (choice.outcome != ColorChoice::Outcome::chosen) {
+        if (from_choice) {
+            show_readout_settings();  // Custom left unticked: the choice before it
+            // The focus with the tick: on the unticked Custom, the arrows
+            // would only move it, not choose. Queued: the window takes its
+            // focus back as the dialog's close is handled, after this.
+            QTimer::singleShot(0, this, [this] {
+                if (QAbstractButton* ticked = readout_text_buttons->checkedButton()) {
+                    ticked->setFocus(Qt::OtherFocusReason);
+                }
+            });
+        }
+        return;
+    }
+    readout_custom_value = choice.color.name();
+    show_readout_custom();
+    for (QAbstractButton* button : readout_text_buttons->buttons()) {
+        if (button->property("value").toString() == "custom") {
+            button->setChecked(true);  // the colour picked is the one used
+        }
+    }
+    on_edited();
 }
 
 void SettingsPanel::name_system_accent() {

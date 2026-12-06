@@ -1873,7 +1873,18 @@
   "Thick": "粗",
   "The lines' width": "线条宽度",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "导出的图表按此处的设置绘制线条，且不含读数面板。单个视频的颜色或线型：在指标图表或码率查看器中单击其方块。",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最差帧至少保留一个条件：没有条件，就没有帧是弱的。"
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "最差帧至少保留一个条件：没有条件，就没有帧是弱的。",
+  "Shows": "显示内容",
+  "Text color": "文字颜色",
+  "The window's text color.": "窗口的文字颜色。",
+  "The accent in use, as Theme and accent sets it.": "由主题和强调色设置的当前强调色。",
+  "A color of your own, picked on the button beside.": "用旁边的按钮选取的自选颜色。",
+  "The readouts' text color": "读数面板的文字颜色",
+  "The readouts' own text color": "读数面板自己的文字颜色",
+  "Pick the readouts' own text color: Custom uses it.": "选取读数面板自己的文字颜色：选择自定义时使用。",
+  "Pick a color...": "选取颜色...",
+  "Readout text color": "读数面板文字颜色",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "文字颜色适用于所有读数面板：指标图表的和码率查看器的。Windows 的对比度主题保留自己的颜色。"
  },
  "plurals": {
   "{count} more video not shown": ["另有 {count} 个视频未显示"],

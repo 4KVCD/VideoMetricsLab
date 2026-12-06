@@ -991,7 +991,8 @@ void SettingsPanel::show_settings(const std::set<std::string>& changed) {
     if (changed.contains("confirm_close_during_run")) {
         show_confirm_close();
     }
-    if (changed_any(changed, graph_readout_keys) || changed_any(changed, graph_line_keys)) {
+    if (changed_any(changed, graph_readout_keys) || changed_any(changed, graph_line_keys) ||
+        changed_any(changed, readout_text_keys)) {
         show_readout_settings();
     }
     for (const std::string& key : changed) {
@@ -1911,6 +1912,8 @@ void SettingsPanel::read_controls() {
     settings_.graph_readout_corner =
         readout_corner_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.graph_readout_flip = readout_flip->isChecked();
+    settings_.readout_text = readout_text_buttons->checkedButton()->property("value").toString().toStdString();
+    settings_.readout_text_custom = readout_custom_value.toStdString();
     settings_.graph_palette = palette_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.graph_line_width = line_width_buttons->checkedButton()->property("value").toString().toStdString();
     settings_.video_names = video_names->currentData().toString().toStdString();

@@ -9,6 +9,7 @@
 // line kept away, an image to export.
 #include "dev_tools.h"
 #include "graph_panel.h"
+#include "theme.h"
 #include "fake_hosts.h"
 #include "keyboard.h"
 #include "vml/time_format.h"
@@ -640,7 +641,7 @@ TEST_F(GraphPanelTest, TheReadoutPairsTheLinesByFrame) {
     EXPECT_FALSE(readout(vmaf).contains(QStringLiteral("Δ"))) << readout(vmaf).toStdString();
 }
 
-// Settings > Appearance > Graphs: the compact readout gives the metric shown
+// Settings > Appearance > Readout: the compact readout gives the metric shown
 // alone (the time once, then each line's frame and score); the panel sits in
 // the corner asked for; with flipping on, it moves to the other side while
 // the pointer is over its own place, and back after. A readout not shown
@@ -801,6 +802,30 @@ TEST_F(GraphPanelTest, TheEleventhVideoIsDashedOnTheGraphAndInItsExport) {
     // A look picked by hand: the line, and the export, follow at once.
     colors.pick(paths[1], std::nullopt, LineDash::dotted);
     EXPECT_EQ(std::get<1>(export_table_of(panel).second[1]).dash, LineDash::dotted);
+}
+
+// Settings > Appearance > Readout's text colour: read from the settings (an
+// unknown choice, or "custom" without a "#rrggbb", is the default), and the
+// colour every readout's text is then drawn in: the window's text colour, the
+// accent in use, or the colour picked.
+TEST_F(GraphPanelTest, TheReadoutsTextColor) {
+    using Kind = ReadoutText::Kind;
+    EXPECT_EQ(readout_text_of("accent", "#123456").kind, Kind::accent);
+    EXPECT_EQ(readout_text_of("custom", "#12ab34"), (ReadoutText{.kind = Kind::custom, .custom = QColor("#12ab34")}));
+    EXPECT_EQ(readout_text_of("custom", "").kind, Kind::standard);
+    EXPECT_EQ(readout_text_of("custom", "red").kind, Kind::standard);
+    EXPECT_EQ(readout_text_of("custom", "#12ab3").kind, Kind::standard);
+    EXPECT_EQ(readout_text_of("purple", "#12ab34").kind, Kind::standard);
+
+    QPalette palette;
+    palette.setColor(QPalette::WindowText, QColor("#010203"));
+    EXPECT_EQ(readout_text_colour(palette), QColor("#010203"));
+    set_readout_text({.kind = Kind::accent});
+    EXPECT_EQ(readout_text_colour(palette), theme::accent_shown());
+    set_readout_text({.kind = Kind::custom, .custom = QColor("#12ab34")});
+    EXPECT_EQ(readout_text_colour(palette), QColor("#12ab34"));
+    set_readout_text({});
+    EXPECT_EQ(readout_text_colour(palette), QColor("#010203"));
 }
 
 // A page built after the readout's style was set (each metric's page is made

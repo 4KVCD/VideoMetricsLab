@@ -1873,7 +1873,18 @@
   "Thick": "Gruba",
   "The lines' width": "Grubość linii",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Eksportowane wykresy rysują linie tak, jak ustawiono tutaj; nie mają odczytu. Własny kolor lub linia wideo: kliknij jego kwadrat w Wykresach metryk lub w Przeglądarce bitrate.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Najgorsze klatki zachowują co najmniej jeden warunek: bez niego żadna klatka nie jest słaba."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Najgorsze klatki zachowują co najmniej jeden warunek: bez niego żadna klatka nie jest słaba.",
+  "Shows": "Pokazuje",
+  "Text color": "Kolor tekstu",
+  "The window's text color.": "Kolor tekstu okna.",
+  "The accent in use, as Theme and accent sets it.": "Używany akcent, tak jak ustawia go Motyw i akcent.",
+  "A color of your own, picked on the button beside.": "Własny kolor, wybrany przyciskiem obok.",
+  "The readouts' text color": "Kolor tekstu odczytów",
+  "The readouts' own text color": "Własny kolor tekstu odczytów",
+  "Pick the readouts' own text color: Custom uses it.": "Wybierz własny kolor tekstu odczytów: używa go opcja Niestandardowy.",
+  "Pick a color...": "Wybierz kolor...",
+  "Readout text color": "Kolor tekstu odczytu",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Kolor tekstu dotyczy każdego odczytu: Wykresów metryk i Przeglądarki bitrate. Motyw kontrastowy Windows zachowuje własne kolory."
  },
  "plurals": {
   "{count} more video not shown": ["Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazane", "Jeszcze {count} wideo niepokazanych"],
