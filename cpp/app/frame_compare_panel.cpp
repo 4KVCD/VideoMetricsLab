@@ -1399,7 +1399,13 @@ bool FrameComparePanel::on_video_mouse(QObject* watched, QEvent* event) {
         return false;
     }
     case QEvent::MouseButtonDblClick:
-        if (static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+        if (const auto* mouse = static_cast<QMouseEvent*>(event); mouse->button() == Qt::LeftButton) {
+            if (action_for_gesture("double_click").empty()) {
+                // Nothing on the double-click: it is the second click's
+                // press (Qt sends no press for it), so its release clicks.
+                click_from_ = mouse->globalPosition().toPoint();
+                return false;
+            }
             click_timer_.stop();  // not a click as well
             click_from_.reset();
             if (source_shown_by_click_) {

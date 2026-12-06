@@ -239,7 +239,7 @@ void MainWindow::on_cache_lookup_finished(bool was_current) {
     on_lane_probed();
     if (run_waits_for_saved_scores_ && !lookups_.looking_up()) {
         stop_waiting_for_saved_scores();
-        on_run_clicked();  // the rows' saved scores are in: the run asked for starts
+        on_run_clicked(false);  // the rows' saved scores are in: the run asked for starts
     }
     if (was_current && !lookups_.looking_up()) {
         start_stream_check();  // after the others, and not before a run

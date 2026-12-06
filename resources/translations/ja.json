@@ -1673,6 +1673,7 @@
   "Import profiles": "プロファイルをインポート",
   "Import settings": "設定をインポート",
   "This file can't be imported.": "このファイルはインポートできません。",
+  "Settings can't be imported now.": "現在、設定をインポートできません。",
   "Replace these settings with the file's?": "これらの設定をファイルの設定で置き換えますか？",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "すべて含むエクスポートです：そのフォルダー、FFmpeg のフォルダー、GPU、ウィンドウもこの PC のものを置き換えます。",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "PC 固有の項目を除くエクスポートです：この PC のフォルダー、FFmpeg のフォルダー、GPU、ウィンドウはそのままです。",

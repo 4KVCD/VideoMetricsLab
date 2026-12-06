@@ -1673,6 +1673,7 @@
   "Import profiles": "Profielen importeren",
   "Import settings": "Instellingen importeren",
   "This file can't be imported.": "Dit bestand kan niet worden geïmporteerd.",
+  "Settings can't be imported now.": "De instellingen kunnen nu niet worden geïmporteerd.",
   "Replace these settings with the file's?": "Deze instellingen vervangen door die van het bestand?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Een volledige export: de mappen, de FFmpeg-map, de GPU en het venster daarin vervangen ook die van deze pc.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Een opgeschoonde export: de mappen, de FFmpeg-map, de GPU en het venster van deze pc blijven zoals ze zijn.",

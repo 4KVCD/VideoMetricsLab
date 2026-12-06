@@ -1673,6 +1673,7 @@
   "Import profiles": "프로필 가져오기",
   "Import settings": "설정 가져오기",
   "This file can't be imported.": "이 파일은 가져올 수 없습니다.",
+  "Settings can't be imported now.": "지금은 설정을 가져올 수 없습니다.",
   "Replace these settings with the file's?": "이 설정을 파일의 설정으로 바꿀까요?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "전체 내보내기입니다: 그 폴더, FFmpeg 폴더, GPU, 창도 이 PC의 것을 바꿉니다.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "PC 정보 제외 내보내기입니다: 이 PC의 폴더, FFmpeg 폴더, GPU, 창은 그대로 유지됩니다.",

@@ -488,8 +488,9 @@ void MainWindow::export_automatically(const RowData& row_data) {
         return;
     }
     // In the export folder where chosen and set; else beside the test video.
-    const std::filesystem::path folder = settings_.after_run_place == "folder" && !settings_.export_dir.empty()
-                                             ? platform::path_from_text(settings_.export_dir)
+    const QString chosen = export_folder_in_use(settings_.export_dir);
+    const std::filesystem::path folder = settings_.after_run_place == "folder" && !chosen.isEmpty()
+                                             ? path_of(chosen)
                                              : row_data.path.parent_path();
     exports_->save(exports_->plan(
                        {*video}, rows_.reference()->path,

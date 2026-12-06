@@ -92,6 +92,12 @@ std::optional<QString> ask_graph_title(const Dialogs& dialogs, const QString& ca
 // relative one typed there is taken (typed_folder): the user's Documents.
 std::filesystem::path default_export_folder();
 
+// Settings' Export folder (`export_dir`) as it is used and shown, taken as
+// the box takes one typed (typed_folder): a relative or quoted one already
+// in settings.json (by hand, an older version, an import) went to the
+// folder the app was started in, or failed. Blank: empty.
+QString export_folder_in_use(const std::string& export_dir);
+
 // The real dialogs, over `parent`. `export_dir` gives Settings' Export
 // folder, read at each export (none, or blank: default_export_folder).
 Dialogs standard_dialogs(QWidget* parent, std::function<std::string()> export_dir = {});

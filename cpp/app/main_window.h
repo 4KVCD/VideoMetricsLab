@@ -879,7 +879,9 @@ private:
     enum class RunHold { none, paused, message };
 
     std::vector<int> checked_rows() const;
-    void on_run_clicked();
+    // asked: Calculate metrics clicked or F5 pressed; false for a run that
+    // waited and now starts by itself (the reference box is not read then).
+    void on_run_clicked(bool asked);
     // on_run_clicked's parts.
     bool ready_to_run(const std::vector<int>& checked);
     void show_already_scored(const std::vector<int>& checked, long long count);

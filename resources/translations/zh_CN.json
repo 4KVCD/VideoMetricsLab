@@ -1673,6 +1673,7 @@
   "Import profiles": "导入方案",
   "Import settings": "导入设置",
   "This file can't be imported.": "无法导入此文件。",
+  "Settings can't be imported now.": "现在无法导入设置。",
   "Replace these settings with the file's?": "要用文件中的设置替换这些设置吗？",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "完整导出：其中的文件夹、FFmpeg 的文件夹、GPU 和窗口也会替换这台电脑的。",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "不含本机设置的导出：这台电脑的文件夹、FFmpeg 的文件夹、GPU 和窗口保持不变。",

@@ -128,19 +128,21 @@ std::vector<int> MainWindow::checked_rows() const {
     return rows;
 }
 
-void MainWindow::on_run_clicked() {
+void MainWindow::on_run_clicked(bool asked) {
     if (run_ != nullptr) {
         return;
     }
     // What is still being typed (F5 leaves the focus where it is) is taken
     // before anything is read for the run: the rows' leads, Settings' two
     // folders the run uses, and a reference path, read as Enter reads it (the
-    // run then waits for its reading: wait_for_reads).
+    // run then waits for its reading: wait_for_reads). Not the path at a
+    // start by itself (a run that waited): it may be half typed since, and
+    // would drop the run asked for and the typing with it.
     options_panel_->commit_typed_values();
     if (settings_panel_ != nullptr) {
         settings_panel_->commit_typed_folders();
     }
-    if (source_edit_->isModified() && !on_source_path_entered(true)) {
+    if (asked && source_edit_->isModified() && !on_source_path_entered(true)) {
         return;  // no such file: said, and the run asked with it not started
     }
     if (!refused_note_.isEmpty()) {  // asked again: said again if still so (confirm_skipping)
@@ -292,7 +294,7 @@ void MainWindow::reads_progressed() {
         return;
     }
     stop_waiting_for_reads();
-    on_run_clicked();
+    on_run_clicked(false);
 }
 
 void MainWindow::stop_waiting_for_reads() {
@@ -841,7 +843,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
         gpu_check_watcher_ = new QFutureWatcher<void>(this);
         connect(gpu_check_watcher_, &QFutureWatcher<void>::finished, this, [this] {
             stop_waiting_for_gpu_checks();
-            on_run_clicked();
+            on_run_clicked(false);
         });
         gpu_check_watcher_->setFuture(QtConcurrent::run([checks] { run_gpu_checks(checks); }));
     }

@@ -1673,6 +1673,7 @@
   "Import profiles": "Profilleri içe aktar",
   "Import settings": "Ayarları içe aktar",
   "This file can't be imported.": "Bu dosya içe aktarılamıyor.",
+  "Settings can't be imported now.": "Ayarlar şu anda içe aktarılamıyor.",
   "Replace these settings with the file's?": "Bu ayarlar dosyadakilerle değiştirilsin mi?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Tam dışa aktarma: klasörleri, FFmpeg klasörü, GPU'su ve penceresi bu bilgisayarınkileri de değiştirir.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Temizlenmiş dışa aktarma: bu bilgisayarın klasörleri, FFmpeg klasörü, GPU'su ve penceresi olduğu gibi kalır.",

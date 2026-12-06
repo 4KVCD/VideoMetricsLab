@@ -76,16 +76,11 @@ ShortcutsDialog::ShortcutsDialog(QWidget* parent, bool show_all)
     });
     layout->addWidget(show_all_, 0, Qt::AlignLeading);
     layout->addSpacing(8);
-    grid_ = new QGridLayout;
-    grid_->setHorizontalSpacing(24);
-    grid_->setColumnStretch(1, 1);
-    grid_->setColumnStretch(4, 1);
-    grid_->setColumnMinimumWidth(2, 16);  // between the sides
     // In a scroll area, sized to the list up to what the screen has room for
     // (fit_to_screen): at a large text size (Windows' Text size at 200%) on a
-    // small screen, the list scrolls rather than going off it.
+    // small screen, the list scrolls rather than going off it. The grid is
+    // made by fill().
     auto* content = new QWidget;
-    content->setLayout(grid_);
     scroll_ = new QScrollArea;
     scroll_->setWidget(content);
     scroll_->setWidgetResizable(true);
@@ -200,10 +195,22 @@ QString ShortcutsDialog::heading() const {
 }
 
 void ShortcutsDialog::fill() {
-    while (QLayoutItem* item = grid_->takeAt(0)) {
-        delete item->widget();
-        delete item;
+    // A new grid each time: a grid's rows never go (takeAt leaves them, with
+    // their minimum heights), so a shorter list after a longer one (Show all
+    // tabs cleared, a tab with fewer keys) kept the longer one's 8 px gap
+    // rows past its last row, blank space at the bottom.
+    if (grid_ != nullptr) {
+        while (QLayoutItem* item = grid_->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        delete grid_;
     }
+    grid_ = new QGridLayout(scroll_->widget());
+    grid_->setHorizontalSpacing(24);
+    grid_->setColumnStretch(1, 1);
+    grid_->setColumnStretch(4, 1);
+    grid_->setColumnMinimumWidth(2, 16);  // between the sides
     rows_[0] = rows_[1] = 0;
     // The groups that work anywhere, then the tab's own (all of them for Show
     // all tabs), in key_groups()' order. Each group's actions with keys

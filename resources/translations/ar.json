@@ -1673,6 +1673,7 @@
   "Import profiles": "استيراد ملفات التعريف",
   "Import settings": "استيراد الإعدادات",
   "This file can't be imported.": "لا يمكن استيراد هذا الملف.",
+  "Settings can't be imported now.": "لا يمكن استيراد الإعدادات الآن.",
   "Replace these settings with the file's?": "هل تريد استبدال هذه الإعدادات بإعدادات الملف؟",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "تصدير كامل: مجلداته ومجلد FFmpeg وGPU والنافذة تحلّ محل ما في هذا الكمبيوتر أيضًا.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "تصدير منقّح: مجلدات هذا الكمبيوتر ومجلد FFmpeg وGPU والنافذة تبقى كما هي.",

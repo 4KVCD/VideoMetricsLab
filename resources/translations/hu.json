@@ -1673,6 +1673,7 @@
   "Import profiles": "Profilok importálása",
   "Import settings": "Beállítások importálása",
   "This file can't be imported.": "Ez a fájl nem importálható.",
+  "Settings can't be imported now.": "A beállítások most nem importálhatók.",
   "Replace these settings with the file's?": "Lecseréli ezeket a beállításokat a fájléira?",
   "A complete export: its folders, FFmpeg's folder, GPU and window replace this PC's too.": "Teljes export: a mappái, az FFmpeg mappája, a GPU és az ablak e gépéit is lecserélik.",
   "A scrubbed export: this PC's folders, FFmpeg's folder, GPU and window stay as they are.": "Tisztított export: e gép mappái, az FFmpeg mappája, a GPU és az ablak változatlanok maradnak.",
