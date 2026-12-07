@@ -209,8 +209,9 @@ protected:
     // line's points read out as the pointer is (hovered), the view zoomed and
     // panned, and the right-click menu at the cursor.
     void keyPressEvent(QKeyEvent* event) override;
-    // The menu key and Shift+F10 (Windows sends them as a context menu
-    // event, at the chart's middle): the right-click menu at the cursor.
+    // The menu key and Shift+F10 (sent as a context menu event, at the
+    // chart's middle: by Windows, and elsewhere by keyboard.cpp for
+    // Shift+F10): the right-click menu at the cursor.
     bool event(QEvent* event) override;
 
 private:

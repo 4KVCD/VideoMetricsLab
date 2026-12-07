@@ -2,6 +2,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMenu>
 #include <QPainter>
@@ -220,6 +221,11 @@ protected:
             if (shown() && press_with_enter(*key)) {
                 return true;
             }
+#ifndef Q_OS_WIN
+            if (open_menu_with_shift_f10(*key)) {
+                return true;
+            }
+#endif
             break;
         }
         case QEvent::MouseButtonPress:
@@ -373,6 +379,25 @@ private:
             chosen_ = place;
         }
         update_rings();
+    }
+
+    // Shift+F10 opens the focused control's context menu, as the menu key
+    // does (the graphs', the tables', the Save buttons'). Windows sends the
+    // keys as a context menu event of its own; Qt on other systems makes one
+    // from the menu key only, which a Mac keyboard does not have. So the
+    // event is sent here, placed where Qt places a keyboard menu: at the
+    // control's text cursor, or its middle. On its way up the parents as any
+    // context menu event is, to the first that has a menu.
+    static bool open_menu_with_shift_f10(const QKeyEvent& key) {
+        QWidget* focus = QApplication::focusWidget();
+        if (key.key() != Qt::Key_F10 || (key.modifiers() & ~Qt::KeypadModifier) != Qt::ShiftModifier ||
+            key.isAutoRepeat() || focus == nullptr) {
+            return false;
+        }
+        const QPoint at = focus->inputMethodQuery(Qt::ImCursorRectangle).toRect().center();
+        QContextMenuEvent menu(QContextMenuEvent::Keyboard, at, focus->mapToGlobal(at), key.modifiers());
+        QApplication::sendEvent(focus, &menu);
+        return true;
     }
 
     // Enter on a focused button presses it, as Space does, in a dialog too
