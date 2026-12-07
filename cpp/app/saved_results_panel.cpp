@@ -1220,6 +1220,9 @@ void SavedResultsPanel::relocate_files() {
     }
     RelocateDialog dialog(this, base(), suggested,
                           [this](const std::filesystem::path& folder) {
+                              if (!run_active_) {
+                                  return false;  // nothing locked: no search of the list for each plan row
+                              }
                               // One not listed yet (saved by the run since the list was read) by its folder alone.
                               const auto found = std::find_if(list_.begin(), list_.end(), [&folder](const auto& saved) {
                                   return saved.folder == folder;
