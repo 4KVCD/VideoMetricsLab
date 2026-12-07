@@ -678,7 +678,7 @@ TEST(PerceptualRouting, APassWhoseInputFailedIsMadeOnceMore) {
     EXPECT_EQ(attempts, 2);
     EXPECT_TRUE(output.metrics.has("cvvdp"));
     EXPECT_EQ(statuses, (std::vector<std::string>{
-                            "Reading the videos failed (FFmpeg ended partway through a frame.); trying again\xE2\x80\xA6"}));
+                            "Reading the videos failed (FFmpeg ended partway through a frame); trying again\xE2\x80\xA6"}));
     attempts = 0;
     EXPECT_THROW(remade_vship_pass(pass(2, input_error), on_status, CancelToken()), VshipInputError);
     EXPECT_EQ(attempts, 2);

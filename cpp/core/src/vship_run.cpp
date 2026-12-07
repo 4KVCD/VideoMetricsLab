@@ -2571,7 +2571,8 @@ private:
         logger.warning("Vship-fast failed (" + std::string(error.what()) + "); calculating " +
                        metric_labels(keys, ", ") + " with Vship 5.1.2");
         if (hooks_.on_status) {
-            hooks_.on_status({"VideoMetricsLab's own Vship failed (" + std::string(error.what()) + "); calculating " +
+            hooks_.on_status({"VideoMetricsLab's own Vship failed (" + std::string(without_full_stop(error.what())) +
+                                  "); calculating " +
                                   metric_labels(keys, " and ") + " with stock Vship\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});
         }
@@ -2611,7 +2612,7 @@ private:
             gpu_only_.empty() ? PerceptualFailures{}
                               : gpu_only_failed(error.what(), false, passes != nullptr ? &passes->failures() : nullptr);
         if (hooks_.on_status) {
-            hooks_.on_status({"Vship GPU compute failed (" + std::string(error.what()) +
+            hooks_.on_status({"Vship GPU compute failed (" + std::string(without_full_stop(error.what())) +
                                   "); using CPU reference metrics\xE2\x80\xA6",
                               StatusKind::gpu_perceptual_failed});
         }
@@ -2727,7 +2728,8 @@ private:
         const auto failed_on_cpu = [&gpu_reasons](const std::string& key, const std::string& reason) {
             const std::string* gpu_reason = failure_of(gpu_reasons, key);
             return gpu_reason != nullptr
-                       ? "GPU scoring failed (" + *gpu_reason + "); the CPU retry failed too: " + reason
+                       ? "GPU scoring failed (" + std::string(without_full_stop(*gpu_reason)) +
+                             "); the CPU retry failed too: " + reason
                        : reason;
         };
         // The GPU pass has finished, so a CPU failure from here on fails only
@@ -2934,7 +2936,8 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
             }
             logger.warning(std::string("Vship pass: ") + error.what() + " It is made again.");
             if (on_status) {
-                on_status({"Reading the videos failed (" + std::string(error.what()) + "); trying again\xE2\x80\xA6"});
+                on_status({"Reading the videos failed (" + std::string(without_full_stop(error.what())) +
+                           "); trying again\xE2\x80\xA6"});
             }
             input_retried = true;
         } catch (const SeekRefused& error) {

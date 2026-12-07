@@ -2101,7 +2101,8 @@ std::vector<std::string> fallback_notes(const std::vector<std::pair<std::string,
     }
     std::vector<std::string> notes;
     for (const auto& [why, keys] : by_reason) {
-        notes.push_back("The GPU check failed (" + why + "); calculating " + metric_labels(keys, " and ") +
+        notes.push_back("The GPU check failed (" + std::string(without_full_stop(why)) + "); calculating " +
+                        metric_labels(keys, " and ") +
                         " on the CPU\xE2\x80\xA6");
     }
     return notes;

@@ -46,6 +46,10 @@ std::string_view python_strip(std::string_view text);
 // it off (the same whitespace as python_strip).
 std::string_view python_rstrip(std::string_view text);
 
+// `sentence` without its closing full stop and the white space at its end: an error worded as a sentence, put in
+// brackets inside another message ("Reading the videos failed (FFmpeg ended partway through a frame); trying again").
+std::string_view without_full_stop(std::string_view sentence);
+
 // The first `count` characters of UTF-8 text, as Python's text[:count].
 std::string first_characters(std::string_view text, std::size_t count);
 

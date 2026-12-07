@@ -302,7 +302,7 @@ void report_refused_write(const FfmpegOutcome& outcome, const HardwareDecoding& 
     if (on_status) {
         // Worded as Vship's retry (remade_vship_pass), which the window translates.
         on_status({"Reading the videos failed (FFmpeg ended partway through a " + side +
-                   " frame.); trying again\xE2\x80\xA6"});
+                   " frame); trying again\xE2\x80\xA6"});
     }
 }
 
@@ -1597,7 +1597,7 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
         }
         if (on_status) {
             on_status(
-                {metric_names(plan) + " in VideoMetricsLab failed (" + error.what() +
+                {metric_names(plan) + " in VideoMetricsLab failed (" + std::string(without_full_stop(error.what())) +
                  "); calculating them with FFmpeg…"});
         }
         return std::nullopt;
@@ -1719,7 +1719,8 @@ VmafOptions child_options(VmafOptions options) {
 }
 
 RunStatus gpu_decoding_off_status(const std::string& reason) {
-    return {"The GPU's video decoding failed (" + reason + "); the videos were decoded on the CPU\xE2\x80\xA6",
+    return {"The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
+                "); the videos were decoded on the CPU\xE2\x80\xA6",
             StatusKind::gpu_decoding_off};
 }
 
@@ -2377,7 +2378,7 @@ std::optional<RunScores> score_app_only_beside(const RunFrames& run, const VmafO
                 scored.emplace();  // it failed in the app, and FFmpeg cannot score them
                 for (const auto& [key, reason] : refused) {
                     scored->failed[key] = std::string(metric_definition(key).label) + " in VideoMetricsLab failed (" +
-                                          failure + "). " + reason;
+                                          std::string(without_full_stop(failure)) + "). " + reason;
                 }
             }
             in_app = !scored->frame.empty();

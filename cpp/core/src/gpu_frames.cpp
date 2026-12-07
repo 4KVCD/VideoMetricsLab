@@ -1178,7 +1178,8 @@ std::vector<unsigned char> configuration(const std::string& ffprobe, const std::
 
 std::string decoding_failed_status(const GpuDecodeFailedError& error, std::string_view instead) {
     const std::string what = error.backend() == software_decoder ? "Decoding in VideoMetricsLab" : "GPU decoding";
-    return what + " failed (" + error.what() + "); decoding " + std::string(instead) + " instead…";
+    return what + " failed (" + std::string(without_full_stop(error.what())) + "); decoding " + std::string(instead) +
+           " instead…";
 }
 
 namespace {

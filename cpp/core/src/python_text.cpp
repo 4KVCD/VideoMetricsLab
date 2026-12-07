@@ -249,6 +249,13 @@ std::string_view python_rstrip(std::string_view text) {
     return text;
 }
 
+std::string_view without_full_stop(std::string_view sentence) {
+    while (!sentence.empty() && (sentence.back() == '.' || is_python_space(sentence.back()))) {
+        sentence.remove_suffix(1);
+    }
+    return sentence;
+}
+
 std::string first_characters(std::string_view text, std::size_t count) {
     std::size_t seen = 0;
     for (std::size_t at = 0; at < text.size(); ++at) {
@@ -314,10 +321,7 @@ std::string python_os_error(const std::error_code& error, const std::filesystem:
     reason = error.message();
 #endif
     // Windows' text ends in a full stop, which Python leaves out.
-    while (!reason.empty() && (reason.back() == '.' || std::isspace(static_cast<unsigned char>(reason.back())))) {
-        reason.pop_back();
-    }
-    return prefix + reason + ": " + python_string_repr(platform::path_text(path));
+    return prefix + std::string(without_full_stop(reason)) + ": " + python_string_repr(platform::path_text(path));
 }
 
 std::vector<std::string_view> python_splitlines(std::string_view text) {
