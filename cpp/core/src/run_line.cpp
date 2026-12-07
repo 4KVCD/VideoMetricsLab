@@ -170,9 +170,23 @@ void add_gpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
         return;
     }
     if (task.state != "running" || !task.phase) {
-        add_under_way(units, task, passes.front(), "GPU");
-        for (std::size_t position = 1; position < passes.size(); ++position) {
-            units.push_back({"GPU", passes[position], "queued", &task});
+        // Its passes with scores for all their metrics are done (before a retry of the others, gpu_retry_alone),
+        // the first of the rest is under way, those after it queued. All scored (a retry of them all): from the first.
+        const auto scored = [&task](const std::vector<std::string>& group) {
+            return std::all_of(group.begin(), group.end(),
+                               [&task](const std::string& key) { return contains(task.done_keys, key); });
+        };
+        std::size_t first = static_cast<std::size_t>(std::find_if_not(passes.begin(), passes.end(), scored) -
+                                                     passes.begin());
+        first = first == passes.size() ? 0 : first;
+        for (std::size_t position = 0; position < passes.size(); ++position) {
+            if (position < first) {
+                add_finished(units, task, passes[position], "GPU");
+            } else if (position == first) {
+                add_under_way(units, task, passes[position], "GPU");
+            } else {
+                units.push_back({"GPU", passes[position], "queued", &task});
+            }
         }
         return;
     }
@@ -535,17 +549,23 @@ std::vector<const MetricUnit*> shown_units(const std::vector<MetricUnit>& units,
     return shown;
 }
 
-// The metrics of this video whose task holds the GPU's turn while `unit`
-// waits for it. That task may be running on the CPU after a GPU failure; it
-// keeps the GPU's turn until it finishes.
+// The metrics of this video whose tasks hold the GPU's turn while `unit`
+// waits for it: every task of the GPU's queue under way, as several share
+// the GPU. Such a task may be running on the CPU (the engine's, or one after
+// a GPU failure); it keeps the GPU's turn until it finishes.
 std::string turn_holder(const std::vector<MetricUnit>& units, const MetricUnit& unit) {
+    std::vector<std::string> holding;
     for (const MetricUnit& other : units) {
         if (other.task != unit.task && (other.state == "running" || other.state == "starting") &&
-            other.task->lane == "gpu") {
-            return metric_labels(other.keys);
+            other.task->gpu_queue) {
+            for (const std::string& key : other.keys) {
+                if (!contains(holding, key)) {
+                    holding.push_back(key);
+                }
+            }
         }
     }
-    return std::string();
+    return holding.empty() ? std::string() : metric_labels(holding);
 }
 
 // The line's parts: the units each place shows, or that its metrics are

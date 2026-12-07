@@ -882,6 +882,12 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (status.decoding) {
         state.decode = status.decoding;
     }
+    if (status.kind == StatusKind::gpu_retry_alone) {
+        // It starts again, perhaps after waiting for the others: its last progress would read as frozen, then jump
+        // back. With no phase, its first pass counts from 0 (report_pass_start).
+        state.progress.reset();
+        state.phase.reset();
+    }
     if (tasks_.size() > 1 && status.kind == StatusKind::gpu_wait) {
         state.waiting_for = "GPU";
     }
@@ -1323,6 +1329,7 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, c
     snapshot.waiting_for = state.waiting_for;
     snapshot.step = state.step;
     snapshot.decode = shown_decoding(state);
+    snapshot.gpu_queue = pool_of(task) == gpu_pool;
     return snapshot;
 }
 

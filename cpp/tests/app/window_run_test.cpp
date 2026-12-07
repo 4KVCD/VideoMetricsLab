@@ -87,5 +87,23 @@ TEST(WindowRun, SaysHowTheRunEnded) {
     EXPECT_EQ(run.end_message(0, 1.0), "Done in 0:00:01.");
 }
 
+// Two tasks of the same kind running at once (each Vship metric is a task of its own) each get their own speed, not
+// one made of both tasks' frames.
+TEST(WindowRun, TasksOfTheSameKindEachGetTheirOwnSpeed) {
+    WindowRun run;
+    run.start(rows(1), {}, 0, 0.0, {});
+    std::vector<TaskSnapshot> first{task("running", 0, 1000), task("running", 100, 1000)};
+    for (TaskSnapshot& snapshot : first) {
+        snapshot.backend = "perceptual";
+    }
+    run.pause_free_rates(0, first, 1.0);
+    std::vector<TaskSnapshot> later = first;
+    later[0].current = 40;
+    later[1].current = 300;
+    run.pause_free_rates(0, later, 5.0);
+    EXPECT_DOUBLE_EQ(later[0].fps, 10.0);
+    EXPECT_DOUBLE_EQ(later[1].fps, 50.0);
+}
+
 }  // namespace
 }  // namespace vml::app

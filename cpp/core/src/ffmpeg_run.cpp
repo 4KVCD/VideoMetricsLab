@@ -1435,7 +1435,16 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
         if (ends_the_run(error)) {
             throw;
         }
-        if (gpu_retry_alone(run.cancel)) {
+        const auto say_retry = [&](bool waits) {
+            if (on_status) {
+                std::vector<std::string> metrics;
+                for (const auto& [key, model] : plan.models) {
+                    metrics.push_back(key);
+                }
+                on_status(gpu_retry_alone_status(metrics, waits));
+            }
+        };
+        if (gpu_retry_alone(run.cancel, say_retry)) {
             // Other tasks were on the GPU beside it (gpu_share.h): it runs again on the GPU alone, as it would have
             // without them, before the CPU, whose scores differ.
             logger.warning(std::string("VMAF on the GPU failed beside other GPU tasks; running it again alone: ") +
@@ -1631,6 +1640,14 @@ std::string resolve_run_models(VmafOptions& options, int width, int height) {
 }
 
 }  // namespace
+
+RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits) {
+    const bool one = metrics.size() == 1;
+    return {metric_labels(metrics, " and ") + " failed beside other GPU metrics; calculating " +
+                (one ? "it again on its own" : "them again on their own") + (waits ? " once the others finish" : "") +
+                "\xE2\x80\xA6",
+            StatusKind::gpu_retry_alone};
+}
 
 std::optional<std::string> fallback_note_code(StatusKind kind) {
     if (is_gpu_fallback(kind)) {

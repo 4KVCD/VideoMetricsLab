@@ -276,6 +276,9 @@ struct TaskSnapshot {
     // The CPU metrics scored beside the next snapshot's pass (MetricTask::cpu_beside), from the same task: those
     // of them the GPU calculates (gpu_keys) are in that pass.
     bool beside = false;
+    // It is in the GPU's queue: while it runs it holds the video's GPU turn, even with its metrics on the CPU (the
+    // engine's task, lane "cpu", or one the CPU took over).
+    bool gpu_queue = false;
 };
 
 // The metrics that failed in a video whose other metrics finished: each

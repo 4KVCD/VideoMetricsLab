@@ -34,6 +34,7 @@ TaskSnapshot snapshot_from(const Json& item) {
     snapshot.backend = item["backend"].get<std::string>();
     snapshot.metric_keys = item["metric_keys"].get<std::vector<std::string>>();
     snapshot.lane = item["lane"].get<std::string>();
+    snapshot.gpu_queue = snapshot.lane == "gpu";  // the Python app's GPU queue held only these
     snapshot.cpu_keys = item["cpu_keys"].get<std::vector<std::string>>();
     snapshot.done_keys = item["done_keys"].get<std::vector<std::string>>();
     snapshot.passes = item["passes"].get<std::vector<std::vector<std::string>>>();
@@ -157,6 +158,54 @@ TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
     task.done_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_v", "ssim"};
     const MetricLine line = metric_line({task}, false);
     EXPECT_EQ(line.parts, (std::vector<std::string>{"CPU metrics 3 of 3: PSNR U failed"}));
+}
+
+// A GPU task waiting for the video's GPU turn names every task of the GPU's queue under way, as several share the
+// GPU: the engine's task holds it with its metrics on the CPU (the engine refused), and so does a task the CPU took
+// over. A task of the CPU's queue is not named.
+TEST(RunLine, AWaitingGpuTaskNamesEveryTaskHoldingTheGpu) {
+    TaskSnapshot cpu;
+    cpu.backend = "ffmpeg";
+    cpu.lane = "cpu";
+    cpu.metric_keys = {"psnr"};
+    TaskSnapshot engine;
+    engine.backend = "ffmpeg";
+    engine.lane = "cpu";
+    engine.gpu_queue = true;
+    engine.metric_keys = {"ms_ssim"};
+    TaskSnapshot taken_over;
+    taken_over.backend = "gpu_vmaf";
+    taken_over.lane = "gpu";
+    taken_over.gpu_queue = true;
+    taken_over.metric_keys = {"vmaf"};
+    taken_over.cpu_keys = {"vmaf"};
+    TaskSnapshot waiting;
+    waiting.backend = "perceptual";
+    waiting.lane = "gpu";
+    waiting.gpu_queue = true;
+    waiting.metric_keys = {"butteraugli"};
+    waiting.state = "waiting";
+    waiting.waiting_for = "GPU";
+    for (TaskSnapshot* task : {&cpu, &engine, &taken_over, &waiting}) {
+        task->passes = {task->metric_keys};
+    }
+    for (TaskSnapshot* task : {&cpu, &engine, &taken_over}) {
+        task->state = "running";
+        task->current = 50;
+        task->total = 100;
+    }
+    const auto gpu_part = [](const std::vector<TaskSnapshot>& tasks) {
+        for (const std::string& part : metric_line(tasks, false).parts) {
+            if (part.starts_with("GPU metrics")) {
+                return part;
+            }
+        }
+        return std::string();
+    };
+    EXPECT_EQ(gpu_part({cpu, engine, waiting}),
+              "GPU metrics 1 of 1: Butteraugli queued (waiting for this video's MS-SSIM to finish)");
+    EXPECT_EQ(gpu_part({cpu, engine, taken_over, waiting}),
+              "GPU metrics 1 of 1: Butteraugli queued (waiting for this video's MS-SSIM, VMAF v0.6.1 to finish)");
 }
 
 // The status a CPU scorer sends as it starts, both ways.

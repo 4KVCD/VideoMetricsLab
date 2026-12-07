@@ -161,11 +161,13 @@ void WindowRun::pause_free_rates(int index, std::vector<TaskSnapshot>& tasks, do
     if (!run_now) {
         return;
     }
-    for (TaskSnapshot& task : tasks) {
+    // Keyed by the snapshot's place: a video's snapshots are listed in its plan's order (JobRun::snapshots).
+    for (std::size_t place = 0; place < tasks.size(); ++place) {
+        TaskSnapshot& task = tasks[place];
         if (task.state != "running") {
             continue;
         }
-        auto& samples = progress_.rate_samples[{index, task.backend, task.phase ? (*task.phase)[0] : 0}];
+        auto& samples = progress_.rate_samples[{index, place, task.phase ? (*task.phase)[0] : 0}];
         if (!samples.empty() && task.current < samples.back().second) {
             samples.clear();  // counting again from the start: a retry
         }

@@ -2362,17 +2362,37 @@ public:
     }
 
 private:
+    // What tells the run line that `metrics` run again on the GPU on their own (gpu_retry_alone's `on_retry`).
+    std::function<void(bool waits)> say_retry(const std::vector<std::string>& metrics) const {
+        return [this, metrics](bool waits) {
+            if (hooks_.on_status) {
+                hooks_.on_status(gpu_retry_alone_status(metrics, waits));
+            }
+        };
+    }
+
     // Vship-fast's run of the GPU's metrics. What fails while other GPU tasks run beside it (gpu_share.h) runs
     // once more on the GPU alone (gpu_retry_alone) before stock Vship or the CPU, whose scores differ: running side
     // by side must never change a score.
     PerceptualTaskOutput run_gpu_alone_if_shared(const CropPair& crops) {
+        // The passes it reported (its last count): a retry of only the failed metrics is numbered after them, so that
+        // the run line keeps those done.
+        int passes_reported = 0;
+        PerceptualHooks counted = hooks_;
+        counted.on_pass = [&passes_reported, report = hooks_.on_pass](int number, int count,
+                                                              const std::vector<std::string>& keys) {
+            passes_reported = count;
+            if (report) {
+                report(number, count, keys);
+            }
+        };
         PerceptualTaskOutput output;
         try {
-            output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, hooks_, cancel_);
+            output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, counted, cancel_);
         } catch (const ComparisonCutShortError&) {
             throw;
         } catch (const std::exception& error) {
-            if (ends_the_run(error) || cancel_.cancelled() || !gpu_retry_alone(cancel_)) {
+            if (ends_the_run(error) || cancel_.cancelled() || !gpu_retry_alone(cancel_, say_retry(gpu_))) {
                 throw;
             }
             logger.warning("Vship's metrics failed on the GPU beside other GPU tasks; running them again alone: " +
@@ -2382,14 +2402,21 @@ private:
         std::vector<std::string> failed;
         std::copy_if(gpu_.begin(), gpu_.end(), std::back_inserter(failed),
                      [&output](const std::string& key) { return failure_of(output.failures, key) != nullptr; });
-        if (failed.empty() || !gpu_retry_alone(cancel_)) {
+        if (failed.empty() || !gpu_retry_alone(cancel_, say_retry(failed))) {
             return output;
         }
         logger.warning("Vship's " + metric_labels(failed, " and ") +
                        " failed on the GPU beside other GPU tasks; running them again alone");
+        PerceptualHooks after = hooks_;
+        after.on_pass = [before = passes_reported, report = hooks_.on_pass](int number, int count,
+                                                                   const std::vector<std::string>& keys) {
+            if (report) {
+                report(before + number, before + count, keys);
+            }
+        };
         PerceptualTaskOutput again;
         try {
-            again = routes_.run_gpu(request_, failed, *device_, crops, together_, hooks_, cancel_);
+            again = routes_.run_gpu(request_, failed, *device_, crops, together_, after, cancel_);
         } catch (const ComparisonCutShortError&) {
             throw;
         } catch (const std::exception& error) {

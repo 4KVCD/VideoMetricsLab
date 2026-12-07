@@ -28,6 +28,7 @@
 #include "vml/metrics.h"
 #include "vml/perceptual.h"
 #include "vml/run_errors.h"
+#include "vml/run_line.h"
 #include "vml/run_record.h"
 
 namespace vml {
@@ -783,6 +784,57 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"butteraugli", "cvvdp"}));
     EXPECT_EQ(planned[1].backend, perceptual_cpu_task);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
+}
+
+// A Vship metric that failed beside other GPU metrics runs again on its own (gpu_retry_alone): while it waits for
+// them its line says so, without the progress and speed it had, the pass done before it stays done, and its retry,
+// numbered after the passes before, counts from 0.
+TEST(JobRunner, ARetryAloneIsShownFromTheStart) {
+    VmafJob job = job_of({});
+    job.metric_keys = {"ssimulacra2", "butteraugli"};
+    job.tasks = {{std::string(perceptual_task), {"ssimulacra2", "butteraugli"}}};
+    const std::vector<VmafJob> jobs{job};
+    Reported reported;
+    std::mutex mutex;
+    std::vector<TaskSnapshot> latest;
+    RunEvents events = reported.events();
+    events.task_progress = [&](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        const std::lock_guard lock(mutex);
+        latest = tasks;
+    };
+    const auto line = [&] {
+        const std::lock_guard lock(mutex);
+        return metric_line(latest, false);
+    };
+    MetricLine waiting;
+    MetricLine again;
+    run_jobs(
+        jobs, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return ComparisonResult();
+        },
+        [&](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks, const CancelToken&) {
+            hooks.on_pass(1, 2, {"ssimulacra2"});
+            hooks.on_progress(100, 200, 50.0);
+            hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
+            hooks.on_pass(2, 2, {"butteraugli"});
+            hooks.on_progress(150, 200, 50.0);
+            hooks.on_status(gpu_retry_alone_status({"butteraugli"}, true));
+            waiting = line();
+            hooks.on_pass(3, 3, {"butteraugli"});
+            hooks.on_progress(10, 100, 0.0);
+            again = line();
+            return output_with({{"ssimulacra2", {0, 1}}, {"butteraugli", {0, 1}}}, 2);
+        },
+        true, gpu_pass_capacity, CancelToken());
+
+    EXPECT_EQ(waiting.parts, std::vector<std::string>{"GPU metrics 2 of 2: Butteraugli (Butteraugli failed beside "
+                                                      "other GPU metrics; calculating it again on its own once the "
+                                                      "others finish)"});
+    EXPECT_NE(waiting.tooltip.find("SSIMULACRA2 (done)"), std::string::npos) << waiting.tooltip;
+    EXPECT_EQ(again.parts, std::vector<std::string>{"GPU metrics 2 of 2: Butteraugli 10.0%"});
+    EXPECT_EQ(again.tooltip.find("failed"), std::string::npos) << again.tooltip;
+    EXPECT_EQ(reported.finished.size(), 1u);
 }
 
 // Otherwise each of Vship's metrics is a task of its own (arrange_gpu_tasks),

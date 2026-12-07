@@ -99,6 +99,9 @@ enum class StatusKind {
     // is the source's path and the test video's, a line each): sent from a process of its own so that the run's
     // process, and its later passes, decode the pair through FFmpeg at once. Not shown as a step.
     app_decoding_refused,
+    // A GPU task that failed beside others runs again on its own (gpu_retry_alone_status): shown as its step, from
+    // the start (JobRun::report_status), while it waits for the others and as it starts. Not a fallback.
+    gpu_retry_alone,
 };
 
 // StatusKind::metrics_on_gpu's text, for a CPU scorer of `metrics` that
@@ -187,6 +190,10 @@ RunStatus gpu_decoding_off_status(const std::string& reason);
 // The status a run sends when VMAF on the GPU fails, after which FFmpeg's
 // libvmaf calculates it, starts with this.
 inline constexpr std::string_view vmaf_gpu_failed = "VMAF on the GPU failed";
+
+// The status of a GPU task whose `metrics` failed beside other GPU tasks and run again on their own (gpu_retry_alone),
+// once the others finish where it `waits` for them.
+RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits);
 
 // What a run needs to know about this PC, found once.
 struct RunEnvironment {

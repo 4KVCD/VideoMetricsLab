@@ -57,9 +57,10 @@ public:
         // (fallback_note): on its row once it is over, and counted in the
         // run's end message.
         std::map<int, std::vector<std::string>> fallbacks;
-        // Each running task's recent progress on the run's clock, by job,
-        // task and pass: (seconds, frames done).
-        std::map<std::tuple<int, std::string, long long>, std::deque<std::pair<double, long long>>> rate_samples;
+        // Each running task's recent progress on the run's clock, by job, the
+        // task snapshot's place in the job's list (two tasks of the same
+        // scorer can run side by side) and pass: (seconds, frames done).
+        std::map<std::tuple<int, std::size_t, long long>, std::deque<std::pair<double, long long>>> rate_samples;
     };
 
     // A run of `job_rows`, each with its row's options and display now, for

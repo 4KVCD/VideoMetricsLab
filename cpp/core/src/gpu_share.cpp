@@ -200,7 +200,7 @@ void GpuLedger::give_back(std::list<GpuShare::Held>::iterator held) {
     alone_.notify_all();
 }
 
-bool GpuLedger::retry_alone(const CancelToken& cancel) {
+bool GpuLedger::retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry) {
     auto* held = static_cast<GpuShare::Held*>(bound_share.held);
     std::unique_lock lock(mutex_);
     if (held == nullptr || !held->shared || held->retried) {
@@ -215,6 +215,12 @@ bool GpuLedger::retry_alone(const CancelToken& cancel) {
         return alone_queue_.front() == held && closed_for_ == nullptr &&
                static_cast<std::size_t>(load_.tasks) == alone_queue_.size();
     };
+    if (on_retry) {
+        const bool waits = !its_turn();
+        lock.unlock();  // it reports a status, which takes the run's locks
+        on_retry(waits);
+        lock.lock();
+    }
     while (!its_turn()) {
         if (cancel.cancelled()) {
             std::erase(alone_queue_, held);
@@ -233,8 +239,8 @@ GpuLedger& gpu_ledger() {
     return ledger;
 }
 
-bool gpu_retry_alone(const CancelToken& cancel) {
-    return bound_share.ledger != nullptr && bound_share.ledger->retry_alone(cancel);
+bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry) {
+    return bound_share.ledger != nullptr && bound_share.ledger->retry_alone(cancel, on_retry);
 }
 
 // ------------------------------------------------------------ GPU kind check

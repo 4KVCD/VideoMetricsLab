@@ -152,7 +152,9 @@ TEST(GpuShare, AFailureBesideOthersRunsAgainAlone) {
     {
         const GpuShare::Bound bound(*ssimulacra2);
         vmaf->reset();  // the other task's GPU work has ended
-        EXPECT_TRUE(gpu_retry_alone(CancelToken()));
+        std::vector<bool> told;  // whether it waits, as it is told before any wait
+        EXPECT_TRUE(gpu_retry_alone(CancelToken(), [&told](bool waits) { told.push_back(waits); }));
+        EXPECT_EQ(told, std::vector<bool>{false});
         EXPECT_FALSE(ledger.try_take(at_4k(false, {"cambi"}), &video, gpu_pass_capacity));
         EXPECT_FALSE(gpu_retry_alone(CancelToken()));  // once
     }
@@ -180,7 +182,9 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
     });
     {
         const GpuShare::Bound bound(*second);
-        EXPECT_TRUE(gpu_retry_alone(CancelToken()));
+        std::optional<bool> waits;
+        EXPECT_TRUE(gpu_retry_alone(CancelToken(), [&waits](bool told) { waits = told; }));
+        EXPECT_TRUE(waits.has_value());
     }
     second->reset();
     EXPECT_TRUE(other.get());
