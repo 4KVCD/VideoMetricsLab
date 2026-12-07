@@ -6,7 +6,7 @@ VideoMetricsLab v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SS
 
 ## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
 
-19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike.
+19 metrics, each calculated for any number of test videos in one run, on the GPU where it can, or on the CPU if you choose. Every CPU metric is SIMD optimized (AVX2 on x86, NEON on ARM), and the GPU versions are custom-written and optimized in Vulkan, for NVIDIA, AMD, Intel and Apple GPUs alike. All metrics give the same output as the original implementation with no shortcuts that change scores slightly for speed.
 
 - **VMAF v0.6.1**, Netflix's perceptual quality score, with models for standard and 4K viewing. Up to **1.4x to 1.5x** faster on CPU, **9.8x to 12.9x** faster on GPU compared to stock implementation, and **3.2x to 4.4x** faster than libvmaf's CUDA on NVIDIA.
 - **VMAF NEG**, VMAF that doesn't reward sharpening or contrast boosts. The same speed-ups as VMAF.
