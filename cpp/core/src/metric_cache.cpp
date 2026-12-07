@@ -3390,35 +3390,35 @@ std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bo
     return same_size_and_time(now, path) ? std::optional(true) : std::nullopt;
 }
 
-std::vector<std::string> saved_file_identities(const std::filesystem::path& folder, bool reference) {
+SavedVideoIdentity saved_video_identity(const std::filesystem::path& folder, bool reference) {
     const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
     if (!identity || !identity->is_object()) {
         return {};
     }
     const char* side = reference ? "source" : "distorted";
-    std::vector<std::string> identities = texts_at(*identity, side, "confirmed");
+    SavedVideoIdentity recorded{text_at(*identity, side, "sampled"), texts_at(*identity, side, "confirmed")};
     if (const std::string path = text_at(*identity, side, "path"); !path.empty()) {
-        identities.insert(identities.begin(), path);
+        recorded.files.insert(recorded.files.begin(), path);
     }
-    return identities;
+    return recorded;
 }
 
 std::string saved_content_hash(const std::filesystem::path& folder, bool reference) {
-    const std::optional<nlohmann::json> identity = read_json(folder / "identity.json");
-    return identity && identity->is_object() ? text_at(*identity, reference ? "source" : "distorted", "sampled")
-                                             : std::string();
+    return saved_video_identity(folder, reference).content_hash;
 }
 
 std::optional<BitrateStats> saved_bitrate_stats(const std::filesystem::path& base, const std::filesystem::path& folder,
                                                 bool reference, SavedBitrateStats* known) {
-    const std::string content = saved_content_hash(folder, reference);
+    // identity.json read once (an export asks for every saved result's).
+    const SavedVideoIdentity recorded = saved_video_identity(folder, reference);
+    const std::string& content = recorded.content_hash;
     if (content.empty()) {
         return std::nullopt;
     }
     // The reading of the file its scores were made from (its size and time,
     // or one confirmed since): kept by both, as two files of one sampled hash
     // may differ.
-    const std::vector<std::string> files = saved_file_identities(folder, reference);
+    const std::vector<std::string>& files = recorded.files;
     std::string key = content;
     for (const std::string& file : files) {
         key += "|" + file;

@@ -3433,7 +3433,7 @@ TEST(MetricCache, AComparisonsSavedBitrateIsOfItsOwnFile) {
     bitrate.data = bitrate_data(bitrate.info.path, {0.0}, {1 / 24.0}, {1000}, {true});
     save_bitrate(cache, hash, bitrate);
     const auto exported = [&] {
-        return load_saved_bitrate(cache, hash, folder / "t.mp4", saved_file_identities(saved, false), true);
+        return load_saved_bitrate(cache, hash, folder / "t.mp4", saved_video_identity(saved, false).files, true);
     };
     // Another encode under its name since: the comparison's reading still.
     std::filesystem::last_write_time(folder / "t.mp4",

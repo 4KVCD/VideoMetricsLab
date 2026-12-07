@@ -473,8 +473,8 @@ SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,
                                             const std::filesystem::path& file) {
             // The reading of the file the comparison was scored with (#134:
             // not of the file at its path now, another one).
-            return load_saved_bitrate(base, saved_content_hash(folder, is_reference), file,
-                                      saved_file_identities(folder, is_reference), true);
+            const SavedVideoIdentity recorded = saved_video_identity(folder, is_reference);
+            return load_saved_bitrate(base, recorded.content_hash, file, recorded.files, true);
         });
 }
 

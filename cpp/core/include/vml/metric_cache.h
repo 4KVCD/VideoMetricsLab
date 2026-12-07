@@ -352,11 +352,16 @@ std::string saved_content_hash(const std::filesystem::path& folder, bool referen
 // cannot be told: the same samples, written since. For Relocate files.
 std::optional<bool> saved_file_confirmed(const std::filesystem::path& folder, bool reference,
                                          const std::filesystem::path& file, const CancelToken& cancel = {});
-// The file_identity texts (path, size and time) of the files a saved
-// folder's identity.json records as its reference (`reference`) or test
-// video: the file its scores were made from, then those confirmed since by
-// their streams to be it. None where none is recorded.
-std::vector<std::string> saved_file_identities(const std::filesystem::path& folder, bool reference);
+// What a saved folder's identity.json records of its reference
+// (`reference`) or test video, read once: its sampled hash (as
+// saved_content_hash), and the file_identity texts (path, size and time) of
+// the file its scores were made from, then of those confirmed since by their
+// streams to be it. Empty where none is recorded.
+struct SavedVideoIdentity {
+    std::string content_hash;
+    std::vector<std::string> files;
+};
+SavedVideoIdentity saved_video_identity(const std::filesystem::path& folder, bool reference);
 
 // The bitrate statistics (bitrate_stats.h) of the reference (`reference`) or
 // the test video of the comparison saved in `folder`, of the file its scores
