@@ -277,6 +277,22 @@ std::vector<std::string> own_keys(const MetricTask& task) {
 
 class Scheduler;
 
+std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const VideoInfo& test,
+                                                const VmafOptions& options);
+
+// A job's tasks as the scheduler runs them (arrange_gpu_tasks), costed at the size compared at where it is known
+// before the run, else the source's.
+std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together) {
+    std::optional<std::pair<int, int>> size;
+    try {
+        size = planned_size(job.source_info, job.distorted_info, job.options);
+    } catch (const std::exception&) {
+        // Not known before the run (its run says why): the source's size
+    }
+    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, size ? size->first : job.source_info.width,
+                             size ? size->second : job.source_info.height);
+}
+
 // One video: its tasks, which the scheduler's CPU and GPU lanes run, their
 // progress, and the result they make together (the Python app's JobRun).
 class JobRun {
@@ -286,10 +302,10 @@ public:
     std::size_t index() const { return index_; }
     std::size_t task_count() const { return tasks_.size(); }
     Pool pool_of(std::size_t task) const {
-        const MetricTask& planned = job_.tasks[task];
+        const MetricTask& planned = plan_[task];
         return planned.on_gpu() || planned.engine_lane ? gpu_pool : cpu_pool;
     }
-    bool heavy_cpu(std::size_t task) const { return job_.tasks[task].heavy_cpu; }
+    bool heavy_cpu(std::size_t task) const { return plan_[task].heavy_cpu; }
 
     // The video's name in the log: "Video 2 'label'".
     std::string name() const { return "Video " + std::to_string(index_ + 1) + " '" + job_.label + "'"; }
@@ -318,6 +334,8 @@ public:
     // and which of its tasks a lane has taken.
     bool started = false;
     std::vector<bool> admitted;
+    // What task `task` takes of a GPU pass (MetricTask::gpu_cost).
+    const GpuCost& gpu_cost(std::size_t task) const { return plan_[task].gpu_cost; }
 
 private:
     // How far a task is: frames done, frames expected, frames per second.
@@ -392,7 +410,7 @@ private:
     void report_status(std::size_t task, const RunStatus& status);
     // Keeps the scores of a GPU pass that finished while its task still runs,
     // and sends the video's result so far.
-    void report_pass(const PerceptualTaskOutput& output);
+    void report_pass(std::size_t task, const PerceptualTaskOutput& output);
     // Records a GPU pass as it starts: the metrics it scores, and the task's
     // progress count then, from which the pass's own is counted.
     void report_pass_start(std::size_t task, int number, int count, const std::vector<std::string>& keys);
@@ -422,6 +440,9 @@ private:
     Scheduler& scheduler_;
     const std::size_t index_;
     const VmafJob& job_;
+    // Its tasks as the scheduler runs them (arranged_tasks): the job's, with Vship's metrics each in a task of its
+    // own where they may run side by side, and each GPU task's cost of a pass.
+    const std::vector<MetricTask> plan_;
     // What its tasks run on: a child of the run's token (Scheduler::job_cancels),
     // stopped with the run or alone (JobScheduler::cancel_job). Its own
     // decisions (cancelled or failed, its facts) are the run's token's.
@@ -435,7 +456,7 @@ private:
     std::vector<TaskState> tasks_;
     // The scores of the GPU passes of Vship's task that have finished while
     // the task still runs.
-    std::vector<PerceptualTaskOutput> pass_outputs_;
+    std::vector<std::pair<std::size_t, PerceptualTaskOutput>> pass_outputs_;
     std::vector<std::size_t> failed_;  // the tasks that failed, in the order they did
     std::size_t finished_tasks_ = 0;
     bool begun_ = false;
@@ -505,14 +526,28 @@ public:
 
 private:
     using Picked = std::pair<JobRun*, std::size_t>;  // a video, and one of its tasks
+    // A task a lane has taken, with its share of the GPU's pass (the GPU's queue's).
+    struct Taken {
+        JobRun* run;
+        std::size_t task;
+        std::optional<GpuShare> share;
+    };
 
-    std::optional<Picked> next_task(Pool pool);
-    std::optional<Picked> take_next(Pool pool);
+    std::optional<Taken> next_task(Pool pool);
+    std::optional<Taken> take_next(Pool pool);
     void drain_queue(Pool pool);
+    void drain_gpu_queue();
+    // Runs a task a lane has taken, then frees its place. False when an
+    // event's receiver failed (lane_error_): the lane stops.
+    bool run_taken(Pool pool, Taken taken);
 
     const std::vector<VmafJob>& jobs_;
     std::vector<std::unique_ptr<JobRun>> runs_;
     std::atomic<bool> cancellation_reported_{false};
+    // The scorers run in this process (no isolation program: the tests),
+    // where libvmaf's and Vship's state is not reentrant: the GPU's queue
+    // runs one task at a time, as before passes were shared.
+    bool gpu_serial_ = true;
     // Guards what follows; `room_` is signalled whenever a lane may find
     // room for a task.
     std::mutex mutex_;
@@ -531,25 +566,26 @@ private:
 // ------------------------------------------------------------------- JobRun
 
 JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
-    : admitted(job.tasks.size(), false),
-      scheduler_(scheduler),
+    : scheduler_(scheduler),
       index_(index),
       job_(job),
+      plan_(arranged_tasks(job, scheduler.gpu_metrics_together)),
       cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
-      tasks_(job.tasks.size()) {
+      tasks_(plan_.size()) {
+    admitted.assign(plan_.size(), false);
     // Vship's passes come from the plan, and are updated as each starts
     // (report_pass_start), with any retry after the others.
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
-        if (job.tasks[task].backend == perceptual_task) {
+        if (plan_[task].backend == perceptual_task) {
             tasks_[task].passes =
-                vship_passes(job.tasks[task].metric_keys, job.options.n_subsample, scheduler.gpu_metrics_together);
+                vship_passes(plan_[task].metric_keys, job.options.n_subsample, scheduler.gpu_metrics_together);
         }
     }
 }
 
 std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys(std::size_t task) const {
-    const MetricTask& planned = job_.tasks[task];
+    const MetricTask& planned = plan_[task];
     std::vector<std::string> own = as_asked(own_keys(planned), job_.metric_keys);
     std::vector<std::string> beside = as_asked(planned.cpu_beside, job_.metric_keys);
     // HDR VMAF beside the GPU's VMAF scores its features on the GPU too (hdr_plan; only its pictures are converted
@@ -565,7 +601,7 @@ std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys
 }
 
 bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
-    const MetricTask& planned = job_.tasks[task];
+    const MetricTask& planned = plan_[task];
     const std::vector<std::string>& keys = planned.metric_keys;
     const bool kept_on_cpu = planned.backend != gpu_vmaf_task &&
                              (planned.vmaf_on_cpu || contains(keys, "vmaf") || contains(keys, "vmaf_neg") ||
@@ -702,9 +738,9 @@ bool JobRun::has_results() const {
 ComparisonResult JobRun::execute_task(std::size_t task) {
     VmafOptions options = options_;
     for (const std::string& key : options_.requested_metrics()) {
-        options.set_metric_enabled(key, contains(job_.tasks[task].metric_keys, key));
+        options.set_metric_enabled(key, contains(plan_[task].metric_keys, key));
     }
-    for (const std::string& key : job_.tasks[task].metric_keys) {
+    for (const std::string& key : plan_[task].metric_keys) {
         if (metric_definition(key).is_plane()) {
             options.set_metric_enabled(key, true);  // calculated with its metric, asked for or not (plan_tasks)
         }
@@ -727,18 +763,18 @@ PerceptualTaskOutput JobRun::execute_perceptual(std::size_t task) {
         report_progress(task, current, total, fps);
     };
     hooks.on_status = [this, task](const RunStatus& status) { report_status(task, status); };
-    hooks.on_pass_done = [this](const PerceptualTaskOutput& output) { report_pass(output); };
+    hooks.on_pass_done = [this, task](const PerceptualTaskOutput& output) { report_pass(task, output); };
     hooks.on_pass = [this, task](int number, int count, const std::vector<std::string>& keys) {
         report_pass_start(task, number, count, keys);
     };
     hooks.on_cpu = [this, task](const std::vector<std::string>& keys) { report_cpu(task, keys); };
-    return scheduler_.perceptual_runner(job_, job_.tasks[task].metric_keys, scheduler_.gpu_metrics_together, hooks,
+    return scheduler_.perceptual_runner(job_, plan_[task].metric_keys, scheduler_.gpu_metrics_together, hooks,
                                         cancel_);
 }
 
-void JobRun::report_pass(const PerceptualTaskOutput& output) {
+void JobRun::report_pass(std::size_t task, const PerceptualTaskOutput& output) {
     const std::lock_guard lock(mutex_);
-    pass_outputs_.push_back(output);
+    pass_outputs_.emplace_back(task, output);
     send_result_so_far();
 }
 
@@ -837,9 +873,9 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
     if (tasks_.size() > 1 && status.kind == StatusKind::gpu_wait) {
         state.waiting_for = "GPU";
     }
-    if (pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
+    if (pool_of(task) == gpu_pool && !plan_[task].engine_lane && status.kind == StatusKind::gpu_vmaf_failed) {
         // The CPU takes over (the app's libvmaf-fast, else FFmpeg's libvmaf), from frame 0.
-        state.cpu_keys = job_.tasks[task].metric_keys;
+        state.cpu_keys = plan_[task].metric_keys;
         state.progress.reset();
     }
     send_snapshots();
@@ -849,11 +885,11 @@ bool JobRun::run_task(std::size_t task) {
     {
         const std::lock_guard lock(mutex_);
         tasks_[task].waiting_for.clear();
-        open_pass(task, job_.tasks[task].metric_keys);
+        open_pass(task, plan_[task].metric_keys);
     }
     const std::string half = task_name(task);
     logger.info(name() + ": " + half + " started");
-    for (const std::string& note : job_.tasks[task].fallbacks) {
+    for (const std::string& note : plan_[task].fallbacks) {
         report_status(task, {note, StatusKind::gpu_vmaf_failed});
     }
     const auto began = std::chrono::steady_clock::now();
@@ -861,7 +897,7 @@ bool JobRun::run_task(std::size_t task) {
     std::optional<PerceptualTaskOutput> perceptual;
     std::exception_ptr error;
     try {
-        if (job_.tasks[task].perceptual()) {
+        if (plan_[task].perceptual()) {
             perceptual = execute_perceptual(task);
         } else {
             output = execute_task(task);
@@ -1076,7 +1112,7 @@ void JobRun::finish() {
         std::none_of(metric_failures.begin(), metric_failures.end(),
                      [](const auto& failure) { return failure.first == "vmaf_yuv"; }) &&
         std::none_of(failed.begin(), failed.end(), [this](std::size_t task) {
-            return contains(as_asked(job_.tasks[task].metric_keys, job_.metric_keys), "vmaf_yuv");
+            return contains(as_asked(plan_[task].metric_keys, job_.metric_keys), "vmaf_yuv");
         })) {
         set_failure(metric_failures, "vmaf_yuv",
                     result->has_metric("vmaf") ? "it needs VMAF and its U and V scored on the same frames"
@@ -1091,7 +1127,7 @@ void JobRun::finish() {
             std::none_of(metric_failures.begin(), metric_failures.end(),
                          [&key](const auto& failure) { return failure.first == key; }) &&
             std::none_of(failed.begin(), failed.end(), [this, &metric](std::size_t task) {
-                return contains(job_.tasks[task].metric_keys, metric.u) || contains(job_.tasks[task].cpu_beside, metric.u);
+                return contains(plan_[task].metric_keys, metric.u) || contains(plan_[task].cpu_beside, metric.u);
             })) {
             set_failure(metric_failures, key, "it needs its saved Y and its U and V scored on the same frames");
         }
@@ -1099,7 +1135,7 @@ void JobRun::finish() {
     PerceptualFailures why_failed = metric_failures;  // each metric once, as the events say it
     for (const std::size_t task : failed) {
         const std::string why = failure_of(tasks_[task].error).first;
-        for (const std::string& key : as_asked(job_.tasks[task].metric_keys, job_.metric_keys)) {
+        for (const std::string& key : as_asked(plan_[task].metric_keys, job_.metric_keys)) {
             if (std::none_of(metric_failures.begin(), metric_failures.end(),
                              [&key](const auto& failure) { return failure.first == key; })) {
                 set_failure(why_failed, key, why);
@@ -1159,7 +1195,7 @@ void JobRun::finish() {
     PerceptualFailures failures;  // each metric once, its last reason (the Python app's dict)
     for (const std::size_t task : failed) {
         const auto [why, tail] = failure_of(tasks_[task].error);
-        const std::vector<std::string> keys = as_asked(job_.tasks[task].metric_keys, job_.metric_keys);
+        const std::vector<std::string> keys = as_asked(plan_[task].metric_keys, job_.metric_keys);
         for (const std::string& key : keys) {
             set_failure(failures, key, why);
         }
@@ -1189,15 +1225,15 @@ std::vector<TaskSnapshot> JobRun::snapshots() const {
             found.back().beside = true;
         }
         // The engine's pass is shown as the CPU route's task it is (TaskSnapshot::lane).
-        const bool gpu_lane = pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane;
-        found.push_back(snapshot_of(task, job_.tasks[task].backend, gpu_lane ? "gpu" : "cpu", own));
+        const bool gpu_lane = pool_of(task) == gpu_pool && !plan_[task].engine_lane;
+        found.push_back(snapshot_of(task, plan_[task].backend, gpu_lane ? "gpu" : "cpu", own));
     }
     return found;
 }
 
 TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, const std::string& lane,
                                  const std::vector<std::string>& keys) const {
-    const MetricTask& planned = job_.tasks[task];
+    const MetricTask& planned = plan_[task];
     const TaskState& state = tasks_[task];
     TaskSnapshot snapshot;
     snapshot.backend = backend;
@@ -1236,8 +1272,9 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, c
             return state.perceptual->metrics.has(key);
         }
         return planned.backend == perceptual_task &&
-               std::any_of(pass_outputs_.begin(), pass_outputs_.end(),
-                           [&key](const PerceptualTaskOutput& output) { return output.metrics.has(key); });
+               std::any_of(pass_outputs_.begin(), pass_outputs_.end(), [&key, task](const auto& pass) {
+                   return pass.first == task && pass.second.metrics.has(key);
+               });
     };
     // A metric shown for the planes the task calculates (VMAF YUV for its U and V: it is made from them and VMAF
     // only once the video's passes are done, make_vmaf_yuv) has scores once they all have.
@@ -1330,14 +1367,14 @@ void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<
     }
     state.open = false;
     PassTiming pass;
-    pass.task = job_.tasks[task].backend;
+    pass.task = plan_[task].backend;
     pass.metric_keys = state.pass_keys;
     // Where its scores came from: the CPU once the GPU's VMAF fell back; the GPU for a CPU-route task whose metrics
     // the GPU calculated all (MS-SSIM, CAMBI or CIEDE2000, as in the engine's pass: gpu_keys)
     const bool all_on_gpu = !state.pass_keys.empty() &&
                             std::all_of(state.pass_keys.begin(), state.pass_keys.end(),
                                         [&state](const std::string& key) { return contains(state.gpu_keys, key); });
-    const bool gpu_route = pool_of(task) == gpu_pool && !job_.tasks[task].engine_lane && state.cpu_keys.empty();
+    const bool gpu_route = pool_of(task) == gpu_pool && !plan_[task].engine_lane && state.cpu_keys.empty();
     pass.on = gpu_route || all_on_gpu ? "gpu" : "cpu";
     pass.seconds = scheduler_.cancel.now() - state.pass_began;
     pass.paused_seconds = scheduler_.cancel.paused_seconds() - state.pass_paused_before;
@@ -1429,32 +1466,26 @@ void JobRun::send_snapshots() const {
     }
 }
 
-// The scores of SSIMULACRA2, Butteraugli and CVVDP so far: the output of
-// Vship's task (or, until it has one, of its finished passes), with that of
-// the CPU's perceptual task. Nothing until one has scores.
+// The scores of SSIMULACRA2, Butteraugli and CVVDP so far: the output of each
+// of Vship's tasks (or, until one has it, of its finished passes), with that
+// of the CPU's perceptual task. Nothing until one has scores.
 std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
-    const PerceptualTaskOutput* gpu_task = nullptr;
-    const PerceptualTaskOutput* cpu_task = nullptr;
+    std::vector<const PerceptualTaskOutput*> parts;
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
         if (tasks_[task].perceptual) {
-            (job_.tasks[task].backend == perceptual_task ? gpu_task : cpu_task) = &*tasks_[task].perceptual;
+            parts.push_back(&*tasks_[task].perceptual);
+        } else if (plan_[task].backend == perceptual_task) {
+            for (const auto& [pass_task, output] : pass_outputs_) {
+                if (pass_task == task) {
+                    parts.push_back(&output);
+                }
+            }
         }
-    }
-    std::vector<const PerceptualTaskOutput*> parts;
-    if (gpu_task != nullptr) {
-        parts.push_back(gpu_task);
-    } else {
-        for (const PerceptualTaskOutput& output : pass_outputs_) {
-            parts.push_back(&output);
-        }
-    }
-    if (cpu_task != nullptr) {
-        parts.push_back(cpu_task);
     }
     if (parts.empty()) {
         return std::nullopt;
     }
-    if (parts.size() == 1 && (gpu_task != nullptr || cpu_task != nullptr)) {
+    if (parts.size() == 1) {
         return *parts.front();
     }
     PerceptualTaskOutput combined;
@@ -1475,7 +1506,7 @@ std::optional<PerceptualTaskOutput> JobRun::perceptual_so_far() const {
 // beside it, and the perceptual metrics so far. Nothing until a task, or a
 // pass of Vship's, has finished.
 bool JobRun::task_calculates(const std::string& key) const {
-    return std::any_of(job_.tasks.begin(), job_.tasks.end(), [&key](const MetricTask& task) {
+    return std::any_of(plan_.begin(), plan_.end(), [&key](const MetricTask& task) {
         return contains(task.metric_keys, key) || contains(task.cpu_beside, key);
     });
 }
@@ -1621,9 +1652,11 @@ void Scheduler::run() {
     for (std::size_t index = 0; index < jobs_.size(); ++index) {
         runs_.push_back(std::make_unique<JobRun>(*this, index, jobs_[index]));
     }
+    gpu_serial_ = !isolation_program().has_value();
     logger.info(std::string(app_log::run_start) + " " + std::to_string(jobs_.size()) +
                 " video(s), CPU metrics one task at a time, GPU metrics one video at a time" +
-                (gpu_metrics_together ? ", each video's in one pass" : ""));
+                (gpu_serial_ ? ", one task at a time" : ", its tasks side by side while they fit one GPU pass") +
+                (gpu_metrics_together ? ", Vship's in one pass" : ""));
     for (const std::unique_ptr<JobRun>& run : runs_) {
         logger.info(run->describe());
     }
@@ -1640,7 +1673,8 @@ void Scheduler::run() {
     }
     // One lane for the CPU's tasks, one at a time: each already runs on
     // every core, so two at once only share them (measured: no faster). One
-    // lane for the GPU's. The last lane runs on this thread.
+    // lane for the GPU's, which runs a video's tasks side by side while they
+    // fit one GPU pass (drain_gpu_queue). The last lane runs on this thread.
     std::vector<Pool> lanes;
     for (const Pool pool : {cpu_pool, gpu_pool}) {
         if (!queues_[pool].empty()) {
@@ -1653,11 +1687,11 @@ void Scheduler::run() {
         std::string thread_name = lanes[lane] == gpu_pool ? "vmaf-gpu" : "vmaf-cpu-0";
         threads.emplace_back([this, pool = lanes[lane], thread_name = std::move(thread_name)]() mutable {
             app_log::set_thread_name(std::move(thread_name));
-            drain_queue(pool);
+            pool == gpu_pool ? drain_gpu_queue() : drain_queue(pool);
         });
     }
     if (!lanes.empty()) {
-        drain_queue(lanes.back());
+        lanes.back() == gpu_pool ? drain_gpu_queue() : drain_queue(lanes.back());
     }
     for (std::thread& thread : threads) {
         thread.join();
@@ -1682,52 +1716,60 @@ void Scheduler::run() {
 // The next task this queue may run, in list order, waiting until there is
 // room for it; nothing once the queue is empty, the run is cancelled or a
 // lane has ended with an error.
-std::optional<Scheduler::Picked> Scheduler::next_task(Pool pool) {
+std::optional<Scheduler::Taken> Scheduler::next_task(Pool pool) {
     std::unique_lock lock(mutex_);
     while (true) {
         if (cancel.cancelled() || lane_error_ || queues_[pool].empty()) {
             return std::nullopt;
         }
-        if (const std::optional<Picked> picked = take_next(pool)) {
-            return picked;
+        if (std::optional<Taken> taken = take_next(pool)) {
+            return taken;
         }
-        // Whatever makes room signals; the wait's end checks for a Cancel.
+        // Whatever makes room signals (a GPU pass of another run's ending
+        // does not: the wait's end looks again); it also checks for a Cancel.
         room_.wait_for(lock, std::chrono::milliseconds(100));
     }
 }
 
 // Takes the task this queue may start now off it, or nothing when there is
 // no room for one. Called with mutex_ held.
-std::optional<Scheduler::Picked> Scheduler::take_next(Pool pool) {
-    if (busy_[pool] >= 1) {
+std::optional<Scheduler::Taken> Scheduler::take_next(Pool pool) {
+    if (pool == cpu_pool && busy_[pool] >= 1) {
         return std::nullopt;
     }
     // The first task whose video is in progress, or that may start a new
     // one. A later video's task passes an earlier one's only when the
     // earlier video cannot start yet, so the videos in progress can always
     // finish. A heavy_cpu task waits while its video runs another (plan_tasks
-    // split them so that their CPU time and memory do not add up).
+    // split them so that their CPU time and memory do not add up). The GPU's
+    // queue starts it beside the tasks already on the GPU when it fits their
+    // pass (gpu_admits: the same video, within the pass's capacity and
+    // memory); otherwise it waits for them to end, and no task passes it.
     std::deque<Picked>& queue = queues_[pool];
     for (auto entry = queue.begin(); entry != queue.end(); ++entry) {
         JobRun* run = entry->first;
-        const bool heavy = run->heavy_cpu(entry->second);
-        if (heavy && heavy_running_.contains(run->index())) {
+        const std::size_t task = entry->second;
+        const bool heavy = run->heavy_cpu(task);
+        if ((heavy && heavy_running_.contains(run->index())) ||
+            (!run->started && in_flight_.size() >= max_videos_in_flight)) {
             continue;
         }
-        if (run->started || in_flight_.size() < max_videos_in_flight) {
-            const Picked picked = *entry;
-            queue.erase(entry);
-            ++busy_[pool];
-            if (heavy) {
-                heavy_running_.insert(run->index());
-            }
-            run->admitted[picked.second] = true;
-            if (!run->started) {
-                run->started = true;
-                in_flight_.insert(run->index());
-            }
-            return picked;
+        std::optional<GpuShare> share =
+            pool == gpu_pool ? gpu_ledger().try_take(run->gpu_cost(task), run, gpu_serial_) : std::nullopt;
+        if (pool == gpu_pool && !share) {
+            return std::nullopt;
         }
+        queue.erase(entry);
+        ++busy_[pool];
+        if (heavy) {
+            heavy_running_.insert(run->index());
+        }
+        run->admitted[task] = true;
+        if (!run->started) {
+            run->started = true;
+            in_flight_.insert(run->index());
+        }
+        return Taken{run, task, std::move(share)};
     }
     return std::nullopt;
 }
@@ -1735,10 +1777,63 @@ std::optional<Scheduler::Picked> Scheduler::take_next(Pool pool) {
 // One lane: runs this queue's tasks one at a time until the queue is empty
 // or the run is cancelled, and finishes each video whose last task it ran.
 void Scheduler::drain_queue(Pool pool) {
-    while (const std::optional<Picked> picked = next_task(pool)) {
-        const auto [run, task] = *picked;
-        bool complete = false;
-        std::exception_ptr error;
+    while (std::optional<Taken> taken = next_task(pool)) {
+        if (!run_taken(pool, std::move(*taken))) {
+            return;
+        }
+    }
+}
+
+// The GPU's lane: starts its queue's tasks side by side while they fit one
+// GPU pass (take_next), each on a thread of its own, and waits for them all.
+// Scorers in this process (gpu_serial_) run one at a time on this thread.
+void Scheduler::drain_gpu_queue() {
+    if (gpu_serial_) {
+        drain_queue(gpu_pool);
+        return;
+    }
+    struct Worker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::vector<Worker> workers;
+    while (std::optional<Taken> taken = next_task(gpu_pool)) {
+        // The threads of tasks that have ended are joined as others start, so
+        // that a long list leaves none waiting.
+        std::erase_if(workers, [](Worker& worker) {
+            if (!worker.done->load()) {
+                return false;
+            }
+            worker.thread.join();
+            return true;
+        });
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        // Named in the log as the GPU's lane was: the first task "vmaf-gpu",
+        // those beside it "vmaf-gpu-2" and on.
+        std::string name = workers.empty() ? "vmaf-gpu" : "vmaf-gpu-" + std::to_string(workers.size() + 1);
+        workers.push_back({std::thread([this, taken = std::move(*taken), done, name = std::move(name)]() mutable {
+                               app_log::set_thread_name(std::move(name));
+                               run_taken(gpu_pool, std::move(taken));
+                               done->store(true);
+                           }),
+                           done});
+    }
+    for (Worker& worker : workers) {
+        worker.thread.join();
+    }
+}
+
+bool Scheduler::run_taken(Pool pool, Taken taken) {
+    JobRun* run = taken.run;
+    const std::size_t task = taken.task;
+    bool complete = false;
+    std::exception_ptr error;
+    {
+        // The task's thread is its share's, for a retry alone (gpu_retry_alone).
+        std::optional<GpuShare::Bound> bound;
+        if (taken.share) {
+            bound.emplace(*taken.share);
+        }
         try {
             complete = run->begin() && run->run_task(task);
             if (complete) {
@@ -1747,22 +1842,26 @@ void Scheduler::drain_queue(Pool pool) {
         } catch (...) {  // only from an event's receiver: run_task keeps the task's own errors
             error = std::current_exception();
         }
-        const std::lock_guard lock(mutex_);
-        --busy_[pool];
-        if (run->heavy_cpu(task)) {
-            heavy_running_.erase(run->index());
-        }
-        if (complete) {
-            in_flight_.erase(run->index());
-        }
-        room_.notify_all();
-        if (error) {
-            if (!lane_error_) {
-                lane_error_ = error;
-            }
-            return;
-        }
     }
+    if (taken.share) {
+        taken.share->reset();  // before the lanes look for room
+    }
+    const std::lock_guard lock(mutex_);
+    --busy_[pool];
+    if (run->heavy_cpu(task)) {
+        heavy_running_.erase(run->index());
+    }
+    if (complete) {
+        in_flight_.erase(run->index());
+    }
+    room_.notify_all();
+    if (error) {
+        if (!lane_error_) {
+            lane_error_ = error;
+        }
+        return false;
+    }
+    return true;
 }
 
 // The size frames are compared at, where it is known before the run: with
@@ -2081,9 +2180,9 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     // The Vulkan engine scores here, or its check has not answered yet.
     const bool engine = !gpu_answers.engine || gpu_answers.engine->on_engine;
     // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass
-    // of their own (MetricTask::engine_lane), in the GPU's queue: never on the GPU at the same time as VMAF's or
-    // Vship's pass, whose memory a GPU smaller than an RTX 5090 may not have room beside (the maintainer's choice),
-    // and the CPU-only metrics do not wait for them. Each pass decodes the videos itself. Those it cannot take as
+    // of their own (MetricTask::engine_lane), in the GPU's queue: on the GPU beside VMAF's or Vship's tasks only
+    // where their weights and memory fit one pass (gpu_share.h), and the CPU-only metrics do not wait for them.
+    // Each pass decodes the videos itself. Those it cannot take as
     // known before the run (gpu_metrics_of: CIEDE2000 and MS-SSIM YUV at an odd size, CAMBI with options it does not
     // take, planned_cambi_options) stay with the CPU-only metrics, counted as heavy there (engine_refused): in the
     // lane libvmaf would calculate them on the CPU while holding the GPU's queue. With VMAF on the CPU too: in its
@@ -2185,12 +2284,73 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     std::for_each(split_off.begin(), split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), add);
     add(gpu);
     std::for_each(split_off.begin() + static_cast<std::ptrdiff_t>(from_ffmpeg), split_off.end(), add);
-    // The GPU's queue takes a video's passes in this order: VMAF's, Vship's,
-    // then the engine's (the maintainer's choice).
+    // The GPU's queue takes a video's tasks in this order: VMAF's, Vship's,
+    // then the engine's (the maintainer's choice), those that run alone last
+    // (arrange_gpu_tasks).
     add(vship);
     add(engines);
     add(perceptual_cpu);
     return tasks;
+}
+
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height) {
+    const auto cost_of = [width, height](const MetricTask& task) {
+        std::vector<std::string> keys = task.metric_keys;
+        keys.insert(keys.end(), task.cpu_beside.begin(), task.cpu_beside.end());
+        return gpu_task_cost(task.backend == perceptual_task, keys, width, height, task.heavy_cpu);
+    };
+    // The lightest of the video's other GPU tasks (VMAF's, the engine's), which a Vship metric could share a pass with.
+    int lightest_other = gpu_pass_capacity + 1;
+    for (const MetricTask& task : tasks) {
+        if ((task.on_gpu() || task.engine_lane) && task.backend != perceptual_task) {
+            lightest_other = std::min(lightest_other, cost_of(task).weight);
+        }
+    }
+    std::vector<MetricTask> arranged;
+    arranged.reserve(tasks.size() + 2);
+    for (MetricTask& task : tasks) {
+        if (task.backend != perceptual_task || together || task.metric_keys.size() < 2) {
+            arranged.push_back(std::move(task));
+            continue;
+        }
+        // A Vship metric that fits a pass beside another of the video's GPU tasks (SSIMULACRA2 beside VMAF, say)
+        // is a task of its own, to run beside it. The others stay one task, a pass each in one process as before:
+        // they run alone either way, and a task of its own would cost its process's start (1.2 to 1.7 s at 4K on
+        // an RTX 5090, against 0.35 s between passes). On the CPU (no GPU for Vship) every metric is heavy, and
+        // the task stays whole.
+        MetricTask rest = task;
+        rest.metric_keys.clear();
+        for (const std::string& key : task.metric_keys) {
+            MetricTask one = task;
+            one.metric_keys = {key};
+            if (cost_of(one).weight + lightest_other <= gpu_pass_capacity) {
+                arranged.push_back(std::move(one));
+            } else {
+                rest.metric_keys.push_back(key);
+            }
+        }
+        if (!rest.metric_keys.empty()) {
+            arranged.push_back(std::move(rest));
+        }
+    }
+    std::vector<std::size_t> gpu_slots;  // the GPU queue's tasks' places
+    std::vector<MetricTask> gpu_tasks;
+    for (std::size_t slot = 0; slot < arranged.size(); ++slot) {
+        MetricTask& task = arranged[slot];
+        if (task.on_gpu() || task.engine_lane) {
+            task.gpu_cost = cost_of(task);
+            gpu_slots.push_back(slot);
+            gpu_tasks.push_back(std::move(task));
+        }
+    }
+    // Among the GPU's tasks (the CPU's keep their places, and with them the order of the video's metrics), one that
+    // runs alone goes after those that can share a pass, which then share it rather than wait for it.
+    std::stable_partition(gpu_tasks.begin(), gpu_tasks.end(),
+                          [](const MetricTask& task) { return task.gpu_cost.weight <= gpu_pass_capacity; });
+    for (std::size_t at = 0; at < gpu_slots.size(); ++at) {
+        arranged[gpu_slots[at]] = std::move(gpu_tasks[at]);
+    }
+    return arranged;
 }
 
 ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& job, const VmafOptions& options,

@@ -42,6 +42,7 @@ add_library(vml_core
     src/gpu_choice.cpp
     src/chroma_vmaf.cpp
     src/gpu_cpu_metrics.cpp
+    src/gpu_share.cpp
     src/gpu_vmaf.cpp
     src/grain_feed.cpp
     src/keyframe_listing.cpp

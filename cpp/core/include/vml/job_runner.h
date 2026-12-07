@@ -31,6 +31,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/frame_pairing.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/options.h"
 #include "vml/results.h"
@@ -42,7 +43,8 @@
 namespace vml {
 
 // Videos in progress at once. A video's CPU and GPU tasks run in separate
-// queues, one task at a time each, so one queue can run ahead of the
+// queues (the CPU's one task at a time, the GPU's side by side while they fit
+// one GPU pass), so one queue can run ahead of the
 // other, but not without limit: each video in progress has a line of its
 // own (the window's progress rows), and the list is still worked through
 // in order.
@@ -72,10 +74,12 @@ struct MetricTask {
     // video runs one such task at a time, in either queue (Scheduler::take_next).
     bool heavy_cpu = false;
     // Of an "ffmpeg" task: it holds only the Vulkan engine's CPU-route metrics (CIEDE2000, CAMBI, MS-SSIM, MS-SSIM
-    // YUV: engine_takes_cpu_metric), a GPU pass of their own (plan_tasks). It waits in the GPU's queue, so it runs
-    // in turn with the video's other GPU passes (after VMAF's and Vship's), never at the same time as one: a GPU
-    // with little memory need not hold VMAF's and theirs at once.
+    // YUV: engine_takes_cpu_metric), a GPU task of their own (plan_tasks). It waits in the GPU's queue, and runs
+    // beside the video's other GPU tasks where they fit one pass (gpu_cost).
     bool engine_lane = false;
+    // Of a task in the GPU's queue: what it takes of a GPU pass (gpu_share.h), from its metrics and the size
+    // compared at. The GPU's queue starts a video's tasks side by side while they fit (Scheduler::take_next).
+    GpuCost gpu_cost{};
     // Of its CPU-route metrics (metric_keys and cpu_beside), those the plan sends to the GPU: the engine lane's,
     // and VMAF YUV's U and V where VMAF's place is the Vulkan engine. The run line counts them as GPU metrics until
     // the task's scorer says where they run (TaskSnapshot::gpu_keys).
@@ -166,6 +170,12 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
                                    const PerceptualBackends& perceptual_backends = {},
                                    const MetricResultSet& saved = MetricResultSet(), bool share_decode = false,
                                    const GpuAnswers& gpu = {});
+
+// A video's planned `tasks` as a run takes them: unless `together` (Settings > GPU metrics: one pass), each Vship
+// metric that fits a pass beside another of the video's GPU tasks in a task of its own, the rest of Vship's in one;
+// each task of the GPU's queue with its gpu_cost at `width` x `height` (the size compared at); and those that run
+// alone (over gpu_pass_capacity) after the others, which can then share a pass.
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height);
 
 // The Y plane, with its scores as calculated, of each PSNR YUV, PSNR YUV
 // (MSE) and SSIM YUV in `asked` that `saved` has (its plane's or its plain
@@ -337,13 +347,15 @@ using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, 
 
 // Runs every job's tasks and returns once all are done or the run is
 // cancelled: the CPU's tasks on one lane, one at a time (each already uses
-// every core), the GPU's on a lane of its own, each queue in list order,
-// with at most max_videos_in_flight videos in progress at once. A failed
-// task leaves the video's other tasks to finish. Each video's tasks run on a
-// child of `cancel` (CancelToken::child), given to `runner` and `perceptual`. `runner`
+// every core), the GPU's on a lane of its own, a video's side by side while
+// they fit one GPU pass (gpu_share.h), each queue in list order, with at
+// most max_videos_in_flight videos in progress at once. A failed task leaves
+// the video's other tasks to finish. Each video's tasks run on a child of
+// `cancel` (CancelToken::child), given to `runner` and `perceptual`. `runner`
 // calculates FFmpeg's and VMAF's tasks, `perceptual` the perceptual ones,
-// the GPU's in one pass when `gpu_metrics_together` (Settings > GPU
-// metrics), and otherwise one at a time.
+// Vship's GPU metrics in one task and pass when `gpu_metrics_together`
+// (Settings > GPU metrics), and otherwise one task each
+// (arrange_gpu_tasks).
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel);
 

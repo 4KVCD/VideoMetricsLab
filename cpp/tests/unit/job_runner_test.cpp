@@ -708,9 +708,10 @@ PerceptualTaskOutput output_with(const std::vector<std::pair<std::string, std::v
     return output;
 }
 
-// Vship's task, beside VMAF on the GPU: each of its passes' scores is kept
-// as the pass finishes, its run line shows its passes, and a metric that
-// failed while the others finished is reported like a failed task.
+// Vship's task with its metrics in one pass (Settings > GPU metrics), beside
+// VMAF on the GPU: each of its passes' scores is kept as the pass finishes,
+// its run line shows its passes, and a metric that failed while the others
+// finished is reported like a failed task.
 // SSIMULACRA2 and Butteraugli chosen for the CPU are a task of their own;
 // CVVDP stays on the GPU.
 TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
@@ -735,7 +736,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
         [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
             const CancelToken&) {
             EXPECT_EQ(keys, (std::vector<std::string>{"ssimulacra2", "butteraugli"}));
-            EXPECT_FALSE(together);
+            EXPECT_TRUE(together);
             hooks.on_pass(1, 2, {"ssimulacra2"});
             hooks.on_pass_done(output_with({{"ssimulacra2", {0, 1}}}, 2));
             {
@@ -747,13 +748,13 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
         },
-        false, CancelToken());
+        true, CancelToken());
 
     EXPECT_GE(updates_seen_by_second_pass, 1);  // the first pass's scores, kept before the second started
-    // The planned passes from the start, while the task waits for VMAF.
+    // The planned pass from the start, while the task waits for VMAF, then the passes as they start.
     const std::vector<std::vector<std::string>> one_each{{"ssimulacra2"}, {"butteraugli"}};
     ASSERT_FALSE(passes_shown.empty());
-    EXPECT_EQ(passes_shown.front(), one_each);
+    EXPECT_EQ(passes_shown.front(), (std::vector<std::vector<std::string>>{{"ssimulacra2", "butteraugli"}}));
     EXPECT_EQ(passes_shown.back(), one_each);
     ASSERT_EQ(reported.partial.size(), 1u);
     const Reported::Partial& partial = reported.partial.at(0);
@@ -782,6 +783,54 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"butteraugli", "cvvdp"}));
     EXPECT_EQ(planned[1].backend, perceptual_cpu_task);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
+}
+
+// Otherwise each of Vship's metrics is a task of its own (arrange_gpu_tasks),
+// and the video's scores so far add up every task's: those finished, and the
+// passes of one still running.
+TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
+    VmafJob job = job_of({{std::string(gpu_vmaf_task), {"vmaf"}}});
+    job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
+    job.tasks.push_back({std::string(perceptual_task), {"ssimulacra2", "butteraugli"}});
+    const std::vector<VmafJob> jobs{job};
+    Reported reported;
+    RunEvents events = reported.events();
+    std::vector<ComparisonResult> so_far;
+    events.result_updated = [&](std::size_t, const ComparisonResult& result) {
+        const std::lock_guard lock(reported.mutex);
+        so_far.push_back(result);
+    };
+    std::vector<std::vector<std::string>> asked;
+    bool both_with_the_first_pass = false;
+    run_jobs(
+        jobs, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return result_with({{"vmaf", {0, 1}}});
+        },
+        [&](const VmafJob&, const std::vector<std::string>& keys, bool together, const PerceptualHooks& hooks,
+            const CancelToken&) {
+            EXPECT_FALSE(together);
+            asked.push_back(keys);
+            if (keys == std::vector<std::string>{"ssimulacra2"}) {
+                return output_with({{"ssimulacra2", {0, 1}}}, 2);
+            }
+            hooks.on_pass_done(output_with({{"butteraugli", {0}}}, 1));
+            {
+                const std::lock_guard lock(reported.mutex);
+                both_with_the_first_pass = !so_far.empty() && so_far.back().has_metric("ssimulacra2") &&
+                                           so_far.back().has_metric("butteraugli");
+            }
+            return output_with({{"butteraugli", {0, 1}}}, 2);
+        },
+        false, CancelToken());
+
+    EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"ssimulacra2"}, {"butteraugli"}}));
+    EXPECT_TRUE(both_with_the_first_pass);
+    ASSERT_EQ(reported.finished.size(), 1u);
+    const ComparisonResult& result = reported.finished.at(0);
+    EXPECT_TRUE(result.has_metric("vmaf"));
+    EXPECT_TRUE(result.has_metric("ssimulacra2"));
+    EXPECT_TRUE(result.has_metric("butteraugli"));
 }
 
 // A run of two 10 s videos at 24 fps (240 frames each by their length) that

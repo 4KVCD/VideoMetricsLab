@@ -240,26 +240,12 @@ void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int 
 // the same frames.
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside);
 
-// The GPU's turn: one GPU pass (VMAF, NEG and VMAF v1 on the GPU, Vship's
-// metrics) at a time in this process (the Python app's gpu.GPU_PASS). The
-// lighter GPU work of a CPU task (HDR VMAF's features, CIEDE2000, CAMBI and MS-SSIM
-// of the CPU's metrics) does not take it and runs beside a pass.
-std::timed_mutex& gpu_pass();
-
-// Takes the GPU's turn (gpu_pass), waiting while another pass has it:
-// `on_wait` is called first if it must wait, and a Cancel ends the wait
-// (Cancelled is thrown).
-std::unique_lock<std::timed_mutex> take_gpu_turn(const std::function<void()>& on_wait, const CancelToken& cancel);
-
 // FFmpeg's output options for VMAF on the GPU, the test video's FFmpeg's and
 // the source's: the video's frames ([vmaf_dist] or [vmaf_ref]) as they come
 // (a range's kept by the chains' heads), as YUV4MPEG into the pipe at
 // `test_pipe` or `source_pipe` (GpuAttempt's).
 std::pair<std::vector<std::string>, std::vector<std::string>> gpu_output_args(const std::string& test_pipe,
                                                                               const std::string& source_pipe);
-
-// The status a run waiting for the GPU's turn sends.
-inline constexpr std::string_view gpu_wait_message = "Waiting for the GPU: another video's GPU pass is running…";
 
 // One video as FFmpeg's filter chain gives it: its frames as a YUV4MPEG
 // stream (FFmpeg's yuv4mpegpipe output), or as bare frames one after the

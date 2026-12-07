@@ -442,22 +442,6 @@ void add_beside(PairScores& scores, std::optional<BesideScorer>& beside) {
     }
 }
 
-std::timed_mutex& gpu_pass() {
-    static std::timed_mutex pass;
-    return pass;
-}
-
-std::unique_lock<std::timed_mutex> take_gpu_turn(const std::function<void()>& on_wait, const CancelToken& cancel) {
-    std::unique_lock pass(gpu_pass(), std::try_to_lock);
-    if (pass.owns_lock()) {
-        return pass;
-    }
-    if (on_wait) {
-        on_wait();
-    }
-    return lock_unless_cancelled(gpu_pass(), cancel);
-}
-
 std::pair<std::vector<std::string>, std::vector<std::string>> gpu_output_args(const std::string& test_pipe,
                                                                               const std::string& source_pipe) {
     const auto output = [](const char* label, const std::string& pipe) {

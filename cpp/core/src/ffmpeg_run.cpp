@@ -35,6 +35,7 @@
 #include "vml/gpu_checks.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/grain_feed.h"
 #include "vml/isolated.h"
@@ -1386,7 +1387,8 @@ ParsedScores score_cpu_plan(const RunFrames& run, const VmafOptions& options, co
 }
 
 // VMAF, NEG and VMAF v1 on the GPU (score_plan), with the plan's CPU metrics
-// beside them, one GPU pass at a time, in a process of its own where a
+// beside them, beside the video's other GPU tasks where they fit one pass
+// (gpu_share.h), in a process of its own where a
 // program to run it is set (score_plan_apart). Throws what they throw.
 ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                           const ProgressCallback& on_progress, const StatusCallback& on_status) {
@@ -1416,13 +1418,6 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
     }
     logger.info("VMAF on the GPU (" + models +
                 "): " + (plan.backend == "vulkan" ? vulkan_library_build() : cuda_library_build()) + beside);
-    const std::unique_lock pass = take_gpu_turn(
-        [&on_status] {
-            if (on_status) {
-                on_status({std::string(gpu_wait_message), StatusKind::gpu_wait});
-            }
-        },
-        run.cancel);
     if (!isolation_program()) {
         return score_plan(run, options, plan, on_progress, on_status);
     }
@@ -1439,6 +1434,13 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
     } catch (const std::exception& error) {
         if (ends_the_run(error)) {
             throw;
+        }
+        if (gpu_retry_alone(run.cancel)) {
+            // Other tasks were on the GPU beside it (gpu_share.h): it runs again on the GPU alone, as it would have
+            // without them, before the CPU, whose scores differ.
+            logger.warning(std::string("VMAF on the GPU failed beside other GPU tasks; running it again alone: ") +
+                           error.what());
+            return run_on_gpu(run, options, plan, on_progress, on_status);
         }
         logger.error(std::string("VMAF on the GPU failed; calculating it on the CPU: ") + error.what());
         forget_gpu_checks();  // the saved check said this GPU works: check it again next start

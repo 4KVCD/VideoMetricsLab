@@ -1,0 +1,135 @@
+// GPU passes of mixed metrics. A video's GPU tasks (VMAF's family, each Vship metric, the Vulkan engine's metrics)
+// run at the same time while they fit one pass's share of the GPU: their weights (each metric's GPU time per frame)
+// within gpu_pass_capacity, and their memory within the pass's budget. Each task keeps its own process, decoders and
+// fallbacks, so its scores are those it has alone; only the waits between them go.
+//
+// The weights are each metric's GPU time per frame on an RTX 3070 (a typical GPU: 8 GB, one NVDEC) at 4K, with the
+// four VMAF metrics alone summing to 100 (12.4 ms), rounded to 5. Weights scale alike at every size. Measured side by
+// side there, VMAF + SSIMULACRA2 + MS-SSIM (105) took 17.1 -> 15.0 s at 4K and 8.3 -> 5.6 s at 1080p; tasks over the
+// capacity together gained nothing, as a busy GPU does not get faster by sharing.
+#pragma once
+
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <list>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "vml/cancel.h"
+
+namespace vml {
+
+// What a GPU task takes of a pass.
+struct GpuCost {
+    int weight = 0;     // its metrics' GPU time, on the weights' scale
+    int memory_mb = 0;  // the GPU memory it is estimated to hold
+};
+
+// One pass's GPU time: VMAF + SSIMULACRA2 + MS-SSIM (105) fit, as four VMAF metrics (85) or the engine's four (70)
+// do; Butteraugli (145) and CVVDP (130) run alone.
+inline constexpr int gpu_pass_capacity = 110;
+// The most GPU memory a pass's tasks may hold together, and what is left free for the rest of the PC.
+inline constexpr int gpu_pass_memory_cap_mb = 6144;
+inline constexpr int gpu_memory_reserve_mb = 512;
+
+// The cost of a GPU task scoring `keys` (its metric_keys and cpu_beside; metrics the CPU scores weigh nothing) at
+// `width` x `height`, in a Vship process (`vship`) or libvmaf's (VMAF's task, the engine's pass). Within a task,
+// metrics that share work are counted once: VMAF and NEG compute VIF in one shader pass, and MS-SSIM is MS-SSIM
+// YUV's Y. A task that runs metrics with a GPU route on the CPU (`heavy_cpu`) runs alone.
+GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int width, int height, bool heavy_cpu);
+
+// The memory a pass's tasks may hold together: gpu_pass_memory_cap_mb, or less where the GPU has less free
+// (`free_bytes`, as its driver reports it, with gpu_memory_reserve_mb kept back). Unknown: the cap.
+int gpu_memory_budget_mb(std::optional<std::uint64_t> free_bytes);
+
+// The tasks a pass runs, all of one video (`owner`).
+struct GpuLoad {
+    int tasks = 0;
+    int weight = 0;
+    int memory_mb = 0;
+    const void* owner = nullptr;
+};
+
+// Whether a task of `owner` costing `next` may start beside `running`: always when nothing runs; else only for the
+// same video, within the capacity and `memory_budget_mb`, and never when `serial` (scorers in this process, whose
+// libraries are not reentrant).
+bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, bool serial);
+
+class GpuLedger;
+
+// A task's place in a pass, given back when it goes. bind() marks the calling thread as the task's, so that its
+// failure path can ask to run again alone (gpu_retry_alone).
+class GpuShare {
+public:
+    GpuShare(GpuShare&& other) noexcept;
+    GpuShare& operator=(GpuShare&&) = delete;
+    GpuShare(const GpuShare&) = delete;
+    ~GpuShare();
+
+    // Marks this thread as the task's until the returned guard goes.
+    class Bound {
+    public:
+        explicit Bound(GpuShare& share);
+        Bound(const Bound&) = delete;
+        ~Bound();
+    };
+
+    // Gives the share back now (once).
+    void reset();
+
+private:
+    friend class GpuLedger;
+    struct Held {
+        GpuCost cost;
+        bool shared = false;   // another task ran beside it at some point
+        bool retried = false;  // it has run again alone once (gpu_retry_alone)
+    };
+    GpuShare(GpuLedger* ledger, std::list<Held>::iterator held) : ledger_(ledger), held_(held) {}
+
+    GpuLedger* ledger_;
+    std::list<Held>::iterator held_;
+};
+
+// The process's GPU passes: what runs on the GPU now, for every run.
+class GpuLedger {
+public:
+    using FreeReader = std::optional<std::uint64_t> (*)();
+    explicit GpuLedger(FreeReader free_memory) : free_memory_(free_memory) {}
+
+    // A share for a task of `owner` costing `cost`, when gpu_admits lets it start now; nothing otherwise, or while a
+    // task waits to run alone. The memory budget is read as a pass begins (nothing runs), once, as the tasks' memory
+    // ramps up over their first second and a later reading would count it twice.
+    std::optional<GpuShare> try_take(const GpuCost& cost, const void* owner, bool serial);
+
+    // See gpu_retry_alone.
+    bool retry_alone(const CancelToken& cancel);
+
+private:
+    friend class GpuShare;
+    void give_back(std::list<GpuShare::Held>::iterator held);
+
+    FreeReader free_memory_;
+    std::mutex mutex_;
+    std::condition_variable alone_;
+    std::list<GpuShare::Held> held_;
+    GpuLoad load_;
+    int memory_budget_mb_ = gpu_pass_memory_cap_mb;
+    // The tasks waiting to run again alone, in turn, and the one doing so: no task starts meanwhile.
+    std::deque<const GpuShare::Held*> alone_queue_;
+    const GpuShare::Held* closed_for_ = nullptr;
+};
+
+// The process's ledger: free memory read from the Vulkan engine's GPU (VK_EXT_memory_budget).
+GpuLedger& gpu_ledger();
+
+// For a GPU task's failure path, on the task's own thread (GpuShare::Bound): when other tasks ran beside it, stops
+// new tasks starting, waits until it is the only one, and returns true, once, so that it runs again on the GPU before
+// any fallback (the CPU, stock Vship), whose scores differ: running side by side never changes a score. False when it
+// ran alone (the failure is its own), outside a pass, or after its retry. A Cancel ends the wait (Cancelled).
+bool gpu_retry_alone(const CancelToken& cancel);
+
+}  // namespace vml

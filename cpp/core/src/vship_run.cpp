@@ -29,6 +29,7 @@
 #include "vml/geometry.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/grain_feed.h"
 #include "vml/hardware_decoding.h"
@@ -2045,13 +2046,6 @@ public:
         if (!refused.empty()) {
             return run_without(refused);
         }
-        const std::unique_lock pass = take_gpu_turn(
-            [this] {
-                if (hooks_.on_status) {
-                    hooks_.on_status({std::string(gpu_wait_message), StatusKind::gpu_wait});
-                }
-            },
-            cancel_);
         if (keys_.size() <= 1) {
             if (hooks_.on_pass) {
                 hooks_.on_pass(1, 1, keys_);
@@ -2349,7 +2343,7 @@ public:
         PerceptualTaskOutput gpu_output;
         gpu_started_ = true;
         try {
-            gpu_output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, hooks_, cancel_);
+            gpu_output = run_gpu_alone_if_shared(crops);
         } catch (const ComparisonCutShortError&) {
             // A video cut short (one that ends early) is not retried with
             // stock Vship or on the CPU: it would stop as short, after hours
@@ -2368,6 +2362,54 @@ public:
     }
 
 private:
+    // Vship-fast's run of the GPU's metrics. What fails while other GPU tasks run beside it (gpu_share.h) runs
+    // once more on the GPU alone (gpu_retry_alone) before stock Vship or the CPU, whose scores differ: running side
+    // by side must never change a score.
+    PerceptualTaskOutput run_gpu_alone_if_shared(const CropPair& crops) {
+        PerceptualTaskOutput output;
+        try {
+            output = routes_.run_gpu(request_, gpu_, *device_, crops, together_, hooks_, cancel_);
+        } catch (const ComparisonCutShortError&) {
+            throw;
+        } catch (const std::exception& error) {
+            if (ends_the_run(error) || cancel_.cancelled() || !gpu_retry_alone(cancel_)) {
+                throw;
+            }
+            logger.warning("Vship's metrics failed on the GPU beside other GPU tasks; running them again alone: " +
+                           std::string(error.what()));
+            return routes_.run_gpu(request_, gpu_, *device_, crops, together_, hooks_, cancel_);
+        }
+        std::vector<std::string> failed;
+        std::copy_if(gpu_.begin(), gpu_.end(), std::back_inserter(failed),
+                     [&output](const std::string& key) { return failure_of(output.failures, key) != nullptr; });
+        if (failed.empty() || !gpu_retry_alone(cancel_)) {
+            return output;
+        }
+        logger.warning("Vship's " + metric_labels(failed, " and ") +
+                       " failed on the GPU beside other GPU tasks; running them again alone");
+        PerceptualTaskOutput again;
+        try {
+            again = routes_.run_gpu(request_, failed, *device_, crops, together_, hooks_, cancel_);
+        } catch (const ComparisonCutShortError&) {
+            throw;
+        } catch (const std::exception& error) {
+            if (ends_the_run(error) || cancel_.cancelled()) {
+                throw;
+            }
+            return output;  // the first failures stand, for the fallbacks (after_gpu)
+        }
+        for (const std::string& key : failed) {
+            if (again.metrics.has(key)) {
+                output.metrics.copy_from(again.metrics, key);
+                std::erase_if(output.failures, [&key](const auto& failure) { return failure.first == key; });
+            } else if (const std::string* reason = failure_of(again.failures, key)) {
+                set_failure(output.failures, key, *reason);
+            }
+        }
+        output.compared_frame_count = std::max(output.compared_frame_count, again.compared_frame_count);
+        return output;
+    }
+
     // ------------------------------------------------------------ the CPU
 
     // Calculates `keys` on the CPU, each in a pass of its own: there SSIMULACRA2 and Butteraugli are each heavy in
