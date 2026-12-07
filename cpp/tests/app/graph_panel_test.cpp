@@ -460,20 +460,26 @@ TEST_F(GraphPanelTest, RunFilesAreImported) {
 }
 
 TEST_F(GraphPanelTest, ExportsStartInTheExportFolder) {
+    // A folder that is absolute on this system ("D:/..." is relative on macOS and Linux, so it went under Documents).
+#ifdef _WIN32
+    const QString folder = "D:/exports";
+#else
+    const QString folder = "/Volumes/exports";
+#endif
     VideoColors colors;
     FakeExports exports;
     FakeGraphHost host;
     GraphPanel panel(&colors, test_session().writes(), exports, host);
     panel.show();
-    std::string export_dir = "D:/exports";
+    std::string export_dir = folder.toStdString();
     panel.dialogs = standard_dialogs(&panel, [&export_dir] { return export_dir; });
-    EXPECT_EQ(path_of(panel.dialogs.export_folder()), path_of("D:/exports"));
+    EXPECT_EQ(path_of(panel.dialogs.export_folder()), path_of(folder));
     export_dir.clear();
     EXPECT_EQ(path_of(panel.dialogs.export_folder()), platform::home_directory() / "Documents");
     // A save dialog: a bare name in the folder, a full path as it is.
-    EXPECT_EQ(path_of(save_dialog_start("a.csv", "D:/exports")), path_of("D:/exports/a.csv"));
+    EXPECT_EQ(path_of(save_dialog_start("a.csv", folder)), path_of(folder + "/a.csv"));
     const QString full = text_of(platform::home_directory() / "elsewhere" / "log.zip");
-    EXPECT_EQ(save_dialog_start(full, "D:/exports"), full);
+    EXPECT_EQ(save_dialog_start(full, folder), full);
 }
 
 // The statistics' right-click menu offers the Videos table's exports: a
