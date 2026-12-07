@@ -294,9 +294,10 @@ std::optional<std::string> short_of_its_videos(long long expected, long long com
                                                const std::string& ffprobe, const CancelToken& cancel);
 
 // Whether an FFmpeg that wrote frames into a pipe of the app's ended because
-// a write into it failed (Windows refuses writes into a full pipe under heavy
-// load): its exit code, -22, and its output's word that writing had failed,
-// in its error output.
+// a write into it failed under heavy load: on Windows, which refuses writes
+// into a full pipe, its exit code, -22, and its output's word that writing
+// had failed; on macOS and Linux, its muxer's word that a write failed with
+// "No buffer space available" (ENOBUFS, from the socket-pair pipe).
 bool refused_frame_write(int exit_code, std::string_view ffmpeg_errors);
 
 // How an FFmpeg of a run ended.

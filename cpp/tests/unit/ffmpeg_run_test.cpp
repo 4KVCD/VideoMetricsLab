@@ -399,7 +399,9 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
 
 // An FFmpeg whose write into the app's frame pipe Windows refused (its lines
 // as FFmpeg 9.0.1 wrote them under load), told from FFmpeg failing otherwise
-// with the same code, or with the muxer's lines alone, and from a crash.
+// with the same code, or with the muxer's lines alone, and from a crash. On
+// macOS, the socket pair's ENOBUFS at the muxer (as logged with three
+// tasks' FFmpegs writing at once), told from the same words on an input.
 TEST(FfmpegRun, TellsARefusedFrameWriteFromOtherFailures) {
     const std::string refused =
         "[vost#0:0/wrapped_avframe @ 000002bb317dc040] Error submitting a packet to the muxer: Invalid argument\n"
@@ -419,6 +421,12 @@ TEST(FfmpegRun, TellsARefusedFrameWriteFromOtherFailures) {
     EXPECT_FALSE(refused_frame_write(-22, "[Parsed_scale_0 @ 0000021c] Impossible to convert between the formats "
                                           "supported by the filter 'graph 0 input from stream 0:0' and the filter "
                                           "'auto_scale_0'\n"));
+    EXPECT_TRUE(refused_frame_write(
+        201, "[vost#0:0/wrapped_avframe @ 0x8e0c18000] Error submitting a packet to the muxer: No buffer space "
+             "available\n"
+             "[out#0/yuv4mpegpipe @ 0x8e0c0c000] Task finished with error code: -55 (No buffer space available)\n"));
+    EXPECT_FALSE(refused_frame_write(
+        201, "[in#0/matroska,webm @ 0x8e0c08000] Error during demuxing: No buffer space available\n"));
 }
 
 // The decode plan in a status line names each video's decoder by its GPU's
