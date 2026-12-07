@@ -193,6 +193,24 @@ TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
     EXPECT_EQ(made, 1);
 }
 
+// A quick save that waited for its files' bitrate said "Saving..." meanwhile;
+// with every Quick saves format unticked before the bitrate was read, it
+// saves nothing, and "Saving..." goes rather than stays until the next export.
+TEST(Exports, AQuickSaveLeftWithNothingToSaveSaysItIsOver) {
+    ExportsUnderTest test;
+    test.reading = true;
+    test.settings.quick_save_formats = {"json"};
+    test.dialogs.export_folder = [] { return QStringLiteral("Y:/exports"); };
+    test.exports.quick_save_results([] { return nlohmann::ordered_json::object(); }, {path_of("Y:/a.mkv")},
+                                    QStringLiteral("a"));
+    ASSERT_TRUE(test.held);
+    EXPECT_TRUE(test.indicator.isVisible());
+    EXPECT_TRUE(test.indicator.text().contains("Saving"));
+    test.settings.quick_save_formats.clear();
+    std::exchange(test.held, {})();  // the bitrate is read
+    EXPECT_FALSE(test.indicator.isVisible());
+}
+
 // A graph export that lacks a video's bitrate graph says so once written:
 // beside "Saved" for an export the user asked for, fading with it; alone
 // and kept until clicked after a run's (quiet) export, which nobody watches.

@@ -184,9 +184,17 @@ void Exports::quick_save_results(std::function<nlohmann::ordered_json()> documen
                 {file_safe(name + QStringLiteral(" - results")) + (csv ? ".csv" : ".json"),
                  [shared, csv](const QString& path) { return write_export_file(path, results_bytes(*shared, csv)); }});
         }
-        quick_saves().save(dialogs_.export_folder(), std::move(quick),
-                           [this](const ExportOutcome& outcome) { report(outcome); });
+        quick_save(std::move(quick));
     });
+}
+
+void Exports::quick_save(std::vector<QuickFile> files) {
+    if (files.empty()) {
+        indicator_.show_outcome({});  // nothing saved, as after a Cancel
+        return;
+    }
+    quick_saves().save(dialogs_.export_folder(), std::move(files),
+                       [this](const ExportOutcome& outcome) { report(outcome); });
 }
 
 void Exports::quick_save_score_summary(std::vector<ExportItem> items, const QString& name) {
@@ -204,8 +212,7 @@ void Exports::quick_save_score_summary(std::vector<ExportItem> items, const QStr
                                  return write_export_file(path, summary_bytes(*shared, columns, csv));
                              }});
         }
-        quick_saves().save(dialogs_.export_folder(), std::move(quick),
-                           [this](const ExportOutcome& outcome) { report(outcome); });
+        quick_save(std::move(quick));
     });
 }
 

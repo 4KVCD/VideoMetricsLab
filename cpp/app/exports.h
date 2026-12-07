@@ -165,6 +165,10 @@ private:
     // the indicator saying "Saving..." while it waits unless `quiet` (the
     // after-run export, which says only a failure).
     void when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet = false);
+    // A save button's `files` saved into the export folder (quick_saves),
+    // the indicator saying how it went; with none (every Quick saves format
+    // unticked while when_read waited), its "Saving..." goes.
+    void quick_save(std::vector<QuickFile> files);
     // `write`s `plan`'s files (made then, by its `make`, where it has one)
     // once its results' files' bitrate is read (when_read).
     // `automatic`: the after-run export, quiet while it waits.
