@@ -2,7 +2,7 @@
 
 Calculate up to 19 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
 
-VideoMetricsLab v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SSIM, CAMBI, CIEDE2000, and various YUV metrics), a brand new UI with lots of functionality improvements, significantly faster SIMD implementations for all CPU metrics, a Worst Frames tab, a Saved Results tab for every score you have saved, one-click saves and exports, notifications when a run ends, keyboard shortcuts and full keyboard use (with Windows' contrast themes and Text size followed, and every control named for screen readers), a command line built for scripts and pipelines (exit codes, quality gates, `target` and `diff`, JSON progress, and a JSON Schema for every file), and fixes many bugs. See the [changelog](CHANGELOG.md).
+VideoMetricsLab v3.1 lines up a test video with its reference by its pictures (another length, an offset, a clip cut from anywhere in a film, another release of it), gives Video Compare metric pills that step through the worst frames, gives each video one color on every graph, adds Relocate files and a Health Report to Saved Results, makes the command line a contract scripts and AI agents can rely on, runs a video's GPU metrics side by side, and fixes many bugs. See the [changelog](CHANGELOG.md).
 
 ## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
 
