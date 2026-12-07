@@ -719,7 +719,9 @@ std::string extract_frame_png(const std::string& ffmpeg, const FrameComparison& 
     if (still_from_the_app(info) && !repeats) {
         // By the lead alone, as before: the app's decoder's times for pictures whose packets have no
         // presentation times are its own, not FFmpeg's (SeekTiming::first_picture).
-        const SeekPoint start = frame_start(comparison, side, frame, SeekTiming{.lead = timing.lead}, false);
+        SeekTiming lead_only;  // (set by name: GCC's -Wextra stops at a designated initializer that leaves some out)
+        lead_only.lead = timing.lead;
+        const SeekPoint start = frame_start(comparison, side, frame, lead_only, false);
         try {
             return fed_still(ffmpeg, comparison, side, frame, cancel, colors, start, png, size);
         } catch (const FilmGrainRefusal& refusal) {

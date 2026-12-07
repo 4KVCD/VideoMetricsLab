@@ -7,6 +7,9 @@
 # both ways: a new include fails, and so does one that is gone, so that the
 # list shrinks as uses move into the shared layers.
 
+# The project's policies (cmake -P sets none: CMake 3's if(IN_LIST) needs CMP0057).
+cmake_minimum_required(VERSION 3.25)
+
 get_filename_component(SOURCE_DIR "${SOURCE_DIR}" ABSOLUTE)  # the paths below are relative to it
 set(engine_headers ffprobe crop_detect metric_cache saved_index job_runner film_grain_detect)
 

@@ -454,7 +454,8 @@ private:
             refuse(where + ": \"lead_seconds\" must be an object with one lead, \"source\" or \"test\"");
         }
         keys_known(*leads, {"source", "test"}, where + ": lead_seconds");
-        const nlohmann::json& seconds = leads->begin().value();
+        const auto lead = leads->begin();  // (named: GCC 13 takes a reference from a temporary's value() for a dangling one)
+        const nlohmann::json& seconds = lead.value();
         if (!seconds.is_number() || !(seconds.get<double>() > 0) || !std::isfinite(seconds.get<double>())) {
             refuse(where + ": \"lead_seconds\" is a time above 0, in seconds");
         }
@@ -465,7 +466,7 @@ private:
         if (!options.compared_range().whole()) {
             refuse(where + ": a lead given as a time cannot go with a range: lining them up sets the range");
         }
-        (leads->begin().key() == "source" ? options.source_lead_near : options.test_lead_near) =
+        (lead.key() == "source" ? options.source_lead_near : options.test_lead_near) =
             seconds.get<double>();
     }
 

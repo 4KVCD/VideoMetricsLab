@@ -273,7 +273,9 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     queue.queue(std::move(bundle));
     EXPECT_TRUE(quiet);
     EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
-    EXPECT_TRUE(test.indicator.text().contains("ref.mkv, a.mkv")) << test.indicator.text().toStdString();
+    // The whole note (the line shown is cut to a width of average characters, which some fonts reach first).
+    EXPECT_TRUE(test.indicator.accessibleName().contains("ref.mkv, a.mkv"))
+        << test.indicator.accessibleName().toStdString();
     EXPECT_FALSE(test.indicator.text().contains("Saved"));  // quiet: no "Saved"
     EXPECT_TRUE(QFile::exists(folder.filePath("a - VideoMetricsLab.zip")));
     test.indicator.show_note("Settings saved.");

@@ -328,7 +328,9 @@ TEST(Schemas, ScoreSummaryHoldsTheColumnsAskedFor) {
     EXPECT_EQ(std::count(csv.begin(), csv.end(), '\r'), 4);
     // A metric with no score: its Score cell empty, as its statistics', not
     // the window's dash.
-    const std::vector<ScoreSummaryEntry> unscored{{"a", "a.mkv", "r.mkv", {ScoreSummaryRow{.key = "vmaf"}}}};
+    ScoreSummaryRow vmaf;  // (set by name: GCC's -Wextra stops at a designated initializer that leaves some out)
+    vmaf.key = "vmaf";
+    const std::vector<ScoreSummaryEntry> unscored{{"a", "a.mkv", "r.mkv", {vmaf}}};
     const std::string empty = score_summary_csv(unscored, {"min"});
     EXPECT_TRUE(empty.ends_with(",,,,,,,\r\n")) << empty;  // Score, Min and the five bitrate cells
     EXPECT_EQ(empty.find("\xE2\x80\x94"), std::string::npos) << empty;

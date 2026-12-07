@@ -461,8 +461,7 @@ std::vector<std::vector<std::string>> card_table(const SavedAudit& audit) {
         const MetricDefinition* metric = find_metric(key);
         heading.push_back(metric != nullptr ? std::string(metric->short_label) : key);
     }
-    for (const std::string& text : {"VMAF worst 1%", "Weak segments", "Range", "Missing",
-                                    "Time to fill (estimate)"}) {
+    for (const char* text : {"VMAF worst 1%", "Weak segments", "Range", "Missing", "Time to fill (estimate)"}) {
         heading.emplace_back(text);
     }
     std::vector<std::vector<std::string>> rows{heading};

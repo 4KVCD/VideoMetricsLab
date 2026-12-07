@@ -133,6 +133,8 @@ PairScores score_yuv_pairs(const std::vector<std::string>& metrics, bool same_ch
     return scorer.finish();
 }
 
+// (Kept as copies by the tests: GCC 13's -Wdangling-reference takes what
+// this returns for a reference to the temporary key.)
 const std::vector<double>& scores_of(const PairScores& scores, const std::string& key) {
     const auto found = std::ranges::find(scores.by_metric, key, &std::pair<std::string, std::vector<double>>::first);
     EXPECT_NE(found, scores.by_metric.end()) << key;
@@ -149,7 +151,7 @@ TEST(Libvmaf, PsnrYuvWeighsTheLumaSixTimesTheChroma) {
     }
     const PackedFrame packed(yuv_width, yuv_height, 10);
     const PairScores scores = score_yuv_pairs({"psnr_yuv", "psnr_yuv_mse"}, false);
-    const std::vector<double>&yuv = scores_of(scores, "psnr_yuv"), &yuv_mse = scores_of(scores, "psnr_yuv_mse");
+    const std::vector<double> yuv = scores_of(scores, "psnr_yuv"), yuv_mse = scores_of(scores, "psnr_yuv_mse");
     ASSERT_EQ(yuv.size(), 2U);
     ASSERT_EQ(yuv_mse.size(), 2U);
     for (int index = 0; index < 2; ++index) {
@@ -191,8 +193,8 @@ TEST(Libvmaf, YuvMetricsLeaveTheLumaScoresAsTheyWere) {
     const PairScores all = score_yuv_pairs({"psnr", "ssim", "xpsnr", "psnr_yuv", "psnr_yuv_mse", "ssim_yuv"}, true);
     EXPECT_EQ(scores_of(all, "psnr"), scores_of(luma, "psnr"));
     EXPECT_EQ(scores_of(all, "ssim"), scores_of(luma, "ssim"));
-    const std::vector<double>&psnr = scores_of(luma, "psnr"), &ssim = scores_of(luma, "ssim");
-    const std::vector<double>&psnr_yuv = scores_of(all, "psnr_yuv"), &ssim_yuv = scores_of(all, "ssim_yuv");
+    const std::vector<double> psnr = scores_of(luma, "psnr"), ssim = scores_of(luma, "ssim");
+    const std::vector<double> psnr_yuv = scores_of(all, "psnr_yuv"), ssim_yuv = scores_of(all, "ssim_yuv");
     ASSERT_EQ(psnr_yuv.size(), psnr.size());
     for (std::size_t i = 0; i < psnr.size(); ++i) {
         EXPECT_NEAR(psnr_yuv[i], (6 * psnr[i] + 2 * 72.0) / 8, 1e-6);
@@ -222,8 +224,8 @@ TEST(Libvmaf, PlanesAreTheirMetricsPlanes) {
     EXPECT_EQ(scores_of(planes, "psnr_yuv_y"), scores_of(alone, "psnr"));
     EXPECT_EQ(scores_of(planes, "ssim_yuv_y"), scores_of(alone, "ssim"));
     for (const std::string metric : {"psnr_yuv", "ssim_yuv"}) {
-        const std::vector<double>&y = scores_of(planes, metric + "_y"), &u = scores_of(planes, metric + "_u"),
-                            &v = scores_of(planes, metric + "_v"), &yuv = scores_of(planes, metric);
+        const std::vector<double> y = scores_of(planes, metric + "_y"), u = scores_of(planes, metric + "_u"),
+                                  v = scores_of(planes, metric + "_v"), yuv = scores_of(planes, metric);
         ASSERT_EQ(y.size(), yuv.size());
         for (std::size_t i = 0; i < yuv.size(); ++i) {
             // libvmaf gives each score to six decimals.
@@ -303,7 +305,7 @@ TEST(Libvmaf, VmafModelsScoredTogetherKeepTheirOwnScores) {
         return scorer.finish();
     };
     const PairScores both = scored({"vmaf", "vmaf_neg"});
-    const std::vector<double>&vmaf = scores_of(both, "vmaf"), &neg = scores_of(both, "vmaf_neg");
+    const std::vector<double> vmaf = scores_of(both, "vmaf"), neg = scores_of(both, "vmaf_neg");
     ASSERT_EQ(vmaf.size(), static_cast<std::size_t>(frames));
     EXPECT_EQ(vmaf, scores_of(scored({"vmaf"}), "vmaf"));
     EXPECT_EQ(neg, scores_of(scored({"vmaf_neg"}), "vmaf_neg"));

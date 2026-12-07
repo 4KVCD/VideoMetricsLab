@@ -49,17 +49,24 @@ TEST(WrappingLabel, GrowsToItsTextAndKeepsItsHeightUntilCleared) {
     const int margins = window.width() - label->width();
     window.resize(label->fontMetrics().horizontalAdvance(QStringLiteral("PSNR-HVS")) + margins, 300);
     QApplication::processEvents();
-    // One line or more, told apart at half a line: a line of the joined text
-    // can be a pixel taller than an empty one where the joining characters
-    // come from another font (Qt's offscreen "Sans Serif" on macOS: 16 px
-    // against 15).
-    const int one_and_a_half_lines = one_line + label->fontMetrics().lineSpacing() / 2;
+    // One line or more, told apart at half a line.
+    const int half_line = label->fontMetrics().lineSpacing() / 2;
     label->set_text(score);
-    EXPECT_GT(label->height(), one_and_a_half_lines);  // free to break, it does
+    EXPECT_GT(label->height(), one_line + half_line);  // free to break, it does
     label->clear_text();
     label->set_text(WrappingLabel::unbroken(score));
-    EXPECT_LT(label->height(), one_and_a_half_lines);
+    const int narrow = label->height();
     EXPECT_EQ(label->full_text(), score);
+    // Against the joined text on a line wide enough for it, not an empty
+    // line: the joining characters can come from a taller font (Qt's
+    // offscreen "Sans Serif" on macOS: 16 px against 15).
+    window.resize(600, 300);
+    QApplication::processEvents();
+    label->clear_text();
+    label->set_text(WrappingLabel::unbroken(score));
+    EXPECT_LT(narrow, label->height() + half_line)
+        << "narrow " << narrow << ", wide " << label->height() << ", line spacing "
+        << label->fontMetrics().lineSpacing() << ", empty line " << one_line;
 }
 
 // A row of groups with separators between them (Metric Graphs' bar under

@@ -398,7 +398,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
 }
 
 std::pair<ComparisonResult, std::string> load_run(const std::filesystem::path& path) {
-    const std::optional<std::string> text = platform::read_file(path);
+    std::optional<std::string> text = platform::read_file(path);  // (not const: moved out below)
     if (!text) {
         throw RunFileError("Could not read " + platform::path_text(path));
     }

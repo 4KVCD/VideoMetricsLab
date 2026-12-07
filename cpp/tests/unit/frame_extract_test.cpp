@@ -22,6 +22,13 @@ namespace {
 
 using Json = nlohmann::json;
 
+// A SeekTiming with this lead (set by name: GCC's -Wextra stops at a designated initializer that leaves some out).
+SeekTiming with_lead(double lead) {
+    SeekTiming timing;
+    timing.lead = lead;
+    return timing;
+}
+
 VideoInfo video_from(const Json& data) {
     VideoInfo info;
     info.path = platform::path_from_text(data.at("path").get<std::string>());
@@ -143,8 +150,8 @@ TEST(FrameExtract, SeeksEarlierWhereKeyframesAreDecodedLongBeforeShown) {
         return *(std::find(command.begin(), command.end(), name) + 1);
     };
     const std::vector<std::string> plain = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460);
-    const SeekTiming vvenc{.lead = 1.2012};
-    EXPECT_EQ(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, SeekTiming{.lead = 0.08}), plain);
+    const SeekTiming vvenc = with_lead(1.2012);
+    EXPECT_EQ(build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, with_lead(0.08)), plain);
     const std::vector<std::string> early = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 460, {}, vvenc);
     EXPECT_EQ(argument(plain, "-ss"), "15.344495833");
     EXPECT_EQ(argument(early, "-ss"), "14.143295833");
@@ -275,7 +282,8 @@ TEST(FrameExtract, AnMpegTsIsSoughtAKeyframeIntervalEarly) {
         return *(std::find(command.begin(), command.end(), name) + 1);
     };
     // 48 frames (2.002 s), a lead of 0.0834 s and a tenth of a second.
-    const SeekTiming ts{.lead = 0.0834, .reach = 2.1854};
+    SeekTiming ts = with_lead(0.0834);
+    ts.reach = 2.1854;
     const std::vector<std::string> still = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 200, {}, ts);
     EXPECT_EQ(argument(still, "-ss"), "6.651053125");
     EXPECT_EQ(argument(still, "-vf").substr(0, 23), "trim=start=2.185400000,");
@@ -287,7 +295,8 @@ TEST(FrameExtract, AnMpegTsIsSoughtAKeyframeIntervalEarly) {
     const std::vector<std::string> near = build_frame_command("<ffmpeg>", comparison, FrameSide::source, 30, {}, ts);
     EXPECT_EQ(argument(near, "-ss"), "0.000000000");
     EXPECT_EQ(argument(near, "-vf").substr(0, 23), "trim=start=1.246036458,");
-    const SeekTiming unknown{.reach = std::numeric_limits<double>::infinity()};
+    SeekTiming unknown;
+    unknown.reach = std::numeric_limits<double>::infinity();
     const std::vector<std::string> far =
         build_frame_command("<ffmpeg>", comparison, FrameSide::source, 200, {}, unknown);
     EXPECT_EQ(argument(far, "-ss"), "0.000000000");

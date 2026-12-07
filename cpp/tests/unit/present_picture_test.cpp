@@ -52,7 +52,9 @@ ComPtr<ID3D11Texture2D> padded_frame(ID3D11Device* device, int width, int height
     initial.pSysMem = planes.data();
     initial.SysMemPitch = static_cast<UINT>(width * 2);
     ComPtr<ID3D11Texture2D> texture;
-    if (FAILED(device->CreateTexture2D(&desc, &initial, &texture))) {
+    if (const HRESULT hr = device->CreateTexture2D(&desc, &initial, &texture); FAILED(hr)) {
+        ADD_FAILURE() << "CreateTexture2D(P010 " << width << "x" << height << ") failed: 0x" << std::hex
+                      << static_cast<unsigned long>(hr);
         return nullptr;
     }
     return texture;
@@ -144,6 +146,11 @@ TEST(PresentPicture, DrawsNoneOfTheDecodersPaddingPastThePicture) {
     // A cyan picture of 24x4 in a 32x8 texture, zeros past it, as an 1800x1080
     // one in a decoder's 1920x1152.
     const std::array<int, 2> picture{24, 4};
+    UINT p010 = 0;
+    if (FAILED(device->CheckFormatSupport(DXGI_FORMAT_P010, &p010)) || (p010 & D3D11_FORMAT_SUPPORT_TEXTURE2D) == 0 ||
+        (p010 & D3D11_FORMAT_SUPPORT_SHADER_SAMPLE) == 0) {
+        GTEST_SKIP() << "this WARP has no P010 textures to sample";  // (an older Windows's, as on GitHub's runners)
+    }
     ComPtr<ID3D11Texture2D> frame = padded_frame(device.Get(), 32, 8, picture, 700, 600, 300);
     ASSERT_TRUE(frame);
     // At its own size, and 4x larger (as Video Compare's zoom draws it): every
