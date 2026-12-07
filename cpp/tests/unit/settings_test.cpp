@@ -416,10 +416,17 @@ TEST(Settings, OneThereButNotOpenedIsNeverSavedOver) {
     std::optional<std::string> refused = settings.save_to(file);
     _close(held);
 #else
-    const std::filesystem::path folder_named = folder / "folder" / "settings.json";  // there, and no file to open
-    std::filesystem::create_directories(folder_named);
-    const Settings settings = Settings::load_from(folder_named, std::chrono::milliseconds(0));
+    // No access, as to another user's file. (A folder named settings.json stood in for it, but libc++ opens a
+    // folder without an error.)
+    namespace fs = std::filesystem;
+    fs::permissions(file, fs::perms::none);
+    if (std::ifstream(file)) {
+        fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+        GTEST_SKIP() << "run as root, who reads any file";
+    }
+    const Settings settings = Settings::load_from(file, std::chrono::milliseconds(0));
     std::optional<std::string> refused = settings.save_to(file);
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
 #endif
     EXPECT_FALSE(settings.unopened.empty());
     EXPECT_EQ(settings.theme, Settings::defaults().theme);

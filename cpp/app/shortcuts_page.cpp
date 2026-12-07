@@ -200,7 +200,8 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
 }
 
 QGroupBox* ShortcutsPage::make_card(KeyGroup group) {
-    Card card{group};
+    Card card;
+    card.group = group;
     card.box = new QGroupBox(group_text(group));
     card.box->setObjectName(QStringLiteral("shortcutsCard%1").arg(static_cast<int>(group)));
     auto* card_layout = new QVBoxLayout(card.box);

@@ -4380,7 +4380,7 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
     std::filesystem::create_directories(folder / "new");
     for (const char* name : {"r.mp4", "a.mp4", "b.mp4"}) {
         touch(folder / "old" / name, name);
-        std::filesystem::copy_file(folder / "old" / name, folder / "new" / name);
+        copy_keeping_time(folder / "old" / name, folder / "new" / name);
     }
     for (const char* name : {"a.mp4", "b.mp4"}) {
         ComparisonResult result = test::result_from(stored.at("result"));

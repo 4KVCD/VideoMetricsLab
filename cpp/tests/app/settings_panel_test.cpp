@@ -774,6 +774,13 @@ TEST(SettingsPanel, WeakSegmentsEditsTheProfiles) {
     EXPECT_EQ(saves, edits);
 }
 
+// A folder that is absolute on this system ("Y:/..." is relative on macOS and Linux).
+#ifdef _WIN32
+constexpr const char* absolute_folder = "Y:/vml exports";
+#else
+constexpr const char* absolute_folder = "/Volumes/vml exports";
+#endif
+
 // The Export folder as typed: trimmed, the quotes of Explorer's "Copy as
 // path" taken off, and a relative one taken in the default export folder
 // (Documents), as it is used and shown; a relative one went under whatever
@@ -791,9 +798,9 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
         EXPECT_EQ(panel.export_edit->text().toStdString(), settings.export_dir);  // shown as used
         return settings.export_dir;
     };
-    const std::string folder = platform::path_text(path_of("Y:/vml exports"));
-    EXPECT_EQ(typed(" \"Y:/vml exports\" "), folder);
-    EXPECT_EQ(typed("Y:/vml exports\t"), folder);
+    const std::string folder = platform::path_text(path_of(absolute_folder));
+    EXPECT_EQ(typed(" \"" + QString::fromUtf8(absolute_folder) + "\" "), folder);
+    EXPECT_EQ(typed(QString::fromUtf8(absolute_folder) + "\t"), folder);
     EXPECT_EQ(typed("exports"), platform::path_text(default_export_folder() / "exports"));
     EXPECT_EQ(typed("exports/../vml"), platform::path_text(default_export_folder() / "vml"));
     EXPECT_EQ(typed("  "), "");  // blank: Documents
@@ -806,8 +813,8 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
 TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
     const QString documents_exports = text_of(default_export_folder() / "exports");
     EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("exports"); }).export_folder(), documents_exports);
-    EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("\"Y:/vml exports\" "); }).export_folder(),
-              text_of(path_of("Y:/vml exports")));
+    EXPECT_EQ(standard_dialogs(nullptr, [] { return "\"" + std::string(absolute_folder) + "\" "; }).export_folder(),
+              text_of(path_of(absolute_folder)));
     EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string(); }).export_folder(),
               text_of(default_export_folder()));
 

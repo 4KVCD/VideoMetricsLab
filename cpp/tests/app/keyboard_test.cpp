@@ -300,7 +300,7 @@ TEST_F(KeyboardInWindow, TheListOfKeysIsMadeAnewForEachOpening) {
     all->click();
     // F1 while it is open: raised, no second list.
     window_->activateWindow();
-    ASSERT_TRUE(QTest::qWaitFor([this] { return QApplication::activeWindow() == window_; }, 2000));
+    ASSERT_TRUE(QTest::qWaitFor([] { return QApplication::activeWindow() == window_; }, 2000));
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_F1);
     EXPECT_EQ(shown_list(window_), list);
     EXPECT_EQ(window_->findChildren<ShortcutsDialog*>().size(), 1);

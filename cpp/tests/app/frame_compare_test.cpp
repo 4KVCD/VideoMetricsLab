@@ -706,6 +706,17 @@ TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
     ASSERT_TRUE(QTest::qWaitForWindowActive(panel.get()));
     QComboBox* combo = panel->video_combo;
 
+    // The keyboard: tabbed to, an arrow picks; the focus stays. (First: on macOS's offscreen platform no window
+    // is active after a drop-down's list closes, and the focus is shown only in the active window.)
+    combo->setFocus(Qt::TabFocusReason);
+    QApplication::processEvents();
+    ASSERT_TRUE(keyboard::focus_visible());
+    QTest::keyClick(combo, Qt::Key_Down);
+    QApplication::processEvents();
+    EXPECT_EQ(combo->currentText().toStdString(), "second");
+    EXPECT_EQ(QApplication::focusWidget(), combo);
+    keyboard::set_focus_visible(false);
+
     // The mouse: the list opened by a click, an entry clicked. (The list ignores a release within a
     // double-click's time of opening: none here.)
     QStyleHints* hints = QGuiApplication::styleHints();
@@ -715,31 +726,26 @@ TEST_F(FramePanelTest, AMousePickInADropDownGivesTheKeysBackToTheTab) {
     QAbstractItemView* list = combo->view();
     ASSERT_TRUE(list->isVisible());
     QApplication::processEvents();
-    const QPoint second = list->visualRect(list->model()->index(1, 0)).center();
-    QTest::mousePress(list->viewport(), Qt::LeftButton, Qt::NoModifier, second);
-    QTest::mouseRelease(list->viewport(), Qt::LeftButton, Qt::NoModifier, second);
+    const QPoint first = list->visualRect(list->model()->index(0, 0)).center();
+    QTest::mousePress(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
+    QTest::mouseRelease(list->viewport(), Qt::LeftButton, Qt::NoModifier, first);
     hints->setMouseDoubleClickInterval(double_click);
     QApplication::processEvents();
-    ASSERT_EQ(combo->currentText().toStdString(), "second");
+    ASSERT_EQ(combo->currentText().toStdString(), "first");
     EXPECT_FALSE(list->isVisible());
+#ifdef __APPLE__
+    // macOS's offscreen platform leaves no window active once the list has closed: the panel's own focus.
+    QWidget* focus = panel->window()->focusWidget();
+#else
     QWidget* focus = QApplication::focusWidget();
+#endif
     EXPECT_EQ(focus, panel->play_button);
     ASSERT_NE(focus, nullptr);
     QTest::keyPress(focus, Qt::Key_S);
     EXPECT_TRUE(showing_source(*panel));
-    EXPECT_EQ(combo->currentText().toStdString(), "second");
+    EXPECT_EQ(combo->currentText().toStdString(), "first");
     QTest::keyRelease(focus, Qt::Key_S);
     EXPECT_FALSE(showing_source(*panel));
-
-    // The keyboard: tabbed to, an arrow picks; the focus stays.
-    combo->setFocus(Qt::TabFocusReason);
-    QApplication::processEvents();
-    ASSERT_TRUE(keyboard::focus_visible());
-    QTest::keyClick(combo, Qt::Key_Up);
-    QApplication::processEvents();
-    EXPECT_EQ(combo->currentText().toStdString(), "first");
-    EXPECT_EQ(QApplication::focusWidget(), combo);
-    keyboard::set_focus_visible(false);
     panel->cancel();
 }
 
