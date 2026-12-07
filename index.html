@@ -20,7 +20,7 @@
   "name": "VideoMetricsLab",
   "applicationCategory": "MultimediaApplication",
   "operatingSystem": "Windows 10, Windows 11, macOS 14.4",
-  "softwareVersion": "3.0",
+  "softwareVersion": "3.1",
   "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
   "license": "https://opensource.org/licenses/MIT",
   "url": "https://4kvcd.github.io/VideoMetricsLab/",
@@ -86,15 +86,13 @@ before it ships.</p>
 libvmaf: on Windows the app offers to download it, on macOS it is installed separately. Free and open source, under the MIT licence.</p>
 
 <section class="news">
-<h2>New in v3.0</h2>
-<p>v3.0 is a major update that adds 10 new metrics (HDR VMAF, MS-SSIM, CAMBI, CIEDE2000, and various YUV metrics), a
-brand new UI with lots of functionality improvements, significantly faster SIMD implementations for all CPU metrics,
-a Worst Frames tab, a Saved Results tab for every score you have saved, one-click saves and exports, notifications
-when a run ends, keyboard shortcuts and full keyboard use (with Windows' contrast themes and Text size
-followed, and every control named for screen readers), a command line built for scripts and pipelines
-(exit codes, quality gates, <code>target</code> and <code>diff</code>, JSON progress, and a JSON Schema for every
-file), and fixes many bugs. See the
-<a href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.0">release notes</a>.</p>
+<h2>New in v3.1</h2>
+<p>v3.1 lines up a test video with its reference by its pictures (another length, an offset, a clip cut from
+anywhere in a film, another release of it), gives Video Compare metric pills that step through the worst frames,
+gives each video one color on every graph, adds Relocate files and a Health Report to Saved Results, makes the
+command line a contract scripts and AI agents can rely on, runs a video's GPU metrics side by side, and fixes many
+bugs. See the
+<a href="https://github.com/4KVCD/VideoMetricsLab/releases/tag/v3.1">release notes</a>.</p>
 </section>
 
 <h2>Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple</h2>
