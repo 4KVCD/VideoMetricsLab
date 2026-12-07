@@ -21,6 +21,27 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
+// Calls `visit` with `order`'s items in the order `before` sorts them, until
+// it returns false. They are sorted only as far as they are visited: a chunk
+// at a time (the first `chunk` of the rest picked out by nth_element, then
+// sorted), each chunk twice the last. worst_frames visits the worst few
+// hundred samples of a film's hours of frames, not all of them.
+template <typename Before, typename Visit>
+void visit_in_order(std::vector<std::size_t>& order, std::size_t chunk, const Before& before, const Visit& visit) {
+    for (std::size_t sorted = 0; sorted < order.size(); chunk *= 2) {
+        const auto from = order.begin() + static_cast<std::ptrdiff_t>(sorted);
+        const auto to = from + static_cast<std::ptrdiff_t>(std::min(order.size() - sorted, chunk));
+        std::nth_element(from, to, order.end(), before);  // no effect where `to` is the end
+        std::sort(from, to, before);
+        for (auto item = from; item != to; ++item) {
+            if (!visit(*item)) {
+                return;
+            }
+        }
+        sorted = static_cast<std::size_t>(to - order.begin());
+    }
+}
+
 bool inside(int frame, std::span<const FrameInterval> ranges) {
     return ranges.empty() || std::any_of(ranges.begin(), ranges.end(), [frame](const FrameInterval& range) {
                return frame >= range.first && frame <= range.last;
@@ -155,6 +176,7 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
                                      std::span<const FrameInterval> ranges) {
     const std::size_t size = samples.values.size();
     std::vector<std::size_t> order;
+    order.reserve(size);
     for (std::size_t i = 0; i < size; ++i) {
         if (!std::isnan(samples.values[i]) && inside(samples.frame[i], ranges)) {
             order.push_back(i);
@@ -163,11 +185,17 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
     if (order.empty() || count == 0) {
         return {};
     }
-    // Worst first; equal scores in frame order (the sort is stable).
+    // Worst first; equal scores in frame order, as a stable sort of the
+    // frames leaves them.
     const bool high_is_worse = direction == MetricDirection::lower_is_better;
-    std::stable_sort(order.begin(), order.end(), [&samples, high_is_worse](std::size_t a, std::size_t b) {
-        return high_is_worse ? samples.values[a] > samples.values[b] : samples.values[a] < samples.values[b];
-    });
+    const auto worse = [&samples, high_is_worse](std::size_t a, std::size_t b) {
+        const float score_a = samples.values[a];
+        const float score_b = samples.values[b];
+        if (score_a != score_b) {
+            return high_is_worse ? score_a > score_b : score_a < score_b;
+        }
+        return a < b;
+    };
     // A dip's reach: 1 s, or the samples' step where it is longer. The
     // small margin keeps samples exactly one step apart within reach.
     const double step = size > 1 ? (samples.time[size - 1] - samples.time[0]) / static_cast<double>(size - 1) : 0.0;
@@ -178,7 +206,7 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
     // span it reaches); one out of reach of all is the worst of a new dip.
     std::map<double, double> covered;
     std::vector<WorstFrame> found;
-    for (const std::size_t i : order) {
+    visit_in_order(order, std::max<std::size_t>(1024, 64 * count), worse, [&](std::size_t i) {
         const double time = samples.time[i];
         double start = time;
         double end = time;
@@ -196,12 +224,13 @@ std::vector<WorstFrame> worst_frames(const ScoreSamples& samples, MetricDirectio
         }
         if (!joined) {
             if (found.size() == count) {
-                break;
+                return false;
             }
             found.push_back({samples.frame[i], time, samples.values[i]});
         }
         covered.emplace(start, end);
-    }
+        return true;
+    });
     return found;
 }
 

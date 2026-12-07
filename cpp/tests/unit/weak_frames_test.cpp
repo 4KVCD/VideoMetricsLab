@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,6 +47,52 @@ std::vector<int> every(int step, int last) {
 
 ScoreSamples samples_of(const FrameMetricResult& metric) { return {metric.frame, metric.time, metric.values, false}; }
 
+// worst_frames as it was first written, for comparison: every sample sorted,
+// worst first (a stable sort: equal scores in frame order), then each one
+// out of 1 s (or a step) of the dips found so far is a new dip.
+std::vector<WorstFrame> worst_frames_sorting_all(const ScoreSamples& samples, MetricDirection direction,
+                                                 std::size_t count) {
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < samples.values.size(); ++i) {
+        if (!std::isnan(samples.values[i])) {
+            order.push_back(i);
+        }
+    }
+    const bool high_is_worse = direction == MetricDirection::lower_is_better;
+    std::stable_sort(order.begin(), order.end(), [&samples, high_is_worse](std::size_t a, std::size_t b) {
+        return high_is_worse ? samples.values[a] > samples.values[b] : samples.values[a] < samples.values[b];
+    });
+    const std::size_t size = samples.values.size();
+    const double step = size > 1 ? (samples.time[size - 1] - samples.time[0]) / static_cast<double>(size - 1) : 0.0;
+    const double reach = std::max(1.0, step) + 1e-6;
+    std::vector<std::pair<double, double>> covered;  // a list, not a map: few spans in a test
+    std::vector<WorstFrame> found;
+    for (const std::size_t i : order) {
+        const double time = samples.time[i];
+        double start = time;
+        double end = time;
+        bool joined = false;
+        for (auto span = covered.begin(); span != covered.end();) {
+            if (span->first <= time + reach && span->second >= time - reach) {
+                start = std::min(start, span->first);
+                end = std::max(end, span->second);
+                span = covered.erase(span);
+                joined = true;
+            } else {
+                ++span;
+            }
+        }
+        if (!joined) {
+            if (found.size() == count) {
+                break;
+            }
+            found.push_back({samples.frame[i], time, samples.values[i]});
+        }
+        covered.emplace_back(start, end);
+    }
+    return found;
+}
+
 std::vector<std::pair<int, int>> spans(const std::vector<WeakSegment>& segments) {
     std::vector<std::pair<int, int>> found;
     for (const WeakSegment& segment : segments) {
@@ -83,6 +130,36 @@ TEST(WeakFrames, WorstFramesGivesEachDipsWorstFrame) {
     const FrameMetricResult butteraugli = frame_metric("butteraugli", every(1, 59), 1.0F, {{20, 5.0F}, {50, 3.0F}});
     EXPECT_EQ(frames_of(worst_frames(samples_of(butteraugli), MetricDirection::lower_is_better, 2)),
               (std::vector<int>{20, 50}));
+}
+
+// The dips are those a sort of every frame finds, the same ones in the same
+// order, where many frames score alike and where long stretches of the worst
+// score (each frame within reach of the last) come before the next dip.
+TEST(WeakFrames, WorstFramesAreThoseOfEveryFrameSorted) {
+    std::mt19937 random(11);
+    std::uniform_int_distribution<int> score(0, 7);
+    for (const bool stretches : {false, true}) {
+        FrameMetricResult metric = frame_metric("vmaf", every(1, 5999), 95.0F);
+        for (float& value : metric.values) {
+            value = 60.0F + 5.0F * static_cast<float>(score(random));
+        }
+        if (stretches) {
+            for (int first = 100; first < 5500; first += 1100) {  // five stretches of 300 frames, 30 s each
+                std::fill_n(metric.values.begin() + first, 300, 20.0F);
+            }
+        }
+        for (const MetricDirection direction : {MetricDirection::higher_is_better, MetricDirection::lower_is_better}) {
+            for (const std::size_t count : {1, 10, 40}) {
+                const std::vector<WorstFrame> found = worst_frames(samples_of(metric), direction, count);
+                const std::vector<WorstFrame> expected = worst_frames_sorting_all(samples_of(metric), direction, count);
+                ASSERT_EQ(found.size(), expected.size());
+                for (std::size_t i = 0; i < found.size(); ++i) {
+                    EXPECT_EQ(found[i].frame, expected[i].frame) << "dip " << i << " of " << count;
+                    EXPECT_EQ(found[i].score, expected[i].score);
+                }
+            }
+        }
+    }
 }
 
 // Weak frames: a frame metric's own, a subsample's frames between two weak

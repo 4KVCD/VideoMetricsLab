@@ -33,15 +33,28 @@ double numpy_std(std::span<const double> values) {
     return std::sqrt(numpy_mean(squares));
 }
 
-// The q-th percentile of sorted values, interpolated linearly as numpy does.
+// Where the q-th percentile of `count` sorted values lies: its position, and
+// the ranks of the two values it falls between (one rank twice where it
+// lands on one). The ranks compute_stats puts in place and the ones
+// percentile reads, so one calculation.
+struct PercentileRanks {
+    double position;
+    std::size_t lower;
+    std::size_t upper;
+};
+
+PercentileRanks percentile_ranks(std::size_t count, double q) {
+    const double position = static_cast<double>(count - 1) * q / 100.0;
+    return {position, static_cast<std::size_t>(std::floor(position)), static_cast<std::size_t>(std::ceil(position))};
+}
+
+// The q-th percentile of values, interpolated linearly as numpy does. Only
+// the two ranks percentile_ranks names need be where a sort would put them.
 double percentile(std::span<const double> ordered, double q) {
-    const double position = static_cast<double>(ordered.size() - 1) * q / 100.0;
-    const double lower_position = std::floor(position);
-    const auto lower = static_cast<std::size_t>(lower_position);
-    const auto upper = static_cast<std::size_t>(std::ceil(position));
-    const double a = ordered[lower];
-    const double b = ordered[upper];
-    if (lower == upper || a == b) {
+    const PercentileRanks at = percentile_ranks(ordered.size(), q);
+    const double a = ordered[at.lower];
+    const double b = ordered[at.upper];
+    if (at.lower == at.upper || a == b) {
         return a;
     }
     // Between a finite value and an infinity, every point in between is
@@ -52,7 +65,25 @@ double percentile(std::span<const double> ordered, double q) {
         }
         return std::isinf(a) ? a : b;
     }
-    return a + (b - a) * (position - lower_position);
+    return a + (b - a) * (at.position - std::floor(at.position));
+}
+
+// Puts the values at `ranks` (ascending, no repeats, each in [first, last))
+// of values[first, last) where a sort would put them; the rest stay in some
+// order. The middle rank's goes in place by nth_element, which leaves the
+// values not above it before it and those not below after it, then each
+// side's ranks within that side: O(n log k) for k ranks, where a sort is
+// O(n log n). The statistics read a dozen ranks of hours of frames.
+void place_ranks(std::vector<double>& values, std::size_t first, std::size_t last,
+                 std::span<const std::size_t> ranks) {
+    if (ranks.empty()) {
+        return;
+    }
+    const std::size_t middle = ranks.size() / 2;
+    const auto at = [&values](std::size_t index) { return values.begin() + static_cast<std::ptrdiff_t>(index); };
+    std::nth_element(at(first), at(ranks[middle]), at(last));
+    place_ranks(values, first, ranks[middle], ranks.first(middle));
+    place_ranks(values, ranks[middle] + 1, last, ranks.subspan(middle + 1));
 }
 
 // The frames' errors averaged, in decibels: -scale * log10(mean(10^(-dB /
@@ -127,19 +158,34 @@ ScoreStats compute_stats(std::span<const double> values, std::span<const Thresho
     // exactly what a perfect frame is.
     stats.identical = static_cast<std::size_t>(std::count(data.begin(), data.end(), infinity));
     std::vector<double> finite;
+    finite.reserve(n);
     std::copy_if(data.begin(), data.end(), std::back_inserter(finite), [](double v) { return std::isfinite(v); });
 
-    // One sort, then every percentile is a lookup into it. Order statistics
-    // are well defined with infinities present.
+    // The values every order statistic below reads, put where a sort would
+    // put them (place_ranks): the first, the last, the median's and each
+    // worst tail's two. Order statistics are well defined with infinities
+    // present.
+    const auto tail_percentile = [&stats](double percent_of_frames) {
+        return stats.worst_is_high ? 100.0 - percent_of_frames : percent_of_frames;
+    };
+    constexpr std::array<double, 4> tails{10.0, 5.0, 1.0, 0.1};
+    std::vector<std::size_t> ranks{0, (n - 1) / 2, n / 2, n - 1};
+    for (const double tail : tails) {
+        const PercentileRanks at = percentile_ranks(n, tail_percentile(tail));
+        ranks.push_back(at.lower);
+        ranks.push_back(at.upper);
+    }
+    std::sort(ranks.begin(), ranks.end());
+    ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
     std::vector<double> ordered = data;
-    std::sort(ordered.begin(), ordered.end());
+    place_ranks(ordered, 0, n, ranks);
     // When every frame is +inf (or every one -inf), so is every percentile.
     const bool all_one_infinity = std::isinf(ordered.front()) && ordered.front() == ordered.back();
     const auto worst_tail = [&](double percent_of_frames) {
         if (all_one_infinity) {
             return ordered.front();
         }
-        return percentile(ordered, stats.worst_is_high ? 100.0 - percent_of_frames : percent_of_frames);
+        return percentile(ordered, tail_percentile(percent_of_frames));
     };
     stats.worst_10_percent = worst_tail(10.0);
     stats.worst_5_percent = worst_tail(5.0);

@@ -2,9 +2,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -81,6 +83,38 @@ TEST(Stats, ComputeStatsGivesThePythonAppsStatistics) {
         ASSERT_EQ(aggregate.has_value(), !item["aggregate"].is_null());
         if (aggregate) {
             expect_same(item["aggregate"], *aggregate, "aggregate");
+        }
+    }
+}
+
+// The median, the minimum, the maximum and the worst tails are of the
+// scores, not of their order: shuffled, they give what sorted scores give,
+// with long runs of one score, infinities and both zeros among them.
+TEST(Stats, OrderStatisticsDoNotDependOnTheScoresOrder) {
+    const double infinity = std::numeric_limits<double>::infinity();
+    const std::vector<double> often{0.0, -0.0, 1.5, 40.0, 40.0, 95.0, infinity, -infinity};
+    std::mt19937 random(7);
+    std::uniform_int_distribution<std::size_t> pick(0, often.size() * 2);
+    std::uniform_real_distribution<double> any(-10.0, 100.0);
+    const auto same = [](double a, double b) { return (std::isnan(a) && std::isnan(b)) || a == b; };
+    for (const std::size_t count : {1, 2, 3, 10, 101, 5000}) {
+        for (const MetricDirection direction : {MetricDirection::higher_is_better, MetricDirection::lower_is_better}) {
+            std::vector<double> scores;
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::size_t kind = pick(random);
+                scores.push_back(kind < often.size() ? often[kind] : any(random));
+            }
+            std::shuffle(scores.begin(), scores.end(), random);
+            std::vector<double> sorted = scores;
+            std::sort(sorted.begin(), sorted.end());
+            const ScoreStats shuffled = compute_stats(scores, {}, MetricAggregation::arithmetic, direction);
+            const ScoreStats in_order = compute_stats(sorted, {}, MetricAggregation::arithmetic, direction);
+            for (const auto statistic :
+                 {&ScoreStats::median, &ScoreStats::minimum, &ScoreStats::maximum, &ScoreStats::worst_10_percent,
+                  &ScoreStats::worst_5_percent, &ScoreStats::worst_1_percent, &ScoreStats::worst_0_1_percent}) {
+                EXPECT_TRUE(same(shuffled.*statistic, in_order.*statistic))
+                    << count << " scores: " << shuffled.*statistic << " shuffled, " << in_order.*statistic;
+            }
         }
     }
 }
