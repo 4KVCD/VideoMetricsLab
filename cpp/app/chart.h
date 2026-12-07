@@ -210,8 +210,8 @@ protected:
     // panned, and the right-click menu at the cursor.
     void keyPressEvent(QKeyEvent* event) override;
     // The menu key and Shift+F10 (sent as a context menu event, at the
-    // chart's middle: by Windows, and elsewhere by keyboard.cpp for
-    // Shift+F10): the right-click menu at the cursor.
+    // chart's middle: by Windows; elsewhere by keyboard.cpp, except the menu
+    // key on Linux, by Qt): the right-click menu at the cursor.
     bool event(QEvent* event) override;
 
 private:

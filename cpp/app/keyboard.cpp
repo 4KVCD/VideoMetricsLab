@@ -222,7 +222,7 @@ protected:
                 return true;
             }
 #ifndef Q_OS_WIN
-            if (open_menu_with_shift_f10(*key)) {
+            if (open_menu_with_keys(*key)) {
                 return true;
             }
 #endif
@@ -381,18 +381,35 @@ private:
         update_rings();
     }
 
-    // Shift+F10 opens the focused control's context menu, as the menu key
-    // does (the graphs', the tables', the Save buttons'). Windows sends the
-    // keys as a context menu event of its own; Qt on other systems makes one
-    // from the menu key only, which a Mac keyboard does not have. So the
+    // Shift+F10 and the menu key open the focused control's context menu
+    // (the graphs', the tables', the Save buttons'). Windows sends both keys
+    // as a context menu event of its own; Qt on other systems makes one from
+    // the menu key only, which a Mac keyboard does not have. And on macOS the
+    // menu key gives a menu only to a control that leaves the key alone: a
+    // table takes it, as a key with text, for its type-to-find (Linux sends
+    // the menu key's event beside the key, so it is left to Qt there). So the
     // event is sent here, placed where Qt places a keyboard menu: at the
     // control's text cursor, or its middle. On its way up the parents as any
-    // context menu event is, to the first that has a menu.
-    static bool open_menu_with_shift_f10(const QKeyEvent& key) {
+    // context menu event is, to the first that has a menu. A held key's
+    // repeats are taken, for no more menus.
+    static bool open_menu_with_keys(const QKeyEvent& key) {
         QWidget* focus = QApplication::focusWidget();
-        if (key.key() != Qt::Key_F10 || (key.modifiers() & ~Qt::KeypadModifier) != Qt::ShiftModifier ||
-            key.isAutoRepeat() || focus == nullptr) {
+        const bool shift_f10 =
+            key.key() == Qt::Key_F10 && (key.modifiers() & ~Qt::KeypadModifier) == Qt::ShiftModifier;
+#ifdef Q_OS_MACOS
+        // The menu key by its key code too (kVK_ContextualMenu): sent without
+        // a character, as macOS 15's context menu key, Qt names it no key it
+        // knows (16, with the text U+0010) rather than Qt::Key_Menu.
+        constexpr quint32 mac_menu_key_code = 110;
+        const bool menu_key = key.key() == Qt::Key_Menu || key.nativeVirtualKey() == mac_menu_key_code;
+#else
+        const bool menu_key = false;
+#endif
+        if ((!shift_f10 && !menu_key) || focus == nullptr) {
             return false;
+        }
+        if (key.isAutoRepeat()) {
+            return true;
         }
         const QPoint at = focus->inputMethodQuery(Qt::ImCursorRectangle).toRect().center();
         QContextMenuEvent menu(QContextMenuEvent::Keyboard, at, focus->mapToGlobal(at), key.modifiers());
