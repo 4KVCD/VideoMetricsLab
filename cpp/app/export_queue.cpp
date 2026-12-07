@@ -97,7 +97,6 @@ void ExportQueue::queue(PendingBundle bundle) {
     pending_.push_back(std::move(bundle));
     write_ready();
     if (!pending_.empty()) {
-        pending_.back().waited = true;
         poll();
         if (!pending_.back().automatic) {
             window_.show_saving(app::tr("The bitrate graphs are still being built; the graphs will be exported to "
@@ -159,8 +158,8 @@ void ExportQueue::write_ready(bool now) {
         bundle = pending_.erase(bundle);
         std::vector<BundleFile> files = ready.extra;
         std::vector<FrameFiles> frames = ready.frames;
-        if (ready.waited && ready.remake) {
-            std::tie(files, frames) = ready.remake();  // its results with the bitrate read since
+        if (ready.make) {
+            std::tie(files, frames) = ready.make();  // its results with the bitrate read by now
         }
         std::vector<BundleFile> metric_graphs = metric_graph_files(ready.videos, style, ready.together);
         files.insert(files.end(), std::make_move_iterator(metric_graphs.begin()),

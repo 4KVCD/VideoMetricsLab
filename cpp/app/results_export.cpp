@@ -126,6 +126,15 @@ RunRecord runs_record(const std::vector<ExportedRun>& runs, const MachineFacts& 
     return all;
 }
 
+bool listed(const std::vector<std::string>& list, std::string_view key) {
+    return std::find(list.begin(), list.end(), key) != list.end();
+}
+
+// Whether a format export_files writes its reports in is ticked.
+bool json_or_csv(const Settings& settings) {
+    return listed(settings.export_formats, "json") || listed(settings.export_formats, "csv");
+}
+
 }  // namespace
 
 std::optional<std::filesystem::path> bitrate_file(const ComparisonResult& result,
@@ -485,14 +494,7 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
     if (!wanted("weak_segments") || videos.empty() || !(json || csv)) {
         return files;
     }
-    // None of the profile's conditions on a metric any of them has (or none
-    // at all): the starting condition, as the command line's --segments
-    // saved takes it; the caller says so.
-    std::vector<const ComparisonResult*> results;
-    for (const BundleVideo& video : videos) {
-        results.push_back(video.result.get());
-    }
-    taken = report_starting_condition(settings, rules, results);
+    taken = export_files_condition(settings, videos, rules);
     if (rules.conditions.empty() && !taken) {
         return files;  // no metric scored: nothing to find segments by
     }
@@ -537,6 +539,26 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
         }
     }
     return files;
+}
+
+bool export_files_report(const Settings& settings, const std::vector<BundleVideo>& videos) {
+    const std::vector<std::string> items = exported_items(settings);
+    return json_or_csv(settings) && (listed(items, "results") || (listed(items, "score_summary") && !videos.empty()));
+}
+
+std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,
+                                                    const SegmentRules& rules) {
+    if (!listed(exported_items(settings), "weak_segments") || videos.empty() || !json_or_csv(settings)) {
+        return std::nullopt;
+    }
+    // None of the profile's conditions on a metric any of them has (or none
+    // at all): the starting condition, as the command line's --segments
+    // saved takes it; the caller says so.
+    std::vector<const ComparisonResult*> results;
+    for (const BundleVideo& video : videos) {
+        results.push_back(video.result.get());
+    }
+    return report_starting_condition(settings, rules, results);
 }
 
 }  // namespace vml::app

@@ -126,10 +126,11 @@ public:
         SavedBitrates saved_bitrate{};  // PendingBundle's (export_queue.h)
         QString note{};                 // the weak segments' starting condition, said once saved (submit)
         // The files whose bitrate the results and score summary report
-        // (bitrate_files_of), and `files` and `frames` made again for an
-        // export that waited for it; neither where it has neither.
+        // (bitrate_files_of), and what makes `files` and `frames` once it
+        // is read, where they are written (both empty until then); neither
+        // where it has neither (export_files_report).
         std::vector<std::filesystem::path> bitrate_files{};
-        std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> remake{};
+        std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> make{};
     };
     // `saved_folders`: each video's saved comparison, in their order, where
     // any (Saved Results'), whose files' bitrate is as saved with it.
@@ -164,8 +165,8 @@ private:
     // the indicator saying "Saving..." while it waits unless `quiet` (the
     // after-run export, which says only a failure).
     void when_read(std::vector<std::filesystem::path> files, std::function<void()> then, bool quiet = false);
-    // `write`s `plan`'s files (made again where it waited) once its results'
-    // files' bitrate is read (when_read).
+    // `write`s `plan`'s files (made then, by its `make`, where it has one)
+    // once its results' files' bitrate is read (when_read).
     // `automatic`: the after-run export, quiet while it waits.
     void when_ready(
         Plan plan, bool automatic,

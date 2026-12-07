@@ -8,7 +8,9 @@
 #include <QTest>
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "bitrate_panel.h"
@@ -28,7 +30,8 @@ namespace vml::app {
 namespace {
 
 // Exports over fake dialogs that count the Save dialogs asked, and a queue
-// that counts the graph exports handed to it.
+// that counts the graph exports handed to it. With `reading`, what waits for
+// the files' bitrate is held in `held` until the test runs it.
 struct ExportsUnderTest {
     Settings settings;
     Dialogs dialogs;
@@ -36,7 +39,17 @@ struct ExportsUnderTest {
     ExportIndicator indicator;
     int save_dialogs = 0;
     int queued = 0;
-    Exports exports{{settings, dialogs, writes, indicator, [this](PendingBundle) { ++queued; }}};
+    bool reading = false;
+    std::function<void()> held;
+    Exports exports{{settings, dialogs, writes, indicator, [this](PendingBundle) { ++queued; }, {},
+                     [this](std::vector<std::filesystem::path>, std::function<void()> then) {
+                         if (!reading) {
+                             then();
+                             return false;
+                         }
+                         held = std::move(then);
+                         return true;
+                     }}};
 
     ExportsUnderTest() {
         dialogs.save_file = [this](const QString&, const QString&, const QString&) {
@@ -152,6 +165,32 @@ TEST(Exports, WeakSegmentsWithoutConditionsTakeTheStartingConditionWithAPlainNot
     EXPECT_TRUE(QTest::qWaitFor([&test] { return !test.indicator.text().contains("Saved"); }));
     EXPECT_FALSE(test.indicator.failed());
     EXPECT_TRUE(test.indicator.text().contains(starting_note)) << test.indicator.text().toStdString();
+}
+
+// PR #425: an export of results waiting for its files' bitrate was made at
+// the click and again once it was read, seconds each for many saved results.
+// It is made once, as it is written.
+TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
+    ExportsUnderTest test;
+    test.reading = true;
+    test.settings.export_items = {"results"};
+    test.settings.export_formats = {"json"};
+    test.settings.export_zip = false;
+    const ExportItem video = item_of("Y:/a.mkv", "Y:/ref.mkv", true);
+    int made = 0;
+    Exports::Plan planned = test.exports.plan(
+        {video.video}, video.reference,
+        [&made] {
+            ++made;
+            return nlohmann::ordered_json::object();
+        },
+        SegmentRules{}, false, QStringLiteral("a"));
+    QTemporaryDir folder;
+    test.exports.save(std::move(planned), path_of(folder.path()));
+    ASSERT_TRUE(test.held);
+    std::exchange(test.held, {})();  // the bitrate is read
+    EXPECT_TRUE(QTest::qWaitFor([&folder] { return QDir(folder.path()).entryList(QDir::Files).size() == 1; }));
+    EXPECT_EQ(made, 1);
 }
 
 // A graph export that lacks a video's bitrate graph says so once written:

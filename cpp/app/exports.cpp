@@ -325,26 +325,28 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
             is_reference ? std::optional(result.source) : bitrate_file(result, videos[index].path);
         return file && bitrate_ ? bitrate_(*file, is_reference, result, folder) : std::nullopt;
     };
+    // An export of results or a score summary, which report the files'
+    // bitrate, is made where it is written, once that bitrate is read
+    // (`make`); any other now. Made once either way: for many saved results
+    // the files take seconds of the window's time.
     std::optional<WeakCondition> taken;
-    plan.files =
-        export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames, taken, bitrate);
-    // The results' and score summary's files' bitrate statistics: those read
-    // once the export has waited for them (`document` makes the results at
-    // each call). Nothing waits for an export of neither.
-    const std::vector<std::string> items = exported_items(settings_);
-    if (ticked(items, "results") || ticked(items, "score_summary")) {
+    if (export_files_report(settings_, plan.videos)) {
         std::vector<std::pair<const ComparisonResult*, std::optional<std::filesystem::path>>> results;
         for (const BundleVideo& video : plan.videos) {
             results.emplace_back(video.result.get(), video.path);
         }
         plan.bitrate_files = bitrate_files_of(results);
-        plan.remake = [this, videos = plan.videos, reference, document, rules, several, name, bitrate] {
+        plan.make = [this, videos = plan.videos, reference, document, rules, several, name, bitrate] {
             std::pair<std::vector<BundleFile>, std::vector<FrameFiles>> made;
-            std::optional<WeakCondition> taken_again;
+            std::optional<WeakCondition> taken_then;  // said already, from export_files_condition
             made.first = export_files(settings_, videos, reference, document, rules, several, name, made.second,
-                                      taken_again, bitrate);
+                                      taken_then, bitrate);
             return made;
         };
+        taken = export_files_condition(settings_, plan.videos, rules);
+    } else {
+        plan.files = export_files(settings_, plan.videos, reference, document, rules, several, name, plan.frames,
+                                  taken, bitrate);
     }
     if (taken) {
         logger.info("Weak segments of " + name.toStdString() + " by " + taken->text() +
@@ -358,7 +360,7 @@ Exports::Plan Exports::plan(std::vector<BundleVideo> videos, const std::filesyst
 }
 
 void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder, bool automatic) {
-    if (plan.files.empty() && plan.frames.empty() && !plan.graphs) {
+    if (plan.files.empty() && plan.frames.empty() && !plan.graphs && !plan.make) {
         // The user's own export is refused; after a run, nothing is said.
         if (!automatic) {
             report(
@@ -390,7 +392,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
         if (plan.graphs) {
             queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic,
                            false, numbered, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared,
-                           plan.note, std::move(plan.remake)});
+                           plan.note, std::move(plan.make)});
             return;
         }
         // After a run (`automatic`): said only where it fails, on the indicator. Once the files' bitrate is
@@ -425,7 +427,7 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
     if (plan.graphs) {
         queue_bundle_({plan.videos, plan.reference, destination, std::move(plan.files), plan.several, automatic, true,
                        false, std::move(plan.saved_bitrate), std::move(plan.frames), folders, shared, plan.note,
-                       std::move(plan.remake)});
+                       std::move(plan.make)});
         return;
     }
     const QString name = plan.name;
@@ -445,19 +447,16 @@ void Exports::save(Plan plan, const std::optional<std::filesystem::path>& folder
 void Exports::when_ready(
     Plan plan, bool automatic,
     std::function<void(std::vector<BundleFile> files, std::vector<FrameFiles> frames, const QString& note)> write) {
-    // Made again where it waited: its results' bitrate statistics are those read since.
-    auto waiting = std::make_shared<bool>(true);
     std::vector<std::filesystem::path> files = plan.bitrate_files;
     when_read(
         std::move(files),
-        [plan = std::move(plan), write = std::move(write), waiting]() mutable {
-            if (!*waiting && plan.remake) {
-                std::tie(plan.files, plan.frames) = plan.remake();
+        [plan = std::move(plan), write = std::move(write)]() mutable {
+            if (plan.make) {
+                std::tie(plan.files, plan.frames) = plan.make();  // with the bitrate read by now
             }
             write(std::move(plan.files), std::move(plan.frames), plan.note);
         },
         automatic);
-    *waiting = false;  // run at once where nothing was being read: made already
 }
 
 SavedBitrates Exports::saved_bitrates(std::vector<BundleVideo>& videos,

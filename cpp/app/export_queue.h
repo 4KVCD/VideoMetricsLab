@@ -51,11 +51,10 @@ struct PendingBundle {
     std::vector<std::string> shared{};
     // What the export was made by, said with its files (Exports::Plan's).
     QString note{};
-    // `extra` and `frames` made again once the bitrate is read, for an
-    // export that waited for it: its results and score summary carry the
-    // files' bitrate statistics (Exports::Plan's).
-    std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> remake{};
-    bool waited = false;  // it was not written as it was queued
+    // What makes `extra` and `frames` as the bundle is written, once the
+    // bitrate is read: its results and score summary carry the files'
+    // bitrate statistics (Exports::Plan's `make`). None: they are as given.
+    std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> make{};
 };
 
 class ExportQueue : public QObject {

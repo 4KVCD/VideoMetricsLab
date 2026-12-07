@@ -216,4 +216,15 @@ std::vector<BundleFile> export_files(const Settings& settings, const std::vector
                                      bool several, const QString& name, std::vector<FrameFiles>& frames,
                                      std::optional<WeakCondition>& taken, const VideoBitrate& bitrate = {});
 
+// Whether export_files makes a results or a score summary file of `videos`:
+// either is included (exported_items) with JSON or CSV ticked, the score
+// summary only with a video. Their bitrate statistics are those found as
+// they are made.
+bool export_files_report(const Settings& settings, const std::vector<BundleVideo>& videos);
+
+// The weak segments' starting condition export_files takes (its `taken`),
+// none where it makes no weak segments.
+std::optional<WeakCondition> export_files_condition(const Settings& settings, const std::vector<BundleVideo>& videos,
+                                                    const SegmentRules& rules);
+
 }  // namespace vml::app
