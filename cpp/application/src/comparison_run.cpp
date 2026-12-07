@@ -275,8 +275,9 @@ public:
           ended_(request.jobs.size(), false),
           timed_out_(request.jobs.size(), false),
           deadlines_(0.0, std::nullopt, request.video_timeout),
-          scheduler_(jobs_of(request.jobs), events(), task_runner(), perceptual_runner(), request.gpu_metrics_together,
-                     cancel) {}
+          gpu_capacity_(gpu_run_capacity(request.more_gpu_metrics_at_once, known_small_integrated_gpu())),
+          scheduler_(jobs_of(request.jobs), events(), task_runner(), perceptual_runner(),
+                     request.gpu_metrics_together && gpu_capacity_ != gpu_pass_alone, gpu_capacity_, cancel) {}
     Comparisons(const Comparisons&) = delete;
     Comparisons& operator=(const Comparisons&) = delete;
     ~Comparisons() { stop_watch(); }
@@ -654,6 +655,9 @@ private:
     Deadlines deadlines_;
     bool stopping_ = false;
     std::atomic<bool> cancel_told_ = false;
+    // The GPU passes' (gpu_run_capacity), from the kept answer of the run's GPU checks: a run that asked none (the
+    // unit tests) never lists the GPUs.
+    const int gpu_capacity_;
     JobScheduler scheduler_;  // after what its events use
     std::thread watch_;       // last: started once the rest is made
 };

@@ -69,8 +69,11 @@ enum class FakeRun : int { none, endless, failing };
 struct RunRequest {
     std::vector<RunJob> jobs;
     RunEnvironment environment;  // run_environment
-    // Each video's GPU metrics in one pass (Settings > GPU metrics).
+    // Each video's Vship metrics in one task and pass (the command line's --vship-pass one).
     bool gpu_metrics_together = false;
+    // Twice the GPU work in a pass (Settings > GPU metrics' "Calculate more GPU metrics at the same time"). On a
+    // small integrated GPU (known_small_integrated_gpu) neither applies: one metric at a time.
+    bool more_gpu_metrics_at_once = false;
     // A video whose run scored fewer frame pairs than its length holds has
     // its files' frames counted where they state them, and with this by
     // reading those that do not (frame_pairing.h).

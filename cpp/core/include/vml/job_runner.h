@@ -129,6 +129,7 @@ struct GpuChecks {
     std::set<VshipBuild> vship;
     bool vmaf = false;
     bool v1 = false;
+    bool gpu_kind = false;  // whether the GPU is a small integrated one (small_integrated_gpu): any GPU metric
 };
 GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::string>& metric_keys,
                          const PerceptualBackends& perceptual_backends);
@@ -174,8 +175,10 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
 // A video's planned `tasks` as a run takes them: unless `together` (Settings > GPU metrics: one pass), each Vship
 // metric that fits a pass beside another of the video's GPU tasks in a task of its own, the rest of Vship's in one;
 // each task of the GPU's queue with its gpu_cost at `width` x `height` (the size compared at); and those that run
-// alone (over gpu_pass_capacity) after the others, which can then share a pass.
-std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height);
+// alone (over the run's pass `capacity`, gpu_run_capacity) after the others, which can then share a pass. At
+// gpu_pass_alone (an integrated GPU) nothing shares a pass: Vship's metrics stay one task, all in their order.
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int capacity, int width,
+                                          int height);
 
 // The Y plane, with its scores as calculated, of each PSNR YUV, PSNR YUV
 // (MSE) and SSIM YUV in `asked` that `saved` has (its plane's or its plain
@@ -354,12 +357,14 @@ using PerceptualRunner = std::function<PerceptualTaskOutput(const VmafJob& job, 
 // `cancel` (CancelToken::child), given to `runner` and `perceptual`. `runner`
 // calculates FFmpeg's and VMAF's tasks, `perceptual` the perceptual ones,
 // Vship's GPU metrics in one task and pass when `gpu_metrics_together`
-// (Settings > GPU metrics), and otherwise one task each
-// (arrange_gpu_tasks).
+// (the command line's --vship-pass one), and otherwise one task each
+// (arrange_gpu_tasks). A GPU pass holds tasks within `gpu_capacity`
+// (gpu_run_capacity).
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel);
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
+              const CancelToken& cancel);
 
-// run_jobs for jobs without perceptual tasks.
+// run_jobs for jobs without perceptual tasks, at gpu_pass_capacity.
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const CancelToken& cancel);
 
@@ -369,7 +374,7 @@ void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const T
 class JobScheduler {
 public:
     JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
-                 bool gpu_metrics_together, CancelToken cancel);
+                 bool gpu_metrics_together, int gpu_capacity, CancelToken cancel);
     ~JobScheduler();
     JobScheduler(const JobScheduler&) = delete;
     JobScheduler& operator=(const JobScheduler&) = delete;

@@ -54,6 +54,7 @@ const char* const compare_usage = R"(usage: VideoMetricsLab-cli compare [-h] [-m
                                    [--ms-ssim-on {gpu,cpu}]
                                    [--vship {vship-fast,vship,vship-hip,vship-cuda}]
                                    [--vship-pass {one,each}] [--cpu]
+                                   [--more-gpu-at-once {on,off}]
                                    [--no-gpu-decode |
                                    --gpu-decode {auto,nvidia,intel,amd}]
                                    [--vvc-decoder {gpu,cpu}] [--gpu NAME]
@@ -551,7 +552,14 @@ options:
                         one: SSIMULACRA2, Butteraugli and CVVDP in one pass
                         per video, which decodes it once (faster only on a
                         very powerful GPU, and needs much GPU memory); each: a
-                        pass for each. The scores are the same (default: the
+                        pass for each. The scores are the same (default: each)
+  --more-gpu-at-once {on,off}
+                        on: twice as much GPU work shares the GPU at once,
+                        faster only on a very powerful GPU (on most GPUs the
+                        metrics slow each other down, and need more GPU
+                        memory); off: only as much as a typical GPU has room
+                        for. An integrated GPU always calculates one metric
+                        at a time. The scores are the same (default: the
                         app's)
   --cpu                 calculate on the CPU every metric that can be (CVVDP
                         is GPU only): VMAF, CAMBI, CIEDE2000 and MS-SSIM as
@@ -2054,6 +2062,8 @@ Parser compare_parser(CompareArguments& parsed) {
                }),
         option({"--vship-pass"},
                [&parsed](const std::string& value) { parsed.vship_pass = choice(value, {"one", "each"}); }),
+        option({"--more-gpu-at-once"},
+               [&parsed](const std::string& value) { parsed.more_gpu_at_once = choice(value, {"on", "off"}); }),
         flag({"--cpu"}, parsed.cpu),
         flag({"--no-gpu-decode"}, parsed.no_gpu_decode),
         option({"--gpu-decode"},

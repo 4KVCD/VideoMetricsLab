@@ -74,7 +74,7 @@ const std::map<std::string, std::function<Json(const Settings&)>>& settings_by_k
         {"weak_segment_merge_frames", [](const Settings& s) { return Json(s.weak_segment_merge_frames); }},
         {"weak_segment_profiles", [](const Settings& s) { return Json(s.weak_segment_profiles_json); }},
         {"weak_segment_profile", [](const Settings& s) { return Json(s.weak_segment_profile); }},
-        {"gpu_metrics_together", [](const Settings& s) { return Json(s.gpu_metrics_together); }},
+        {"more_gpu_metrics_at_once", [](const Settings& s) { return Json(s.more_gpu_metrics_at_once); }},
         {"vvc_decode_on_gpu", [](const Settings& s) { return Json(s.vvc_decode_on_gpu); }},
         {"use_cache", [](const Settings& s) { return Json(s.use_cache); }},
         {"check_frame_counts", [](const Settings& s) { return Json(s.check_frame_counts); }},
@@ -257,6 +257,14 @@ TEST(Settings, ASavedInterfaceIsLeftBehind) {
     const std::string saved((std::istreambuf_iterator<char>(saved_file)), std::istreambuf_iterator<char>());
     EXPECT_EQ(saved.find("\"interface\""), std::string::npos);
     EXPECT_NE(saved.find("\"theme\": \"dark\""), std::string::npos);
+}
+
+// The old GPU metrics box (Vship's metrics in one pass) is not carried over to "more GPU metrics at the same time",
+// which means something else: the new box starts unticked.
+TEST(Settings, TheOldGpuMetricsTogetherBoxIsNotCarriedOver) {
+    const test::Folder folder;
+    std::ofstream(folder / "settings.json", std::ios::binary) << R"({"gpu_metrics_together": true})";
+    EXPECT_FALSE(Settings::load_from(folder / "settings.json").more_gpu_metrics_at_once);
 }
 
 // Mocha, a theme before there were looks, is Dark in Mocha's look; the

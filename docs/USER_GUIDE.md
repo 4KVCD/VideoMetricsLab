@@ -388,6 +388,17 @@ is calculated on the CPU, not on another GPU, so a GPU kept free (one that is
 encoding, say) stays free. The choice takes effect when the app is next
 started; the command line's `--gpu` chooses for one run.
 
+A video's GPU metrics run side by side while they fit what a typical GPU (an
+RTX 3070) has room for: VMAF, SSIMULACRA2 and MS-SSIM together, say, while
+Butteraugli and CVVDP each run alone. Settings > Metrics > GPU metrics >
+**Calculate more GPU metrics at the same time** lets twice as much share the
+GPU (Butteraugli or CVVDP beside VMAF, say). It is faster only on a very
+powerful GPU: on most GPUs the metrics slow each other down, and they need
+more GPU memory. An integrated GPU always calculates one metric at a time
+(AMD's Radeon 8060S and 8065S and Apple's M chips share as other GPUs do). The
+scores are the same either way; a metric that fails beside others is
+calculated again on its own first.
+
 Settings > Metrics > GPU metrics > VVC decoder chooses how a VVC video is
 decoded for every metric (Windows). CPU, the default, decodes it with VVdeC; GPU, which is
 experimental, decodes it on the GPU, which frees the CPU but can be slower than
@@ -1113,7 +1124,8 @@ $run.videos[0].metrics.vmaf.score
 | `--vmaf-on` `gpu\|cpu` | Where VMAF v0.6.1, VMAF NEG and VMAF v1 are calculated. Left out: as the app's Options panel was last set. |
 | `--cambi-on`, `--ciede2000-on`, `--ms-ssim-on` `gpu\|cpu` | Where CAMBI, CIEDE2000 and MS-SSIM (with MS-SSIM YUV) are calculated, each apart from VMAF: on the GPU where it can, or on the CPU. A saved score is reused either way. Left out: as `--vmaf-on` or `--cpu` say, else as the app's Options panel was last set. |
 | `--vship` `vship-fast\|vship\|vship-hip\|vship-cuda` | The Vship that calculates SSIMULACRA2, Butteraugli and CVVDP on the GPU: `vship-fast`, the app's own (the window's GPU), or stock Vship: `vship` (the window's Vship Vulkan), or if Vulkan has problems `vship-hip` (AMD) or `vship-cuda` (NVIDIA). Stock Vship's three share their scores, which differ slightly from `vship-fast`'s and are saved apart. Left out: as Settings > Metrics > GPU metrics sets it. |
-| `--vship-pass one\|each` | SSIMULACRA2, Butteraugli and CVVDP in one pass per video, which decodes it once (faster only on a very powerful GPU, and needs much GPU memory), or a pass for each. The scores are the same. Left out: as Settings > Metrics > GPU metrics sets it. |
+| `--vship-pass one\|each` | SSIMULACRA2, Butteraugli and CVVDP in one pass per video, which decodes it once (faster only on a very powerful GPU, and needs much GPU memory), or a pass for each. The scores are the same. Left out: each. |
+| `--more-gpu-at-once on\|off` | On: twice as much GPU work shares the GPU at once, faster only on a very powerful GPU; off: only as much as a typical GPU has room for. An integrated GPU always calculates one metric at a time. The scores are the same. Left out: as Settings > Metrics > GPU metrics sets it. |
 | `--no-gpu-decode` | Decode the videos on the CPU, VVC too. |
 | `--gpu-decode auto\|nvidia\|intel\|amd` | Decode the videos on the GPU, as the Options panel's **GPU decode**: `auto`, the first GPU whose decoder takes each video (NVIDIA, Intel, then AMD), or that maker's, which the PC must have. A Mac uses its own. Left out: on or off as the app's Options panel was last set, the maker automatic. |
 | `--gpu NAME` | The GPU that calculates VMAF, VMAF v1, SSIMULACRA2, Butteraugli and CVVDP, on a PC with more than one: its name as Windows gives it, or a part of it (`radeon`, `"rtx 5090"`), with `#2` for the second of two GPUs of one name; its maker's decoder is tried first. `auto`: a discrete GPU first. A name no GPU has is refused, with the GPUs there are, and so is a part that more than one GPU's name has, with those GPUs. Left out: as Settings > Metrics > GPU metrics sets it. |

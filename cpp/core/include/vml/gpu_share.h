@@ -32,6 +32,14 @@ struct GpuCost {
 // One pass's GPU time: VMAF + SSIMULACRA2 + MS-SSIM (105) fit, as four VMAF metrics (85) or the engine's four (70)
 // do; Butteraugli (145) and CVVDP (130) run alone.
 inline constexpr int gpu_pass_capacity = 110;
+// With Settings > GPU metrics' "Calculate more GPU metrics at the same time": twice the GPU work at once, for very
+// powerful GPUs. Butteraugli or CVVDP then run beside VMAF's task, though not beside each other (275).
+inline constexpr int gpu_pass_capacity_doubled = 2 * gpu_pass_capacity;
+// A pass of one task at a time: an integrated GPU (gpu_is_small_integrated), or scorers in this process, whose
+// libraries are not reentrant.
+inline constexpr int gpu_pass_alone = 0;
+// The weight of a task that runs alone at any capacity.
+inline constexpr int gpu_runs_alone_weight = 1000;
 // The most GPU memory a pass's tasks may hold together, and what is left free for the rest of the PC.
 inline constexpr int gpu_pass_memory_cap_mb = 6144;
 inline constexpr int gpu_memory_reserve_mb = 512;
@@ -55,9 +63,27 @@ struct GpuLoad {
 };
 
 // Whether a task of `owner` costing `next` may start beside `running`: always when nothing runs; else only for the
-// same video, within the capacity and `memory_budget_mb`, and never when `serial` (scorers in this process, whose
-// libraries are not reentrant).
-bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, bool serial);
+// same video, within `capacity` and `memory_budget_mb`, and never at gpu_pass_alone.
+bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, int capacity);
+
+struct VulkanDevice;  // vmaf_vulkan.h
+
+// Whether `device` is an integrated GPU too small to share: Vulkan's kind integrated, except AMD's Radeon 8060S and
+// 8065S (Ryzen AI Max) and Apple's M chips, which share as discrete GPUs do. Such a GPU runs one metric at a time.
+bool gpu_is_small_integrated(const VulkanDevice& device);
+
+// The capacity of a run's passes: gpu_pass_alone on a small integrated GPU, else gpu_pass_capacity, or
+// gpu_pass_capacity_doubled with "Calculate more GPU metrics at the same time" (`more_at_once`).
+int gpu_run_capacity(bool more_at_once, bool small_integrated);
+
+// Whether the GPU the run's metrics run on (chosen_vulkan_device) is a small integrated one, asked once per chosen
+// GPU under `cancel` and kept. A GPU check (GpuChecks::gpu_kind): false where Vulkan lists no GPU or cannot be loaded.
+bool small_integrated_gpu(const CancelToken& cancel);
+// Its kept answer for the chosen GPU, waiting for a check under way; false when it was never asked, so that a run
+// that asks no GPU check (unit tests) never lists the GPUs.
+bool known_small_integrated_gpu();
+// Whether small_integrated_gpu would answer now without listing the GPUs.
+bool small_integrated_gpu_ready();
 
 class GpuLedger;
 
@@ -103,7 +129,7 @@ public:
     // A share for a task of `owner` costing `cost`, when gpu_admits lets it start now; nothing otherwise, or while a
     // task waits to run alone. The memory budget is read as a pass begins (nothing runs), once, as the tasks' memory
     // ramps up over their first second and a later reading would count it twice.
-    std::optional<GpuShare> try_take(const GpuCost& cost, const void* owner, bool serial);
+    std::optional<GpuShare> try_take(const GpuCost& cost, const void* owner, int capacity);
 
     // See gpu_retry_alone.
     bool retry_alone(const CancelToken& cancel);

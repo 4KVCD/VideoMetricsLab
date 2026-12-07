@@ -111,7 +111,8 @@ struct CompareArguments {
     std::optional<std::string> ciede2000_on;
     std::optional<std::string> ms_ssim_on;
     std::optional<std::string> vship;       // a build's vship_build_value ("vship-fast", "vship", ...)
-    std::optional<std::string> vship_pass;  // "one" or "each" (Settings::gpu_metrics_together)
+    std::optional<std::string> vship_pass;  // "one" or "each" (RunRequest::gpu_metrics_together)
+    std::optional<std::string> more_gpu_at_once;  // "on" or "off" (Settings::more_gpu_metrics_at_once)
     bool cpu = false;
     bool no_gpu_decode = false;
     std::optional<std::string> gpu_decode;  // "auto", or the maker: "nvidia", "intel" or "amd"

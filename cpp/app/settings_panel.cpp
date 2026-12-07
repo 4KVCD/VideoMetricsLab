@@ -1236,17 +1236,17 @@ QGroupBox* SettingsPanel::build_gpu_box() {
         build_row->addStretch(1);
         gpu_layout->addLayout(build_row);
     }
-    gpu_together = new QCheckBox(app::tr("Calculate SSIMULACRA2, Butteraugli and CVVDP together, in one pass per video"));
-    gpu_together->setToolTip(app::tr(
-        "Each video is decoded once for all three instead of once for each. This is faster only on very powerful "
-        "GPUs, and needs a lot of GPU memory. A metric that fails in the shared pass, out of GPU memory for example, "
-        "is calculated again on its own.\n\nThe scores are the same either way. Applies from the next run."));
-    gpu_together->setChecked(settings_.gpu_metrics_together);
-    connect(gpu_together, &QCheckBox::toggled, this, [this] { on_edited(); });
-    gpu_layout->addWidget(gpu_together);
+    more_gpu_at_once = new QCheckBox(app::tr("Calculate more GPU metrics at the same time"));
+    more_gpu_at_once->setToolTip(app::tr(
+        "Lets twice as much GPU work share the GPU at once. This is faster only on very powerful GPUs: on most GPUs "
+        "the metrics slow each other down, and they need more GPU memory. A metric that fails beside the others, out "
+        "of GPU memory for example, is calculated again on its own. An integrated GPU always calculates one metric at "
+        "a time.\n\nThe scores are the same either way. Applies from the next run."));
+    more_gpu_at_once->setChecked(settings_.more_gpu_metrics_at_once);
+    connect(more_gpu_at_once, &QCheckBox::toggled, this, [this] { on_edited(); });
+    gpu_layout->addWidget(more_gpu_at_once);
     auto* gpu_note = new QLabel(
-        app::tr("Unticked, the three are calculated one at a time, which needs much less GPU memory and is hardly any "
-                "slower on most GPUs."));
+        app::tr("Unticked, GPU metrics share the GPU only as far as a typical GPU has room for."));
     gpu_note->setWordWrap(true);
     theme::style(gpu_note, "color: {muted};");
     gpu_layout->addWidget(gpu_note);
@@ -1919,7 +1919,7 @@ void SettingsPanel::read_controls() {
     settings_.video_names = video_names->currentData().toString().toStdString();
     settings_.video_name_start = video_name_start->value();
     settings_.video_name_end = video_name_end->value();
-    settings_.gpu_metrics_together = gpu_together->isChecked();
+    settings_.more_gpu_metrics_at_once = more_gpu_at_once->isChecked();
     if (gpu_choice != nullptr) {
         settings_.gpu = gpu_choice->currentData().toString().toStdString();
     }

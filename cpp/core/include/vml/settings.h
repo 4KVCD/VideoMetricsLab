@@ -165,9 +165,9 @@ struct Settings {
     std::string weak_segment_profiles_json = "[]";
     std::string weak_segment_profile;
 
-    // Calculate a video's GPU metrics in one Vship pass; otherwise one at a
-    // time.
-    bool gpu_metrics_together = false;
+    // Let twice as much GPU work share the GPU at once (gpu_pass_capacity_doubled): faster only on very
+    // powerful GPUs. The old "gpu_metrics_together" (Vship's metrics in one pass) is no longer read.
+    bool more_gpu_metrics_at_once = false;
     // The GPU the app scores on (gpu_choice.h), by the name DirectX gives it,
     // with its place where two GPUs have that name ("... #2"); empty for
     // automatic, a discrete GPU first. Applies from the app's next start.

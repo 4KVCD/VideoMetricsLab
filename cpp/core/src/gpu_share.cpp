@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <set>
 
 #include "vml/chroma_vmaf.h"
+#include "vml/gpu_choice.h"
 #include "vml/metrics.h"
+#include "vml/platform/system.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {
@@ -86,7 +89,7 @@ GpuCost gpu_task_cost(bool vship, const std::vector<std::string>& keys, int widt
         }
     }
     if (heavy_cpu) {
-        cost.weight = std::max(cost.weight, gpu_pass_capacity + 1);
+        cost.weight = gpu_runs_alone_weight;
     }
     const double pixels = width > 0 && height > 0 ? static_cast<double>(width) * height : pixels_4k;
     const double scale = fixed_memory_share + (1.0 - fixed_memory_share) * pixels / pixels_4k;
@@ -102,12 +105,33 @@ int gpu_memory_budget_mb(std::optional<std::uint64_t> free_bytes) {
     return static_cast<int>(std::clamp<long long>(free_mb - gpu_memory_reserve_mb, 0, gpu_pass_memory_cap_mb));
 }
 
-bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, bool serial) {
+bool gpu_admits(const GpuLoad& running, const GpuCost& next, const void* owner, int memory_budget_mb, int capacity) {
     if (running.tasks == 0) {
         return true;  // a task alone always starts, whatever it costs
     }
-    return !serial && owner == running.owner && running.weight + next.weight <= gpu_pass_capacity &&
+    // At gpu_pass_alone nothing joins, not even a task weighing nothing (its metrics all on the CPU).
+    return capacity != gpu_pass_alone && owner == running.owner && running.weight + next.weight <= capacity &&
            running.memory_mb + next.memory_mb <= memory_budget_mb;
+}
+
+bool gpu_is_small_integrated(const VulkanDevice& device) {
+    constexpr std::uint32_t integrated = 1;
+    constexpr std::uint32_t amd = 0x1002, apple = 0x106B;
+    if (device.kind != integrated) {
+        return false;
+    }
+    // Windows names them "AMD Radeon(TM) 8060S Graphics", Linux's RADV "AMD Radeon 8060S Graphics (RADV GFX1151)".
+    const bool ryzen_ai_max = device.vendor == amd && (device.name.find("8060S") != std::string::npos ||
+                                                       device.name.find("8065S") != std::string::npos);
+    const bool apple_m = device.vendor == apple || device.name.starts_with("Apple M");
+    return !ryzen_ai_max && !apple_m;
+}
+
+int gpu_run_capacity(bool more_at_once, bool small_integrated) {
+    if (small_integrated) {
+        return gpu_pass_alone;
+    }
+    return more_at_once ? gpu_pass_capacity_doubled : gpu_pass_capacity;
 }
 
 // ----------------------------------------------------------------- GpuShare
@@ -137,15 +161,15 @@ GpuShare::Bound::~Bound() {
 
 // ---------------------------------------------------------------- GpuLedger
 
-std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* owner, bool serial) {
+std::optional<GpuShare> GpuLedger::try_take(const GpuCost& cost, const void* owner, int capacity) {
     const std::lock_guard lock(mutex_);
     if (closed_for_ != nullptr || !alone_queue_.empty()) {
         return std::nullopt;
     }
-    if (load_.tasks == 0 && !serial) {
+    if (load_.tasks == 0 && capacity != gpu_pass_alone) {
         memory_budget_mb_ = gpu_memory_budget_mb(free_memory_ != nullptr ? free_memory_() : std::nullopt);
     }
-    if (!gpu_admits(load_, cost, owner, memory_budget_mb_, serial)) {
+    if (!gpu_admits(load_, cost, owner, memory_budget_mb_, capacity)) {
         return std::nullopt;
     }
     const bool beside_others = load_.tasks > 0;
@@ -211,6 +235,62 @@ GpuLedger& gpu_ledger() {
 
 bool gpu_retry_alone(const CancelToken& cancel) {
     return bound_share.ledger != nullptr && bound_share.ledger->retry_alone(cancel);
+}
+
+// ------------------------------------------------------------ GPU kind check
+
+namespace {
+
+// The kept answers of small_integrated_gpu, per chosen GPU. The mutex is held while the GPUs are listed, so that
+// known_small_integrated_gpu waits for a check under way.
+struct GpuKindAnswers {
+    std::mutex mutex;
+    std::map<std::string, bool> small_integrated;
+};
+GpuKindAnswers& gpu_kind_answers() {
+    static GpuKindAnswers answers;
+    return answers;
+}
+
+// What decides the GPU the metrics run on: the chosen GPU, and Vulkan's GPU number for testing.
+std::string gpu_kind_key() {
+    return chosen_gpu().value_or("") + "|" + platform::environment_variable("VML_VMAF_VULKAN_DEVICE").value_or("");
+}
+
+}  // namespace
+
+bool small_integrated_gpu(const CancelToken& cancel) {
+    GpuKindAnswers& answers = gpu_kind_answers();
+    const std::lock_guard lock(answers.mutex);
+    const std::string key = gpu_kind_key();
+    if (const auto kept = answers.small_integrated.find(key); kept != answers.small_integrated.end()) {
+        return kept->second;
+    }
+    if (cancel.cancelled()) {
+        throw Cancelled();
+    }
+    bool small = false;
+    try {
+        const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
+        small = chosen && gpu_is_small_integrated(*chosen);
+    } catch (...) {
+        small = false;  // Vulkan cannot be loaded or lists nothing: the GPU's metrics share as on any GPU
+    }
+    answers.small_integrated[key] = small;
+    return small;
+}
+
+bool known_small_integrated_gpu() {
+    GpuKindAnswers& answers = gpu_kind_answers();
+    const std::lock_guard lock(answers.mutex);
+    const auto kept = answers.small_integrated.find(gpu_kind_key());
+    return kept != answers.small_integrated.end() && kept->second;
+}
+
+bool small_integrated_gpu_ready() {
+    GpuKindAnswers& answers = gpu_kind_answers();
+    const std::unique_lock lock(answers.mutex, std::try_to_lock);
+    return lock.owns_lock() && answers.small_integrated.contains(gpu_kind_key());
 }
 
 }  // namespace vml

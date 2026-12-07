@@ -282,15 +282,15 @@ std::optional<std::pair<int, int>> planned_size(const VideoInfo& source, const V
 
 // A job's tasks as the scheduler runs them (arrange_gpu_tasks), costed at the size compared at where it is known
 // before the run, else the source's.
-std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together) {
+std::vector<MetricTask> arranged_tasks(const VmafJob& job, bool gpu_metrics_together, int gpu_capacity) {
     std::optional<std::pair<int, int>> size;
     try {
         size = planned_size(job.source_info, job.distorted_info, job.options);
     } catch (const std::exception&) {
         // Not known before the run (its run says why): the source's size
     }
-    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, size ? size->first : job.source_info.width,
-                             size ? size->second : job.source_info.height);
+    return arrange_gpu_tasks(job.tasks, gpu_metrics_together, gpu_capacity,
+                             size ? size->first : job.source_info.width, size ? size->second : job.source_info.height);
 }
 
 // One video: its tasks, which the scheduler's CPU and GPU lanes run, their
@@ -490,11 +490,13 @@ std::vector<CancelToken> job_tokens(const CancelToken& cancel, std::size_t count
 class Scheduler {
 public:
     Scheduler(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel)
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
+              const CancelToken& cancel)
         : events(events),
           runner(runner),
           perceptual_runner(perceptual),
           gpu_metrics_together(gpu_metrics_together),
+          gpu_capacity(gpu_capacity),
           cancel(cancel),
           job_cancels(job_tokens(cancel, jobs.size())),
           jobs_(jobs) {}
@@ -519,6 +521,7 @@ public:
     const TaskRunner& runner;
     const PerceptualRunner& perceptual_runner;
     const bool gpu_metrics_together;
+    const int gpu_capacity;  // the run's passes' (gpu_run_capacity)
     const CancelToken& cancel;
     // Each job's token, a child of `cancel`, made before the run so that a
     // job can be stopped alone at any time (JobScheduler::cancel_job).
@@ -548,6 +551,15 @@ private:
     // where libvmaf's and Vship's state is not reentrant: the GPU's queue
     // runs one task at a time, as before passes were shared.
     bool gpu_serial_ = true;
+    // The capacity the GPU's passes take tasks within: one task at a time with gpu_serial_, else the run's.
+    int pass_capacity() const { return gpu_serial_ ? gpu_pass_alone : gpu_capacity; }
+    // How the GPU's queue runs a video's tasks, for the run's first line in the log.
+    std::string gpu_sharing_text() const {
+        if (pass_capacity() == gpu_pass_alone) {
+            return gpu_serial_ ? "one task at a time" : "one task at a time (integrated GPU)";
+        }
+        return "its tasks side by side while they fit one GPU pass (capacity " + std::to_string(gpu_capacity) + ")";
+    }
     // Guards what follows; `room_` is signalled whenever a lane may find
     // room for a task.
     std::mutex mutex_;
@@ -569,7 +581,7 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
     : scheduler_(scheduler),
       index_(index),
       job_(job),
-      plan_(arranged_tasks(job, scheduler.gpu_metrics_together)),
+      plan_(arranged_tasks(job, scheduler.gpu_metrics_together, scheduler.gpu_capacity)),
       cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
       tasks_(plan_.size()) {
@@ -1654,9 +1666,8 @@ void Scheduler::run() {
     }
     gpu_serial_ = !isolation_program().has_value();
     logger.info(std::string(app_log::run_start) + " " + std::to_string(jobs_.size()) +
-                " video(s), CPU metrics one task at a time, GPU metrics one video at a time" +
-                (gpu_serial_ ? ", one task at a time" : ", its tasks side by side while they fit one GPU pass") +
-                (gpu_metrics_together ? ", Vship's in one pass" : ""));
+                " video(s), CPU metrics one task at a time, GPU metrics one video at a time, " +
+                gpu_sharing_text() + (gpu_metrics_together ? ", Vship's in one pass" : ""));
     for (const std::unique_ptr<JobRun>& run : runs_) {
         logger.info(run->describe());
     }
@@ -1755,7 +1766,7 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Pool pool) {
             continue;
         }
         std::optional<GpuShare> share =
-            pool == gpu_pool ? gpu_ledger().try_take(run->gpu_cost(task), run, gpu_serial_) : std::nullopt;
+            pool == gpu_pool ? gpu_ledger().try_take(run->gpu_cost(task), run, pass_capacity()) : std::nullopt;
         if (pool == gpu_pool && !share) {
             return std::nullopt;
         }
@@ -2023,6 +2034,7 @@ GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::stri
     checks.vmaf = (options.vmaf_on_gpu && (contains(metric_keys, "vmaf") || contains(metric_keys, "vmaf_neg"))) ||
                   plan_asks_vulkan_engine(options, metric_keys);
     checks.v1 = options.vmaf_on_gpu && contains(metric_keys, "vmaf_v1");
+    checks.gpu_kind = !checks.vship.empty() || checks.vmaf || checks.v1;
     return checks;
 }
 
@@ -2030,11 +2042,13 @@ void add(GpuChecks& into, const GpuChecks& more) {
     into.vship.insert(more.vship.begin(), more.vship.end());
     into.vmaf = into.vmaf || more.vmaf;
     into.v1 = into.v1 || more.v1;
+    into.gpu_kind = into.gpu_kind || more.gpu_kind;
 }
 
 bool gpu_checks_ready(const GpuChecks& checks) {
     return std::all_of(checks.vship.begin(), checks.vship.end(), vship_probe_ready) &&
-           (!checks.vmaf || gpu_vmaf_probe_ready()) && (!checks.v1 || v1_probe_ready());
+           (!checks.vmaf || gpu_vmaf_probe_ready()) && (!checks.v1 || v1_probe_ready()) &&
+           (!checks.gpu_kind || small_integrated_gpu_ready());
 }
 
 void run_gpu_checks(const GpuChecks& checks) {
@@ -2057,6 +2071,9 @@ void run_gpu_checks(const GpuChecks& checks) {
     }
     if (checks.v1) {
         running.push_back(std::async(std::launch::async, [] { v1_available(gpu_probes_token()); }));
+    }
+    if (checks.gpu_kind) {
+        running.push_back(std::async(std::launch::async, [] { small_integrated_gpu(gpu_probes_token()); }));
     }
     for (std::future<void>& check : running) {
         check.get();
@@ -2293,14 +2310,15 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     return tasks;
 }
 
-std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int width, int height) {
+std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool together, int capacity, int width,
+                                          int height) {
     const auto cost_of = [width, height](const MetricTask& task) {
         std::vector<std::string> keys = task.metric_keys;
         keys.insert(keys.end(), task.cpu_beside.begin(), task.cpu_beside.end());
         return gpu_task_cost(task.backend == perceptual_task, keys, width, height, task.heavy_cpu);
     };
     // The lightest of the video's other GPU tasks (VMAF's, the engine's), which a Vship metric could share a pass with.
-    int lightest_other = gpu_pass_capacity + 1;
+    int lightest_other = capacity + 1;
     for (const MetricTask& task : tasks) {
         if ((task.on_gpu() || task.engine_lane) && task.backend != perceptual_task) {
             lightest_other = std::min(lightest_other, cost_of(task).weight);
@@ -2309,7 +2327,7 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
     std::vector<MetricTask> arranged;
     arranged.reserve(tasks.size() + 2);
     for (MetricTask& task : tasks) {
-        if (task.backend != perceptual_task || together || task.metric_keys.size() < 2) {
+        if (task.backend != perceptual_task || together || capacity == gpu_pass_alone || task.metric_keys.size() < 2) {
             arranged.push_back(std::move(task));
             continue;
         }
@@ -2323,7 +2341,7 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
         for (const std::string& key : task.metric_keys) {
             MetricTask one = task;
             one.metric_keys = {key};
-            if (cost_of(one).weight + lightest_other <= gpu_pass_capacity) {
+            if (cost_of(one).weight + lightest_other <= capacity) {
                 arranged.push_back(std::move(one));
             } else {
                 rest.metric_keys.push_back(key);
@@ -2344,9 +2362,12 @@ std::vector<MetricTask> arrange_gpu_tasks(std::vector<MetricTask> tasks, bool to
         }
     }
     // Among the GPU's tasks (the CPU's keep their places, and with them the order of the video's metrics), one that
-    // runs alone goes after those that can share a pass, which then share it rather than wait for it.
-    std::stable_partition(gpu_tasks.begin(), gpu_tasks.end(),
-                          [](const MetricTask& task) { return task.gpu_cost.weight <= gpu_pass_capacity; });
+    // runs alone goes after those that can share a pass, which then share it rather than wait for it. Where every
+    // task runs alone (gpu_pass_alone), they keep their order.
+    if (capacity != gpu_pass_alone) {
+        std::stable_partition(gpu_tasks.begin(), gpu_tasks.end(),
+                              [capacity](const MetricTask& task) { return task.gpu_cost.weight <= capacity; });
+    }
     for (std::size_t at = 0; at < gpu_slots.size(); ++at) {
         arranged[gpu_slots[at]] = std::move(gpu_tasks[at]);
     }
@@ -2369,13 +2390,14 @@ ComparisonResult run_job_task(const RunEnvironment& environment, const VmafJob& 
 }
 
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
-              const PerceptualRunner& perceptual, bool gpu_metrics_together, const CancelToken& cancel) {
-    Scheduler(jobs, events, runner, perceptual, gpu_metrics_together, cancel).run();
+              const PerceptualRunner& perceptual, bool gpu_metrics_together, int gpu_capacity,
+              const CancelToken& cancel) {
+    Scheduler(jobs, events, runner, perceptual, gpu_metrics_together, gpu_capacity, cancel).run();
 }
 
 void run_jobs(const std::vector<VmafJob>& jobs, const RunEvents& events, const TaskRunner& runner,
               const CancelToken& cancel) {
-    run_jobs(jobs, events, runner, PerceptualRunner(), false, cancel);
+    run_jobs(jobs, events, runner, PerceptualRunner(), false, gpu_pass_capacity, cancel);
 }
 
 CropPair job_crops(const VmafJob& job, const std::string& ffmpeg, const CancelToken& cancel) {
@@ -2427,13 +2449,13 @@ void calculate_saved_scores_of_other_bars(std::vector<VmafJob>& jobs, const std:
 // What the Scheduler refers to, kept here for as long as it runs.
 struct JobScheduler::Parts {
     Parts(std::vector<VmafJob> jobs_given, RunEvents events_given, TaskRunner runner_given,
-          PerceptualRunner perceptual_given, bool gpu_metrics_together, CancelToken cancel_given)
+          PerceptualRunner perceptual_given, bool gpu_metrics_together, int gpu_capacity, CancelToken cancel_given)
         : jobs(std::move(jobs_given)),
           events(std::move(events_given)),
           runner(std::move(runner_given)),
           perceptual(std::move(perceptual_given)),
           cancel(std::move(cancel_given)),
-          scheduler(jobs, events, runner, perceptual, gpu_metrics_together, cancel) {}
+          scheduler(jobs, events, runner, perceptual, gpu_metrics_together, gpu_capacity, cancel) {}
 
     std::vector<VmafJob> jobs;  // planned anew only before the run (calculate_saved_scores_of_other_bars)
     const RunEvents events;
@@ -2444,9 +2466,9 @@ struct JobScheduler::Parts {
 };
 
 JobScheduler::JobScheduler(std::vector<VmafJob> jobs, RunEvents events, TaskRunner runner, PerceptualRunner perceptual,
-                           bool gpu_metrics_together, CancelToken cancel)
+                           bool gpu_metrics_together, int gpu_capacity, CancelToken cancel)
     : parts_(std::make_unique<Parts>(std::move(jobs), std::move(events), std::move(runner), std::move(perceptual),
-                                     gpu_metrics_together, std::move(cancel))) {}
+                                     gpu_metrics_together, gpu_capacity, std::move(cancel))) {}
 
 JobScheduler::~JobScheduler() = default;
 

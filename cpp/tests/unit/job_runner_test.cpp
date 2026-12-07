@@ -748,7 +748,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
             output.failures = {{"butteraugli", "out of GPU memory"}};
             return output;
         },
-        true, CancelToken());
+        true, gpu_pass_capacity, CancelToken());
 
     EXPECT_GE(updates_seen_by_second_pass, 1);  // the first pass's scores, kept before the second started
     // The planned pass from the start, while the task waits for VMAF, then the passes as they start.
@@ -822,7 +822,7 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
             }
             return output_with({{"butteraugli", {0, 1}}}, 2);
         },
-        false, CancelToken());
+        false, gpu_pass_capacity, CancelToken());
 
     EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"ssimulacra2"}, {"butteraugli"}}));
     EXPECT_TRUE(both_with_the_first_pass);
@@ -946,7 +946,7 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
         [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
-        false, CancelToken());
+        false, gpu_pass_capacity, CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const ComparisonResult& result = reported.finished.at(0);
@@ -978,7 +978,7 @@ TEST(JobRunner, AResolutionTestsRunIsNamedByItsJob) {
         [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"cvvdp", {0, 1}}}, 2);
         },
-        false, CancelToken());
+        false, gpu_pass_capacity, CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     EXPECT_EQ(reported.finished.at(0).distorted, *job.result_distorted_path);
@@ -1008,7 +1008,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
         [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);
         },
-        false, CancelToken());
+        false, gpu_pass_capacity, CancelToken());
 
     ASSERT_EQ(reported.finished.size(), 1u);
     const ComparisonResult& result = reported.finished.at(0);
@@ -1036,7 +1036,7 @@ TEST(JobRunner, SavedScoresOfOtherBlackBarsAreNotKeptBesideNewOnes) {
         [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks&, const CancelToken&) {
             return output_with({{"ssimulacra2", {0, 3, 6}}}, 9);  // its box: 3840x1608
         },
-        false, CancelToken());
+        false, gpu_pass_capacity, CancelToken());
 
     ASSERT_EQ(reported.partial.size(), 1u);
     const ComparisonResult& result = reported.partial.at(0).result;

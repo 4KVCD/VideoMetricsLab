@@ -3034,7 +3034,7 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     left_out(arguments.ciede2000_on || arguments.vmaf_on || arguments.cpu, "--ciede2000-on");
     left_out(arguments.ms_ssim_on || arguments.vmaf_on || arguments.cpu, "--ms-ssim-on");
     left_out(arguments.vship.has_value(), "--vship");
-    left_out(arguments.vship_pass.has_value(), "--vship-pass");
+    left_out(arguments.more_gpu_at_once.has_value(), "--more-gpu-at-once");
     left_out(arguments.film_grain.has_value() || arguments.list, "--film-grain");
     left_out(!arguments.cvvdp_displays.empty() || arguments.list, "--cvvdp-display");
     left_out(arguments.gpu_decode || arguments.no_gpu_decode, "--gpu-decode");
@@ -3415,9 +3415,15 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                 remove_leftovers(folder);
             }
         });
+        // The run reads the GPU checks' kept answers (the GPU's kind: known_small_integrated_gpu): those still
+        // running are waited for, as the plans before waited for most of them.
+        for (const std::future<void>& check : gpu_checks) {
+            check.wait();
+        }
         RunRequest request;
-        request.gpu_metrics_together =
-            arguments.vship_pass ? *arguments.vship_pass == "one" : settings.gpu_metrics_together;
+        request.gpu_metrics_together = arguments.vship_pass == "one";
+        request.more_gpu_metrics_at_once =
+            arguments.more_gpu_at_once ? *arguments.more_gpu_at_once == "on" : settings.more_gpu_metrics_at_once;
         request.read_whole_files = read_whole_files;
         // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
         // scores are (bitrate's own saved packets read where saved ones are).

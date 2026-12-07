@@ -89,7 +89,7 @@ const std::unordered_map<std::string, Field>& fields() {
         {"weak_segment_min_frames", &Settings::weak_segment_min_frames},
         {"weak_segment_merge_frames", &Settings::weak_segment_merge_frames},
         {"weak_segment_profile", &Settings::weak_segment_profile},
-        {"gpu_metrics_together", &Settings::gpu_metrics_together},
+        {"more_gpu_metrics_at_once", &Settings::more_gpu_metrics_at_once},
         {"gpu", &Settings::gpu},
         {"vvc_decode_on_gpu", &Settings::vvc_decode_on_gpu},
         {"recognise_test_remuxes", &Settings::recognise_test_remuxes},
@@ -672,7 +672,7 @@ std::string Settings::text() const {
     Json profiles = Json::parse(weak_segment_profiles_json, nullptr, false);
     data["weak_segment_profiles"] = profiles.is_array() ? profiles : Json::array();
     data["weak_segment_profile"] = weak_segment_profile;
-    data["gpu_metrics_together"] = gpu_metrics_together;
+    data["more_gpu_metrics_at_once"] = more_gpu_metrics_at_once;
     data["gpu"] = gpu;
     data["vvc_decode_on_gpu"] = vvc_decode_on_gpu;
     data["recognise_test_remuxes"] = recognise_test_remuxes;

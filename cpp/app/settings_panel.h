@@ -231,7 +231,7 @@ public:
     QComboBox* cvvdp_default = nullptr;
     QComboBox* film_grain_default = nullptr;
     QComboBox* vship_build_default = nullptr;  // none where stock Vship 5.1.2 is not bundled
-    QCheckBox* gpu_together = nullptr;
+    QCheckBox* more_gpu_at_once = nullptr;
     QComboBox* gpu_choice = nullptr;  // none on a PC with one GPU and none chosen
     QComboBox* vvc_decoder = nullptr;  // none where vvdec-vulkan is not bundled (a Mac)
     // Weak segments: the profile in use (its name the data, "" for Default),

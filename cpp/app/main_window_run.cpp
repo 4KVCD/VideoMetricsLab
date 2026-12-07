@@ -599,7 +599,7 @@ void MainWindow::start_run(std::vector<VmafJob> jobs) {
         request.saved.push_back({std::make_shared<const ComparisonResult>(saved.counted->result),
                                  resave_target_of(*saved.row, *saved.counted)});
     }
-    request.gpu_metrics_together = settings_.gpu_metrics_together;
+    request.more_gpu_metrics_at_once = settings_.more_gpu_metrics_at_once;
     // The counts files state, always; whole files read only when asked.
     request.read_whole_files = settings_.check_frame_counts;
     // A part scored is rated by its own bitrate (KI-31): the test video's packets, from and to the saved

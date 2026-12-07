@@ -248,7 +248,7 @@ TEST(SettingsPanel, SubTabsHoldTheSettings) {
     EXPECT_EQ(section_of(panel.decoded_videos), "General");
     EXPECT_EQ(section_of(panel.keyboard_shortcuts), "Shortcuts");
     EXPECT_EQ(section_of(panel.default_gpu), "Metrics");
-    EXPECT_EQ(section_of(panel.gpu_together), "Metrics");
+    EXPECT_EQ(section_of(panel.more_gpu_at_once), "Metrics");
     EXPECT_EQ(section_of(panel.weak_profile), "Weak segments");
     EXPECT_EQ(section_of(panel.cache_edit), "Saved Results");
     EXPECT_EQ(section_of(panel.use_cache), "Saved Results");

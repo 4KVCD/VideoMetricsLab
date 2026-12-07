@@ -101,7 +101,8 @@ Json values_of(const Arguments& parsed) {
     }
     // The command line's own too, so only where given.
     for (const auto& [name, value] : {std::pair{"cambi_on", &a.cambi_on}, std::pair{"ciede2000_on", &a.ciede2000_on},
-                                      std::pair{"ms_ssim_on", &a.ms_ssim_on}}) {
+                                      std::pair{"ms_ssim_on", &a.ms_ssim_on},
+                                      std::pair{"more_gpu_at_once", &a.more_gpu_at_once}}) {
         if (*value) {
             values[name] = **value;
         }
@@ -149,6 +150,16 @@ TEST(CommandLine, ReadsArgumentsAsThePythonApp) {
             EXPECT_EQ(std::string(error.what()) + "\n", with_version(expected["stderr"]));
         }
     }
+}
+
+// --more-gpu-at-once takes on|off, and left out is the setting's; --vship-pass left out is each, not a setting.
+TEST(CommandLine, MoreGpuAtOnceTakesOnOffOrTheSetting) {
+    EXPECT_EQ(parse_arguments({"compare", "r.mkv", "a.mkv", "--more-gpu-at-once", "on"}).compare.more_gpu_at_once, "on");
+    EXPECT_THROW(parse_arguments({"compare", "r.mkv", "a.mkv", "--more-gpu-at-once", "yes"}), UsageError);
+    const std::vector<std::string> taken =
+        options_from_settings(parse_arguments({"compare", "r.mkv", "a.mkv"}).compare, false);
+    EXPECT_NE(std::find(taken.begin(), taken.end(), "--more-gpu-at-once"), taken.end());
+    EXPECT_EQ(std::find(taken.begin(), taken.end(), "--vship-pass"), taken.end());
 }
 
 // HDR VMAF: its model named by its word, and left out of "all", which would

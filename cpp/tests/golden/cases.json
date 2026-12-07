@@ -76,7 +76,7 @@
     { "name": "vship-two-passes", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
       "args": ["-m", "ssimulacra2,butteraugli", "--duration", "1"] },
     { "name": "vship-together-pattern", "reference": "honeybee_src.mkv", "tests": ["honeybee_*.mkv"],
-      "args": ["-m", "ssimulacra2,butteraugli", "--duration", "1"], "settings": { "gpu_metrics_together": true } },
+      "args": ["-m", "ssimulacra2,butteraugli", "--duration", "1", "--vship-pass", "one"] },
     { "name": "vship-subsampled-scaled", "reference": "videoq_src.mp4", "tests": ["videoq_1080p_h265.mkv"],
       "args": ["-m", "ssimulacra2", "--subsample", "3", "--duration", "1"] },
     { "name": "vship-vvc-software-decode", "reference": "videoq_src.mp4", "tests": ["videoq_1080p_vvc.mkv"],

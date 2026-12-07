@@ -260,7 +260,8 @@ MainWindow::MainWindow(Settings settings, Session& session)
                 (settings_.default_cambi_on_gpu ? "GPU" : "CPU") + ", CIEDE2000 on " +
                 (settings_.default_ciede2000_on_gpu ? "GPU" : "CPU") + ", MS-SSIM on " +
                 (settings_.default_ms_ssim_on_gpu ? "GPU" : "CPU") + ", GPU metrics " +
-                (settings_.gpu_metrics_together ? "in one pass" : "one at a time") + " with " +
+                (settings_.more_gpu_metrics_at_once ? "twice as many at once" : "as many at once as fit a typical GPU") +
+                " with " +
                 std::string(vship_build_label(default_vship_build(settings_.default_vship_build))) +
                 ", saved results " + (settings_.use_cache ? "reused" : "not reused") + " (" +
                 (settings_.cache_dir.empty() ? std::string("default folder") : settings_.cache_dir) + ")");
