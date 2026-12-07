@@ -661,7 +661,7 @@ void MetricPage::set_timeline_curve(int series_id, const SeriesEntry& entry) {
 
 void MetricPage::remove_curves(const std::vector<int>& series_ids) {
     if (erase_curves(series_ids)) {
-        hover_label_->set_text(placeholder_);  // it may be saying a gone line's numbers
+        hover_label_->set_hint(placeholder_);  // it may be saying a gone line's numbers
         hover_text_.clear();
         hover_videos_ = 0;
         readout_panel_->hide();

@@ -1873,7 +1873,18 @@
   "Thick": "굵게",
   "The lines' width": "선 두께",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "내보낸 그래프는 여기 설정대로 선을 그리며 판독 패널은 없습니다. 동영상별 색이나 선: 지표 그래프나 비트레이트 뷰어에서 해당 사각형을 클릭하세요.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "가장 나쁜 프레임에는 조건이 하나 이상 남아 있어야 합니다. 조건이 없으면 약한 프레임도 없습니다."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "가장 나쁜 프레임에는 조건이 하나 이상 남아 있어야 합니다. 조건이 없으면 약한 프레임도 없습니다.",
+  "Shows": "표시 내용",
+  "Text color": "텍스트 색",
+  "The window's text color.": "창의 텍스트 색입니다.",
+  "The accent in use, as Theme and accent sets it.": "테마와 강조 색에서 설정한 현재 강조 색입니다.",
+  "A color of your own, picked on the button beside.": "옆 버튼으로 직접 고른 색입니다.",
+  "The readouts' text color": "판독 패널의 텍스트 색",
+  "The readouts' own text color": "판독 패널 고유의 텍스트 색",
+  "Pick the readouts' own text color: Custom uses it.": "판독 패널 고유의 텍스트 색을 고릅니다. 사용자 지정에서 이 색을 씁니다.",
+  "Pick a color...": "색 고르기...",
+  "Readout text color": "판독 패널 텍스트 색",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "텍스트 색은 모든 판독 패널, 곧 지표 그래프와 비트레이트 뷰어의 판독 패널에 적용됩니다. Windows 대비 테마는 자체 색을 유지합니다."
  },
  "plurals": {
   "{count} more video not shown": ["표시되지 않은 동영상 {count}개 더"],

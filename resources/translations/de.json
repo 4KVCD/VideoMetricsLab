@@ -1873,7 +1873,18 @@
   "Thick": "Dick",
   "The lines' width": "Stärke der Linien",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportierte Diagramme zeichnen ihre Linien wie hier eingestellt; sie haben keine Anzeige. Eigene Farbe oder Linie eines Videos: Klicken Sie auf sein Quadrat in den Metrik-Diagrammen oder in der Bitraten-Anzeige.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Schlechteste Bilder behält mindestens eine Bedingung: ohne sie ist kein Bild schwach."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Schlechteste Bilder behält mindestens eine Bedingung: ohne sie ist kein Bild schwach.",
+  "Shows": "Zeigt",
+  "Text color": "Textfarbe",
+  "The window's text color.": "Die Textfarbe des Fensters.",
+  "The accent in use, as Theme and accent sets it.": "Der verwendete Akzent, wie Design und Akzent ihn festlegt.",
+  "A color of your own, picked on the button beside.": "Eine eigene Farbe, gewählt mit der Schaltfläche daneben.",
+  "The readouts' text color": "Textfarbe der Anzeigen",
+  "The readouts' own text color": "Eigene Textfarbe der Anzeigen",
+  "Pick the readouts' own text color: Custom uses it.": "Eigene Textfarbe der Anzeigen wählen: Benutzerdefiniert verwendet sie.",
+  "Pick a color...": "Farbe wählen...",
+  "Readout text color": "Textfarbe der Anzeige",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Die Textfarbe gilt für jede Anzeige: die der Metrik-Diagramme und die der Bitraten-Anzeige. Das Kontrastdesign von Windows behält seine eigenen Farben."
  },
  "plurals": {
   "{count} more video not shown": ["{count} weiteres Video nicht angezeigt", "{count} weitere Videos nicht angezeigt"],

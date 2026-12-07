@@ -1873,7 +1873,18 @@
   "Thick": "Товста",
   "The lines' width": "Товщина ліній",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Експортовані графіки малюють лінії, як задано тут; показу в них немає. Власний колір або лінія відео: натисніть його квадрат у «Графіках метрик» або в «Перегляді бітрейту».",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Найгірші кадри» залишають хоча б одну умову: без неї жоден кадр не слабкий."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Найгірші кадри» залишають хоча б одну умову: без неї жоден кадр не слабкий.",
+  "Shows": "Показує",
+  "Text color": "Колір тексту",
+  "The window's text color.": "Колір тексту вікна.",
+  "The accent in use, as Theme and accent sets it.": "Акцент, що використовується, як його задає «Тема й акцент».",
+  "A color of your own, picked on the button beside.": "Власний колір, вибраний кнопкою поруч.",
+  "The readouts' text color": "Колір тексту показів",
+  "The readouts' own text color": "Власний колір тексту показів",
+  "Pick the readouts' own text color: Custom uses it.": "Вибрати власний колір тексту показів: його використовує варіант «Власний».",
+  "Pick a color...": "Вибрати колір...",
+  "Readout text color": "Колір тексту показу",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Колір тексту спільний для всіх показів: у «Графіках метрик» і в «Перегляді бітрейту». Контрастна тема Windows зберігає свої кольори."
  },
  "plurals": {
   "{count} more video not shown": ["Ще {count} відео не показано", "Ще {count} відео не показано", "Ще {count} відео не показано"],

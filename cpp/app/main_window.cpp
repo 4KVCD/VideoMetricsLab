@@ -849,6 +849,9 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
         graph_panel_->set_readout_style(
             readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
     }
+    if (changed_any(changed, readout_text_keys)) {
+        set_readout_text(readout_text_of(settings_.readout_text, settings_.readout_text_custom));
+    }
     if (changed_any(changed, saved_score_keys)) {
         saved_results_panel_->scores_settings_changed();
     }
@@ -1007,6 +1010,7 @@ void MainWindow::build_ui() {
     graph_panel_->set_video_name_rule(video_name_rule(settings_));
     graph_panel_->set_readout_style(
         readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
+    set_readout_text(readout_text_of(settings_.readout_text, settings_.readout_text_custom));
     connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
         settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
         settings_changed();

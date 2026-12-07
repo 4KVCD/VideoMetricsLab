@@ -1873,7 +1873,18 @@
   "Thick": "Толстая",
   "The lines' width": "Толщина линий",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Экспортированные графики рисуют линии, как задано здесь; показаний в них нет. Свой цвет или линия видео: нажмите на его квадрат в «Графиках метрик» или в «Просмотре битрейта».",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Худшие кадры» оставляют хотя бы одно условие: без него ни один кадр не слабый."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "«Худшие кадры» оставляют хотя бы одно условие: без него ни один кадр не слабый.",
+  "Shows": "Показывает",
+  "Text color": "Цвет текста",
+  "The window's text color.": "Цвет текста окна.",
+  "The accent in use, as Theme and accent sets it.": "Используемый акцент, как его задаёт «Тема и акцент».",
+  "A color of your own, picked on the button beside.": "Свой цвет, выбранный кнопкой рядом.",
+  "The readouts' text color": "Цвет текста показаний",
+  "The readouts' own text color": "Свой цвет текста показаний",
+  "Pick the readouts' own text color: Custom uses it.": "Выбрать свой цвет текста показаний: его использует вариант «Свой».",
+  "Pick a color...": "Выбрать цвет...",
+  "Readout text color": "Цвет текста для показаний",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Цвет текста общий для всех показаний: в «Графиках метрик» и в «Просмотре битрейта». Контрастная тема Windows сохраняет свои цвета."
  },
  "plurals": {
   "{count} more video not shown": ["Ещё {count} видео не показано", "Ещё {count} видео не показаны", "Ещё {count} видео не показано"],

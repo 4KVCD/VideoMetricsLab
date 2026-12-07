@@ -1496,7 +1496,7 @@ void BitratePanel::refresh_range_label() {
 
 void BitratePanel::on_hover_left() {
     chart->set_cursor_time(std::nullopt);
-    hover_label->set_text(app::tr(hover_hint));
+    hover_label->set_hint(app::tr(hover_hint));
 }
 
 QString BitratePanel::export_title() const {

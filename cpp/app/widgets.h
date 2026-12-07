@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QLayout>
 #include <QList>
+#include <QPalette>
 #include <QPushButton>
 #include <QMap>
 #include <QScrollArea>
@@ -26,6 +27,7 @@
 
 #include <functional>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -393,6 +395,25 @@ private:
     ElidedLabel* text_ = nullptr;
 };
 
+// Every readout's text colour (Settings > Appearance > Readout): the
+// window's text colour, the accent in use, or a colour of one's own. A
+// contrast theme keeps its own colours whatever is chosen.
+struct ReadoutText {
+    enum class Kind { standard, accent, custom };
+    Kind kind = Kind::standard;
+    QColor custom{};  // Kind::custom's
+    bool operator==(const ReadoutText&) const = default;
+};
+// From the settings (Settings::readout_text and readout_text_custom): an
+// unknown choice, or "custom" without a valid colour, is the standard one.
+ReadoutText readout_text_of(const std::string& choice, const std::string& custom);
+// The colour every ReadoutLabel draws its text in from now, and each shown
+// one painted again in it.
+void set_readout_text(const ReadoutText& text);
+// The colour a readout's text is drawn in now, on `palette`: its window text
+// colour, unless set_readout_text chose another (outside a contrast theme).
+QColor readout_text_colour(const QPalette& palette);
+
 // Lines of plain text that change as the pointer moves over a chart (its
 // readout), drawn as a QLabel draws them. A QLabel suits text that is set
 // now and then: at every new text it lays its parent out again, and, being
@@ -400,13 +421,20 @@ private:
 // of the pointer was most of what the move cost. This one is opaque, in the
 // colour of the tab it sits on, a new text repaints the text alone, and
 // nothing is laid out again unless the text has outgrown it.
+//
+// A reading is in the colour Settings > Appearance > Readout chooses for
+// every readout (set_readout_text); a hint (the text it is made with, or
+// set_hint's) is in the window's text colour, as other guidance is.
 class ReadoutLabel : public QWidget {
     Q_OBJECT
 
 public:
     explicit ReadoutLabel(const QString& text = QString(), QWidget* parent = nullptr);
 
+    // A reading, in the readouts' colour.
     void set_text(const QString& text);
+    // A hint (what to do for a reading), in the window's text colour.
+    void set_hint(const QString& text);
     const QString& text() const { return text_; }
     // How far the text is set in, inside the margins, from the top and the
     // side it starts on (the right for right-to-left text), and the room
@@ -431,6 +459,7 @@ private:
     void remeasure();
 
     QString text_;
+    bool hint_ = true;  // text_ is a hint (set_hint), not a reading
     bool right_to_left_ = false;
     // The text's size as QLabel measures it, worked out when the layout
     // asks, and the line count and longest line of the text it was for.

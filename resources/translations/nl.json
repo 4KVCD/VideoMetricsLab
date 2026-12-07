@@ -1873,7 +1873,18 @@
   "Thick": "Dik",
   "The lines' width": "Dikte van de lijnen",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Geëxporteerde grafieken tekenen hun lijnen zoals hier ingesteld; ze hebben geen uitlezing. Eigen kleur of lijn van een video: klik op zijn vierkantje in Metriekgrafieken of de Bitrateweergave.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Slechtste frames houdt minstens één voorwaarde: zonder voorwaarde is geen enkel frame zwak."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Slechtste frames houdt minstens één voorwaarde: zonder voorwaarde is geen enkel frame zwak.",
+  "Shows": "Toont",
+  "Text color": "Tekstkleur",
+  "The window's text color.": "De tekstkleur van het venster.",
+  "The accent in use, as Theme and accent sets it.": "Het accent dat in gebruik is, zoals Thema en accent het instelt.",
+  "A color of your own, picked on the button beside.": "Een eigen kleur, gekozen met de knop ernaast.",
+  "The readouts' text color": "Tekstkleur van de uitlezingen",
+  "The readouts' own text color": "Eigen tekstkleur van de uitlezingen",
+  "Pick the readouts' own text color: Custom uses it.": "Kies de eigen tekstkleur van de uitlezingen: Aangepast gebruikt die.",
+  "Pick a color...": "Kies een kleur...",
+  "Readout text color": "Tekstkleur van de uitlezing",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "De tekstkleur geldt voor elke uitlezing: die van Metriekgrafieken en die van de Bitrateweergave. Het contrastthema van Windows houdt zijn eigen kleuren."
  },
  "plurals": {
   "{count} more video not shown": ["Nog {count} video niet getoond", "Nog {count} video's niet getoond"],

@@ -1873,7 +1873,18 @@
   "Thick": "Silná",
   "The lines' width": "Šířka čar",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "Exportované grafy kreslí čáry podle tohoto nastavení; odečet nemají. Vlastní barva nebo čára videa: klikněte na jeho čtvereček v Grafech metrik nebo v Prohlížeči bitrate.",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Nejhorší snímky ponechávají alespoň jednu podmínku: bez ní není žádný snímek slabý."
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "Nejhorší snímky ponechávají alespoň jednu podmínku: bez ní není žádný snímek slabý.",
+  "Shows": "Zobrazuje",
+  "Text color": "Barva textu",
+  "The window's text color.": "Barva textu okna.",
+  "The accent in use, as Theme and accent sets it.": "Používané zvýraznění, jak ho nastavuje Motiv a zvýraznění.",
+  "A color of your own, picked on the button beside.": "Vlastní barva, vybraná tlačítkem vedle.",
+  "The readouts' text color": "Barva textu odečtů",
+  "The readouts' own text color": "Vlastní barva textu odečtů",
+  "Pick the readouts' own text color: Custom uses it.": "Vyberte vlastní barvu textu odečtů: používá ji volba Vlastní.",
+  "Pick a color...": "Vybrat barvu...",
+  "Readout text color": "Barva textu odečtu",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "Barva textu platí pro každý odečet: v Grafech metrik i v Prohlížeči bitrate. Kontrastní motiv Windows si ponechává vlastní barvy."
  },
  "plurals": {
   "{count} more video not shown": ["{count} další video se nezobrazuje", "{count} další videa se nezobrazují", "{count} dalších videí se nezobrazuje"],

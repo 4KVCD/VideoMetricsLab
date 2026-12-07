@@ -1873,7 +1873,18 @@
   "Thick": "หนา",
   "The lines' width": "ความหนาของเส้น",
   "Exported graphs draw their lines as set here; they have no readout. A video's own color or line: click its square in Metric Graphs or the Bitrate Viewer.": "กราฟที่ส่งออกวาดเส้นตามที่ตั้งไว้ที่นี่ และไม่มีแผงค่า สีหรือเส้นเฉพาะของวิดีโอ: คลิกสี่เหลี่ยมของวิดีโอนั้นในกราฟเมตริกหรือดูบิตเรต",
-  "Worst Frames keeps one condition at least: without one, no frame is weak.": "เฟรมที่แย่ที่สุดต้องคงเงื่อนไขไว้อย่างน้อยหนึ่งข้อ: หากไม่มี จะไม่มีเฟรมใดอ่อน"
+  "Worst Frames keeps one condition at least: without one, no frame is weak.": "เฟรมที่แย่ที่สุดต้องคงเงื่อนไขไว้อย่างน้อยหนึ่งข้อ: หากไม่มี จะไม่มีเฟรมใดอ่อน",
+  "Shows": "แสดง",
+  "Text color": "สีข้อความ",
+  "The window's text color.": "สีข้อความของหน้าต่าง",
+  "The accent in use, as Theme and accent sets it.": "สีเน้นที่ใช้อยู่ ตามที่ธีมและสีเน้นกำหนด",
+  "A color of your own, picked on the button beside.": "สีของคุณเอง เลือกได้ที่ปุ่มข้าง ๆ",
+  "The readouts' text color": "สีข้อความของแผงค่า",
+  "The readouts' own text color": "สีข้อความเฉพาะของแผงค่า",
+  "Pick the readouts' own text color: Custom uses it.": "เลือกสีข้อความเฉพาะของแผงค่า: กำหนดเองจะใช้สีนี้",
+  "Pick a color...": "เลือกสี...",
+  "Readout text color": "สีข้อความแผงค่า",
+  "The text color is every readout's: Metric Graphs' and the Bitrate Viewer's. Windows' contrast theme keeps its own colors.": "สีข้อความใช้กับแผงค่าทุกแผง ทั้งของกราฟเมตริกและของดูบิตเรต ธีมคอนทราสต์ของ Windows ยังคงใช้สีของตัวเอง"
  },
  "plurals": {
   "{count} more video not shown": ["ยังมีวิดีโออีก {count} รายการที่ไม่แสดง"],
