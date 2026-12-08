@@ -1320,7 +1320,9 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, const std::string& backend, c
     }
     if (state.progress) {
         snapshot.current = state.progress->current;
-        snapshot.total = state.progress->total;
+        // The total is estimated from the videos' lengths: never fewer than the frames already done (a test video
+        // longer than the reference counts on past it)
+        snapshot.total = std::max(state.progress->total, state.progress->current);
         snapshot.fps = state.progress->fps;
     }
     snapshot.state = state.finished()             ? "done"

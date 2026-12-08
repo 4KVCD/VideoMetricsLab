@@ -262,6 +262,31 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
     }
 }
 
+// The total is the videos' estimated length: a test video longer than it counts on past it (the Mac's JSONL
+// ended at "done 249 of 246", 2026-12-07). The total shown is never below the frames done.
+TEST(JobRunner, FramesDonePastTheEstimateRaiseTheTotal) {
+    const std::vector<VmafJob> jobs{job_of({MetricTask{"ffmpeg", {"psnr"}}})};
+    std::vector<TaskSnapshot> running;
+    Reported reported;
+    RunEvents events = reported.events();
+    events.task_progress = [&running](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        if (!tasks.empty() && tasks.front().state == "running") {
+            running = tasks;
+        }
+    };
+    run_jobs(
+        jobs, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback& on_progress, const StatusCallback&,
+           const CancelToken&) {
+            on_progress(12, 10, 30.0);
+            return result_with({{"psnr", {0, 1}}});
+        },
+        CancelToken());
+    ASSERT_EQ(running.size(), 1u);
+    EXPECT_EQ(running[0].current, 12);
+    EXPECT_EQ(running[0].total, 12);
+}
+
 TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
     // The first video's VMAF fails on the GPU while its PSNR finishes; both
     // of the second video's tasks fail.
