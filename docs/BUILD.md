@@ -152,7 +152,7 @@ previous build's output undeletable. The package therefore goes to
   same file, in any folder). Vship's CUDA and HIP builds are not bundled:
   on an RTX 5090, Vship-fast's Vulkan build scores the three metrics on 4K
   10-bit video at 45 pairs a second, Vship 5.1.2's CUDA build at 36.
-  Re-measure it when updating Vship-fast (docs/RELEASING.md, step 6).
+  Re-measure it when updating Vship-fast (docs/RELEASING.md, step 7).
   Where it cannot use the GPU, the input format is unsupported, or GPU
   processing fails, SSIMULACRA2 and Butteraugli fall back to the bundled
   CPU tools. A video the GPU's own decoder decodes is
