@@ -231,6 +231,26 @@ bool decodes_codec(std::string_view codec, std::string_view backend);
 // not set to ffmpeg. decoder_supports finds out for sure.
 bool software_decoder_bundled();
 
+// How software_keyframe_luma went: the luma written; the file ended with no
+// keyframe; left to ffmpeg.exe (why says why); stopped by `stop`.
+enum class KeyframeLuma { picture, none, refused, stopped };
+
+// The luma of the picture a black-bar keyframe preview's ffmpeg.exe gives
+// (crop_detect.cpp's keyframe_preview_command with `-vf extractplanes=y`:
+// the keyframe a seek to `start_us` microseconds lands on), at 8 bits,
+// decoded in this process by the software decoder's FFmpeg instead: no
+// program started, no filter, no pipe. `stop` is asked between steps and
+// while libavformat waits (true: stop; it may wait while the run is
+// paused); `target` gives where the luma goes for a picture's size and
+// pixel format (null: leave it to ffmpeg.exe). Refused where the software
+// decoder or libavformat is not bundled or VML_SOFTWARE_DECODE is ffmpeg,
+// and for what is not decoded here (nvf_keyframe_luma in
+// native/software_frames.cpp).
+KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long start_us,
+                                    const std::function<bool()>& stop,
+                                    const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                    std::string& why);
+
 // Whether `backend`'s decoder library is bundled and loads (the GPU is not
 // asked).
 bool decoder_available(std::string_view backend);

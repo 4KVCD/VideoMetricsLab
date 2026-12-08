@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -500,6 +501,15 @@ std::vector<std::string> keyframe_preview_command(const std::string& ffmpeg, con
     return command;
 }
 
+// The time FFmpeg reads from -ss's `seconds` (format_fixed's "12.345"), in
+// microseconds, exactly: from its digits, as no double would give it.
+long long ffmpeg_microseconds(const std::string& seconds) {
+    const std::size_t dot = seconds.find('.');
+    std::string fraction = dot == std::string::npos ? std::string() : seconds.substr(dot + 1);
+    fraction.resize(6, '0');
+    return std::stoll(seconds.substr(0, dot)) * 1'000'000 + std::stoll(fraction);
+}
+
 // The frame of a raw stream (VideoInfo::timed_raw), or of a video decoded
 // from its start (sample_from_the_start_if_too_few), HandBrake judges for
 // each preview starting at `times`: the second from the first at or after
@@ -766,6 +776,17 @@ public:
     DecoderSlot& operator=(const DecoderSlot&) = delete;
 };
 
+// A decoded picture's luma judged into `pictures`, and kept if asked.
+void add_picture(Pictures& pictures, LumaPicture&& picture, Keep keep) {
+    pictures.width = picture.width;
+    pictures.height = picture.height;
+    pictures.edges.push_back(picture_edges(picture));
+    pictures.digests.push_back(luma_digest(picture));
+    if (keep == Keep::luma) {
+        pictures.lumas.push_back(std::move(picture));
+    }
+}
+
 // Reads `process`'s pictures (Y4M luma, luma_output) into `pictures` until
 // its output ends; a stream it cannot read is drained, so that FFmpeg never
 // waits for room in the pipe, and why goes to `error`.
@@ -774,13 +795,7 @@ void read_pictures(platform::ChildProcess& process, Pictures& pictures, std::str
     try {
         Y4mLumaReader reader(read);
         while (std::optional<LumaPicture> picture = reader.next()) {
-            pictures.width = picture->width;
-            pictures.height = picture->height;
-            pictures.edges.push_back(picture_edges(*picture));
-            pictures.digests.push_back(luma_digest(*picture));
-            if (keep == Keep::luma) {
-                pictures.lumas.push_back(std::move(*picture));
-            }
+            add_picture(pictures, std::move(*picture), keep);
         }
     } catch (const std::exception& failure) {
         error = failure.what();
@@ -954,9 +969,14 @@ class KeyframePrefetch {
 public:
     KeyframePrefetch(const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times,
                      const CancelToken& cancel, const BeforeSampling& before)
-        : path_(platform::path_text(info.path)), slots_(times.size()) {
+        : path_(platform::path_text(info.path)),
+          file_(info.path),
+          // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream)
+          here_(info.input_options().empty() && before.luma({}) == "extractplanes=y"),
+          slots_(times.size()) {
         for (std::size_t at = 0; at < times.size(); ++at) {
             slots_[at].command = keyframe_preview_command(ffmpeg, path_, info.input_options(), times[at], before);
+            slots_[at].start = format_fixed(times[at], 3);
             slots_[at].cancel = cancel.child();
         }
         end_ = slots_.size();
@@ -1001,16 +1021,77 @@ public:
 private:
     struct Slot {
         std::vector<std::string> command;
+        std::string start;   // -ss's time in the command
         CancelToken cancel;  // a part of the run's: ends this preview alone
         bool done = false;
         Pictures pictures;
         std::exception_ptr failure;
     };
 
-    Pictures decode(const Slot& slot) const {
+    // How long a preview may run (paused time not counted): a busy PC may
+    // need more than a keyframe's decode takes.
+    static constexpr std::chrono::seconds limit = 10s;
+
+    // Decoded in this process where it can be, else by ffmpeg.exe.
+    Pictures decode(const Slot& slot) {
+        if (here_.load()) {
+            if (std::optional<Pictures> pictures = decode_here(slot)) {
+                return std::move(*pictures);
+            }
+        }
         std::optional<std::string> software;
         return run_detection([&](const std::optional<std::string>&) { return slot.command; }, path_, slot.cancel,
-                             software, 10s);
+                             software, limit);
+    }
+
+    // The command's picture decoded in this process (software_keyframe_luma):
+    // the same luma, without starting a program. Nothing where FFmpeg here
+    // leaves it to ffmpeg.exe, which then decodes this video's previews from
+    // here on. Throws as run_detection throws for a preview stopped or out of
+    // time.
+    std::optional<Pictures> decode_here(const Slot& slot) {
+        const CancelToken& cancel = slot.cancel;
+        cancel.throw_if_cancelled();
+        const auto running = [&cancel] { return cancel.now() - cancel.paused_seconds(); };
+        const double began = running();
+        const auto stop = [&] {
+            while (cancel.paused() && !cancel.cancelled()) {
+                std::this_thread::sleep_for(50ms);  // held, as Pause holds ffmpeg.exe
+            }
+            return cancel.cancelled() || running() - began >= static_cast<double>(limit.count());
+        };
+        LumaPicture picture;
+        const auto target = [&picture](int width, int height, std::string_view pix_fmt) -> unsigned char* {
+            if (!luma_in_its_own_depth(std::string(pix_fmt))) {
+                return nullptr;  // ffmpeg.exe's command would not take its luma as it is either
+            }
+            picture.width = width;
+            picture.height = height;
+            picture.luma.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+            return picture.luma.data();
+        };
+        const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
+        std::string why;
+        switch (software_keyframe_luma(file_, ffmpeg_microseconds(slot.start), stop, target, why)) {
+        case KeyframeLuma::picture: {
+            logger.info(about + "the keyframe before " + slot.start + " s decoded in this process");
+            Pictures pictures;
+            add_picture(pictures, std::move(picture), Keep::edges);
+            return pictures;
+        }
+        case KeyframeLuma::none:
+            logger.info(about + "no keyframe from " + slot.start + " s, by a decode in this process");
+            return Pictures{};
+        case KeyframeLuma::stopped:
+            cancel.throw_if_cancelled();
+            throw DetectionTimedOut("Crop detection timed out (" + path_ + ")");
+        case KeyframeLuma::refused:
+            break;
+        }
+        if (here_.exchange(false)) {
+            logger.info(about + "keyframe previews decoded by FFmpeg from here: " + why);
+        }
+        return std::nullopt;
     }
 
     // A worker: decodes the next preview wanted until none is left.
@@ -1039,6 +1120,8 @@ private:
     }
 
     std::string path_;
+    std::filesystem::path file_;
+    std::atomic<bool> here_;  // previews still decoded in this process (decode_here)
     std::mutex mutex_;
     std::condition_variable decoded_;
     std::vector<Slot> slots_;

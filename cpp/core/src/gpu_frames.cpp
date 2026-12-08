@@ -406,6 +406,8 @@ struct DecoderLibrary {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
+            set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
+            keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
         }
         if (backend == intel_decoder || amd) {
             scale_note = library.function<decltype(scale_note)>("nvf_scale_note");
@@ -456,6 +458,12 @@ struct DecoderLibrary {
     int (*set_libraries)(void* avutil, void* avcodec, void* dav1d, void* splot) = nullptr;
     int (*libraries_error)(char* out, int size) = nullptr;
     int (*slot_planes)(void* decoder, int slot, const void** planes, long long* pitches) = nullptr;
+    // Its black-bar keyframe previews (software_keyframe_luma): libavformat
+    // handed over too, and a keyframe's luma decoded. Not in older builds.
+    int (*set_demuxer)(void* avutil, void* avcodec, void* avformat, char* error, int error_size) = nullptr;
+    int (*keyframe_luma)(const char* path, long long start_us, int (*stop)(void*),
+                         unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
+                         int error_size) = nullptr;
     // Intel's and AMD's, which scale the pictures on the GPU when they can:
     // why they were scaled on the CPU instead.
     int (*scale_note)(void* decoder, char* out, int size) = nullptr;
@@ -490,8 +498,10 @@ std::filesystem::path library_path(std::string_view backend) {
 std::filesystem::path software_folder() { return resource_folder() / "tools" / "ffmpeg"; }
 #ifdef __APPLE__
 constexpr std::array<const char*, 2> ffmpeg_libraries{"libavutil.61.dylib", "libavcodec.63.dylib"};
+constexpr const char* demuxer_library = "libavformat.63.dylib";
 #else
 constexpr std::array<const char*, 2> ffmpeg_libraries{"avutil-61.dll", "avcodec-63.dll"};
+constexpr const char* demuxer_library = "avformat-63.dll";  // for keyframe previews (software_keyframe_luma)
 #endif
 
 // Loads a decoder library once, and keeps it for the life of the process.
@@ -1407,6 +1417,98 @@ bool software_decoder_bundled() {
     return std::all_of(ffmpeg_libraries.begin(), ffmpeg_libraries.end(), [&](const char* name) {
         return std::filesystem::is_regular_file(software_folder() / name, ignored);
     });
+}
+
+namespace {
+
+// The software decoder's library, given libavformat for keyframe previews
+// on first use (not before: the scoring processes, which load the library
+// too, never need it); null with why where it cannot be.
+const DecoderLibrary* keyframe_library(std::string& why) {
+    static std::mutex mutex;
+    static std::vector<platform::DynamicLibrary> libraries;  // kept loaded with it
+    static const DecoderLibrary* ready = nullptr;
+    static std::optional<std::string> refusal;
+    const std::lock_guard lock(mutex);
+    if (!ready && !refusal) {
+        try {
+            const DecoderLibrary& library = load_decoder(software_decoder);
+            if (library.set_demuxer == nullptr || library.keyframe_luma == nullptr) {
+                refusal = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
+            } else {
+                // Loaded again by their paths, which hands back the modules already loaded
+                libraries.reserve(3);
+                for (const char* name : {ffmpeg_libraries[0], ffmpeg_libraries[1], demuxer_library}) {
+                    libraries.emplace_back(software_folder() / name);
+                }
+                std::array<char, 512> said{};
+                if (library.set_demuxer(libraries[0].native_handle(), libraries[1].native_handle(),
+                                        libraries[2].native_handle(), said.data(), static_cast<int>(said.size())) == 0) {
+                    ready = &library;
+                } else {
+                    refusal = buffer_text(said.data(), said.size());
+                }
+            }
+        } catch (const GpuDecodeUnavailableError& error) {
+            refusal = error.what();
+        } catch (const platform::LibraryError& error) {
+            refusal = std::string("FFmpeg's libavformat could not be loaded: ") + error.what();
+        }
+    }
+    if (refusal) {
+        why = *refusal;
+    }
+    return ready;
+}
+
+// software_keyframe_luma's callbacks, as the library calls them: no
+// exception may leave them.
+struct KeyframeCalls {
+    const std::function<bool()>& stop;
+    const std::function<unsigned char*(int, int, std::string_view)>& target;
+};
+
+int keyframe_stop(void* context) {
+    try {
+        return static_cast<const KeyframeCalls*>(context)->stop() ? 1 : 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+unsigned char* keyframe_target(void* context, int width, int height, const char* pix_fmt) {
+    try {
+        return static_cast<const KeyframeCalls*>(context)->target(width, height, pix_fmt);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+}  // namespace
+
+KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long start_us,
+                                    const std::function<bool()>& stop,
+                                    const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                    std::string& why) {
+    const DecoderLibrary* library = keyframe_library(why);
+    if (library == nullptr) {
+        return KeyframeLuma::refused;
+    }
+    KeyframeCalls calls{stop, target};
+    std::array<char, 512> said{};
+    const int result = library->keyframe_luma(platform::path_text(path).c_str(), start_us, keyframe_stop,
+                                              keyframe_target, &calls, said.data(), static_cast<int>(said.size()));
+    why = buffer_text(said.data(), said.size());
+    switch (result) {
+    case nvf_frame:
+        return KeyframeLuma::picture;
+    case nvf_end:
+        return KeyframeLuma::none;
+    case nvf_aborted:
+        return KeyframeLuma::stopped;
+    default:
+        return KeyframeLuma::refused;
+    }
 }
 
 bool decoder_available(std::string_view backend) { return !decoder_unavailable_reason(backend); }
