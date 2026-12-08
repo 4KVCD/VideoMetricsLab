@@ -21,7 +21,13 @@ belongs in `vml_application` or `vml_core`, not in a front end: the test
 `engine_includes` (`cpp/tests/check_engine_includes.cmake`) lists every
 front-end include of the engine's lower-level headers (`ffprobe.h`,
 `crop_detect.h`, `metric_cache.h`, `saved_index.h`, `job_runner.h`,
-`film_grain_detect.h`) and fails on a new one.
+`film_grain_detect.h`) and fails on a new one. What one operating system or
+GPU maker does goes behind `cpp/platform`, in a file of its own
+(`*_windows.cpp`, `*_posix.cpp`, `*_mac.mm`) or in the decoder table
+(`core/src/gpu_decoders.cpp`), so that a feature written once reaches every
+system and maker: `OsBranches` (`cpp/tests/unit/os_branches_test.cpp`) lists
+how often each file of the shared code branches on the OS (`#if _WIN32`,
+`__APPLE__`, ...) or names a maker, and fails on a new branch.
 
 The native libraries in `native` (C++ with a C API, built by the
 `scripts/build_*.ps1` into `resources/native`) are loaded when first needed:

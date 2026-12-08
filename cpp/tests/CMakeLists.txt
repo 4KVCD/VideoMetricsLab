@@ -68,6 +68,7 @@ add_executable(vml_tests
     unit/film_grain_scoring_test.cpp
     unit/native_playback_test.cpp
     unit/soundtrack_clock_test.cpp
+    unit/os_branches_test.cpp
     unit/source_limits_test.cpp
     unit/video_playback_test.cpp
     unit/video_reader_test.cpp
@@ -89,7 +90,7 @@ if(WIN32 AND MSVC)
     target_link_libraries(vml_tests PRIVATE d3d11 d3dcompiler dxgi gdi32 user32)
 endif()
 target_compile_definitions(vml_tests PRIVATE
-    VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for source_limits_test.cpp and dialog_rules_test.cpp
+    VML_SOURCE_DIR="${PROJECT_SOURCE_DIR}"  # the sources, for source_limits_test.cpp, os_branches_test.cpp and dialog_rules_test.cpp
     VML_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/reference"
     VML_SCHEMA_DIR="${PROJECT_SOURCE_DIR}/../docs/schemas"  # the JSON Schemas (schemas_test.cpp)
     VML_TEST_CHILD="$<TARGET_FILE:vml_test_child>"
