@@ -1,0 +1,8 @@
+{
+  "exceptions": [
+    { "case": "*", "subject": "honeybee_h264.mkv: * test decoded on", "where": "intel", "kind": "hardware",
+      "why": "a 10-bit H.264 video: only NVIDIA's RTX 50 series decodes H.264 deeper than 8 bits" },
+    { "case": "vmaf-cuda-*", "subject": "*: vmaf* on", "where": "intel", "kind": "hardware",
+      "why": "these cases make Vulkan VMAF fail so that libvmaf's CUDA code runs, on NVIDIA's GPUs only: elsewhere VMAF falls back to the CPU" }
+  ]
+}

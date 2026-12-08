@@ -1,6 +1,6 @@
 """Holds the app's command line to an earlier run of it, on real videos.
 
-Three commands:
+Five commands:
 
     golden.py clips [--synthetic]      makes the short clips cases.json uses
                                        (--synthetic: those made from FFmpeg's
@@ -14,6 +14,13 @@ Three commands:
                                        saved scores)
     golden.py compare DIR_A DIR_B [--digits N]
                                        holds two runs' results to each other
+    golden.py facts DIR --out FILE [--label "OS MAKER"]
+                                       writes a run's routes (see parity) to
+                                       a small file, to bring a run made on
+                                       another machine
+    golden.py parity A B [--label "OS MAKER"] [--first-label TEXT]
+                  [--exceptions FILE]  holds run B's routes to run A's (each
+                                       a run's folder or its facts file)
 
 Each case runs with a fresh profile (no saved scores, and no settings but
 the case's own "settings"; a case with "seeds" has scores saved in it
@@ -24,6 +31,21 @@ character for character, and the same JSON results and saved scores:
 exactly, or with --digits N, numbers to N significant digits (for results
 made on another PC or system), but for what differs between any two runs
 (VOLATILE: timings, when, where the files went, which build saved a score).
+
+`parity` holds a run made on another OS or with another GPU maker's
+decoder (B) to one made on Windows with NVIDIA's (A), where the scores may
+differ by design: per case, video and metric, only the route (where the
+metric was calculated, CPU or GPU; where each video was decoded for it;
+its status) and the case's exit code. Each difference is a gap unless
+parity_exceptions.json explains it for B's label ("macos apple", "windows
+intel": --label, or the OS and maker of B's machine's only GPU): an entry
+names the cases and subjects it covers (globs), where it holds (words of
+the label) and its kind: hardware (the maker cannot), decided (a decision
+not to) or todo (not built yet). Gaps not explained fail it; the todo ones
+are listed, the others only counted; entries that explain nothing are
+listed to be removed. Not told apart: a VVC video's decoding, which the
+results record as the software decoder's whether VVdeC decodes it on the
+CPU or vvdec-vulkan on the GPU.
 
 The clips live outside the repository, in the folder VML_GOLDEN_CLIPS names,
 or Documents/VideoMetricsLab-golden/clips. Most are cut from videos on the
@@ -38,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import fnmatch
 import json
 import math
 import os
@@ -398,6 +421,147 @@ def _app_relative(value):
     return value
 
 
+# ------------------------------------------------------------------- parity
+
+def run_facts(run: Path, label: str | None) -> dict:
+    """What `parity` holds of a run: per case its exit code and, per video
+    and per metric, its route: where the pass that calculated it ran ("on":
+    cpu or gpu), where each video was decoded for it (gpu: any decoder but
+    the software one; none: nothing decoded) and its status. Routes, not
+    passes: how metrics are grouped into passes is a matter of speed, and
+    differs between makers. A metric answered by saved scores has a status
+    only; a case that wrote no results, its exit code only. `label` says
+    where the run was made ("macos apple"); without it, the OS and the maker
+    of the machine's GPU, when it has only one."""
+    cases, machine = {}, None
+    for folder in sorted(path for path in run.iterdir() if path.is_dir()):
+        results = _json(folder / "results.json") or {}
+        machine = machine or results.get("machine")
+        videos = {}
+        for video in results.get("videos", []):
+            routes = {key: {"status": value.get("status")}
+                      for key, value in (video.get("metric_status") or {}).items()}
+            plans = video.get("decode_plan") or []
+            for number, done in enumerate((video.get("timings") or {}).get("passes", [])):
+                decoders = (plans[number].get("decoders") if number < len(plans) else None) or {}
+                route = {"on": done.get("on"),
+                         **{f"{side} decoded on": _decoder_kind(decoders.get(side)) for side in ("source", "test")}}
+                for metric in done.get("metrics", []):
+                    routes.setdefault(metric, {}).update(route)
+            videos[_video_key(video)] = routes
+        cases[folder.name] = {"exit": _read(folder / "exit_code.txt").strip(), "videos": videos}
+    if label is None:
+        gpus = (machine or {}).get("gpus") or []
+        if len(gpus) != 1:
+            raise SystemExit(f"{run}: say with --label where the run was made, its OS and its GPU's maker "
+                             f"(\"macos apple\", \"windows intel\"): its machine lists {len(gpus)} GPUs")
+        label = f"{_os_family((machine or {}).get('os', ''))} {gpus[0].get('vendor', '').lower()}"
+    return {"label": label, "cases": cases}
+
+
+def _decoder_kind(name: str | None) -> str:
+    # Any name but "software" is a GPU's, whichever maker's or route's (a
+    # -hwaccel, or one of the app's own GPU decoders).
+    return "none" if name is None else "cpu" if name == "software" else "gpu"
+
+
+def _video_key(video: dict) -> str:
+    """A video's name in a case: its file's, and the resolution test or the
+    variant it is (one file may be scored more than once)."""
+    key = Path(video["path"]).name
+    if video.get("resolution_test"):
+        key += f" at {video['resolution_test'].get('label')}"
+    if video.get("variant_of") is not None:
+        key += f" (variant of {video['variant_of']})"
+    return key
+
+
+def _os_family(system: str) -> str:
+    lowered = system.lower()
+    return next((family for family, words in (("windows", ("windows",)), ("macos", ("macos", "darwin")),
+                                              ("linux", ("linux",)))
+                 if any(word in lowered for word in words)), "unknown")
+
+
+def facts_of(path: Path, label: str | None) -> dict:
+    """A run folder's facts, or those `facts` wrote to a file (which carry
+    their label)."""
+    if path.is_dir():
+        return run_facts(path, label)
+    facts = json.loads(path.read_text(encoding="utf-8"))
+    return {**facts, "label": label} if label else facts
+
+
+def route_differences(a: dict, b: dict) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """(case, subject, "first vs second") for each route that differs in a
+    case both runs have; and the cases only one has."""
+    found = []
+    for case in sorted(set(a["cases"]) & set(b["cases"])):
+        x, y = a["cases"][case], b["cases"][case]
+        if x["exit"] != y["exit"]:
+            found.append((case, "exit code", f"{x['exit']} vs {y['exit']}"))
+        for video in sorted(set(x["videos"]) | set(y["videos"])):
+            p, q = x["videos"].get(video), y["videos"].get(video)
+            if p is None or q is None:
+                found.append((case, f"video {video}", "only in the first" if q is None else "only in the second"))
+                continue
+            for metric in sorted(set(p) | set(q)):
+                one, two = p.get(metric, {}), q.get(metric, {})
+                for fact in sorted(set(one) | set(two)):
+                    if one.get(fact) != two.get(fact):
+                        found.append((case, f"{video}: {metric} {fact}", f"{one.get(fact)} vs {two.get(fact)}"))
+    return found, sorted(set(a["cases"]) ^ set(b["cases"]))
+
+
+def where_matches(where: str, label: str) -> bool:
+    """Whether an exception's "where" ("intel", "macos apple") names a run
+    of this label: each of its words is one of the label's."""
+    return set(where.split()) <= set(label.split())
+
+
+def compare_parity(first: Path, second: Path, first_label: str | None, label: str | None,
+                   exceptions_file: Path) -> int:
+    """Holds the second run's routes to the first's: each difference is a
+    gap unless the exceptions file explains it for the second run's label."""
+    # The first run's label only names it in what is printed.
+    a = facts_of(first, first_label or ("the first run" if first.is_dir() else None))
+    b = facts_of(second, label)
+    exceptions = [entry for entry in json.loads(exceptions_file.read_text(encoding="utf-8"))["exceptions"]
+                  if where_matches(entry["where"], b["label"])]
+    used = [False] * len(exceptions)
+    unexplained, todo, known = [], [], 0
+    differences, alone = route_differences(a, b)
+    for case, subject, values in differences:
+        match = next((number for number, entry in enumerate(exceptions)
+                      if fnmatch.fnmatchcase(case, entry["case"]) and fnmatch.fnmatchcase(subject, entry["subject"])),
+                     None)
+        if match is None:
+            unexplained.append(f"  {case}: {subject}: {values}")
+            continue
+        used[match] = True
+        if exceptions[match]["kind"] == "todo":
+            todo.append(f"  {case}: {subject}: {exceptions[match]['why']}")
+        else:
+            known += 1  # a hardware limit or a decision: never listed
+    print(f"{b['label']} against {a['label']}: {len(differences)} routes differ in "
+          f"{len(set(a['cases']) & set(b['cases']))} cases")
+    if alone:
+        print(f"not compared, in one run only: {', '.join(alone)}")
+    if unexplained:
+        print(f"{len(unexplained)} not explained (a gap, or an exception to add to {exceptions_file.name}):")
+        print("\n".join(unexplained))
+    if todo:
+        print(f"{len(todo)} still to build:")
+        print("\n".join(todo))
+    if known:
+        print(f"{known} by a hardware limit or a decision")
+    stale = [f"  {entry['case']}: {entry['subject']}" for entry, hit in zip(exceptions, used, strict=True) if not hit]
+    if stale:
+        print(f"{len(stale)} exceptions for {b['label']} explain nothing now (remove them):")
+        print("\n".join(stale))
+    return 1 if unexplained else 0
+
+
 def _read(path: Path) -> str:
     # newline="": CR LF stays CR LF, so line endings are compared too.
     return path.read_text(encoding="utf-8", newline="") if path.exists() else ""
@@ -425,11 +589,28 @@ def main() -> int:
     compare.add_argument("first", type=Path)
     compare.add_argument("second", type=Path)
     compare.add_argument("--digits", type=int, help="numbers need only agree to this many significant digits")
+    label_help = "where the run was made, its OS and its GPU's maker (\"macos apple\", \"windows intel\")"
+    facts = commands.add_parser("facts", help="write a run's routes to a file, for parity on another machine")
+    facts.add_argument("run", type=Path)
+    facts.add_argument("--out", type=Path, required=True, help="the file to write")
+    facts.add_argument("--label", help=label_help)
+    parity = commands.add_parser("parity", help="hold run B's routes to run A's")
+    parity.add_argument("first", type=Path, help="A: a run's folder or facts file (Windows, NVIDIA)")
+    parity.add_argument("second", type=Path, help="B: a run's folder or facts file")
+    parity.add_argument("--label", help=f"B's label: {label_help} (a facts file carries its own)")
+    parity.add_argument("--first-label", help="A's name in what is printed")
+    parity.add_argument("--exceptions", type=Path, default=HERE / "parity_exceptions.json",
+                        help="the differences explained (default: parity_exceptions.json beside this script)")
     args = parser.parse_args()
     if args.command == "clips":
         return make_synthetic() if args.synthetic else make_clips()
     if args.command == "run":
         return run_cases(args.out, args.app, args.case, args.seed_app, args.jobs, args.synthetic)
+    if args.command == "facts":
+        args.out.write_text(json.dumps(run_facts(args.run, args.label), separators=(",", ":")), encoding="utf-8")
+        return 0
+    if args.command == "parity":
+        return compare_parity(args.first, args.second, args.first_label, args.label, args.exceptions)
     return compare_runs(args.first, args.second, args.digits)
 
 

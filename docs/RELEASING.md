@@ -36,7 +36,12 @@
    of the last release's package, and once more with `--seed-app` set to
    that package's `vml-cli`, so that the new build reads the scores the last
    release saved. Every case must be the same, or differ only where a
-   change made on purpose says why.
+   change made on purpose says why. Run it too on the Mac and on a PC of
+   each other GPU maker at hand (on an Intel integrated GPU, without the
+   CVVDP cases), and hold each to the NVIDIA run with `golden.py
+   parity` (`cpp/README.md`): a difference `parity_exceptions.json` does
+   not explain blocks the release like a failing case, and the gaps it
+   lists as still to build go in the release report.
 6. Test every metric, including SSIMULACRA2 and Butteraugli through both the
    Vship-fast GPU path and the CPU engines. After updating
    Vship-fast, compare its SSIMULACRA2, Butteraugli and CVVDP against the

@@ -64,6 +64,18 @@ how long, where the files went, which build saved a score: `VOLATILE` in
     python cpp\tests\golden\golden.py run --synthetic --out after --app <a build with it>\vml-cli.exe
     python cpp\tests\golden\golden.py compare before after
 
+A run on another system or GPU maker (a Mac, an Intel or AMD GPU) is held
+to the Windows NVIDIA run by `parity`, which compares routes, not scores:
+for each metric, whether it was calculated on the CPU or the GPU, where
+each video was decoded for it, its status, and each case's exit code. A
+difference fails it unless `parity_exceptions.json` explains it (a
+hardware limit, a decision, or a gap still to build, which it lists).
+`facts` writes a run's routes to a small file, to bring it from the other
+machine.
+
+    python cpp\tests\golden\golden.py facts mac_run --label "macos apple" --out mac.facts.json
+    python cpp\tests\golden\golden.py parity windows_nvidia_run mac.facts.json
+
 ## Layout
 
 | Folder | What it holds |
