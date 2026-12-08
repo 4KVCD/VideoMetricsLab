@@ -57,7 +57,8 @@ namespace {
 // the app's own), the bitstream filters that turn the container's packets
 // into what the decoder's parser reads, and whether the GPUs' decoders are
 // used for it (NVIDIA's would take VP9, but it is untried; MPEG-2 is decoded
-// in software, gpu_decodes_exactly).
+// in software, gpu_decodes_exactly). Apple's decoder takes VP9 as well
+// (decodes_codec).
 //
 // H.264, HEVC and VVC get Annex B start codes (mp4toannexb), and the
 // decoder the parameter sets FFmpeg's own decoding uses: the stream's
@@ -1404,9 +1405,14 @@ DecodePlan plan_decode(const VideoInfo& info, const std::optional<CropBox>& crop
     return plan;
 }
 
+// VP9 is Apple's too: VideoToolbox decodes it where the Mac's hardware does
+// (the library asks it), through libavcodec's vp9 decoder with its
+// videotoolbox hwaccel, as `-hwaccel videotoolbox` does.
 bool decodes_codec(std::string_view codec, std::string_view backend) {
     const Codec* found = find_codec(codec);
-    return found != nullptr && (backend == software_decoder || found->gpu || (backend == vvdec_decoder && codec == "vvc"));
+    return found != nullptr &&
+           (backend == software_decoder || found->gpu || (backend == vvdec_decoder && codec == "vvc") ||
+            (backend == apple_decoder && codec == "vp9"));
 }
 
 bool software_decoder_bundled() {

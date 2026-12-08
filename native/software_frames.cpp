@@ -914,6 +914,7 @@ const char *videotoolbox_decoder_name(int codec) {
     switch (codec) {
     case CODEC_H264: return "h264";
     case CODEC_HEVC: return "hevc";
+    case CODEC_VP9: return "vp9";
     case CODEC_AV1: return "av1";
     default: return nullptr;
     }

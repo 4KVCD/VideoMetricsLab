@@ -26,22 +26,34 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 
 #include "gpu_frames.h"
 
 // VideoToolbox's codec type for a codec of gpu_frames.h; 0 for one it is
-// not asked for (the app's GPU decoders take H.264, HEVC and AV1).
+// not asked for (the app's GPU decoders take H.264, HEVC and AV1; Apple's
+// takes VP9 too).
 inline CMVideoCodecType vt_codec_type(int codec) {
     switch (codec) {
     case CODEC_H264: return kCMVideoCodecType_H264;
     case CODEC_HEVC: return kCMVideoCodecType_HEVC;
+    case CODEC_VP9: return kCMVideoCodecType_VP9;  // Apple silicon decodes it
     case CODEC_AV1: return kCMVideoCodecType_AV1;  // M3 and later decode it
     default: return 0;
     }
 }
 
-// Whether this Mac's hardware decodes `codec`.
+// Whether this Mac's hardware decodes `codec`. VP9's and AV1's decoders are
+// supplemental ones, which VTIsHardwareDecodeSupported knows only once they
+// are registered; libavcodec registers them when it starts decoding, after
+// this check, so they are registered here first (as the app's
+// codecs_this_mac_decodes does).
 inline bool vt_hardware_decodes(int codec) {
+    static std::once_flag registered;
+    std::call_once(registered, [] {
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1);
+    });
     const CMVideoCodecType type = vt_codec_type(codec);
     return type != 0 && VTIsHardwareDecodeSupported(type);
 }
