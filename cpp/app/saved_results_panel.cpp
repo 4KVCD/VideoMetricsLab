@@ -169,7 +169,9 @@ SavedResultsPanel::SavedResultsPanel(const Settings& settings, const Dialogs& di
                                            {{"count", static_cast<long long>(chosen.size())}});
         return quick_save_tooltip(what, host_.quick_formats());
     };
-    save_button_->save = [this] { host_.save_results(selected_results()); };
+    save_button_->save = [this] {
+        load_selected([this](const std::vector<LoadedSavedResult>& results) { host_.save_results(results); });
+    };
     save_button_->save_as = [this](QMenu& menu) { add_quick_items(menu); };
     top->addWidget(save_button_);
     layout->addLayout(top);
@@ -733,8 +735,8 @@ QString SavedResultsPanel::unusable_note(const std::filesystem::path& file) cons
     return score->outdated ? app::tr("out of date: scored again when compared") : QString();
 }
 
-std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedComparison& saved, const std::string& key,
-                                                                  ScoreReads* reads) const {
+std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedComparison& saved,
+                                                                  const std::string& key) const {
     if (const auto picked = picked_.find(saved.folder); picked != picked_.end()) {
         if (const auto file = picked->second.find(key);
             file != picked->second.end() && unusable_note(file->second).isEmpty()) {
@@ -745,8 +747,7 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
     // files read: those of the comparison shown, or else read now (only
     // where the metric has several, whose choice needs how each was made).
     const bool shown = details_read_.folder == saved.folder;
-    ScoreReads read_here;  // where `reads` is not given
-    ScoreReads& kept = reads != nullptr ? *reads : read_here;
+    SavedScoreReads kept;
     const auto score_of = [this, shown, &kept](const std::filesystem::path& file) -> const SavedScore* {
         if (shown) {
             return read_score(file);
@@ -855,12 +856,13 @@ SavedScoresPanel* SavedResultsPanel::open_details() {
     SaveButton* save = panel->save_button();
     save->why_not = [this] { return host_.quick_formats().empty() ? no_format_text() : QString(); };
     save->describe = [this] { return quick_save_tooltip(app::tr("this score summary"), host_.quick_formats()); };
-    save->save = [this] { host_.save_score_summary(selected_results()); };
+    save->save = [this] {
+        load_selected([this](const std::vector<LoadedSavedResult>& results) { host_.save_score_summary(results); });
+    };
     save->save_as = [this](QMenu& menu) {
         for (const auto& [text, kind] : {std::pair(app::tr("Score summary as JSON..."), Export::score_summary_json),
                                          std::pair(app::tr("Score summary as CSV..."), Export::score_summary_csv)}) {
-            connect(menu.addAction(text), &QAction::triggered, this,
-                    [this, kind] { emit export_requested(kind, selected_results()); });
+            connect(menu.addAction(text), &QAction::triggered, this, [this, kind] { export_selected(kind); });
         }
     };
     panel->show_under(details_button_);
@@ -1038,19 +1040,49 @@ void SavedResultsPanel::changeEvent(QEvent* event) {
     }
 }
 
-std::vector<LoadedSavedResult> SavedResultsPanel::selected_results() const {
-    std::vector<LoadedSavedResult> results;
+SavedResultsPanel::LoadJob SavedResultsPanel::load_job() const {
+    LoadJob job;
     for (const SavedComparison* saved : selected()) {
-        const auto picked = picked_.find(saved->folder);
-        // The scores the details or the choice among several have read, where
-        // they have: each file read once (on the window's thread, as before).
-        ScoreReads reads;
-        const auto read = [this, saved, &reads](const std::filesystem::path& file) -> std::optional<SavedScore> {
-            if (details_read_.folder == saved->folder) {
-                if (const auto found = details_read_.scores.find(file); found != details_read_.scores.end()) {
-                    return found->second;
+        job.comparisons.push_back(*saved);
+        if (const auto picked = picked_.find(saved->folder); picked != picked_.end()) {
+            job.picks.insert(*picked);
+        }
+        if (details_read_.folder == saved->folder) {
+            job.shown = saved->folder;
+            job.shown_scores = details_read_.scores;
+        }
+    }
+    job.settings = settings_;
+    return job;
+}
+
+std::vector<LoadedSavedResult> SavedResultsPanel::load(LoadJob job) {
+    const SavedScoreRule rule = saved_score_rule(job.settings);
+    // The "videos" pick, as the Videos tab's: a Vship GPU taken to be there
+    // until its check says otherwise (the window's own, which is not this
+    // thread's to ask, answers the same: the same settings and check).
+    VideosWouldUse would_use(job.settings, vship_available);
+    std::vector<LoadedSavedResult> results;
+    results.reserve(job.comparisons.size());
+    for (const SavedComparison& saved : job.comparisons) {
+        // Each score file read once: those the details have read, then those
+        // read to choose among a metric's several, then the rest as loaded.
+        SavedScoreReads reads = saved.folder == job.shown ? std::move(job.shown_scores) : SavedScoreReads{};
+        std::map<std::string, std::filesystem::path> chosen = saved_scores_by_rule(saved, rule, reads, &would_use);
+        // The one picked (a click in the details or on a card) where it can
+        // be used, as the cards show it; else the rule's.
+        if (const auto picked = job.picks.find(saved.folder); picked != job.picks.end()) {
+            for (const auto& [key, file] : picked->second) {
+                const auto [kept, first_read] = reads.try_emplace(file);
+                if (first_read) {
+                    kept->second = read_saved_score(file);
+                }
+                if (kept->second && !kept->second->outdated) {
+                    chosen[key] = file;
                 }
             }
+        }
+        const auto read = [&reads](const std::filesystem::path& file) -> std::optional<SavedScore> {
             if (const auto kept = reads.find(file); kept != reads.end()) {
                 // Read once (readable or not). Taken out: a file listed under two keys (a YUV metric's Y,
                 // list_luma_planes) is read again, not handed out moved from.
@@ -1060,41 +1092,63 @@ std::vector<LoadedSavedResult> SavedResultsPanel::selected_results() const {
             }
             return read_saved_score(file);
         };
-        // Each metric's score by the rule (used_file), the one picked first.
-        std::map<std::string, std::filesystem::path> chosen =
-            picked != picked_.end() ? picked->second : std::map<std::string, std::filesystem::path>{};
-        for (const std::string& key : saved->keys()) {
-            if (!chosen.contains(key)) {
-                if (const std::optional<std::filesystem::path> used = used_file(*saved, key, &reads)) {
-                    chosen[key] = *used;
-                }
+        std::optional<std::pair<ComparisonResult, std::string>> loaded = load_saved_comparison(saved, chosen, read);
+        if (!loaded) {
+            continue;
+        }
+        auto result = std::make_shared<ComparisonResult>(std::move(loaded->first));
+        // A run saves every plane of the metrics it calculates (with_planes):
+        // opened or exported, they come only where the window shows them.
+        // Planes saved alone were asked for by name (the command line's -m psnr_yuv_u), and stay.
+        if (!job.settings.show_yuv_planes) {
+            drop_planes_of_scored_metrics(result->metric_results);
+        }
+        // When each score used was saved: its file's, as listed.
+        std::map<std::string, std::chrono::system_clock::time_point> times;
+        for (const SavedScoreFile& file : saved.scores) {
+            if (const auto used = chosen.find(file.key); used != chosen.end() && used->second == file.file) {
+                times[file.key] = file.saved;
             }
         }
-        const std::optional<std::pair<ComparisonResult, std::string>> loaded =
-            load_saved_comparison(*saved, chosen, read);
-        if (loaded) {
-            // A run saves every plane of the metrics it calculates (with_planes):
-            // opened or exported, they come only where the window shows them.
-            auto result = std::make_shared<ComparisonResult>(loaded->first);
-            // Planes saved alone were asked for by name (the command line's -m psnr_yuv_u), and stay.
-            if (!settings_.show_yuv_planes) {
-                drop_planes_of_scored_metrics(result->metric_results);
-            }
-            // When each score used was saved: the one picked, else its newest.
-            std::map<std::string, std::chrono::system_clock::time_point> times;
-            for (const std::string& key : saved->keys()) {
-                const std::optional<std::filesystem::path> used = used_file(*saved, key);
-                for (const SavedScoreFile& file : saved->scores) {
-                    if (file.key == key && used && file.file == *used) {
-                        times[key] = file.saved;
-                    }
-                }
-            }
-            results.push_back({std::move(result), qt_text(loaded->second),
-                               saved->folder, std::move(times)});
-        }
+        results.push_back({std::move(result), qt_text(loaded->second), saved.folder, std::move(times)});
     }
     return results;
+}
+
+std::vector<LoadedSavedResult> SavedResultsPanel::selected_results() const { return load(load_job()); }
+
+namespace {
+
+// The busy cursor, from a load's start until its results are handed on (or
+// its watcher goes with the panel).
+struct BusyCursor {
+    BusyCursor() { QApplication::setOverrideCursor(Qt::BusyCursor); }
+    ~BusyCursor() { QApplication::restoreOverrideCursor(); }
+    BusyCursor(const BusyCursor&) = delete;
+    BusyCursor& operator=(const BusyCursor&) = delete;
+};
+
+}  // namespace
+
+void SavedResultsPanel::load_selected(std::function<void(std::vector<LoadedSavedResult>)> then) {
+    using Loading = QFutureWatcher<std::vector<LoadedSavedResult>>;
+    auto* loading = new Loading(this);
+    connect(loading, &Loading::finished, this,
+            [loading, busy = std::make_shared<BusyCursor>(), then = std::move(then)]() mutable {
+                std::vector<LoadedSavedResult> results = loading->result();
+                loading->deleteLater();
+                busy.reset();  // the cursor back before an export's Save dialog
+                then(std::move(results));
+            });
+    loading->setFuture(QtConcurrent::run([job = load_job()]() mutable { return load(std::move(job)); }));
+}
+
+std::vector<QString> SavedResultsPanel::selected_labels() const {
+    std::vector<QString> labels;
+    for (const SavedComparison* saved : selected()) {
+        labels.push_back(qt_text(saved->label));
+    }
+    return labels;
 }
 
 std::vector<std::pair<QString, QString>> SavedResultsPanel::segment_rule_choices() const {
@@ -1288,7 +1342,12 @@ void SavedResultsPanel::add_quick_items(QMenu& menu) {
         refused[Export::segments] = one_reference_text();
     }
     add_quick_grabs(menu, !selected().empty(),
-                    [this](Export kind) { emit export_requested(kind, selected_results()); }, refused);
+                    [this](Export kind) { export_selected(kind); }, refused);
+}
+
+void SavedResultsPanel::export_selected(Export kind) {
+    load_selected(
+        [this, kind](const std::vector<LoadedSavedResult>& results) { emit export_requested(kind, results); });
 }
 
 void SavedResultsPanel::add_export_items(QMenu& menu) {
@@ -1299,8 +1358,7 @@ void SavedResultsPanel::add_export_items(QMenu& menu) {
     if (contents == nullptr) {
         return;
     }
-    connect(contents, &QAction::triggered, this,
-            [this] { emit export_requested(Export::contents, selected_results()); });
+    connect(contents, &QAction::triggered, this, [this] { export_selected(Export::contents); });
     menu.addSeparator();
     add_quick_items(menu);
 }

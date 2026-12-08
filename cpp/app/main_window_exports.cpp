@@ -122,14 +122,12 @@ ExportPanel::Videos MainWindow::export_panel_videos() const {
         }
         break;
     case tab_saved_results: {
-        const std::vector<LoadedSavedResult> chosen = saved_results_panel_->selected_results();
-        if (!chosen.empty()) {
-            std::vector<QString> names;
-            for (const LoadedSavedResult& saved : chosen) {
-                names.push_back(saved.label);
-            }
+        // As listed: reading hundreds to name them would take seconds.
+        const std::vector<QString> names = saved_results_panel_->selected_labels();
+        if (!names.empty()) {
             videos.selection = selection_text(names);
-            if (!one_reference(chosen)) {  // refused while graphs or weak segments are ticked (the panel)
+            // Refused while graphs or weak segments are ticked (the panel).
+            if (saved_results_panel_->several_references()) {
                 videos.selection_mixed = one_reference_text();
             }
         }
@@ -164,7 +162,8 @@ void MainWindow::export_from_panel(bool selection) {
         export_rows_of(graph_selection_rows(), folder);
         return;
     case tab_saved_results:
-        export_saved_contents(saved_results_panel_->selected_results(), folder);
+        saved_results_panel_->load_selected(
+            [this, folder](const std::vector<LoadedSavedResult>& results) { export_saved_contents(results, folder); });
         return;
     default:
         export_all_videos(folder);

@@ -157,8 +157,18 @@ public:
     // The same by a comparison's folder alone (one not listed yet): a run is
     // on, and its folders are not known yet, or this is one of them.
     bool folder_locked_by_run(const std::filesystem::path& folder) const;
-    // The selected comparisons, read with the scores picked.
+    // The selected comparisons, read with the scores used (the one picked,
+    // else the one Settings' rule picks), on the window's thread: Open.
     std::vector<LoadedSavedResult> selected_results() const;
+    // The same read on a thread of its own, `then` called with them on the
+    // window's thread: the exports, whose selection of hundreds takes seconds
+    // to read. A busy cursor meanwhile; nothing called where the panel goes.
+    void load_selected(std::function<void(std::vector<LoadedSavedResult>)> then);
+    // The selected comparisons' names as listed, and whether they are of
+    // more than one reference, which graphs and weak segments are not made
+    // for: the tab bar's Export panel, without reading them.
+    std::vector<QString> selected_labels() const;
+    bool several_references() const;
     // The weak segment rules the tab bar's Export panel offers, by their
     // choice ("in-use", "profile:<name>", "preset:<key>") with their text:
     // the profile in use, every profile and every preset, as they are now.
@@ -271,13 +281,10 @@ private:
     Made made_of(const std::variant<FrameMetricResult, SequenceMetricResult>& score) const;
     // Why a score file is not used ("out of date..."), or empty where it is usable.
     QString unusable_note(const std::filesystem::path& file) const;
-    // The score files read for a comparison other than the one shown.
-    using ScoreReads = SavedScoreReads;
-    // The file of `key` `saved` uses: the one picked, else the one Settings'
-    // rule picks (pick_saved_score). The files it reads to choose are kept in
-    // `reads` where given.
-    std::optional<std::filesystem::path> used_file(const SavedComparison& saved, const std::string& key,
-                                                   ScoreReads* reads = nullptr) const;
+    // The file of `key` `saved` uses, as the details and the cards show it:
+    // the one picked, else the one Settings' rule picks (pick_saved_score).
+    // Open and the exports choose the same way, off the panel (load).
+    std::optional<std::filesystem::path> used_file(const SavedComparison& saved, const std::string& key) const;
     // The details panel's rows for `saved`, a score file each.
     std::vector<SavedScoreRow> detail_rows(const SavedComparison& saved) const;
     static QString metrics_text(const SavedComparison& saved);
@@ -290,10 +297,20 @@ private:
     int scores_column_width() const;
     std::vector<const SavedComparison*> selected() const;
     SaveButton* save_button_ = nullptr;
-    // Whether the selected comparisons are of more than one reference, which
-    // graphs and weak segments are not made for.
-    bool several_references() const;
     void update_buttons();
+    // Asks the window for the export `kind` of the selected comparisons, once read.
+    void export_selected(Export kind);
+    // What reading the selected comparisons needs, copied on the window's
+    // thread (load_job), so that load can run on any thread.
+    struct LoadJob {
+        std::vector<SavedComparison> comparisons;
+        std::map<std::filesystem::path, std::map<std::string, std::filesystem::path>> picks;  // picked_'s of those
+        std::filesystem::path shown;  // the comparison the details have read, where among them
+        SavedScoreReads shown_scores;
+        Settings settings;  // Settings' rule, the YUV planes, the "videos" pick's defaults
+    };
+    LoadJob load_job() const;
+    static std::vector<LoadedSavedResult> load(LoadJob job);
 
     const Settings& settings_;
     const Dialogs& dialogs_;

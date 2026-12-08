@@ -8,6 +8,7 @@
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QCoreApplication>
+#include <QFutureWatcher>
 #include <QLabel>
 #include <QGridLayout>
 #include <QLayout>
@@ -22,6 +23,7 @@
 #include <QSignalSpy>
 #include <QTableWidget>
 #include <QTest>
+#include <QThread>
 
 #include <gtest/gtest.h>
 
@@ -29,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -51,6 +54,16 @@
 
 namespace vml::app {
 namespace {
+
+// Waits for the panel's reads on threads of their own (the exports' load of
+// the selection, the details), and hands their results on, as the window's
+// event loop would.
+void wait_for_reads(SavedResultsPanel& panel) {
+    for (QFutureWatcherBase* reading : panel.findChildren<QFutureWatcherBase*>()) {
+        reading->waitForFinished();
+    }
+    QCoreApplication::sendPostedEvents();
+}
 
 FrameMetricResult frame_metric(const std::string& key, std::vector<float> values) {
     FrameMetricResult metric;
@@ -238,8 +251,12 @@ TEST(SavedResultsPanel, ListsReadsAndDeletesTheSavedComparisons) {
     };
     ASSERT_NE(item("Per-frame scores as JSON..."), nullptr);
     item("Per-frame scores as JSON...")->trigger();
+    wait_for_reads(panel);  // the selection read first, on a thread of its own
+    ASSERT_EQ(exports.size(), 1);
     EXPECT_EQ(exports.at(0).at(0).value<SavedResultsPanel::Export>(), SavedResultsPanel::Export::frames_json);
     item("Run file (.metrics.json)...")->trigger();  // as the Videos tab's
+    wait_for_reads(panel);
+    ASSERT_EQ(exports.size(), 2);
     EXPECT_EQ(exports.at(1).at(0).value<SavedResultsPanel::Export>(), SavedResultsPanel::Export::run_file);
     EXPECT_EQ(panel.segment_rule_choice(), "in-use");
     EXPECT_EQ(condition_texts(panel.segment_rules().conditions), settings.weak_segment_conditions);
@@ -798,6 +815,28 @@ TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     const std::vector<LoadedSavedResult> read = panel.selected_results();
     ASSERT_EQ(read.size(), 1U);
     EXPECT_EQ(read[0].result->metric_results.frame("vmaf")->values, (std::vector<float>{90.0F, 80.0F}));
+    for (const SavedScoreFile& file : list_saved_comparisons(saved.folder / "cache").at(0).scores) {
+        if (file.file == saved.older) {
+            EXPECT_EQ(read[0].saved.at("vmaf"), file.saved);  // when the one picked was saved
+        }
+    }
+    // The exports' read: the same, made on another thread and handed back on
+    // the window's, the busy cursor gone.
+    std::optional<std::vector<LoadedSavedResult>> later;
+    const QThread* handed_on = nullptr;
+    panel.load_selected([&later, &handed_on](std::vector<LoadedSavedResult> results) {
+        later = std::move(results);
+        handed_on = QThread::currentThread();
+    });
+    EXPECT_FALSE(later.has_value());  // not read at the click
+    wait_for_reads(panel);
+    ASSERT_TRUE(later.has_value());
+    EXPECT_EQ(handed_on, QCoreApplication::instance()->thread());
+    ASSERT_EQ(later->size(), 1U);
+    EXPECT_EQ(later->at(0).result->metric_results.frame("vmaf")->values, (std::vector<float>{90.0F, 80.0F}));
+    EXPECT_EQ(later->at(0).label, read[0].label);
+    EXPECT_EQ(later->at(0).saved, read[0].saved);
+    EXPECT_EQ(QApplication::overrideCursor(), nullptr);
     details->close();
 
     // "each": a card for each, the one used ticked; the other ticked uses it.
