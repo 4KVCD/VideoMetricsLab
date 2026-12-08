@@ -1746,6 +1746,11 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
             return found->second;
         }
     }
+    // A file that is not there has no answer either: no process is started to find that out (each would take
+    // ~15 ms, and the failure is not remembered).
+    if (std::error_code missing; !std::filesystem::exists(file, missing)) {
+        return false;
+    }
     // ffprobe's packet listing, of the times as stored. Given FFmpeg (Video Compare and stills have only it),
     // the ffprobe beside it; with none there, FFmpeg's framecrc of a stream copy ("stream, dts, pts, duration,
     // size, crc" a packet), whose muxing may have mended some of them. The video stream the app reads (V: not
