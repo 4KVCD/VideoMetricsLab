@@ -309,9 +309,12 @@ F optional_function(const platform::DynamicLibrary& library, const char* name) {
 
 // A decoder library and the functions of it the app calls.
 struct DecoderLibrary {
+    // The Apple decoder is VideoToolbox's engine in the software decoder's
+    // library (native/videotoolbox_frames.h), opened and asked by names of
+    // its own; the rest of its calls are the library's.
     DecoderLibrary(const std::filesystem::path& path, std::string_view backend)
         : library(path),
-          open(library.function<decltype(open)>("nvf_open")),
+          open(library.function<decltype(open)>(backend == apple_decoder ? "nvf_open_videotoolbox" : "nvf_open")),
           push(library.function<decltype(push)>("nvf_push")),
           finish(library.function<decltype(finish)>("nvf_finish")),
           pop(library.function<decltype(pop)>("nvf_pop")),
@@ -321,7 +324,8 @@ struct DecoderLibrary {
           abort(library.function<decltype(abort)>("nvf_abort")),
           close(library.function<decltype(close)>("nvf_close")),
           error(library.function<decltype(error)>("nvf_error")),
-          supports(library.function<decltype(supports)>("nvf_supports")) {
+          supports(library.function<decltype(supports)>(backend == apple_decoder ? "nvf_supports_videotoolbox"
+                                                                                 : "nvf_supports")) {
         const bool amd = backend == amd_decoder || backend == media_foundation_decoder;
         if (backend == nvidia_decoder || amd) {  // pictures handed over with no CPU copy
             unimport = library.function<decltype(unimport)>("nvf_unimport");
@@ -352,7 +356,7 @@ struct DecoderLibrary {
         copy_luma_async = optional_function<decltype(copy_luma_async)>(library, "nvf_copy_luma_async");
         copy_planes_async = optional_function<decltype(copy_planes_async)>(library, "nvf_copy_planes_async");
         slot_texture = optional_function<decltype(slot_texture)>(library, "nvf_slot_texture");
-        if (backend == software_decoder) {
+        if (backend == software_decoder || backend == apple_decoder) {
             set_libraries = library.function<decltype(set_libraries)>("nvf_set_libraries");
             libraries_error = library.function<decltype(libraries_error)>("nvf_libraries_error");
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
@@ -451,7 +455,10 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
     static std::map<std::string, std::unique_ptr<DecoderLibrary>, std::less<>> loaded;
     // The libraries the software decoder is given, kept loaded with it. Each
     // is loaded by its path, which finds the libraries it needs beside it.
+    // Loaded once: the Apple decoder, which shares its library, is given the
+    // same.
     static std::vector<platform::DynamicLibrary> software_libraries;
+    static std::optional<std::array<void*, 4>> software_handles;
     const std::lock_guard lock(mutex);
     if (const auto found = loaded.find(backend); found != loaded.end()) {
         return *found->second;
@@ -479,25 +486,30 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
         throw GpuDecodeUnavailableError("the frame decoder (" + platform::path_text(path.filename()) +
                                         ") is out of date: build it again (scripts/build_gpu_frames.ps1)");
     }
-    if (backend == software_decoder) {
-        software_libraries.reserve(4);  // never moved: the decoder keeps their handles
-        std::array<void*, 4> handles{};
-        const std::array<std::filesystem::path, 4> paths{software_folder() / ffmpeg_libraries[0],
-                                                         software_folder() / ffmpeg_libraries[1],
-                                                         dav1d_library_path(), splot_library_path()};
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            if (std::filesystem::is_regular_file(paths[i], ignored)) {
-                try {
-                    software_libraries.emplace_back(paths[i]);
-                    handles[i] = software_libraries.back().native_handle();
-                } catch (const platform::LibraryError& error) {
-                    // The decoder then refuses what it would need it for (nvf_supports).
-                    logger.info("The software decoder cannot use " + platform::path_text(paths[i].filename()) + ": " +
-                                error.what());
+    if (backend == software_decoder || backend == apple_decoder) {
+        if (!software_handles) {
+            software_libraries.reserve(4);  // never moved: the decoder keeps their handles
+            std::array<void*, 4> handles{};
+            const std::array<std::filesystem::path, 4> paths{software_folder() / ffmpeg_libraries[0],
+                                                             software_folder() / ffmpeg_libraries[1],
+                                                             dav1d_library_path(), splot_library_path()};
+            for (std::size_t i = 0; i < paths.size(); ++i) {
+                if (std::filesystem::is_regular_file(paths[i], ignored)) {
+                    try {
+                        software_libraries.emplace_back(paths[i]);
+                        handles[i] = software_libraries.back().native_handle();
+                    } catch (const platform::LibraryError& error) {
+                        // The decoder then refuses what it would need it for (nvf_supports).
+                        logger.info("The software decoder cannot use " + platform::path_text(paths[i].filename()) +
+                                    ": " + error.what());
+                    }
                 }
             }
+            software_handles = handles;
         }
-        // What it cannot use, it refuses.
+        const std::array<void*, 4>& handles = *software_handles;
+        // What it cannot use, it refuses. (The library binds them once, for
+        // both decoders.)
         if (library->set_libraries(handles[0], handles[1], handles[2], handles[3]) != 0) {
             std::array<char, 512> said{};
             library->libraries_error(said.data(), static_cast<int>(said.size()));
@@ -1394,16 +1406,21 @@ bool hands_over_textures(std::string_view backend) {
     }
 }
 
-std::pair<std::vector<std::string>, std::string> software_codecs() {
+std::pair<std::vector<std::string>, std::string> software_codecs() { return decoder_codecs(software_decoder); }
+
+std::pair<std::vector<std::string>, std::string> decoder_codecs(std::string_view backend) {
     const DecoderLibrary* library = nullptr;
     try {
-        library = &load_decoder(software_decoder);
+        library = &load_decoder(backend);
     } catch (const GpuDecodeUnavailableError& error) {
         return {{}, error.what()};
     }
     std::vector<std::string> decodes;
     std::string why;
     for (const Codec& codec : codecs) {
+        if (!decodes_codec(codec.name, backend)) {
+            continue;
+        }
         std::array<char, 512> error{};
         if (library->supports(0, codec.number, 8, 64, 64, error.data(), static_cast<int>(error.size())) != 0) {
             decodes.emplace_back(codec.name);

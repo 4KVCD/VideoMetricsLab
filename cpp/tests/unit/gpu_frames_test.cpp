@@ -524,6 +524,26 @@ TEST(GpuFrames, DecodesTheVideosThePythonAppDecodesItself) {
     EXPECT_GE(checked, 20);  // at least the cases without the software decoder
 }
 
+// A Mac's VideoToolbox pictures come to the app through its own decoder
+// (VideoToolbox's engine in the software decoder's library), not FFmpeg's
+// pipes; beside the software decoder too, for a video it decodes on the CPU.
+// Only H.264, HEVC and AV1: VP9's and the rest stay with FFmpeg.
+TEST(GpuFrames, VideoToolboxPicturesComeThroughTheAppsAppleDecoder) {
+    EXPECT_EQ(decoder_here("videotoolbox"), std::optional<std::string>(std::string(apple_decoder)));
+    EXPECT_EQ(decoders_here(HardwareDecoding{"videotoolbox", "videotoolbox"}),
+              std::optional(std::pair<std::string, std::string>(apple_decoder, apple_decoder)));
+    if (software_decoder_bundled()) {
+        EXPECT_EQ(decoders_here(HardwareDecoding{"videotoolbox", std::nullopt}),
+                  std::optional(std::pair<std::string, std::string>(apple_decoder, software_decoder)));
+    }
+    for (const std::string_view codec : {"h264", "hevc", "av1"}) {
+        EXPECT_TRUE(decodes_codec(codec, apple_decoder)) << codec;
+    }
+    for (const std::string_view codec : {"vp9", "vvc", "mpeg2video", "ffv1"}) {
+        EXPECT_FALSE(decodes_codec(codec, apple_decoder)) << codec;
+    }
+}
+
 // A video scored with H.274's film grain, which only the software decoder
 // adds as it should, is decoded by it alone, which then also decodes it as
 // a raw stream and scales it: FFmpeg could not decode it instead. Every VVC

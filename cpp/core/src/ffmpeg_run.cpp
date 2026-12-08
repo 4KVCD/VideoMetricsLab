@@ -2128,8 +2128,8 @@ namespace {
 // which always are, and AMD's, which are not with these metrics beside
 // (pass_may_hand_over): AMF's download in both. (Beside VMAF YUV's U and V
 // or HDR VMAF alone, AMD's are handed over, pass_may_hand_over_beside: those
-// take Windows' decoder's pictures on the GPU.) Or FFmpeg decoding them, Apple's
-// VideoToolbox having no library here: both passes read the same pipes.
+// take Windows' decoder's pictures on the GPU.) Or FFmpeg decoding them, by a
+// decoder with no library of the app's: both passes read the same pipes.
 bool pass_feeds_cpu_metrics(const VideoInfo& source, const VideoInfo& distorted, const HardwareDecoding& decoding) {
     const auto ffmpeg_decodes = [](const std::optional<std::string>& hwaccel) {
         const GpuDecoder* decoder = hwaccel ? decoder_of_hwaccel(*hwaccel) : nullptr;

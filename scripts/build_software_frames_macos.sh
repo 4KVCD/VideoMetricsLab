@@ -31,6 +31,7 @@ mkdir -p "$output"
 clang++ -std=c++17 -O3 -Wall -Wextra -Werror -shared -fvisibility=hidden \
     -arch arm64 -mmacosx-version-min="$deployment_target" \
     -I "$native" -I "$native/ffmpeg/include" "$native/software_frames.cpp" \
+    -framework VideoToolbox -framework CoreVideo -framework CoreMedia -framework CoreFoundation \
     -install_name @rpath/software_frames.dylib -o "$output/software_frames.dylib"
 codesign --force --sign - "$output/software_frames.dylib"
 # The system's libraries, nothing else.

@@ -79,6 +79,10 @@ extern "C" {
 #include "libavutil/frame.h"
 #include "libavutil/log.h"
 #include "libavutil/mem.h"
+#ifdef __APPLE__
+#include "libavutil/buffer.h"
+#include "libavutil/hwcontext.h"
+#endif
 }
 
 #include "dav1d/dav1d_api.h"
@@ -87,6 +91,9 @@ extern "C" {
 #include "frame_queue.h"
 #include "gpu_frames.h"
 #include "grain/grain_decoding.h"
+#ifdef __APPLE__
+#include "videotoolbox_frames.h"
+#endif
 
 namespace {
 
@@ -115,6 +122,13 @@ struct Ffmpeg {
     decltype(&::av_packet_free) av_packet_free;
     decltype(&::av_new_packet) av_new_packet;
     decltype(&::av_packet_unref) av_packet_unref;
+#ifdef __APPLE__
+    // VideoToolbox's decoding through libavcodec (Engine::videotoolbox),
+    // bound apart: without them the Mac decodes in software only.
+    decltype(&::av_hwdevice_ctx_create) av_hwdevice_ctx_create;
+    decltype(&::av_buffer_ref) av_buffer_ref;
+    decltype(&::av_buffer_unref) av_buffer_unref;
+#endif
 };
 
 // -------------------------------------------- dav1d's and splot's, as mirrored
@@ -192,6 +206,14 @@ void count_errors(void *ptr, int level, const char *format, va_list arguments) {
 
 bool g_av_ready = false, g_dav1d_ready = false, g_splot_ready = false;
 std::string g_libraries_error = "the decoding libraries were not loaded";
+// nvf_set_libraries has been called: the libraries are bound once for the
+// process, as the app's software and VideoToolbox decoders, which share this
+// library, each hand them over.
+bool g_libraries_set = false;
+int g_libraries_result = NVF_ERROR;
+#ifdef __APPLE__
+bool g_vt_ready = false;  // FFmpeg's hardware decoding functions are bound
+#endif
 // Why AV2 is not decoded where splot is not bundled: said to an AV2 video
 // alone, as a library the app may ship without (the others always come).
 std::string g_splot_missing;
@@ -315,8 +337,9 @@ struct Slot {
 
 Dav1dPicture &held_picture(Slot &slot, const Dav1d &) { return slot.picture; }
 
-// Which library decodes a decoder's video.
-enum class Engine { libavcodec, dav1d, splot };
+// Which library decodes a decoder's video: libavcodec in software or, on a
+// Mac, with VideoToolbox (videotoolbox_frames.h); dav1d; splot.
+enum class Engine { libavcodec, dav1d, splot, videotoolbox };
 
 struct Decoder : FrameQueue {
     Params params{};
@@ -325,6 +348,9 @@ struct Decoder : FrameQueue {
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
     PlaneScaler scaler;                    // when the pictures are scaled
     AVCodecContext *codec_context = nullptr;
+#ifdef __APPLE__
+    AVBufferRef *hw_device = nullptr;      // VideoToolbox's, for Engine::videotoolbox
+#endif
     AVPacket *packet = nullptr;
     AVFrame *frame = nullptr;              // received into, then moved into a slot
     void *dav = nullptr;                   // dav1d's or splot's decoder
@@ -360,7 +386,8 @@ void unhold(Decoder *d, Slot &slot) {
     switch (d->engine) {
     case Engine::dav1d: g_dav1d.picture_unref(&slot.picture); break;
     case Engine::splot: g_splot.picture_unref(&slot.splot_picture); break;
-    case Engine::libavcodec: g_av.av_frame_unref(slot.frame); break;
+    case Engine::libavcodec:
+    case Engine::videotoolbox: g_av.av_frame_unref(slot.frame); break;
     }
     slot.held = false;
 }
@@ -413,12 +440,27 @@ bool deliver_frame(Decoder *d) {
         d->fail(text);
         return false;
     }
-    const bool format_ok = d->params.bit_depth > 8 ? f->format == AV_PIX_FMT_YUV420P10LE
-                                                   : f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P;
-    if (!format_ok) {
-        g_av.av_frame_unref(f);
-        d->fail("a picture is not 4:2:0 at the video's depth");
-        return false;
+    if (d->engine == Engine::videotoolbox) {
+#ifdef __APPLE__
+        // Not decoded by VideoToolbox (libavcodec turned to software), or
+        // not as the video is scored: FFmpeg decodes it instead.
+        const char *wrong = f->format != AV_PIX_FMT_VIDEOTOOLBOX || f->data[3] == nullptr
+                                ? "VideoToolbox did not decode a picture"
+                                : vt_picture_wrong(reinterpret_cast<CVPixelBufferRef>(f->data[3]), d->params, text);
+        if (wrong != nullptr) {
+            g_av.av_frame_unref(f);
+            d->fail(wrong);
+            return false;
+        }
+#endif
+    } else {
+        const bool format_ok = d->params.bit_depth > 8 ? f->format == AV_PIX_FMT_YUV420P10LE
+                                                       : f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P;
+        if (!format_ok) {
+            g_av.av_frame_unref(f);
+            d->fail("a picture is not 4:2:0 at the video's depth");
+            return false;
+        }
     }
     if (f->flags & AV_FRAME_FLAG_CORRUPT) {
         // FFmpeg would conceal the damage, perhaps not as this version does.
@@ -732,6 +774,9 @@ void destroy(Decoder *d) {
         if (slot.frame) g_av.av_frame_free(&slot.frame);
     }
     if (d->codec_context) g_av.avcodec_free_context(&d->codec_context);
+#ifdef __APPLE__
+    if (d->hw_device) g_av.av_buffer_unref(&d->hw_device);
+#endif
     {
         // After the context and its threads are gone: none reports for it now.
         std::lock_guard<std::mutex> guard(g_last_error_lock);
@@ -755,6 +800,66 @@ const char *decoder_name(int codec) {
     case CODEC_FFV1: return "ffv1";
     default: return nullptr;
     }
+}
+
+// libavcodec's decoders VideoToolbox decodes through on a Mac, by the codec
+// numbers of gpu_frames.h (vt_codec_type's).
+const char *videotoolbox_decoder_name(int codec) {
+    switch (codec) {
+    case CODEC_H264: return "h264";
+    case CODEC_HEVC: return "hevc";
+    case CODEC_AV1: return "av1";
+    default: return nullptr;
+    }
+}
+
+#ifdef __APPLE__
+
+// libavcodec's get_format for VideoToolbox's decoding: its pictures, or none
+// (the decoding fails, and FFmpeg decodes the video) where libavcodec offers
+// only software ones.
+AVPixelFormat pick_videotoolbox(AVCodecContext *, const AVPixelFormat *formats) {
+    for (; *formats != AV_PIX_FMT_NONE; ++formats) {
+        if (*formats == AV_PIX_FMT_VIDEOTOOLBOX) return *formats;
+    }
+    return AV_PIX_FMT_NONE;
+}
+#endif
+
+// Whether a video of `p` is decoded here by VideoToolbox, or why not: a
+// codec this Mac's hardware decodes, at 8 or 10 bits, as it is scored. The
+// film grain a stream describes is left out by VideoToolbox's H.264 and HEVC
+// (libavcodec adds H.274 grain to software pictures only), which is how a
+// video scored without its grain is decoded; one scored with it, or whose
+// grain is not known (FFmpeg's software decoding would add it), is
+// FFmpeg's, as is any AV1 video with grain (VideoToolbox may add AV1's).
+bool decodes_with_videotoolbox(const Params &p, std::string &why) {
+#ifdef __APPLE__
+    {
+        std::lock_guard<std::mutex> lock(g_libraries_lock);
+        if (!g_av_ready || !g_vt_ready) {
+            why = !g_av_ready ? g_libraries_error : "FFmpeg's libraries have no hardware decoding";
+            return false;
+        }
+    }
+    if (!videotoolbox_decoder_name(p.codec) || !vt_hardware_decodes(p.codec)) {
+        why = "this Mac's VideoToolbox does not decode this codec";
+        return false;
+    }
+    if (!g_av.avcodec_find_decoder_by_name(videotoolbox_decoder_name(p.codec))) {
+        why = "this FFmpeg build has no " + std::string(videotoolbox_decoder_name(p.codec)) + " decoder";
+        return false;
+    }
+    if (p.film_grain_kinds != 0 && (p.film_grain != 0 || p.codec == CODEC_AV1)) {
+        why = "VideoToolbox does not add film grain as the video is scored";
+        return false;
+    }
+    return true;
+#else
+    (void)p;
+    why = "VideoToolbox is a Mac's";
+    return false;
+#endif
 }
 
 // Whether `codec` is decoded here, or why not.
@@ -791,9 +896,13 @@ NVF_API int nvf_libraries_error(char *out, int size) {
 // The libraries to decode with, loaded by the app (their module handles):
 // its FFmpeg's libavutil and libavcodec, dav1d and splot (any may be null).
 // 0 when all work; else what is wrong, in nvf_open's and nvf_supports'
-// refusals.
+// refusals. Bound by the first call only: the app's software and
+// VideoToolbox decoders each hand over the same libraries, and a second
+// binding would rewrite the functions while the other decodes.
 NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *splot) {
     std::lock_guard<std::mutex> lock(g_libraries_lock);
+    if (g_libraries_set) return g_libraries_result;
+    g_libraries_set = true;
     std::string missing, problems;
     if (avutil && avcodec) {
         void *u = avutil, *c = avcodec;
@@ -828,6 +937,12 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
         } else {
             g_av_ready = true;
             a.av_log_set_callback(count_errors);
+#ifdef __APPLE__
+            std::string vt_missing;
+            g_vt_ready = bind(u, a.av_hwdevice_ctx_create, "av_hwdevice_ctx_create", vt_missing)
+                         && bind(u, a.av_buffer_ref, "av_buffer_ref", vt_missing)
+                         && bind(u, a.av_buffer_unref, "av_buffer_unref", vt_missing);
+#endif
         }
     } else {
         problems = "FFmpeg's libraries are not bundled";
@@ -840,19 +955,25 @@ NVF_API int nvf_set_libraries(void *avutil, void *avcodec, void *dav1d, void *sp
     g_splot_missing = splot ? "" : "splot is not bundled";
     if (splot) g_splot_ready = bind_splot(splot, problems);
     g_libraries_error = problems.empty() ? "" : problems;
-    return problems.empty() ? 0 : NVF_ERROR;
+    g_libraries_result = problems.empty() ? 0 : NVF_ERROR;
+    return g_libraries_result;
 }
 
-NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
+// nvf_open's and, on a Mac, nvf_open_videotoolbox's: the decoder of a
+// video, by libavcodec, dav1d or splot in software, or by libavcodec with
+// VideoToolbox.
+static void *open_decoder(const Params *params, char *error, int error_size, bool videotoolbox) {
     std::string why;
-    if (!params_valid(*params) || !decodes(params->codec, why)) {
+    if (!params_valid(*params) || !(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
         copy_text(error, error_size, why.empty() ? "invalid decoder parameters" : why);
         return nullptr;
     }
     Decoder *d = new Decoder();
     d->params = *params;
-    d->engine = params->codec == CODEC_AV1 ? Engine::dav1d : params->codec == CODEC_AV2 ? Engine::splot
-                                                                                       : Engine::libavcodec;
+    d->engine = videotoolbox ? Engine::videotoolbox
+                : params->codec == CODEC_AV1 ? Engine::dav1d
+                : params->codec == CODEC_AV2 ? Engine::splot
+                                             : Engine::libavcodec;
     if (d->engine == Engine::dav1d && params->extradata && params->extradata_size > 0)
         d->extradata.assign(params->extradata, params->extradata + params->extradata_size);
     d->params.extradata = nullptr;
@@ -871,7 +992,7 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     d->slots.resize(params->pool);
     for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
     const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
-    if (d->engine != Engine::libavcodec) {
+    if (d->engine == Engine::dav1d || d->engine == Engine::splot) {
         const bool opened =
             d->engine == Engine::dav1d ? open_dav(d, g_dav1d, grain.apply_grain) : open_splot(d, grain.apply_grain);
         if (!opened) {
@@ -881,7 +1002,9 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         }
     } else {
         d->errors_seen = g_ffmpeg_errors.load();
-        const char *name = grain.decoder != nullptr ? grain.decoder : decoder_name(params->codec);
+        const char *name = d->engine == Engine::videotoolbox ? videotoolbox_decoder_name(params->codec)
+                           : grain.decoder != nullptr          ? grain.decoder
+                                                               : decoder_name(params->codec);
         const AVCodec *codec = g_av.avcodec_find_decoder_by_name(name);
         if (!codec) {
             copy_text(error, error_size,
@@ -902,14 +1025,19 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         for (Slot &slot : d->slots) slot.frame = g_av.av_frame_alloc();
         bool allocated = d->codec_context && d->packet && d->frame;
         for (Slot &slot : d->slots) allocated = allocated && slot.frame;
-        if (allocated && params->codec == CODEC_FFV1) {
+        const bool av1_videotoolbox = d->engine == Engine::videotoolbox && params->codec == CODEC_AV1;
+        if (allocated && (params->codec == CODEC_FFV1 || av1_videotoolbox)) {
             // FFV1's size, which its frames do not carry, and its configuration
             // (a version 3 stream's is not in its packets): the container's,
-            // as ffmpeg.exe gives its decoder. Allocated as libavcodec frees
+            // as ffmpeg.exe gives its decoder. AV1's sequence header, from
+            // which libavcodec opens VideoToolbox (its av1C), as the
+            // container gives it to ffmpeg. Allocated as libavcodec frees
             // it with the context, padded.
             AVCodecContext *context = d->codec_context;
-            context->width = params->width;
-            context->height = params->height;
+            if (params->codec == CODEC_FFV1) {
+                context->width = params->width;
+                context->height = params->height;
+            }
             if (params->extradata && params->extradata_size > 0) {
                 const size_t size = static_cast<size_t>(params->extradata_size);
                 context->extradata = static_cast<uint8_t *>(g_av.av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE));
@@ -925,6 +1053,22 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         if (allocated && grain.export_grain) {
             d->codec_context->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
         }
+#ifdef __APPLE__
+        // VideoToolbox's decoding, as `ffmpeg -hwaccel videotoolbox
+        // -hwaccel_output_format videotoolbox_vld` asks for it: the pictures
+        // stay VideoToolbox's (pick_videotoolbox), never turned to software.
+        if (allocated && d->engine == Engine::videotoolbox) {
+            const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
+            if (made < 0) {
+                copy_text(error, error_size, "VideoToolbox could not start: " + av_error(made));
+                destroy(d);
+                return nullptr;
+            }
+            d->codec_context->hw_device_ctx = g_av.av_buffer_ref(d->hw_device);
+            d->codec_context->get_format = pick_videotoolbox;
+            allocated = d->codec_context->hw_device_ctx != nullptr;
+        }
+#endif
         // FFmpeg's own threading, as its decode in ffmpeg.exe has it.
         AVDictionary *options = nullptr;
         g_av.av_dict_set(&options, "threads", "auto", 0);
@@ -944,6 +1088,18 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     }
     return d;
 }
+
+NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
+    return open_decoder(params, error, error_size, false);
+}
+
+#ifdef __APPLE__
+// The decoder of a video VideoToolbox decodes: the app's "apple" decoder
+// (gpu_decoders.cpp), which shares this library with the software one.
+NVF_API void *nvf_open_videotoolbox(const Params *params, char *error, int error_size) {
+    return open_decoder(params, error, error_size, true);
+}
+#endif
 
 NVF_API int nvf_push(void *handle, const unsigned char *data, int size, long long pts) {
     Decoder *d = static_cast<Decoder *>(handle);
@@ -997,7 +1153,7 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 // plane's first sample and the bytes from one row to the next. False for a
 // slot that is not held.
 bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
-    if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return false;
+    if (slot < 0 || slot >= static_cast<int>(d->slots.size()) || d->engine == Engine::videotoolbox) return false;
     Slot &held = d->slots[slot];
     {
         std::lock_guard<std::mutex> guard(d->mutex);
@@ -1023,9 +1179,36 @@ bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3])
     return true;
 }
 
+#ifdef __APPLE__
+// nvf_download's for a picture VideoToolbox made: its NV12 or P010 planes
+// read where they are (videotoolbox_frames.h), as Intel's are.
+static int download_videotoolbox(Decoder *d, int slot, uint8_t *host) {
+    if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return NVF_ERROR;
+    Slot &held = d->slots[slot];
+    {
+        std::lock_guard<std::mutex> guard(d->mutex);
+        if (!held.held) return NVF_ERROR;
+    }
+    const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
+    if (!planes.ok()) {
+        d->fail("a picture of VideoToolbox's could not be read");
+        return NVF_ERROR;
+    }
+    if (is_scaled(d->params)) {
+        scale_frame(d->params, d->scaler, planes.y, planes.uv, planes.pitch, true, host);
+    } else {
+        convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
+    }
+    return 0;
+}
+#endif
+
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
+#ifdef __APPLE__
+    if (d->engine == Engine::videotoolbox) return download_videotoolbox(d, slot, static_cast<uint8_t *>(host));
+#endif
     uint8_t *planes[3];
     ptrdiff_t pitches[3];
     if (!held_planes(d, slot, planes, pitches)) return NVF_ERROR;
@@ -1092,6 +1275,27 @@ NVF_API void nvf_info(void *handle, Info *out) {
     std::lock_guard<std::mutex> guard(d->mutex);
     *out = d->info;
 }
+
+#ifdef __APPLE__
+// Whether VideoToolbox decodes `codec` at `bit_depth` here: a codec this
+// Mac's hardware decodes, 4:2:0 at 8 or 10 bits, at any size it takes (a size
+// it does not is found when it decodes, and FFmpeg decodes the video).
+NVF_API int nvf_supports_videotoolbox(int, int codec, int bit_depth, int width, int height, char *error,
+                                      int error_size) {
+    Params p{};
+    p.codec = codec;
+    std::string why;
+    if (!decodes_with_videotoolbox(p, why)) {
+        copy_text(error, error_size, why);
+        return 0;
+    }
+    if ((bit_depth != 8 && bit_depth != 10) || width <= 0 || height <= 0) {
+        copy_text(error, error_size, "VideoToolbox's decoding here takes 8- and 10-bit 4:2:0 video");
+        return 0;
+    }
+    return 1;
+}
+#endif
 
 // Whether `codec` at `bit_depth` is decoded here: 4:2:0 at 8 or 10 bits of
 // a codec the libraries decode, at any size.

@@ -1,0 +1,110 @@
+// VideoToolbox's part of the software decoder library on macOS
+// (software_frames.cpp's Engine::videotoolbox): which codecs the Mac's
+// hardware decodes, and the checks and locking of the pictures it makes.
+//
+// The pictures are decoded by FFmpeg's libavcodec with its videotoolbox
+// hwaccel, in this process, as `ffmpeg -hwaccel videotoolbox` decodes them:
+// libavcodec turns the stream's parameter sets into VideoToolbox's format
+// description, hands the pictures back in display order, and asks
+// VideoToolbox for pictures of the displayed size, with the stream's
+// cropping applied (videotoolbox.c sets the buffers' width and height to
+// the codec context's, the cropped size, and zeroes the frames' crop). Each
+// picture is a CVPixelBuffer in IOSurface memory, NV12 or P010, which the
+// CPU reads where it is: on a Mac's unified memory the download is the only
+// copy.
+//
+// It is one library with the software decoder, not one of its own, as both
+// drive the same libavcodec in the same process, and libavcodec's log
+// callback, through which the decoders' errors are counted, is one for the
+// process.
+
+#pragma once
+
+#include <CoreVideo/CoreVideo.h>
+#include <VideoToolbox/VideoToolbox.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+
+#include "gpu_frames.h"
+
+// VideoToolbox's codec type for a codec of gpu_frames.h; 0 for one it is
+// not asked for (the app's GPU decoders take H.264, HEVC and AV1).
+inline CMVideoCodecType vt_codec_type(int codec) {
+    switch (codec) {
+    case CODEC_H264: return kCMVideoCodecType_H264;
+    case CODEC_HEVC: return kCMVideoCodecType_HEVC;
+    case CODEC_AV1: return kCMVideoCodecType_AV1;  // M3 and later decode it
+    default: return 0;
+    }
+}
+
+// Whether this Mac's hardware decodes `codec`.
+inline bool vt_hardware_decodes(int codec) {
+    const CMVideoCodecType type = vt_codec_type(codec);
+    return type != 0 && VTIsHardwareDecodeSupported(type);
+}
+
+// What is wrong with a picture VideoToolbox made for a video of `p`;
+// nullptr when nothing. Each check keeps a picture from being scored as
+// something it is not: another size (scaled, or cropped otherwise than the
+// stream says), another depth, or 4:2:2 or 4:4:4. The range (video or full)
+// is the stream's, and the samples are the same either way. The download
+// copies both planes with one pitch (gpu_frames.h's convert_frame), which
+// VideoToolbox's NV12 and P010 buffers have.
+inline const char *vt_picture_wrong(CVPixelBufferRef buffer, const Params &p, char (&text)[200]) {
+    const OSType format = CVPixelBufferGetPixelFormatType(buffer);
+    const bool format_ok = p.bit_depth > 8 ? format == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                                                 format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+                                           : format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange ||
+                                                 format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    if (!format_ok || CVPixelBufferGetPlaneCount(buffer) != 2) {
+        snprintf(text, sizeof text, "a picture is not 4:2:0 at the video's depth (VideoToolbox's format %c%c%c%c)",
+                 static_cast<char>(format >> 24), static_cast<char>(format >> 16), static_cast<char>(format >> 8),
+                 static_cast<char>(format));
+        return text;
+    }
+    const size_t width = CVPixelBufferGetWidthOfPlane(buffer, 0), height = CVPixelBufferGetHeightOfPlane(buffer, 0);
+    if (width != static_cast<size_t>(p.width) || height != static_cast<size_t>(p.height) ||
+        CVPixelBufferGetWidthOfPlane(buffer, 1) != (width + 1) / 2 ||
+        CVPixelBufferGetHeightOfPlane(buffer, 1) != (height + 1) / 2) {
+        snprintf(text, sizeof text, "a picture is %zux%zu, not %dx%d", width, height, p.width, p.height);
+        return text;
+    }
+    if (CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) != CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)) {
+        snprintf(text, sizeof text, "a picture's planes have different pitches");
+        return text;
+    }
+    return nullptr;
+}
+
+// A picture's planes, locked for reading while this lives: the luma at `y`,
+// U and V interleaved at `uv`, both `pitch` bytes from one row to the next.
+// 10-bit samples sit in the top bits of 16 (P010), as Intel's decoder's do.
+class VtPlanes {
+public:
+    explicit VtPlanes(CVPixelBufferRef buffer) : buffer_(buffer) {
+        locked_ = CVPixelBufferLockBaseAddress(buffer_, kCVPixelBufferLock_ReadOnly) == kCVReturnSuccess;
+        if (locked_) {
+            y = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(buffer_, 0));
+            uv = static_cast<const uint8_t *>(CVPixelBufferGetBaseAddressOfPlane(buffer_, 1));
+            pitch = CVPixelBufferGetBytesPerRowOfPlane(buffer_, 0);
+        }
+    }
+    ~VtPlanes() {
+        if (locked_) CVPixelBufferUnlockBaseAddress(buffer_, kCVPixelBufferLock_ReadOnly);
+    }
+    VtPlanes(const VtPlanes &) = delete;
+    VtPlanes &operator=(const VtPlanes &) = delete;
+
+    bool ok() const { return locked_ && y != nullptr && uv != nullptr; }
+
+    const uint8_t *y = nullptr;
+    const uint8_t *uv = nullptr;
+    size_t pitch = 0;
+
+private:
+    CVPixelBufferRef buffer_;
+    bool locked_ = false;
+};

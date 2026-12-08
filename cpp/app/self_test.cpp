@@ -168,6 +168,16 @@ void check_frame_decoders(SelfTestReport& report) {
                   platform::shared_library_name(std::string(gpu_decoder(vvdec_decoder).library)) + ")");
     }
 #endif
+#ifdef __APPLE__
+    // VideoToolbox's decoding in the scoring process, through the app's FFmpeg
+    // libraries and the software decoder's library.
+    if (const auto [codecs, why] = decoder_codecs(apple_decoder); !codecs.empty()) {
+        report.ok("Apple frame decoder for the GPU metrics (VideoToolbox, " +
+                  platform::shared_library_name("software_frames") + "): " + join(codecs, ", "));
+    } else {
+        report.warn("Apple frame decoder unavailable (" + why + "); FFmpeg's pipes carry VideoToolbox's pictures");
+    }
+#endif
     // The software decoder uses the app's FFmpeg libraries (tools/ffmpeg) and
     // dav1d beside them, so the codecs it reports say whether those load too.
     const std::string software = platform::shared_library_name("software_frames");

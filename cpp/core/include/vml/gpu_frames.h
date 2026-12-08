@@ -297,6 +297,9 @@ struct SharedDevice {
 // after loading its libraries, and why when it can decode none. For the
 // self-test: AV1 is among them only where dav1d is beside FFmpeg's libraries.
 std::pair<std::vector<std::string>, std::string> software_codecs();
+// The same for any decoder of the app's (gpu_decoders.h's names), of the
+// codecs the app asks it for.
+std::pair<std::vector<std::string>, std::string> decoder_codecs(std::string_view backend);
 
 // dav1d.dll, which decodes AV1 in software, for the software decoder and
 // for Video Compare's playback: beside FFmpeg's libraries, where a packaged
