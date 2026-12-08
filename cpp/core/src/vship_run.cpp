@@ -17,6 +17,7 @@
 #include <set>
 #include <system_error>
 #include <thread>
+#include <tuple>
 
 #include "vml/app_log.h"
 #include "vml/append.h"
@@ -68,10 +69,22 @@ constexpr std::size_t lanes_per_metric = 1;
 #else
 constexpr std::size_t lanes_per_metric = 2;
 #endif
-// Frames in flight per video: one per lane being scored, one waiting and
-// one being filled, so that decoding, transfer and GPU work overlap. A 4K
-// 10-bit frame is 25 MB of pinned memory, so this is 250 MB for a 4K pair.
+// Frames in flight per video whose frames reach Vship through pinned memory:
+// one per lane being scored, one waiting and one being filled, so that
+// decoding, transfer and GPU work overlap. A 4K 10-bit frame is 25 MB of
+// pinned memory, so this is 250 MB for a 4K pair.
 constexpr int ring_slots = static_cast<int>(lanes_per_metric) + 3;
+// The pictures a GPU decoder keeps of its own, in GPU memory.
+constexpr int decoder_pool = 4;
+// Where the decoder copies its pictures into Vship's GPU memory instead
+// (DeviceSlots), the ring is GPU memory too, beside the decoder's own: one
+// slot per lane, and two pictures for the decoder to decode ahead into, keep
+// a video at the 4 frames of GPU memory its decoder held alone before. On an
+// RTX 5090, a 4K 10-bit pair, against 5 slots and 4 pictures: SSIMULACRA2
+// 21.84 against 21.87 s, all three metrics 78.57 against 78.32 s, the GPU's
+// peak memory 2175 against 2634 MB above idle (2170 through pinned memory).
+constexpr int device_ring_slots = static_cast<int>(lanes_per_metric);
+constexpr int device_decoder_pool = 2;
 constexpr int end_of_video = -1;
 constexpr std::string_view y4m_frame_marker = "FRAME\n";
 // How long an FFmpeg that ended partway through a frame is given to exit by
@@ -148,6 +161,159 @@ struct InterleavedChroma {
     bool wide = false;
 };
 
+using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // each slot's planes
+
+// A ring's frames in Vship's GPU memory instead of pinned memory, each
+// imported by the video's own decoder, which copies its pictures there on the
+// GPU (copy_planes): a picture then never crosses to system memory and back,
+// and Vship reads it where it is. Each slot is one allocation, imported once
+// (a second import of an allocation fails), its planes packed as a host
+// frame's, each starting on a plane_alignment boundary.
+class DeviceSlots {
+public:
+    // Nothing where Vship's build has no such memory, the video is not 4:2:0
+    // (the decoders copy 4:2:0 planes only), or the memory cannot be made or
+    // the decoder cannot import it; `refusal` then says why, and the video's
+    // frames go through pinned memory as before.
+    static std::unique_ptr<DeviceSlots> open(const VshipLibrary& library, GpuFrameStream& decoder,
+                                             const VshipImageFormat& image,
+                                             const VshipImageFormat::Layout& layout, int gpu_id,
+                                             std::string& refusal) {
+        if (const std::optional<std::string> why = refusal_for(library, image)) {
+            refusal = *why;
+            return nullptr;
+        }
+        if (!decoder.copies_planes()) {
+            refusal = "its decoder does not copy its pictures on the GPU";
+            return nullptr;
+        }
+        try {
+            return std::unique_ptr<DeviceSlots>(new DeviceSlots(library, decoder, image, layout, gpu_id));
+        } catch (const VshipUnavailableError& error) {
+            refusal = error.what();
+            return nullptr;
+        }
+    }
+
+    // Why a video with this `image` cannot have its frames in Vship's GPU
+    // memory, whatever its decoder; nothing where it can.
+    static std::optional<std::string> refusal_for(const VshipLibrary& library, const VshipImageFormat& image) {
+        if (library.device_input_malloc == nullptr || library.device_input_free == nullptr ||
+            library.shared_device_info == nullptr || library.compute_handler_from_device == nullptr) {
+            return "this Vship cannot take frames in GPU memory";
+        }
+        if (image.family == 1 || image.subw != 1 || image.subh != 1) {
+            return "it is not 4:2:0";
+        }
+        return std::nullopt;
+    }
+
+    ~DeviceSlots() {
+        unimport();
+        for (const Slot& slot : slots_) {
+            library_.device_input_free(slot.address, gpu_id_);
+        }
+    }
+    DeviceSlots(const DeviceSlots&) = delete;
+    DeviceSlots& operator=(const DeviceSlots&) = delete;
+
+    // Copies the decoder's picture in `picture` into ring slot `slot` with
+    // the GPU, returning once it is there.
+    void copy(int picture, int slot) {
+        const std::uint64_t base = slots_[static_cast<std::size_t>(slot)].imported;
+        decoder_.copy_planes(picture, {base + offsets_[0], base + offsets_[1], base + offsets_[2]}, strides_);
+    }
+
+    // Each slot's planes as Vship's device addresses, in the order Vship
+    // reads them.
+    Planes planes() const {
+        Planes found;
+        for (const Slot& slot : slots_) {
+            std::array<const std::uint8_t*, 3> planes{};
+            for (std::size_t plane = 0; plane < 3; ++plane) {
+                const std::uint64_t address =
+                    slot.address + offsets_[static_cast<std::size_t>(image_.plane_order[plane])];
+                planes[plane] = reinterpret_cast<const std::uint8_t*>(static_cast<std::uintptr_t>(address));
+            }
+            found.push_back(planes);
+        }
+        return found;
+    }
+
+    // Gives the imports back to the decoder: before it closes, which
+    // forgets them.
+    void unimport() {
+        for (Slot& slot : slots_) {
+            if (slot.import != nullptr) {
+                decoder_.unimport(slot.import);
+                slot.import = nullptr;
+            }
+        }
+    }
+
+private:
+    // Vship needs 16 bytes; a GPU page of alignment costs nothing here.
+    static constexpr std::uint64_t plane_alignment = 256;
+
+    struct Slot {
+        std::uint64_t address = 0;   // Vship's
+        std::uint64_t imported = 0;  // the decoder's, for the same memory
+        void* import = nullptr;      // what the decoder's unimport takes
+    };
+
+    DeviceSlots(const VshipLibrary& library, GpuFrameStream& decoder, const VshipImageFormat& image,
+                const VshipImageFormat::Layout& layout, int gpu_id)
+        : library_(library), decoder_(decoder), image_(image), strides_(layout.strides), gpu_id_(gpu_id) {
+        for (std::size_t plane = 1; plane < 3; ++plane) {
+            const std::uint64_t end = offsets_[plane - 1] + layout.plane_bytes[plane - 1];
+            offsets_[plane] = (end + plane_alignment - 1) / plane_alignment * plane_alignment;
+        }
+        const std::uint64_t bytes = offsets_[2] + layout.plane_bytes[2];
+        // AMD's decoder and vvdec-vulkan import into a Vulkan device of their
+        // own, which must be Vship's GPU and driver.
+        SharedDevice exporter;
+        if (library_.shared_device_info(exporter.device_uuid.data(), exporter.driver_uuid.data(), gpu_id) != 0) {
+            throw VshipUnavailableError("Vship cannot share its GPU memory: " + library_.message(std::nullopt));
+        }
+        try {
+            // One at a time, so that a failure part-way through frees those
+            // already made (the destructor does not run).
+            for (int count = 0; count < device_ring_slots; ++count) {
+                Slot slot;
+                void* handle = nullptr;
+                std::uint64_t allocation = 0;
+                if (library_.device_input_malloc(&slot.address, &handle, &allocation, &exporter.memory_type, bytes,
+                                                 gpu_id) != 0) {
+                    throw VshipUnavailableError("Vship's GPU memory for frames: " + library_.message(std::nullopt));
+                }
+                const std::optional<std::pair<std::uint64_t, void*>> imported =
+                    decoder_.import_memory(handle, allocation, &exporter);
+                platform::close_native_handle(handle);
+                if (!imported) {
+                    library_.device_input_free(slot.address, gpu_id);
+                    throw VshipUnavailableError("the decoder cannot write into Vship's GPU memory");
+                }
+                std::tie(slot.imported, slot.import) = *imported;
+                slots_.push_back(slot);
+            }
+        } catch (...) {
+            unimport();
+            for (const Slot& slot : slots_) {
+                library_.device_input_free(slot.address, gpu_id);
+            }
+            throw;
+        }
+    }
+
+    const VshipLibrary& library_;
+    GpuFrameStream& decoder_;
+    VshipImageFormat image_;
+    std::array<std::uint64_t, 3> offsets_{};
+    std::array<std::int64_t, 3> strides_;
+    int gpu_id_;
+    std::vector<Slot> slots_;
+};
+
 // A ring of pinned frame buffers that a thread fills with one video's
 // frames, handing them over in order, and that the scoring gives each slot
 // back to once Vship is done with it. The pinned memory is freed with the
@@ -155,11 +321,15 @@ struct InterleavedChroma {
 // close).
 class FrameRing {
 public:
-    FrameRing(const VshipLibrary& library, std::size_t frame_bytes, int gpu_id) {
+    // Without `pinned`, the slots' memory is the kind's own (NativeFrameStream's DeviceSlots).
+    FrameRing(const VshipLibrary& library, std::size_t frame_bytes, int gpu_id, bool pinned = true) {
         // One at a time, so that a failure part-way through frees those
         // already allocated (25 MB of pinned memory each for 4K 10-bit).
-        for (int slot = 0; slot < ring_slots; ++slot) {
-            buffers_.push_back(std::make_unique<PinnedBuffer>(library, frame_bytes, gpu_id));
+        const int slots = pinned ? ring_slots : device_ring_slots;
+        for (int slot = 0; slot < slots; ++slot) {
+            if (pinned) {
+                buffers_.push_back(std::make_unique<PinnedBuffer>(library, frame_bytes, gpu_id));
+            }
             free_.put(slot);
         }
     }
@@ -167,7 +337,17 @@ public:
     FrameRing(const FrameRing&) = delete;
     FrameRing& operator=(const FrameRing&) = delete;
 
-    const std::vector<std::unique_ptr<PinnedBuffer>>& buffers() const { return buffers_; }
+    // Each slot's planes, in the order Vship reads them.
+    virtual Planes planes(const VshipImageFormat& format, const std::array<std::size_t, 3>& sizes) const {
+        Planes found;
+        for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
+            found.push_back(buffer->planes(format, sizes));
+        }
+        return found;
+    }
+
+    // Whether planes() are addresses in Vship's GPU memory.
+    virtual bool on_device() const { return false; }
 
     // Starts decoding.
     virtual void start() = 0;
@@ -511,8 +691,10 @@ private:
 // One video decoded in this process by the GPU's decoder or the software
 // decoder (gpu_frames.h), feeding a ring as FrameStream does (the Python
 // app's _NativeFrameStream): each picture FFmpeg's chain would send goes
-// straight into a free slot, copied there by the GPU from NVIDIA's decoder
-// and vvdec-vulkan, or by the CPU from the others. FFmpeg's chain numbers
+// straight into a free slot, copied there by the GPU from NVIDIA's decoder,
+// vvdec-vulkan and AMD's handing over (into Vship's GPU memory where it can
+// take them, DeviceSlots, else into pinned memory), or by the CPU from the
+// others. FFmpeg's chain numbers
 // the frames, keeps every `step`-th, and its trim those `range` decodes
 // (the pictures before them passed over undownloaded). A decoding failure
 // after the start is thrown from next() as GpuDecodeFailedError, and the
@@ -522,10 +704,14 @@ public:
     // `range`: this video's own frames (video_frames: moved by `lead`, how far
     // its numbers are from the reference's), whose every `step`-th frame of
     // the reference's numbering is kept.
+    // With `device`, the decoder's DeviceSlots: the ring's frames are there,
+    // not in pinned memory.
     NativeFrameStream(const VshipLibrary& library, std::size_t frame_bytes, std::unique_ptr<GpuFrameStream> decoder,
-                      int step, const FrameRange& range, long long lead, int gpu_id)
-        : FrameRing(library, frame_bytes, gpu_id),
+                      std::unique_ptr<DeviceSlots> device, int step, const FrameRange& range, long long lead,
+                      int gpu_id)
+        : FrameRing(library, frame_bytes, gpu_id, device == nullptr),
           decoder_(std::move(decoder)),
+          device_(std::move(device)),
           frame_bytes_(frame_bytes),
           step_(step),
           range_(range),
@@ -533,13 +719,19 @@ public:
 
     ~NativeFrameStream() override { close(); }
 
+    Planes planes(const VshipImageFormat& format, const std::array<std::size_t, 3>& sizes) const override {
+        return device_ ? device_->planes() : FrameRing::planes(format, sizes);
+    }
+
+    bool on_device() const override { return device_ != nullptr; }
+
     void start() override {
         // vvdec-vulkan copies each picture on the GPU straight into Vship's
         // memory, which it must import first: before it starts decoding, so
         // that a buffer it cannot take starts nothing. It has no other way to
         // hand its pictures out, so the pass is then made again with the
         // app's VVdeC on the CPU (GpuDecodeFailedError).
-        if (decoder_->backend() == vvdec_decoder) {
+        if (decoder_->backend() == vvdec_decoder && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (!buffer->importable() || !decoder_->pin(buffer->data(), buffer->capacity())) {
                     throw GpuDecodeFailedError("vvdec-vulkan could not import Vship's frame memory",
@@ -554,7 +746,7 @@ public:
         // NVIDIA's decoder copies each picture with the GPU: straight into
         // Vship's memory once CUDA has page-locked it too; else CUDA stages
         // the copy itself.
-        if (gpu_decoder(decoder_->backend()).cuda_copies) {
+        if (gpu_decoder(decoder_->backend()).cuda_copies && !device_) {
             for (const std::unique_ptr<PinnedBuffer>& buffer : buffers_) {
                 if (decoder_->pin(buffer->data(), frame_bytes_)) {
                     pinned_.push_back(buffer->data());
@@ -577,6 +769,9 @@ public:
             decoder_->unpin(host);
         }
         pinned_.clear();
+        if (device_) {
+            device_->unimport();
+        }
         decoder_->close();
     }
 
@@ -622,7 +817,11 @@ private:
                     return;
                 }
                 try {
-                    decoder_->download(picture->slot, buffers_[static_cast<std::size_t>(slot)]->data());
+                    if (device_) {
+                        device_->copy(picture->slot, slot);
+                    } else {
+                        decoder_->download(picture->slot, buffers_[static_cast<std::size_t>(slot)]->data());
+                    }
                 } catch (...) {
                     decoder_->release(picture->slot);
                     throw;
@@ -637,6 +836,7 @@ private:
     }
 
     std::unique_ptr<GpuFrameStream> decoder_;
+    std::unique_ptr<DeviceSlots> device_;  // after decoder_: freed first, as it holds it
     std::size_t frame_bytes_;
     std::vector<void*> pinned_;  // the buffers CUDA page-locked or vvdec-vulkan imported, unpinned before the decoder closes
     int step_;
@@ -691,8 +891,6 @@ struct LaneJob {
     int distorted_slot = 0;
 };
 
-using Planes = std::vector<std::array<const std::uint8_t*, 3>>;  // each slot's planes
-
 // What a lane scores with: Vship's library and GPU, each video's colour
 // space, the planes and strides of the streams' ring slots, whom to tell
 // once it is done with a pair, and the pass's abort flag.
@@ -705,6 +903,7 @@ struct LaneSetup {
     const Planes& distorted_planes;
     std::array<std::int64_t, 3> source_strides;
     std::array<std::int64_t, 3> distorted_strides;
+    int on_device;  // bit 0 / bit 1: the source's / the test video's planes are in Vship's GPU memory
     std::function<void(long long)> finished;  // given a pair's index
     const std::atomic<bool>& abort;
 };
@@ -755,6 +954,18 @@ protected:
     }
     const std::uint8_t* const* distorted_planes(const LaneJob& job) const {
         return setup_.distorted_planes[static_cast<std::size_t>(job.distorted_slot)].data();
+    }
+
+    // Scores the pair into `score` with the handler: Vship's error code.
+    int compute_pair(void* handler, void* score, const LaneJob& job) const {
+        const VshipLibrary& library = setup_.library;
+        if (setup_.on_device != 0) {
+            return library.compute_handler_from_device(handler, score, source_planes(job), distorted_planes(job),
+                                                       setup_.source_strides.data(),
+                                                       setup_.distorted_strides.data(), setup_.on_device);
+        }
+        return library.compute_handler(handler, score, source_planes(job), distorted_planes(job),
+                                       setup_.source_strides.data(), setup_.distorted_strides.data());
     }
 
     virtual void run() = 0;
@@ -847,13 +1058,11 @@ private:
         int error = 0;
         if (key_ == "ssimulacra2") {
             vship_api::ScoreSsimulacra2 score;
-            error = library.compute_handler(handler, &score, source_planes(job), distorted_planes(job),
-                                            setup_.source_strides.data(), setup_.distorted_strides.data());
+            error = compute_pair(handler, &score, job);
             value = score.score;
         } else {
             vship_api::ScoreButteraugli score;  // dstp nullptr: no distortion map
-            error = library.compute_handler(handler, &score, source_planes(job), distorted_planes(job),
-                                            setup_.source_strides.data(), setup_.distorted_strides.data());
+            error = compute_pair(handler, &score, job);
             value = score.norm3;
         }
         if (error != 0) {
@@ -968,8 +1177,7 @@ private:
     double compute(void* handler, const LaneJob& job) {
         const VshipLibrary& library = setup_.library;
         vship_api::ScoreCvvdp score;  // dstp nullptr: no distortion map
-        const int error = library.compute_handler(handler, &score, source_planes(job), distorted_planes(job),
-                                                  setup_.source_strides.data(), setup_.distorted_strides.data());
+        const int error = compute_pair(handler, &score, job);
         if (error != 0) {
             throw VshipUnavailableError("Vship CVVDP failed: " + library.handler_error(handler, error));
         }
@@ -1326,11 +1534,43 @@ private:
         plan_range_seek(seeking, video.info, own_range(video).decode_start, request_.environment.ffmpeg,
                         request_.environment.ffprobe, cancel_);
         read_near_range_ = read_near_range_ || seeking.seek.has_value();
-        auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device, 4, backend,
-                                                        request_.environment.ffmpeg, request_.environment.ffprobe);
+        // AMD's decoder hands its pictures over on the GPU (can_hand_over: unscaled, not widened) where Vship can
+        // take them in its GPU memory (DeviceSlots); NVIDIA's and vvdec-vulkan's always do.
+        const bool handover = backend == amd_decoder && library_.device_input_malloc != nullptr &&
+                              can_hand_over(seeking, backend);
+        // Its ring then holds frames in GPU memory beside the decoder's own
+        // pictures, and the decoder keeps fewer (device_decoder_pool).
+        const bool to_device = !DeviceSlots::refusal_for(library_, video.image) &&
+                               (backend == nvidia_decoder || backend == vvdec_decoder || handover);
+        auto decoder = std::make_unique<GpuFrameStream>(video.info, seeking, device,
+                                                        to_device ? device_decoder_pool : decoder_pool, backend,
+                                                        request_.environment.ffmpeg, request_.environment.ffprobe,
+                                                        handover);
         logger.info("Vship: the " + video.label + " is decoded by the " + backend + " decoder in the scoring process" +
                     (backend == software_decoder ? " (" + software_reason(video.info) + ")" : std::string()));
         return decoder;
+    }
+
+    // The video's ring in Vship's GPU memory, which its decoder copies its
+    // pictures into on the GPU (DeviceSlots), where both can; else nothing,
+    // and pinned memory as before. Logged either way for a decoder that
+    // copies on the GPU.
+    std::unique_ptr<DeviceSlots> device_slots(const VideoPlan& video, GpuFrameStream& decoder) {
+        if (!decoder.copies_planes()) {
+            return nullptr;  // the software decoder, Intel's, AMD's not handing over
+        }
+        std::string refusal;
+        std::unique_ptr<DeviceSlots> device =
+            DeviceSlots::open(library_, decoder, video.image, video.layout, plan_.device.gpu_id, refusal);
+        if (device) {
+            const std::string backend =
+                decoder.backend() == vvdec_decoder ? std::string("vvdec-vulkan") : decoder.backend();
+            logger.info("Vship: the " + video.label + "'s pictures are copied on the GPU by its decoder (" + backend +
+                        ") into Vship's GPU memory");
+        } else {
+            logger.info("Vship: the " + video.label + "'s pictures go through system memory (" + refusal + ")");
+        }
+        return device;
     }
 
     // Why the software decoder decodes the video in the scoring process: for VVC, the app's VVdeC, as vvdec-vulkan
@@ -1363,9 +1603,10 @@ private:
             if (const std::optional<std::string> backend = decoder_here(video.hwaccel)) {
                 said = true;
                 if (std::unique_ptr<GpuFrameStream> decoder = native_decoder(video, *backend)) {
+                    std::unique_ptr<DeviceSlots> device = device_slots(video, *decoder);
                     return std::make_unique<NativeFrameStream>(library_, video.layout.frame_bytes, std::move(decoder),
-                                                               step_, own_range(video), own_lead(video),
-                                                               plan_.device.gpu_id);
+                                                               std::move(device), step_, own_range(video),
+                                                               own_lead(video), plan_.device.gpu_id);
                 }
             }
         }
@@ -1466,12 +1707,9 @@ private:
     void start_lanes() {
         const VideoPlan& source = videos_[0];
         const VideoPlan& distorted = videos_[1];
-        for (const std::unique_ptr<PinnedBuffer>& buffer : streams_.at(0)->buffers()) {
-            source_planes_.push_back(buffer->planes(source.image, source.layout.plane_bytes));
-        }
-        for (const std::unique_ptr<PinnedBuffer>& buffer : streams_[1]->buffers()) {
-            distorted_planes_.push_back(buffer->planes(distorted.image, distorted.layout.plane_bytes));
-        }
+        source_planes_ = streams_.at(0)->planes(source.image, source.layout.plane_bytes);
+        distorted_planes_ = streams_[1]->planes(distorted.image, distorted.layout.plane_bytes);
+        const int on_device = (streams_[0]->on_device() ? 1 : 0) | (streams_[1]->on_device() ? 2 : 0);
         const auto setup = [&] {
             return LaneSetup{library_,
                              plan_.device,
@@ -1481,6 +1719,7 @@ private:
                              distorted_planes_,
                              source.layout.strides,
                              distorted.layout.strides,
+                             on_device,
                              [this](long long index) { pair_done(index); },
                              abort_};
         };

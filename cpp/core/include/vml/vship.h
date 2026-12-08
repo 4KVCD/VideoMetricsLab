@@ -202,6 +202,23 @@ struct VshipLibrary {
     int (*get_detailed_last_error_handler)(void* handler, char* out, int bytes);
     // Clears CVVDP's score accumulation only, not its temporal history.
     int (*reset_score)(void* handler);
+    // Frames in GPU memory, so that a decoder's pictures reach Vship without
+    // a trip through system memory: Vship-fast's Vulkan build on Windows has
+    // them, other builds not (nullptr). device_input_malloc gives GPU memory's
+    // address and an opaque Win32 handle of its dedicated allocation (for the
+    // decoder to import; the caller closes it), the allocation's size and its
+    // memory type; shared_device_info the GPU's and driver's UUIDs that an
+    // importing Vulkan device must match; compute_handler_from_device is
+    // compute_handler with `on_device` bit 0 (source) / bit 1 (distorted) set
+    // for planes given as device addresses in that memory.
+    int (*device_input_malloc)(std::uint64_t* address, void** handle, std::uint64_t* allocation_bytes,
+                               std::uint32_t* memory_type, std::uint64_t bytes, int gpu_id) = nullptr;
+    int (*device_input_free)(std::uint64_t address, int gpu_id) = nullptr;
+    int (*shared_device_info)(std::uint8_t* device_uuid, std::uint8_t* driver_uuid, int gpu_id) = nullptr;
+    int (*compute_handler_from_device)(void* handler, void* score, const std::uint8_t* const* source_planes,
+                                       const std::uint8_t* const* distorted_planes,
+                                       const std::int64_t* source_strides, const std::int64_t* distorted_strides,
+                                       int on_device) = nullptr;
 
     // Vship's text for the error `code`, or its last detailed error without
     // one.

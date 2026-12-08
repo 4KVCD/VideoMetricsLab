@@ -549,6 +549,11 @@ VshipLibrary::VshipLibrary(platform::DynamicLibrary loaded) : library(std::move(
     get_detailed_last_error_handler =
         library.function<decltype(get_detailed_last_error_handler)>("Vship_GetDetailedLastErrorHandler");
     reset_score = library.function<decltype(reset_score)>("Vship_ResetScore");
+    device_input_malloc = reinterpret_cast<decltype(device_input_malloc)>(library.find("Vship_DeviceInputMalloc"));
+    device_input_free = reinterpret_cast<decltype(device_input_free)>(library.find("Vship_DeviceInputFree"));
+    shared_device_info = reinterpret_cast<decltype(shared_device_info)>(library.find("Vship_SharedDeviceInfo"));
+    compute_handler_from_device =
+        reinterpret_cast<decltype(compute_handler_from_device)>(library.find("Vship_ComputeHandlerFromDevice"));
 }
 
 std::string VshipLibrary::message(std::optional<int> code) const {
