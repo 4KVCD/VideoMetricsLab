@@ -1,7 +1,6 @@
 #include "vml/pair_alignment.h"
 
 #include <exception>
-#include <future>
 
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
@@ -94,34 +93,33 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             return taken(*saved, request, true);
         }
     }
-    // Which GPU decoders FFmpeg has, asked while the black bars are found (the first asking starts FFmpeg,
-    // ~0.3 s); only where a video is large enough for alignment_decoders to give it one.
+    // Which GPU decoders FFmpeg has (the first asking starts FFmpeg, ~0.3 s; remembered after), only where a video
+    // is large enough for alignment_decoders to give it one. The black bars are found with the same decoders as the
+    // reads, as a run finds them with its own: the GPU's frames are downloaded and match software's bit for bit
+    // (alignment_decoders keeps only exact decoding), so the boxes are the same.
     const auto large = [](const VideoInfo& video) {
         return video.width * static_cast<long long>(video.height) > gpu_read_pixels;
     };
-    std::future<DecodingCapabilities> capabilities;
+    AlignmentDecoders decoders;
     if (request.gpu_decode && (large(request.reference) || large(request.test))) {
-        capabilities = std::async(std::launch::async, DecodingCapabilities::remembered, request.ffmpeg);
+        try {
+            decoders = alignment_decoders(DecodingCapabilities::remembered(request.ffmpeg), request.gpu_vendor,
+                                          request.reference, request.test);
+        } catch (const std::exception& error) {
+            logger.info(std::string("Alignment: GPU decoders not known (") + error.what() + "): decoded in software");
+        }
     }
     std::optional<CropBox> reference_crop;
     std::optional<CropBox> test_crop;
     if (request.crops.mode != CropMode::none) {
         try {
             std::tie(reference_crop, test_crop) =
-                crops_for(request.crops, request.ffmpeg, request.reference, request.test, cancel, std::nullopt,
-                          std::nullopt, request.scale_algorithm);
+                crops_for(request.crops, request.ffmpeg, request.reference, request.test, cancel, decoders.reference,
+                          decoders.test, request.scale_algorithm);
         } catch (const CropDetectError& error) {
             if (say) {
                 say(std::string("Black bars not found (") + error.what() + "): the whole pictures are compared");
             }
-        }
-    }
-    AlignmentDecoders decoders;
-    if (capabilities.valid()) {
-        try {
-            decoders = alignment_decoders(capabilities.get(), request.gpu_vendor, request.reference, request.test);
-        } catch (const std::exception& error) {
-            logger.info(std::string("Alignment: GPU decoders not known (") + error.what() + "): decoded in software");
         }
     }
     const bool search_may_follow = may_be_searched(request);
