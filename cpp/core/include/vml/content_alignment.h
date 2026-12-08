@@ -75,6 +75,12 @@ struct AlignmentOptions {
     int drift_probes = 6;              // windows to narrow down where a drift happens
     int confirm_frames = 48;
     int confirm_width = 640;           // the confirming PSNR's picture width, at most
+    // A video whose part the windows can reach is at most this long is read
+    // once, whole, and the windows' fingerprints are cut from it (0: never).
+    // About 2 x (window + skip + reach): shorter, the windows' own reads
+    // cover most of it anyway. Speed only: the frames are the same, so it is
+    // not part of the saved alignment's key.
+    double whole_read_seconds = 160.0;
 
     // Trusted: the best score at least `good`, and `margin` ahead of the best
     // offset `far_frames` or more from it. Promising: at least `promising`.

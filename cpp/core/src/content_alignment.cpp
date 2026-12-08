@@ -1,6 +1,7 @@
 #include "vml/content_alignment.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <deque>
@@ -180,11 +181,25 @@ public:
     int begin() {
         const std::lock_guard lock(mutex_);
         reading_.push_back(0.0);
+        leader_.push_back(-1);
         return static_cast<int>(reading_.size()) - 1;
     }
     void at(int slot, double share) {
         const std::lock_guard lock(mutex_);
         reading_[static_cast<std::size_t>(slot)] = std::clamp(share, 0.0, 1.0);
+        leader_[static_cast<std::size_t>(slot)] = -1;  // telling its own progress: no longer another's
+        for (std::size_t i = 0; i < leader_.size(); ++i) {
+            if (leader_[i] == slot) {
+                reading_[i] = reading_[static_cast<std::size_t>(slot)];
+            }
+        }
+        send();
+    }
+    // A read waiting on another's frames (a window cut from a whole read): its progress is the other's.
+    void follow(int slot, int leader) {
+        const std::lock_guard lock(mutex_);
+        leader_[static_cast<std::size_t>(slot)] = leader;
+        reading_[static_cast<std::size_t>(slot)] = reading_[static_cast<std::size_t>(leader)];
         send();
     }
     void done() {
@@ -214,7 +229,51 @@ private:
     std::mutex mutex_;
     int planned_ = 0;
     std::vector<double> reading_;
+    std::vector<int> leader_;  // per slot: the slot whose progress it follows, or -1
     double sent_ = 0.0;
+};
+
+// Frames [first, end) of `whole`, as a read of them alone hands them over: the frames, whether the video ended
+// before `end`, and stopped where `enough` says (asked after each frame, as the readers ask it; not the video's
+// end then). Nothing where `whole` does not hold them: they start before it or past its end, or go on past an
+// end it did not reach.
+std::optional<Fingerprints> cut_frames(const Fingerprints& whole, long long first, long long end,
+                                       const std::function<bool(const Fingerprints&)>& enough = nullptr) {
+    if (first < whole.first || first > whole.end() || (end > whole.end() && !whole.reached_end)) {
+        return std::nullopt;
+    }
+    Fingerprints cut;
+    cut.width = whole.width;
+    cut.height = whole.height;
+    cut.first = first;
+    const long long to = std::min(end, whole.end());
+    const auto frame = [&whole](long long number) {
+        return whole.luma.begin() + (number - whole.first) * static_cast<long long>(whole.width) * whole.height;
+    };
+    if (!enough) {
+        cut.luma.assign(frame(first), frame(to));
+    } else {
+        for (long long number = first; number < to; ++number) {
+            cut.luma.insert(cut.luma.end(), frame(number), frame(number + 1));
+            if (enough(cut)) {
+                return cut;
+            }
+        }
+    }
+    cut.reached_end = whole.reached_end && end > whole.end();
+    return cut;
+}
+
+// Runs `act` when it goes out of scope, however.
+class OnExit {
+public:
+    explicit OnExit(std::function<void()> act) : act_(std::move(act)) {}
+    OnExit(const OnExit&) = delete;
+    OnExit& operator=(const OnExit&) = delete;
+    ~OnExit() { act_(); }
+
+private:
+    std::function<void()> act_;
 };
 
 }  // namespace
@@ -749,6 +808,70 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
     // frames of each: more are planned as they are needed.
     ReadProgress reads(progress, 6);
 
+    // A short video is read once, whole, the two side by side, and the windows' fingerprints are cut from it:
+    // their own reads decode much of it again and again (a 60 s 4K reference was decoded from its start twice
+    // on the Mac, 2026-12-07). Only as far as the windows reach: each video `reach` past the frames the two
+    // have in common (the look at the ending goes that far). A window beyond is read as before; so is a longer
+    // video. The frames are the same either way.
+    const long long whole_limit = options.whole_read_seconds > 0 ? frames_of(options.whole_read_seconds) : 0;
+    const std::array<long long, 2> whole_frames{  // the reference's, the test's
+        std::min(reference_frames, std::max(1LL, shorter - center + reach)),
+        std::min(test_frames, shorter + reach)};  // `shorter` counts the test's frames
+    CancelToken whole_cancel = cancel.child();
+    const auto read_whole = [&](AlignSide side, long long frames, int slot) -> std::optional<Fingerprints> {
+        try {
+            // A frame more than the length: a video of just that length is then seen to end there, and a
+            // window going on past its end is cut from the read as well.
+            std::vector<Fingerprints> got = read_frames(
+                side, {{0, frames + 1}}, w, h, nullptr, [&reads, slot](double share) { reads.at(slot, share); },
+                whole_cancel);
+            reads.at(slot, 1.0);
+            return std::move(got.front());
+        } catch (const std::exception& error) {
+            reads.at(slot, 1.0);
+            if (!whole_cancel.cancelled()) {
+                logger.info(std::string("Alignment: the ") + (side == AlignSide::reference ? "reference" : "test") +
+                            " video could not be read whole (" + error.what() + "); its windows are read one by one");
+            }
+            return std::nullopt;  // its windows' own reads say why, or that it was cancelled
+        }
+    };
+    std::array<std::shared_future<std::optional<Fingerprints>>, 2> whole;
+    std::array<int, 2> whole_slot{-1, -1};  // their progress slots, which the windows waiting on them follow
+    for (const AlignSide side : {AlignSide::reference, AlignSide::test}) {
+        const std::size_t i = side == AlignSide::reference ? 0 : 1;
+        if (whole_frames[i] <= whole_limit) {
+            reads.plan_more(1);
+            whole_slot[i] = reads.begin();
+            whole[i] = std::async(std::launch::async, read_whole, side, whole_frames[i], whole_slot[i]).share();
+        }
+    }
+    // Ended before the futures wait for them as they go: an alignment that fails does not wait them out.
+    const OnExit end_whole_reads([&whole_cancel] { whole_cancel.cancel(); });
+    // `spans` of `side` at the fingerprints' size cut from its whole read, where it holds them all.
+    const auto cut_from_whole = [&](AlignSide side, const std::vector<FrameSpan>& spans,
+                                    const std::function<bool(const Fingerprints&)>& enough)
+        -> std::optional<std::vector<Fingerprints>> {
+        // A copy of its own: a shared_future is safe to wait on from several threads through their own copies.
+        const std::shared_future<std::optional<Fingerprints>> read = whole[side == AlignSide::reference ? 0 : 1];
+        if (!read.valid() || !read.get()) {
+            return std::nullopt;
+        }
+        std::vector<Fingerprints> got;
+        for (const FrameSpan& span : spans) {
+            const long long end = span.max_frames >= std::numeric_limits<long long>::max() - span.first
+                                      ? std::numeric_limits<long long>::max()
+                                      : span.first + span.max_frames;
+            std::optional<Fingerprints> cut =
+                cut_frames(*read.get(), span.first, end, spans.size() == 1 ? enough : nullptr);
+            if (!cut) {
+                return std::nullopt;
+            }
+            got.push_back(std::move(*cut));
+        }
+        return got;
+    };
+
     // Each video's end, where a read reached it with frames (a read starting past the end says only that
     // the end is before it); the furthest such.
     std::mutex ends_mutex;
@@ -763,8 +886,17 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             span.max_frames = std::max(1LL, span.max_frames);
         }
         const int slot = reads.begin();
-        std::vector<Fingerprints> got = read_frames(
-            side, spans, width, height, enough, [&reads, slot](double share) { reads.at(slot, share); }, token);
+        std::optional<std::vector<Fingerprints>> cut;
+        const int leader = whole_slot[side == AlignSide::reference ? 0 : 1];
+        if (width == w && height == h && leader >= 0) {
+            reads.follow(slot, leader);  // its frames come with the whole read's
+            cut = cut_from_whole(side, spans, enough);
+            token.throw_if_cancelled();
+        }
+        std::vector<Fingerprints> got =
+            cut ? std::move(*cut)
+                : read_frames(side, spans, width, height, enough,
+                              [&reads, slot](double share) { reads.at(slot, share); }, token);
         reads.at(slot, 1.0);
         token.throw_if_cancelled();
         const std::lock_guard lock(ends_mutex);
@@ -875,6 +1007,7 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
         start = start_chain();
     } catch (...) {
         end_cancel.cancel();  // its FFmpeg ended: an error here is not waited out for the end's reads
+        whole_cancel.cancel();  // nor for a whole read the end's chain is waiting on
         try {
             static_cast<void>(end_future.get());
         } catch (...) {
@@ -1083,10 +1216,24 @@ Alignment align_with(const FingerprintSpansReader& read_frames, double fps, long
             test_spans.push_back({match.confirm_first, frames});
             reference_spans.push_back({match.confirm_first - match.offset - 1, frames + 2});
         }
-        const std::vector<Fingerprints> tests = read_spans(cancel, AlignSide::test, test_spans, confirm_width,
-                                                           confirm_height, nullptr);
-        const std::vector<Fingerprints> references = read_spans(cancel, AlignSide::reference, reference_spans,
-                                                                confirm_width, confirm_height, nullptr);
+        // The two videos read side by side; a failure of one ends the other's read rather than waiting it out.
+        CancelToken tests_cancel = cancel.child();
+        std::future<std::vector<Fingerprints>> reading_tests = std::async(std::launch::async, [&] {
+            return read_spans(tests_cancel, AlignSide::test, test_spans, confirm_width, confirm_height, nullptr);
+        });
+        std::vector<Fingerprints> references;
+        try {
+            references =
+                read_spans(cancel, AlignSide::reference, reference_spans, confirm_width, confirm_height, nullptr);
+        } catch (...) {
+            tests_cancel.cancel();
+            try {
+                static_cast<void>(reading_tests.get());
+            } catch (...) {
+            }
+            throw;
+        }
+        const std::vector<Fingerprints> tests = reading_tests.get();
         for (std::size_t i = 0; i < to_confirm.size(); ++i) {
             const WindowMatch& match = to_confirm[i];
             AlignmentCheck check;
@@ -1672,21 +1819,12 @@ std::string read_key(const VideoInfo& info, const std::optional<CropBox>& crop, 
 std::optional<Fingerprints> kept_read(const std::string& key, long long first, long long end) {
     const std::lock_guard lock(kept_mutex);
     for (const KeptRead& kept : kept_reads()) {
-        const Fingerprints& prints = kept.prints;
-        if (kept.key != key || first < prints.first || first > prints.end() ||
-            (end > prints.end() && !prints.reached_end)) {
+        if (kept.key != key) {
             continue;
         }
-        Fingerprints answer;
-        answer.width = prints.width;
-        answer.height = prints.height;
-        answer.first = first;
-        const long long to = std::min(end, prints.end());
-        const auto bytes = static_cast<long long>(prints.width) * prints.height;
-        answer.luma.assign(prints.luma.begin() + (first - prints.first) * bytes,
-                           prints.luma.begin() + (to - prints.first) * bytes);
-        answer.reached_end = prints.reached_end && end > prints.end();
-        return answer;
+        if (std::optional<Fingerprints> answer = cut_frames(kept.prints, first, end)) {
+            return answer;
+        }
     }
     return std::nullopt;
 }
@@ -1854,9 +1992,14 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     }
     width = std::max(16, width / 2 * 2);
     height = std::max(16, height / 2 * 2);
+    // With whole reads turned off, a short video's windows are read one by one as well.
+    AlignmentOptions reading = options;
+    if (!whole_reads) {
+        reading.whole_read_seconds = 0;
+    }
     return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop, whole_reads),
                       fps,
-                      reference.estimated_frame_count(), test.estimated_frame_count(), width, height, options, cancel,
+                      reference.estimated_frame_count(), test.estimated_frame_count(), width, height, reading, cancel,
                       say, progress, center);
 }
 

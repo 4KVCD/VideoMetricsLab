@@ -4,6 +4,7 @@
 #include "vml/content_alignment.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -434,8 +435,43 @@ TEST(ContentAlignment, AStartThatFailsEndsTheEndsReadsRatherThanWaitingForThem) 
         cancel.throw_if_cancelled();
         return std::vector<Fingerprints>(spans.size());
     };
-    EXPECT_THROW(align_with(reader, fps, 400, 390, 32, 18, small_options(), CancelToken()), std::runtime_error);
+    AlignmentOptions options = small_options();
+    options.whole_read_seconds = 0;  // the windows' own reads, which this is about
+    EXPECT_THROW(align_with(reader, fps, 400, 390, 32, 18, options, CancelToken()), std::runtime_error);
     EXPECT_TRUE(end_cancelled);
+}
+
+// A short video is read once, whole, and the windows are cut from that read: the alignment is the one its
+// windows' own reads give, on every kind of pair.
+TEST(ContentAlignment, WholeReadsGiveTheSameAlignmentAsTheWindowsOwnReads) {
+    const std::vector<std::pair<Video, Video>> pairs = {
+        {film(0, 400), with(repeat(-1, 7), film(0, 400))},   // an offset, the test longer
+        {film(0, 400), with(film(0, 200), film(205, 195))},  // a drift
+    };
+    for (const auto& [reference, test] : pairs) {
+        std::array<int, 2> fingerprint_reads{};  // the reference's, the test's
+        const FingerprintReader reader = [&](AlignSide side, long long first, long long max_frames, int width,
+                                             int height, const std::function<bool(const Fingerprints&)>& enough,
+                                             const std::function<void(double)>&) {
+            if (width == small_options().fingerprint_width) {
+                ++fingerprint_reads[side == AlignSide::reference ? 0 : 1];
+            }
+            return read(side == AlignSide::reference ? reference : test, first, max_frames, width, height, enough);
+        };
+        const auto aligned = [&](double whole_read_seconds) {
+            AlignmentOptions options = small_options();
+            options.whole_read_seconds = whole_read_seconds;
+            Alignment alignment = align_with(read_each(reader), fps, static_cast<long long>(reference.size()),
+                                             static_cast<long long>(test.size()), 32, 18, options, CancelToken());
+            alignment.seconds = 0.0;
+            return alignment_json(alignment).dump();
+        };
+        const std::string own_reads = aligned(0);
+        fingerprint_reads = {};
+        EXPECT_EQ(aligned(1000), own_reads);
+        // Each video read once at the fingerprints' size.
+        EXPECT_EQ(fingerprint_reads, (std::array<int, 2>{1, 1})) << own_reads;
+    }
 }
 
 TEST(ContentAlignment, AReadPastTheReferencesEndIsNotItsLength) {
