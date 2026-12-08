@@ -379,8 +379,8 @@ struct SplotDecoder {
             frame->height = static_cast<int>(picture.height);
             const int planes = picture.layout == kSplotI400 ? 1 : 3;
             for (int plane = 0; plane < planes; ++plane) {
-                frame->data[plane] = const_cast<std::uint8_t*>(splot_visible_plane(picture, plane));
-                frame->linesize[plane] = static_cast<int>(picture.stride[plane]);
+                frame->data[plane] = static_cast<std::uint8_t*>(const_cast<void*>(picture.planes[plane].data));
+                frame->linesize[plane] = static_cast<int>(picture.planes[plane].stride);
             }
             frame->pts = *time;
             frame->best_effort_timestamp = *time;

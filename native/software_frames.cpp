@@ -735,7 +735,7 @@ bool open_splot(Decoder *d, bool apply_grain) {
     SplotSettings settings{};
     g_splot.default_settings(&settings);
     settings.n_threads = 0;
-    settings.max_frame_delay = 0;
+    settings.max_frames_in_flight = 0;
     settings.skip_film_grain = apply_grain ? 0 : 1;
     return g_splot.open(&d->dav, &settings) == kSplotOk;
 }
@@ -1624,11 +1624,10 @@ void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitche
         pitches[0] = slot.picture.stride[0];
         pitches[1] = pitches[2] = slot.picture.stride[1];
     } else if (d->engine == Engine::splot) {
-        // splot's planes start at their first stored sample: here, at the
-        // first visible one (its picture's crop).
+        // splot's planes start at their first visible sample.
         for (int c = 0; c < 3; c++) {
-            planes[c] = const_cast<uint8_t *>(splot_visible_plane(slot.splot_picture, c));
-            pitches[c] = slot.splot_picture.stride[c];
+            planes[c] = static_cast<uint8_t *>(const_cast<void *>(slot.splot_picture.planes[c].data));
+            pitches[c] = slot.splot_picture.planes[c].stride;
         }
     } else {
         for (int c = 0; c < 3; c++) {

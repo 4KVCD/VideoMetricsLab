@@ -46,7 +46,7 @@ SplotSettings splot_settings(const SplotCalls& calls, bool apply_grain) {
     SplotSettings settings{};
     calls.default_settings(&settings);
     settings.n_threads = 0;
-    settings.max_frame_delay = 0;
+    settings.max_frames_in_flight = 0;
     settings.skip_film_grain = apply_grain ? 0 : 1;
     return settings;
 }

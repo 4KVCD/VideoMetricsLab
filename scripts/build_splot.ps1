@@ -25,7 +25,7 @@
 # Needs Git and rustup (the commit's rust-toolchain.toml names the Rust
 # version, which rustup installs on first use) with the MSVC toolchain.
 param(
-    [string]$Commit = '492a7e3259951b138c058c683ec749c0516becc7'
+    [string]$Commit = '9936d78c842093b41e0b15d62ee27968faf62159'
 )
 $ErrorActionPreference = 'Stop'
 

@@ -399,25 +399,9 @@ TEST(Av2Stream, PicturesAreTimedInDisplayOrder) {
     EXPECT_EQ(order.shown(), 8);
 }
 
-// splot's planes start at the first sample stored: the first one shown is
-// its crop further, halved for 4:2:0's chroma, two bytes a sample past 8
-// bits. A picture says its colour where its codes are not all 2
+// A splot picture says its colour where its codes are not all 2
 // (unspecified) or its range is full.
-TEST(Av2Stream, SplotsPicturesStartAtTheirCrop) {
-    std::vector<std::uint16_t> luma(64 * 8), chroma(32 * 4);
-    SplotPicture picture{};
-    picture.data[0] = luma.data();
-    picture.data[1] = picture.data[2] = chroma.data();
-    picture.stride[0] = 128;  // bytes
-    picture.stride[1] = picture.stride[2] = 64;
-    picture.crop_left = 6;
-    picture.crop_top = 4;
-    picture.bit_depth = 10;
-    picture.layout = kSplotI420;
-    const auto* start = static_cast<const std::uint8_t*>(picture.data[0]);
-    EXPECT_EQ(splot_visible_plane(picture, 0), start + 4 * 128 + 6 * 2);
-    start = static_cast<const std::uint8_t*>(picture.data[1]);
-    EXPECT_EQ(splot_visible_plane(picture, 1), start + 2 * 64 + 3 * 2);
+TEST(Av2Stream, SplotsPicturesSayTheirColour) {
     EXPECT_FALSE(splot_says_colour(SplotColor{2, 2, 2, 0}));
     EXPECT_TRUE(splot_says_colour(SplotColor{2, 2, 2, 1}));
     EXPECT_TRUE(splot_says_colour(SplotColor{9, 16, 9, 0}));

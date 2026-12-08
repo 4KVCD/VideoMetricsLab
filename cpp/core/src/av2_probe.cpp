@@ -54,7 +54,7 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
     // One thread, one picture in flight: the first picture is all it decodes.
     SplotSettings settings = splot_settings(api, true);
     settings.n_threads = 1;
-    settings.max_frame_delay = 1;
+    settings.max_frames_in_flight = 1;
     av2::Reader reader(path);  // before splot starts: it throws for a file it cannot read
     void* context = nullptr;
     if (api.open(&context, &settings) != kSplotOk) {
@@ -95,7 +95,7 @@ nlohmann::json first_picture(const std::filesystem::path& path) {
                 {"height", picture.height},
                 {"bit_depth", picture.bit_depth},
                 {"layout", picture.layout},
-                {"film_grain", picture.has_film_grain != 0}};
+                {"film_grain", picture.film_grain_state != kSplotFilmGrainNone}};
         if (splot_says_colour(picture.color)) {
             json["colour"] = {picture.color.primaries, picture.color.transfer, picture.color.matrix,
                               picture.color.full_range};
