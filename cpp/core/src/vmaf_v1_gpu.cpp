@@ -25,6 +25,7 @@
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/temp_files.h"
+#include "vml/threads.h"
 #include "vml/vmaf_hdr.h"
 
 namespace vml {
@@ -423,6 +424,15 @@ const FeatureNames& feature_names(const std::filesystem::path& model) {
     return found.emplace(key, std::move(names)).first->second;
 }
 
+// Copies `rows` rows of `row_bytes` bytes from `from` to `to`, whose rows are
+// `stride` bytes apart.
+void copy_rows(const Plane& from, std::size_t row_bytes, std::size_t rows, std::uint8_t* to, std::ptrdiff_t stride) {
+    for (std::size_t row = 0; row < rows; ++row) {
+        std::memcpy(to + static_cast<std::ptrdiff_t>(row) * stride,
+                    from.data + static_cast<std::ptrdiff_t>(row) * from.stride, row_bytes);
+    }
+}
+
 }  // namespace
 
 std::string v1_library_build() {
@@ -446,6 +456,8 @@ struct V1Scorer::State {
     std::string name;
     unsigned step = 1;
     unsigned count = 0;
+    int frame_width = 0;
+    int frame_height = 0;
     std::size_t sample = 1;
     PackedFrame packed;  // add's frames
     const FeatureNames* names = nullptr;
@@ -473,6 +485,9 @@ struct V1Scorer::State {
     bool pictures = false;
     // Whether the engine converts each pair before scoring it (convert_on_gpu).
     bool converting = false;
+    // Whether one video of each pair is the decoder's, the other's written by
+    // the CPU (start_mixed).
+    bool mixed = false;
     // Converting a decoder's pictures: where in a slot's shared buffer each
     // side's planes go (the source's, then the test video's Y, U and V), rows
     // packed.
@@ -492,8 +507,35 @@ struct V1Scorer::State {
     // libvmaf's pictures page-locked for the decoder that downloads into
     // them, or nullptr for those it could not lock.
     std::map<void*, GpuFrameStream*> pinned;
+    // Mixed pairs (start_mixed): the engine's chroma staging of each slot,
+    // page-locked for the decoder that downloads into it, or nullptr where it
+    // could not lock it (a download into memory CUDA has not locked is copied
+    // a second time by its driver, on the CPU: VMAF v1 of a 1080p film scored
+    // 8 % slower on an RTX 5090 that way); and the thread that waits
+    // for the decoder's copies while this one writes the other video's planes.
+    std::map<void*, GpuFrameStream*> pinned_staging;
+    std::optional<SideThread> side;
 
     bool cpu_features() const { return cpu != nullptr; }
+
+    // Page-locks a slot's chroma staging (its four planes, `planes` from
+    // chroma_staging) for `stream` the first time the slot comes round.
+    void pin_staging(const std::array<std::uint8_t*, 4>& planes, std::uint32_t stride, std::size_t rows,
+                     GpuFrameStream& stream) {
+        if (pinned_staging.contains(planes[0])) {
+            return;
+        }
+        const std::uint64_t bytes =
+            static_cast<std::uint64_t>(planes[3] - planes[0]) + static_cast<std::uint64_t>(stride) * rows;
+        const bool locked = stream.pin(planes[0], bytes);
+        const auto unlocked = [](const auto& slot) { return slot.second == nullptr; };
+        if (!locked && std::ranges::none_of(pinned_staging, unlocked)) {  // said once
+            logger.info("VMAF v1 with the GPU: the " + stream.backend() +
+                        " decoder could not page-lock the scorer's chroma memory; its driver copies each download "
+                        "again on the CPU");
+        }
+        pinned_staging[planes[0]] = locked ? &stream : nullptr;
+    }
 
     // Whether the engine waits for `stream`'s copies (after).
     bool waits_for(const GpuFrameStream& stream) const {
@@ -603,6 +645,13 @@ struct V1Scorer::State {
     }
 
     ~State() {
+        // The staging is the engine's memory: unlocked before the engine frees it. No download into it is under
+        // way (each returns once its copy is done).
+        for (const auto& [address, stream] : pinned_staging) {
+            if (stream != nullptr) {
+                stream->unpin(address);
+            }
+        }
         shared.reset();  // the decoder's imports go back before the context that allocated them
         if (gpu != nullptr) {
             engine.destroy(gpu);  // waits for its frames
@@ -805,6 +854,8 @@ V1Scorer::V1Scorer(int width, int height, int bit_depth, const std::filesystem::
     if (shared_reference != nullptr && s.downloads()) {
         throw VmafV1Error("the GPU does not calculate every VMAF v1 feature of two decoders' pictures it shares");
     }
+    s.frame_width = width;
+    s.frame_height = height;
     s.sample = bytes_per_sample(bit_depth);
     s.packed = PackedFrame(width, height, bit_depth);
     frame_bytes_ = s.packed.bytes();
@@ -953,6 +1004,99 @@ void V1Scorer::add_decoded(GpuFrameStream& reference, int reference_slot, GpuFra
     if (score && s.cpu_features()) {
         s.to_libvmaf_decoded(reference, reference_slot, test, test_slot);
     }
+    ++s.count;
+}
+
+bool V1Scorer::start_mixed(std::string& why) {
+    State& s = *state_;
+    if (!s.shared) {
+        why = "the scorer shares no memory with a decoder";
+        return false;
+    }
+    if (s.engine.shared_host_plane == nullptr) {
+        why = "this libvmaf-fast takes no host planes beside a decoder's";
+        return false;
+    }
+    if (s.pictures || s.converting) {
+        why = "the engine reads or converts the decoder's pictures";
+        return false;
+    }
+    if (s.cpu_features()) {
+        // libvmaf's extractors read the decoder's pictures in system memory as well: with its chroma downloaded
+        // for the GPU too, more would cross PCIe than without the GPU's copy.
+        why = "libvmaf calculates CAMBI or SpEED on the CPU";
+        return false;
+    }
+    s.shared_chroma.reset();
+    s.side.emplace();
+    s.mixed = true;
+    return true;
+}
+
+void V1Scorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu,
+                                 int gpu_slot) {
+    State& s = *state_;
+    if (!s.mixed) {
+        throw std::logic_error("a mixed pair for a scorer not started mixed");
+    }
+    const bool score = s.count % s.step == 0;
+    const std::string what = "Scoring frame " + std::to_string(s.count);
+    const SharedSlots::Next next = s.shared->next();
+    const bool host_test = host == VulkanScorer::HostSide::distorted;
+    // The source's luma on every pair (motion), the test video's on the pairs scored; SpEED's chroma on those.
+    const bool cpu_luma = !host_test || score;
+    const bool gpu_luma = host_test || score;
+    const bool chroma = score && s.on_gpu.contains(v1_speed);
+    const auto rows = static_cast<std::size_t>(s.frame_height);
+    const std::size_t row_bytes = static_cast<std::size_t>(s.frame_width) * s.sample;
+    const auto chroma_rows = static_cast<std::size_t>((s.frame_height + 1) / 2);
+    const std::size_t chroma_bytes = static_cast<std::size_t>((s.frame_width + 1) / 2) * s.sample;
+    // Where the CPU writes: the engine's host memory for the software decoder's luma, and for the chroma planes
+    // (the source's U and V, then the test video's), asked for before the work is split between two threads.
+    std::uint8_t* plane = nullptr;
+    std::uint32_t stride = 0;
+    if (cpu_luma) {
+        s.check(s.engine.shared_host_plane(s.gpu, static_cast<int>(host), &plane, &stride), what);
+    }
+    std::array<std::uint8_t*, 4> staging{};
+    std::uint32_t chroma_stride = 0;
+    if (chroma) {
+        s.check(s.engine.chroma_staging(s.gpu, staging.data(), &chroma_stride), what);
+        s.pin_staging(staging, chroma_stride, chroma_rows, gpu);
+    }
+    const std::size_t cpu_u = host_test ? 2 : 0;
+    const std::size_t gpu_u = 2 - cpu_u;
+    // The decoder's luma copy on the GPU and chroma download each wait for its GPU before they return (NVIDIA's
+    // give the engine nothing to wait for): on the side thread, while this one copies the software decoder's planes.
+    std::uint64_t copied = 0;
+    s.side->both(
+        [&] {
+            if (gpu_luma) {
+                const std::uint64_t address = host_test ? next.reference : next.distorted;
+                if (s.waits_for(gpu)) {
+                    copied = gpu.copy_luma_async(gpu_slot, address, next.pitch);
+                } else {
+                    gpu.copy_luma(gpu_slot, address, next.pitch);
+                }
+            }
+            if (chroma) {
+                gpu.download_planes(gpu_slot, {nullptr, staging[gpu_u], staging[gpu_u + 1]},
+                                    {0, chroma_stride, chroma_stride});
+            }
+        },
+        [&] {
+            if (cpu_luma) {
+                copy_rows(cpu[0], row_bytes, rows, plane, stride);
+            }
+            if (chroma) {
+                copy_rows(cpu[1], chroma_bytes, chroma_rows, staging[cpu_u], chroma_stride);
+                copy_rows(cpu[2], chroma_bytes, chroma_rows, staging[cpu_u + 1], chroma_stride);
+            }
+        });
+    if (copied != 0) {
+        s.check(s.engine.commit_after(s.gpu, copied), what);
+    }
+    s.check(s.engine.commit(s.gpu, score ? 1 : 0), what);
     ++s.count;
 }
 
@@ -1244,6 +1388,8 @@ MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& 
             vmaf_models.emplace_back(key, model);
         }
     }
+    luma_row_bytes_ = static_cast<std::size_t>(width) * bytes_per_sample(bit_depth);
+    luma_rows_ = static_cast<std::size_t>(height);
     const bool vulkan = backend == "vulkan";
     if (shared_reference != nullptr && !vulkan) {
         throw std::invalid_argument("libvmaf's CUDA code shares memory with one decoder only");
@@ -1326,6 +1472,32 @@ void MultiScorer::add_decoded(GpuFrameStream& reference, int reference_slot, Gpu
     }
     if (v1_) {
         add_v1();
+    }
+}
+
+bool MultiScorer::start_mixed(std::string& why) {
+    if (cuda_) {
+        why = "libvmaf's CUDA code takes no planes the CPU writes";
+        return false;
+    }
+    if (vulkan_ && !vulkan_->takes_host_planes()) {
+        why = "this libvmaf-fast takes no host planes beside a decoder's";
+        return false;
+    }
+    return !v1_ || v1_->start_mixed(why);
+}
+
+void MultiScorer::add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu,
+                                    int gpu_slot) {
+    if (vulkan_) {
+        // The luma written packed (VulkanScorer copies it row by row where the engine pads its rows)
+        const auto write = [&](std::uint8_t* plane) {
+            copy_rows(cpu[0], luma_row_bytes_, luma_rows_, plane, static_cast<std::ptrdiff_t>(luma_row_bytes_));
+        };
+        vulkan_->add_shared_mixed(host, write, luma_copy(*vulkan_, gpu, gpu_slot));
+    }
+    if (v1_) {
+        v1_->add_decoded_mixed(host, cpu, gpu, gpu_slot);
     }
 }
 
@@ -1436,6 +1608,14 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     // extra copies on the GPU also made the six metrics of a 1080p pair about
     // 30 % slower on an RTX 5090.
     bool on_gpu = false;
+    // NVIDIA's or AMD's decoder for one video (handing over) and the software decoder for the other: the first's
+    // pictures copied on the GPU into the scorers' memory, the other's written there by the CPU (mixed, as
+    // score_decoded's), where Vulkan scores and nothing runs beside (it would read both pictures in system memory).
+    std::optional<VulkanScorer::HostSide> mixed;
+    const std::optional<VulkanScorer::HostSide> cpu_side =
+        test_vvdec || reference_vvdec || !hand_over || plan.backend != "vulkan" || !plan.beside.empty()
+            ? std::nullopt
+            : gpu_beside_cpu(plans[0], test_backend, plans[1], source_backend);
     if (test_vvdec || reference_vvdec) {
         if (!hand_over || !plan.beside.empty()) {
             logger.info("VMAF v1 with the GPU: vvdec-vulkan's pictures go through system memory (the metrics beside "
@@ -1454,6 +1634,26 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
         } else {
             logger.info("VMAF v1 with the GPU: vvdec-vulkan's pictures go through system memory");
         }
+    } else if (cpu_side) {
+        GpuFrameStream& handing_over = *cpu_side == VulkanScorer::HostSide::reference ? test : reference;
+        const std::string video = *cpu_side == VulkanScorer::HostSide::reference ? "test video's" : "source's";
+        std::string why;
+        try {
+            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend, device,
+                           &handing_over);
+            if (scorer->start_mixed(why)) {
+                mixed = cpu_side;
+                on_gpu = true;
+            } else {
+                scorer.reset();
+            }
+        } catch (const LibvmafError& error) {  // VmafV1Error and VmafVulkanError too, where it did not hand over
+            why = error.what();
+        }
+        logger.info(mixed ? "VMAF v1 with the GPU: the " + video + " pictures copied on the GPU by its decoder (" +
+                                handing_over.backend() + ") into the scorers' memory, the other video's written there "
+                                "by the CPU"
+                          : "VMAF v1 with the GPU: the " + video + " pictures go through system memory (" + why + ")");
     } else if (test.handover() && reference.handover() && !test.shares_gpu_memory_with(reference)) {
         // Windows' own decoder for one video and AMF's for the other.
         logger.info("VMAF v1 with the GPU: the frames go through system memory (the videos' decoders share no "
@@ -1494,6 +1694,14 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     logger.info("The GPU's scorers were made in " +
                 format_fixed(std::chrono::duration<double>(std::chrono::steady_clock::now() - making).count(), 1) +
                 " s");
+    // Mixed: the software decoder's pictures are read where it holds them (can_lend_planes), else downloaded into
+    // one frame.
+    GpuFrameStream& on_cpu = mixed == VulkanScorer::HostSide::reference ? reference : test;
+    const PackedFrame cpu_layout(plan.width, plan.height, plan.bit_depth);
+    std::vector<std::uint8_t> cpu_frame;
+    if (mixed && !on_cpu.gives_planes()) {
+        cpu_frame.resize(cpu_layout.bytes());
+    }
     test.start();
     reference.start();
     SlotReleases releases;
@@ -1504,6 +1712,22 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     score_frame_pairs(
         test, reference, range, total_frames,
         [&](int test_slot, int reference_slot) {
+            if (mixed) {
+                const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
+                const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
+                FramePlanes cpu_planes{};  // none for a test picture the pair does not read
+                if (reference_on_cpu || scorer->reads_next_distorted()) {
+                    if (cpu_frame.empty()) {
+                        cpu_planes = on_cpu.slot_planes(cpu_slot);
+                    } else {
+                        on_cpu.download(cpu_slot, cpu_frame.data());
+                        cpu_planes = cpu_layout.planes(cpu_frame.data());
+                    }
+                }
+                scorer->add_decoded_mixed(*mixed, cpu_planes, reference_on_cpu ? test : reference,
+                                          reference_on_cpu ? test_slot : reference_slot);
+                return;
+            }
             if (on_gpu) {
                 // The CPU's metrics read a download of the luma the GPU's
                 // scorers copy where it is; HDR VMAF's GPU copies the

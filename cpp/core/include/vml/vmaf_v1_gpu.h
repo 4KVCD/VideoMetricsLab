@@ -121,6 +121,22 @@ public:
     // `shared`. The CPU copies none of it.
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
+    // Before the first pair, for a scorer made with `shared` alone: whether it
+    // may take add_decoded_mixed's pairs, or why not (in `why`): not where the
+    // engine reads or converts the decoder's pictures, nor with an engine that
+    // takes no planes the CPU writes, nor where libvmaf's CPU extractors read
+    // the pictures in system memory too. SpEED's chroma then goes through the
+    // engine's host memory, as the CPU cannot write the decoder's shared one.
+    bool start_mixed(std::string& why);
+
+    // Scores one more pair of which `gpu` (the decoder the scorer was made
+    // with as `shared`) holds one video's picture, copied on the GPU into the
+    // engine's memory, and the other video's, `host`'s side, is in system
+    // memory at `cpu`, written there by the CPU. The source's is read on
+    // every pair (motion), the test video's only where the pair is scored
+    // (`cpu` may then be no planes). After start_mixed.
+    void add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu, int gpu_slot);
+
     // Whether the engine reads the decoders' pictures where they are.
     bool pictures() const;
 
@@ -221,6 +237,12 @@ public:
     // CPU (for scorers made with `shared`).
     void add_decoded(GpuFrameStream& reference, int reference_slot, GpuFrameStream& test, int test_slot);
 
+    // V1Scorer::start_mixed and add_decoded_mixed for every scorer (VMAF
+    // v0.6.1's and NEG's through VulkanScorer::add_shared_mixed): not with
+    // libvmaf's CUDA code.
+    bool start_mixed(std::string& why);
+    void add_decoded_mixed(VulkanScorer::HostSide host, const FramePlanes& cpu, GpuFrameStream& gpu, int gpu_slot);
+
     // Whether VMAF v1's scorer reads the decoders' pictures where they are;
     // the decoders' slots are then given back through release_later.
     bool pictures() const;
@@ -237,6 +259,10 @@ private:
     std::unique_ptr<VulkanScorer> vulkan_;
     std::unique_ptr<CudaScorer> cuda_;
     std::unique_ptr<V1Scorer> v1_;
+    // A frame's luma rows: their bytes, and how many (add_decoded_mixed's
+    // writes for VulkanScorer).
+    std::size_t luma_row_bytes_ = 0;
+    std::size_t luma_rows_ = 0;
     // Runs VMAF's copies beside VMAF v1's where two decoders copy into both
     // (shared_reference); null otherwise.
     std::unique_ptr<SideThread> side_;
@@ -245,7 +271,10 @@ private:
 // score_decoded (gpu_vmaf.h) for a run with VMAF v1: both videos decoded in
 // this process as whole frames, because SpEED reads the chroma; with
 // NVIDIA's decoder for both, or AMD's with Vulkan, the planes stay on the
-// GPU, and the software decoder's are read where it holds them. A VVC video
+// GPU, and the software decoder's are read where it holds them. Where one
+// video has such a GPU decoder and the other the software decoder, the GPU
+// decoder still copies its planes on the GPU and the CPU writes only the
+// other video's (the mixed route). A VVC video
 // is decoded on the GPU by vvdec-vulkan as score_decoded's are, its pictures
 // copied by the GPU into host memory. Throws as score_decoded does, and
 // VmafV1Error.
