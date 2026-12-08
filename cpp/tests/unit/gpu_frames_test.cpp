@@ -613,9 +613,10 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
 }
 
 // A resolution test's test video (VideoInfo::resample_via) is scaled in two
-// steps, as its two scale filters do, by NVIDIA's decoder alone; a step that
+// steps, as its two scale filters do, by the decoders that scale in two steps
+// (NVIDIA's, Apple's and the software one), not by Intel's; a step that
 // swscale would make in two of its own is left to FFmpeg.
-TEST(GpuFrames, ScalesAResolutionTestInTwoStepsOnNvidiaAlone) {
+TEST(GpuFrames, ScalesAResolutionTestInTwoStepsWhereTheDecoderDoes) {
     VideoInfo info;
     info.path = "film.mkv";
     info.format_name = "matroska,webm";
@@ -627,7 +628,7 @@ TEST(GpuFrames, ScalesAResolutionTestInTwoStepsOnNvidiaAlone) {
     const DecodePlan plan = plan_decode(info, std::nullopt, 6, true, std::pair(3840, 2160));
     EXPECT_EQ(std::pair(plan.via_w, plan.via_h), std::pair(1920, 1080));
     EXPECT_TRUE(plan.scaled());  // back at its own size, but scaled on the way
-    EXPECT_EQ(decoder_supports(0, plan, "intel").second, "only NVIDIA's decoder scales in two steps; FFmpeg scales it");
+    EXPECT_EQ(decoder_supports(0, plan, "intel").second, "this decoder does not scale in two steps; FFmpeg scales it");
     info.resample_via = std::pair(32, 18);  // 1/120: a bicubic filter of over 256 taps
     EXPECT_EQ(scaling_refusal(plan_decode(info, std::nullopt, 6, true, std::pair(3840, 2160)), "ffmpeg"),
               "so large a downscale is left to FFmpeg, which makes it in two steps");

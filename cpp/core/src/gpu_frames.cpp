@@ -1606,7 +1606,7 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
         return {false, "only VideoMetricsLab's VVC decoders add the H.274 film grain the video is scored with"};
     }
     if (plan.via_w > 0 && !gpu_decoder(backend).scales_in_two_steps) {
-        return {false, "only NVIDIA's decoder scales in two steps; FFmpeg scales it"};
+        return {false, "this decoder does not scale in two steps; FFmpeg scales it"};
     }
     const DecoderLibrary* library = nullptr;
     try {

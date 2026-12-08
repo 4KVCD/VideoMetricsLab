@@ -72,8 +72,8 @@ struct Params {
     int film_grain;      // the stream's film grain: 1 added, 0 left out, -1 as the decoder adds
                          // it by itself (the grain not known)
     int film_grain_kinds;  // what grain the stream describes: GrainKind bits (grain/grain_decoding.h)
-    int via_w, via_h;    // NVIDIA: the crop scaled to this size first, then that to out_w x out_h, as a
-                         // resolution test's two scale filters do (0: one step); refused elsewhere
+    int via_w, via_h;    // NVIDIA, software_frames: the crop scaled to this size first, then that to out_w x
+                         // out_h, as a resolution test's two scale filters do (0: one step); refused elsewhere
     int rounding;        // Rounding (scale_filter.h): scaled pictures rounded as the FFmpeg the app runs
                          // rounds them
 };
@@ -111,7 +111,8 @@ struct Info {
     int scaled_on_gpu;   // the pictures are being scaled on the GPU
 };
 
-// `two_steps_allowed`: the library scales in two steps (NVIDIA's alone).
+// `two_steps_allowed`: the library scales in two steps (NVIDIA's, and
+// software_frames' for the software decoder and VideoToolbox).
 inline bool params_valid(const Params &p, bool two_steps_allowed = false) {
     return (p.bit_depth == 8 || p.bit_depth == 10) && !(p.crop_x & 1) && !(p.crop_y & 1) && p.crop_w > 0
            && p.crop_h > 0 && p.pool >= 1 && (p.shift == 0 || p.shift == 6) && !(p.bit_depth == 8 && p.shift)

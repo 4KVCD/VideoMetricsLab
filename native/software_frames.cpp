@@ -35,7 +35,8 @@
 // samples as asked and widens 8-bit ones as FFmpeg widens them, or scales
 // the crop with the GPU decoders' filters (scale_filter.h), in bands of rows
 // on a few threads (scale_bands.h), as FFmpeg's scale filter scales in
-// slices.
+// slices; a resolution test's in two steps (two_steps), as its two scale
+// filters do.
 //
 // A damaged stream is left to FFmpeg. Its decoders conceal damage, and one
 // FFmpeg's concealment is not another's: on a stream with a few garbled
@@ -361,6 +362,55 @@ void scale_planar(const Params &p, PlaneScaler &s, uint8_t *const plane[3], cons
     });
 }
 
+// A resolution test's first scaling (two_steps): the crop to via_w x via_h,
+// 8-bit samples widened on the way where asked, 10-bit ones left in the low
+// bits (shift 6), as FFmpeg's yuv420p or yuv420p10le picture between its two
+// scale filters and nvdec_frames' d->via.
+Params first_step(const Params &p) {
+    Params step = p;
+    step.out_w = p.via_w;
+    step.out_h = p.via_h;
+    step.via_w = step.via_h = 0;
+    step.shift = p.bit_depth > 8 ? 6 : 0;
+    return step;
+}
+
+// The second step's Params: the picture between the steps, whole, to the
+// output (only its filters are made from these: prepare_scaler).
+Params second_step(const Params &p) {
+    Params step = p;
+    step.crop_x = step.crop_y = 0;
+    step.crop_w = p.via_w;
+    step.crop_h = p.via_h;
+    step.via_w = step.via_h = 0;
+    return step;
+}
+
+// The second step: the picture between the steps (`via`, planes packed,
+// samples in the low bits, 16-bit where wide_out) scaled to the output, as
+// nvdec_frames' scale_picture's second step. Not widened again; the output's
+// 10-bit samples aligned as p.shift asks.
+void scale_via(const Params &p, PlaneScaler &s, const uint8_t *via, uint8_t *dst) {
+    const bool wide = wide_out(p);
+    const size_t bps = wide ? 2 : 1;
+    const int out_shift = p.bit_depth > 8 && p.shift == 0 ? 6 : 0;
+    const int vw = p.via_w, vh = p.via_h, vcw = (vw + 1) / 2, vch = (vh + 1) / 2;
+    const int ow = out_width(p), oh = out_height(p), ocw = (ow + 1) / 2, och = (oh + 1) / 2;
+    const uint8_t *via_u = via + static_cast<size_t>(vw) * vh * bps;
+    const uint8_t *via_v = via_u + static_cast<size_t>(vcw) * vch * bps;
+    uint8_t *u = dst + static_cast<size_t>(ow) * oh * bps, *v = u + static_cast<size_t>(ocw) * och * bps;
+    in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
+        scale_rows(via, vw * bps, bps, wide, 0, WIDEN_NONE, vw, vh, s.luma_h, s.luma_v, plane_rounding(p, oh, false),
+                   dst, ow, first, last, out_shift, scratch);
+        if (p.luma_only) return;
+        const PlaneRounding rounding = plane_rounding(p, oh, true);
+        scale_rows(via_u, vcw * bps, bps, wide, 0, WIDEN_NONE, vcw, vch, s.chroma_h, s.chroma_v, rounding, u, ocw,
+                   chroma_first, chroma_last, out_shift, scratch);
+        scale_rows(via_v, vcw * bps, bps, wide, 0, WIDEN_NONE, vcw, vch, s.chroma_h, s.chroma_v, rounding, v, ocw,
+                   chroma_first, chroma_last, out_shift, scratch);
+    });
+}
+
 // ----------------------------------------------------------------- decoder
 
 // A decoded picture held for the caller: libavcodec's frame, dav1d's or splot's picture.
@@ -386,7 +436,12 @@ struct Decoder : FrameQueue {
     Info info{};
     Engine engine = Engine::libavcodec;
     std::vector<unsigned char> extradata;  // AV1: the sequence header, before the first packet
-    PlaneScaler scaler;                    // when the pictures are scaled
+    PlaneScaler scaler;                    // when the pictures are scaled (in two steps: the first step's)
+    // A resolution test's two steps (two_steps): the first's Params (first_step), the second's filters, and the
+    // picture between them (scale_via)
+    Params step_one{};
+    PlaneScaler via_scaler;
+    std::vector<uint8_t> via;
     AVCodecContext *codec_context = nullptr;
 #ifdef __APPLE__
     AVBufferRef *hw_device = nullptr;      // VideoToolbox's, for Engine::videotoolbox
@@ -1429,7 +1484,7 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
 // VideoToolbox.
 static void *open_decoder(const Params *params, char *error, int error_size, bool videotoolbox) {
     std::string why;
-    if (!params_valid(*params) || !(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
+    if (!params_valid(*params, true) || !(videotoolbox ? decodes_with_videotoolbox(*params, why) : decodes(params->codec, why))) {
         copy_text(error, error_size, why.empty() ? "invalid decoder parameters" : why);
         return nullptr;
     }
@@ -1449,7 +1504,14 @@ static void *open_decoder(const Params *params, char *error, int error_size, boo
     d->info.chroma_format = 1;
     d->info.progressive = 1;
     d->info.decode_surfaces = params->pool;
-    if (is_scaled(d->params) && !prepare_scaler(d->params, d->scaler)) {
+    // In two steps, each step's filters, and the picture between them made once
+    const bool two = two_steps(d->params);
+    if (two) {
+        d->step_one = first_step(d->params);
+        d->via.resize(frame_bytes(d->step_one));
+    }
+    if (is_scaled(d->params) && !(prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
+                                  (!two || prepare_scaler(second_step(d->params), d->via_scaler)))) {
         copy_text(error, error_size, "so large a downscale is left to FFmpeg, which makes it in two steps");
         destroy(d);
         return nullptr;
@@ -1651,25 +1713,31 @@ Slot *held_slot(Decoder *d, int slot) {
 // its pool at once. Scaled in the download instead, on the caller's thread,
 // the scaling held up the scoring: 8 ms a picture for a 4K 10-bit HEVC
 // reference scaled to 1080p, which made the run slower than FFmpeg's pipe.
+// In two steps (two_steps), the first scales into d->via, which the second
+// scales into the slot once the decoder's picture is back in its pool.
 // False when the picture cannot be read (decoding has stopped).
 bool scale_ahead(Decoder *d, Slot &slot) {
     slot.scaled.resize(static_cast<size_t>(d->info.frame_bytes));
+    const bool two = two_steps(d->params);
+    const Params &p = two ? d->step_one : d->params;
+    uint8_t *out = two ? d->via.data() : slot.scaled.data();
     bool read = true;
     if (d->engine == Engine::videotoolbox) {
 #ifdef __APPLE__
         // VideoToolbox's NV12 or P010 planes, read where they are (videotoolbox_frames.h).
         const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
         read = planes.ok();
-        if (read) scale_frame(d->params, d->scaler, planes.y, planes.uv, planes.pitch, true, slot.scaled.data());
+        if (read) scale_frame(p, d->scaler, planes.y, planes.uv, planes.pitch, true, out);
 #endif
     } else {
         uint8_t *planes[3];
         ptrdiff_t pitches[3];
         picture_planes(d, slot, planes, pitches);
-        scale_planar(d->params, d->scaler, planes, pitches, slot.scaled.data());
+        scale_planar(p, d->scaler, planes, pitches, out);
     }
     release_picture(d, slot);
     if (!read) d->fail("a picture of VideoToolbox's could not be read");
+    if (read && two) scale_via(d->params, d->via_scaler, d->via.data(), slot.scaled.data());
     return read;
 }
 

@@ -27,9 +27,8 @@ constexpr std::array<Gap, 2> amd_gaps{{
     {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
     {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
-constexpr std::array<Gap, 2> apple_gaps{{
+constexpr std::array<Gap, 1> apple_gaps{{
     {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
-    {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
 }};
 
 constexpr std::array<GpuDecoder, 6> decoders{{
@@ -67,8 +66,12 @@ constexpr std::array<GpuDecoder, 6> decoders{{
      .ffmpeg_downloads = true,
      .library = "software_frames",
      .streams_share_no_memory = true,
+     .scales_in_two_steps = true,
      .gaps = apple_gaps},
-    {.name = software_decoder, .library = "software_frames", .streams_share_no_memory = true},
+    {.name = software_decoder,
+     .library = "software_frames",
+     .streams_share_no_memory = true,
+     .scales_in_two_steps = true},
     {.name = vvdec_decoder,
      .library = "vvdecvk_frames",
      .hand_over = HandOver::when_unscaled,
