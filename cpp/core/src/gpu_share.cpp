@@ -5,8 +5,12 @@
 #include <map>
 #include <set>
 
+#include <nlohmann/json.hpp>
+
 #include "vml/chroma_vmaf.h"
+#include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
+#include "vml/isolated.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_vulkan.h"
@@ -63,6 +67,13 @@ struct BoundShare {
 thread_local BoundShare bound_share;
 
 std::optional<std::uint64_t> vulkan_free_memory() {
+    // Read here (Vulkan's driver loading into this process) only once a GPU check, in a process of its own, has found
+    // Vulkan working on this GPU, as the scorers' processes use it: a driver unproven, unable, or crashing on its
+    // check is never loaded into the window. Unread (CUDA's VMAF beside no Vulkan Vship), the pass's fixed memory cap
+    // holds (gpu_memory_budget_mb).
+    if (isolation_program() && !vulkan_proven()) {
+        return std::nullopt;
+    }
     const std::optional<GpuMemory> memory = vulkan_memory(-1);
     if (!memory || memory->budget == 0) {
         return std::nullopt;
@@ -275,15 +286,32 @@ bool small_integrated_gpu(const CancelToken& cancel) {
     if (cancel.cancelled()) {
         throw Cancelled();
     }
+    // Vulkan cannot be loaded, lists nothing, or its check failed: the GPU's metrics share as on any GPU.
     bool small = false;
-    try {
-        const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
-        small = chosen && gpu_is_small_integrated(*chosen);
-    } catch (...) {
-        small = false;  // Vulkan cannot be loaded or lists nothing: the GPU's metrics share as on any GPU
+    if (isolation_program()) {
+        try {
+            const nlohmann::json answer =
+                run_gpu_check("gpu-kind", "the GPU kind check", nlohmann::json::object(), cancel);
+            small = answer.value("small_integrated", false);
+        } catch (const Cancelled&) {
+            throw;  // no answer kept
+        } catch (const std::exception&) {
+            small = false;  // a check that crashed or could not start (IsolatedCrashError, IsolatedError)
+        }
+    } else {
+        small = chosen_gpu_small_integrated().value_or(false);
     }
     answers.small_integrated[key] = small;
     return small;
+}
+
+std::optional<bool> chosen_gpu_small_integrated() {
+    try {
+        const std::optional<VulkanDevice> chosen = chosen_vulkan_device(vulkan_devices());
+        return chosen ? std::optional(gpu_is_small_integrated(*chosen)) : std::nullopt;
+    } catch (...) {
+        return std::nullopt;  // Vulkan cannot be loaded (VmafVulkanError) or fails to list
+    }
 }
 
 bool known_small_integrated_gpu() {

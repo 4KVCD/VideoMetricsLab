@@ -15,6 +15,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
 #include "vml/grain_feed.h"
 #include "vml/memory_fit.h"
 #include "vml/perceptual_cpu.h"
@@ -438,6 +439,9 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
             result = vship_pass_task(request, request_file.parent_path());
         } else if (task == "av2-probe") {
             result = av2_probe_task(request);
+        } else if (task == "gpu-kind") {
+            const std::optional<bool> small = chosen_gpu_small_integrated();
+            result = {{"available", small.has_value()}, {"small_integrated", small.value_or(false)}};
         } else if (task == "nvdec-probe") {
             result = {{"h264_10bit", nvidia_decodes_10bit_h264()}};
         } else if (task == "vship-probe") {

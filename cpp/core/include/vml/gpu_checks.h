@@ -22,7 +22,7 @@ namespace vml {
 std::filesystem::path gpu_checks_file();
 
 // Runs GPU check `task` ("vulkan-probe", "cuda-probe", "vmaf-v1-probe",
-// "vship-probe" or "nvdec-probe") with `request` in a process of its own, as run_isolated
+// "vship-probe", "nvdec-probe" or "gpu-kind") with `request` in a process of its own, as run_isolated
 // does, unless an answer saved at an earlier start on this PC as it is now
 // answers it; a pass is saved. `on_message` is given what the check's process
 // sends as it goes (run_isolated's). Throws what run_isolated throws, and
@@ -38,6 +38,12 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
 // The first request, which crashed, is then answered at the next start by the
 // answer the retry found, rather than crashing a check process at every start.
 nlohmann::json gpu_check_key(nlohmann::json pc, std::string_view task, nlohmann::json request);
+
+// That a GPU check found Vulkan working on the chosen GPU (the Vulkan VMAF probe; Vship's probe of a Vulkan build),
+// in a process of its own where one is started; and whether one has, in this process. Only then is Vulkan's driver
+// loaded into a process that starts its checks elsewhere (the GPU pass's free-memory read, gpu_share.cpp).
+void note_vulkan_proven();
+bool vulkan_proven();
 
 // Deletes every saved answer, so that the checks run again at the next start:
 // after a GPU fault in a run (the saved answer may be wrong now), and for

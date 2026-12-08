@@ -228,6 +228,9 @@ GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel) {
         probe.found_at = std::chrono::steady_clock::now();
         logger.info((probe.found->backend.empty() ? "VMAF on the GPU unavailable: " : "VMAF on the GPU: ") +
                     probe.found->text);
+        if (probe.found->backend == "vulkan") {
+            note_vulkan_proven();
+        }
     }
     return *probe.found;
 }

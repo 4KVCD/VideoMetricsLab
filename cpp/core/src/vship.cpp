@@ -894,6 +894,9 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
             app_log::write(app_log::Level::info, "vml.perceptual_vship",
                            vship_build_name(*device) + (vship_build_on_vulkan(device->build) ? " (Vulkan)" : "") +
                                " GPU: " + device->name);
+            if (vship_build_on_vulkan(device->build)) {
+                note_vulkan_proven();
+            }
         } else {
             app_log::write(app_log::Level::warning, "vml.perceptual_vship",
                            std::string(vship_build_label(build)) + " GPU unavailable: " + reason);

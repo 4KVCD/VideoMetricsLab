@@ -79,7 +79,13 @@ int gpu_run_capacity(bool more_at_once, bool small_integrated);
 
 // Whether the GPU the run's metrics run on (chosen_vulkan_device) is a small integrated one, asked once per chosen
 // GPU under `cancel` and kept. A GPU check (GpuChecks::gpu_kind): false where Vulkan lists no GPU or cannot be loaded.
+// Where a process of its own can be started (isolation_program), the GPUs are listed there, as by every GPU check:
+// Vulkan's drivers neither load into this process nor can end it, and the answer is kept across starts on this GPU
+// and driver (run_gpu_check).
 bool small_integrated_gpu(const CancelToken& cancel);
+// The listing itself, in this process: whether the chosen GPU is a small integrated one; none where Vulkan cannot be
+// loaded or lists no GPU. The "gpu-kind" check's (isolated.cpp).
+std::optional<bool> chosen_gpu_small_integrated();
 // Its kept answer for the chosen GPU, waiting for a check under way; false when it was never asked, so that a run
 // that asks no GPU check (unit tests) never lists the GPUs.
 bool known_small_integrated_gpu();
