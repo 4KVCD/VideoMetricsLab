@@ -316,13 +316,13 @@ void scale_planar(const Params &p, PlaneScaler &s, uint8_t *const plane[3], cons
     uint8_t *u = dst + static_cast<size_t>(ow) * oh * out_bps, *v = u + static_cast<size_t>(ocw) * och * out_bps;
     in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
         scale_rows(plane[0] + p.crop_y * pitch[0] + p.crop_x * bps, pitch[0], bps, wide, 0, plane_widen(p, false),
-                   p.crop_w, p.crop_h, s.luma_h, s.luma_v, simd_rows(p, oh, false), dst, ow, first, last, out_shift,
-                   scratch);
+                   p.crop_w, p.crop_h, s.luma_h, s.luma_v, plane_rounding(p, oh, false), dst, ow, first, last,
+                   out_shift, scratch);
         if (p.luma_only) return;
         for (int c = 1; c <= 2; c++) {
             scale_rows(plane[c] + (p.crop_y / 2) * pitch[c] + (p.crop_x / 2) * bps, pitch[c], bps, wide, 0,
-                       plane_widen(p, true), cw, ch, s.chroma_h, s.chroma_v, simd_rows(p, oh, true), c == 1 ? u : v,
-                       ocw, chroma_first, chroma_last, out_shift, scratch);
+                       plane_widen(p, true), cw, ch, s.chroma_h, s.chroma_v, plane_rounding(p, oh, true),
+                       c == 1 ? u : v, ocw, chroma_first, chroma_last, out_shift, scratch);
         }
     });
 }

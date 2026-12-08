@@ -7,11 +7,13 @@
 // FFmpeg 9's libswscale arithmetic (LGPL 2.1 or later; initFilter, the
 // hScale and yuv2planeX functions) for a 4:2:0 picture scaled to the same
 // format, as its x86 builds run it, which give the same pictures with any of
-// SSE2 to AVX2, or as its C code and arm64 builds do (their 8-bit column pass
-// rounds every row as simd_rows' last ones: no simd rows). Checked against ffmpeg.exe 9.0.1 (gyan.dev) on 15 sizes
-// (odd ones, width or height alone, up and down to 6x), 8 and 10 bits, all
-// four scalers: identical. Its scale filter scales chroma centred whatever
-// the video's chroma siting (checked on a left-sited HEVC picture), as here.
+// SSE2 to AVX2, or as its C code or its arm64 builds run it (PlaneRounding
+// says how the three differ). Checked against ffmpeg.exe 9.0.1 (gyan.dev)
+// on 15 sizes (odd ones, width or height alone, up and down to 6x), and
+// against Homebrew's arm64 ffmpeg 9.0.2 on the scale check's sizes; 8 and 10
+// bits, all four scalers: identical. Its scale filter scales chroma centred
+// whatever the video's chroma siting (checked on a left-sited HEVC picture),
+// as here.
 //
 // Each output sample is two passes, as swscale makes them: along the row
 // into a 15-bit intermediate, then down the column. The filters are
@@ -208,11 +210,34 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
     return out;
 }
 
-// The output rows of a plane that swscale's SSE/AVX column pass makes
-// (8-bit pictures): all but those it leaves to its C code, the picture's
-// last two luma rows and the chroma rows made with them. `luma_rows` is the
-// scaled picture's height.
+// The output rows of a plane that swscale's SIMD column pass makes (SSE/AVX
+// or NEON): all but those it leaves to its C code, the picture's last two
+// luma rows and the chroma rows made with them (swscale.c: dstY >= dst_h -
+// 2). `luma_rows` is the scaled picture's height.
 inline int simd_rows(int luma_rows, bool chroma) { return chroma ? (luma_rows - 1) / 2 : luma_rows - 2; }
+
+// How a build of FFmpeg rounds a plane's column pass: as its C code does,
+// but in the rows its SIMD code makes (the first `simd_rows`, simd_rows
+// above), which round otherwise on x86 at 8 bits (each tap's product's top
+// 16 bits, summed in 16 bits) and on arm64 (`arm64`) at 10 bits: each row's
+// last width % 8 samples, which its NEON code (ff_yuv2planeX_10_neon) leaves
+// to a scalar loop that reads the row pass's 16-bit samples as unsigned (a
+// negative one counts 65536 more). No rows: its C code's.
+struct PlaneRounding {
+    int simd_rows = 0;
+    bool arm64 = false;
+};
+
+// How the FFmpeg the app runs rounds the pictures it scales: as its x86
+// builds, its C code or its arm64 builds do (gpu_frames.cpp's scale check
+// finds which).
+enum Rounding { ROUNDING_X86 = 0, ROUNDING_C = 1, ROUNDING_ARM64 = 2 };
+
+// A plane's column-pass rounding (`rounding` a Rounding) where the
+// picture's luma is scaled to `luma_rows` rows.
+inline PlaneRounding plane_rounding(int rounding, int luma_rows, bool chroma) {
+    return {rounding == ROUNDING_C ? 0 : simd_rows(luma_rows, chroma), rounding == ROUNDING_ARM64};
+}
 
 // The CPU scaler's working memory, kept between pictures.
 struct ScaleScratch {
@@ -325,11 +350,13 @@ inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shi
 // The column pass for one output row, from `taps` rows of the row pass
 // (`rows[k]` the k-th) weighted by `weight`, as swscale writes it: 8-bit
 // through its SSE/AVX code (`simd`: each product's top 16 bits, summed in 16
-// bits, with its rounding) or its C code, or 10-bit. The sums are made along
-// the row, one tap at a time, which compilers vectorise; the 16-bit sums wrap
-// as swscale's do, which the order of the taps does not change.
+// bits, with its rounding) or its C code, or 10-bit, the last ow % 8 samples
+// as arm64's scalar loop sums them where `neon_tail` (PlaneRounding). The
+// sums are made along the row, one tap at a time, which compilers vectorise;
+// the 16-bit sums wrap as swscale's do, which the order of the taps does not
+// change.
 inline void column_pass(const int16_t *const *rows, const int16_t *weight, int taps, int ow, bool ten_bit, bool simd,
-                        int out_shift, uint8_t *out, ScaleScratch &scratch) {
+                        bool neon_tail, int out_shift, uint8_t *out, ScaleScratch &scratch) {
     if (taps == 1) {
         const int16_t *row = rows[0];
         for (int x = 0; x < ow; x++) {
@@ -357,7 +384,13 @@ inline void column_pass(const int16_t *const *rows, const int16_t *weight, int t
         for (int x = 0; x < ow; x++) sums[x] += row[x] * w;
     }
     if (ten_bit) {
-        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 17, 0, 1023), true, out_shift);
+        const int tail = neon_tail ? ow - ow % 8 : ow;
+        for (int x = 0; x < tail; x++) put_sample(out, x, std::clamp(sums[x] >> 17, 0, 1023), true, out_shift);
+        for (int x = tail; x < ow; x++) {  // 64-bit sums, which unsigned samples need
+            int64_t sum = 1 << 16;
+            for (int k = 0; k < taps; k++) sum += static_cast<int64_t>(static_cast<uint16_t>(rows[k][x])) * weight[k];
+            put_sample(out, x, static_cast<int>(std::clamp<int64_t>(sum >> 17, 0, 1023)), true, out_shift);
+        }
     } else {
         for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 19, 0, 255), false, out_shift);
     }
@@ -367,13 +400,13 @@ inline void column_pass(const int16_t *const *rows, const int16_t *weight, int t
 // by `in_shift`), `step` bytes apart in rows `pitch` bytes apart, `w` x `h`,
 // 8-bit ones widened first as `widen` says, to `out` (`ow` x `oh`, packed),
 // shifted left by `out_shift`; 8- or 16-bit samples as the scale is (10-bit
-// for 16-bit or widened input). `simd` is simd_rows for the plane. Only
+// for 16-bit or widened input), its column pass rounded as `rounding` says. Only
 // output rows `first` to `last` (not included) are made, from the input rows
 // they read: bands of a plane may be scaled side by side, each with its own
 // `scratch`, into pictures identical to the whole plane's.
 inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
-                       int h, const Filter &fh, const Filter &fv, int simd, uint8_t *out, int ow, int first, int last,
-                       int out_shift, ScaleScratch &scratch) {
+                       int h, const Filter &fh, const Filter &fv, PlaneRounding rounding, uint8_t *out, int ow,
+                       int first, int last, int out_shift, ScaleScratch &scratch) {
     if (first >= last) return;
     const bool ten_bit = in_wide || widen != WIDEN_NONE;
     const auto input_row = [&fv, h](int y, int k) { return std::min(fv.starts[y] + k, h - 1); };
@@ -401,14 +434,15 @@ inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wid
         for (int k = 0; k < fv.taps; k++) {
             scratch.taps[k] = scratch.rows.data() + static_cast<size_t>(input_row(y, k) - top) * ow;
         }
+        const bool simd = y < rounding.simd_rows;
         column_pass(scratch.taps.data(), fv.weights.data() + static_cast<size_t>(y) * fv.taps, fv.taps, ow, ten_bit,
-                    y < simd, out_shift, out + y * out_pitch, scratch);
+                    simd && !rounding.arm64, simd && rounding.arm64, out_shift, out + y * out_pitch, scratch);
     }
 }
 
 // scale_rows for every row of the plane (`oh` of them).
 inline void scale_plane(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
-                        int h, const Filter &fh, const Filter &fv, int simd, uint8_t *out, int ow, int oh,
-                        int out_shift, ScaleScratch &scratch) {
-    scale_rows(in, pitch, step, in_wide, in_shift, widen, w, h, fh, fv, simd, out, ow, 0, oh, out_shift, scratch);
+                        int h, const Filter &fh, const Filter &fv, PlaneRounding rounding, uint8_t *out, int ow,
+                        int oh, int out_shift, ScaleScratch &scratch) {
+    scale_rows(in, pitch, step, in_wide, in_shift, widen, w, h, fh, fv, rounding, out, ow, 0, oh, out_shift, scratch);
 }

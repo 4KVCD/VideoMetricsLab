@@ -22,11 +22,15 @@ int16_t reference_row_sum(int64_t sum, bool ten_bit) {
 }
 
 template <typename Value>
-int reference_column_sample(const int16_t* weights, int taps, Value value, bool ten_bit, bool simd) {
+int reference_column_sample(const int16_t* weights, int taps, Value value, bool ten_bit, bool simd, bool unsigned_sum) {
     if (ten_bit) {
         int result;
         if (taps == 1) {
             result = (value(0) + 16) >> 5;
+        } else if (unsigned_sum) {
+            int64_t sum = 1 << 16;
+            for (int k = 0; k < taps; k++) sum += static_cast<int64_t>(static_cast<uint16_t>(value(k))) * weights[k];
+            result = static_cast<int>(std::clamp<int64_t>(sum >> 17, 0, 1023));
         } else {
             int sum = 1 << 16;
             for (int k = 0; k < taps; k++) sum += value(k) * weights[k];
@@ -51,7 +55,8 @@ int reference_column_sample(const int16_t* weights, int taps, Value value, bool 
 
 // scale_plane's arguments, as the scaler takes them.
 void reference_scale_plane(const uint8_t* in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
-                           int h, const Filter& fh, const Filter& fv, int simd, uint8_t* out, int ow, int oh) {
+                           int h, const Filter& fh, const Filter& fv, PlaneRounding rounding, uint8_t* out, int ow,
+                           int oh) {
     const bool ten_bit = in_wide || widen != WIDEN_NONE;
     std::vector<int16_t> rows(static_cast<size_t>(ow) * h);
     for (int y = 0; y < h; y++) {
@@ -81,7 +86,8 @@ void reference_scale_plane(const uint8_t* in, size_t pitch, size_t step, bool in
             auto value = [&](int k) {
                 return static_cast<int>(rows[static_cast<size_t>(std::min(fv.starts[y] + k, h - 1)) * ow + x]);
             };
-            const int sample = reference_column_sample(weight, fv.taps, value, ten_bit, y < simd);
+            const bool simd = y < rounding.simd_rows, tail = simd && rounding.arm64 && x >= ow - ow % 8;
+            const int sample = reference_column_sample(weight, fv.taps, value, ten_bit, simd && !rounding.arm64, tail);
             const size_t i = static_cast<size_t>(y) * ow + x;
             if (ten_bit) {
                 const auto wide = static_cast<uint16_t>(sample);
@@ -102,10 +108,12 @@ constexpr int sizes[][4] = {{96, 64, 150, 100}, {96, 64, 52, 34}, {96, 64, 40, 2
 }  // namespace
 
 // Every scaler, 8-bit samples as they are, widened both ways, and 16-bit
-// ones with and without the shift; planar and interleaved (chroma) rows; the
-// SIMD rounding's rows and none (an FFmpeg rounding as its C code does).
+// ones with and without the shift; planar and interleaved (chroma) rows;
+// each FFmpeg build's rounding (8-bit: x86's SIMD rows and none, as its C
+// code rounds; 10-bit: the C code's and arm64's, which must differ somewhere).
 TEST(ScaleFilter, ScalesAsThePlainArithmetic) {
     std::mt19937 random(7);
+    bool roundings_differ = false;
     for (const auto& [w, h, ow, oh] : sizes) {
         for (int scaler = SCALER_BILINEAR; scaler <= SCALER_SPLINE; ++scaler) {
             const Filter fh = plane_filter(w, ow, scaler, false), fv = plane_filter(h, oh, scaler, true);
@@ -124,28 +132,36 @@ TEST(ScaleFilter, ScalesAsThePlainArithmetic) {
                         std::memcpy(&in[i], &value, std::min<size_t>(2, in.size() - i));
                     }
                     const size_t out_bytes = static_cast<size_t>(ow) * oh * (ten_bit ? 2 : 1);
-                    for (const int simd : {simd_rows(oh, false), 0}) {
+                    // The builds that round otherwise at this depth.
+                    const Rounding builds[2] = {ten_bit ? ROUNDING_C : ROUNDING_X86,
+                                                ten_bit ? ROUNDING_ARM64 : ROUNDING_C};
+                    std::vector<uint8_t> first;
+                    for (const Rounding build : builds) {
+                        const PlaneRounding rounding = plane_rounding(build, oh, false);
                         std::vector<uint8_t> ours(out_bytes), theirs(out_bytes);
                         ScaleScratch scratch;
-                        scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd, ours.data(),
-                                    ow, oh, 0, scratch);
-                        reference_scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd,
+                        scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
+                                    ours.data(), ow, oh, 0, scratch);
+                        reference_scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
                                               theirs.data(), ow, oh);
                         ASSERT_EQ(ours, theirs) << w << "x" << h << " to " << ow << "x" << oh << ", scaler " << scaler
-                                                << ", mode " << mode << ", interleaved " << interleaved << ", simd rows "
-                                                << simd;
+                                                << ", mode " << mode << ", interleaved " << interleaved << ", build "
+                                                << build;
                         // In 3 bands, each with its own scratch, as the decoders' threads scale.
                         std::vector<uint8_t> banded(out_bytes);
                         for (int band = 0; band < 3; ++band) {
                             ScaleScratch own;
-                            scale_rows(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd,
+                            scale_rows(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, rounding,
                                        banded.data(), ow, band_start(oh, 3, band), band_start(oh, 3, band + 1), 0,
                                        own);
                         }
                         ASSERT_EQ(banded, theirs) << w << "x" << h << " to " << ow << "x" << oh << " in bands";
+                        if (ten_bit && build == ROUNDING_ARM64) roundings_differ |= ours != first;
+                        first = std::move(ours);
                     }
                 }
             }
         }
     }
+    EXPECT_TRUE(roundings_differ) << "no picture had a negative row-pass sample in arm64's tail";
 }

@@ -74,16 +74,16 @@ struct Params {
     int film_grain_kinds;  // what grain the stream describes: GrainKind bits (grain/grain_decoding.h)
     int via_w, via_h;    // NVIDIA: the crop scaled to this size first, then that to out_w x out_h, as a
                          // resolution test's two scale filters do (0: one step); refused elsewhere
-    int c_rounding;      // 1: scaled 8-bit pictures rounded as swscale's C code rounds every row, as the
-                         // FFmpeg the app runs scales (its arm64 builds); 0: as its x86 SIMD code does
+    int rounding;        // Rounding (scale_filter.h): scaled pictures rounded as the FFmpeg the app runs
+                         // rounds them
 };
 
 // The Params layout and the library calls this library was built with. The
 // app refuses a library of another: it would read the fields given as other
 // ones (one built before the film grain fields would leave them unread). 3:
 // nvf_set_libraries takes dav2d (now splot), and CODEC_AV2. 4: via_w and
-// via_h. 5: c_rounding.
-#define NVF_PARAMS_VERSION 5
+// via_h. 5: c_rounding. 6: rounding (c_rounding, and arm64's).
+#define NVF_PARAMS_VERSION 6
 NVF_API int nvf_params_version() { return NVF_PARAMS_VERSION; }
 
 // `text` into the caller's buffer `out` of `size` bytes (nvf_open's and
@@ -296,11 +296,16 @@ inline int plane_widen(const Params &p, bool chroma) {
     return !p.widen ? WIDEN_NONE : p.widen == 2 && !chroma ? WIDEN_REPEAT : WIDEN_SHIFT;
 }
 
-// The rows of a plane scaled with swscale's SSE/AVX rounding (simd_rows):
-// none where the FFmpeg the app runs rounds every row as its C code does
-// (Params::c_rounding).
+// How a plane's column pass is rounded (PlaneRounding), as the FFmpeg the
+// app runs rounds it (Params::rounding).
+inline PlaneRounding plane_rounding(const Params &p, int luma_rows, bool chroma) {
+    return plane_rounding(p.rounding, luma_rows, chroma);
+}
+
+// The rows of a plane scaled with x86's SSE/AVX rounding, for the GPUs'
+// scalers, which round as FFmpeg's x86 builds or its C code do.
 inline int simd_rows(const Params &p, int luma_rows, bool chroma) {
-    return p.c_rounding ? 0 : simd_rows(luma_rows, chroma);
+    return p.rounding == ROUNDING_X86 ? simd_rows(luma_rows, chroma) : 0;
 }
 
 // convert_frame, scaled to the output size on the way, as NVIDIA's decoder
@@ -315,14 +320,15 @@ inline void scale_frame(const Params &p, PlaneScaler &s, const uint8_t *y, const
     const uint8_t *luma = y + p.crop_y * pitch + p.crop_x * bps;
     const uint8_t *chroma = uv + (p.crop_y / 2) * pitch + p.crop_x * bps;
     uint8_t *u = dst + static_cast<size_t>(ow) * oh * out_bps, *v = u + static_cast<size_t>(ocw) * och * out_bps;
-    const int widen = plane_widen(p, true), simd = simd_rows(p, oh, true);
+    const int widen = plane_widen(p, true);
+    const PlaneRounding rounding = plane_rounding(p, oh, true);
     in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
         scale_rows(luma, pitch, bps, wide, in_shift, plane_widen(p, false), p.crop_w, p.crop_h, s.luma_h, s.luma_v,
-                   simd_rows(p, oh, false), dst, ow, first, last, out_shift, scratch);
+                   plane_rounding(p, oh, false), dst, ow, first, last, out_shift, scratch);
         if (p.luma_only) return;
-        scale_rows(chroma, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, u, ocw,
+        scale_rows(chroma, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, rounding, u, ocw,
                    chroma_first, chroma_last, out_shift, scratch);
-        scale_rows(chroma + bps, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, v, ocw,
-                   chroma_first, chroma_last, out_shift, scratch);
+        scale_rows(chroma + bps, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, rounding, v,
+                   ocw, chroma_first, chroma_last, out_shift, scratch);
     });
 }
