@@ -862,14 +862,14 @@ bool scale_step(Decoder *d, const Decoder::StepFilters &f, const StepInput &in, 
     const unsigned luma_widen = in.decoded ? plane_widen(p, false) : WIDEN_NONE;
     const unsigned chroma_widen = in.decoded ? plane_widen(p, true) : WIDEN_NONE;
     if (!scale(d, in, in.y, in.luma_pitch, in.luma_step, in.w, in.h, dst, ow, oh, out_shift, f.luma_h, f.luma_v,
-               luma_widen, simd_rows(oh, false))) {
+               luma_widen, simd_rows(p, oh, false))) {
         return false;
     }
     if (p.luma_only) return true;
     const size_t out_bps = wide_out(p) ? 2 : 1;
     const unsigned cw = (in.w + 1) / 2, ch = (in.h + 1) / 2, ocw = (ow + 1) / 2, och = (oh + 1) / 2;
     const CUdeviceptr u = dst + static_cast<size_t>(ow) * oh * out_bps, v = u + static_cast<size_t>(ocw) * och * out_bps;
-    const int simd = simd_rows(oh, true);
+    const int simd = simd_rows(p, oh, true);
     return scale(d, in, in.u, in.chroma_pitch, in.chroma_step, cw, ch, u, ocw, och, out_shift, f.chroma_h,
                  f.chroma_v, chroma_widen, simd)
            && scale(d, in, in.v, in.chroma_pitch, in.chroma_step, cw, ch, v, ocw, och, out_shift, f.chroma_h,

@@ -571,10 +571,10 @@ TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
 
 // A video scored with H.274's film grain, which only the software decoder
 // adds as it should, is decoded by it alone, which then also decodes it as
-// a raw stream and scales it: FFmpeg could not decode it instead. Every VVC
-// video's raw stream is decoded by VVdeC too; another codec's is left to
-// FFmpeg, and so is scaling.
-TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreamsAndScales) {
+// a raw stream: FFmpeg could not decode it instead. Every VVC video's raw
+// stream is decoded by VVdeC too; another codec's is left to FFmpeg. The
+// software decoder scales every video it decodes, grain or not.
+TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreams) {
     VideoInfo info;
     info.path = "encode.266";
     info.format_name = "vvc";
@@ -593,23 +593,20 @@ TEST(GpuFrames, OnlyTheSoftwareDecoderAddsH274GrainAndThenDecodesRawStreamsAndSc
     EXPECT_TRUE(raw_without.untimed);
     EXPECT_EQ(raw_without.film_grain, 0);
     info.format_name = "matroska,webm";
-    const std::string not_scaled = "the software decoder does not scale; FFmpeg scales it";
     const DecodePlan without = plan_decode(info, std::nullopt, 0, false, std::pair(1280, 720));
     EXPECT_FALSE(without.software_only || without.untimed);
-    // Scaled by FFmpeg as before (VVdeC's pictures fed to it: grain_feed.h).
-    EXPECT_EQ(decoder_supports(0, without, software_decoder).second, not_scaled);
+    const auto refused_for_scaling = [](const DecodePlan& plan) {
+        return decoder_supports(0, plan, software_decoder).second.find("scale") != std::string::npos;
+    };
+    EXPECT_FALSE(refused_for_scaling(without));
     info.with_film_grain = true;
-    EXPECT_NE(decoder_supports(0, plan_decode(info, std::nullopt, 0, false, std::pair(1280, 720)), software_decoder)
-                  .second,
-              not_scaled);
-    // HEVC: its raw stream decoded and its scaling made by FFmpeg.
+    EXPECT_FALSE(refused_for_scaling(plan_decode(info, std::nullopt, 0, false, std::pair(1280, 720))));
+    // HEVC: its raw stream left to FFmpeg.
     VideoInfo hevc = info;
     hevc.codec_name = "hevc";
     hevc.film_grain.reset();
     hevc.with_film_grain.reset();
-    EXPECT_EQ(decoder_supports(0, plan_decode(hevc, std::nullopt, 0, false, std::pair(1280, 720)), software_decoder)
-                  .second,
-              not_scaled);
+    EXPECT_FALSE(refused_for_scaling(plan_decode(hevc, std::nullopt, 0, false, std::pair(1280, 720))));
     hevc.path = "encode.hevc";
     hevc.format_name = "hevc";
     EXPECT_THROW(plan_decode(hevc, std::nullopt), GpuDecodeUnavailableError);

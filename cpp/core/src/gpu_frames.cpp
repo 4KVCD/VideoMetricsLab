@@ -158,33 +158,50 @@ const app_log::Logger logger("vml.gpu_frames");
 // ------------------------------------------------------------------ scaling
 
 // The scale check's picture, and the sizes it is scaled to: up (the widest)
-// and down. All even, so their chroma planes stack whole.
+// and down. Each makes bicubic row filters of another tap count (4, 8, 12),
+// the counts FFmpeg's arm64 builds pick their row code by. All even, so
+// their chroma planes stack whole.
 constexpr int check_width = 96, check_height = 64;
-constexpr std::array<std::pair<int, int>, 2> check_sizes{{{150, 100}, {52, 34}}};
+constexpr std::array<std::pair<int, int>, 3> check_sizes{{{150, 100}, {52, 34}, {40, 26}}};
 constexpr int stack_width = check_sizes[0].first;
-constexpr int stack_height = check_height + check_sizes[0].second + check_sizes[1].second;
+constexpr int stack_height = check_height + check_sizes[0].second + check_sizes[1].second + check_sizes[2].second;
 
-// Whether `ffmpeg`'s scale filter scales FFmpeg's own made-up 4:2:0 picture
-// at `depth` bits as the decoders' scaler does: the picture and both scaled
-// ones come in one frame from FFmpeg, one above the other, each padded to
-// the widest. The picture is left-sited, as H.264's and HEVC's are by
-// default: FFmpeg 9's scale filter scales chroma centred whatever the siting
-// (it sets each picture's to its in_chroma_loc option, unspecified), as the
-// decoders do, while an FFmpeg that kept the siting would scale it otherwise
-// and fail. `why` says how they differ.
-bool scale_check(const std::string& ffmpeg, const std::string& algorithm, int depth, std::string& why) {
+// How swscale rounds a scaled 8-bit picture's column pass, which depends on
+// how FFmpeg was built: its x86 SIMD code rounds each tap's product on all
+// but the last rows (simd_rows), its C code, and its arm64 code, which
+// gives the C code's pictures, round once on every row. (10-bit pictures
+// are rounded alike by all.)
+enum class ColumnRounding { x86_simd, c };
+
+// FFmpeg's own made-up 4:2:0 picture at `depth` bits and the check sizes'
+// scales of it, as `ffmpeg`'s scale filter makes them, in one frame, one
+// above the other, each padded to the widest; nothing if FFmpeg did not
+// make it (`why` says why). The picture is left-sited, as H.264's and
+// HEVC's are by default: FFmpeg 9's scale filter scales chroma centred
+// whatever the siting (it sets each picture's to its in_chroma_loc option,
+// unspecified), as the decoders do, while an FFmpeg that kept the siting
+// would scale it otherwise and fail the check.
+std::optional<std::string> check_picture(const std::string& ffmpeg, const std::string& algorithm, int depth,
+                                         std::string& why) {
     const std::string format = depth > 8 ? "yuv420p10le" : "yuv420p";
     const std::string top = std::to_string(1 << depth);  // every value, with hard steps between them
     const auto size = [](int width, int height) { return std::to_string(width) + ":" + std::to_string(height); };
-    const auto [up_w, up_h] = check_sizes[0];
-    const auto [down_w, down_h] = check_sizes[1];
     const std::string flags = ":flags=" + algorithm;
-    const std::string graph =
+    std::string graph =
         "color=c=black:s=" + std::to_string(check_width) + "x" + std::to_string(check_height) + ":r=1:d=1,format=" +
         format + ",geq=lum='mod(X*X*7+Y*13+X*Y*3," + top + ")':cb='mod(X*29+Y*Y*5," + top + ")':cr='mod((X+Y)*(X+3)," +
-        top + ")',setparams=chroma_location=left,split=3[in][a][b];[a]scale=" + size(up_w, up_h) + flags +
-        "[up];[b]scale=" + size(down_w, down_h) + flags + "[down];[in]pad=" + size(stack_width, check_height) +
-        "[in2];[down]pad=" + size(stack_width, down_h) + "[down2];[in2][up][down2]vstack=3[out]";
+        top + ")',setparams=chroma_location=left,split=" + std::to_string(check_sizes.size() + 1) + "[in]";
+    std::string stack = "[in]pad=" + size(stack_width, check_height) + "[in2];";
+    std::string stacked = "[in2]";
+    for (std::size_t i = 0; i < check_sizes.size(); ++i) {
+        const auto [width, height] = check_sizes[i];
+        const std::string name = "s" + std::to_string(i);
+        graph += "[" + name + "]";
+        stack += "[" + name + "]scale=" + size(width, height) + flags + ",pad=" + size(stack_width, height) + "[" +
+                 name + "p];";
+        stacked += "[" + name + "p]";
+    }
+    graph += ";" + stack + stacked + "vstack=" + std::to_string(check_sizes.size() + 1) + "[out]";
     // The picture as the bytes FFmpeg writes (run_program reads lines), read
     // on a thread of its own, as run_program reads.
     platform::ChildProcess child = platform::ChildProcess::start(
@@ -197,14 +214,24 @@ bool scale_check(const std::string& ffmpeg, const std::string& algorithm, int de
     }
     const int exit_code = child.wait();
     reader.join();
-    const std::size_t sample = bytes_per_sample(depth);
-    const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * sample;
+    const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * bytes_per_sample(depth);
     if (exit_code != 0 || made.size() != luma * 3 / 2) {
         why = "FFmpeg did not make the check's picture (" + std::to_string(made.size()) + " bytes, exit code " +
               platform::exit_code_text(exit_code) + "): " + repeatable_ffmpeg_text(child.standard_error());
-        return false;
+        return std::nullopt;
     }
+    return made;
+}
+
+// Whether `made`, check_picture's frame at `depth` bits, holds the pictures
+// the decoders' scaler makes with `algorithm`, rounding 8-bit ones as
+// `rounding` says. `why` says where they first differ.
+bool scaled_as_decoders(const std::string& made, const std::string& algorithm, int depth, ColumnRounding rounding,
+                        std::string& why) {
+    const std::size_t sample = bytes_per_sample(depth);
+    const std::size_t luma = static_cast<std::size_t>(stack_width) * stack_height * sample;
     const auto* frame = reinterpret_cast<const std::uint8_t*>(made.data());
+    const int scaler = scaler_number(algorithm);
     for (int plane = 0; plane < 3; ++plane) {
         const bool chroma = plane > 0;
         const int sub = chroma ? 1 : 0;
@@ -214,12 +241,12 @@ bool scale_check(const std::string& ffmpeg, const std::string& algorithm, int de
         int row = height;
         for (const auto& [out_w, out_h] : check_sizes) {
             const int ow = (out_w + sub) >> sub, oh = (out_h + sub) >> sub;
-            const int scaler = scaler_number(algorithm);
             const Filter along = plane_filter(width, ow, scaler, false), down = plane_filter(height, oh, scaler, true);
             std::vector<std::uint8_t> ours(static_cast<std::size_t>(ow) * oh * sample);
             ScaleScratch scratch;
-            scale_plane(start, pitch, sample, depth > 8, 0, WIDEN_NONE, width, height, along, down,
-                        simd_rows(out_h, chroma), ours.data(), ow, oh, 0, scratch);
+            const int simd = rounding == ColumnRounding::x86_simd ? simd_rows(out_h, chroma) : 0;
+            scale_plane(start, pitch, sample, depth > 8, 0, WIDEN_NONE, width, height, along, down, simd, ours.data(), ow,
+                        oh, 0, scratch);
             for (int y = 0; y < oh; ++y) {
                 const std::uint8_t* theirs = start + static_cast<std::size_t>(row + y) * pitch;
                 if (std::memcmp(theirs, ours.data() + static_cast<std::size_t>(y) * ow * sample, ow * sample) != 0) {
@@ -234,35 +261,51 @@ bool scale_check(const std::string& ffmpeg, const std::string& algorithm, int de
     return true;
 }
 
-// Whether `ffmpeg`'s scale filter gives the pictures the decoders give when
+// How `ffmpeg`'s scale filter rounds the pictures the decoders give when
 // they scale with `algorithm` (native/scale/scale_filter.h: swscale's own
-// arithmetic, as FFmpeg 9's x86 builds run it). Another FFmpeg's may not,
-// say one built without its assembly or a later version whose scaler
-// changed; FFmpeg then scales. Found once for each FFmpeg and algorithm, at
-// 8 and 10 bits.
-bool scales_as_ffmpeg(const std::string& ffmpeg, const std::string& algorithm) {
+// arithmetic, as FFmpeg 9's x86 builds and its C code run it); nothing where
+// it scales otherwise, say a later version whose scaler changed: FFmpeg then
+// scales. Found once for each FFmpeg and algorithm, at 8 and 10 bits.
+std::optional<ColumnRounding> ffmpeg_column_rounding(const std::string& ffmpeg, const std::string& algorithm) {
     static std::mutex mutex;
-    static std::map<std::pair<std::string, std::string>, bool> found;
+    static std::map<std::pair<std::string, std::string>, std::optional<ColumnRounding>> found;
     const std::lock_guard<std::mutex> lock(mutex);
     const auto key = std::pair(ffmpeg, algorithm);
     if (const auto known = found.find(key); known != found.end()) {
         return known->second;
     }
     std::string why;
-    bool same = false;
+    std::optional<ColumnRounding> rounding;
     try {
-        same = scale_check(ffmpeg, algorithm, 8, why) && scale_check(ffmpeg, algorithm, 10, why);
+        if (const std::optional<std::string> eight = check_picture(ffmpeg, algorithm, 8, why)) {
+            std::string why_not_c;
+            if (scaled_as_decoders(*eight, algorithm, 8, ColumnRounding::x86_simd, why)) {
+                rounding = ColumnRounding::x86_simd;
+            } else if (scaled_as_decoders(*eight, algorithm, 8, ColumnRounding::c, why_not_c)) {
+                rounding = ColumnRounding::c;
+            }
+        }
+        if (rounding) {
+            const std::optional<std::string> ten = check_picture(ffmpeg, algorithm, 10, why);
+            if (!ten || !scaled_as_decoders(*ten, algorithm, 10, *rounding, why)) {
+                rounding.reset();
+            }
+        }
     } catch (const platform::ProcessError& error) {
+        rounding.reset();
         why = error.what();
     }
-    if (same) {
+    if (rounding == ColumnRounding::x86_simd) {
         logger.info("The decoders scale as this FFmpeg's scale filter does (" + algorithm + ")");
+    } else if (rounding == ColumnRounding::c) {
+        logger.info("The decoders scale as this FFmpeg's scale filter does (" + algorithm +
+                    ", 8-bit pictures rounded as swscale's C code rounds them)");
     } else {
         logger.warning("This FFmpeg's scale filter scales differently from the decoders (" + algorithm + ": " + why +
                        "), so it scales the videos the decoders would");
     }
-    found.emplace(key, same);
-    return same;
+    found.emplace(key, rounding);
+    return rounding;
 }
 
 // ------------------------------------------------------------------ binding
@@ -294,11 +337,12 @@ struct NativeParams {
     int film_grain_kinds;
     int via_w;
     int via_h;
+    int c_rounding;
 };
 // The layout above, and nvf_set_libraries with an AV2 decoder: a library
 // that says another is refused (DecoderLibrary). (A software decoder built
 // for dav2d, given splot, refuses AV2 videos: it finds no dav2d_ functions.)
-constexpr int native_params_version = 4;
+constexpr int native_params_version = 5;
 
 // A function of `library` that some builds of it lack: nullptr where it has
 // none.
@@ -519,10 +563,11 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
     return *loaded.emplace(std::string(backend), std::move(library)).first->second;
 }
 
-// The plan as the decoder libraries take it; `handover` asks AMD's decoder
-// to keep its pictures on the GPU (NVIDIA's always does).
-NativeParams native_params(const DecodePlan& plan, int device, int pool, const std::vector<unsigned char>& extradata,
-                           bool handover = false) {
+// The plan as the decoder libraries take it, `rounding` how the FFmpeg the
+// app runs rounds a scaled picture; `handover` asks AMD's decoder to keep
+// its pictures on the GPU (NVIDIA's always does).
+NativeParams native_params(const DecodePlan& plan, ColumnRounding rounding, int device, int pool,
+                           const std::vector<unsigned char>& extradata, bool handover = false) {
     const auto [out_w, out_h] = plan.output_size();
     return NativeParams{device,
                         find_codec(plan.codec)->number,
@@ -547,7 +592,8 @@ NativeParams native_params(const DecodePlan& plan, int device, int pool, const s
                         plan.film_grain,
                         static_cast<int>(plan.film_grain_kinds),
                         plan.via_w,
-                        plan.via_h};
+                        plan.via_h,
+                        rounding == ColumnRounding::c ? 1 : 0};
 }
 
 // Closes a decoder on a thread of its own, waited for only so long: a close
@@ -1455,11 +1501,6 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
     if (plan.software_only && backend != software_decoder && backend != vvdec_decoder) {
         return {false, "only VideoMetricsLab's VVC decoders add the H.274 film grain the video is scored with"};
     }
-    if (backend == software_decoder && plan.scaled() && !plan.software_only) {
-        // On the caller's one thread it is slower than FFmpeg's scaling. (A
-        // VVC video is then fed to FFmpeg by VVdeC, unscaled: grain_feed.h.)
-        return {false, "the software decoder does not scale; FFmpeg scales it"};
-    }
     if (plan.via_w > 0 && !gpu_decoder(backend).scales_in_two_steps) {
         return {false, "only NVIDIA's decoder scales in two steps; FFmpeg scales it"};
     }
@@ -1541,7 +1582,7 @@ std::optional<std::string> scaling_refusal(const DecodePlan& plan, const std::st
             }
         }
     }
-    if (!scales_as_ffmpeg(ffmpeg, plan.scaler)) {
+    if (!ffmpeg_column_rounding(ffmpeg, plan.scaler)) {
         return "this FFmpeg's scale filter scales differently from the decoders";
     }
     return std::nullopt;
@@ -2640,6 +2681,10 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     if (const std::optional<std::string> refusal = scaling_refusal(plan, ffmpeg)) {
         throw GpuDecodeUnavailableError(*refusal);
     }
+    // Known by now for a scaled plan (scaling_refusal); unused for the rest.
+    const ColumnRounding rounding =
+        plan.scaled() ? ffmpeg_column_rounding(ffmpeg, plan.scaler).value_or(ColumnRounding::x86_simd)
+                      : ColumnRounding::x86_simd;
     state.library = &load_decoder(backend);
     // Windows' decoder below is tried for the AMD backend: both take the same adapter.
     device = decoder_device(backend, device);
@@ -2679,7 +2724,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         // AV1's come with Windows' video extensions), AMF's is.
         try {
             const DecoderLibrary& windows = load_decoder(media_foundation_decoder);
-            state.handle = state.open(windows, native_params(plan, device, pool, state.configuration, true), said);
+            state.handle = state.open(windows, native_params(plan, rounding, device, pool, state.configuration, true), said);
             if (state.handle != nullptr) {
                 state.library = &windows;
             } else {
@@ -2699,7 +2744,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         state.handover = false;
     }
     if (state.handover && backend != nvidia_decoder && state.handle == nullptr) {
-        state.handle = state.open(*state.library, native_params(plan, device, pool, state.configuration, true), said);
+        state.handle = state.open(*state.library, native_params(plan, rounding, device, pool, state.configuration, true), said);
         if (state.handle == nullptr && backend == vvdec_decoder) {
             // It has no system-memory route: its own reason, not a second open's refusal
             throw GpuDecodeUnavailableError(said.empty() ? state.decoder + " could not start" : said);
@@ -2710,7 +2755,7 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
         }
     }
     if (state.handle == nullptr) {
-        state.handle = state.open(*state.library, native_params(plan, device, pool, state.configuration), said);
+        state.handle = state.open(*state.library, native_params(plan, rounding, device, pool, state.configuration), said);
     }
     if (state.handle == nullptr) {
         throw GpuDecodeUnavailableError(said.empty() ? state.decoder + " could not start" : said);

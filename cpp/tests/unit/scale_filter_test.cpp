@@ -1,0 +1,151 @@
+// The decoders' CPU scaler (native/scale/scale_filter.h) against the plain
+// form of its arithmetic below, the one it was checked against FFmpeg in: a
+// sample at a time, every tap's read clamped to the picture. The scaler
+// reads each row once, pads it instead, and sums along rows; its pictures
+// must not change.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <random>
+#include <vector>
+
+#include "scale/scale_bands.h"
+#include "scale/scale_filter.h"
+
+namespace {
+
+int16_t reference_row_sum(int64_t sum, bool ten_bit) {
+    const int64_t value = sum >> (ten_bit ? 9 : 7);
+    return static_cast<int16_t>(value < 32767 ? value : 32767);
+}
+
+template <typename Value>
+int reference_column_sample(const int16_t* weights, int taps, Value value, bool ten_bit, bool simd) {
+    if (ten_bit) {
+        int result;
+        if (taps == 1) {
+            result = (value(0) + 16) >> 5;
+        } else {
+            int sum = 1 << 16;
+            for (int k = 0; k < taps; k++) sum += value(k) * weights[k];
+            result = sum >> 17;
+        }
+        return std::clamp(result, 0, 1023);
+    }
+    int result;
+    if (taps == 1) {
+        result = (value(0) + 64) >> 7;
+    } else if (simd) {
+        int16_t sum = static_cast<int16_t>((((taps - 1) << 3) + 64) >> 4);
+        for (int k = 0; k < taps; k++) sum = static_cast<int16_t>(sum + ((weights[k] * value(k)) >> 16));
+        result = sum >> 3;
+    } else {
+        int sum = 64 << 12;
+        for (int k = 0; k < taps; k++) sum += value(k) * weights[k];
+        result = sum >> 19;
+    }
+    return std::clamp(result, 0, 255);
+}
+
+// scale_plane's arguments, as the scaler takes them.
+void reference_scale_plane(const uint8_t* in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
+                           int h, const Filter& fh, const Filter& fv, int simd, uint8_t* out, int ow, int oh) {
+    const bool ten_bit = in_wide || widen != WIDEN_NONE;
+    std::vector<int16_t> rows(static_cast<size_t>(ow) * h);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* row = in + y * pitch;
+        for (int x = 0; x < ow; x++) {
+            const int16_t* weight = fh.weights.data() + static_cast<size_t>(x) * fh.taps;
+            int64_t sum = 0;
+            for (int k = 0; k < fh.taps; k++) {
+                const int at = std::min(fh.starts[x] + k, w - 1);
+                int sample;
+                if (in_wide) {
+                    uint16_t wide;
+                    std::memcpy(&wide, row + at * step, 2);
+                    sample = wide >> in_shift;
+                } else {
+                    sample = row[at * step];
+                    if (widen != WIDEN_NONE) sample = (sample << 2) | (widen == WIDEN_REPEAT ? sample >> 6 : 0);
+                }
+                sum += static_cast<int64_t>(sample) * weight[k];
+            }
+            rows[static_cast<size_t>(y) * ow + x] = reference_row_sum(sum, ten_bit);
+        }
+    }
+    for (int y = 0; y < oh; y++) {
+        const int16_t* weight = fv.weights.data() + static_cast<size_t>(y) * fv.taps;
+        for (int x = 0; x < ow; x++) {
+            auto value = [&](int k) {
+                return static_cast<int>(rows[static_cast<size_t>(std::min(fv.starts[y] + k, h - 1)) * ow + x]);
+            };
+            const int sample = reference_column_sample(weight, fv.taps, value, ten_bit, y < simd);
+            const size_t i = static_cast<size_t>(y) * ow + x;
+            if (ten_bit) {
+                const auto wide = static_cast<uint16_t>(sample);
+                std::memcpy(out + 2 * i, &wide, 2);
+            } else {
+                out[i] = static_cast<uint8_t>(sample);
+            }
+        }
+    }
+}
+
+// Sizes up and down, by one direction alone, the same size, pictures
+// smaller than a filter's taps, and the scale check's sizes.
+constexpr int sizes[][4] = {{96, 64, 150, 100}, {96, 64, 52, 34}, {96, 64, 40, 26}, {7, 5, 13, 9},
+                            {13, 9, 7, 5},      {3, 3, 9, 7},     {64, 48, 64, 24}, {64, 48, 20, 48},
+                            {200, 120, 33, 20}, {41, 37, 150, 130}, {5, 4, 2, 2},   {9, 9, 9, 9}};
+
+}  // namespace
+
+// Every scaler, 8-bit samples as they are, widened both ways, and 16-bit
+// ones with and without the shift; planar and interleaved (chroma) rows; the
+// SIMD rounding's rows and none (an FFmpeg rounding as its C code does).
+TEST(ScaleFilter, ScalesAsThePlainArithmetic) {
+    std::mt19937 random(7);
+    for (const auto& [w, h, ow, oh] : sizes) {
+        for (int scaler = SCALER_BILINEAR; scaler <= SCALER_SPLINE; ++scaler) {
+            const Filter fh = plane_filter(w, ow, scaler, false), fv = plane_filter(h, oh, scaler, true);
+            ASSERT_GT(fh.taps, 0);
+            ASSERT_GT(fv.taps, 0);
+            for (int mode = 0; mode < 5; ++mode) {
+                const bool wide = mode >= 3;
+                const int widen = mode == 1 ? WIDEN_SHIFT : mode == 2 ? WIDEN_REPEAT : WIDEN_NONE;
+                const int in_shift = mode == 4 ? 6 : 0;
+                const bool ten_bit = wide || widen != WIDEN_NONE;
+                for (const bool interleaved : {false, true}) {
+                    const size_t step = (wide ? 2 : 1) * (interleaved ? 2 : 1);
+                    std::vector<uint8_t> in(static_cast<size_t>(w) * h * step);
+                    for (size_t i = 0; i < in.size(); i += 2) {
+                        const auto value = static_cast<uint16_t>(wide ? (random() % 1024) << in_shift : random());
+                        std::memcpy(&in[i], &value, std::min<size_t>(2, in.size() - i));
+                    }
+                    const size_t out_bytes = static_cast<size_t>(ow) * oh * (ten_bit ? 2 : 1);
+                    for (const int simd : {simd_rows(oh, false), 0}) {
+                        std::vector<uint8_t> ours(out_bytes), theirs(out_bytes);
+                        ScaleScratch scratch;
+                        scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd, ours.data(),
+                                    ow, oh, 0, scratch);
+                        reference_scale_plane(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd,
+                                              theirs.data(), ow, oh);
+                        ASSERT_EQ(ours, theirs) << w << "x" << h << " to " << ow << "x" << oh << ", scaler " << scaler
+                                                << ", mode " << mode << ", interleaved " << interleaved << ", simd rows "
+                                                << simd;
+                        // In 3 bands, each with its own scratch, as the decoders' threads scale.
+                        std::vector<uint8_t> banded(out_bytes);
+                        for (int band = 0; band < 3; ++band) {
+                            ScaleScratch own;
+                            scale_rows(in.data(), w * step, step, wide, in_shift, widen, w, h, fh, fv, simd,
+                                       banded.data(), ow, band_start(oh, 3, band), band_start(oh, 3, band + 1), 0,
+                                       own);
+                        }
+                        ASSERT_EQ(banded, theirs) << w << "x" << h << " to " << ow << "x" << oh << " in bands";
+                    }
+                }
+            }
+        }
+    }
+}

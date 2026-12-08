@@ -1039,8 +1039,7 @@ bool xpsnr_in_app(int width, int height, int bit_depth) {
 
 // Whether the app will decode both videos itself (score_decoded_cpu), as far
 // as can be known before it asks the decoders: a video compared at another
-// size only with a decoder that scales it as `ffmpeg` would (scaling_refusal;
-// the software decoder scales only what it alone decodes, software_only).
+// size only with a decoder that scales it as `ffmpeg` would (scaling_refusal).
 bool decoded_in_app(const VideoInfo& source, const VideoInfo& distorted, const std::optional<CropBox>& source_crop,
                     const std::optional<CropBox>& distorted_crop, std::pair<int, int> size,
                     const std::string& scale_algorithm, const HardwareDecoding& decoding, const std::string& ffmpeg) {
@@ -1053,13 +1052,12 @@ bool decoded_in_app(const VideoInfo& source, const VideoInfo& distorted, const s
         source.full_range() != distorted.full_range()) {  // as require_same_range
         return false;
     }
-    const auto decodes_here = [&ffmpeg](const std::string& decoder, const DecodePlan& plan) {
-        return !plan.scaled() || ((decoder != software_decoder || plan.software_only) && !scaling_refusal(plan, ffmpeg));
+    const auto decodes_here = [&ffmpeg](const DecodePlan& plan) {
+        return !plan.scaled() || !scaling_refusal(plan, ffmpeg);
     };
     try {
-        return decodes_here(decoders->first, plan_decode(source, source_crop, 6, true, size, scale_algorithm)) &&
-               decodes_here(decoders->second,
-                            plan_decode(distorted, distorted_crop, 6, true, size, scale_algorithm));
+        return decodes_here(plan_decode(source, source_crop, 6, true, size, scale_algorithm)) &&
+               decodes_here(plan_decode(distorted, distorted_crop, 6, true, size, scale_algorithm));
     } catch (const GpuDecodeUnavailableError&) {
         return false;
     }

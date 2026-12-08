@@ -22,8 +22,8 @@
 //
 // The pictures are the same, sample for sample, as FFmpeg's decoding gives,
 // and a picture scaled here as FFmpeg's scale filter gives it
-// (native/scale/scale_filter.h: swscale's arithmetic, as FFmpeg 9's x86 builds
-// run it). The pictures that
+// (native/scale/scale_filter.h: swscale's arithmetic, as FFmpeg 9's x86 and
+// arm64 builds run it). The pictures that
 // come out, and their timestamps, are checked against the packets that went
 // in (PictureChecks): a picture the decoder dropped or added fails the run,
 // and FFmpeg then decodes the videos. Whatever is not decoded here (a codec
@@ -314,8 +314,7 @@ std::filesystem::path splot_library_path();
 
 // Whether GPU `device`'s decoder takes the plan's codec, bit depth and size,
 // and why not; for the software decoder, whether its libraries decode the
-// codec. The software decoder is never asked to scale (FFmpeg scales on
-// several threads, the decoder would on one).
+// codec.
 std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan, std::string_view backend);
 
 // The GPU `backend`'s library is given, for `device`: for AMD's decoders (AMF

@@ -18,11 +18,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
+#include <memory>
 #include <string>
+#include <thread>
+#include <vector>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
 #endif
 
+#include "scale/scale_bands.h"
 #include "scale/scale_filter.h"
 
 #ifdef _WIN32
@@ -69,14 +74,16 @@ struct Params {
     int film_grain_kinds;  // what grain the stream describes: GrainKind bits (grain/grain_decoding.h)
     int via_w, via_h;    // NVIDIA: the crop scaled to this size first, then that to out_w x out_h, as a
                          // resolution test's two scale filters do (0: one step); refused elsewhere
+    int c_rounding;      // 1: scaled 8-bit pictures rounded as swscale's C code rounds every row, as the
+                         // FFmpeg the app runs scales (its arm64 builds); 0: as its x86 SIMD code does
 };
 
 // The Params layout and the library calls this library was built with. The
 // app refuses a library of another: it would read the fields given as other
 // ones (one built before the film grain fields would leave them unread). 3:
 // nvf_set_libraries takes dav2d (now splot), and CODEC_AV2. 4: via_w and
-// via_h.
-#define NVF_PARAMS_VERSION 4
+// via_h. 5: c_rounding.
+#define NVF_PARAMS_VERSION 5
 NVF_API int nvf_params_version() { return NVF_PARAMS_VERSION; }
 
 // `text` into the caller's buffer `out` of `size` bytes (nvf_open's and
@@ -237,11 +244,19 @@ inline void convert_frame(const Params &p, const uint8_t *y, const uint8_t *uv, 
 
 // Scaling on the CPU, for Intel's and AMD's decoders: what their GPU scaling
 // (d3d11_scale.h) is checked against, and what scales where the GPU cannot.
-// The filters of scale_filter.h, made once.
+// The filters of scale_filter.h, made once, and the bands of rows a
+// picture is scaled in side by side (scale_bands.h), each with its scratch.
 struct PlaneScaler {
     Filter luma_h, luma_v, chroma_h, chroma_v;
-    ScaleScratch scratch;
+    std::vector<ScaleScratch> scratch;     // a band's each
+    std::unique_ptr<BandWorkers> workers;  // the bands' threads, with more than one
 };
+
+// The bands a scaled picture is cut into: a quarter of the CPU's threads, up
+// to 4, as the decoder decodes on the rest (2 on a typical 8-thread PC).
+inline int scale_bands() {
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 4, 1, 4);
+}
 
 // False where a filter cannot be made here (so large a downscale that
 // swscale makes it in two steps): FFmpeg must scale the video.
@@ -251,7 +266,27 @@ inline bool prepare_scaler(const Params &p, PlaneScaler &s) {
     s.luma_v = plane_filter(p.crop_h, oh, p.scaler, true);
     s.chroma_h = plane_filter((p.crop_w + 1) / 2, (ow + 1) / 2, p.scaler, false);
     s.chroma_v = plane_filter((p.crop_h + 1) / 2, (oh + 1) / 2, p.scaler, true);
-    return s.luma_h.taps && s.luma_v.taps && s.chroma_h.taps && s.chroma_v.taps;
+    if (!(s.luma_h.taps && s.luma_v.taps && s.chroma_h.taps && s.chroma_v.taps)) return false;
+    const int bands = scale_bands();
+    s.scratch.resize(bands);
+    if (bands > 1) s.workers = std::make_unique<BandWorkers>(bands);
+    return true;
+}
+
+// scale(scratch, first, last, chroma_first, chroma_last) for each band of a
+// picture's `rows` luma and `chroma_rows` chroma rows, side by side.
+template <typename Scale>
+void in_bands(PlaneScaler &s, int rows, int chroma_rows, const Scale &scale) {
+    const int bands = static_cast<int>(s.scratch.size());
+    const std::function<void(int)> band = [&](int b) {
+        scale(s.scratch[b], band_start(rows, bands, b), band_start(rows, bands, b + 1),
+              band_start(chroma_rows, bands, b), band_start(chroma_rows, bands, b + 1));
+    };
+    if (s.workers) {
+        s.workers->run(band);
+    } else {
+        band(0);
+    }
 }
 
 // How a plane's 8-bit samples are widened before they are scaled, as
@@ -259,6 +294,13 @@ inline bool prepare_scaler(const Params &p, PlaneScaler &s) {
 // full-range luma (widen 2) with its top bits repeated.
 inline int plane_widen(const Params &p, bool chroma) {
     return !p.widen ? WIDEN_NONE : p.widen == 2 && !chroma ? WIDEN_REPEAT : WIDEN_SHIFT;
+}
+
+// The rows of a plane scaled with swscale's SSE/AVX rounding (simd_rows):
+// none where the FFmpeg the app runs rounds every row as its C code does
+// (Params::c_rounding).
+inline int simd_rows(const Params &p, int luma_rows, bool chroma) {
+    return p.c_rounding ? 0 : simd_rows(luma_rows, chroma);
 }
 
 // convert_frame, scaled to the output size on the way, as NVIDIA's decoder
@@ -270,14 +312,17 @@ inline void scale_frame(const Params &p, PlaneScaler &s, const uint8_t *y, const
     const int in_shift = wide && msb ? 6 : 0, out_shift = wide && p.shift == 0 ? 6 : 0;
     const int ow = out_width(p), oh = out_height(p), ocw = (ow + 1) / 2, och = (oh + 1) / 2;
     const int cw = (p.crop_w + 1) / 2, ch = (p.crop_h + 1) / 2;
-    scale_plane(y + p.crop_y * pitch + p.crop_x * bps, pitch, bps, wide, in_shift, plane_widen(p, false), p.crop_w,
-                p.crop_h, s.luma_h, s.luma_v, simd_rows(oh, false), dst, ow, oh, out_shift, s.scratch);
-    if (p.luma_only) return;
+    const uint8_t *luma = y + p.crop_y * pitch + p.crop_x * bps;
     const uint8_t *chroma = uv + (p.crop_y / 2) * pitch + p.crop_x * bps;
     uint8_t *u = dst + static_cast<size_t>(ow) * oh * out_bps, *v = u + static_cast<size_t>(ocw) * och * out_bps;
-    const int widen = plane_widen(p, true), simd = simd_rows(oh, true);
-    scale_plane(chroma, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, u, ocw, och,
-                out_shift, s.scratch);
-    scale_plane(chroma + bps, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, v, ocw,
-                och, out_shift, s.scratch);
+    const int widen = plane_widen(p, true), simd = simd_rows(p, oh, true);
+    in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
+        scale_rows(luma, pitch, bps, wide, in_shift, plane_widen(p, false), p.crop_w, p.crop_h, s.luma_h, s.luma_v,
+                   simd_rows(p, oh, false), dst, ow, first, last, out_shift, scratch);
+        if (p.luma_only) return;
+        scale_rows(chroma, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, u, ocw,
+                   chroma_first, chroma_last, out_shift, scratch);
+        scale_rows(chroma + bps, pitch, 2 * bps, wide, in_shift, widen, cw, ch, s.chroma_h, s.chroma_v, simd, v, ocw,
+                   chroma_first, chroma_last, out_shift, scratch);
+    });
 }

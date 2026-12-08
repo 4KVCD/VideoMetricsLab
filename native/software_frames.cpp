@@ -33,10 +33,9 @@
 // only copy). nvf_download makes the one CPU pass a picture costs, straight
 // into the caller's buffer: it copies the crop's planes, aligns 10-bit
 // samples as asked and widens 8-bit ones as FFmpeg widens them, or scales
-// the crop with the GPU decoders' filters (scale_filter.h). The app asks it
-// to scale only a video no other decoder may make
-// (gpu_frames.decoder_supports): on the caller's one thread that is slower
-// than FFmpeg scaling in threads before its pipe.
+// the crop with the GPU decoders' filters (scale_filter.h), in bands of rows
+// on a few threads (scale_bands.h), as FFmpeg's scale filter scales in
+// slices.
 //
 // A damaged stream is left to FFmpeg. Its decoders conceal damage, and one
 // FFmpeg's concealment is not another's: on a stream with a few garbled
@@ -314,15 +313,18 @@ void scale_planar(const Params &p, PlaneScaler &s, uint8_t *const plane[3], cons
     const int out_shift = wide && p.shift == 0 ? 6 : 0;
     const int ow = out_width(p), oh = out_height(p), ocw = (ow + 1) / 2, och = (oh + 1) / 2;
     const int cw = (p.crop_w + 1) / 2, ch = (p.crop_h + 1) / 2;
-    scale_plane(plane[0] + p.crop_y * pitch[0] + p.crop_x * bps, pitch[0], bps, wide, 0, plane_widen(p, false),
-                p.crop_w, p.crop_h, s.luma_h, s.luma_v, simd_rows(oh, false), dst, ow, oh, out_shift, s.scratch);
-    if (p.luma_only) return;
     uint8_t *u = dst + static_cast<size_t>(ow) * oh * out_bps, *v = u + static_cast<size_t>(ocw) * och * out_bps;
-    for (int c = 1; c <= 2; c++) {
-        scale_plane(plane[c] + (p.crop_y / 2) * pitch[c] + (p.crop_x / 2) * bps, pitch[c], bps, wide, 0,
-                    plane_widen(p, true), cw, ch, s.chroma_h, s.chroma_v, simd_rows(oh, true), c == 1 ? u : v, ocw,
-                    och, out_shift, s.scratch);
-    }
+    in_bands(s, oh, och, [&](ScaleScratch &scratch, int first, int last, int chroma_first, int chroma_last) {
+        scale_rows(plane[0] + p.crop_y * pitch[0] + p.crop_x * bps, pitch[0], bps, wide, 0, plane_widen(p, false),
+                   p.crop_w, p.crop_h, s.luma_h, s.luma_v, simd_rows(p, oh, false), dst, ow, first, last, out_shift,
+                   scratch);
+        if (p.luma_only) return;
+        for (int c = 1; c <= 2; c++) {
+            scale_rows(plane[c] + (p.crop_y / 2) * pitch[c] + (p.crop_x / 2) * bps, pitch[c], bps, wide, 0,
+                       plane_widen(p, true), cw, ch, s.chroma_h, s.chroma_v, simd_rows(p, oh, true), c == 1 ? u : v,
+                       ocw, chroma_first, chroma_last, out_shift, scratch);
+        }
+    });
 }
 
 // ----------------------------------------------------------------- decoder
@@ -333,6 +335,10 @@ struct Slot {
     Dav1dPicture picture{};
     SplotPicture splot_picture{};
     bool held = false;
+    // A scaled video's picture, scaled when it was decoded (scale_ahead); the
+    // decoder's own picture was let go then.
+    std::vector<uint8_t> scaled;
+    bool picture_released = false;
 };
 
 Dav1dPicture &held_picture(Slot &slot, const Dav1d &) { return slot.picture; }
@@ -373,22 +379,36 @@ int take_slot(Decoder *d) {
     return slot;
 }
 
-void queue_picture(Decoder *d, int slot, long long pts) {
+bool scale_ahead(Decoder *d, Slot &slot);
+
+// The decoded picture in `slot` given to nvf_pop; a scaled video's scaled
+// first. False when decoding has stopped.
+bool queue_picture(Decoder *d, int slot, long long pts) {
+    if (is_scaled(d->params) && !scale_ahead(d, d->slots[slot])) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->slots[slot].held = true;
     d->ready.push_back({slot, pts});
     d->info.decoded++;
     d->info.displayed++;
     d->changed.notify_all();
+    return true;
 }
 
-void unhold(Decoder *d, Slot &slot) {
+// The decoder's picture in `slot` goes back to its pool (thread-safe in each library).
+void release_picture(Decoder *d, Slot &slot) {
+    if (slot.picture_released) return;
     switch (d->engine) {
     case Engine::dav1d: g_dav1d.picture_unref(&slot.picture); break;
     case Engine::splot: g_splot.picture_unref(&slot.splot_picture); break;
     case Engine::libavcodec:
     case Engine::videotoolbox: g_av.av_frame_unref(slot.frame); break;
     }
+    slot.picture_released = true;
+}
+
+void unhold(Decoder *d, Slot &slot) {
+    release_picture(d, slot);
+    slot.picture_released = false;
     slot.held = false;
 }
 
@@ -480,8 +500,7 @@ bool deliver_frame(Decoder *d) {
         return false;
     }
     g_av.av_frame_move_ref(d->slots[slot].frame, f);
-    queue_picture(d, slot, pts);
-    return true;
+    return queue_picture(d, slot, pts);
 }
 
 // Takes every picture libavcodec has ready. False when decoding has stopped.
@@ -545,8 +564,7 @@ bool deliver_picture(Decoder *d, const Api &api, typename Api::Picture &picture)
     }
     held_picture(d->slots[slot], api) = picture;  // the reference moves into the slot
     picture = typename Api::Picture{};
-    queue_picture(d, slot, pts);
-    return true;
+    return queue_picture(d, slot, pts);
 }
 
 // Asks dav1d for a picture: delivers it if it has one, and says if it had
@@ -657,8 +675,7 @@ bool deliver_splot_picture(Decoder *d, SplotPicture &picture) {
     }
     d->slots[slot].splot_picture = picture;  // the reference moves into the slot
     picture = SplotPicture{};
-    queue_picture(d, slot, *pts);
-    return true;
+    return queue_picture(d, slot, *pts);
 }
 
 // Takes splot's next picture, if it has one (`given`): at once where it wants
@@ -1149,56 +1166,88 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
     return static_cast<Decoder *>(handle)->pop(timeout_ms, slot, pts);
 }
 
-// The picture the caller holds in `slot`, as the decoder made it: each
-// plane's first sample and the bytes from one row to the next. False for a
-// slot that is not held.
-bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
-    if (slot < 0 || slot >= static_cast<int>(d->slots.size()) || d->engine == Engine::videotoolbox) return false;
-    Slot &held = d->slots[slot];
-    {
-        std::lock_guard<std::mutex> guard(d->mutex);
-        if (!held.held) return false;
-    }
+namespace {
+
+// The decoder's picture in `slot`, in software: each plane's first sample and
+// the bytes from one row to the next.
+void picture_planes(Decoder *d, Slot &slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
     if (d->engine == Engine::dav1d) {
-        for (int c = 0; c < 3; c++) planes[c] = static_cast<uint8_t *>(held.picture.data[c]);
-        pitches[0] = held.picture.stride[0];
-        pitches[1] = pitches[2] = held.picture.stride[1];
+        for (int c = 0; c < 3; c++) planes[c] = static_cast<uint8_t *>(slot.picture.data[c]);
+        pitches[0] = slot.picture.stride[0];
+        pitches[1] = pitches[2] = slot.picture.stride[1];
     } else if (d->engine == Engine::splot) {
         // splot's planes start at their first stored sample: here, at the
         // first visible one (its picture's crop).
         for (int c = 0; c < 3; c++) {
-            planes[c] = const_cast<uint8_t *>(splot_visible_plane(held.splot_picture, c));
-            pitches[c] = held.splot_picture.stride[c];
+            planes[c] = const_cast<uint8_t *>(splot_visible_plane(slot.splot_picture, c));
+            pitches[c] = slot.splot_picture.stride[c];
         }
     } else {
         for (int c = 0; c < 3; c++) {
-            planes[c] = held.frame->data[c];
-            pitches[c] = held.frame->linesize[c];
+            planes[c] = slot.frame->data[c];
+            pitches[c] = slot.frame->linesize[c];
         }
     }
+}
+
+// The slot the caller holds, or null for one it does not.
+Slot *held_slot(Decoder *d, int slot) {
+    if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return nullptr;
+    Slot &held = d->slots[slot];
+    std::lock_guard<std::mutex> guard(d->mutex);
+    return held.held ? &held : nullptr;
+}
+
+// A scaled video's picture, scaled into the slot as soon as it is decoded, on
+// the decoding thread: the caller, scoring the pictures before it meanwhile,
+// then only copies it (nvf_download), and the decoder's picture goes back to
+// its pool at once. Scaled in the download instead, on the caller's thread,
+// the scaling held up the scoring: 8 ms a picture for a 4K 10-bit HEVC
+// reference scaled to 1080p, which made the run slower than FFmpeg's pipe.
+// False when the picture cannot be read (decoding has stopped).
+bool scale_ahead(Decoder *d, Slot &slot) {
+    slot.scaled.resize(static_cast<size_t>(d->info.frame_bytes));
+    bool read = true;
+    if (d->engine == Engine::videotoolbox) {
+#ifdef __APPLE__
+        // VideoToolbox's NV12 or P010 planes, read where they are (videotoolbox_frames.h).
+        const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(slot.frame->data[3]));
+        read = planes.ok();
+        if (read) scale_frame(d->params, d->scaler, planes.y, planes.uv, planes.pitch, true, slot.scaled.data());
+#endif
+    } else {
+        uint8_t *planes[3];
+        ptrdiff_t pitches[3];
+        picture_planes(d, slot, planes, pitches);
+        scale_planar(d->params, d->scaler, planes, pitches, slot.scaled.data());
+    }
+    release_picture(d, slot);
+    if (!read) d->fail("a picture of VideoToolbox's could not be read");
+    return read;
+}
+
+// The caller's picture in `slot`, as the decoder made it (picture_planes).
+// False for a slot that is not held, a scaled video's (scale_ahead) or
+// VideoToolbox's.
+bool held_planes(Decoder *d, int slot, uint8_t *planes[3], ptrdiff_t pitches[3]) {
+    Slot *held = held_slot(d, slot);
+    if (!held || is_scaled(d->params) || d->engine == Engine::videotoolbox) return false;
+    picture_planes(d, *held, planes, pitches);
     return true;
 }
 
+}  // namespace
+
 #ifdef __APPLE__
-// nvf_download's for a picture VideoToolbox made: its NV12 or P010 planes
-// read where they are (videotoolbox_frames.h), as Intel's are.
-static int download_videotoolbox(Decoder *d, int slot, uint8_t *host) {
-    if (slot < 0 || slot >= static_cast<int>(d->slots.size())) return NVF_ERROR;
-    Slot &held = d->slots[slot];
-    {
-        std::lock_guard<std::mutex> guard(d->mutex);
-        if (!held.held) return NVF_ERROR;
-    }
+// nvf_download's for an unscaled picture VideoToolbox made: its NV12 or P010
+// planes read where they are (videotoolbox_frames.h), as Intel's are.
+static int download_videotoolbox(Decoder *d, Slot &held, uint8_t *host) {
     const VtPlanes planes(reinterpret_cast<CVPixelBufferRef>(held.frame->data[3]));
     if (!planes.ok()) {
         d->fail("a picture of VideoToolbox's could not be read");
         return NVF_ERROR;
     }
-    if (is_scaled(d->params)) {
-        scale_frame(d->params, d->scaler, planes.y, planes.uv, planes.pitch, true, host);
-    } else {
-        convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
-    }
+    convert_frame(d->params, planes.y, planes.uv, planes.pitch, true, host);
     return 0;
 }
 #endif
@@ -1206,17 +1255,20 @@ static int download_videotoolbox(Decoder *d, int slot, uint8_t *host) {
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
+    Slot *held = held_slot(d, slot);
+    if (!held) return NVF_ERROR;
+    uint8_t *out = static_cast<uint8_t *>(host);
+    if (is_scaled(d->params)) {
+        memcpy(out, held->scaled.data(), held->scaled.size());
+        return 0;
+    }
 #ifdef __APPLE__
-    if (d->engine == Engine::videotoolbox) return download_videotoolbox(d, slot, static_cast<uint8_t *>(host));
+    if (d->engine == Engine::videotoolbox) return download_videotoolbox(d, *held, out);
 #endif
     uint8_t *planes[3];
     ptrdiff_t pitches[3];
-    if (!held_planes(d, slot, planes, pitches)) return NVF_ERROR;
-    if (is_scaled(d->params)) {
-        scale_planar(d->params, d->scaler, planes, pitches, static_cast<uint8_t *>(host));
-    } else {
-        convert_planar(d->params, planes, pitches, static_cast<uint8_t *>(host));
-    }
+    picture_planes(d, *held, planes, pitches);
+    convert_planar(d->params, planes, pitches, out);
     return 0;
 }
 

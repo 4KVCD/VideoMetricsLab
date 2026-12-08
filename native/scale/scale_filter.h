@@ -7,7 +7,8 @@
 // FFmpeg 9's libswscale arithmetic (LGPL 2.1 or later; initFilter, the
 // hScale and yuv2planeX functions) for a 4:2:0 picture scaled to the same
 // format, as its x86 builds run it, which give the same pictures with any of
-// SSE2 to AVX2. Checked against ffmpeg.exe 9.0.1 (gyan.dev) on 15 sizes
+// SSE2 to AVX2, or as its C code and arm64 builds do (their 8-bit column pass
+// rounds every row as simd_rows' last ones: no simd rows). Checked against ffmpeg.exe 9.0.1 (gyan.dev) on 15 sizes
 // (odd ones, width or height alone, up and down to 6x), 8 and 10 bits, all
 // four scalers: identical. Its scale filter scales chroma centred whatever
 // the video's chroma siting (checked on a left-sited HEVC picture), as here.
@@ -24,6 +25,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 enum Scaler { SCALER_BILINEAR = 0, SCALER_BICUBIC = 1, SCALER_LANCZOS = 2, SCALER_SPLINE = 3 };
 
@@ -210,94 +214,201 @@ inline Filter plane_filter(int src, int dst, int scaler, bool vertical) {
 // scaled picture's height.
 inline int simd_rows(int luma_rows, bool chroma) { return chroma ? (luma_rows - 1) / 2 : luma_rows - 2; }
 
-// One sample of the row pass: the weighted sum of 8-bit samples (or
-// widened, or 10-bit ones), shifted to swscale's 15-bit intermediate.
-inline int16_t row_sum(int64_t sum, bool ten_bit) {
-    const int64_t value = sum >> (ten_bit ? 9 : 7);
-    return static_cast<int16_t>(value < 32767 ? value : 32767);
-}
-
-// One sample of the column pass from `taps` intermediate values, as swscale
-// writes it: 8-bit through its SSE/AVX code (`simd`: per-tap products' top
-// 16 bits, summed in 16 bits, with its rounding) or its C code, or 10-bit.
-template <typename Value>
-inline int column_sample(const int16_t *weights, int taps, Value value, bool ten_bit, bool simd) {
-    if (ten_bit) {
-        int result;
-        if (taps == 1) {
-            result = (value(0) + 16) >> 5;
-        } else {
-            int sum = 1 << 16;
-            for (int k = 0; k < taps; k++) sum += value(k) * weights[k];
-            result = sum >> 17;
-        }
-        return std::clamp(result, 0, 1023);
-    }
-    int result;
-    if (taps == 1) {
-        result = (value(0) + 64) >> 7;
-    } else if (simd) {
-        int16_t sum = static_cast<int16_t>((((taps - 1) << 3) + 64) >> 4);
-        for (int k = 0; k < taps; k++) sum = static_cast<int16_t>(sum + ((weights[k] * value(k)) >> 16));
-        result = sum >> 3;
-    } else {
-        int sum = 64 << 12;
-        for (int k = 0; k < taps; k++) sum += value(k) * weights[k];
-        result = sum >> 19;
-    }
-    return std::clamp(result, 0, 255);
-}
-
-// The CPU scaler's working rows, kept between pictures.
+// The CPU scaler's working memory, kept between pictures.
 struct ScaleScratch {
-    std::vector<int16_t> rows;
+    std::vector<int16_t> rows;          // the row pass's output: `ow` samples for each input row
+    std::vector<int16_t> line;          // one input row's samples, padded (read_line)
+    std::vector<int32_t> sums;          // the column pass's sums along one output row
+    std::vector<int16_t> short_sums;    // the same, in swscale's SSE/AVX code's 16 bits
+    std::vector<const int16_t *> taps;  // the row pass's rows one output row reads
 };
+
+// One input row's samples as the row pass reads them: 8-bit ones widened as
+// `widen` says, 16-bit ones shifted right by `in_shift` (at most 10 bits
+// either way, so they fit 16 bits signed), each `step` bytes apart. The last
+// is repeated `pad` times past the row's end, where a filter's taps past the
+// picture's edge read it (swscale's reads clamped to the edge).
+inline void read_line(const uint8_t *row, size_t step, bool in_wide, int in_shift, int widen, int w, int pad,
+                      int16_t *line) {
+    if (in_wide) {
+        for (int x = 0; x < w; x++) {
+            line[x] = static_cast<int16_t>(*reinterpret_cast<const uint16_t *>(row + x * step) >> in_shift);
+        }
+    } else if (widen == WIDEN_NONE) {
+        for (int x = 0; x < w; x++) line[x] = row[x * step];
+    } else {
+        const int top_bits = widen == WIDEN_REPEAT ? 6 : 8;  // 8: none of the top bits repeated
+        for (int x = 0; x < w; x++) line[x] = static_cast<int16_t>((row[x * step] << 2) | (row[x * step] >> top_bits));
+    }
+    std::fill(line + w, line + w + pad, line[w - 1]);
+}
+
+#if defined(__SSE2__) || defined(_M_X64)
+#define SCALE_FILTER_SSE2 1
+
+// The products of `taps` (a multiple of 4) samples and weights, summed into
+// four 32-bit partial sums: pmaddwd multiplies 16-bit pairs and adds each
+// pair, eight samples at a time, then four.
+inline __m128i tap_sums(const int16_t *sample, const int16_t *weight, int taps) {
+    __m128i sums = _mm_setzero_si128();
+    int k = 0;
+    for (; k + 8 <= taps; k += 8) {
+        const __m128i s = _mm_loadu_si128(reinterpret_cast<const __m128i *>(sample + k));
+        const __m128i w = _mm_loadu_si128(reinterpret_cast<const __m128i *>(weight + k));
+        sums = _mm_add_epi32(sums, _mm_madd_epi16(s, w));
+    }
+    if (k < taps) {
+        const __m128i s = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(sample + k));
+        const __m128i w = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(weight + k));
+        sums = _mm_add_epi32(sums, _mm_madd_epi16(s, w));
+    }
+    return sums;
+}
+
+// row_pass for four output samples side by side, as swscale's SSE2 hScale
+// makes them: each one's partial sums (tap_sums) added up across the four
+// registers at once, shifted, and narrowed to 16 bits. The sums are exact
+// 32-bit integer sums, so their order does not change them: the samples are
+// the scalar loop's. Narrowing saturates where the scalar loop takes
+// min(sum, 32767); below -32768 it would differ, but no filter reaches it
+// (its negative weights add up to well under a quarter of its sum).
+inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t *weight, int taps, int shift,
+                       int16_t *out) {
+    const __m128i a = tap_sums(line + starts[0], weight, taps);
+    const __m128i b = tap_sums(line + starts[1], weight + taps, taps);
+    const __m128i c = tap_sums(line + starts[2], weight + 2 * taps, taps);
+    const __m128i d = tap_sums(line + starts[3], weight + 3 * taps, taps);
+    // a0+a2 b0+b2 a1+a3 b1+b3, and the same for c and d
+    const __m128i ab = _mm_add_epi32(_mm_unpacklo_epi32(a, b), _mm_unpackhi_epi32(a, b));
+    const __m128i cd = _mm_add_epi32(_mm_unpacklo_epi32(c, d), _mm_unpackhi_epi32(c, d));
+    // a b c d: each output's four partial sums added
+    const __m128i total = _mm_add_epi32(_mm_unpacklo_epi64(ab, cd), _mm_unpackhi_epi64(ab, cd));
+    const __m128i shifted = _mm_sra_epi32(total, _mm_cvtsi32_si128(shift));
+    _mm_storel_epi64(reinterpret_cast<__m128i *>(out), _mm_packs_epi32(shifted, shifted));
+}
+#endif
+
+// The row pass over one row: each output sample the weighted sum of `Taps`
+// samples of `line` from its start (Taps 0: fh.taps, not known when
+// compiling), in swscale's 15-bit intermediate. Its products of 16-bit
+// samples and weights are summed in 32 bits, as swscale's hScale functions
+// sum them; a known tap count lets the compiler make each sum a few
+// multiply-adds of pairs (SSE2's pmaddwd, NEON's smlal).
+template <int Taps>
+inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit, int16_t *out) {
+    const int taps = Taps ? Taps : fh.taps;
+    const int shift = ten_bit ? 9 : 7;
+    const int16_t *weight = fh.weights.data();
+    int x = 0;
+#ifdef SCALE_FILTER_SSE2
+    for (; x + 4 <= ow; x += 4, weight += 4 * taps) row_pass_4(line, fh.starts.data() + x, weight, taps, shift, out + x);
+#endif
+    for (; x < ow; x++, weight += taps) {
+        const int16_t *sample = line + fh.starts[x];
+        int32_t sum = 0;
+        for (int k = 0; k < taps; k++) sum += sample[k] * weight[k];
+        out[x] = static_cast<int16_t>(std::min(sum >> shift, 32767));
+    }
+}
+
+// Writes `value` (0 to 1023, or 255 for 8-bit) shifted left by `out_shift`
+// as output sample x: 16 bits for a 10-bit scale, 8 otherwise.
+inline void put_sample(uint8_t *out, int x, int value, bool ten_bit, int out_shift) {
+    const unsigned sample = static_cast<unsigned>(value) << out_shift;
+    if (ten_bit) {
+        reinterpret_cast<uint16_t *>(out)[x] = static_cast<uint16_t>(sample);
+    } else {
+        out[x] = static_cast<uint8_t>(sample);
+    }
+}
+
+// The column pass for one output row, from `taps` rows of the row pass
+// (`rows[k]` the k-th) weighted by `weight`, as swscale writes it: 8-bit
+// through its SSE/AVX code (`simd`: each product's top 16 bits, summed in 16
+// bits, with its rounding) or its C code, or 10-bit. The sums are made along
+// the row, one tap at a time, which compilers vectorise; the 16-bit sums wrap
+// as swscale's do, which the order of the taps does not change.
+inline void column_pass(const int16_t *const *rows, const int16_t *weight, int taps, int ow, bool ten_bit, bool simd,
+                        int out_shift, uint8_t *out, ScaleScratch &scratch) {
+    if (taps == 1) {
+        const int16_t *row = rows[0];
+        for (int x = 0; x < ow; x++) {
+            const int value = ten_bit ? std::clamp((row[x] + 16) >> 5, 0, 1023) : std::clamp((row[x] + 64) >> 7, 0, 255);
+            put_sample(out, x, value, ten_bit, out_shift);
+        }
+        return;
+    }
+    if (simd && !ten_bit) {
+        int16_t *sums = scratch.short_sums.data();
+        std::fill(sums, sums + ow, static_cast<int16_t>((((taps - 1) << 3) + 64) >> 4));
+        for (int k = 0; k < taps; k++) {
+            const int16_t *row = rows[k];
+            const int w = weight[k];
+            for (int x = 0; x < ow; x++) sums[x] = static_cast<int16_t>(sums[x] + ((w * row[x]) >> 16));
+        }
+        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 3, 0, 255), false, out_shift);
+        return;
+    }
+    int32_t *sums = scratch.sums.data();
+    std::fill(sums, sums + ow, ten_bit ? 1 << 16 : 64 << 12);
+    for (int k = 0; k < taps; k++) {
+        const int16_t *row = rows[k];
+        const int w = weight[k];
+        for (int x = 0; x < ow; x++) sums[x] += row[x] * w;
+    }
+    if (ten_bit) {
+        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 17, 0, 1023), true, out_shift);
+    } else {
+        for (int x = 0; x < ow; x++) put_sample(out, x, std::clamp(sums[x] >> 19, 0, 255), false, out_shift);
+    }
+}
 
 // Scales one plane on the CPU: `in` samples (8-bit, or 16-bit shifted right
 // by `in_shift`), `step` bytes apart in rows `pitch` bytes apart, `w` x `h`,
 // 8-bit ones widened first as `widen` says, to `out` (`ow` x `oh`, packed),
 // shifted left by `out_shift`; 8- or 16-bit samples as the scale is (10-bit
-// for 16-bit or widened input). `simd` is simd_rows for the plane.
+// for 16-bit or widened input). `simd` is simd_rows for the plane. Only
+// output rows `first` to `last` (not included) are made, from the input rows
+// they read: bands of a plane may be scaled side by side, each with its own
+// `scratch`, into pictures identical to the whole plane's.
+inline void scale_rows(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
+                       int h, const Filter &fh, const Filter &fv, int simd, uint8_t *out, int ow, int first, int last,
+                       int out_shift, ScaleScratch &scratch) {
+    if (first >= last) return;
+    const bool ten_bit = in_wide || widen != WIDEN_NONE;
+    const auto input_row = [&fv, h](int y, int k) { return std::min(fv.starts[y] + k, h - 1); };
+    int top = h, bottom = 0;  // the input rows read, `bottom` past the last
+    for (int y = first; y < last; y++) {
+        top = std::min(top, input_row(y, 0));
+        bottom = std::max(bottom, input_row(y, fv.taps - 1) + 1);
+    }
+    scratch.rows.resize(static_cast<size_t>(ow) * (bottom - top));
+    scratch.line.resize(static_cast<size_t>(w) + fh.taps);
+    scratch.sums.resize(ow);
+    scratch.short_sums.resize(ow);
+    scratch.taps.resize(fv.taps);
+    for (int y = top; y < bottom; y++) {
+        read_line(in + y * pitch, step, in_wide, in_shift, widen, w, fh.taps, scratch.line.data());
+        int16_t *row = scratch.rows.data() + static_cast<size_t>(y - top) * ow;
+        switch (fh.taps) {  // the counts scaling up and to half the size take (bicubic, Lanczos)
+        case 4: row_pass<4>(scratch.line.data(), fh, ow, ten_bit, row); break;
+        case 8: row_pass<8>(scratch.line.data(), fh, ow, ten_bit, row); break;
+        default: row_pass<0>(scratch.line.data(), fh, ow, ten_bit, row); break;
+        }
+    }
+    const size_t out_pitch = static_cast<size_t>(ow) * (ten_bit ? 2 : 1);
+    for (int y = first; y < last; y++) {
+        for (int k = 0; k < fv.taps; k++) {
+            scratch.taps[k] = scratch.rows.data() + static_cast<size_t>(input_row(y, k) - top) * ow;
+        }
+        column_pass(scratch.taps.data(), fv.weights.data() + static_cast<size_t>(y) * fv.taps, fv.taps, ow, ten_bit,
+                    y < simd, out_shift, out + y * out_pitch, scratch);
+    }
+}
+
+// scale_rows for every row of the plane (`oh` of them).
 inline void scale_plane(const uint8_t *in, size_t pitch, size_t step, bool in_wide, int in_shift, int widen, int w,
                         int h, const Filter &fh, const Filter &fv, int simd, uint8_t *out, int ow, int oh,
                         int out_shift, ScaleScratch &scratch) {
-    const bool ten_bit = in_wide || widen != WIDEN_NONE;
-    scratch.rows.resize(static_cast<size_t>(ow) * h);
-    for (int y = 0; y < h; y++) {
-        const uint8_t *row = in + y * pitch;
-        int16_t *dst = scratch.rows.data() + static_cast<size_t>(y) * ow;
-        for (int x = 0; x < ow; x++) {
-            const int16_t *weight = fh.weights.data() + static_cast<size_t>(x) * fh.taps;
-            int64_t sum = 0;
-            for (int k = 0; k < fh.taps; k++) {
-                const int at = std::min(fh.starts[x] + k, w - 1);
-                int sample;
-                if (in_wide) {
-                    sample = *reinterpret_cast<const uint16_t *>(row + at * step) >> in_shift;
-                } else {
-                    sample = row[at * step];
-                    if (widen != WIDEN_NONE) sample = (sample << 2) | (widen == WIDEN_REPEAT ? sample >> 6 : 0);
-                }
-                sum += static_cast<int64_t>(sample) * weight[k];
-            }
-            dst[x] = row_sum(sum, ten_bit);
-        }
-    }
-    for (int y = 0; y < oh; y++) {
-        const int16_t *weight = fv.weights.data() + static_cast<size_t>(y) * fv.taps;
-        const int start = fv.starts[y];
-        for (int x = 0; x < ow; x++) {
-            auto value = [&](int k) {
-                return static_cast<int>(scratch.rows[static_cast<size_t>(std::min(start + k, h - 1)) * ow + x]);
-            };
-            const unsigned sample = static_cast<unsigned>(column_sample(weight, fv.taps, value, ten_bit, y < simd))
-                                    << out_shift;
-            const size_t i = static_cast<size_t>(y) * ow + x;
-            if (ten_bit) {
-                reinterpret_cast<uint16_t *>(out)[i] = static_cast<uint16_t>(sample);
-            } else {
-                out[i] = static_cast<uint8_t>(sample);
-            }
-        }
-    }
+    scale_rows(in, pitch, step, in_wide, in_shift, widen, w, h, fh, fv, simd, out, ow, 0, oh, out_shift, scratch);
 }

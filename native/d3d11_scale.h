@@ -174,12 +174,12 @@ public:
         if (!make_copy(picture, error)) return false;
         const int ow = out_width(p_), oh = out_height(p_);
         luma_.components = 1;
-        if (!make_plane(luma_, p_.crop_w, p_.crop_h, ow, oh, plane_widen(p_, false), simd_rows(oh, false), error))
+        if (!make_plane(luma_, p_.crop_w, p_.crop_h, ow, oh, plane_widen(p_, false), simd_rows(p_, oh, false), error))
             return false;
         if (!p_.luma_only) {
             chroma_.components = 2;
             if (!make_plane(chroma_, p_.crop_w / 2, p_.crop_h / 2, (ow + 1) / 2, (oh + 1) / 2, plane_widen(p_, true),
-                            simd_rows(oh, true), error))
+                            simd_rows(p_, oh, true), error))
                 return false;
         }
         started_ = true;

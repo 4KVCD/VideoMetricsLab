@@ -352,10 +352,10 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
 // (the source's and the test video's), cropped as FFmpeg's crop filter
 // crops and widened as FFmpeg converts, paired frame N with frame N, those
 // `range` decodes (score_frame_pairs). A video compared at another
-// size is scaled by its GPU decoder as FFmpeg's scale filter scales it; the
-// software decoder does not scale, so such a video it would decode is
-// refused (GpuDecodeUnavailableError, from decoder_supports) and FFmpeg
-// scales it. A VVC video is decoded on the GPU by vvdec-vulkan where
+// size is scaled by its decoder as FFmpeg's scale filter scales it (where
+// the FFmpeg the app runs scales otherwise, the video is refused,
+// GpuDecodeUnavailableError from scaling_refusal, and FFmpeg scales it). A
+// VVC video is decoded on the GPU by vvdec-vulkan where
 // `want_vvdec` and it can (vvdec_chosen), on the GPU it picks,
 // `on_vvdec_opening` called before it opens, its pictures copied by the GPU
 // into host memory. Throws GpuDecodeUnavailableError before the first

@@ -55,6 +55,7 @@ add_executable(vml_tests
     unit/results_summary_test.cpp
     unit/run_file_test.cpp
     unit/run_line_test.cpp
+    unit/scale_filter_test.cpp
     unit/schemas_test.cpp
     unit/settings_test.cpp
     unit/settings_transfer_test.cpp
