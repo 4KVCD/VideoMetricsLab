@@ -262,7 +262,9 @@ DecodingCapabilities DecodingCapabilities::detect(const std::string& ffmpeg) {
             // No thread for it: not known.
         }
     }
-    // D3D11VA is AMD's route only. Its GPU's decoder profiles are asked while
+    // D3D11VA's codecs are asked only where an AMD GPU is present (AMD's
+    // scoring route; Intel's reads from a seek use a fixed list,
+    // seek_safe_decoder). Its GPU's decoder profiles are asked while
     // FFmpeg lists its -hwaccel methods, which takes longer: on a Ryzen AI
     // Max+ 395, FFmpeg's list 0.21-0.24 s, the profiles 0.09-0.13 s. A check
     // that cannot start or fails leaves them unknown, as on other systems.
@@ -379,7 +381,10 @@ std::vector<GpuVendor> detected_gpu_vendors() {
 
 std::optional<unsigned> d3d11va_adapter() {
     const std::vector<platform::GpuAdapter> adapters = platform::gpu_adapters();
-    if (const std::optional<platform::GpuAdapter> chosen = chosen_adapter(adapters); chosen && is_amd(chosen->vendor_id)) {
+    // A chosen Intel GPU too: without it, its reads from a seek (seek_safe_decoder) would decode on D3D11's
+    // default adapter, another maker's GPU on a PC with two.
+    if (const std::optional<platform::GpuAdapter> chosen = chosen_adapter(adapters);
+        chosen && (is_amd(chosen->vendor_id) || vendor_of_pci_id(chosen->vendor_id) == GpuVendor::intel)) {
         return chosen->index;
     }
     for (const platform::GpuAdapter& adapter : adapters) {
@@ -618,6 +623,17 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
         return video.scaled_to ? std::nullopt : pick_decode(capabilities, vendor, video, mac);
     };
     return HardwareDecoding{pick(source), pick(distorted)};
+}
+
+std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video) {
+    if (gpu_decoder != "qsv") {
+        return gpu_decoder;
+    }
+    const GpuDecoder* d3d11va = decoder_of_hwaccel("d3d11va");
+    const std::string codec = ascii_lower(video.codec_name);
+    const bool decodes =
+        d3d11va != nullptr && std::ranges::find(d3d11va->hwaccel_codecs, codec) != d3d11va->hwaccel_codecs.end();
+    return decodes ? std::optional<std::string>("d3d11va") : std::nullopt;
 }
 
 std::vector<std::string> hwaccel_args(const std::optional<std::string>& hwaccel) {

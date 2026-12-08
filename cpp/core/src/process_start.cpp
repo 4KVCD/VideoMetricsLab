@@ -9,7 +9,7 @@ namespace vml {
 
 std::optional<int> run_if_isolated_task(const std::vector<std::string>& words) {
     if (words.size() == 3 && words[0] == isolated_argument) {
-        // FFmpeg's D3D11VA decoding on the AMD GPU, not D3D11's default
+        // FFmpeg's D3D11VA decoding on the AMD (or chosen Intel) GPU, not D3D11's default
         // adapter (another maker's on a PC with two), as in the parent.
         use_d3d11va_adapter(d3d11va_adapter());
         return run_isolated_task(words[1], platform::path_from_text(words[2]));

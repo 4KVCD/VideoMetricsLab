@@ -364,28 +364,50 @@ struct AlignmentDecoders {
 };
 
 // The decoders alignment_decoders gives only to videos larger than this
-// (1920x1080 in pixels): measured on an RTX 3070 (one decoder shared by both
-// reads, i7-10700), a 4K HEVC pair's whole reads 25 % faster on the GPU with a
-// third of the memory and under half the CPU, a 1080p pair's 15 % slower (the
-// decoder's start-up). A short 4K read from a seek is not slower on the GPU
-// (48 frames: 0.55 s software, 0.45 s on an RTX 5090, 8 P-cores).
-inline constexpr long long gpu_read_pixels = 1920LL * 1080LL;
+// (1280x720 in pixels; a Mac's VideoToolbox: larger than
+// videotoolbox_read_pixels). Whole reads, lone, 8 P-cores of a 285K, software
+// against an RTX 5090 (cuda) and the 285K's Intel GPU (d3d11va): 480p 0.19 s
+// against 0.39 and 0.45 s; 720p 0.50 against 0.52 and 0.62 s; 1080p 1.01
+// against 0.71 and 0.88 s. Below 1080p the GPU decoder's start-up costs more
+// than it saves.
+inline constexpr long long gpu_read_pixels = 1280LL * 720LL;
+
+// A pair's two videos share one GPU decoder (a typical PC has one). Where
+// either is no larger than this (1920x1080), only one of them is read on it
+// (alignment_decoders). A 1080p pair's whole reads, both side by side: on an
+// RTX 3070 with an i7-10700, software 1.54 s, both on the GPU 1.70 s (10 %
+// slower), one on it 1.45 s (6 % faster); on a 285K's Intel GPU, software
+// 1.89 s, both on it 1.71 s, the reference (H.264 at 19 Mb/s) on it 1.39 s.
+// A 4K HEVC pair, both on the 3070's decoder: 25 % faster than software.
+inline constexpr long long shared_decoder_pixels = 1920LL * 1080LL;
+
+// The size a video must exceed for a Mac's VideoToolbox to read it
+// (1920x1080 in pixels): on an M1 Pro, a 1080p 8-bit pair (H.264 and HEVC)
+// was slower with it (1.79 s against 1.09 s): VideoToolbox decodes 8-bit
+// 1080p at 145-290 pictures a second there, the CPU's cores at 350-565.
+inline constexpr long long videotoolbox_read_pixels = 1920LL * 1080LL;
 
 // The decoders of a pair's alignment reads: pick_decode's for each video
 // (every rule of exact decoding applies; on a Mac, a video deeper than 8 bits
-// only: MacGpuDecoding::deep), kept only where it is NVIDIA's (cuda) or a
-// Mac's (videotoolbox) and the video is larger than gpu_read_pixels. The
-// frames are downloaded and scaled on the CPU as in software: the same
-// fingerprints, byte for byte (measured on NVIDIA's, Intel's and Apple's
-// decoders). On an M1 Pro, a 4K 10-bit HEVC film's two reads from a seek
-// took 4.5 s with VideoToolbox against 16.6 s in software, with a tenth of the
-// CPU; a 1080p 8-bit pair (H.264 and HEVC) was slower with it (1.79 s against
-// 1.09 s): VideoToolbox decodes 8-bit 1080p at 145-290 pictures a second
-// there, the CPU's cores at 350-565 (a 4K 8-bit pair, not measured, is
-// decoded in software as on the libvmaf routes). Intel's decoder (a Core
-// Ultra 9 285K's, 4K HEVC) was measured 12 % slower than software, with more
-// memory; AMD's is not measured yet. A video whose size changes is decoded in
-// software (plan_hardware_decoding).
+// only: MacGpuDecoding::deep), Intel's QSV replaced by D3D11VA
+// (seek_safe_decoder: the reads start from seeks), kept where it is NVIDIA's
+// (cuda), D3D11VA (Intel's and AMD's) or a Mac's (videotoolbox) and the video
+// is large enough (gpu_read_pixels, videotoolbox_read_pixels). Where both get
+// one and either is no larger than shared_decoder_pixels, only the video
+// costlier to decode in software keeps it: the one with more pixels, then the
+// higher bitrate, then the reference. The frames are downloaded and scaled on
+// the CPU as in software: the same fingerprints, byte for byte (NVIDIA's,
+// Intel's D3D11VA and Apple's decoders, also from a seek into an open-GOP HEVC
+// film). On an M1 Pro, a 4K 10-bit HEVC film's two reads from a seek took
+// 4.5 s with VideoToolbox against 16.6 s in software, with a tenth of the CPU
+// (a 4K 8-bit pair, not measured, is decoded in software as on the libvmaf
+// routes). vml-cli align on 8 P-cores of a 285K, software against its Intel
+// GPU: a 4K HEVC 10-bit pair 16.0 s against 13.8 s; a 4K pair whose other
+// video is 10-bit H.264 (which Intel's does not decode) 16.2 s against
+// 18.0 s, slower but with a quarter of the CPU for the HEVC video's reads:
+// kept on the GPU, as asked for. AMD's decoder is not measured yet (the same
+// FFmpeg route as Intel's; a failed read is redone in software). A video
+// whose size changes is decoded in software (plan_hardware_decoding).
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test);
 

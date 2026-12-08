@@ -88,9 +88,14 @@ struct DecodingCapabilities {
 // tries its decoder first.
 std::vector<GpuVendor> detected_gpu_vendors();
 // DirectX's number for the GPU FFmpeg's D3D11VA decoding (the app's decoding
-// on AMD's GPUs) is to use: the chosen GPU (gpu_choice.h) where it is an AMD
-// one, else the first AMD GPU DirectX lists. Nothing where there is none, or
-// on other systems.
+// on AMD's GPUs, and Intel's reads from a seek: seek_safe_decoder) is to use:
+// the chosen GPU (gpu_choice.h) where it is an AMD or Intel one, else the
+// first AMD GPU DirectX lists. Nothing where there is none, or on other
+// systems (FFmpeg then takes D3D11's default adapter). With an Intel GPU
+// chosen on a PC that also has an AMD one, AMD's decoders (its own,
+// decoder_device, and FFmpeg's D3D11VA) are asked for on the Intel GPU too:
+// a codec only the AMD GPU decodes is not decoded there. The chosen maker's
+// decoders are tried first, so only such a codec gets there.
 std::optional<unsigned> d3d11va_adapter();
 
 // Whether FFmpeg's hardware decoding, as the app runs it, gives a video of
@@ -209,6 +214,17 @@ HardwareDecoding plan_hardware_decoding(const DecodingCapabilities& capabilities
                                         const VideoInfo& source, const VideoInfo& distorted,
                                         MacGpuDecoding mac = MacGpuDecoding::deep);
 
+// The -hwaccel for reads of `video` that start from a seek (FFmpeg's -ss),
+// given `gpu_decoder`, the one picked for it (pick_decode): Intel's QSV is
+// replaced by D3D11VA, the rest kept. After -ss, FFmpeg's QSV decoders give
+// pictures from before it (285K, driver 32.0.101.8860, FFmpeg 9.0.1: usually
+// 3 to 5 frames early, though a whole decode is exact); D3D11VA gives the
+// right ones (the same bytes as software, also from a seek into an open-GOP
+// HEVC film) and starts sooner (one 1080p frame: 0.22 s against QSV's
+// 0.69 s). A codec D3D11VA does not decode (VP8) goes to software. Used by
+// black-bar previews and alignment reads.
+std::optional<std::string> seek_safe_decoder(const std::optional<std::string>& gpu_decoder, const VideoInfo& video);
+
 // The -hwaccel options for one video (FFmpeg reads them as options of the
 // next -i): NVIDIA's decoding on one thread, frames kept on the GPU (in
 // VideoToolbox's own surfaces on a Mac, videotoolbox_vld), and D3D11VA's on
@@ -221,9 +237,10 @@ std::vector<std::string> hwaccel_args(const std::optional<std::string>& hwaccel)
 // others, which pick their maker's GPU themselves.
 std::vector<std::string> hwaccel_device_args(const std::string& hwaccel);
 // Names the adapter D3D11VA decodes on in this process (d3d11va_adapter, the
-// AMD GPU's): set as the app, the command line and the processes they start
-// begin, before any FFmpeg command is made, and again by the command line once
-// it knows its --gpu. Not set (tests), FFmpeg's default adapter is used.
+// AMD or chosen Intel GPU's): set as the app, the command line and the
+// processes they start begin, before any FFmpeg command is made, and again by
+// the command line once it knows its --gpu. Not set (tests), FFmpeg's default
+// adapter is used.
 void use_d3d11va_adapter(std::optional<unsigned> adapter);
 // The adapter use_d3d11va_adapter named, if any: AMD's own decoders decode on
 // it too (gpu_frames.h's decoder_device).

@@ -1869,14 +1869,24 @@ void keep_read(const std::string& key, const Fingerprints& prints) {
 
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test) {
+    const auto pixels = [](const VideoInfo& video) { return video.width * static_cast<long long>(video.height); };
     const auto decoder = [&](const VideoInfo& video) -> std::optional<std::string> {
-        if (video.scaled_to || video.width * static_cast<long long>(video.height) <= gpu_read_pixels) {
+        if (video.scaled_to) {
             return std::nullopt;
         }
-        std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
-        return picked == "cuda" || picked == "videotoolbox" ? picked : std::nullopt;
+        const std::optional<std::string> picked = seek_safe_decoder(pick_decode(capabilities, vendor, video), video);
+        const long long smallest = picked == "videotoolbox"                     ? videotoolbox_read_pixels
+                                   : picked == "cuda" || picked == "d3d11va" ? gpu_read_pixels
+                                                                             : -1;
+        return smallest >= 0 && pixels(video) > smallest ? picked : std::nullopt;
     };
-    return {decoder(reference), decoder(test)};
+    AlignmentDecoders decoders{decoder(reference), decoder(test)};
+    // Both on the one decoder only where both are large: otherwise the video costlier in software keeps it
+    if (decoders.reference && decoders.test && std::min(pixels(reference), pixels(test)) <= shared_decoder_pixels) {
+        const auto cost = [&](const VideoInfo& video) { return std::pair(pixels(video), video.bit_rate); };
+        (cost(test) > cost(reference) ? decoders.reference : decoders.test).reset();
+    }
+    return decoders;
 }
 
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,

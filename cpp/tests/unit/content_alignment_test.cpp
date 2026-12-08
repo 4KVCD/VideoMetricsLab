@@ -342,10 +342,12 @@ TEST(ContentAlignment, AStillWindowIsNotTrustedAtAnyOffset) {
     EXPECT_NE(match.verdict, WindowMatch::Verdict::trusted);
 }
 
-// A pair's alignment reads decode on the GPU only where that was measured
-// faster: NVIDIA's, and a Mac's for a video deeper than 8 bits, each for a
-// video larger than 1920x1080 (alignment_decoders).
-TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuWhereItIsFaster) {
+// Which of a pair's alignment reads decode on the GPU (alignment_decoders):
+// videos larger than 1280x720 (a Mac's: larger than 1920x1080 and deeper than
+// 8 bits); both on its one decoder only where both are larger than 1920x1080,
+// else the costlier one; Intel's through D3D11VA, never QSV (wrong pictures
+// after a seek).
+TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuByTheirSize) {
     VideoInfo large;
     large.codec_name = "hevc";
     large.pix_fmt = "yuv420p10le";
@@ -354,15 +356,33 @@ TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuWhereItIsFaster) {
     VideoInfo full_hd = large;
     full_hd.width = 1920;
     full_hd.height = 1080;
+    VideoInfo hd = large;
+    hd.width = 1280;
+    hd.height = 720;
     VideoInfo eight_bit = large;
     eight_bit.pix_fmt = "yuv420p";
 
     DecodingCapabilities pc;
     pc.hwaccels = {"cuda", "qsv", "d3d11va"};
-    const AlignmentDecoders nvidia = alignment_decoders(pc, GpuVendor::nvidia, large, full_hd);
-    EXPECT_EQ(nvidia.reference, "cuda");
-    EXPECT_EQ(nvidia.test, std::nullopt);  // 1080p: faster in software
-    EXPECT_EQ(alignment_decoders(pc, GpuVendor::intel, large, large).reference, std::nullopt);
+    const AlignmentDecoders both_large = alignment_decoders(pc, GpuVendor::nvidia, large, large);
+    EXPECT_EQ(both_large.reference, "cuda");
+    EXPECT_EQ(both_large.test, "cuda");
+    const AlignmentDecoders one_large = alignment_decoders(pc, GpuVendor::nvidia, full_hd, large);
+    EXPECT_EQ(one_large.reference, std::nullopt);  // the 4K video, more pixels, keeps the one decoder
+    EXPECT_EQ(one_large.test, "cuda");
+    VideoInfo busy = full_hd;
+    busy.bit_rate = 19'000'000;
+    VideoInfo light = full_hd;
+    light.bit_rate = 2'000'000;
+    const AlignmentDecoders same_size = alignment_decoders(pc, GpuVendor::nvidia, light, busy);
+    EXPECT_EQ(same_size.reference, std::nullopt);
+    EXPECT_EQ(same_size.test, "cuda");  // the higher bitrate
+    EXPECT_EQ(alignment_decoders(pc, GpuVendor::nvidia, full_hd, full_hd).reference, "cuda");  // a tie: the reference
+    EXPECT_EQ(alignment_decoders(pc, GpuVendor::nvidia, hd, hd).reference, std::nullopt);  // 720p: faster in software
+
+    const AlignmentDecoders intel = alignment_decoders(pc, GpuVendor::intel, large, large);
+    EXPECT_EQ(intel.reference, "d3d11va");
+    EXPECT_EQ(intel.test, "d3d11va");
 
     DecodingCapabilities mac;
     mac.hwaccels = {"videotoolbox"};

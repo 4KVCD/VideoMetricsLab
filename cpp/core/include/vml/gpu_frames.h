@@ -317,8 +317,8 @@ std::pair<bool, std::string> decoder_supports(int device, const DecodePlan& plan
 
 // The GPU `backend`'s library is given, for `device`: for AMD's decoders (AMF
 // and Windows' own), DirectX's number of the adapter FFmpeg's D3D11VA decodes
-// on (d3d11va_adapter_used: the GPU chosen where it is an AMD one, else the
-// first AMD GPU), -1 for the first AMD GPU where none is named; `device` for
+// on (d3d11va_adapter_used: the GPU chosen where it is an AMD or Intel one,
+// else the first AMD GPU), -1 for the first AMD GPU where none is named; `device` for
 // the others. So the app's AMD decoder decodes on the GPU that scores, hands
 // its pictures over to it, and checks its codecs there.
 int decoder_device(std::string_view backend, int device);
