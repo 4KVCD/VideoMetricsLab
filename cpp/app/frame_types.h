@@ -64,7 +64,9 @@ private:
     const CancelToken& cancel_;
     std::atomic<bool> stop_ = false;
     std::vector<ReadFrame> frames_;  // the thread's, until it has ended
-    bool read_whole_ = false;        // the thread's: read to the file's end
+    // The thread's: read to the file's end. Unused in a build without native
+    // playback (frame_types.cpp's stub), where clang would warn.
+    [[maybe_unused]] bool read_whole_ = false;
     std::thread thread_;
 };
 
