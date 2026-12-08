@@ -69,23 +69,27 @@ struct BarFindings {
 CropBox handbrake_box(const std::vector<BarEdges>& counted, std::size_t decoded, int width, int height,
                       BarFindings* findings = nullptr);
 
-// Pictures read from FFmpeg's yuv4mpegpipe of 16-bit luma (Cmono16, as
-// extractplanes=y,format=gray16le gives it), each as 8 bits (the high byte:
-// exactly the luma at its own depth shifted down to 8 bits). `read` gives
-// up to the asked bytes of the stream, 0 at its end.
+// Pictures read from FFmpeg's yuv4mpegpipe of luma alone (extractplanes=y
+// gives it in its own depth: Cmono at 8 bits, Cmono9, Cmono10, Cmono12 or
+// Cmono16 deeper), each as 8 bits: a deeper sample shifted down to 8 bits,
+// which for Cmono16 made by format=gray16le from any depth is its high byte.
+// `read` gives up to the asked bytes of the stream, 0 at its end.
 class Y4mLumaReader {
 public:
     explicit Y4mLumaReader(std::function<std::size_t(void*, std::size_t)> read);
     // The next picture, or nothing at the stream's end. Throws
-    // std::runtime_error for a stream that is not 16-bit mono Y4M, or that
-    // ends inside a picture.
+    // std::runtime_error for a stream that is not mono Y4M of one of those
+    // depths, or that ends inside a picture.
     std::optional<LumaPicture> next();
 
 private:
     std::string line(bool at_start);
+    void read_all(std::uint8_t* into, std::size_t bytes);
     std::function<std::size_t(void*, std::size_t)> read_;
+    std::vector<std::uint8_t> words_;  // a deeper picture's samples as read
     int width_ = 0;
     int height_ = 0;
+    int depth_ = 0;
     bool header_read_ = false;
 };
 

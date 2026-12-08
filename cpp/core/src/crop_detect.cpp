@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <regex>
 #include <semaphore>
 #include <set>
 #include <sstream>
@@ -413,14 +414,26 @@ std::vector<double> preview_times(double duration) {
     return times;
 }
 
+// Whether extractplanes=y gives the luma of frames in `pix_fmt` as Y4M's
+// muxer writes it and Y4mLumaReader reads it, with no conversion: planar YUV
+// or gray of 8, 9, 10, 12 or 16 bits, little-endian. Not semi-planar formats
+// (nv12; P010 keeps its luma in the top bits of its words) or packed ones
+// (yuyv422), nor 14 bits (Y4M has no 14-bit mono).
+bool luma_in_its_own_depth(const std::string& pix_fmt) {
+    static const std::regex planar("(gray|yuvj?4[0-9]{2}p|yuva4[0-9]{2}p)((9|10|12|16)le)?");
+    return std::regex_match(pix_fmt, planar);
+}
+
 // What comes before the luma is taken: hwdownload where the frames are
 // decoded on the GPU, which gives the surface's own format (`download_format`);
 // then the scale of a video whose size changes (size_changes.h), as the run
-// scales its frames before it crops them; and whether the frames are RGB.
+// scales its frames before it crops them; whether the frames are RGB; and
+// whether their luma can be taken as it is (luma_in_its_own_depth).
 struct BeforeSampling {
     std::string download_format;
     std::optional<std::string> scale;
     bool rgb = false;
+    bool own_depth = false;
 
     // The filters for frames decoded with `hwaccel`, each followed by a
     // comma; nothing for a video decoded in software at one size.
@@ -428,19 +441,24 @@ struct BeforeSampling {
         return (hwaccel ? "hwdownload,format=" + download_format + "," : "") + (scale ? *scale + "," : "");
     }
 
-    // Those filters and the luma alone at 16 bits (black_bars_rule.h's
-    // Y4mLumaReader: the high byte is the luma at 8 bits, whatever its own
-    // depth). extractplanes leaves YUV's samples as they are, and has no luma
-    // to take from RGB, which is first made YUV as FFmpeg makes it
+    // Those filters and the luma alone (black_bars_rule.h's Y4mLumaReader
+    // takes it at 8 bits, whatever its depth). Frames decoded in software at
+    // one size give their luma plane as it is, with no conversion to 16 bits
+    // (4K HEVC: about 8 ms and 18 MB less a preview); any other frames give
+    // it at 16 bits. extractplanes leaves YUV's samples as they are, and has
+    // no luma to take from RGB, which is first made YUV as FFmpeg makes it
     // (limited range: black is 16 at 8 bits, as in the YUV videos the rule's
     // thresholds are for).
     std::string luma(const std::optional<std::string>& hwaccel) const {
+        if (own_depth && !hwaccel && !scale && !rgb) {
+            return "extractplanes=y";
+        }
         return filters(hwaccel) + (rgb ? "format=yuv444p16le," : "") + "extractplanes=y,format=gray16le";
     }
 };
 
-// FFmpeg's output of the pictures: Y4M on standard output (16-bit mono is
-// "unofficial" Y4M, so -strict -1), each picture once: Y4M's muxer is
+// FFmpeg's output of the pictures: Y4M on standard output (mono deeper than
+// 8 bits is "unofficial" Y4M, so -strict -1), each picture once: Y4M's muxer is
 // constant frame rate, and would fill the gaps between pictures picked out
 // (raw_previews_command) with copies of them.
 const std::vector<std::string> luma_output{"-fps_mode", "passthrough", "-f", "yuv4mpegpipe", "-strict", "-1", "-"};
@@ -915,10 +933,13 @@ struct KeyframeSampling {
 
 // How many of a video's keyframe previews are decoded at once: a keyframe's
 // decode runs mostly on one thread, so ten in turn leave the CPU idle. Half
-// the CPU's threads, at most four: on 8 CPUs, two 4K HEVC videos detected at
-// once take 1.19 s instead of 2.65 s (three at a time: 1.36 s, as much CPU).
+// the CPU's threads, at most five (the ten previews in two rounds): on 8
+// cores, two 4K HEVC videos detected at once take 1.19 s four at a time
+// against 2.65 s one at a time (three at a time: 1.36 s, as much CPU), and
+// 1.04 s five at a time against 1.16 s four at a time. A CPU of 8 threads,
+// often 4 cores with two threads each, keeps four.
 unsigned keyframe_preview_jobs() {
-    return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 4U);
+    return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 5U);
 }
 
 // A video's keyframe previews (keyframe_preview_command, in software),
@@ -1357,7 +1378,7 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
                         const std::optional<std::string>& gpu_decoder, const std::string& scale_algorithm) {
     const std::string path = platform::path_text(info.path);
     const BeforeSampling before{hw_native_format(info.pix_fmt), size_change_scale(info, scale_algorithm),
-                                is_rgb_format(info.pix_fmt)};
+                                is_rgb_format(info.pix_fmt), luma_in_its_own_depth(info.pix_fmt)};
     const std::vector<double> times = preview_times(sampled_duration);
     std::optional<std::string> hwaccel = seek_safe_decoder(gpu_decoder, info);  // dropped for the rest once it fails
     gpu_pictures = hwaccel.has_value();
@@ -1753,7 +1774,7 @@ std::vector<LumaPicture> content_pictures(const std::string& ffmpeg, const Video
                                           const std::optional<std::string>& gpu_decoder,
                                           const std::string& scale_algorithm) {
     const BeforeSampling before{hw_native_format(info.pix_fmt), size_change_scale(info, scale_algorithm),
-                                is_rgb_format(info.pix_fmt)};
+                                is_rgb_format(info.pix_fmt), luma_in_its_own_depth(info.pix_fmt)};
     std::optional<std::string> hwaccel = seek_safe_decoder(gpu_decoder, info);
     const bool through_the_app = samples_through_the_app(info);
     const DecoderSlot slot(cancel);

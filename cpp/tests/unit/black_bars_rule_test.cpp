@@ -138,5 +138,31 @@ TEST(BlackBarsRule, ReadsFfmpegsLumaStream) {
     EXPECT_THROW(colour.next(), std::runtime_error);
 }
 
+// extractplanes=y alone gives the luma in its own depth: 8 bits as it is,
+// deeper in 16-bit words, each read as its value shifted down to 8 bits.
+TEST(BlackBarsRule, ReadsLumaInItsOwnDepth) {
+    const auto first_picture = [](const std::string& stream) {
+        std::size_t at = 0;
+        Y4mLumaReader reader([&](void* into, std::size_t bytes) {
+            const std::size_t n = std::min(bytes, stream.size() - at);
+            std::memcpy(into, stream.data() + at, n);
+            at += n;
+            return n;
+        });
+        return reader.next()->luma;
+    };
+    EXPECT_EQ(first_picture("YUV4MPEG2 W2 H1 F24:1 Cmono\nFRAME\n\x10\xeb"), (std::vector<std::uint8_t>{16, 235}));
+    for (const int depth : {9, 10, 12}) {
+        const int low = (17 << (depth - 8)) | 1;      // 17 at 8 bits, with a low bit set
+        const int high = (236 << (depth - 8)) - 1;    // just under 236 at 8 bits
+        std::string stream = "YUV4MPEG2 W2 H1 F24:1 Cmono" + std::to_string(depth) + "\nFRAME\n";
+        for (const int value : {low, high}) {
+            stream.push_back(static_cast<char>(value & 0xff));
+            stream.push_back(static_cast<char>(value >> 8));
+        }
+        EXPECT_EQ(first_picture(stream), (std::vector<std::uint8_t>{17, 235})) << depth << " bits";
+    }
+}
+
 }  // namespace
 }  // namespace vml

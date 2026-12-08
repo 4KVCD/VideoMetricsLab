@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 namespace vml {
 
@@ -50,6 +51,19 @@ int bar_lines(const std::function<bool(int)>& is_dark, int limit, int border) {
         ++lines;
     }
     return lines >= border ? 0 : lines;
+}
+
+// The luma's depth a Y4M colour token gives: 8 for "mono", 9 to 16 for
+// "mono9", "mono10", "mono12" and "mono16" (the depths FFmpeg's Y4M muxer
+// writes); 0 for any other, such as colour.
+int mono_depth(std::string_view colour) {
+    if (colour == "mono") {
+        return 8;
+    }
+    if (colour == "mono9" || colour == "mono10" || colour == "mono12" || colour == "mono16") {
+        return std::atoi(std::string(colour.substr(4)).c_str());
+    }
+    return 0;
 }
 
 }  // namespace
@@ -173,15 +187,22 @@ std::optional<LumaPicture> Y4mLumaReader::next() {
         if (header.empty()) {
             return std::nullopt;
         }
-        if (!header.starts_with("YUV4MPEG2 ") || header.find(" Cmono16") == std::string::npos) {
-            throw std::runtime_error("not a Y4M stream of 16-bit luma: " + header.substr(0, 80));
+        if (!header.starts_with("YUV4MPEG2 ")) {
+            throw std::runtime_error("not a Y4M stream: " + header.substr(0, 80));
         }
         for (std::size_t at = header.find(' '); at != std::string::npos; at = header.find(' ', at + 1)) {
-            if (header[at + 1] == 'W') {
+            const std::size_t end = header.find(' ', at + 1);
+            const std::string_view token = std::string_view(header).substr(at + 1, end - (at + 1));
+            if (token.starts_with('W')) {
                 width_ = std::atoi(header.c_str() + at + 2);
-            } else if (header[at + 1] == 'H') {
+            } else if (token.starts_with('H')) {
                 height_ = std::atoi(header.c_str() + at + 2);
+            } else if (token.starts_with('C')) {
+                depth_ = mono_depth(token.substr(1));
             }
+        }
+        if (depth_ == 0) {
+            throw std::runtime_error("not a Y4M stream of luma alone: " + header.substr(0, 80));
         }
         if (width_ <= 0 || height_ <= 0) {
             throw std::runtime_error("a Y4M header without a size: " + header.substr(0, 80));
@@ -196,19 +217,31 @@ std::optional<LumaPicture> Y4mLumaReader::next() {
         throw std::runtime_error("a Y4M frame without its FRAME header");
     }
     const std::size_t samples = static_cast<std::size_t>(width_) * height_;
-    std::vector<std::uint8_t> words(samples * 2);
-    for (std::size_t got = 0; got < words.size();) {
-        const std::size_t n = read_(words.data() + got, words.size() - got);
+    LumaPicture picture{width_, height_, std::vector<std::uint8_t>(samples)};
+    if (depth_ == 8) {
+        read_all(picture.luma.data(), samples);  // the samples are the luma at 8 bits
+        return picture;
+    }
+    // Deeper luma comes in 16-bit little-endian words, read into a buffer
+    // kept for the stream's next pictures and shifted down to 8 bits.
+    words_.resize(samples * 2);
+    read_all(words_.data(), words_.size());
+    const int shift = depth_ - 8;
+    for (std::size_t i = 0; i < samples; ++i) {
+        const unsigned value = words_[2 * i] | (unsigned{words_[2 * i + 1]} << 8);
+        picture.luma[i] = static_cast<std::uint8_t>(value >> shift);
+    }
+    return picture;
+}
+
+void Y4mLumaReader::read_all(std::uint8_t* into, std::size_t bytes) {
+    for (std::size_t got = 0; got < bytes;) {
+        const std::size_t n = read_(into + got, bytes - got);
         if (n == 0) {
             throw std::runtime_error("the Y4M stream ended inside a picture");
         }
         got += n;
     }
-    LumaPicture picture{width_, height_, std::vector<std::uint8_t>(samples)};
-    for (std::size_t i = 0; i < samples; ++i) {
-        picture.luma[i] = words[2 * i + 1];  // little-endian: the high byte
-    }
-    return picture;
 }
 
 }  // namespace vml
