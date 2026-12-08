@@ -546,7 +546,11 @@ std::optional<std::string> software_decoding_rule(const VideoInfo& info, bool gp
     // The rules pick_decode applies, not "this GPU": the reason holds as well
     // where there is no GPU decoder at all.
     if (ascii_lower(info.codec_name) == "h264" && bit_depth(info.pix_fmt) > 8) {
+#ifdef __APPLE__
+        return "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits";
+#else
         return "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits";
+#endif
     }
     if (info.monochrome_h264) {
         // pick_decode refuses it on every maker's decoder: only NVIDIA's was measured.

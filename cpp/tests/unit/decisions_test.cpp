@@ -248,8 +248,13 @@ TEST(Decisions, H264In444ProfilesIsGpuDecodedOnlyWhereItIsExact) {
     video.profile = "High 4:4:4 Predictive";
     video.pix_fmt = "yuv420p10le";
     EXPECT_EQ(pick_decode(pc, GpuVendor::nvidia, video), "cuda");
+#ifdef __APPLE__
+    EXPECT_EQ(software_decoding_reason(video, true),
+              "the Mac's GPU decoder (VideoToolbox) does not decode H.264 deeper than 8 bits");
+#else
     EXPECT_EQ(software_decoding_reason(video, true),
               "only NVIDIA's GPUs (the RTX 50 series) decode H.264 deeper than 8 bits");
+#endif
     // An NVIDIA decoder before the RTX 50 series (8-bit H.264 only), or one not
     // asked: lossless and 10-bit H.264 in software, other H.264 on it still.
     for (const std::optional<bool> known : {std::optional<bool>(false), std::optional<bool>()}) {
