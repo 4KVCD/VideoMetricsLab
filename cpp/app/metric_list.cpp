@@ -203,7 +203,9 @@ QWidget* MetricList::build_section(MetricSection section) {
         const QString tip = metric_tip(name);
         auto* box = new QCheckBox(qt_text(metric_definition(key).label));
         box->setToolTip(tip);
-        connect(box, &QCheckBox::clicked, this, [this] {
+        // Toggled, not clicked: an accessibility press (VoiceOver, Narrator)
+        // toggles the box without a click. The code's own ticks block it.
+        connect(box, &QCheckBox::toggled, this, [this] {
             refresh();
             emit ticks_changed();
         });
@@ -230,7 +232,7 @@ QWidget* MetricList::build_section(MetricSection section) {
                 "VMAF YUV, "
                 "calculated and saved with them at no extra cost, shown or not. Videos scored before version 2.7 while "
                 "this was off need Calculate again to fill them."));
-            connect(planes_box_, &QCheckBox::clicked, this, [this](bool shown) { emit planes_toggled(shown); });
+            connect(planes_box_, &QCheckBox::toggled, this, [this](bool shown) { emit planes_toggled(shown); });
             grid->addWidget(planes_box_, row, 0, 1, 2, Qt::AlignBottom);
             grid->setRowMinimumHeight(row, planes_box_->sizeHint().height() + 6);
         }
@@ -250,6 +252,7 @@ std::set<std::string> MetricList::ticked() const {
 
 void MetricList::set_ticked(const std::set<std::string>& keys) {
     for (const auto& [key, box] : boxes_) {
+        const QSignalBlocker quiet(box);  // without ticks_changed
         box->setChecked(keys.contains(key));
     }
     refresh();
@@ -257,6 +260,7 @@ void MetricList::set_ticked(const std::set<std::string>& keys) {
 
 void MetricList::set_ticked(const std::string& key, bool ticked) {
     if (QCheckBox* found = box(key)) {
+        const QSignalBlocker quiet(found);
         found->setChecked(ticked);
         refresh();
     }

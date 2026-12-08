@@ -101,6 +101,15 @@ TEST(MetricList, PanelCountsTheMetricsShownAndKeepsThePlanesApart) {
     EXPECT_FALSE(list.box("ssim")->isEnabled());  // the last shown stays
     EXPECT_EQ(list.box("ssim")->toolTip(), "At least one metric must stay shown.");
     EXPECT_TRUE(list.box("psnr")->isEnabled());
+    EXPECT_EQ(ticks.count(), 1);  // ticked by the code: not told
+
+    // An accessibility press (VoiceOver, Narrator) toggles a box without a
+    // click: told all the same, as a click is.
+    list.box("psnr")->toggle();
+    EXPECT_EQ(ticks.count(), 2);
+    EXPECT_EQ(list.ticked(), (Keys{"psnr", "ssim"}));
+    list.planes_box()->toggle();
+    EXPECT_EQ(planes.count(), 2);
 }
 
 // The panel grows as Specialized opens and shrinks back as it folds, its
