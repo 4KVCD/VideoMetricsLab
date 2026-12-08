@@ -344,12 +344,13 @@ public:
     void add_shared(const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& reference,
                     const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted);
 
-    // As add_shared, for a pair whose test video alone the decoder given as
-    // `shared` copies on the GPU: `reference` writes the reference's luma
-    // plane, packed, into the host memory it is given (the engine copies it
-    // into the slot on the GPU). Only where takes_host_planes().
-    // `distorted` copies the test video's plane and returns the decoder's timeline value the copy signals (0: it was
-    // waited for); with waits_on_decoder(), the engine waits for it on a thread of its own.
+    // As add_shared, for a pair of which one video alone is copied on the GPU, by the decoder given as `shared`; the
+    // other's pictures (the `host` side's) come from the CPU. `write` writes that side's luma plane, packed, into
+    // the host memory it is given (the engine copies it into the slot on the GPU); `copy` copies the GPU side's
+    // plane and returns the decoder's timeline value the copy signals (0: it was waited for); with
+    // waits_on_decoder(), the engine waits for it on a thread of its own. The test video's plane is only needed,
+    // and only given, on the frames scored. Only where takes_host_planes().
+    enum class HostSide { reference = 0, distorted = 1 };  // the engine's `which` of vv_shared_host_plane
     bool takes_host_planes() const;
     bool waits_on_decoder() const { return waits_on_ != nullptr; }
     // Whether the engine waits for `decoder`'s copies (on its own thread), whose
@@ -357,8 +358,8 @@ public:
     // it decodes it, else the source's; the other decoder's copies are waited
     // for by the CPU), rather than this thread.
     bool waits_on(const GpuFrameStream& decoder) const { return waits_on_ == &decoder; }
-    void add_shared_mixed(const std::function<void(std::uint8_t*)>& reference,
-                          const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted);
+    void add_shared_mixed(HostSide host, const std::function<void(std::uint8_t*)>& write,
+                          const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& copy);
 
     // The frames scored and their features. Call it once every frame has
     // been given.

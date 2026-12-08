@@ -879,6 +879,20 @@ PairScores score_decoded_cuda(const VideoInfo& source, const VideoInfo& distorte
 
 }  // namespace
 
+std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std::string_view test_library,
+                                                     const DecodePlan& source, std::string_view source_library) {
+    const auto copies_on_gpu = [](const DecodePlan& plan, std::string_view library) {
+        return (library == nvidia_decoder || library == amd_decoder) && can_hand_over(plan, library);
+    };
+    if (copies_on_gpu(test, test_library) && source_library == software_decoder) {
+        return VulkanScorer::HostSide::reference;
+    }
+    if (copies_on_gpu(source, source_library) && test_library == software_decoder) {
+        return VulkanScorer::HostSide::distorted;
+    }
+    return std::nullopt;
+}
+
 PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                          const std::optional<CropBox>& source_crop,
                          const std::optional<CropBox>& distorted_crop, const GpuPlan& plan,
@@ -944,6 +958,8 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
     // copied into the engine's memory by the GPU (both_copy_on_gpu). Otherwise a test video's pictures handed over to
     // the engine, the reference written into its slots by the CPU (mixed); else copied by the GPU into host memory,
     // which the engine and the CPU's metrics read (a handed-over frame's planes may not be read, vvdec.h's hand-over).
+    // Without vvdec-vulkan, NVIDIA's or AMD's decoder for one video and the software decoder for the other go the
+    // mixed way too, with nothing beside (gpu_beside_cpu).
     const VvdecUse vvdec = vvdec_use(vvdec_chosen(plans[0], want_vvdec), vvdec_chosen(plans[1], want_vvdec),
                                      !plan.beside.empty());
     const std::string test_library = vvdec.test ? std::string(vvdec_decoder) : test_backend;
@@ -953,6 +969,12 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
     // over, nor beside the CPU's metrics; beside VMAF YUV's U and V and HDR VMAF it does (pass_may_hand_over_beside).
     const bool hand_over = pass_may_hand_over_beside(plan) && (vvdec.mixed || !vvdec.any()) &&
                            can_hand_over(plans[0], test_library) && can_hand_over(plans[1], source_library);
+    // A GPU decoder's video beside the software decoder's: it hands over alone (the other side's from the CPU)
+    const std::optional<VulkanScorer::HostSide> cpu_side =
+        vvdec.any() || !plan.beside.empty() ? std::nullopt
+                                            : gpu_beside_cpu(plans[0], test_library, plans[1], source_library);
+    const bool test_hands_over = hand_over || cpu_side == VulkanScorer::HostSide::reference;
+    const bool reference_hands_over = hand_over || cpu_side == VulkanScorer::HostSide::distorted;
     if (vvdec.any() && on_vvdec_opening) {
         on_vvdec_opening();
     }
@@ -960,10 +982,10 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
     // other decoders on CUDA device 0. (Where this runs in the run's own process, vvdec-vulkan keeps the device it
     // first opened on: vvdecvk_frames sets it once a process.)
     plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
-    GpuFrameStream test =
-        open_pass_stream(distorted, plans[0], 4, test_backend, vvdec.test, plan.device, ffmpeg, ffprobe, hand_over);
+    GpuFrameStream test = open_pass_stream(distorted, plans[0], 4, test_backend, vvdec.test, plan.device, ffmpeg,
+                                           ffprobe, test_hands_over);
     GpuFrameStream reference = open_pass_stream(source, plans[1], 4, source_backend, vvdec.reference, plan.device,
-                                                ffmpeg, ffprobe, hand_over);
+                                                ffmpeg, ffprobe, reference_hands_over);
     static_cast<void>(vulkan_gpu());  // that Vulkan lists the engine's GPU, now its driver has had time to load
     // The metrics beside. Where the decoders and Vulkan share memory (below), HDR VMAF's GPU takes the pictures
     // from the decoders too, if it converts them (HdrScorer's `shared`); the pass's scorer then does as well.
@@ -989,9 +1011,20 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
     // source's copies go into it), or vvdec-vulkan's beside its own or
     // NVIDIA's (each imports the scorer's memory).
     bool shared = false;
-    // The test video's pictures handed over, the reference's written by the CPU (whatever decodes it: its pictures
-    // are downloaded, as without the hand-over)
-    bool mixed = false;
+    // One video's pictures handed over, the other's (this side's) written by the CPU into the engine's memory, as
+    // they are decoded there or downloaded: vvdec-vulkan's test video beside a reference it does not decode, or
+    // NVIDIA's or AMD's decoder for one video and the software decoder for the other (cpu_side), where nothing
+    // runs beside (it would read both videos' pictures in system memory anyway)
+    std::optional<VulkanScorer::HostSide> mixed;
+    const auto start_mixed = [&](GpuFrameStream& on_gpu, VulkanScorer::HostSide host) {
+        scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &on_gpu);
+        if (!scorer->takes_host_planes()) {
+            scorer.reset();
+            throw VmafVulkanError("this libvmaf-fast takes no host planes beside a decoder's");
+        }
+        mixed = host;
+        shared = true;
+    };
     if (vvdec.any() && plan.beside.empty() && both_copy_on_gpu(test, reference)) {
         try {
             scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &test,
@@ -1009,13 +1042,7 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                        "engine's memory");
     } else if (vvdec.mixed) {
         try {
-            scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.device, &test);
-            mixed = scorer->takes_host_planes();
-            if (!mixed) {
-                scorer.reset();
-                throw VmafVulkanError("this libvmaf-fast takes no host planes beside a decoder's");
-            }
-            shared = true;
+            start_mixed(test, VulkanScorer::HostSide::reference);
             app_log::write(app_log::Level::info, "vml.vmaf_vulkan",
                            "VMAF with Vulkan: the test video decoded by vvdec-vulkan on the GPU and handed over there, "
                            "the source's frames through system memory");
@@ -1031,6 +1058,23 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                            (plan.beside.empty() ? "only a test video's are handed over to the engine"
                                                 : "the metrics beside it read them") +
                            ")");
+    } else if (cpu_side) {
+        const bool reference_on_cpu = *cpu_side == VulkanScorer::HostSide::reference;
+        GpuFrameStream& on_gpu_stream = reference_on_cpu ? test : reference;
+        const std::string on_gpu = reference_on_cpu ? "test video's" : "source's";
+        try {
+            // Fails (VmafVulkanError) where the decoder did not hand over after all, as its memory is not imported
+            start_mixed(on_gpu_stream, *cpu_side);
+            app_log::write(app_log::Level::info, "vml.vmaf_vulkan",
+                           "VMAF with Vulkan: the " + on_gpu + " pictures copied on the GPU by its decoder (" +
+                               on_gpu_stream.backend() +
+                               ") into the engine's memory, the other video's written there by the CPU");
+        } catch (const VmafVulkanError& error) {
+            // The frames go through system memory instead.
+            app_log::write(app_log::Level::info, "vml.vmaf_vulkan",
+                           "VMAF with Vulkan: the " + on_gpu + " pictures go through system memory (" + error.what() +
+                               ")");
+        }
     } else if (test.handover() && reference.handover() && !test.shares_gpu_memory_with(reference)) {
         // Windows' own decoder for one video and AMF's for the other.
         app_log::write(app_log::Level::info, "vml.vmaf_vulkan",
@@ -1098,15 +1142,12 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
             }
             const auto add_to_scorer = [&] {
                 if (mixed) {
-                    scorer->add_shared_mixed(
-                        [&](std::uint8_t* plane) { reference.download(reference_slot, plane); },
-                        [&](std::uint64_t address, std::int64_t pitch) -> std::uint64_t {
-                            if (scorer->waits_on_decoder()) {
-                                return test.copy_luma_async(test_slot, address, pitch);
-                            }
-                            test.copy_luma(test_slot, address, pitch);
-                            return 0;
-                        });
+                    const bool reference_on_cpu = *mixed == VulkanScorer::HostSide::reference;
+                    GpuFrameStream& on_cpu = reference_on_cpu ? reference : test;
+                    const int cpu_slot = reference_on_cpu ? reference_slot : test_slot;
+                    scorer->add_shared_mixed(*mixed, [&](std::uint8_t* plane) { on_cpu.download(cpu_slot, plane); },
+                                             reference_on_cpu ? luma_copy(*scorer, test, test_slot)
+                                                              : luma_copy(*scorer, reference, reference_slot));
                 } else if (shared) {
                     scorer->add_shared(luma_copy(*scorer, reference, reference_slot),
                                        luma_copy(*scorer, test, test_slot));

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #endif
 
+#include "vml/gpu_frames.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"
 #include "vml/vmaf_v1_gpu.h"
@@ -241,6 +242,27 @@ TEST(GpuVmaf, HandsOverBesideMetricsThatTakeTheDecodersPictures) {
     EXPECT_FALSE(pass_may_hand_over_beside(plan));
     plan.beside = {"vmaf_hdr", "ssim"};
     EXPECT_FALSE(pass_may_hand_over_beside(plan));
+}
+
+// NVIDIA's or AMD's decoder beside the software decoder copies its video's pictures on the GPU into VMAF's memory,
+// the software decoder's written there from the CPU; AMD's only where it hands its pictures over (not scaled).
+// Intel's decoder, and two GPU decoders, keep their own routes.
+TEST(GpuVmaf, OnlyAGpuDecoderBesideTheSoftwareOneCopiesOnTheGpuAlone) {
+    DecodePlan unscaled;
+    unscaled.crop_w = 1920;
+    unscaled.crop_h = 1080;
+    DecodePlan scaled = unscaled;
+    scaled.out_w = 1280;
+    scaled.out_h = 720;
+    using Side = VulkanScorer::HostSide;
+    // The test video's plan and decoder, then the source's
+    EXPECT_EQ(gpu_beside_cpu(unscaled, nvidia_decoder, unscaled, software_decoder), Side::reference);
+    EXPECT_EQ(gpu_beside_cpu(unscaled, software_decoder, unscaled, amd_decoder), Side::distorted);
+    EXPECT_EQ(gpu_beside_cpu(scaled, nvidia_decoder, unscaled, software_decoder), Side::reference);
+    EXPECT_EQ(gpu_beside_cpu(unscaled, software_decoder, scaled, amd_decoder), std::nullopt);
+    EXPECT_EQ(gpu_beside_cpu(unscaled, intel_decoder, unscaled, software_decoder), std::nullopt);
+    EXPECT_EQ(gpu_beside_cpu(unscaled, nvidia_decoder, unscaled, nvidia_decoder), std::nullopt);
+    EXPECT_EQ(gpu_beside_cpu(unscaled, software_decoder, unscaled, software_decoder), std::nullopt);
 }
 
 // SpEED scores the 4:2:0 chroma planes scaled by the model's speed_prescale,

@@ -459,24 +459,29 @@ void copy_packed_rows(const std::uint8_t* packed, std::size_t row_bytes, std::si
 
 bool VulkanScorer::takes_host_planes() const { return shared_.has_value() && engine_.shared_host_plane != nullptr; }
 
-void VulkanScorer::add_shared_mixed(const std::function<void(std::uint8_t*)>& reference,
-                                    const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& distorted) {
+void VulkanScorer::add_shared_mixed(HostSide host, const std::function<void(std::uint8_t*)>& write,
+                                    const std::function<std::uint64_t(std::uint64_t, std::int64_t)>& copy) {
     const bool score = count_ % step_ == 0;
+    const std::string what = "Scoring frame " + std::to_string(count_);
     const SharedSlots::Next next = shared_->next();
-    std::uint8_t* plane = nullptr;
-    std::uint32_t stride = 0;
-    check_vulkan(engine_, engine_.shared_host_plane(context_, 0, &plane, &stride), "Scoring frame " + std::to_string(count_));
-    if (static_cast<std::ptrdiff_t>(stride) == luma_stride_) {
-        reference(plane);
-    } else {  // rows the engine pads to four bytes: written packed, then copied row by row
-        packed_.resize(luma_bytes_);
-        reference(packed_.data());
-        const auto row_bytes = static_cast<std::size_t>(luma_stride_);
-        copy_packed_rows(packed_.data(), row_bytes, luma_bytes_ / row_bytes, plane, stride);
+    // The reference's plane on every frame (motion), the test video's on the frames scored
+    const bool host_test = host == HostSide::distorted;
+    if (!host_test || score) {
+        std::uint8_t* plane = nullptr;
+        std::uint32_t stride = 0;
+        check_vulkan(engine_, engine_.shared_host_plane(context_, static_cast<int>(host), &plane, &stride), what);
+        if (static_cast<std::ptrdiff_t>(stride) == luma_stride_) {
+            write(plane);
+        } else {  // rows the engine pads to four bytes: written packed, then copied row by row
+            packed_.resize(luma_bytes_);
+            write(packed_.data());
+            const auto row_bytes = static_cast<std::size_t>(luma_stride_);
+            copy_packed_rows(packed_.data(), row_bytes, luma_bytes_ / row_bytes, plane, stride);
+        }
     }
-    if (score) {
-        if (const std::uint64_t copied = distorted(next.distorted, next.pitch); copied != 0) {
-            check_vulkan(engine_, engine_.commit_after(context_, copied), "Scoring frame " + std::to_string(count_));
+    if (host_test || score) {
+        if (const std::uint64_t copied = copy(host_test ? next.reference : next.distorted, next.pitch); copied != 0) {
+            check_vulkan(engine_, engine_.commit_after(context_, copied), what);
         }
     }
     if (engine_.commit(context_, score ? 1 : 0) < 0) {

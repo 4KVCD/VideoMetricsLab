@@ -29,6 +29,8 @@
 
 namespace vml {
 
+struct DecodePlan;
+
 // The models a run scores on the GPU: each metric's key ("vmaf",
 // "vmaf_neg") with the libvmaf model it is scored with ("vmaf_v0.6.1"), and
 // VMAF v1's ("vmaf_v1") with its model's "path=<file>".
@@ -227,6 +229,14 @@ bool pass_may_hand_over_beside(const GpuPlan& plan);
 // vvdec-vulkan's (two NVIDIA ones share one import). AMD's and Intel's
 // decoders keep their own routes. Taken only where pass_may_hand_over.
 bool both_copy_on_gpu(const GpuFrameStream& test, const GpuFrameStream& reference);
+
+// For a pair of which a GPU decoder that can copy its pictures into the Vulkan engine's memory (NVIDIA's, or AMD's
+// where it hands them over: can_hand_over) decodes one video and the software decoder the other: the side whose
+// pictures come from the CPU, as the GPU decoder's can then be copied on the GPU into the engine's memory
+// (add_shared_mixed) instead of going down to system memory and back up. Else none. Each video's plan with its
+// decoder's name (gpu_decoders.h).
+std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std::string_view test_library,
+                                                     const DecodePlan& source, std::string_view source_library);
 
 // The scorer of a plan's metrics beside its own (GpuPlan::beside), made in
 // `scorer` where the plan has any (and logged, with the pass it joins), with
