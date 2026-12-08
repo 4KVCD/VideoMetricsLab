@@ -29,6 +29,8 @@
 #include <vector>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
+#elif defined(__aarch64__)
+#include <arm_neon.h>
 #endif
 
 enum Scaler { SCALER_BILINEAR = 0, SCALER_BICUBIC = 1, SCALER_LANCZOS = 2, SCALER_SPLINE = 3 };
@@ -311,6 +313,43 @@ inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t
     const __m128i shifted = _mm_sra_epi32(total, _mm_cvtsi32_si128(shift));
     _mm_storel_epi64(reinterpret_cast<__m128i *>(out), _mm_packs_epi32(shifted, shifted));
 }
+#elif defined(__aarch64__)
+#define SCALE_FILTER_NEON 1
+
+// The products of `taps` (a multiple of 4) samples and weights, summed into
+// four 32-bit partial sums: smlal multiplies four pairs of 16-bit values into
+// 32-bit products and adds each to its own lane (lane j: taps j, j + 4, ...),
+// eight samples at a time (smlal for the low half, smlal2 for the high), then
+// four.
+inline int32x4_t tap_sums(const int16_t *sample, const int16_t *weight, int taps) {
+    int32x4_t sums = vdupq_n_s32(0);
+    int k = 0;
+    for (; k + 8 <= taps; k += 8) {
+        const int16x8_t s = vld1q_s16(sample + k);
+        const int16x8_t w = vld1q_s16(weight + k);
+        sums = vmlal_s16(sums, vget_low_s16(s), vget_low_s16(w));
+        sums = vmlal_high_s16(sums, s, w);
+    }
+    if (k < taps) {
+        sums = vmlal_s16(sums, vld1_s16(sample + k), vld1_s16(weight + k));
+    }
+    return sums;
+}
+
+// row_pass_4 for NEON: the same output samples as the SSE2 one above (and so
+// the scalar loop's). Pairwise adds (addp) take the place of its unpacks to
+// put each output's four partial sums together; the shift is arithmetic and
+// the narrowing saturates, as there.
+inline void row_pass_4(const int16_t *line, const int32_t *starts, const int16_t *weight, int taps, int shift,
+                       int16_t *out) {
+    const int32x4_t a = tap_sums(line + starts[0], weight, taps);
+    const int32x4_t b = tap_sums(line + starts[1], weight + taps, taps);
+    const int32x4_t c = tap_sums(line + starts[2], weight + 2 * taps, taps);
+    const int32x4_t d = tap_sums(line + starts[3], weight + 3 * taps, taps);
+    // a0+a1 a2+a3 b0+b1 b2+b3 and the same for c and d, then a b c d
+    const int32x4_t total = vpaddq_s32(vpaddq_s32(a, b), vpaddq_s32(c, d));
+    vst1_s16(out, vqmovn_s32(vshlq_s32(total, vdupq_n_s32(-shift))));
+}
 #endif
 
 // The row pass over one row: each output sample the weighted sum of `Taps`
@@ -325,7 +364,7 @@ inline void row_pass(const int16_t *line, const Filter &fh, int ow, bool ten_bit
     const int shift = ten_bit ? 9 : 7;
     const int16_t *weight = fh.weights.data();
     int x = 0;
-#ifdef SCALE_FILTER_SSE2
+#if defined(SCALE_FILTER_SSE2) || defined(SCALE_FILTER_NEON)
     for (; x + 4 <= ow; x += 4, weight += 4 * taps) row_pass_4(line, fh.starts.data() + x, weight, taps, shift, out + x);
 #endif
     for (; x < ow; x++, weight += taps) {
