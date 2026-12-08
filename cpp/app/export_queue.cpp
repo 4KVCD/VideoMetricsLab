@@ -6,7 +6,6 @@
 #include <iterator>
 #include <optional>
 #include <set>
-#include <tuple>
 #include <utility>
 
 #include "bitrate_panel.h"
@@ -61,6 +60,13 @@ std::vector<std::filesystem::path> bitrate_paths(const std::filesystem::path& re
 }
 
 }  // namespace
+
+MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames) {
+    if (prepare) {
+        return prepare();
+    }
+    return [files = std::move(files), frames = std::move(frames)] { return MadeFiles{files, frames}; };
+}
 
 std::filesystem::path free_path(const std::filesystem::path& out) {
     std::set<std::filesystem::path> reserved;
@@ -156,36 +162,37 @@ void ExportQueue::write_ready(bool now) {
         }
         const PendingBundle ready = std::move(*bundle);
         bundle = pending_.erase(bundle);
-        std::vector<BundleFile> files = ready.extra;
-        std::vector<FrameFiles> frames = ready.frames;
-        if (ready.make) {
-            std::tie(files, frames) = ready.make();  // its results with the bitrate read by now
-        }
-        std::vector<BundleFile> metric_graphs = metric_graph_files(ready.videos, style, ready.together);
-        files.insert(files.end(), std::make_move_iterator(metric_graphs.begin()),
-                     std::make_move_iterator(metric_graphs.end()));
+        // Its results with the bitrate read by now, made as it is written.
+        const MakeFiles make = files_maker(ready.prepare, ready.extra, ready.frames);
+        // The graphs drawn here, on the window's thread, then put after the
+        // files made: the per-frame files' places are in those (made_files).
+        std::vector<BundleFile> graphs = metric_graph_files(ready.videos, style, ready.together);
         std::vector<BundleVideo> with_files;
         std::copy_if(ready.videos.begin(), ready.videos.end(), std::back_inserter(with_files),
                      [](const BundleVideo& video) { return !video.result->resample_target; });
         std::vector<QString> missing;
         std::vector<BundleFile> bitrate_graphs =
             bitrate_graph_files(window_.bitrate, ready.reference, with_files, style, missing, ready.saved_bitrate);
-        files.insert(files.end(), std::make_move_iterator(bitrate_graphs.begin()),
-                     std::make_move_iterator(bitrate_graphs.end()));
+        graphs.insert(graphs.end(), std::make_move_iterator(bitrate_graphs.begin()),
+                      std::make_move_iterator(bitrate_graphs.end()));
+        // Run once: the graphs moved, not copied.
+        auto all_files = [make, graphs = std::move(graphs), folders = ready.folders, shared = ready.shared]() mutable {
+            auto [files, frames] = make();
+            files.insert(files.end(), std::make_move_iterator(graphs.begin()), std::make_move_iterator(graphs.end()));
+            return in_video_folders(made_files(std::move(files), frames), folders, shared);
+        };
         // An archive of several videos: each one's files in a folder of its
         // own (save_export's folders). One the user asked for says how it
         // went on the indicator; the after-run one only where it fails.
         std::function<QStringList()> write;
         if (ready.loose) {
-            write = [files = std::move(files), frames = std::move(frames), out = ready.destination,
-                     folders = ready.folders, shared = ready.shared] {
-                return write_loose(out, in_video_folders(made_files(files, frames), folders, shared));
+            write = [all_files = std::move(all_files), out = ready.destination]() mutable {
+                return write_loose(out, all_files());
             };
         } else {
-            write = [files = std::move(files), frames = std::move(frames), out = ready.destination,
-                     numbered = ready.numbered, folders = ready.folders, shared = ready.shared] {
+            write = [all_files = std::move(all_files), out = ready.destination, numbered = ready.numbered]() mutable {
                 const std::filesystem::path written = numbered ? free_path(out) : out;
-                write_zip(written, in_video_folders(made_files(files, frames), folders, shared));
+                write_zip(written, all_files());
                 return QStringList{text_of(written)};
             };
         }

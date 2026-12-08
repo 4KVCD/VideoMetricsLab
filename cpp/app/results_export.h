@@ -90,6 +90,30 @@ std::vector<std::filesystem::path> bitrate_files_of(
 // export's videos): of its reference (`reference`), or its test video.
 using VideoBitrate = std::function<std::optional<BitrateStats>(std::size_t video, bool reference)>;
 
+// One look-up of a file's bitrate statistics: BitrateLookup's arguments.
+struct BitrateQuery {
+    std::filesystem::path file;
+    bool reference = false;
+    const ComparisonResult* result = nullptr;
+    std::optional<std::filesystem::path> saved_folder{};
+};
+// What `bitrate` answers to `query`.
+std::optional<BitrateStats> looked_up(const BitrateLookup& bitrate, const BitrateQuery& query);
+// The look-ups of a comparison's two files: its test video's (bitrate_file,
+// of `test_file`; none for a resolution test) and its reference's, of the
+// saved comparison in `saved_folder` (none: not a saved one).
+struct VideoQueries {
+    std::optional<BitrateQuery> test;
+    BitrateQuery reference;
+};
+VideoQueries video_queries(const ComparisonResult& result, const std::optional<std::filesystem::path>& test_file,
+                           const std::optional<std::filesystem::path>& saved_folder);
+// `live`'s answers to `queries`, asked now, then given on any thread: the
+// window's look-up reads the Bitrate tab, on the window's thread, and an
+// export's reports are made on the write queue's. A query not asked now is
+// a bug: logged, and answered with none. None where `live` is none.
+BitrateLookup frozen_bitrate(const BitrateLookup& live, const std::vector<BitrateQuery>& queries);
+
 // The runs as one document: the reference the Videos tab compares with
 // (none without one), the window's runs they came from with the machine
 // (the latest run's, or `machine` without one), and an entry for each run,
@@ -97,6 +121,19 @@ using VideoBitrate = std::function<std::optional<BitrateStats>(std::size_t video
 // file's bitrate statistics as `bitrate` finds them (none: null).
 nlohmann::ordered_json export_document(const std::optional<VideoInfo>& reference, const std::vector<ExportedRun>& runs,
                                        const MachineFacts& machine, const BitrateLookup& bitrate = {});
+// The look-ups export_document makes of `runs` with `reference`.
+std::vector<BitrateQuery> document_lookups(const std::optional<VideoInfo>& reference,
+                                           const std::vector<ExportedRun>& runs);
+
+// A results document made off the window's thread, in two steps: prepared
+// on the window's thread once its files' bitrate is read (their statistics
+// and the machine read there), it gives what makes it, on any thread.
+using MakeDocument = std::function<nlohmann::ordered_json()>;
+using PrepareDocument = std::function<MakeDocument()>;
+// export_document's, of `runs` with `reference`: `machine` and `bitrate`
+// asked as it is prepared.
+PrepareDocument document_preparer(std::optional<VideoInfo> reference, std::vector<ExportedRun> runs,
+                                  std::function<MachineFacts()> machine, BitrateLookup bitrate);
 
 // What an export includes (Settings > Storage > Exports include), as the
 // right-click menus say it: the kinds of `items` (exported_items), in a

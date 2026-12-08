@@ -247,6 +247,15 @@ std::optional<nlohmann::ordered_json> MainWindow::row_document(int row) const {
     return export_document(rows_.reference(), runs, current_machine(), bitrate_lookup());
 }
 
+PrepareDocument MainWindow::runs_document(std::vector<ExportedRun> runs) const {
+    return document_preparer(rows_.reference(), std::move(runs), [this] { return current_machine(); },
+                             bitrate_lookup());
+}
+
+PrepareDocument MainWindow::saved_document(const std::vector<LoadedSavedResult>& results) const {
+    return saved_results_document(results, [this] { return current_machine(); }, bitrate_lookup());
+}
+
 std::optional<BitrateStats> MainWindow::bitrate_stats_of(
     const std::filesystem::path& file, bool reference, const ComparisonResult& result,
     const std::optional<std::filesystem::path>& saved_folder) const {
@@ -325,11 +334,7 @@ void MainWindow::save_rows_results() {
     for (const ExportedRun& run : runs) {
         results.emplace_back(run.result.get(), run.variant_of);
     }
-    exports_->quick_save_results(
-        [this, runs = std::move(runs), reference = rows_.reference()] {
-            return export_document(reference, runs, current_machine(), bitrate_lookup());
-        },
-        bitrate_files_of(results), name);
+    exports_->quick_save_results(runs_document(std::move(runs)), bitrate_files_of(results), name);
 }
 
 void MainWindow::export_rows(const std::optional<std::filesystem::path>& folder) {
@@ -355,13 +360,8 @@ void MainWindow::export_rows_of(std::vector<int> rows, const std::optional<std::
     for (const int row : rows) {
         videos.push_back(*scored_video(*rows_[static_cast<std::size_t>(row)]));
     }
-    // The document is made again where the export waits for its files' bitrate: of these runs, by value.
-    exports_->save(exports_->plan(
-                       std::move(videos), rows_.reference()->path,
-                       [this, runs = runs_of(rows), reference = rows_.reference()] {
-                           return export_document(reference, runs, current_machine(), bitrate_lookup());
-                       },
-                       archive_rules(), true, text_of(rows_.reference()->path.stem())),
+    exports_->save(exports_->plan(std::move(videos), rows_.reference()->path, runs_document(runs_of(rows)),
+                                  archive_rules(), true, text_of(rows_.reference()->path.stem())),
                    folder);
 }
 
@@ -376,11 +376,7 @@ void MainWindow::export_rows_as(SavedResultsPanel::Export kind) {
     }
     // Their results document as Export results lists them (exported_runs),
     // with what each run knows of how it was made.
-    ExportSet set{{},
-                  [this, runs = runs_of(rows), reference = rows_.reference()] {
-                      return export_document(reference, runs, current_machine(), bitrate_lookup());
-                  },
-                  saved_weak_rules()};
+    ExportSet set{{}, runs_document(runs_of(rows)), saved_weak_rules()};
     for (const int row : rows) {
         set.items.push_back({*exportable_video(*rows_[static_cast<std::size_t>(row)]), rows_.reference()->path});
     }
@@ -393,13 +389,9 @@ void MainWindow::export_this_video(int row, const std::optional<std::filesystem:
     if (!video || runs.empty()) {
         return;
     }
-    exports_->save(exports_->plan(
-                       {*video}, rows_.reference()->path,
-                       [this, runs, reference = rows_.reference()] {
-                           return export_document(reference, runs, current_machine(), bitrate_lookup());
-                       },
-                       archive_rules(), false, video->label),
-                   folder);
+    exports_->save(
+        exports_->plan({*video}, rows_.reference()->path, runs_document(runs), archive_rules(), false, video->label),
+        folder);
 }
 
 void MainWindow::export_all_videos(const std::optional<std::filesystem::path>& folder) {
@@ -410,12 +402,7 @@ void MainWindow::export_all_videos(const std::optional<std::filesystem::path>& f
     }
     const std::filesystem::path reference = rows_.reference() ? rows_.reference()->path : std::filesystem::path();
     const QString name = rows_.reference() ? text_of(rows_.reference()->path.stem()) : QStringLiteral("results");
-    exports_->save(exports_->plan(
-                       scored_videos(), reference,
-                       [this, runs, videos_reference = rows_.reference()] {
-                           return export_document(videos_reference, runs, current_machine(), bitrate_lookup());
-                       },
-                       archive_rules(), true, name),
+    exports_->save(exports_->plan(scored_videos(), reference, runs_document(runs), archive_rules(), true, name),
                    folder);
 }
 
@@ -443,10 +430,9 @@ void MainWindow::export_saved_contents(const std::vector<LoadedSavedResult>& res
     const QString name = !several                 ? results.front().label
                          : one_reference(results) ? text_of(reference.stem())
                                                   : QStringLiteral("Saved Results");
-    Exports::Plan plan = exports_->plan(
-        std::move(videos), reference,
-        [this, results] { return saved_results_document(results, current_machine(), bitrate_lookup()); },
-        saved_results_panel_->segment_rules(), several, name, std::move(saved_folders));
+    Exports::Plan plan = exports_->plan(std::move(videos), reference, saved_document(results),
+                                        saved_results_panel_->segment_rules(), several, name,
+                                        std::move(saved_folders));
     if (plan.graphs) {
         plan.saved_bitrate = exports_->saved_bitrates(plan.videos, folders, reference);
     }
@@ -462,9 +448,7 @@ void MainWindow::export_saved_results(SavedResultsPanel::Export kind, const std:
         return;
     }
     exports_->export_as(
-        kind, {saved_export_items(results),
-               [this, results] { return saved_results_document(results, current_machine(), bitrate_lookup()); },
-               saved_results_panel_->segment_rules()});
+        kind, {saved_export_items(results), saved_document(results), saved_results_panel_->segment_rules()});
 }
 
 SegmentRules MainWindow::saved_weak_rules() const {
@@ -492,13 +476,9 @@ void MainWindow::export_automatically(const RowData& row_data) {
     const std::filesystem::path folder = settings_.after_run_place == "folder" && !chosen.isEmpty()
                                              ? path_of(chosen)
                                              : row_data.path.parent_path();
-    exports_->save(exports_->plan(
-                       {*video}, rows_.reference()->path,
-                       [this, runs, reference = rows_.reference()] {
-                           return export_document(reference, runs, current_machine(), bitrate_lookup());
-                       },
-                       saved_weak_rules(), false, video->label),
-                   folder, true);
+    exports_->save(
+        exports_->plan({*video}, rows_.reference()->path, runs_document(runs), saved_weak_rules(), false, video->label),
+        folder, true);
 }
 
 void MainWindow::export_when_whole(const RowData& row_data) {

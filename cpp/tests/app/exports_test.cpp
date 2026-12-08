@@ -2,12 +2,15 @@
 // said on the indicator, and an export with nothing to hold.
 #include "exports.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -76,6 +79,11 @@ ExportItem item_of(const char* video, const char* reference, bool scored = false
 // The note said with the files where the weak segments took the starting
 // condition (KI-34), as the command line's --segments saved says it.
 const char* const starting_note = "weak segments use psnr&lt;35, Worst Frames' default";
+
+// A results document with nothing in it, as an export prepares it.
+MakeDocument empty_document() {
+    return [] { return nlohmann::ordered_json::object(); };
+}
 
 // Nothing scored: no metric to find weak segments by.
 TEST(Exports, WeakSegmentsReportOfNothingScoredIsRefusedBeforeAnyDialog) {
@@ -147,8 +155,8 @@ TEST(Exports, WeakSegmentsWithoutConditionsTakeTheStartingConditionWithAPlainNot
     test.indicator.show();
     const ExportItem video = item_of("Y:/a.mkv", "Y:/ref.mkv", true);
     const auto plan = [&test, &video] {
-        return test.exports.plan({video.video}, video.reference, [] { return nlohmann::ordered_json::object(); },
-                                 SegmentRules{}, false, QStringLiteral("a"));
+        return test.exports.plan({video.video}, video.reference, empty_document, SegmentRules{}, false,
+                                 QStringLiteral("a"));
     };
     Exports::Plan planned = plan();
     ASSERT_EQ(planned.files.size(), 1U);
@@ -169,7 +177,8 @@ TEST(Exports, WeakSegmentsWithoutConditionsTakeTheStartingConditionWithAPlainNot
 
 // PR #425: an export of results waiting for its files' bitrate was made at
 // the click and again once it was read, seconds each for many saved results.
-// It is made once, as it is written.
+// It is prepared once the bitrate is read and made once, as it is written,
+// off the window's thread.
 TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
     ExportsUnderTest test;
     test.reading = true;
@@ -177,20 +186,29 @@ TEST(Exports, ResultsWaitingForTheirBitrateAreMadeOnce) {
     test.settings.export_formats = {"json"};
     test.settings.export_zip = false;
     const ExportItem video = item_of("Y:/a.mkv", "Y:/ref.mkv", true);
-    int made = 0;
+    int prepared = 0;
+    std::atomic<int> made = 0;
+    std::atomic<bool> made_on_window = false;
     Exports::Plan planned = test.exports.plan(
         {video.video}, video.reference,
-        [&made] {
-            ++made;
-            return nlohmann::ordered_json::object();
+        [&] {
+            ++prepared;
+            return MakeDocument([&] {
+                ++made;
+                made_on_window = QThread::currentThread() == QCoreApplication::instance()->thread();
+                return nlohmann::ordered_json::object();
+            });
         },
         SegmentRules{}, false, QStringLiteral("a"));
     QTemporaryDir folder;
     test.exports.save(std::move(planned), path_of(folder.path()));
     ASSERT_TRUE(test.held);
+    EXPECT_EQ(prepared, 0);
     std::exchange(test.held, {})();  // the bitrate is read
     EXPECT_TRUE(QTest::qWaitFor([&folder] { return QDir(folder.path()).entryList(QDir::Files).size() == 1; }));
+    EXPECT_EQ(prepared, 1);
     EXPECT_EQ(made, 1);
+    EXPECT_FALSE(made_on_window);
 }
 
 // A quick save that waited for its files' bitrate said "Saving..." meanwhile;
@@ -201,8 +219,7 @@ TEST(Exports, AQuickSaveLeftWithNothingToSaveSaysItIsOver) {
     test.reading = true;
     test.settings.quick_save_formats = {"json"};
     test.dialogs.export_folder = [] { return QStringLiteral("Y:/exports"); };
-    test.exports.quick_save_results([] { return nlohmann::ordered_json::object(); }, {path_of("Y:/a.mkv")},
-                                    QStringLiteral("a"));
+    test.exports.quick_save_results(empty_document, {path_of("Y:/a.mkv")}, QStringLiteral("a"));
     ASSERT_TRUE(test.held);
     EXPECT_TRUE(test.indicator.isVisible());
     EXPECT_TRUE(test.indicator.text().contains("Saving"));
@@ -239,7 +256,8 @@ TEST(Exports, WhatAnExportLacksIsSaidWithItsOutcomeAndKeptAfterARun) {
 // The after-run export end to end, from the graph export's queue to the
 // tab bar: a saved comparison whose bitrate was not saved (nothing to read)
 // is exported with its graphs quietly, as after a run, and what its graphs
-// lack is said alone once the archive is written, kept until clicked.
+// lack is said alone once the archive is written, kept until clicked. Its
+// results are prepared once, then made off the window's thread.
 // (The window wires the queue's submit to Exports::submit as here.)
 TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     ExportsUnderTest test;
@@ -270,6 +288,15 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
     bundle.automatic = true;
     bundle.numbered = true;
     bundle.saved_bitrate = {{video.reference, std::nullopt}, {video.video.path, std::nullopt}};
+    int prepared = 0;
+    std::atomic<bool> made_on_window = true;  // until made
+    bundle.prepare = [&] {
+        ++prepared;
+        return MakeFiles([&made_on_window] {
+            made_on_window = QThread::currentThread() == QCoreApplication::instance()->thread();
+            return MadeFiles{{{"a - results.json", "{}"}}, {}};
+        });
+    };
     queue.queue(std::move(bundle));
     EXPECT_TRUE(quiet);
     EXPECT_TRUE(QTest::qWaitFor([&test] { return test.indicator.text().contains("without a bitrate graph"); }));
@@ -278,6 +305,8 @@ TEST(Exports, TheAfterRunExportKeepsWhatItsGraphsLackUntilClicked) {
         << test.indicator.accessibleName().toStdString();
     EXPECT_FALSE(test.indicator.text().contains("Saved"));  // quiet: no "Saved"
     EXPECT_TRUE(QFile::exists(folder.filePath("a - VideoMetricsLab.zip")));
+    EXPECT_EQ(prepared, 1);
+    EXPECT_FALSE(made_on_window);
     test.indicator.show_note("Settings saved.");
     EXPECT_TRUE(test.indicator.text().contains("without a bitrate graph"));  // kept until clicked
 }

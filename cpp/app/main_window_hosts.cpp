@@ -85,10 +85,7 @@ void MainWindow::SavedResultsHost::save_results(const std::vector<LoadedSavedRes
         compared.emplace_back(saved.result.get(), std::nullopt);
     }
     window_.exports_->quick_save_results(
-        [&window = window_, results] {
-            return saved_results_document(results, window.current_machine(), window.bitrate_lookup());
-        },
-        bitrate_files_of(compared),
+        window_.saved_document(results), bitrate_files_of(compared),
         results.size() == 1 ? results.front().label : text_of(results.front().result->source.stem()));
 }
 

@@ -7,16 +7,20 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "exports.h"
 #include "graph_bundle.h"
 #include "results_export.h"
 #include "vml/bd_rate_report.h"
 #include "vml/python_json.h"
+#include "vml/run_record.h"
+#include "vml/score_summary.h"
 #include "vml/cvvdp.h"
 #include "vml/export_csv.h"
 #include "vml/platform/system.h"
@@ -473,6 +477,46 @@ TEST(ResultsExport, WeakSegmentsLeaveOutAMetricNotScored) {
     EXPECT_EQ(json["left_out"], nlohmann::ordered_json::array({"cvvdp<9"}));
     ASSERT_EQ(json["segments"].size(), 1U);
     EXPECT_EQ(json["segments"][0]["first_frame"], 1);
+}
+
+// The reports are made off the window's thread from the files' bitrate
+// asked for beforehand (frozen_bitrate, of document_lookups and
+// summary_lookups): every look-up they make is among those, or a file's
+// bitrate would go missing from the report. A saved comparison, a
+// companion row's (another file's bitrate), and a reference spelled
+// otherwise than the runs name it.
+TEST(ResultsExport, ReportsMadeFromTheFrozenBitrateAreAsTheLiveOnesMakeThem) {
+    const auto compared = [](const char* test) {
+        auto result = std::make_shared<ComparisonResult>();
+        result->source = "Y:/x/ref.mkv";
+        result->distorted = test;
+        return result;
+    };
+    std::vector<ExportedRun> runs(2);
+    runs[0] = {compared("Y:/x/a.mkv"), QStringLiteral("a")};
+    runs[0].saved_folder = "Y:/saved/a";
+    runs[1] = {compared("Y:/x/a cvvdp.mkv"), QStringLiteral("b")};
+    runs[1].variant_of = "Y:/x/a.mkv";
+    const std::optional<VideoInfo> reference = VideoInfo{"Y:/x/REF.mkv"};
+    // Statistics of its own for each look-up, so a wrong or missing one shows.
+    const BitrateLookup live = [](const std::filesystem::path& file, bool is_reference, const ComparisonResult&,
+                                  const std::optional<std::filesystem::path>& saved_folder) {
+        const std::string key = platform::path_text(file) + (is_reference ? "|r|" : "|t|") +
+                                (saved_folder ? platform::path_text(*saved_folder) : std::string());
+        const auto bytes = static_cast<long long>(std::hash<std::string>{}(key) >> 8);
+        return std::optional<BitrateStats>(BitrateStats{1.0, 1, bytes});
+    };
+    const nlohmann::ordered_json made = document_preparer(reference, runs, [] { return MachineFacts{}; }, live)()();
+    EXPECT_EQ(made.dump(), export_document(reference, runs, MachineFacts{}, live).dump());
+
+    std::vector<ExportItem> items;
+    for (const ExportedRun& run : runs) {
+        items.push_back({{run.result, run.label, run.variant_of.value_or(run.result->distorted)},
+                         run.result->source, {}, run.saved_folder});
+    }
+    const std::vector<std::string>& columns = score_summary_column_keys();
+    EXPECT_EQ(summary_bytes(summary_entries(items, "", frozen_bitrate(live, summary_lookups(items))), columns, false),
+              summary_bytes(summary_entries(items, "", live), columns, false));
 }
 
 }  // namespace

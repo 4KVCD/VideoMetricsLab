@@ -23,6 +23,18 @@ namespace vml::app {
 
 class BitratePanel;
 
+// An export's files besides its graphs, and its per-frame scores' (made as
+// they are written: made_files).
+using MadeFiles = std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>;
+// What makes them, on the write queue's thread: their results and score
+// summary take seconds for many videos. Prepared on the window's thread once
+// the files' bitrate is read (PrepareFiles), as the reports carry it.
+using MakeFiles = std::function<MadeFiles()>;
+using PrepareFiles = std::function<MakeFiles()>;
+// What makes an export's files: `prepare`'s, prepared now, or (none) `files`
+// and `frames` as they are.
+MakeFiles files_maker(const PrepareFiles& prepare, std::vector<BundleFile> files, std::vector<FrameFiles> frames);
+
 // Graphs to save as one .zip file (graph_bundle.h) once the bitrate they
 // need is read: of `videos`, compared with `reference`, with `extra` files
 // (a video's results); `together`: the videos' graphs together as well;
@@ -51,10 +63,10 @@ struct PendingBundle {
     std::vector<std::string> shared{};
     // What the export was made by, said with its files (Exports::Plan's).
     QString note{};
-    // What makes `extra` and `frames` as the bundle is written, once the
-    // bitrate is read: its results and score summary carry the files'
-    // bitrate statistics (Exports::Plan's `make`). None: they are as given.
-    std::function<std::pair<std::vector<BundleFile>, std::vector<FrameFiles>>()> make{};
+    // What makes `extra` and `frames` as the bundle is written, prepared
+    // once the bitrate is read: its results and score summary carry the
+    // files' bitrate statistics (Exports::Plan's). None: they are as given.
+    PrepareFiles prepare{};
 };
 
 class ExportQueue : public QObject {

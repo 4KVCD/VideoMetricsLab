@@ -848,6 +848,11 @@ private:
     // makes with the video of `row` alone.
     std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
     std::optional<nlohmann::ordered_json> row_document(int row) const;
+    // The results document of `runs` with the Videos tab's reference, made
+    // off the window's thread (document_preparer).
+    PrepareDocument runs_document(std::vector<ExportedRun> runs) const;
+    // Saved Results' `results`' (saved_results_document).
+    PrepareDocument saved_document(const std::vector<LoadedSavedResult>& results) const;
     // A file's bitrate statistics for the reports (BitrateLookup): a saved
     // comparison's as its bitrate was saved with it, else as the Bitrate tab
     // has read the file, else as a run file recorded them.
