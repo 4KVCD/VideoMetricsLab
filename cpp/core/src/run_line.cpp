@@ -335,23 +335,82 @@ std::vector<MetricUnit> metric_units(const std::vector<TaskSnapshot>& tasks) {
     return kept;
 }
 
-// The unit's progress as a percentage, rounded down, so that 99.96% does
-// not read "100.0%" while work remains.
-std::string percent(const MetricUnit& unit) {
-    const long long tenths = unit.whole > 0 ? std::min(1000LL, 1000 * std::max(0LL, unit.done) / unit.whole) : 0;
+// `done` of `whole` in tenths of a percent, rounded down, so that 99.96%
+// does not read "100.0%" while work remains.
+long long tenths_done(long long done, long long whole) {
+    return whole > 0 ? std::min(1000LL, 1000 * std::max(0LL, done) / whole) : 0;
+}
+
+std::string percent_text(long long tenths) {
     return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + "%";
 }
+
+// The unit's progress as a percentage.
+std::string percent(const MetricUnit& unit) { return percent_text(tenths_done(unit.done, unit.whole)); }
 
 // The seconds a running unit has left.
 double seconds_left(const MetricUnit& unit) {
     return static_cast<double>(std::max(0LL, unit.whole - unit.done)) / static_cast<double>(unit.scale) / unit.fps;
 }
 
+// `details` in brackets after `text`, if there are any.
+std::string with_details(std::string text, const std::vector<std::string>& details, const Wording& wording) {
+    if (!details.empty()) {
+        const std::string separator = wording.text(", ", {});
+        text += " (";
+        for (std::size_t at = 0; at < details.size(); ++at) {
+            text += (at == 0 ? "" : separator) + details[at];
+        }
+        text += ")";
+    }
+    return text;
+}
+
+// The details of a step's progress: that the run is paused, or the time it has left once it can be told.
+std::vector<std::string> step_details(const StepProgress& progress, bool paused, const Wording& wording) {
+    if (paused) {
+        return {wording.text("paused", {})};
+    }
+    if (progress.seconds_left) {
+        return {wording.text("{time} remaining", {{"time", format_hms(*progress.seconds_left)}})};
+    }
+    return {};
+}
+
+// `step` with how far it is, where it says ("Detecting black bars in source 40.0%"), and its details: after a
+// comma inside a unit's brackets (`in_brackets`), else in brackets of their own.
+std::string step_with_progress(const std::string& step, const std::optional<StepProgress>& progress, bool paused,
+                               bool in_brackets, const Wording& wording) {
+    if (!progress || progress->total <= 0) {
+        return step;
+    }
+    const std::string text = step + " " + percent_text(tenths_done(progress->done, progress->total));
+    const std::vector<std::string> details = step_details(*progress, paused, wording);
+    if (!in_brackets) {
+        return with_details(text, details, wording);
+    }
+    return details.empty() ? text : text + wording.text(", ", {}) + details.front();
+}
+
+// The furthest progress of `units`' steps (their tasks' latest status), the first where several are as far.
+std::optional<StepProgress> furthest_step(const std::vector<const MetricUnit*>& units) {
+    std::optional<StepProgress> furthest;
+    for (const MetricUnit* unit : units) {
+        const std::optional<StepProgress>& progress = unit->task->step.progress;
+        if (progress && (!furthest || tenths_done(progress->done, progress->total) >
+                                          tenths_done(furthest->done, furthest->total))) {
+            furthest = progress;
+        }
+    }
+    return furthest;
+}
+
 // One unit's entry on the line: `head` (for example "GPU metrics 1–2 of 5:
 // VMAF v0.6.1, VMAF NEG"), then its progress or what it is waiting for.
-// `holder` names this video's metrics that hold the GPU's turn.
+// `holder` names this video's metrics that hold the GPU's turn. A starting
+// unit's step comes with its progress, `step_progress`, where it says.
 std::string unit_text(const std::string& head, const MetricUnit& unit, bool paused, const std::string& holder,
-                      const Wording& wording) {
+                      const std::optional<StepProgress>& step_progress, const Wording& wording) {
     const auto& say = wording.text;
     if (unit.state == "waiting") {
         if (unit.task->waiting_for == "CPU") {
@@ -366,7 +425,9 @@ std::string unit_text(const std::string& head, const MetricUnit& unit, bool paus
     if (unit.state == "starting" || unit.state == "queued") {
         const std::string step = unit.state == "starting" ? step_text(unit.task->step, wording) : "";
         return step.empty() ? say("{kind} starting", {{"kind", head}})
-                            : say("{kind} ({step})", {{"kind", head}, {"step", step}});
+                            : say("{kind} ({step})",
+                                  {{"kind", head},
+                                   {"step", step_with_progress(step, step_progress, paused, true, wording)}});
     }
     if (unit.state == "done") {
         return say("{kind} done", {{"kind", head}});
@@ -382,16 +443,46 @@ std::string unit_text(const std::string& head, const MetricUnit& unit, bool paus
         details.push_back(say("{fps:.1f} fps", {{"fps", unit.fps}}));
         details.push_back(say("{time} remaining", {{"time", format_hms(seconds_left(unit))}}));
     }
-    std::string text = head + " " + percent(unit);
-    if (!details.empty()) {
-        const std::string separator = say(", ", {});
-        text += " (";
-        for (std::size_t at = 0; at < details.size(); ++at) {
-            text += (at == 0 ? "" : separator) + details[at];
-        }
-        text += ")";
+    return with_details(head + " " + percent(unit), details, wording);
+}
+
+// The entry of units under way side by side in one place, `members` (a
+// video's GPU tasks run together): how far the least done of their tasks
+// is, each by its own count, which runs on across its passes, so that the
+// figure never drops when one task's pass ends; and once every one of them
+// has a speed, the time the slowest has left, with its speed. A unit still
+// starting counts as none done.
+std::string merged_text(const std::string& head, const std::vector<const MetricUnit*>& members, bool paused,
+                        const Wording& wording) {
+    const auto& say = wording.text;
+    if (std::none_of(members.begin(), members.end(),
+                     [](const MetricUnit* member) { return member->state == "running"; })) {
+        return say("{kind} starting", {{"kind", head}});
     }
-    return text;
+    long long tenths = 1000;
+    std::optional<std::pair<double, double>> slowest;  // its seconds left and speed
+    bool all_timed = true;
+    for (const MetricUnit* member : members) {
+        const TaskSnapshot& task = *member->task;
+        const bool counting = member->state == "running" && task.total > 0;
+        tenths = std::min(tenths, counting ? tenths_done(task.current, task.total) : 0);
+        if (!counting || task.fps <= 0) {
+            all_timed = false;
+            continue;
+        }
+        const double left = static_cast<double>(std::max(0LL, task.total - task.current)) / task.fps;
+        if (!slowest || left > slowest->first) {
+            slowest = std::pair{left, task.fps};
+        }
+    }
+    std::vector<std::string> details;
+    if (paused) {
+        details.push_back(say("paused", {}));
+    } else if (all_timed && slowest) {
+        details.push_back(say("{fps:.1f} fps", {{"fps", slowest->second}}));
+        details.push_back(say("{time} remaining", {{"time", format_hms(slowest->first)}}));
+    }
+    return with_details(head + " " + percent_text(tenths), details, wording);
 }
 
 // One metric's line in its video's tooltip, for example "GPU metrics 3 of
@@ -568,13 +659,45 @@ std::string turn_holder(const std::vector<MetricUnit>& units, const MetricUnit& 
     return holding.empty() ? std::string() : metric_labels(holding);
 }
 
+// `shown`, the units a place shows, in the groups the line shows as one
+// part each, in their order: those under way side by side together (a
+// video's GPU tasks run at once), but for those starting on a step of their
+// own, which a part with others running would not say; those starting on
+// the same step together; every other alone.
+std::vector<std::vector<const MetricUnit*>> part_groups(const std::vector<const MetricUnit*>& shown,
+                                                       const Wording& wording) {
+    std::vector<std::vector<const MetricUnit*>> groups;
+    // Each group's key: "" for those under way, else the step; none for one alone
+    std::vector<std::optional<std::string>> group_of;
+    for (const MetricUnit* unit : shown) {
+        const std::string step = unit->state == "starting" ? step_text(unit->task->step, wording) : "";
+        const bool under_way = unit->state == "running" || (unit->state == "starting" && step.empty());
+        const std::optional<std::string> key =
+            under_way ? std::optional<std::string>("") : step.empty() ? std::nullopt : std::optional(step);
+        const auto found = key ? std::find(group_of.begin(), group_of.end(), key) : group_of.end();
+        if (found != group_of.end()) {
+            groups[static_cast<std::size_t>(found - group_of.begin())].push_back(unit);
+        } else {
+            groups.push_back({unit});
+            group_of.push_back(key);
+        }
+    }
+    return groups;
+}
+
 // The line's parts: the units each place shows, or that its metrics are
 // done.
 std::vector<std::string> line_parts(const std::vector<MetricUnit>& units, const MetricNumbering& numbering,
                                     bool paused, const Wording& wording) {
     const auto& say = wording.text;
     std::vector<std::string> parts;
-    std::vector<std::pair<std::string, std::string>> heads;  // each part's head, and the step it starts on
+    // Each part's head, the step it starts on, and its units
+    struct Heading {
+        std::string head;
+        std::string step;
+        std::vector<const MetricUnit*> members;
+    };
+    std::vector<Heading> heads;
     for (const std::string place : {"CPU", "GPU"}) {
         if (numbering.keys(place).empty()) {
             continue;
@@ -584,22 +707,40 @@ std::vector<std::string> line_parts(const std::vector<MetricUnit>& units, const 
             parts.push_back(say("{kind} done", {{"kind", say(place_name(place), {})}}));
             heads.emplace_back();
         }
-        for (const MetricUnit* unit : shown) {
-            parts.push_back(unit_text(numbering.head(*unit), *unit, paused, turn_holder(units, *unit), wording));
-            heads.emplace_back(numbering.head(*unit),
-                               unit->state == "starting" ? step_text(unit->task->step, wording) : "");
+        for (const std::vector<const MetricUnit*>& members : part_groups(shown, wording)) {
+            const MetricUnit& first = *members.front();
+            MetricUnit all = first;  // its metrics, for its head
+            for (const MetricUnit* member : members) {
+                for (const std::string& key : member->keys) {
+                    if (!contains(all.keys, key)) {
+                        all.keys.push_back(key);
+                    }
+                }
+            }
+            const std::string head = numbering.head(all);
+            const std::string step = first.state == "starting" ? step_text(first.task->step, wording) : "";
+            // Several units on one step are said as the first, with the furthest progress of it
+            parts.push_back(members.size() > 1 && step.empty()
+                                ? merged_text(head, members, paused, wording)
+                                : unit_text(head, first, paused, turn_holder(units, first), furthest_step(members),
+                                            wording));
+            heads.push_back({head, step, members});
         }
     }
     // Every part starting on the same step (the CPU's and the GPU's metrics
     // waiting for the black bars they share): the step said once, first,
-    // rather than after each part.
-    const bool one_step = std::all_of(heads.begin(), heads.end(), [&heads](const auto& part) {
-        return !part.second.empty() && part.second == heads.front().second;
+    // with the furthest progress of it, rather than after each part.
+    const bool one_step = std::all_of(heads.begin(), heads.end(), [&heads](const Heading& part) {
+        return !part.step.empty() && part.step == heads.front().step;
     });
     if (parts.size() > 1 && one_step) {
-        parts = {heads.front().second};
-        for (const auto& [part_head, step] : heads) {
-            parts.push_back(part_head);
+        std::vector<const MetricUnit*> starting;
+        for (const Heading& part : heads) {
+            starting.insert(starting.end(), part.members.begin(), part.members.end());
+        }
+        parts = {step_with_progress(heads.front().step, furthest_step(starting), paused, false, wording)};
+        for (const Heading& part : heads) {
+            parts.push_back(part.head);
         }
     }
     return parts;

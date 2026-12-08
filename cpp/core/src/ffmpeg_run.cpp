@@ -1742,6 +1742,12 @@ nlohmann::json status_json(const RunStatus& status) {
         json["decoding"] = {{"source", hwaccel_json(status.decoding->source)},
                             {"distorted", hwaccel_json(status.decoding->distorted)}};
     }
+    if (const std::optional<StepProgress>& progress = status.progress) {
+        json["progress"] = {{"done", progress->done},
+                            {"total", progress->total},
+                            {"seconds_left", progress->seconds_left ? nlohmann::json(*progress->seconds_left)
+                                                                      : nlohmann::json(nullptr)}};
+    }
     return json;
 }
 
@@ -1752,7 +1758,105 @@ RunStatus status_from_json(const nlohmann::json& json) {
         status.decoding =
             HardwareDecoding{hwaccel_from(decoding->at("source")), hwaccel_from(decoding->at("distorted"))};
     }
+    if (const auto progress = json.find("progress"); progress != json.end()) {
+        const nlohmann::json& left = progress->at("seconds_left");
+        status.progress = StepProgress{progress->at("done").get<long long>(), progress->at("total").get<long long>(),
+                                       left.is_null() ? std::nullopt : std::optional(left.get<double>())};
+    }
     return status;
+}
+
+std::optional<double> step_seconds_left(double elapsed, long long done, long long total) {
+    if (done <= 0 || total <= 0) {
+        return std::nullopt;
+    }
+    return elapsed * static_cast<double>(std::max(0LL, total - done)) / static_cast<double>(done);
+}
+
+struct DetectionStatus::Ticker {
+    StatusCallback on_status;
+    std::string step;
+    std::vector<std::filesystem::path> videos;
+    std::vector<std::optional<DetectionProgress>> seen;  // each video's last progress seen
+    std::optional<std::pair<long long, long long>> said;  // the previews done and whole seconds left last said
+    std::mutex mutex;
+    std::condition_variable woken;
+    bool stopping = false;
+    std::thread thread;
+
+    // Says the videos' progress where it changed since it was last said.
+    void tick() {
+        long long done = 0;
+        long long total = 0;
+        std::optional<std::chrono::steady_clock::time_point> began;
+        for (std::size_t at = 0; at < videos.size(); ++at) {
+            if (const std::optional<DetectionProgress> now = detection_progress(videos[at])) {
+                seen[at] = now;
+            } else if (seen[at]) {
+                seen[at]->done = seen[at]->total;  // seen, and over
+            }
+            if (const std::optional<DetectionProgress>& progress = seen[at]) {
+                done += progress->done;
+                total += progress->total;
+                began = began ? std::min(*began, progress->began) : progress->began;
+            }
+        }
+        if (total == 0) {
+            return;
+        }
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - *began).count();
+        const std::optional<double> left = step_seconds_left(elapsed, done, total);
+        const std::pair<long long, long long> shown{done, left ? static_cast<long long>(*left) : -1};
+        if (shown != said) {
+            said = shown;
+            RunStatus status{step};
+            status.progress = StepProgress{done, total, left};
+            on_status(status);
+        }
+    }
+
+    void run() {
+        std::unique_lock lock(mutex);
+        while (!woken.wait_for(lock, std::chrono::milliseconds(250), [this] { return stopping; })) {
+            lock.unlock();
+            try {
+                tick();
+            } catch (const std::exception& error) {  // on a thread of its own: it would end the process
+                logger.warning("Black-bar detection's progress is no longer said: " + std::string(error.what()));
+                return;
+            }
+            lock.lock();
+        }
+    }
+};
+
+DetectionStatus::DetectionStatus(const StatusCallback& on_status, std::string step,
+                                 std::vector<std::filesystem::path> videos) {
+    if (!on_status) {
+        return;
+    }
+    on_status({step});
+    ticker_ = std::make_unique<Ticker>();
+    ticker_->on_status = on_status;
+    ticker_->step = std::move(step);
+    ticker_->seen.resize(videos.size());
+    ticker_->videos = std::move(videos);
+    ticker_->thread = std::thread([ticker = ticker_.get()] {
+        app_log::set_thread_name("crop-progress");
+        ticker->run();
+    });
+}
+
+DetectionStatus::~DetectionStatus() {
+    if (!ticker_) {
+        return;
+    }
+    {
+        const std::lock_guard lock(ticker_->mutex);
+        ticker_->stopping = true;
+    }
+    ticker_->woken.notify_all();
+    ticker_->thread.join();  // its last status said before the caller's next
 }
 
 std::string metrics_on_gpu_text(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu) {
@@ -2158,11 +2262,15 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> run_crops(const RunEnv
     if (options.crop_mode == CropMode::none) {
         return {};
     }
-    // Said, or the run line would keep the step before: a long video's
-    // detection takes a while.
-    if (on_status && detects_black_bars(options.crop_mode)) {
-        on_status({options.crop_mode == CropMode::source_only ? "Detecting black bars in source..."
-                                                               : "Detecting black bars in source and distorted..."});
+    // Said, with its progress, or the run line would keep the step before:
+    // a long video's detection takes a while.
+    std::optional<DetectionStatus> detecting;
+    if (detects_black_bars(options.crop_mode)) {
+        const bool source_only = options.crop_mode == CropMode::source_only;
+        detecting.emplace(on_status,
+                          source_only ? "Detecting black bars in source..."
+                                      : "Detecting black bars in source and distorted...",
+                          source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
     }
     try {
         return crops_for(options.crop_choice(), environment.ffmpeg, source, distorted, cancel, decoding.source,
@@ -3328,11 +3436,12 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
     if (options.gpu_decode) {
         decoding.source = pick_decode(environment.decoding, options.gpu_vendor, source);
     }
-    if (on_status && detects_black_bars(options.crop_mode)) {
-        on_status({"Detecting black bars in source..."});
-    }
     std::optional<CropBox> source_crop;
     try {
+        std::optional<DetectionStatus> detecting;
+        if (detects_black_bars(options.crop_mode)) {
+            detecting.emplace(on_status, "Detecting black bars in source...", std::vector{source.path});
+        }
         source_crop = source_own_crop(options.crop_choice(), environment.ffmpeg, source, cancel, decoding.source,
                                       options.scale_algorithm);
     } catch (const CropEntryError& error) {

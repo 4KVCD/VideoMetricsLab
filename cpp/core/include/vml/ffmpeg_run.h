@@ -12,6 +12,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -130,6 +131,15 @@ std::string fallback_note(const std::string& status_text);
 // and the pass decoding it another way; nothing for any other status.
 std::optional<std::string> fallback_note_code(StatusKind kind);
 
+// How far a step is, where it says so (the black bars' detection,
+// DetectionStatus): `done` of `total`, and the seconds it has left once
+// they can be told.
+struct StepProgress {
+    long long done = 0;
+    long long total = 0;
+    std::optional<double> seconds_left{};
+};
+
 // A run's status, as the Python app words it.
 struct RunStatus {
     std::string text;
@@ -142,8 +152,31 @@ struct RunStatus {
     std::optional<HardwareDecoding> decoding{};
     // StatusKind::decoding_why's reasons.
     SoftwareDecodingWhy decoding_why{};
+    // How far the step is, where it says (the same text again, with new figures).
+    std::optional<StepProgress> progress{};
 };
 using StatusCallback = std::function<void(const RunStatus&)>;
+
+// The seconds a step has left that did `done` of `total` in `elapsed` seconds, going on at that pace; none
+// before the first is done.
+std::optional<double> step_seconds_left(double elapsed, long long done, long long total);
+
+// Says `step` ("Detecting black bars in ..."), then, while it lives, how far the black-bar detection of the
+// files `videos` in this process has got (detection_progress), as that step's progress: read four times a
+// second on a thread of its own, and said when the previews done or the whole seconds left change. A video
+// seen being detected and gone since is done; one never seen (its answer kept already) is left out.
+// Destroyed before the next status is said, so that none of its comes after it. Nothing without `on_status`.
+class DetectionStatus {
+public:
+    DetectionStatus(const StatusCallback& on_status, std::string step, std::vector<std::filesystem::path> videos);
+    ~DetectionStatus();
+    DetectionStatus(const DetectionStatus&) = delete;
+    DetectionStatus& operator=(const DetectionStatus&) = delete;
+
+private:
+    struct Ticker;
+    std::unique_ptr<Ticker> ticker_;
+};
 
 // The status of a step that decodes: `brief`, then the decode plan, then
 // `ending`, as in "Running ffmpeg (GPU decode: source NVIDIA GPU, test

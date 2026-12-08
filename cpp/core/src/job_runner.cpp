@@ -866,7 +866,9 @@ void JobRun::report_status(std::size_t task, const RunStatus& status) {
         logger.info(name() + ": its packets repeat timestamps: its later passes are decoded through FFmpeg");
         return;
     }
-    logger.info(name() + ": " + status.text);
+    if (!status.progress) {
+        logger.info(name() + ": " + status.text);  // its progress, said as it changes, is not: the step was
+    }
     if (status.kind == StatusKind::gpu_decoder_failed || status.kind == StatusKind::vvdec_used ||
         status.kind == StatusKind::vvdec_off) {
         // For the run's process (distrust_failed_decoder, take_child_status), logged above: not a step, though the

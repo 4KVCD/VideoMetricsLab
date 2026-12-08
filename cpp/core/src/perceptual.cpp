@@ -101,12 +101,17 @@ void validate_pair(const VideoInfo& source, const VideoInfo& distorted, const Vm
 CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const VideoInfo& distorted,
                        const CropChoice& crop, const std::string& scale_algorithm, const CancelToken& cancel,
                        const StatusCallback& on_status) {
-    if (on_status && detects_black_bars(crop.mode)) {
-        // Worded as for FFmpeg's metrics, because a video's tasks share
-        // one detection (crop_detect waits for the other task's answer),
-        // and their parts of the run line sit side by side.
-        on_status({crop.mode == CropMode::source_only ? "Detecting black bars in source\xE2\x80\xA6"
-                                                      : "Detecting black bars in source and distorted\xE2\x80\xA6"});
+    // Worded as for FFmpeg's metrics, because a video's tasks share one
+    // detection (crop_detect waits for the other task's answer), and
+    // their parts of the run line sit side by side; said with its
+    // progress (DetectionStatus), the other task's when it is detecting.
+    std::optional<DetectionStatus> detecting;
+    if (detects_black_bars(crop.mode)) {
+        const bool source_only = crop.mode == CropMode::source_only;
+        detecting.emplace(on_status,
+                          source_only ? "Detecting black bars in source\xE2\x80\xA6"
+                                      : "Detecting black bars in source and distorted\xE2\x80\xA6",
+                          source_only ? std::vector{source.path} : std::vector{source.path, distorted.path});
     }
     // Black bars are detected from samples across the whole file, not
     // only the part compared: a short range may fall entirely in
@@ -118,6 +123,7 @@ CropPair resolve_crops(const std::string& ffmpeg, const VideoInfo& source, const
     } catch (const CropEntryError& error) {
         throw PerceptualRunError(error.what());
     }
+    detecting.reset();  // its last status before any of the run's
     // As FFmpeg's metrics refuse them (validate_display_geometry).
     if (const std::optional<std::string> problem = shape_problem(source, distorted, crops.first, crops.second)) {
         throw PerceptualRunError(*problem);
@@ -133,11 +139,12 @@ CropPair perceptual_crops(const PerceptualRequest& request, const StatusCallback
                              options.scale_algorithm, cancel, on_status);
     }
     // The source's own crop, as VMAF's part of the test (resample_test_run)
-    if (on_status && detects_black_bars(options.crop_mode)) {
-        on_status({"Detecting black bars in source..."});
-    }
     std::optional<CropBox> crop;
     try {
+        std::optional<DetectionStatus> detecting;
+        if (detects_black_bars(options.crop_mode)) {
+            detecting.emplace(on_status, "Detecting black bars in source...", std::vector{request.source.path});
+        }
         crop = source_own_crop(options.crop_choice(), request.environment.ffmpeg, request.source, cancel,
                                std::nullopt, options.scale_algorithm);
     } catch (const CropEntryError& error) {

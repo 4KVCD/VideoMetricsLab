@@ -364,9 +364,12 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
 }
 
 void send_isolated_message(const nlohmann::json& message) {
-    platform::write_text(platform::Stream::output,
-                         std::string(message_mark) +
-                             message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n");
+    const std::string line =
+        std::string(message_mark) + message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
+    // One line at a time: the run's threads say their statuses and logs at once (DetectionStatus's thread)
+    static std::mutex writing;
+    const std::lock_guard lock(writing);
+    platform::write_text(platform::Stream::output, line);
 }
 
 nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::filesystem::path& source,

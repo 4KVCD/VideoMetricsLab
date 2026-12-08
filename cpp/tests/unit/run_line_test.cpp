@@ -208,6 +208,74 @@ TEST(RunLine, AWaitingGpuTaskNamesEveryTaskHoldingTheGpu) {
               "GPU metrics 1 of 1: Butteraugli queued (waiting for this video's MS-SSIM, VMAF v0.6.1 to finish)");
 }
 
+// A video's GPU tasks run side by side: the line shows them as one part, as
+// far as the least done (each task by its own count) and with the time the
+// slowest has left, with its speed, once both have one.
+TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
+    TaskSnapshot vmaf;
+    vmaf.backend = "gpu_vmaf";
+    vmaf.metric_keys = {"vmaf", "vmaf_neg"};
+    TaskSnapshot vship;
+    vship.backend = "vship";
+    vship.metric_keys = {"ssimulacra2", "butteraugli"};
+    for (TaskSnapshot* task : {&vmaf, &vship}) {
+        task->lane = "gpu";
+        task->gpu_queue = true;
+        task->passes = {task->metric_keys};
+        task->state = "running";
+        task->total = 242;
+    }
+    vmaf.current = 158;
+    vmaf.fps = 312.97;
+    vship.current = 59;
+    vship.fps = 118.95;
+    EXPECT_EQ(metric_line({vmaf, vship}, false).parts,
+              (std::vector<std::string>{"GPU metrics 1–4 of 4: VMAF v0.6.1, VMAF NEG, SSIMULACRA2, Butteraugli 24.3% "
+                                        "(119.0 fps, 0:00:01 remaining)"}));
+    // One still starting: none done, and no time left to tell yet.
+    vship.state = "starting";
+    EXPECT_EQ(metric_line({vmaf, vship}, false).parts,
+              (std::vector<std::string>{"GPU metrics 1–4 of 4: VMAF v0.6.1, VMAF NEG, SSIMULACRA2, Butteraugli 0.0%"}));
+}
+
+// A step that says how far it is (the black bars' detection): its
+// percentage and time left in the part, or once, first, where every part
+// starts on it (the furthest of them).
+TEST(RunLine, AStepsProgressIsShown) {
+    TaskSnapshot cpu;
+    cpu.backend = "ffmpeg";
+    cpu.lane = "cpu";
+    cpu.metric_keys = {"psnr"};
+    TaskSnapshot gpu;
+    gpu.backend = "gpu_vmaf";
+    gpu.lane = "gpu";
+    gpu.metric_keys = {"vmaf"};
+    for (TaskSnapshot* task : {&cpu, &gpu}) {
+        task->passes = {task->metric_keys};
+        task->state = "starting";
+        task->step = RunStatus{"Detecting black bars in source and distorted..."};
+    }
+    cpu.step.progress = StepProgress{4, 20, std::nullopt};
+    gpu.step.progress = StepProgress{8, 20, 4.4};
+    EXPECT_EQ(metric_line({cpu, gpu}, false).parts,
+              (std::vector<std::string>{"Detecting black bars in source and test video 40.0% (0:00:04 remaining)",
+                                        "CPU metrics 1 of 1: PSNR", "GPU metrics 1 of 1: VMAF v0.6.1"}));
+    EXPECT_EQ(metric_line({gpu}, false).parts,
+              (std::vector<std::string>{"GPU metrics 1 of 1: VMAF v0.6.1 (Detecting black bars in source and test "
+                                        "video 40.0%, 0:00:04 remaining)"}));
+    EXPECT_EQ(metric_line({gpu}, true).parts,
+              (std::vector<std::string>{"GPU metrics 1 of 1: VMAF v0.6.1 (Detecting black bars in source and test "
+                                        "video 40.0%, paused)"}));
+}
+
+// A step's time left goes on at the pace so far; none before the first is
+// done.
+TEST(RunLine, AStepsTimeLeftGoesOnAtItsPace) {
+    EXPECT_FALSE(step_seconds_left(3.0, 0, 20).has_value());
+    EXPECT_DOUBLE_EQ(step_seconds_left(3.0, 5, 20).value(), 9.0);
+    EXPECT_DOUBLE_EQ(step_seconds_left(3.0, 20, 20).value(), 0.0);
+}
+
 // The status a CPU scorer sends as it starts, both ways.
 TEST(RunLine, MetricsOnGpuStatusTextGoesBothWays) {
     const std::string text = metrics_on_gpu_text({"psnr", "cambi", "ciede2000"}, {"cambi", "ciede2000"});

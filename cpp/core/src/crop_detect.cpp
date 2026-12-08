@@ -342,6 +342,59 @@ Answers& answers() {
     return kept;
 }
 
+// The detections under way in this process, for detection_progress: one
+// entry each (a file whose size changes keeps no answer, so two tasks may
+// detect it at once).
+class Underway {
+public:
+    // One detection's entry, kept while this lives.
+    class Entry {
+    public:
+        Entry(Underway& underway, const std::filesystem::path& path, int total) : underway_(underway) {
+            const std::lock_guard lock(underway_.mutex_);
+            at_ = underway_.entries_.insert(underway_.entries_.end(),
+                                            {platform::path_text(path), {0, total, std::chrono::steady_clock::now()}});
+        }
+        ~Entry() {
+            const std::lock_guard lock(underway_.mutex_);
+            underway_.entries_.erase(at_);
+        }
+        Entry(const Entry&) = delete;
+        Entry& operator=(const Entry&) = delete;
+
+        // One more preview decoded, or failed.
+        void advance() {
+            const std::lock_guard lock(underway_.mutex_);
+            at_->second.done = std::min(at_->second.done + 1, at_->second.total);
+        }
+
+    private:
+        Underway& underway_;
+        std::list<std::pair<std::string, DetectionProgress>>::iterator at_;
+    };
+
+    std::optional<DetectionProgress> furthest(const std::filesystem::path& path) {
+        const std::string text = platform::path_text(path);
+        const std::lock_guard lock(mutex_);
+        std::optional<DetectionProgress> found;
+        for (const auto& [entry_path, progress] : entries_) {
+            if (entry_path == text && (!found || progress.done > found->done)) {
+                found = progress;
+            }
+        }
+        return found;
+    }
+
+private:
+    std::mutex mutex_;
+    std::list<std::pair<std::string, DetectionProgress>> entries_;
+};
+
+Underway& underway() {
+    static Underway kept;
+    return kept;
+}
+
 // The previews' times: HandBrake's ten, at i / 11 of the video for i = 0 to
 // 9, as its scan takes a stream's (the first at its start, which a dark
 // opening leaves out as too dark to say anything). None for a video of
@@ -1182,6 +1235,9 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     cancel.throw_if_cancelled();
     // One decoder slot for all of the video's previews: they run in turn
     const DecoderSlot slot(cancel);
+    // Its progress from here (detection_progress); a video of unknown
+    // duration has one pass for its previews
+    Underway::Entry progress(underway(), info.path, times.empty() ? 1 : static_cast<int>(times.size()));
     std::vector<Pictures> previews;
     std::vector<std::string> failures;
     // A raw YUV file's pictures are all one size, so FFmpeg's -ss finds a
@@ -1225,6 +1281,7 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
                 } catch (const CropDetectError& error) {
                     failures.emplace_back(error.what());
                 }
+                progress.advance();
             }
         } catch (const CropDetectError& error) {
             failures.emplace_back(error.what());
@@ -1691,6 +1748,10 @@ std::optional<std::size_t> place_by_content(const std::string& ffmpeg, const Vid
 }  // namespace
 
 bool samples_through_the_app(const VideoInfo& info) { return windows_from_the_app(info); }
+
+std::optional<DetectionProgress> detection_progress(const std::filesystem::path& path) {
+    return underway().furthest(path);
+}
 
 void set_crop_store(std::function<std::filesystem::path()> store, bool writes) {
     answers().set_store(std::move(store), writes);

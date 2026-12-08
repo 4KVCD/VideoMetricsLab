@@ -10,6 +10,7 @@
 // VVdeC) is sampled from that decoder's pictures (samples_through_the_app).
 #pragma once
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -83,6 +84,20 @@ CropBox detect_crop(const std::string& ffmpeg, const VideoInfo& info, const Canc
 // feed is sampled by FFmpeg where FFmpeg decodes the codec, and fails where
 // it does not.
 bool samples_through_the_app(const VideoInfo& info);
+
+// How far a black-bar detection of a file in this process has got: its
+// previews decoded (or failed) of all, and when it began, once a decoder
+// was free for it (decoder slots are shared by the app's detections).
+struct DetectionProgress {
+    int done = 0;
+    int total = 0;
+    std::chrono::steady_clock::time_point began{};
+};
+
+// The detection of `path` under way in this process (detect_crop: the
+// answer's caller, which other callers for the file wait for), the
+// furthest where several are; nothing when none is.
+std::optional<DetectionProgress> detection_progress(const std::filesystem::path& path);
 
 // Both videos' boxes, detected at the same time.
 std::pair<CropBox, CropBox> detect_pair(const std::string& ffmpeg, const VideoInfo& source,
