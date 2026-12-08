@@ -482,11 +482,12 @@ std::vector<std::string> keyframe_preview_command(const std::string& ffmpeg, con
     return command;
 }
 
-// The frame of a raw stream (VideoInfo::timed_raw) HandBrake judges for each
-// preview starting at `times`: the second from the first at or after its
-// time (a frame's time its number over the frame rate, the time to the
-// millisecond as -ss takes it); for a video of unknown duration, every
-// second one of its first pictures.
+// The frame of a raw stream (VideoInfo::timed_raw), or of a video decoded
+// from its start (sample_from_the_start_if_too_few), HandBrake judges for
+// each preview starting at `times`: the second from the first at or after
+// its time (a frame's time its number over the frame rate, the time to the
+// millisecond as -ss takes it, from the video's start); for a video of
+// unknown duration, every second one of its first pictures.
 std::vector<long long> preview_frames(const VideoInfo& info, const std::vector<double>& times) {
     std::vector<long long> frames;
     if (times.empty()) {
@@ -654,11 +655,11 @@ std::vector<std::string> byte_preview_command(const std::string& ffmpeg, const s
     return command;
 }
 
-// The command that decodes a raw stream's preview frames `frames` (in order,
-// each once) in one pass from its start, for a stream that cannot be read
-// from a byte partway (reads_from_a_byte), or whose previews found no picture
-// from there (its only keyframe its first): select picks them out, and the
-// pass stops after the last (trim).
+// The command that decodes a video's preview frames `frames` (in order, each
+// once) in one pass from its start, for a raw stream that cannot be read from
+// a byte partway (reads_from_a_byte), or a video whose previews found no
+// picture partway through (its only keyframe its first): select picks them
+// out, and the pass stops after the last (trim).
 std::vector<std::string> raw_previews_command(const std::string& ffmpeg, const VideoInfo& info,
                                               const std::vector<long long>& frames,
                                               const std::optional<std::string>& hwaccel,
@@ -1238,7 +1239,7 @@ std::pair<std::vector<Pictures>, std::vector<std::string>> run_byte_previews(
     return {previews, failures};
 }
 
-// Each preview of a raw stream from one pass from its start
+// Each preview of a video from one pass from its start
 // (raw_previews_command): the picture judged of each, by its frame number.
 std::vector<Pictures> run_raw_previews(const std::string& ffmpeg, const VideoInfo& info,
                                        const std::vector<double>& times, const CancelToken& cancel,
@@ -1295,6 +1296,37 @@ std::optional<std::optional<BarEdges>> judged(const Pictures& preview) {
     return preview.edges.size() >= 2 ? preview.edges[1] : preview.edges[0];
 }
 
+// How many of `previews` decoded a picture.
+std::size_t decoded_previews(const std::vector<Pictures>& previews) {
+    return static_cast<std::size_t>(
+        std::count_if(previews.begin(), previews.end(), [](const Pictures& p) { return !p.edges.empty(); }));
+}
+
+// Takes `previews` again in one pass from the start (run_raw_previews),
+// their failures with them, where fewer than fewest_judged of them decoded
+// a picture from partway through: a stream whose only keyframe is its first
+// (or, raw, whose parameter sets are only at its start) gives none from
+// there, as its decoder shows no picture before a keyframe. Returns whether
+// that pass gave the previews.
+bool sample_from_the_start_if_too_few(const std::string& ffmpeg, const VideoInfo& info,
+                                      const std::vector<double>& times, const CancelToken& cancel,
+                                      std::optional<std::string>& hwaccel, const BeforeSampling& before,
+                                      std::vector<Pictures>& previews, std::vector<std::string>& failures) {
+    if (decoded_previews(previews) >= fewest_judged) {
+        return false;
+    }
+    logger.info("Black bars in " + platform::path_text(info.path.filename()) +
+                ": sampling in one pass from the start, as too few previews could start partway through");
+    failures.clear();
+    try {
+        previews = run_raw_previews(ffmpeg, info, times, cancel, hwaccel, before);
+        return true;
+    } catch (const CropDetectError& error) {
+        failures.emplace_back(error.what());  // the previews from partway stand
+        return false;
+    }
+}
+
 // The previews of a raw stream: from bytes partway where the stream allows
 // it (a pass from the start reaches the last preview only after decoding
 // nine tenths of the video: for a 4K VVC film, still not there after 21
@@ -1312,18 +1344,7 @@ std::pair<std::vector<Pictures>, std::vector<std::string>> sample_raw_stream(
     if (reads_from_a_byte(info) && !unknown && !times.empty()) {
         std::tie(previews, failures) = run_byte_previews(ffmpeg, info, file_bytes, times, cancel, hwaccel, before);
     }
-    const auto decoded = static_cast<std::size_t>(
-        std::count_if(previews.begin(), previews.end(), [](const Pictures& p) { return !p.edges.empty(); }));
-    if (decoded < fewest_judged) {
-        logger.info("Black bars in " + platform::path_text(info.path.filename()) +
-                    ": sampling in one pass from the start, as too few previews could start partway through");
-        failures.clear();
-        try {
-            previews = run_raw_previews(ffmpeg, info, times, cancel, hwaccel, before);
-        } catch (const CropDetectError& error) {
-            failures.emplace_back(error.what());
-        }
-    }
+    sample_from_the_start_if_too_few(ffmpeg, info, times, cancel, hwaccel, before, previews, failures);
     return {previews, failures};
 }
 
@@ -1394,12 +1415,27 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
                     failures.emplace_back(error.what());
                 }
                 progress.advance();
+                // A frame of its own that found no picture, too few found
+                // before it: the video cannot be seeked to a picture (each
+                // such preview reads it to its end), so it is sampled from
+                // its start instead (sample_from_the_start_if_too_few)
+                if (!through_the_app && !sampling.keyframes && !previews.empty() && previews.back().edges.empty() &&
+                    decoded_previews(previews) < fewest_judged) {
+                    break;
+                }
             }
         } catch (const CropDetectError& error) {
             failures.emplace_back(error.what());
         }
         if (!through_the_app && !times.empty()) {
             gpu_pictures = sampling.gpu_pictures;
+            // A video FFmpeg cannot seek to a picture in (an MPEG-TS whose
+            // only keyframe is its first)
+            const bool on_gpu = hwaccel.has_value();
+            if (sample_from_the_start_if_too_few(ffmpeg, info, times, cancel, hwaccel, before, previews,
+                                                 failures)) {
+                gpu_pictures = on_gpu && hwaccel.has_value();  // none if it fell back
+            }
         }
     }
     cancel.throw_if_cancelled();  // a partial sampling is not an answer
