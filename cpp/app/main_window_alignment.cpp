@@ -197,6 +197,8 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
     request.save = settings_.use_cache;
     request.whole_reads = settings_.align_whole_video;
     request.center = row_data->options.lead_center(rows_.reference()->fps);
+    request.gpu_decode = row_data->options.gpu_decode;
+    request.gpu_vendor = row_data->options.gpu_vendor;
     RowAlignment alignment;
     alignment.whole_reads = request.whole_reads;
     alignment.center = request.center;

@@ -40,6 +40,11 @@ struct PairAlignmentRequest {
     // whole reference (find_in_reference), where whole_reads allows reading it whole.
     std::optional<long long> center;
     AlignmentOptions options;
+    // Settings' GPU decoding and GPU maker, as the pair's run takes them: the
+    // alignment's reads of a video larger than 1080p decode on an NVIDIA GPU
+    // where it decodes it exactly (alignment_decoders).
+    bool gpu_decode = false;
+    GpuVendor gpu_vendor = GpuVendor::automatic;
 };
 
 struct PairAlignment {

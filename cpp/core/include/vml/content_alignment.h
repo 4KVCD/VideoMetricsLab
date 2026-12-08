@@ -54,6 +54,7 @@
 
 #include "vml/cancel.h"
 #include "vml/compared_range.h"
+#include "vml/hardware_decoding.h"
 #include "vml/video.h"
 
 namespace vml {
@@ -355,6 +356,32 @@ bool may_be_a_sample(double fps, long long reference_frames, long long test_fram
 
 // With FFmpeg --------------------------------------------------------------
 
+// The GPU decoder (FFmpeg's -hwaccel) each video's alignment reads may use;
+// none: software.
+struct AlignmentDecoders {
+    std::optional<std::string> reference;
+    std::optional<std::string> test;
+};
+
+// The decoders alignment_decoders gives only to videos larger than this
+// (1920x1080 in pixels): measured on an RTX 3070 (one decoder shared by both
+// reads, i7-10700), a 4K HEVC pair's whole reads 25 % faster on the GPU with a
+// third of the memory and under half the CPU, a 1080p pair's 15 % slower (the
+// decoder's start-up). A short 4K read from a seek is not slower on the GPU
+// (48 frames: 0.55 s software, 0.45 s on an RTX 5090, 8 P-cores).
+inline constexpr long long gpu_read_pixels = 1920LL * 1080LL;
+
+// The decoders of a pair's alignment reads: pick_decode's for each video
+// (every rule of exact decoding applies), kept only where it is NVIDIA's
+// (cuda) and the video is larger than gpu_read_pixels. The frames are
+// downloaded and scaled on the CPU as in software: the same fingerprints,
+// byte for byte (measured on NVIDIA's and Intel's decoders). Intel's decoder
+// (a Core Ultra 9 285K's, 4K HEVC) was measured 12 % slower than software,
+// with more memory; AMD's and Apple's are not measured yet. A video whose size
+// changes is decoded in software (plan_hardware_decoding).
+AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
+                                     const VideoInfo& reference, const VideoInfo& test);
+
 // A FingerprintSpansReader decoding with `ffmpeg`, each video cropped by its
 // crop (none: the whole frame). A run read from partway in seeks only where
 // the file proves its pictures' numbers (ffmpeg_range_seek, which reads with
@@ -368,10 +395,15 @@ bool may_be_a_sample(double fps, long long reference_frames, long long test_fram
 // needed" off), a run it cannot seek to, and that starts where a seek would
 // pay (seek_is_worthwhile: past a video's first half minute), is not decoded:
 // WholeReadNeeded is thrown before anything of that video is read for it.
+//
+// A video with a decoder in `decoders` is decoded with it; a GPU read that
+// fails (an error, or no frame) is read again in software, and that video's
+// reads stay in software from then on.
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                       const VideoInfo& reference, const VideoInfo& test,
                                       const std::optional<CropBox>& reference_crop,
-                                      const std::optional<CropBox>& test_crop, bool whole_reads = true);
+                                      const std::optional<CropBox>& test_crop, bool whole_reads = true,
+                                      const AlignmentDecoders& decoders = {});
 
 // A pair that lining up would read from a video's start to a part well into
 // it, with such reads turned off (ffmpeg_fingerprints' whole_reads). Its
@@ -384,12 +416,14 @@ public:
 // align_with by FFmpeg (lengths_alone_differ is the caller's). The confirming
 // PSNR is at the test's cropped shape. `whole_reads` as ffmpeg_fingerprints':
 // false throws WholeReadNeeded where a video would be decoded from its start.
+// `decoders` as ffmpeg_fingerprints'.
 Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, const VideoInfo& reference,
                      const VideoInfo& test, const std::optional<CropBox>& reference_crop,
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
                      const CancelToken& cancel, bool whole_reads,
                      const std::function<void(const std::string&)>& say = {},
-                     const std::function<void(double)>& progress = {}, long long center = 0);
+                     const std::function<void(double)>& progress = {}, long long center = 0,
+                     const AlignmentDecoders& decoders = {});
 
 // JSON --------------------------------------------------------------------
 

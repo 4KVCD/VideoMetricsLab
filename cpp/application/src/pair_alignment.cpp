@@ -1,6 +1,7 @@
 #include "vml/pair_alignment.h"
 
 #include <exception>
+#include <future>
 
 #include "vml/app_log.h"
 #include "vml/crop_detect.h"
@@ -93,6 +94,15 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             return taken(*saved, request, true);
         }
     }
+    // Which GPU decoders FFmpeg has, asked while the black bars are found (the first asking starts FFmpeg,
+    // ~0.3 s); only where a video is large enough for alignment_decoders to give it one.
+    const auto large = [](const VideoInfo& video) {
+        return video.width * static_cast<long long>(video.height) > gpu_read_pixels;
+    };
+    std::future<DecodingCapabilities> capabilities;
+    if (request.gpu_decode && (large(request.reference) || large(request.test))) {
+        capabilities = std::async(std::launch::async, DecodingCapabilities::remembered, request.ffmpeg);
+    }
     std::optional<CropBox> reference_crop;
     std::optional<CropBox> test_crop;
     if (request.crops.mode != CropMode::none) {
@@ -104,6 +114,14 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             if (say) {
                 say(std::string("Black bars not found (") + error.what() + "): the whole pictures are compared");
             }
+        }
+    }
+    AlignmentDecoders decoders;
+    if (capabilities.valid()) {
+        try {
+            decoders = alignment_decoders(capabilities.get(), request.gpu_vendor, request.reference, request.test);
+        } catch (const std::exception& error) {
+            logger.info(std::string("Alignment: GPU decoders not known (") + error.what() + "): decoded in software");
         }
     }
     const bool search_may_follow = may_be_searched(request);
@@ -118,7 +136,7 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
     };
     const auto align_at = [&](long long center, const std::function<void(double)>& to) {
         return align_pair(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop, test_crop,
-                          request.options, cancel, request.whole_reads, say, to, center);
+                          request.options, cancel, request.whole_reads, say, to, center, decoders);
     };
     const auto lines_up = [](const Alignment& found) {
         return found.outcome == Alignment::Outcome::aligned || found.outcome == Alignment::Outcome::offset;
@@ -135,7 +153,7 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
             }
             const std::vector<long long> places = find_in_reference(
                 ffmpeg_fingerprints(request.ffmpeg, request.ffprobe, request.reference, request.test, reference_crop,
-                                    test_crop, true),
+                                    test_crop, true, decoders),
                 request.reference.fps > 0 ? request.reference.fps : request.test.fps,
                 request.reference.estimated_frame_count(), request.test.estimated_frame_count(), cancel,
                 part_progress(first_share, 0.7));

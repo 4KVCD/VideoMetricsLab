@@ -218,6 +218,7 @@ int align(const AlignArguments& arguments, const ChosenSettings& chosen) {
     request.read_saved = saved.read;
     request.save = saved.save;
     request.whole_reads = arguments.whole_video ? *arguments.whole_video == "on" : settings.align_whole_video;
+    request.gpu_decode = settings.default_gpu_decode;
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
     // A lead of 0 frames is no place: the search near the start, as without one.
     if (arguments.source_lead.value_or(0) > 0 || arguments.source_lead_near) {

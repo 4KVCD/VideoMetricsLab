@@ -9,6 +9,7 @@
 #include <fstream>
 #include <future>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
@@ -1677,15 +1678,24 @@ struct FrameRun {
     long long length() const { return end == to_the_end ? to_the_end : end - first; }
 };
 
+// A read on the GPU that FFmpeg ended with an error, or with no frame: read again in software.
+class GpuReadFailed : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // One FFmpeg process handing over the frames of `runs` (in order, apart) of `info`, as Fingerprints each:
 // from `seek` (one run alone, proved: its pictures kept by their timestamps), else from the start, the frames
 // between the runs dropped by number. A process that ends with an error has not reached the video's end.
+// With `hwaccel`, decoded on the GPU, its frames downloaded, then cut and scaled on the CPU as in software:
+// an error or no frame at all throws GpuReadFailed instead, whatever was read.
 std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& info,
                                     const std::optional<CropBox>& crop, const std::vector<FrameRun>& runs,
-                                    const std::optional<RangeSeek>& seek,
+                                    const std::optional<RangeSeek>& seek, const std::optional<std::string>& hwaccel,
                                     int width, int height, const std::function<bool(const Fingerprints&)>& enough,
                                     const std::function<void(double)>& progress, const CancelToken& cancel) {
-    std::string filters;
+    // The GPU's surfaces downloaded in their own format, before any filter that works on the picture.
+    std::string filters = hwaccel ? "hwdownload,format=" + hw_native_format(info.pix_fmt) + "," : "";
     long long wanted = 0;  // the frames handed over, to_the_end where a run is
     for (const FrameRun& run : runs) {
         wanted = run.end == to_the_end || wanted == to_the_end ? to_the_end : wanted + run.length();
@@ -1709,6 +1719,8 @@ std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& 
     }
     filters += "scale=" + std::to_string(width) + ":" + std::to_string(height) + ":flags=area,format=gray";
     std::vector<std::string> command = ffmpeg_command_start(ffmpeg, {"-loglevel", "error"});
+    const std::vector<std::string> gpu = hwaccel_args(hwaccel);
+    command.insert(command.end(), gpu.begin(), gpu.end());
     const std::vector<std::string> input = with_seek({as_stored}, seek);
     command.insert(command.end(), input.begin(), input.end());
     command.insert(command.end(), {"-i", input_path(info.path), "-map", "0:" + std::string(video_stream), "-an",
@@ -1763,6 +1775,13 @@ std::vector<Fingerprints> read_runs(const std::string& ffmpeg, const VideoInfo& 
         }
         const int code = stopped ? (process.wait_untold(), 0) : process.wait();
         cancel.throw_if_cancelled();
+        // Before the partial read is taken: what a failing GPU decoder gave is not trusted.
+        if (hwaccel && (code != 0 || handed == 0)) {
+            const std::string error = repeatable_ffmpeg_text(python_strip(process.standard_error()));
+            throw GpuReadFailed(code == 0        ? std::string("no frame decoded")
+                                : error.empty() ? "FFmpeg exited with code " + platform::exit_code_text(code)
+                                                : error);
+        }
         if (code != 0 && handed == 0) {
             throw std::runtime_error("FFmpeg could not decode " + platform::path_text(info.path.filename()) + ": " +
                                      repeatable_ffmpeg_text(python_strip(process.standard_error())));
@@ -1848,10 +1867,26 @@ void keep_read(const std::string& key, const Fingerprints& prints) {
 
 }  // namespace
 
+AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
+                                     const VideoInfo& reference, const VideoInfo& test) {
+    const auto decoder = [&](const VideoInfo& video) -> std::optional<std::string> {
+        if (video.scaled_to || video.width * static_cast<long long>(video.height) <= gpu_read_pixels) {
+            return std::nullopt;
+        }
+        std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
+        return picked == "cuda" ? picked : std::nullopt;
+    };
+    return {decoder(reference), decoder(test)};
+}
+
 FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std::string& ffprobe,
                                            const VideoInfo& reference, const VideoInfo& test,
                                            const std::optional<CropBox>& reference_crop,
-                                           const std::optional<CropBox>& test_crop, bool whole_reads) {
+                                           const std::optional<CropBox>& test_crop, bool whole_reads,
+                                           const AlignmentDecoders& decoders) {
+    // Set once a video's GPU read has failed (reference, test): its later reads go to software. Shared by the
+    // reader's copies, which align_with calls from two threads.
+    const auto gpu_failures = std::make_shared<std::array<std::atomic<bool>, 2>>();
     return [=](AlignSide side, const std::vector<FrameSpan>& spans, int width, int height,
                const std::function<bool(const Fingerprints&)>& enough, const std::function<void(double)>& progress,
                const CancelToken& cancel) {
@@ -1925,10 +1960,30 @@ FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std:
                 progress((pass + share) / passes);
             }
         };
+        const std::optional<std::string>& decoder =
+            side == AlignSide::reference ? decoders.reference : decoders.test;
+        std::atomic<bool>& gpu_failed = (*gpu_failures)[side == AlignSide::reference ? 0 : 1];
+        // One read, on the video's GPU decoder where it has one, again in software where the GPU fails it.
+        const auto read_with = [&](const std::vector<FrameRun>& these, const std::optional<RangeSeek>& seek) {
+            const auto read_by = [&](const std::optional<std::string>& hwaccel) {
+                return read_runs(ffmpeg, info, crop, these, seek, hwaccel, width, height,
+                                 spans.size() == 1 ? enough : nullptr, part, cancel);
+            };
+            if (!decoder || gpu_failed) {
+                return read_by(std::nullopt);
+            }
+            try {
+                return read_by(decoder);
+            } catch (const GpuReadFailed& error) {
+                gpu_failed = true;
+                logger.info("Alignment: " + *decoder + " could not decode " +
+                            platform::path_text(info.path.filename()) + " (" + error.what() +
+                            "); its reads are decoded in software");
+                return read_by(std::nullopt);
+            }
+        };
         for (const auto& [i, seek] : sought) {
-            read[i] = read_runs(ffmpeg, info, crop, {runs[i]}, seek, width, height,
-                                spans.size() == 1 ? enough : nullptr, part, cancel)
-                          .front();
+            read[i] = read_with({runs[i]}, seek).front();
             ++pass;
         }
         if (!from_start.empty()) {
@@ -1936,8 +1991,7 @@ FingerprintSpansReader ffmpeg_fingerprints(const std::string& ffmpeg, const std:
             for (const std::size_t i : from_start) {
                 together.push_back(runs[i]);
             }
-            std::vector<Fingerprints> got = read_runs(ffmpeg, info, crop, together, std::nullopt, width, height,
-                                                      spans.size() == 1 ? enough : nullptr, part, cancel);
+            std::vector<Fingerprints> got = read_with(together, std::nullopt);
             for (std::size_t k = 0; k < from_start.size(); ++k) {
                 read[from_start[k]] = std::move(got[k]);
             }
@@ -1978,7 +2032,8 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
                      const VideoInfo& test, const std::optional<CropBox>& reference_crop,
                      const std::optional<CropBox>& test_crop, const AlignmentOptions& options,
                      const CancelToken& cancel, bool whole_reads, const std::function<void(const std::string&)>& say,
-                     const std::function<void(double)>& progress, long long center) {
+                     const std::function<void(double)>& progress, long long center,
+                     const AlignmentDecoders& decoders) {
     const double fps = reference.fps > 0 ? reference.fps : test.fps;
     if (fps <= 0) {
         throw std::runtime_error("the videos' frame rate is not known");
@@ -1997,7 +2052,8 @@ Alignment align_pair(const std::string& ffmpeg, const std::string& ffprobe, cons
     if (!whole_reads) {
         reading.whole_read_seconds = 0;
     }
-    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop, whole_reads),
+    return align_with(ffmpeg_fingerprints(ffmpeg, ffprobe, reference, test, reference_crop, test_crop, whole_reads,
+                                          decoders),
                       fps,
                       reference.estimated_frame_count(), test.estimated_frame_count(), width, height, reading, cancel,
                       say, progress, center);

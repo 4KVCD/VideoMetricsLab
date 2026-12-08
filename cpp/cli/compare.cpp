@@ -1783,6 +1783,8 @@ std::optional<ComparisonEntry> ComparisonPlanner::aligned_entry(TestVideo& video
     request.whole_reads =
         arguments_.align_whole_video ? *arguments_.align_whole_video == "on" : settings_.align_whole_video;
     request.center = entry.options.lead_center(source_.fps);
+    request.gpu_decode = entry.options.gpu_decode;
+    request.gpu_vendor = entry.options.gpu_vendor;
     // Ends with the check, whichever way: back outside the run.
     struct InRun {
         std::atomic<RunStage>* stage;
