@@ -2,7 +2,7 @@
 
 Calculate up to 19 video quality metrics, among them VMAF, HDR VMAF, SSIMULACRA2, Butteraugli, ColorVideo VDP, MS-SSIM, CAMBI, CIEDE2000, PSNR, SSIM and XPSNR, on NVIDIA, AMD, Intel and Apple GPUs. Compare encodes with frame-exact playback that switches between the source and each encode instantly to easily spot differences.
 
-VideoMetricsLab v3.1 lines up a test video with its reference by its pictures (another length, an offset, a clip cut from anywhere in a film, another release of it), gives Video Compare metric pills that step through the worst frames, gives each video one color on every graph, adds Relocate files and a Health Report to Saved Results, makes the command line a contract scripts and AI agents can rely on, runs a video's GPU metrics side by side, and fixes many bugs. See the [changelog](CHANGELOG.md).
+VideoMetricsLab v3.1.1 lines up videos whose frames don't match: the app finds where a test video's frames match the reference's, aligns the two, and scores the matching frames. Smarter GPU metric grouping runs a video's GPU metrics together in one GPU pass where they fit: up to 3x faster for metric combinations that used to take three passes. v3.1.1 also adds worst-frame stepping to Video Compare, gives each video the same color on every graph, adds Relocate files and a Health Report to Saved Results, makes the command line dependable for scripts and AI agents, fixes many bugs and brings many performance improvements. See the [changelog](CHANGELOG.md).
 
 ## Extensive CPU and GPU optimizations on all metrics on NVIDIA, AMD, Intel, and Apple
 

@@ -1,5 +1,213 @@
 # Changelog
 
+## v3.1.1
+
+v3.1.1 lines up videos whose frames don't match: the app finds where a test video's frames match the reference's,
+aligns the two, and scores the matching frames. Smarter GPU metric grouping runs a video's GPU metrics together in
+one GPU pass where they fit: up to 3x faster for metric combinations that used to take three passes. v3.1.1 also
+adds worst-frame stepping to Video Compare, gives each video the same color on every graph, adds Relocate files and a
+Health Report to Saved Results, makes the command line dependable for scripts and AI agents, fixes many bugs
+and brings many performance improvements.
+
+### Performance and decoding
+
+- Smarter GPU metric grouping: a video's GPU metrics are grouped to share one GPU pass instead of each waiting for
+  the one before, as many at once as the GPU can take, judged by each metric's measured cost and memory: up to 3x
+  faster for metric combinations that used to take three passes. Heavy metrics (Butteraugli, CVVDP) still run alone,
+  and integrated GPUs run one metric at a time. Settings > Metrics > "Calculate more GPU metrics at the same time"
+  lets twice as much GPU work run at once, for very powerful GPUs with memory to spare.
+- Black-bar detection of VVC and AV2 videos is 4-5x faster: the app decodes the video once for all ten preview
+  frames instead of starting FFmpeg for each (a 10 s clip: 4.1 -> 1.0 s at 1080p, 12.0 -> 2.4 s at 4K).
+- Black-bar detection of every other video is 1.3-2x faster: its ten preview frames are decoded several at
+  once instead of one after another (4K HEVC: 4.1 -> 2.0 s; 1080p H.264, AV1, VP9 and MPEG-2: 1.3-1.6x).
+- SSIMULACRA2, Butteraugli and CVVDP read videos decoded on the GPU (by NVIDIA's or AMD's decoder, or VVC by the
+  app's GPU VVC decoder) straight from GPU memory instead of through system memory: the three together are 14 %
+  faster on a 4K film on an RTX 5090 and 11 % faster on an RTX 3070, with about 230 MB less RAM.
+- VMAF v1 with one video decoded on the GPU and the other on the CPU (e.g. VVC with the GPU VVC decoder off) copies
+  the GPU-decoded pictures on the GPU instead of through system memory: scoring 3-4 % faster on an RTX 5090 and 8 %
+  on an RTX 3070, with about 40 MB less RAM (1080p).
+- On a Mac, videos decoded on the GPU (VideoToolbox: H.264, HEVC, AV1 and now VP9) are decoded inside the app
+  instead of through a separate FFmpeg process: 67-90 % less CPU time, and PSNR, SSIM and XPSNR of a 4K 10-bit HEVC
+  pair 46 % faster (M1 Pro).
+- A video compared at another size and decoded on the CPU (GPU decoding off, or a codec the GPU can't decode) is
+  scaled inside the app instead of through a separate FFmpeg process: 11-21 % less CPU time and 17-20 % less memory
+  for a 4K reference scaled to 1080p, with the same scores. A resolution test's video (scaled down and back up) is
+  scaled inside the app too where the CPU decodes it, and on a Mac also where VideoToolbox decodes it: 19 % less CPU
+  time, and 11 % faster with GPU decoding off (M1 Pro).
+- Exporting many saved results no longer freezes the window: the files are read and written in the background (196
+  saved results: the window paused under 0.3 s instead of 6 s or more), and results and score summaries are built
+  2.2-3.3x faster.
+- VVC in MP4 files made with VVenC is now decoded by the app's own VVC decoder instead of falling back to FFmpeg.
+
+### New features, by @jakejackson
+
+**Lining up videos**
+
+When a test video's frames don't match its reference's frame for frame, the app now finds where they match by
+comparing the pictures, aligns the two videos, and scores only the matching frames. Before, such a video was
+refused, or scored against the wrong frames. Lining up is GPU optimized: it decodes the videos on NVIDIA, Intel, AMD
+and Apple GPUs, up to 3.4x faster than decoding them on the CPU (a 4K pair on an M1 Pro; 1.6x for a 1080p pair on
+an RTX 5090).
+- A test video of a different length is lined up with the reference and scored over the part both share. The row
+  says how the two were lined up.
+- A test video that starts earlier or later than its reference is scored at the right offset. The app finds the
+  offset itself, or you set it in Options > Lead, in frames or as a time (`--source-lead`, `--test-lead`).
+- A short clip cut from anywhere in a film is found in the film and scored against that part: add the film and the
+  clips, with no frame numbers or ranges to set.
+- Two releases of the same film can be compared: they are lined up, the result says they are different releases,
+  and an opening or ending that differs between them is left out.
+- BD-rate accepts a video scored over part of its length, and uses that part's own bitrate.
+- `vml-cli align` shows how two videos line up and what `compare` would score, without scoring them.
+
+**Video Compare**
+- Pick a metric with the metric pills: Previous / Next worst then step through its worst frames, the timeline marks
+  them, and the frame line shows its score first, in bold.
+- A "Worst frames | Weak segments" switch makes Previous / Next worst step through the weak segments instead,
+  stopping at each segment's worst frame (key W).
+- Save stills can save frame pairs at a list of times, typed or loaded from a text file, and each video at its own
+  native resolution. Each file is named after its own video, frame and time. `vml-cli stills` saves the same pairs
+  without a scoring run.
+- Clicking the video no longer pauses it (a double-click to zoom used to pause and resume it too). Play / pause can
+  be assigned to a click or another mouse button in Settings > Shortcuts.
+
+**Graphs**
+- Each video keeps one color on Metric Graphs, Worst Frames, the Bitrate Viewer and every exported graph, in the
+  Videos list's order. The reference is gray; past ten videos, lines are dashed, then dotted.
+- A color-blind safe palette and a line width setting (Settings > Appearance > Graphs), and your own color and line
+  style for any video, from its color square.
+- Metric Graphs' readout floats over the graph in a corner you pick, shows every metric or only the chosen one, and
+  can move out of the pointer's way; every readout's text can be in the accent color or a color of your own
+  (Settings > Appearance > Readout).
+- The metric pills sit at the top of Metric Graphs, and a metric chosen on Metric Graphs, Worst Frames or Video
+  Compare is chosen on all three (a setting, on by default).
+
+**The window and runs**
+- When Calculate metrics, Add resolution test or Test both can't start, the reason appears where you clicked, with
+  a button that fixes it, instead of in a dialog. A choice in Options that would add nothing (a resolution test
+  already added, say) is grayed out and says why.
+- If you click Calculate metrics while videos are still being read, the run starts once they are.
+- The window no longer switches to Metric Graphs when a run finishes.
+- Remove all removes the test videos with one click; their saved scores are kept.
+
+**Settings and shortcuts**
+- Export and import settings: all of them, all except this PC's own, or only the weak segment profiles
+  (`vml-cli settings export`, `import` and `profiles`). Notification keys are never exported.
+- Settings > Storage > Reading videos gathers the four settings that read more of a video than scoring does
+  (counting frames, lining up by content, reading whole videos to line them up, recognizing remuxed videos), each
+  saying why to tick it and what it costs in time.
+- The window's position and size are two settings: Remember last window position and Remember last window size.
+- Settings > Shortcuts has a card for each part of the window where keys work, and also lists the keys that can't
+  be changed.
+- F1 lists the keys of the current tab and Video Compare's mouse gestures, with Show all tabs and a button to
+  Settings > Shortcuts.
+- Enter on a row of Worst Frames' lists opens that frame in Video Compare.
+
+**Saved Results**
+- Relocate files: after videos move to another folder or drive, their saved results are pointed to the new place;
+  each file is checked to be the same one first (`vml-cli saved relocate`).
+- Reports: a Health Report lists saved results that are out of date, have lost their files, are duplicates or
+  cover only part of a video, and how long scoring them again would take; a Report Card gives each comparison's
+  scores, weak segments and missing metrics (`vml-cli saved audit`).
+
+**Exports and results**
+- Results and score summaries, JSON and CSV, include the Bitrate Viewer's statistics (duration, frames, average,
+  minimum and maximum bitrate) for the reference and each test video (`--bitrate-stats off` leaves them out).
+- Results and saved scores name the exact FFmpeg build, not only its version.
+- Results say when the app's own decoder gave up on a video and FFmpeg decoded it instead.
+
+**Command line**
+- Built for scripts and AI agents: a program can learn the whole command line from `describe`, check a video with
+  `inspect` before scoring it, and rely on stable error codes, exit codes and JSON output, with no text to parse.
+- `describe` gives the commands, their arguments and rules, the metrics, the error codes and the exit codes as JSON.
+- `inspect` reports the facts about a video that decide how the app reads it: frame rate, interlacing, HDR,
+  keyframes and repeated timestamps.
+- A wrong command is refused before any video is read. Every conflict between arguments is checked against one
+  table of rules, which `describe` gives.
+- Every command's help ends with its exit codes. A video cut short and one the app's decoder could not decode each
+  have their own error code (`cut_short`, `decode_failed`), and every error code says what kind of error it is.
+- With `--progress jsonl`, every line on the error stream is JSON, a wrong command included.
+- Errors and notes read the same from run to run (no memory addresses or process numbers), so two runs' results can
+  be compared.
+
+**More performance**
+- A range far into an H.264 Blu-ray is now reached by seeking instead of decoding from the start: frame 60,000 in
+  5 seconds instead of about 4 minutes (an interlaced disc: 7 seconds instead of nearly 7 minutes).
+- Videos whose packets repeat timestamps, as some MKV files made by FFmpeg do, are scored about 2.5x faster.
+- In Video Compare, jumping to a frame is about 4x faster with several test videos loaded.
+
+**For contributors**
+- The golden test suite runs on synthetic clips anyone can make with FFmpeg, with no videos to download.
+- Bug reports use an issue form, with fields a person or a program can fill in and read back.
+- The troubleshooting guide lists, in one table, the environment variables for narrowing a problem down.
+- The contributing guide explains how to check a change against its base branch and read a run's results.
+
+### Bug fixes (31 by @jakejackson)
+
+- Fixed a crash when closing the window if the Settings tab had not been opened.
+- Fixed the app closing when anything was dragged over the Videos list's File name column.
+- Fixed `compare --batch` crashing with `--scale-to both` or `--film-grain both`, and with `--resolution-test`
+  together with `--name`.
+- Fixed resolution tests scored on the CPU giving SSIMULACRA2 100 and Butteraugli 0 on every frame (the reference
+  was compared with itself). Scores saved that way are calculated again.
+- Fixed a damaged file whose decoder drops frames being scored out of step while the result said it was in sync.
+- Fixed a reference getting the saved scores of another reference that differs from it only in places (a master
+  re-exported with one shot changed), and a file changed in place at the same size keeping its old scores.
+- Fixed `vml-cli` writing an output file over one of its input videos: `compare --save-list`, `bitrate --json`, and
+  `--json` when the `--settings`, `--batch` or `--list` file could not be read. No command does now.
+- Fixed the settings being replaced by the defaults when another program held the settings file open as the app
+  started.
+- Fixed VVC film grain adding grain to the red color channel (Cr) where the video's grain data says there is
+  none (VVdeC #490).
+- Fixed VMAF v1 failing with no reason on a picture too small for it: it now says the size it needs.
+- Fixed a file scored twice (both scaling directions, or with and without film grain) giving two points on one
+  BD-rate curve, and BD-rate saying "its bitrate is not known" for a video scored over a range.
+- Fixed BD-rate showing metric columns that no video has a BD-rate for.
+- Fixed `saved show`, `diff` and Saved Results showing a comparison of only the Y, U or V plane as failed or empty.
+- Fixed saved scores from before November 18 not being found after their videos moved to another folder.
+- Fixed the frame count check throwing away its counts for a pair with gaps in its timestamps: its note asked for a
+  setting that was already on, and both videos were read in full again on every later run.
+- Fixed a range that contains none of the frames subsampling scores: the run failed at its end instead of being
+  refused before it started.
+- Fixed Options > Range losing the range's first frame when switched from Frames to Time.
+- Fixed Video Compare drawing a green column down the right edge of some GPU-decoded HEVC videos (1800 pixels wide,
+  for one), and wrong edge columns on a reference scaled down to the test video's size.
+- Fixed Video Compare showing the test video one frame off for videos whose packets repeat timestamps, and such
+  videos turning GPU decoding off for the whole run.
+- Fixed Video Compare and stills of a VC-1 MKV decoding the video from its start at every jump (black for minutes
+  deep into a film) and showing a frame or two before the one asked for.
+- Fixed Video Compare and stills showing the next keyframe instead of the frame asked for in MPEG-TS, M2TS and
+  MPEG-PS videos.
+- Fixed Video Compare's playback never ending, or Play doing nothing, on a video that ends a few frames before its
+  stated length.
+- Fixed Video Compare's timeline stopping at a shorter video that can't be played, while the pair on screen played
+  on past it.
+- Fixed Video Compare decoding every video again when you came back to it after adding or removing a test video.
+- Fixed Video Compare's keys going elsewhere: to a drop-down after a mouse choice in it (holding S picked another
+  video), and to the app's menus.
+- Fixed the arrow keys stepping a frame instead of switching the test video after a click on Video Compare's
+  timeline.
+- Fixed another tab flashing in the video's place when leaving Video Compare or switching its Reference playback
+  (native resolution or downscaled), and the video showing over the tab you came from.
+- Fixed Video Compare's frame line saying only "Playing" or "Paused", without the details it showed before Play.
+- Fixed Enter in a dialog pressing the default button instead of the one with the focus ring, so Tab to Later, then
+  Enter, restarted the app.
+- Fixed F5 ignoring a reference path or folder still being typed: the run used the old one.
+- Fixed the videos to reopen being forgotten when the window was closed while they were still being looked for.
+- Fixed any Settings edit, or a theme change, resetting the Options chosen for new rows.
+- Fixed a metric ticked or unticked with a screen reader (VoiceOver, Narrator) not changing the metrics a run
+  scores.
+- Fixed the Bitrate Viewer keeping videos removed from the Videos list, and staying empty after a restart that
+  reopened the videos.
+- Fixed Metric Graphs' readout leaving out CVVDP.
+- Fixed the score summary and weak segments CSV files showing accented and CJK names as garbage in Excel.
+- Fixed an export of saved results with different references holding one score summary, named after the first
+  reference.
+- Fixed an Export folder typed in quotes, with a space at its end or as a relative path: saves failed, or went to
+  the folder the app was started from.
+- Fixed exports reporting a failure, or refusing the weak segments report, when the weak segment profile has no
+  conditions, as the Default profile has.
+- Fixed, on macOS, Shift+F10 and the menu key not opening the focused control's context menu.
+
 ## v3.1
 
 v3.1 lines up a test video with its reference by its pictures (another length, an offset, a clip cut from anywhere
