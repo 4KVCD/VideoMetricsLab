@@ -285,8 +285,10 @@ def same_number(a: float, b: float, digits: int | None) -> bool:
 
 #: What differs between any two runs, whatever the app does: when and how
 #: long each step took, where its files went (each run its own folder and
-#: profile), and which build ran or saved a score. Passed over by `compare`,
-#: in the results JSON and in the saved scores; everything else is held.
+#: profile), which build ran or saved a score, and whether a video's black
+#: bars were found before its run began (seen to change between two runs
+#: of one case: it depends on timing). Passed over by `compare`, in the
+#: results JSON and in the saved scores; everything else is held.
 VOLATILE = re.compile(
     r"^/commit$"
     r"|^/run/(command_line|started_utc|finished_utc|wall_seconds)(\[|$)"
@@ -294,7 +296,7 @@ VOLATILE = re.compile(
     r"|^/videos\[\d+\]/csv$"
     r"|^/videos\[\d+\]/timings/(started_utc|seconds|paused_seconds"
     r"|passes\[\d+\]/(seconds|paused_seconds|setup_seconds|fps))$"
-    r"|/black_bars/(source|test)/(found_utc|detection_seconds)$"
+    r"|/black_bars/(source|test)/(found_utc|detection_seconds|found_before_run)$"
     r"|^/black_bars\.json/boxes\[\d+\]\[\d+\]/(found_utc|seconds)$"
     r"|/(saved_by|made_by)$")
 
