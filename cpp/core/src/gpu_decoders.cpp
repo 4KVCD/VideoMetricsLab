@@ -14,6 +14,24 @@ constexpr std::array<std::string_view, 8> cuda_codecs{"h264", "hevc", "vp8", "vp
 constexpr std::array<std::string_view, 6> qsv_codecs{"h264", "hevc", "vp8", "vp9", "mpeg2video", "av1"};
 constexpr std::array<std::string_view, 6> d3d11va_codecs{"h264", "hevc", "vp9", "mpeg2video", "vc1", "av1"};
 
+// Why each maker's decoder lacks what it lacks (Capability; gpu_frames_test
+// checks that every lack has its reason).
+constexpr std::string_view two_steps_in_ffmpeg = "a resolution test's two scalings are FFmpeg's, through its pipes";
+constexpr std::string_view downloads_unchecked = "not checked that two of its streams can download at the same time";
+constexpr std::array<Gap, 3> intel_gaps{{
+    {Capability::hands_over, GapKind::decided, "keeping its pictures on the GPU was found to bring nothing"},
+    {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
+    {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
+}};
+constexpr std::array<Gap, 2> amd_gaps{{
+    {Capability::downloads_at_once, GapKind::todo, downloads_unchecked},
+    {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
+}};
+constexpr std::array<Gap, 2> apple_gaps{{
+    {Capability::hands_over, GapKind::todo, "its pictures are downloaded: no IOSurface into Vulkan (MoltenVK) yet"},
+    {Capability::scales_in_two_steps, GapKind::todo, two_steps_in_ffmpeg},
+}};
+
 constexpr std::array<GpuDecoder, 6> decoders{{
     {.name = nvidia_decoder,
      .vendor = GpuVendor::nvidia,
@@ -31,7 +49,8 @@ constexpr std::array<GpuDecoder, 6> decoders{{
      .hwaccel = "qsv",
      .output_format = "qsv",
      .hwaccel_codecs = qsv_codecs,
-     .library = "vpl_frames"},
+     .library = "vpl_frames",
+     .gaps = intel_gaps},
     {.name = amd_decoder,
      .vendor = GpuVendor::amd,
      .hwaccel = "d3d11va",
@@ -39,14 +58,16 @@ constexpr std::array<GpuDecoder, 6> decoders{{
      .hwaccel_codecs = d3d11va_codecs,
      .ffmpeg_downloads = true,
      .library = "amf_frames",
-     .hand_over = HandOver::when_unscaled},
+     .hand_over = HandOver::when_unscaled,
+     .gaps = amd_gaps},
     // VideoToolbox's engine in the software decoder's library (native/videotoolbox_frames.h).
     {.name = apple_decoder,
      .hwaccel = "videotoolbox",
      .output_format = "videotoolbox_vld",
      .ffmpeg_downloads = true,
      .library = "software_frames",
-     .streams_share_no_memory = true},
+     .streams_share_no_memory = true,
+     .gaps = apple_gaps},
     {.name = software_decoder, .library = "software_frames", .streams_share_no_memory = true},
     {.name = vvdec_decoder,
      .library = "vvdecvk_frames",
@@ -98,6 +119,18 @@ std::vector<std::string> gpu_maker_words() {
     }
     return words;
 }
+
+bool has_capability(const GpuDecoder& decoder, Capability capability) {
+    switch (capability) {  // no default: a Capability without its case fails the macOS build (-Wswitch)
+    case Capability::decodes_in_app: return !decoder.library.empty();
+    case Capability::hands_over: return decoder.hand_over != HandOver::never;
+    case Capability::downloads_at_once: return decoder.streams_share_no_memory;
+    case Capability::scales_in_two_steps: return decoder.scales_in_two_steps;
+    }
+    return false;
+}
+
+std::span<const GpuDecoder> gpu_decoders() { return decoders; }
 
 bool libvmaf_cuda_takes(std::string_view decoder) {
     return gpu_decoder(decoder).cuda_copies || decoder == software_decoder;

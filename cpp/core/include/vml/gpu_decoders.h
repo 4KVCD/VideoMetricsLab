@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -29,6 +30,29 @@ inline constexpr std::string_view vvdec_decoder = "vvdec";
 // (can_hand_over): AMD's and vvdec-vulkan's only as they were decoded.
 enum class HandOver { never, when_unscaled, always };
 
+// What every maker's decoder should be able to do: the abilities of the table
+// below that a maker's decoder has (has_capability) or says why it lacks (its
+// gaps), so that a maker left behind is a failing test (gpu_frames_test),
+// whatever the OS. A new ability every maker should have: a value here, its
+// case in has_capability, and a gap in each row that lacks it.
+enum class Capability {
+    decodes_in_app,       // library: its pictures come to this process, not through FFmpeg's pipes
+    hands_over,           // hand_over: pictures kept on the GPU for its metrics (AMD's unscaled ones only)
+    downloads_at_once,    // streams_share_no_memory
+    scales_in_two_steps,  // scales_in_two_steps
+};
+inline constexpr std::array all_capabilities{Capability::decodes_in_app, Capability::hands_over,
+                                             Capability::downloads_at_once, Capability::scales_in_two_steps};
+
+// Why a maker's decoder lacks an ability: its hardware cannot, a decision not
+// to, or not built yet.
+enum class GapKind { hardware, decided, todo };
+struct Gap {
+    Capability capability;
+    GapKind kind;
+    std::string_view why;
+};
+
 // What one decoder can do. Features ask this table rather than compare a
 // decoder's name, so that a maker's new ability is one value here. A rule that
 // takes more than one fact stays a function beside its feature (can_hand_over,
@@ -46,12 +70,24 @@ struct GpuDecoder {
     bool ffmpeg_downloads = false;                          // FFmpeg's decoder hands frames over in system memory
 
     // The video decoded in this process.
-    std::string_view library = {};  // empty: none yet, so FFmpeg decodes for it, through its pipes (Apple's)
+    std::string_view library = {};  // empty: none, so FFmpeg decodes for it, through its pipes
     HandOver hand_over = HandOver::never;
     bool cuda_copies = false;              // CUDA reads its pictures on the GPU: page-locks memory, copies luma there
     bool streams_share_no_memory = false;  // two of its streams may download at the same time (downloads_at_once)
     bool scales_in_two_steps = false;      // a resolution test's scaling down and back up
+
+    // A maker's decoder: why it lacks each Capability it lacks. (cuda_copies is
+    // not one: it is how NVIDIA's pictures reach libvmaf's CUDA code, which
+    // only NVIDIA's GPUs run; the others' is hand_over.)
+    std::span<const Gap> gaps = {};
 };
+
+// Whether a decoder has an ability (a field of its row).
+bool has_capability(const GpuDecoder& decoder, Capability capability);
+
+// Every row: the four makers' (those with a -hwaccel), the software decoder's
+// and vvdec's.
+std::span<const GpuDecoder> gpu_decoders();
 
 // The row of the decoder with this name: every answer no for a name not known.
 const GpuDecoder& gpu_decoder(std::string_view name);

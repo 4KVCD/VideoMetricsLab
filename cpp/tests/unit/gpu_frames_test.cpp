@@ -24,6 +24,7 @@
 #include "vml/film_grain_detect.h"
 #include "vml/ffprobe.h"
 #include "vml/gpu_choice.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/keyframe_listing.h"
 #include "vml/model_select.h"
@@ -542,6 +543,30 @@ TEST(GpuFrames, VideoToolboxPicturesComeThroughTheAppsAppleDecoder) {
     for (const std::string_view codec : {"vp9", "vvc", "mpeg2video", "ffv1"}) {
         EXPECT_FALSE(decodes_codec(codec, apple_decoder)) << codec;
     }
+}
+
+// Every maker's decoder (a row with a -hwaccel) has each Capability or names
+// it in exactly one gap, with its reason: an ability given to one maker fails
+// here until every other maker's row says why it lacks it.
+TEST(GpuDecoders, EveryMakerSaysWhyItLacksWhatItLacks) {
+    int makers = 0;
+    for (const GpuDecoder& row : gpu_decoders()) {
+        if (row.hwaccel.empty()) {
+            EXPECT_TRUE(row.gaps.empty()) << row.name;  // the app's own decoders are no maker's
+            continue;
+        }
+        ++makers;
+        for (const Capability capability : all_capabilities) {
+            const auto named =
+                std::ranges::count_if(row.gaps, [capability](const Gap& gap) { return gap.capability == capability; });
+            EXPECT_EQ(named, has_capability(row, capability) ? 0 : 1)
+                << row.name << ", capability " << static_cast<int>(capability);
+        }
+        for (const Gap& gap : row.gaps) {
+            EXPECT_FALSE(gap.why.empty()) << row.name;
+        }
+    }
+    EXPECT_EQ(makers, 4);  // NVIDIA, Intel, AMD, Apple
 }
 
 // A video scored with H.274's film grain, which only the software decoder
