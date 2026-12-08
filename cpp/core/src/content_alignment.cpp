@@ -1874,7 +1874,7 @@ AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, G
             return std::nullopt;
         }
         std::optional<std::string> picked = pick_decode(capabilities, vendor, video);
-        return picked == "cuda" ? picked : std::nullopt;
+        return picked == "cuda" || picked == "videotoolbox" ? picked : std::nullopt;
     };
     return {decoder(reference), decoder(test)};
 }

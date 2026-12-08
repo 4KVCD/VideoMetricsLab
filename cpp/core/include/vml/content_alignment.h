@@ -372,13 +372,20 @@ struct AlignmentDecoders {
 inline constexpr long long gpu_read_pixels = 1920LL * 1080LL;
 
 // The decoders of a pair's alignment reads: pick_decode's for each video
-// (every rule of exact decoding applies), kept only where it is NVIDIA's
-// (cuda) and the video is larger than gpu_read_pixels. The frames are
-// downloaded and scaled on the CPU as in software: the same fingerprints,
-// byte for byte (measured on NVIDIA's and Intel's decoders). Intel's decoder
-// (a Core Ultra 9 285K's, 4K HEVC) was measured 12 % slower than software,
-// with more memory; AMD's and Apple's are not measured yet. A video whose size
-// changes is decoded in software (plan_hardware_decoding).
+// (every rule of exact decoding applies; on a Mac, a video deeper than 8 bits
+// only: MacGpuDecoding::deep), kept only where it is NVIDIA's (cuda) or a
+// Mac's (videotoolbox) and the video is larger than gpu_read_pixels. The
+// frames are downloaded and scaled on the CPU as in software: the same
+// fingerprints, byte for byte (measured on NVIDIA's, Intel's and Apple's
+// decoders). On an M1 Pro, a 4K 10-bit HEVC film's two reads from a seek
+// took 4.5 s with VideoToolbox against 16.6 s in software, with a tenth of the
+// CPU; a 1080p 8-bit pair (H.264 and HEVC) was slower with it (1.79 s against
+// 1.09 s): VideoToolbox decodes 8-bit 1080p at 145-290 pictures a second
+// there, the CPU's cores at 350-565 (a 4K 8-bit pair, not measured, is
+// decoded in software as on the libvmaf routes). Intel's decoder (a Core
+// Ultra 9 285K's, 4K HEVC) was measured 12 % slower than software, with more
+// memory; AMD's is not measured yet. A video whose size changes is decoded in
+// software (plan_hardware_decoding).
 AlignmentDecoders alignment_decoders(const DecodingCapabilities& capabilities, GpuVendor vendor,
                                      const VideoInfo& reference, const VideoInfo& test);
 

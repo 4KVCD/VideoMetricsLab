@@ -342,6 +342,37 @@ TEST(ContentAlignment, AStillWindowIsNotTrustedAtAnyOffset) {
     EXPECT_NE(match.verdict, WindowMatch::Verdict::trusted);
 }
 
+// A pair's alignment reads decode on the GPU only where that was measured
+// faster: NVIDIA's, and a Mac's for a video deeper than 8 bits, each for a
+// video larger than 1920x1080 (alignment_decoders).
+TEST(ContentAlignment, AlignmentReadsDecodeOnTheGpuWhereItIsFaster) {
+    VideoInfo large;
+    large.codec_name = "hevc";
+    large.pix_fmt = "yuv420p10le";
+    large.width = 3840;
+    large.height = 2160;
+    VideoInfo full_hd = large;
+    full_hd.width = 1920;
+    full_hd.height = 1080;
+    VideoInfo eight_bit = large;
+    eight_bit.pix_fmt = "yuv420p";
+
+    DecodingCapabilities pc;
+    pc.hwaccels = {"cuda", "qsv", "d3d11va"};
+    const AlignmentDecoders nvidia = alignment_decoders(pc, GpuVendor::nvidia, large, full_hd);
+    EXPECT_EQ(nvidia.reference, "cuda");
+    EXPECT_EQ(nvidia.test, std::nullopt);  // 1080p: faster in software
+    EXPECT_EQ(alignment_decoders(pc, GpuVendor::intel, large, large).reference, std::nullopt);
+
+    DecodingCapabilities mac;
+    mac.hwaccels = {"videotoolbox"};
+    mac.videotoolbox_codecs = {"h264", "hevc"};
+    const AlignmentDecoders apple = alignment_decoders(mac, GpuVendor::automatic, large, eight_bit);
+    EXPECT_EQ(apple.reference, "videotoolbox");
+    EXPECT_EQ(apple.test, std::nullopt);  // 8-bit: in software, as on the libvmaf routes
+    EXPECT_EQ(alignment_decoders(mac, GpuVendor::automatic, full_hd, full_hd).reference, std::nullopt);
+}
+
 TEST(ContentAlignment, PsnrOfTheSamePicturesIsAHundred) {
     const Fingerprints prints = read(film(0, 50), 0, 50, 16, 9, nullptr);
     EXPECT_EQ(luma_psnr(prints, prints, 10, 10, 0).value_or(0), 100.0);
