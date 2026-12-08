@@ -15,7 +15,9 @@ a crash on closing the window.
   as many at once, for very powerful GPUs with memory to spare.
 - Black-bar detection's previews are decoded once by the app: 4-5x faster (10 s of VVC: 4.1 -> 1.0 s at 1080p,
   12.0 -> 2.4 s at 4K).
-- Results and score summaries of many saved results are made 2.2-3.3x faster, and once per export.
+- Exporting many saved results no longer freezes the window: they are read and their files written in the
+  background (196 saved results: the window held under 0.3 s instead of 6 s or more), and results and score
+  summaries are made 2.2-3.3x faster, once per export.
 - VVC in MP4 from VVenC is decoded by the app instead of by FFmpeg.
 - libvmaf-fast v1.4.1.
 
@@ -28,6 +30,8 @@ a crash on closing the window.
 - Two releases of a film are lined up too: another release is scored and said to be one, and an opening or ending that differs is left out.
 - BD-rate takes a video scored over a part of its length, and rates it by that part's own bitrate.
 - `vml-cli align` says how two videos line up and what `compare` would compare, without scoring them.
+- Lining up decodes on the GPU, on NVIDIA's, Intel's, AMD's and Apple's: up to 3.4x faster for a 4K pair, 1.6x for
+  a 1080p pair.
 
 **Video Compare**
 - Metric pills choose a metric: Previous / Next worst step through its worst frames, the timeline marks them, and the frame line gives its score first, in bold.
@@ -125,6 +129,8 @@ a crash on closing the window.
 - Fixed Video Compare decoding every video again on return after a test video was added or removed.
 - Fixed a click on the playing video in Video Compare not pausing it at once, and the arrow keys not switching the
   video after a click on the timeline.
+- Fixed a metric ticked or unticked with a screen reader (VoiceOver, Narrator) not changing the metrics a run
+  scores.
 - Fixed Remove all needing a second click.
 - Fixed Shift+F10 not opening the focused control's context menu on macOS, and a frame write refused with "No buffer
   space available" failing a run on macOS.
