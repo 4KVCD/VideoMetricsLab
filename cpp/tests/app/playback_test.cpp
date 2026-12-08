@@ -318,6 +318,9 @@ TEST_F(PlaybackTest, ASeekReplacesEveryDecoderAndAPauseDoesNot) {
 // a process started dozens of times a second beside playback. A raw stream is not asked (it has no packet
 // times; it is counted from its start anyway). A fresh load asks once more.
 TEST_F(PlaybackTest, AFileWithNoAnswerIsAskedOnceALoad) {
+#ifndef VML_NATIVE_PLAYBACK
+    GTEST_SKIP() << "only native playback asks: the answer says whether to hand a file to FFmpeg's programs";
+#endif
     const auto view = make_view(2);
     const auto settled = [&view] {
         // Several turns of the event loop with nothing being asked: a new ask would have started by then.
