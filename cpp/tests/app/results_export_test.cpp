@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "exports.h"
@@ -497,7 +498,8 @@ TEST(ResultsExport, ReportsMadeFromTheFrozenBitrateAreAsTheLiveOnesMakeThem) {
     runs[0].saved_folder = "Y:/saved/a";
     runs[1] = {compared("Y:/x/a cvvdp.mkv"), QStringLiteral("b")};
     runs[1].variant_of = "Y:/x/a.mkv";
-    const std::optional<VideoInfo> reference = VideoInfo{"Y:/x/REF.mkv"};
+    std::optional<VideoInfo> reference(std::in_place);
+    reference->path = "Y:/x/REF.mkv";
     // Statistics of its own for each look-up, so a wrong or missing one shows.
     const BitrateLookup live = [](const std::filesystem::path& file, bool is_reference, const ComparisonResult&,
                                   const std::optional<std::filesystem::path>& saved_folder) {
