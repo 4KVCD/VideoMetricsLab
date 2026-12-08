@@ -7,6 +7,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -71,9 +72,11 @@ constexpr int unknown_duration_pictures = 20;
 // How bright a dark line's mean may be (black_bars_rule.cpp's dark_mean),
 // for the answers' key.
 constexpr double dark_limit = 32.0 / 255.0;
-// How many detection decoders may run at once in the whole app: one video's
-// previews run in turn, so this limits two jobs detecting both their videos
-// to two (2.5 GB of GPU memory for 4K on the GPU decoder).
+// How many videos may be detected at once in the whole app: a video's
+// previews on the GPU's decoder run in turn (its keyframe previews, in
+// software, several at once: keyframe_preview_jobs), so this limits two jobs
+// detecting both their videos to two GPU decoders (2.5 GB of GPU memory for
+// 4K).
 std::counting_semaphore<2> decoder_slots(2);
 // How many files' answers to remember (a bound against an extreme session).
 constexpr std::size_t remembered_answers = 512;
@@ -718,6 +721,13 @@ struct DetectionOutput {
     std::string read_error;
 };
 
+// A detection command that ran out of its time (run_ffmpeg's limit), which
+// a busy PC can cause rather than the video.
+class DetectionTimedOut : public CropDetectError {
+public:
+    using CropDetectError::CropDetectError;
+};
+
 // A detection decoder slot (decoder_slots), held while this lives. Waiting
 // for one ends with a Cancel (Cancelled), and one that comes as the run is
 // cancelled is not kept.
@@ -799,7 +809,7 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
                 if (running >= limit) {
                     ffmpeg_process.terminate();
                     ffmpeg_process.wait();
-                    throw CropDetectError("Crop detection timed out");
+                    throw DetectionTimedOut("Crop detection timed out");
                 }
             }
             output.code = ffmpeg_process.wait();
@@ -858,7 +868,11 @@ Pictures run_detection(const std::function<std::vector<std::string>(const std::o
             failure = failure_of(output);
         } catch (const CropDetectError& error) {
             if (!hwaccel) {
-                throw CropDetectError(std::string(error.what()) + " (" + path + ")");
+                const std::string message = std::string(error.what()) + " (" + path + ")";
+                if (dynamic_cast<const DetectionTimedOut*>(&error) != nullptr) {
+                    throw DetectionTimedOut(message);  // still a timeout, for KeyframePrefetch::take
+                }
+                throw CropDetectError(message);
             }
             failure = error.what();  // a GPU decoder that hung (timed out) or could not start
         }
@@ -898,28 +912,136 @@ struct KeyframeSampling {
     bool gpu_pictures = false;     // whether a preview's pictures came from the GPU's decoder
 };
 
+// How many of a video's keyframe previews are decoded at once: a keyframe's
+// decode runs mostly on one thread, so ten in turn leave the CPU idle. Half
+// the CPU's threads, at most four: on 8 CPUs, two 4K HEVC videos detected at
+// once take 1.19 s instead of 2.65 s (three at a time: 1.36 s, as much CPU).
+unsigned keyframe_preview_jobs() {
+    return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 4U);
+}
+
+// A video's keyframe previews (keyframe_preview_command, in software),
+// decoded ahead on threads of their own, keyframe_preview_jobs() at a time
+// and in order, for run_keyframe_preview to take one by one. Each answers
+// as it would in turn: a preview that ran out of time (which the others
+// running beside it can cause) is run again when taken, on the taking
+// thread, with the others mostly done. Once stopped after a preview
+// (its keyframes are not used from there), no later one starts and those
+// running are ended.
+class KeyframePrefetch {
+public:
+    KeyframePrefetch(const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times,
+                     const CancelToken& cancel, const BeforeSampling& before)
+        : path_(platform::path_text(info.path)), slots_(times.size()) {
+        for (std::size_t at = 0; at < times.size(); ++at) {
+            slots_[at].command = keyframe_preview_command(ffmpeg, path_, info.input_options(), times[at], before);
+            slots_[at].cancel = cancel.child();
+        }
+        end_ = slots_.size();
+        const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(), slots_.size());
+        for (std::size_t job = 0; job < jobs; ++job) {
+            workers_.emplace_back([this] { work(); });
+        }
+    }
+    ~KeyframePrefetch() { stop_after(std::nullopt); }  // then workers_, the last member, are joined
+    KeyframePrefetch(const KeyframePrefetch&) = delete;
+    KeyframePrefetch& operator=(const KeyframePrefetch&) = delete;
+
+    // Preview `at`'s pictures, waiting for them; throws what decoding it
+    // threw (CropDetectError, VideoSizeChanged, Cancelled).
+    Pictures take(std::size_t at) {
+        std::unique_lock lock(mutex_);
+        decoded_.wait(lock, [&] { return slots_[at].done; });
+        Slot& slot = slots_[at];
+        lock.unlock();
+        if (slot.failure) {
+            try {
+                std::rethrow_exception(slot.failure);
+            } catch (const DetectionTimedOut&) {
+                return decode(slot);  // as it would run alone
+            }
+        }
+        return std::move(slot.pictures);
+    }
+
+    // No preview after `last` (none at all for nothing) is wanted.
+    void stop_after(std::optional<std::size_t> last) {
+        const std::size_t end = last ? *last + 1 : 0;
+        const std::lock_guard lock(mutex_);
+        end_ = std::min(end_, end);
+        for (std::size_t at = end; at < slots_.size(); ++at) {
+            if (!slots_[at].done) {
+                slots_[at].cancel.cancel();  // one not started yet never starts
+            }
+        }
+    }
+
+private:
+    struct Slot {
+        std::vector<std::string> command;
+        CancelToken cancel;  // a part of the run's: ends this preview alone
+        bool done = false;
+        Pictures pictures;
+        std::exception_ptr failure;
+    };
+
+    Pictures decode(const Slot& slot) const {
+        std::optional<std::string> software;
+        return run_detection([&](const std::optional<std::string>&) { return slot.command; }, path_, slot.cancel,
+                             software, 10s);
+    }
+
+    // A worker: decodes the next preview wanted until none is left.
+    void work() {
+        while (true) {
+            std::unique_lock lock(mutex_);
+            if (next_ >= end_) {
+                return;
+            }
+            Slot& slot = slots_[next_++];
+            lock.unlock();
+            Pictures pictures;
+            std::exception_ptr failure;
+            try {
+                pictures = decode(slot);
+            } catch (...) {
+                failure = std::current_exception();
+            }
+            lock.lock();
+            slot.pictures = std::move(pictures);
+            slot.failure = failure;
+            slot.done = true;
+            lock.unlock();
+            decoded_.notify_all();
+        }
+    }
+
+    std::string path_;
+    std::mutex mutex_;
+    std::condition_variable decoded_;
+    std::vector<Slot> slots_;
+    std::size_t next_ = 0;  // the next preview a worker takes
+    std::size_t end_ = 0;   // the previews from here are not wanted
+    std::vector<JoiningThread> workers_;
+};
+
 // One preview of a video FFmpeg reads and seeks itself: the keyframe at or
-// before `start` (keyframe_preview_command), else the frame at `start`
-// itself (run_preview, the GPU's decoder first): where that keyframe is an
-// earlier preview's too (a video with few keyframes: its previews stay ten
-// pictures), and for the rest of the video's previews once a keyframe preview
-// failed or found no picture (a seek that lands off a keyframe; a stream
-// with none after its first, as x264's intra refresh, would be read to its
-// end each time).
-Pictures run_keyframe_preview(const std::string& ffmpeg, const VideoInfo& info, double start,
-                              const CancelToken& cancel, std::optional<std::string>& hwaccel,
-                              const BeforeSampling& before, KeyframeSampling& sampling) {
-    const std::string path = platform::path_text(info.path);
+// before `start` (keyframe_preview_command, decoded ahead by `prefetch` as
+// its preview `index`), else the frame at `start` itself (run_preview, the
+// GPU's decoder first): where that keyframe is an earlier preview's too (a
+// video with few keyframes: its previews stay ten pictures), and for the
+// rest of the video's previews once a keyframe preview failed or found no
+// picture (a seek that lands off a keyframe; a stream with none after its
+// first, as x264's intra refresh, would be read to its end each time).
+Pictures run_keyframe_preview(const std::string& ffmpeg, const VideoInfo& info, double start, std::size_t index,
+                              KeyframePrefetch& prefetch, const CancelToken& cancel,
+                              std::optional<std::string>& hwaccel, const BeforeSampling& before,
+                              KeyframeSampling& sampling) {
     const std::string about = "Black bars in " + platform::path_text(info.path.filename()) + ": ";
     const std::string at = format_fixed(start, 3) + " s";
     if (sampling.keyframes) {
-        std::optional<std::string> software;
         try {
-            Pictures keyframe = run_detection(
-                [&](const std::optional<std::string>&) {
-                    return keyframe_preview_command(ffmpeg, path, info.input_options(), start, before);
-                },
-                path, cancel, software, 10s);
+            Pictures keyframe = prefetch.take(index);
             if (keyframe.digests.empty()) {
                 sampling.keyframes = false;
                 logger.info(about + "no keyframe from " + at + "; each preview's own frame from here");
@@ -933,6 +1055,9 @@ Pictures run_keyframe_preview(const std::string& ffmpeg, const VideoInfo& info, 
             sampling.keyframes = false;
             logger.info(about + error.what() + " for the keyframe before " + at +
                         "; each preview's own frame from here");
+        }
+        if (!sampling.keyframes) {
+            prefetch.stop_after(index);
         }
     }
     const bool on_gpu = hwaccel.has_value();
@@ -1255,12 +1380,16 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
             if (fed) {
                 previews = std::move(*fed);
             }
-            for (const double time : fed ? std::vector<double>() : times) {
+            // The keyframes decoded ahead, several at once; ended with this scope
+            std::optional<KeyframePrefetch> prefetch;
+            if (!through_the_app && !times.empty()) {
+                prefetch.emplace(ffmpeg, info, times, cancel, before);
+            }
+            for (std::size_t at = 0; at < (fed ? 0 : times.size()); ++at) {
                 try {
-                    previews.push_back(through_the_app
-                                           ? preview(time, 2)
-                                           : run_keyframe_preview(ffmpeg, info, time, cancel, hwaccel, before,
-                                                                  sampling));
+                    previews.push_back(through_the_app ? preview(times[at], 2)
+                                                       : run_keyframe_preview(ffmpeg, info, times[at], at, *prefetch,
+                                                                              cancel, hwaccel, before, sampling));
                 } catch (const CropDetectError& error) {
                     failures.emplace_back(error.what());
                 }
