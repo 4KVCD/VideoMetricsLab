@@ -815,7 +815,8 @@ TEST(SavedResultsPanel, SeveralScoresOfAMetricAreCountedAndPicked) {
     const std::vector<LoadedSavedResult> read = panel.selected_results();
     ASSERT_EQ(read.size(), 1U);
     EXPECT_EQ(read[0].result->metric_results.frame("vmaf")->values, (std::vector<float>{90.0F, 80.0F}));
-    for (const SavedScoreFile& file : list_saved_comparisons(saved.folder / "cache").at(0).scores) {
+    const auto comparisons = list_saved_comparisons(saved.folder / "cache");  // kept alive for the loop below
+    for (const SavedScoreFile& file : comparisons.at(0).scores) {
         if (file.file == saved.older) {
             EXPECT_EQ(read[0].saved.at("vmaf"), file.saved);  // when the one picked was saved
         }
