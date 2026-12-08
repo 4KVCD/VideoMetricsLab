@@ -1546,6 +1546,19 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
     }
 }
 
+// The log line of a CPU plan's run: its libvmaf build and threads, and which of its metrics the GPU may take
+// (CpuScorer::start_gpu logs those it does take), as "VMAF on the GPU"'s line words them.
+std::string cpu_run_text(const GpuPlan& plan) {
+    const std::string library = cpu_library_build() + ", " + std::to_string(plan.threads) + " threads";
+    const std::vector<std::string> keys = plan_keys(plan);
+    const std::vector<std::string> maybe_gpu =
+        may_run_on_gpu(keys, plan.extra_gpu.has_value(), plan.vmaf_on_vulkan, plan.kept_on_cpu);
+    if (maybe_gpu.empty()) {
+        return metric_names(plan) + " in the app: " + library;
+    }
+    return "In the app: " + cpu_metrics_text(keys, maybe_gpu) + "; " + library + ", for any the GPU does not take";
+}
+
 // VMAF on the CPU, PSNR, SSIM and XPSNR with the bundled libvmaf's CPU
 // extractors (the Python app's _run_cpu_metrics), in a process of its own where a program to run it
 // is set (score_plan_apart), on the frames that would reach FFmpeg's
@@ -1559,8 +1572,7 @@ void merge_xpsnr(ParsedScores& frames, const ParsedScores& xpsnr) {
 std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOptions& options, const GpuPlan& plan,
                                             const ProgressCallback& on_progress, const StatusCallback& on_status,
                                             std::string* failure = nullptr) {
-    logger.info(metric_names(plan) + " in the app: " + cpu_library_build() + ", " + std::to_string(plan.threads) +
-                " threads");
+    logger.info(cpu_run_text(plan));
     const std::vector<std::string> keys = plan_keys(plan);
     const bool left_to_ffmpeg = options.compute_xpsnr && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end();
     const bool beside = left_to_ffmpeg && ffmpeg_scores_xpsnr(plan.bit_depth);
