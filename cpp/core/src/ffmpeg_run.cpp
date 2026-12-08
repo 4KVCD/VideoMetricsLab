@@ -1200,14 +1200,6 @@ private:
 
 // ------------------------------------------- the GPU's run in a process of its own
 
-nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel) {
-    return hwaccel ? nlohmann::json(*hwaccel) : nlohmann::json();
-}
-
-std::optional<std::string> hwaccel_from(const nlohmann::json& text) {
-    return text.is_null() ? std::nullopt : std::optional(text.get<std::string>());
-}
-
 // The scores the GPU's process leaves for its parent: the frame numbers,
 // then each metric's values in `order`, then the values as calculated of
 // those in `exact` (ParsedScores::exact), as this PC stores them.
@@ -1732,6 +1724,14 @@ RunStatus gpu_decoding_off_status(const std::string& reason) {
     return {"The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
                 "); the videos were decoded on the CPU\xE2\x80\xA6",
             StatusKind::gpu_decoding_off};
+}
+
+nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel) {
+    return hwaccel ? nlohmann::json(*hwaccel) : nlohmann::json();
+}
+
+std::optional<std::string> hwaccel_from(const nlohmann::json& text) {
+    return text.is_null() ? std::nullopt : std::optional(text.get<std::string>());
 }
 
 nlohmann::json status_json(const RunStatus& status) {

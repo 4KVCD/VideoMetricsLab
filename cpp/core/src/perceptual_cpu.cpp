@@ -55,6 +55,10 @@ namespace {
 
 const app_log::Logger logger("vml.perceptual_cpu");
 
+// The pictures a GPU feed's process holds (grain_feed.h): its decoder's
+// pool of 4 and the one it downloads to.
+constexpr unsigned long long gpu_feed_pictures = 5;
+
 // The share of the free memory the workers may fill between them.
 constexpr double memory_share = 0.6;
 
@@ -857,28 +861,67 @@ MetricResultSet cpu_results(const std::vector<std::string>& keys, const std::vec
 
 namespace {
 
+// A pass's GPU feeding failed (GpuFeedFailed), before the pass is made again with FFmpeg decoding the files: says
+// so (logged, and a status where the GPU's decoder itself failed), and notes what the pass's later runs are to know.
+void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source, const VideoInfo& distorted,
+                            const HardwareDecoding& fed, const StatusCallback& on_status) {
+    if (says_timestamps_repeat(error.what())) {
+        // The pair's later passes too, in this process and (told) in the run's
+        note_app_decoding_refused(source.path, distorted.path);
+        if (on_status) {
+            on_status({platform::path_text(source.path) + "\n" + platform::path_text(distorted.path),
+                       StatusKind::app_decoding_refused});
+        }
+    }
+    if (!error.gpu_decoder()) {
+        // It did not start, or the file's reading failed: one line for each video it was to decode
+        for (const auto& [info, accel] : {std::pair{&distorted, fed.distorted}, std::pair{&source, fed.source}}) {
+            if (accel) {
+                logger.info(platform::path_text(info->path.filename()) +
+                            ": decoded by FFmpeg, not the GPU's decoder (" + error.what() + ")");
+            }
+        }
+        return;
+    }
+    logger.warning("The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU; decoding through FFmpeg "
+                   "instead: " + std::string(error.what()));
+    if (on_status) {
+        on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
+    }
+    if (!gpu_decoding_distrusted()) {
+        distrust_failed_decoder(error, on_status);  // a crash: the feeding process said nothing itself
+    }
+}
+
 // run_cpu_perceptual_task's work in this process, with the black bars
-// `crops` found.
+// `crops` found, and the videos `gpu_feed` names decoded by the GPU's decoder
+// (gpu_feeds).
 PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std::vector<std::string>& keys,
-                                    const CropPair& crops, const ProgressCallback& on_progress,
-                                    const StatusCallback& on_status, const CancelToken& cancel) {
+                                    const CropPair& crops, HardwareDecoding gpu_feed,
+                                    const ProgressCallback& on_progress, const StatusCallback& on_status,
+                                    const CancelToken& cancel) {
     const VideoInfo& source = request.source;
     VmafOptions options = request.options;
     const int step = common_step(request, keys);
     const auto& [source_crop, distorted_crop] = crops;
     const VideoInfo distorted = with_resample_test_video(request, source_crop).distorted;
     const FrameRange range = cpu_range(options, source, step);
-    for (const auto& [video, seek, own] :
-         {std::tuple{&source, &options.range_seeks.source, source_frames(range)},
-          std::tuple{&distorted, &options.range_seeks.distorted, test_frames(range)}}) {
+    for (const auto& [video, seek, own, fed] :
+         {std::tuple{&source, &options.range_seeks.source, source_frames(range), &gpu_feed.source},
+          std::tuple{&distorted, &options.range_seeks.distorted, test_frames(range), &gpu_feed.distorted}}) {
         *seek = ffmpeg_range_seek(*video, own.decode_start, request.environment.ffmpeg, request.environment.ffprobe,
                                   cancel);
+        if (*seek) {
+            // A range far into the video, which FFmpeg seeks to: a feed cannot, and would decode all before it.
+            // (A fed video is read from its start, and trimmed by its frames' numbers.)
+            fed->reset();
+        }
     }
     const long long expected = expected_frames(source, distorted, range);
     const long long total_units = std::max(1LL, (expected + step - 1) / step) * step;
     if (on_status) {
         on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
-                                  HardwareDecoding{}, StatusKind::step, "\xE2\x80\xA6"));
+                                  gpu_feed, StatusKind::step, "\xE2\x80\xA6"));
     }
     auto started = std::chrono::steady_clock::now();
     const auto rate_of = [&started](long long units) {
@@ -887,9 +930,17 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     };
     const auto [width, height] =
         compared_dimensions(source, distorted, options.scale_direction, source_crop, distorted_crop);
-    // The pipes' frames take their memory beside the workers'.
+    // The pipes' frames take their memory beside the workers', and so do the
+    // GPU feeds' processes: gpu_feed_pictures each, 4:2:0 (feed_format_refusal)
+    // at 16 bits a sample at most, 3 bytes a pixel.
     std::optional<unsigned long long> free_memory = platform::available_memory();
-    const unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);
+    unsigned long long pipes = 2 * pipe_frames * rgb48_bytes(width, height);
+    for (const auto& [info, accel] : {std::pair{&source, gpu_feed.source}, std::pair{&distorted, gpu_feed.distorted}}) {
+        if (accel) {
+            pipes += gpu_feed_pictures * 3ULL * static_cast<unsigned long long>(info->width) *
+                     static_cast<unsigned long long>(info->height);
+        }
+    }
     if (free_memory) {
         *free_memory = *free_memory > pipes ? *free_memory - pipes : 0;
     }
@@ -915,13 +966,14 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
 
     std::vector<std::vector<double>> by_pair;
     // Made again, with new pictures and progress, where a feeding's pictures from vvdec-vulkan failed
-    // (VvdecFeedFailed: vvdec-vulkan off then, so once)
+    // (VvdecFeedFailed: vvdec-vulkan off then, so once), or a GPU's decoder's (GpuFeedFailed: then FFmpeg decodes
+    // those files, so once)
     for (bool again = true; again;) {
         again = false;
         try {
             // Before FFmpeg, which it outlives.
             PairFeeds feeds(&source, &distorted, request.environment.ffmpeg, request.environment.ffprobe, cancel,
-                            vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
+                            vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status, gpu_feed);
             const auto fed_input = [](const PictureFeed* feed) {
                 return feed != nullptr ? std::optional(feed->input_arguments()) : std::nullopt;
             };
@@ -947,6 +999,14 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         } catch (const VvdecFeedFailed& error) {
             report_vvdec_feed_failed(error, on_status);
             again = true;
+        } catch (const GpuFeedFailed& error) {
+            report_gpu_feed_failed(error, source, distorted, gpu_feed, on_status);
+            gpu_feed = {};
+            again = true;
+            if (on_status) {
+                on_status(decoding_status("Calculating SSIMULACRA2/Butteraugli on the CPU as frames are extracted",
+                                          gpu_feed, StatusKind::step, "\xE2\x80\xA6"));
+            }
         }
     }
     const auto total = static_cast<long long>(by_pair.size());
@@ -956,7 +1016,7 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
         if (options.range_seeks.source || options.range_seeks.distorted) {
             // A video really cut short, or a seek that gave less than it promised: from the start, to tell
             turn_off_range_seek(*short_reason);
-            return score_cpu_task(request, keys, crops, on_progress, on_status, cancel);
+            return score_cpu_task(request, keys, crops, gpu_feed, on_progress, on_status, cancel);
         }
         throw ComparisonCutShortError(*short_reason);
     }
@@ -968,9 +1028,47 @@ PerceptualTaskOutput score_cpu_task(const PerceptualRequest& request, const std:
     return PerceptualTaskOutput{std::move(results), source_crop, distorted_crop, compared, {}};
 }
 
+// The videos of a CPU pass whose pictures come from a GPU's decoder, fed to
+// its FFmpegs (grain_feed.h), rather than from FFmpeg's decoding of their
+// files: each one GPU decoding is planned for as the other CPU passes plan it
+// (score_plan_as_planned; on a Mac, videos deeper than 8 bits), that the app
+// does not feed already (fed_to_ffmpeg) and whose pictures rawvideo carries
+// (feed_format_refusal). Asked for each pass, so that a GPU decoding found
+// wrong in one (gpu_decoding_distrusted) is not used in the next.
+HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallback& on_status) {
+    const VideoInfo& source = request.source;
+    const VideoInfo& distorted = request.distorted;
+    // A resolution test's scaling of the source and a video whose size changes are FFmpeg's
+    if (!request.options.gpu_decode || request.options.resample_test || gpu_decoding_distrusted() ||
+        source.scaled_to || distorted.scaled_to || app_decoding_refused(source.path, distorted.path)) {
+        return {};
+    }
+    HardwareDecoding feeds = plan_hardware_decoding(request.environment.decoding, request.options.gpu_vendor, source,
+                                                    distorted, MacGpuDecoding::deep);
+    for (const auto& [info, accel] : {std::pair{&source, &feeds.source}, std::pair{&distorted, &feeds.distorted}}) {
+        if (!gpu_feed_decoder(*info, *accel)) {
+            accel->reset();
+        }
+    }
+    // A pair whose first packets repeat timestamps: FFmpeg's, as in score_plan_as_planned
+    const std::string& ffprobe = request.environment.ffprobe;
+    if ((feeds.source || feeds.distorted) &&
+        (timestamps_repeat_early(ffprobe, source.path) || timestamps_repeat_early(ffprobe, distorted.path))) {
+        logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
+                    "repeat timestamps)");
+        note_app_decoding_refused(source.path, distorted.path);
+        if (on_status) {
+            on_status({platform::path_text(source.path) + "\n" + platform::path_text(distorted.path),
+                       StatusKind::app_decoding_refused});
+        }
+        return {};
+    }
+    return feeds;
+}
+
 // What a "cpu-perceptual" task's process is given.
 nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vector<std::string>& keys,
-                                const CropPair& crops) {
+                                const CropPair& crops, const HardwareDecoding& gpu_feed) {
     return {{"ffmpeg", request.environment.ffmpeg},
             {"ffprobe", request.environment.ffprobe},
             {"source", video_json(request.source)},
@@ -979,14 +1077,16 @@ nlohmann::json cpu_task_request(const PerceptualRequest& request, const std::vec
             {"backends", request.backends},
             {"keys", keys},
             {"source_crop", crop_json(crops.first)},
-            {"distorted_crop", crop_json(crops.second)}};
+            {"distorted_crop", crop_json(crops.second)},
+            {"gpu_feed", {{"source", hwaccel_json(gpu_feed.source)}, {"distorted", hwaccel_json(gpu_feed.distorted)}}}};
 }
 
 // score_cpu_task in this program's own process (isolated.h), in the app:
 // a crash in the engines then ends only that process, failing the task;
 // Pause holds that process and its FFmpegs at once, and Cancel ends them.
 PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, const std::vector<std::string>& keys,
-                                          const CropPair& crops, const ProgressCallback& on_progress,
+                                          const CropPair& crops, const HardwareDecoding& gpu_feed,
+                                          const ProgressCallback& on_progress,
                                           const StatusCallback& on_status, const CancelToken& cancel) {
     PerceptualTaskOutput output;
     std::optional<std::string> cut_short;
@@ -995,7 +1095,7 @@ PerceptualTaskOutput score_cpu_task_apart(const PerceptualRequest& request, cons
     bool vvdec_used = false;
     try {
         run_isolated(
-            "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops),
+            "cpu-perceptual", "SSIMULACRA2/Butteraugli", cpu_task_request(request, keys, crops, gpu_feed),
             [&](const nlohmann::json& message) {
                 if (message.contains("progress") && on_progress) {
                     const nlohmann::json& counts = message["progress"];
@@ -1042,8 +1142,11 @@ PerceptualTaskOutput score_cpu_task_fitting(const PerceptualRequest& request, co
                                             const CropPair& crops, const ProgressCallback& on_progress,
                                             const StatusCallback& on_status, const CancelToken& cancel) {
     const auto score = [&](const std::vector<std::string>& some, const ProgressCallback& progress) {
-        return isolation_program() ? score_cpu_task_apart(request, some, crops, progress, on_status, cancel)
-                                   : score_cpu_task(request, some, crops, progress, on_status, cancel);
+        // Asked for each pass: a GPU decoding the one before found wrong is not used again
+        const HardwareDecoding gpu_feed = gpu_feeds(request, on_status);
+        return isolation_program()
+                   ? score_cpu_task_apart(request, some, crops, gpu_feed, progress, on_status, cancel)
+                   : score_cpu_task(request, some, crops, gpu_feed, progress, on_status, cancel);
     };
     try {
         return score(keys, on_progress);
@@ -1096,9 +1199,11 @@ nlohmann::json cpu_perceptual_task(const nlohmann::json& request, const std::fil
     request.at("backends").get_to(perceptual.backends);
     const auto keys = request.at("keys").get<std::vector<std::string>>();
     const CropPair crops{crop_from(request.at("source_crop")), crop_from(request.at("distorted_crop"))};
+    const nlohmann::json& fed = request.at("gpu_feed");
+    const HardwareDecoding gpu_feed{hwaccel_from(fed.at("source")), hwaccel_from(fed.at("distorted"))};
     try {
         const PerceptualTaskOutput output = score_cpu_task(
-            perceptual, keys, crops,
+            perceptual, keys, crops, gpu_feed,
             [](long long done, long long whole, double fps) {
                 send_isolated_message({{"progress", {done, whole, fps}}});
             },

@@ -22,6 +22,7 @@
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/run_errors.h"
 #include "vml/run_json.h"
 
 namespace vml {
@@ -123,11 +124,15 @@ bool fed_to_ffmpeg(const VideoInfo& info) {
 }
 
 std::optional<std::string> feed_refusal(const VideoInfo& info) {
+    if (!info.scaled_to && !software_decoder_bundled()) {  // a size change is the reason to give first
+        return "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
+    }
+    return feed_format_refusal(info);
+}
+
+std::optional<std::string> feed_format_refusal(const VideoInfo& info) {
     if (info.scaled_to) {
         return "its size changes during the video, which pictures fed to FFmpeg at one size cannot follow";
-    }
-    if (!software_decoder_bundled()) {
-        return "VideoMetricsLab's own decoder is not here (or VML_SOFTWARE_DECODE=ffmpeg turned it off)";
     }
     try {
         feed_plan(info);
@@ -138,6 +143,14 @@ std::optional<std::string> feed_refusal(const VideoInfo& info) {
         return "its pixel format or a color tag has no rawvideo equivalent for FFmpeg";
     }
     return std::nullopt;
+}
+
+std::optional<std::string> gpu_feed_decoder(const VideoInfo& info, const std::optional<std::string>& hwaccel) {
+    if (!hwaccel || fed_to_ffmpeg(info) || feed_format_refusal(info)) {
+        return std::nullopt;
+    }
+    const std::optional<std::string> decoder = decoder_here(hwaccel);
+    return decoder != software_decoder ? decoder : std::nullopt;
 }
 
 bool windows_from_the_app(const VideoInfo& info) {
@@ -239,6 +252,8 @@ struct PictureFeed::State {
     std::exception_ptr failure;
     StatusCallback on_status;
     bool vvdec_used = false;  // the feeding process opened vvdec-vulkan (its vvdec_used status)
+    std::string gpu_decoder;  // the GPU's decoder the video is decoded by, or nothing for the app's own
+    bool gpu_wrong = false;   // that decoder failed (its gpu_decoder_failed status): the GPU is not to be trusted
 
     // A message of the feeding process's: its pipe is there, or a status.
     void take(const nlohmann::json& message) {
@@ -247,13 +262,39 @@ struct PictureFeed::State {
             ready = true;
             changed.notify_all();
         } else if (const auto status = message.find("status"); status != message.end()) {
-            take_child_status(status_from_json(*status), on_status, vvdec_used);
+            const RunStatus taken = status_from_json(*status);
+            if (taken.kind == StatusKind::gpu_decoder_failed) {
+                const std::lock_guard lock(mutex);
+                gpu_wrong = true;
+            }
+            take_child_status(taken, on_status, vvdec_used);
         }
     }
 
-    // The feeding's failure as the caller is to see it: VvdecFeedFailed where vvdec-vulkan decoded the video and is
-    // still on (it is turned off here), otherwise as throw_final has it.
+    // The feeding's failure as the caller is to see it: GpuFeedFailed where a GPU's decoder decoded the video,
+    // VvdecFeedFailed where vvdec-vulkan did and is still on (it is turned off here), otherwise as throw_final has
+    // it.
     [[noreturn]] void throw_failure() {
+        if (!gpu_decoder.empty()) {
+            try {
+                std::rethrow_exception(failure);
+            } catch (const Cancelled&) {
+                throw;
+            } catch (const IsolatedCrashError& error) {
+                // Taken as the decoder's failure, so that no later pass tries it again
+                throw GpuFeedFailed(std::string("the feeding process crashed: ") + error.what(), gpu_decoder, true);
+            } catch (const FilmGrainRefusal& error) {
+                // The feeding's own failure (picture_feed_task's), final only for the app's own decoder: refused,
+                // or failed decoding, the GPU wrong where it said so (gpu_wrong, read after the feeding has ended)
+                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong);
+            } catch (const std::exception& error) {
+                if (ends_the_run(error)) {
+                    throw;  // no other decoding would go on
+                }
+                // It failed to start, say
+                throw GpuFeedFailed(error.what(), gpu_decoder, gpu_wrong);
+            }
+        }
         if (vvdec_used && !vvdec_turned_off()) {
             try {
                 std::rethrow_exception(failure);
@@ -271,9 +312,13 @@ struct PictureFeed::State {
 
 PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const std::string& ffprobe,
                          const CancelToken& cancel, const std::vector<FeedWindow>& windows, bool vvdec,
-                         const StatusCallback& on_status)
+                         const StatusCallback& on_status, const std::string& decoder)
     : state_(std::make_unique<State>()) {
-    if (const std::optional<std::string> refusal = feed_refusal(info)) {
+    const bool on_gpu = decoder != software_decoder;
+    if (const std::optional<std::string> refusal = on_gpu ? feed_format_refusal(info) : feed_refusal(info)) {
+        if (on_gpu) {
+            throw GpuFeedFailed(*refusal, decoder, false);
+        }
         throw FilmGrainRefusal(*refusal);
     }
     State& state = *state_;
@@ -282,8 +327,11 @@ PictureFeed::PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const
     state.arguments = *feed_input_options(info);
     state.arguments.insert(state.arguments.end(), {"-i", state.pipe_path});
     state.on_status = on_status;
+    if (on_gpu) {
+        state.gpu_decoder = decoder;
+    }
     nlohmann::json request = {{"video", video_json(info)}, {"pipe", state.pipe_path}, {"ffmpeg", ffmpeg},
-                              {"ffprobe", ffprobe},        {"vvdec", vvdec}};
+                              {"ffprobe", ffprobe},        {"vvdec", vvdec},          {"decoder", decoder}};
     if (!windows.empty()) {
         nlohmann::json listed = nlohmann::json::array();
         for (const FeedWindow& window : windows) {
@@ -343,6 +391,7 @@ void PictureFeed::finish() {
         // reports.
         logger.info(state.file_name + ": " + std::to_string(state.result.value("frames", 0LL)) +
                     " pictures decoded by the app for FFmpeg" +
+                    (state.gpu_decoder.empty() ? std::string() : " (by the GPU's decoder, " + state.gpu_decoder + ")") +
                     (state.result.value("reader_gone", false) ? ", until FFmpeg stopped reading" : ""));
         return;
     }
@@ -362,7 +411,7 @@ void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback
 
 PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const std::string& ffmpeg,
                      const std::string& ffprobe, const CancelToken& cancel, bool vvdec,
-                     const StatusCallback& on_status) {
+                     const StatusCallback& on_status, const HardwareDecoding& gpu) {
     // Both refusals before either feeding starts; a video the app decodes that
     // cannot be fed is decoded by FFmpeg where FFmpeg can (app_decoders.h),
     // and the log says why.
@@ -379,12 +428,20 @@ PairFeeds::PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const 
                         *refusal);
         }
     }
-    if (distorted != nullptr && fed_to_ffmpeg(*distorted)) {
-        distorted_.emplace(*distorted, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
-    }
-    if (source != nullptr && fed_to_ffmpeg(*source)) {
-        source_.emplace(*source, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
-    }
+    // The app's own feeding where fed_to_ffmpeg says, else the GPU's decoder where `gpu` names one.
+    const auto feed = [&](const VideoInfo* info, const std::optional<std::string>& hwaccel,
+                          std::optional<PictureFeed>& into) {
+        if (info == nullptr) {
+            return;
+        }
+        if (fed_to_ffmpeg(*info)) {
+            into.emplace(*info, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), vvdec, on_status);
+        } else if (const std::optional<std::string> decoder = gpu_feed_decoder(*info, hwaccel)) {
+            into.emplace(*info, ffmpeg, ffprobe, cancel, std::vector<FeedWindow>(), false, on_status, *decoder);
+        }
+    };
+    feed(distorted, gpu.distorted, distorted_);
+    feed(source, gpu.source, source_);
 }
 
 HardwareDecoding PairFeeds::decoding(HardwareDecoding decoding) const {
@@ -437,11 +494,13 @@ public:
           plan_(plan),
           ffmpeg_(request.at("ffmpeg").get<std::string>()),
           ffprobe_(request.at("ffprobe").get<std::string>()),
+          decoder_(request.value("decoder", std::string(software_decoder))),
           vvdec_(vvdec_chosen(plan, request.value("vvdec", false))),
           decodes_on_(decodes_on_from_a_seek(info, plan)),
           send_(send) {}
 
-    // Opens the decoding at `start` (-ss), or the video's start. VVC on the
+    // Opens the decoding at `start` (-ss), or the video's start, by the
+    // request's decoder (the app's software one, or a GPU's). VVC on the
     // GPU where asked for, on the GPU vvdec-vulkan picks; where it cannot
     // start, VVdeC on the CPU, the same pictures, and vvdec-vulkan off for
     // the run (the parent takes the vvdec_off status in).
@@ -467,7 +526,7 @@ public:
             }
         }
         if (!stream_) {
-            stream_.emplace(info_, plan_, 0, 4, software_decoder, ffmpeg_, ffprobe_, false, start);
+            stream_.emplace(info_, plan_, 0, 4, decoder_, ffmpeg_, ffprobe_, false, start);
             own_picture_.resize(plan_.frame_bytes());
             picture_ = own_picture_.data();
         }
@@ -531,6 +590,7 @@ private:
     const DecodePlan& plan_;
     const std::string ffmpeg_;
     const std::string ffprobe_;
+    const std::string decoder_;
     bool vvdec_;
     const bool decodes_on_;
     const std::function<void(const nlohmann::json&)>& send_;
@@ -551,7 +611,8 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
                                  const std::function<void(const nlohmann::json&)>& send) {
     const VideoInfo info = video_from(request.at("video"));
     const DecodePlan plan = feed_plan(info);
-    if (const auto [supported, refusal] = decoder_supports(0, plan, software_decoder); !supported) {
+    const std::string decoder = request.value("decoder", std::string(software_decoder));
+    if (const auto [supported, refusal] = decoder_supports(0, plan, decoder); !supported) {
         throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: " + refusal);
     }
     std::vector<FeedWindow> windows;
@@ -605,6 +666,11 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
         }
         return result(!pipe.finish());
     } catch (const GpuDecodeFailedError& error) {
+        if (decoder != software_decoder && error.gpu_decoder()) {
+            // The GPU's decoder fed (not vvdec-vulkan, which has its own fallback) was found wrong, not the file's
+            // reading: the parent distrusts it (take_child_status)
+            send({{"status", status_json({error.what(), StatusKind::gpu_decoder_failed})}});
+        }
         // Its decoding began and failed: final, as throw_final has it, and a decode failure
         // (FailureCause::decode_failed) across the process.
         throw FilmGrainRefusal(std::string("VideoMetricsLab could not decode its pictures: ") + error.what(), true);

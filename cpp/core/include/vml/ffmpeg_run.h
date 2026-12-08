@@ -196,6 +196,11 @@ RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& sou
 nlohmann::json status_json(const RunStatus& status);
 RunStatus status_from_json(const nlohmann::json& json);
 
+// A video's hwaccel (HardwareDecoding's) in a process's request (null for
+// none), and back.
+nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel);
+std::optional<std::string> hwaccel_from(const nlohmann::json& text);
+
 // Where a GPU's decoder failed (error.gpu_decoder()): the GPU's video decoding
 // is not trusted again in this run (distrust_gpu_decoding), and a
 // gpu_decoder_failed status says so, which trips the run's process too where

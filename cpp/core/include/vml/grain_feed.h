@@ -42,6 +42,15 @@ public:
 // Says so (logged, and a status), before the FFmpeg run is made again.
 void report_vvdec_feed_failed(const VvdecFeedFailed& error, const StatusCallback& on_status);
 
+// A feeding from a GPU's decoder (PictureFeed's `decoder`) failed, refused or crashed: the FFmpeg run that read it is
+// to be made again with FFmpeg decoding the file. gpu_decoder(): the decoding had started and failed (the GPU's video
+// decoding is then not to be trusted again in the run: distrust_failed_decoder); otherwise it did not start.
+class GpuFeedFailed : public GpuDecodeFailedError {
+public:
+    GpuFeedFailed(const std::string& message, const std::string& decoder, bool started)
+        : GpuDecodeFailedError(message, decoder, started) {}
+};
+
 // Whether FFmpeg gets `info`'s pictures from the app (its film grain only the
 // app adds as it is scored), rather than decoding the file itself. With
 // VML_FEED=all, every video the app's software decoder takes, for proving
@@ -53,6 +62,17 @@ bool fed_to_ffmpeg(const VideoInfo& info);
 // nothing when they can: the whole video or a window of it (FeedWindow).
 // FFmpeg's routes refuse the metric with it (FilmGrainRefusal).
 std::optional<std::string> feed_refusal(const VideoInfo& info);
+
+// feed_refusal without the software decoder's part: why `info`'s pictures
+// cannot be fed as rawvideo whichever decoder gives them (a GPU's: PictureFeed's
+// `decoder`), or nothing.
+std::optional<std::string> feed_format_refusal(const VideoInfo& info);
+
+// The GPU's decoder (decoder_here) that feeds `info`'s pictures where GPU
+// decoding `hwaccel` is planned for it: none where none is, where the app's
+// own decoder feeds it already (fed_to_ffmpeg), or where rawvideo cannot
+// carry its pictures (feed_format_refusal), all of which FFmpeg then decodes.
+std::optional<std::string> gpu_feed_decoder(const VideoInfo& info, const std::optional<std::string>& hwaccel);
 
 // Whether windows of `info`'s pictures (FeedWindow) are to come from the
 // app's decoder rather than FFmpeg's decoding of the file: a codec
@@ -133,10 +153,13 @@ public:
     // the CPU where it refuses to start (vvdec-vulkan then off for the run);
     // its statuses (vvdec_used, vvdec_off) go to `on_status`. Throws
     // FilmGrainRefusal with feed_refusal's reason, Cancelled, and what the
-    // feeding process threw before its pipe was there.
+    // feeding process threw before its pipe was there. `decoder`: a GPU's
+    // (decoder_here) decodes the video instead of the app's software decoder,
+    // on the GPU the run uses; its every failure, here or in finish(), is a
+    // GpuFeedFailed (FFmpeg can decode the file instead).
     PictureFeed(const VideoInfo& info, const std::string& ffmpeg, const std::string& ffprobe,
                 const CancelToken& cancel, const std::vector<FeedWindow>& windows = {}, bool vvdec = false,
-                const StatusCallback& on_status = {});
+                const StatusCallback& on_status = {}, const std::string& decoder = std::string(software_decoder));
     ~PictureFeed();
     PictureFeed(const PictureFeed&) = delete;
     PictureFeed& operator=(const PictureFeed&) = delete;
@@ -166,12 +189,14 @@ private:
 };
 
 // The feeding of one FFmpeg run's two videos (either may be nothing), each
-// one fed_to_ffmpeg says: made before the FFmpeg and kept until it has
-// ended. `vvdec` and `on_status` as PictureFeed's.
+// one fed_to_ffmpeg says, and each other one `gpu` names a GPU decoder for
+// (its hwaccel: decoder_here), fed from that decoder: made before the FFmpeg
+// and kept until it has ended. `vvdec` and `on_status` as PictureFeed's.
 class PairFeeds {
 public:
     PairFeeds(const VideoInfo* source, const VideoInfo* distorted, const std::string& ffmpeg,
-              const std::string& ffprobe, const CancelToken& cancel, bool vvdec, const StatusCallback& on_status);
+              const std::string& ffprobe, const CancelToken& cancel, bool vvdec, const StatusCallback& on_status,
+              const HardwareDecoding& gpu = {});
 
     // Each video's feed, or nothing where FFmpeg decodes the file.
     const PictureFeed* source() const { return source_ ? &*source_ : nullptr; }
