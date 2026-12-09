@@ -5,7 +5,6 @@
 #include <QCheckBox>
 #include <QDateTime>
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTableWidgetItem>
@@ -31,6 +30,7 @@
 #include "result_tabs.h"
 #include "run_notifications.h"
 #include "run_status.h"
+#include "run_waits.h"
 #include "window_exports.h"
 #include "metric_order.h"
 #include "vml/notifications.h"
@@ -205,8 +205,8 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         return false;
     }
     // Asked at the click, not seconds later once the GPU checks are done.
-    return settle_frame_rates(checked) && settle_film_grain(checked) && !wait_for_saved_scores() &&
-           !wait_for_gpu_checks(checked);
+    return settle_frame_rates(checked) && settle_film_grain(checked) &&
+           !waits_->wait_for_saved_scores(lookups_.looking_up()) && !wait_for_gpu_checks(checked);
 }
 
 bool MainWindow::being_read(const RowData& row_data) const {
@@ -230,69 +230,39 @@ int MainWindow::videos_awaited(const std::vector<int>& checked) const {
 }
 
 bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
-    // The click is kept: Calculate metrics waits, Cancel drops the run asked
-    // for, and the run starts by itself once the reference and the checked
-    // videos are read (reads_progressed), as it does once the GPU checks
-    // are done. A video that cannot be read is then left out, as plan_jobs
-    // leaves one out (issue #239).
+    // The run asked for waits (RunWaits::wait_for_reads) while videos it
+    // needs are read or lined up, and starts by itself once none is left
+    // (reads_progressed).
     restart_stopped_alignments(checked);  // stopped by Cancel while an earlier click waited
     const int awaited = videos_awaited(checked);
     if (awaited == 0) {
         return false;
     }
-    if (!run_waits_for_reads_) {
-        run_waits_for_reads_ = true;
-        run_button_->setEnabled(false);
-        cancel_button_->setEnabled(true);
-    }
-    show_videos_awaited(awaited);
+    waits_->wait_for_reads(awaited, checked_being_read());
     return true;
 }
 
-void MainWindow::show_videos_awaited(int count) {
+bool MainWindow::checked_being_read() const {
     // Reads first: a video read may need its alignment checked next.
     const std::vector<int> checked = checked_rows();
-    const bool reading = reading_videos(source_read_) || std::ranges::any_of(checked, [this](int row) {
-                             return being_read(*rows_[static_cast<std::size_t>(row)]);
-                         });
-    reads_note_->show_text(reading ? ntr("Starts by itself once {count} video is read",
-                                         "Starts by itself once {count} videos are read", count)
-                                   : ntr("Starts by itself once {count} video is lined up with the reference",
-                                         "Starts by itself once {count} videos are lined up with the reference",
-                                         count));
+    return reading_videos(source_read_) || std::ranges::any_of(checked, [this](int row) {
+               return being_read(*rows_[static_cast<std::size_t>(row)]);
+           });
 }
 
 void MainWindow::reads_progressed() {
     // A video read (or not), or a read's videos all done: the run waiting for
     // them counts down, and starts once none is left, checked again from the
     // start (on_run_clicked): the videos read may have more to settle.
-    if (!run_waits_for_reads_) {
+    if (!waits_->waiting_for_reads()) {
         return;
     }
     if (const int awaited = videos_awaited(checked_rows()); awaited > 0) {
-        show_videos_awaited(awaited);
+        waits_->show_awaited(awaited, checked_being_read());
         return;
     }
-    stop_waiting_for_reads();
+    waits_->stop_waiting_for_reads();
     on_run_clicked(false);
-}
-
-void MainWindow::stop_waiting_for_reads() {
-    run_waits_for_reads_ = false;
-    reads_note_->hide();
-    run_button_->setEnabled(true);
-    cancel_button_->setEnabled(false);
-}
-
-bool MainWindow::wait_for_saved_scores() {
-    // Rows with saved scores on their way are not calculated again: the run
-    // starts by itself once they are in (on_cache_lookup_finished).
-    if (!lookups_.looking_up()) {
-        return false;
-    }
-    run_waits_for_saved_scores_ = true;
-    show_waiting_to_run(app::tr("Looking up saved scores before the run\xE2\x80\xA6"));
-    return true;
 }
 
 bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
@@ -344,46 +314,6 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
         start_cache_lookup(changed);
     }
     return true;
-}
-
-void MainWindow::stop_waiting_for_saved_scores() {
-    run_waits_for_saved_scores_ = false;
-    stop_showing_waiting_to_run(app::tr("Looking up saved scores before the run\xE2\x80\xA6"));
-}
-
-void MainWindow::drop_waiting_run() {
-    // The run asked for was asked of the videos then listed: one waiting to
-    // start does not start by itself on others, nor say why it cannot. As
-    // Cancel, with the indicator saying why: the status line is the new
-    // reference's "Reading..." at once.
-    if (gpu_check_watcher_ == nullptr && !run_waits_for_saved_scores_ && !run_waits_for_reads_) {
-        return;
-    }
-    if (run_waits_for_reads_) {
-        stop_waiting_for_reads();
-    }
-    if (gpu_check_watcher_ != nullptr) {
-        stop_waiting_for_gpu_checks();
-    }
-    if (run_waits_for_saved_scores_) {
-        stop_waiting_for_saved_scores();
-    }
-    notify_info(app::tr("Calculate metrics was not started: the videos changed while it waited."), note_from::run);
-}
-
-void MainWindow::show_waiting_to_run(const QString& text) {
-    status_before_waiting_ = status_label_->full_text();
-    show_status(text);
-    run_button_->setEnabled(false);
-    cancel_button_->setEnabled(true);
-}
-
-void MainWindow::stop_showing_waiting_to_run(const QString& text) {
-    run_button_->setEnabled(true);
-    cancel_button_->setEnabled(false);
-    if (status_label_->full_text() == text) {
-        show_status(status_before_waiting_);
-    }
 }
 
 // ------------------------------------------- what stops a click, where it is
@@ -796,27 +726,8 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
         }
         return false;
     }
-    if (gpu_check_watcher_ == nullptr) {
-        // Meanwhile Run waits, and Cancel drops the run asked for.
-        show_waiting_to_run(app::tr("Checking the GPU before the run\xE2\x80\xA6"));
-        gpu_check_watcher_ = new QFutureWatcher<void>(this);
-        connect(gpu_check_watcher_, &QFutureWatcher<void>::finished, this, [this] {
-            stop_waiting_for_gpu_checks();
-            on_run_clicked(false);
-        });
-        gpu_check_watcher_->setFuture(QtConcurrent::run([checks] { run_gpu_checks(checks); }));
-    }
+    waits_->wait_for_gpu_checks([checks] { run_gpu_checks(checks); });
     return true;
-}
-
-void MainWindow::stop_waiting_for_gpu_checks() {
-    // The run asked for waits no more: started now, cancelled or the window
-    // closing. Run is usable again, and the status line says what it said
-    // before, unless something has said more since (a run says its own).
-    gpu_check_watcher_->disconnect(this);
-    gpu_check_watcher_->deleteLater();
-    gpu_check_watcher_ = nullptr;
-    stop_showing_waiting_to_run(app::tr("Checking the GPU before the run\xE2\x80\xA6"));
 }
 
 bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows) {
@@ -969,18 +880,13 @@ void MainWindow::set_run_ui_active(bool active) {
 }
 
 void MainWindow::on_cancel_clicked() {
-    if (run_waits_for_reads_) {
-        stop_alignments(checked_rows());  // their checks too, started again at the next click
-        stop_waiting_for_reads();         // nothing started yet: the run is not
+    if (waits_->waiting_for_reads()) {
+        stop_alignments(checked_rows());   // their checks too, started again at the next click
+        waits_->stop_waiting_for_reads();  // nothing started yet: the run is not
         return;
     }
-    if (gpu_check_watcher_ != nullptr) {
-        stop_waiting_for_gpu_checks();  // nothing started yet: the run is not
-        return;
-    }
-    if (run_waits_for_saved_scores_) {
-        stop_waiting_for_saved_scores();  // likewise
-        return;
+    if (waits_->cancel()) {
+        return;  // the GPU checks or the saved scores waited for: nothing started yet
     }
     if (run_ == nullptr) {
         return;

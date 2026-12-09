@@ -20,6 +20,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "run_waits.h"
 #include "result_tabs.h"
 #include "window_exports.h"
 #include "stream_records.h"
@@ -234,8 +235,8 @@ void MainWindow::on_cache_lookup_finished(bool was_current) {
     // the one it asked for, and not for one a Recalculate cancelled with none
     // after it (each lookup's end comes, cancelled or not).
     on_lane_probed();
-    if (run_waits_for_saved_scores_ && !lookups_.looking_up()) {
-        stop_waiting_for_saved_scores();
+    if (waits_->waiting_for_saved_scores() && !lookups_.looking_up()) {
+        waits_->stop_waiting_for_saved_scores();
         on_run_clicked(false);  // the rows' saved scores are in: the run asked for starts
     }
     if (was_current && !lookups_.looking_up()) {

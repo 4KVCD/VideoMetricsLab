@@ -17,7 +17,6 @@
 #pragma once
 
 #include <QElapsedTimer>
-#include <QFutureWatcher>
 #include <QMainWindow>
 #include <QPointer>
 #include <QString>
@@ -108,6 +107,7 @@ class GraphPanel;
 class WorstFramesTab;
 class RunNotifications;
 class RunStatus;
+class RunWaits;
 class OptionsPanel;
 enum class PanelField;  // panel_field.h
 class QuietTabWidget;
@@ -858,7 +858,6 @@ private:
     // Starts waiting for the GPU checks the run needs, unless they are done:
     // true while they are not, the run then starting by itself.
     bool wait_for_gpu_checks(const std::vector<int>& checked);
-    void stop_waiting_for_gpu_checks();
     // The checked rows' and the reference's film grain choices, made before
     // the run: Settings' default, or asked. False when the run does not start
     // now: the question was cancelled, or the saved scores of rows whose
@@ -867,26 +866,16 @@ private:
     // The frame rates the checked rows and the reference still lack, asked for
     // before the run. False when the question was cancelled: the run does not start.
     bool settle_frame_rates(const std::vector<int>& checked);
-    bool wait_for_saved_scores();
     // Whether the run waits for videos still being read: the reference, or a
     // checked row's video (being_read: one its read has still to answer
-    // for), videos_awaited of them, said beside
-    // the buttons; reads_progressed starts the run once none is left, and
-    // stop_waiting_for_reads drops the run asked for.
+    // for), videos_awaited of them, said beside the buttons (waits_);
+    // reads_progressed starts the run once none is left. checked_being_read:
+    // whether any of them is still read (else they are lined up).
     bool wait_for_reads(const std::vector<int>& checked);
     bool being_read(const RowData& row_data) const;
     int videos_awaited(const std::vector<int>& checked) const;
-    void show_videos_awaited(int count);
+    bool checked_being_read() const;
     void reads_progressed();
-    void stop_waiting_for_reads();
-    void stop_waiting_for_saved_scores();
-    // While a run waits for something before it starts: Run off, Cancel on,
-    // and the status line saying what (put back after, unless it changed).
-    void show_waiting_to_run(const QString& text);
-    void stop_showing_waiting_to_run(const QString& text);
-    // A run waiting to start is dropped: the videos it was asked of are no
-    // longer those listed (a row added or removed, another reference).
-    void drop_waiting_run();
     void refresh_metric_cells();
     void on_vship_checked();
     void set_run_ui_active(bool active);
@@ -1123,16 +1112,7 @@ private:
     UpdateOffer* update_offer_ = nullptr;
     TitleBar* title_bar_ = nullptr;          // Windows: the window's own title bar
     TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons
-    // The GPU checks a run is waiting for (wait_for_gpu_checks), while it is,
-    // and what the status line said before it waited for something.
-    QFutureWatcher<void>* gpu_check_watcher_ = nullptr;
-    QString status_before_waiting_;
-    // Whether a run asked for waits for the saved scores of rows whose film
-    // grain choice changed (settle_film_grain).
-    bool run_waits_for_saved_scores_ = false;
-    // A run asked for while the videos it needs were still being read, and
-    // the line beside the buttons that says it will start (wait_for_reads).
-    bool run_waits_for_reads_ = false;
+    // The line beside the buttons that says a waiting run will start (waits_).
     WaitingNote* reads_note_ = nullptr;
     // Saved Results, and the Settings tab.
     SavedResultsPanel* saved_results_panel_ = nullptr;
@@ -1155,6 +1135,9 @@ private:
     // job_lines_, which they read: they go first.
     std::unique_ptr<RunStatus> status_;
     std::unique_ptr<RunNotifications> notifications_;
+    // What a run asked for waits for before it starts (the videos read, the
+    // saved scores, the GPU checks), made by build_ui once its buttons are.
+    std::unique_ptr<RunWaits> waits_;
     // The alignment checks, one at a time: each reads both videos at two
     // places at once, and a share serving a long reference takes few readers.
     // Before tasks_, so that it outlives them: tasks_ goes first and cancels

@@ -7,6 +7,7 @@
 #include "result_tabs.h"
 #include "run_notifications.h"
 #include "run_status.h"
+#include "run_waits.h"
 
 #include <QMenu>
 #include <QAbstractItemView>
@@ -574,15 +575,7 @@ void MainWindow::start_closing() {
     if (settings_panel_ != nullptr) {
         settings_panel_->save_pending_edit();
     }
-    if (gpu_check_watcher_ != nullptr) {
-        stop_waiting_for_gpu_checks();  // a run asked for is not started now
-    }
-    if (run_waits_for_saved_scores_) {
-        stop_waiting_for_saved_scores();
-    }
-    if (run_waits_for_reads_) {
-        stop_waiting_for_reads();
-    }
+    waits_->stop_all();  // a run asked for is not started now
     frame_compare_panel_->cancel();
     bitrate_panel_->cancel();
     // An export waiting for the bitrate the Bitrate tab was reading is
@@ -885,6 +878,18 @@ void MainWindow::build_ui() {
                 settings_panel().show_shortcuts_section();
                 tabs_->setCurrentWidget(settings_page_);
             },
+    });
+    // What a run asked for waits for, once Calculate metrics, Cancel and the
+    // note beside them are.
+    waits_ = std::make_unique<RunWaits>(RunWaits::Window{
+        .window = *this,
+        .run = *run_button_,
+        .cancel = *cancel_button_,
+        .note = *reads_note_,
+        .status = *status_label_,
+        .show_status = [this](const QString& text) { show_status(text); },
+        .start_again = [this] { on_run_clicked(false); },
+        .notify_info = [this](const QString& text) { notify_info(text, note_from::run); },
     });
     add_dev_tools();
 }

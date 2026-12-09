@@ -80,6 +80,7 @@ add_library(vml_app STATIC
     result_tabs.cpp
     run_notifications.cpp
     run_status.cpp
+    run_waits.cpp
     remembered_videos.cpp
     results_export.cpp
     row_additions.cpp

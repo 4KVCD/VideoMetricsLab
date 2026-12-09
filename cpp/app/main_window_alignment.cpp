@@ -26,6 +26,7 @@
 #include "formatting.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "run_waits.h"
 #include "window_helpers.h"
 
 namespace vml::app {
@@ -190,7 +191,7 @@ void MainWindow::start_alignment_checks() {
     }
     // A run waiting for checks counts again where one was dropped above: a dropped check's end
     // (on_alignment_ended) is not told, so nothing else would start the run.
-    if (run_waits_for_reads_ && checks_under_way() < under_way_before) {
+    if (waits_->waiting_for_reads() && checks_under_way() < under_way_before) {
         QTimer::singleShot(0, this, [this] { reads_progressed(); });
     }
     if (!cleared.empty()) {
@@ -290,7 +291,7 @@ void MainWindow::on_alignment_ended(const std::weak_ptr<RowData>& row, int id, s
     alignment.stopper.reset();
     refresh_length_note();  // its common length applied (start_alignment_checks), unless a run is on
     // A run waiting for the check counts it done, after the window has taken it.
-    if (run_waits_for_reads_) {
+    if (waits_->waiting_for_reads()) {
         QTimer::singleShot(0, this, [this] { reads_progressed(); });
     }
 }

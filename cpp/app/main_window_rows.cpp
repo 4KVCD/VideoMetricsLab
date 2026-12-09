@@ -2,6 +2,7 @@
 // sizes, scores), adding and reading them, resample tests, and the rows'
 // order, sorting, removal and best/worst highlighting.
 #include "main_window.h"
+#include "run_waits.h"
 #include "result_tabs.h"
 #include "remembered_videos.h"
 #include "vml/comparison_list.h"
@@ -190,7 +191,7 @@ QString row_frames_short_note(const FramesShort& short_of) {
 // --------------------------------------------------------- the test videos
 
 int MainWindow::add_table_row(const std::filesystem::path& path) {
-    drop_waiting_run();
+    waits_->drop();
     // Rows are added at the end, so the table is not in the order a heading's
     // sort arrow says any more.
     clear_sort_indicator();
@@ -951,7 +952,7 @@ ReadAnswers MainWindow::batch_answers(int batch, ReadAnswers answers) {
     // they are (reads_progressed): after the window has taken the answer,
     // and not from inside it, as the run's start can ask questions.
     const auto progressed = [this] {
-        if (run_waits_for_reads_) {
+        if (waits_->waiting_for_reads()) {
             QTimer::singleShot(0, this, [this] { reads_progressed(); });
         }
     };
@@ -1617,7 +1618,7 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
     // A video's CVVDP display rows (add_cvvdp_display_rows) go with it: they
     // only score its CVVDP on other displays, and Export results lists them
     // under it. Its film grain twin, a comparison of its own, stays.
-    drop_waiting_run();
+    waits_->drop();
     const std::set<int, std::greater<>> selected = rows;
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         const std::optional<std::filesystem::path>& parent = rows_[static_cast<std::size_t>(row)]->cvvdp_display_of;
@@ -1690,7 +1691,7 @@ void MainWindow::on_start_over() {
 }
 
 void MainWindow::remove_all_rows() {
-    drop_waiting_run();
+    waits_->drop();
     std::vector<std::string> lines;
     for (const std::shared_ptr<RowData>& row_data : rows_) {
         if (row_data->completed_run) {
