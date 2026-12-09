@@ -201,8 +201,9 @@ target_include_directories(vml_core PUBLIC ../../native)
 target_include_directories(vml_core SYSTEM PUBLIC ../third_party/libvmaf-fast/include)
 target_link_libraries(vml_core PUBLIC vml_platform nlohmann_json PRIVATE vml_compile_options vml_miniz vml_hwy vml_sqlite)
 if(APPLE)
-    # Which codecs the Mac's GPU decodes (hardware_decoding.cpp).
-    target_link_libraries(vml_core PUBLIC "-framework VideoToolbox" "-framework CoreMedia")
+    # Which codecs the Mac's GPU decodes, and VideoToolbox's set-up ahead of
+    # its first decoder (hardware_decoding.cpp).
+    target_link_libraries(vml_core PUBLIC "-framework VideoToolbox" "-framework CoreMedia" "-framework CoreFoundation")
 endif()
 # The app's own files (VMAF models, bundled tools) in a development build:
 # the repository's resources folder. An installed app sets VML_RESOURCES.

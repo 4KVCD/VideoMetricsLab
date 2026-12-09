@@ -111,6 +111,14 @@ bool downloads_from_gpu(const std::string& pix_fmt, int width, int height);
 // the GPU, so they are decoded in software.
 bool gpu_decodes_exactly(const std::string& codec);
 
+// VideoToolbox's set-up for this process, ahead of its first decoder: the
+// first decoder session a process made, of any codec, took 70 ms longer than
+// later ones (M1 Pro: a 4K HEVC video's first packet 90 ms, then 20-30), and
+// each pass is a process of its own. Makes and ends one session of a 64x64
+// H.264 video in the Mac's hardware decoder, once a process; nothing where
+// that fails, and nothing elsewhere than on a Mac.
+void warm_video_toolbox();
+
 // Which videos a caller decodes on a Mac's GPU (FFmpeg's -hwaccel
 // videotoolbox), where VideoToolbox decodes the video; scores and crops were
 // checked identical to software decoding. Through FFmpeg, VideoToolbox

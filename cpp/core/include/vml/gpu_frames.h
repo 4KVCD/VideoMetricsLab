@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -392,6 +393,14 @@ void note_timestamps_repeat(const std::filesystem::path& file, bool repeats);
 // or the software decoder for one FFmpeg would decode in software; nothing
 // where FFmpeg decodes it.
 std::optional<std::string> decoder_here(const std::optional<std::string>& hwaccel);
+
+// warm_video_toolbox on a thread of its own where `decoder` is the apple
+// decoder, or where it decodes either video of `decoding` (decoder_here); the
+// future (none otherwise) waits for it as it goes, so it is kept until the
+// pass ends. A process that decodes starts it first thing, so that the
+// set-up runs while it plans and opens its videos.
+[[nodiscard]] std::future<void> warm_apple_decoder(std::string_view decoder);
+[[nodiscard]] std::future<void> warm_apple_decoder(const HardwareDecoding& decoding);
 
 // Whether pictures of two streams of these decoders may be downloaded at the
 // same time, from two threads: the software decoder's, NVIDIA's and

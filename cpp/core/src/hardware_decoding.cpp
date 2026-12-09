@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <map>
@@ -421,6 +422,40 @@ bool gpu_decodes_exactly(const std::string& codec) {
     // exact integer ones.
     const std::string name = ascii_lower(codec);
     return name != "mpeg2video" && name != "mpeg4";
+}
+
+void warm_video_toolbox() {
+#ifdef __APPLE__
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // A constrained-baseline H.264 video of 64x64 at level 3, made for
+        // this: its parameter sets, without a picture.
+        static constexpr std::array<std::uint8_t, 7> sps{0x67, 0x42, 0x40, 0x1e, 0xda, 0x10, 0x99};
+        static constexpr std::array<std::uint8_t, 4> pps{0x68, 0xce, 0x3c, 0x80};
+        const std::array<const std::uint8_t*, 2> sets{sps.data(), pps.data()};
+        const std::array<std::size_t, 2> sizes{sps.size(), pps.size()};
+        CMVideoFormatDescriptionRef format = nullptr;
+        if (CMVideoFormatDescriptionCreateFromH264ParameterSets(kCFAllocatorDefault, sets.size(), sets.data(),
+                                                                sizes.data(), 4, &format) != noErr) {
+            return;
+        }
+        CFMutableDictionaryRef specification = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (specification != nullptr) {
+            // The hardware's decoder, whose set-up it is; not a software one in its place.
+            CFDictionarySetValue(specification, kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder,
+                                 kCFBooleanTrue);
+            VTDecompressionSessionRef session = nullptr;
+            if (VTDecompressionSessionCreate(kCFAllocatorDefault, format, specification, nullptr, nullptr,
+                                             &session) == noErr) {
+                VTDecompressionSessionInvalidate(session);
+                CFRelease(session);
+            }
+            CFRelease(specification);
+        }
+        CFRelease(format);
+    });
+#endif
 }
 
 std::optional<std::string> pick_decode(const DecodingCapabilities& capabilities, GpuVendor vendor,

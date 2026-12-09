@@ -2174,6 +2174,10 @@ bool plan_opens_vulkan(const GpuPlan& plan) {
 
 nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem::path& folder) {
     const GpuPlan plan = plan_from(request.at("plan"));
+    const nlohmann::json& decoders = request.at("decoding");
+    const HardwareDecoding decoding{hwaccel_from(decoders.at("source")), hwaccel_from(decoders.at("distorted"))};
+    // VideoToolbox's set-up on a thread of its own, where its decoder decodes a video here.
+    const std::future<void> apple_warmup = warm_apple_decoder(decoding);
     // The GPU's Vulkan driver loaded on a thread of its own while the decoders start, where the plan opens the
     // engine: its first instance in a process took 194 ms (RTX 5090, driver 617.24), every later one 15-20 ms, and
     // each pass is a process of its own. The engine makes its one instance once, whichever thread asks first. The
@@ -2191,12 +2195,10 @@ nlohmann::json scoring_task(const nlohmann::json& request, const std::filesystem
     RunEnvironment environment;
     environment.ffmpeg = request.at("ffmpeg").get<std::string>();
     environment.ffprobe = request.at("ffprobe").get<std::string>();
-    const nlohmann::json& decoders = request.at("decoding");
     const VideoInfo source = video_from(request.at("source"));
     const VideoInfo distorted = video_from(request.at("distorted"));
     const std::optional<CropBox> source_crop = crop_from(request.at("source_crop"));
     const std::optional<CropBox> distorted_crop = crop_from(request.at("distorted_crop"));
-    const HardwareDecoding decoding{hwaccel_from(decoders.at("source")), hwaccel_from(decoders.at("distorted"))};
     const CancelToken cancel;  // the parent cancels by ending this process
     // The plan was made in the parent, with the metrics that follow VMAF's place already placed.
     const RunFrames run{environment,   source,      distorted,      source_crop,

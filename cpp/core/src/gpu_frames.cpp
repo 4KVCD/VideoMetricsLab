@@ -1706,6 +1706,19 @@ std::optional<std::string> decoder_here(const std::optional<std::string>& hwacce
     return decoder && !decoder->library.empty() ? std::optional(std::string(decoder->name)) : std::nullopt;
 }
 
+std::future<void> warm_apple_decoder(std::string_view decoder) {
+    if (decoder != apple_decoder) {
+        return {};
+    }
+    return std::async(std::launch::async, [] { warm_video_toolbox(); });
+}
+
+std::future<void> warm_apple_decoder(const HardwareDecoding& decoding) {
+    const bool apple =
+        decoder_here(decoding.source) == apple_decoder || decoder_here(decoding.distorted) == apple_decoder;
+    return warm_apple_decoder(apple ? apple_decoder : std::string_view());
+}
+
 namespace {
 
 std::mutex refused_mutex;

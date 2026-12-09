@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -612,6 +613,8 @@ nlohmann::json picture_feed_task(const nlohmann::json& request,
     const VideoInfo info = video_from(request.at("video"));
     const DecodePlan plan = feed_plan(info);
     const std::string decoder = request.value("decoder", std::string(software_decoder));
+    // VideoToolbox's set-up while the decoder is asked and opened, where it is the apple one.
+    const std::future<void> apple_warmup = warm_apple_decoder(decoder);
     if (const auto [supported, refusal] = decoder_supports(0, plan, decoder); !supported) {
         throw FilmGrainRefusal("VideoMetricsLab's decoder does not decode it: " + refusal);
     }

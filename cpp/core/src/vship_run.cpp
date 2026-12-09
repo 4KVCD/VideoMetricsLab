@@ -10,6 +10,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -3229,6 +3230,8 @@ nlohmann::json vship_pass_task(const nlohmann::json& request, const std::filesys
     plan.decoding.distorted = decoding.at("distorted").is_null()
                                   ? std::nullopt
                                   : std::optional(decoding.at("distorted").get<std::string>());
+    // VideoToolbox's set-up while the pass plans and opens its videos, where its decoder decodes one.
+    const std::future<void> apple_warmup = warm_apple_decoder(plan.decoding);
     plan.build = vship_build_from(request.value("vship_build", std::string()));
     try {
         const PerceptualTaskOutput output = score_vship_pass(
