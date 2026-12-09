@@ -58,6 +58,7 @@ add_executable(vml_tests
     unit/raw_keyframes_test.cpp
     unit/results_summary_test.cpp
     unit/run_file_test.cpp
+    unit/run_again_test.cpp
     unit/run_line_test.cpp
     unit/scale_filter_test.cpp
     unit/schemas_test.cpp

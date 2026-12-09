@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -794,6 +795,48 @@ TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches
                  VshipUnavailableError);
     EXPECT_EQ(natives, (std::vector<bool>{false}));
     EXPECT_TRUE(statuses.empty());
+}
+
+// A task whose GPU video decoding is found wrong while it runs (maybe by another video) is scored again with its
+// videos decoded on the CPU, said once; one that starts after it was found wrong decodes on the CPU at once.
+TEST(PerceptualRouting, ATaskWhoseGpuDecodingIsFoundWrongIsScoredAgainOnTheCpu) {
+    trust_gpu_decoding();
+    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
+        ~TrustedAgain() { trust_gpu_decoding(); }
+    } trusted_again;
+    Routed routed;
+    PerceptualRoutes routes = stand_in_routes(
+        routed, test_gpu, [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "gpu"); },
+        [](const auto&, const auto&) { return scored("ssimulacra2", 80.0f, "cpu"); });
+    std::vector<bool> gpu_decoded;  // whether each run's request decoded on the GPU
+    routes.run_gpu = [&gpu_decoded](const PerceptualRequest& request, const std::vector<std::string>&,
+                                    const VshipDevice&, const CropPair&, bool, const PerceptualHooks&,
+                                    const CancelToken&) {
+        gpu_decoded.push_back(request.options.gpu_decode);
+        distrust_gpu_decoding("NVIDIA's decoder gave a wrong picture.");
+        return scored("ssimulacra2", 80.0f, "gpu");
+    };
+    PerceptualRequest request = routed_request();
+    request.options.gpu_decode = true;
+    request.options.crop_mode = CropMode::automatic;  // its black bars may be found from the GPU's pictures
+    const std::string off =
+        "The GPU's video decoding failed (NVIDIA's decoder gave a wrong picture); the videos were decoded on the "
+        "CPU\xE2\x80\xA6";
+    const auto said_off = [&routed] {
+        return std::count(routed.kinds.begin(), routed.kinds.end(), StatusKind::gpu_decoding_off);
+    };
+    EXPECT_TRUE(run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes)
+                    .metrics.has("ssimulacra2"));
+    EXPECT_EQ(gpu_decoded, (std::vector<bool>{true, false}));
+    EXPECT_EQ(said_off(), 1);
+    EXPECT_NE(std::find(routed.statuses.begin(), routed.statuses.end(), off), routed.statuses.end());
+
+    gpu_decoded.clear();
+    routed = Routed{};
+    static_cast<void>(
+        run_perceptual_task(request, {"ssimulacra2"}, false, recording_hooks(routed), CancelToken(), routes));
+    EXPECT_EQ(gpu_decoded, (std::vector<bool>{false}));
+    EXPECT_EQ(said_off(), 1);
 }
 
 // A task that FFmpeg's rebuilt filters stop (a video's picture size changes

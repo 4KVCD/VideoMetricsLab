@@ -30,6 +30,7 @@
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
+#include "vml/run_again.h"
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
 #include "vml/temp_files.h"
@@ -729,19 +730,16 @@ ComparisonResult score_pair(const RunEnvironment& environment, const VideoInfo& 
                             const CancelToken& cancel,
                             const std::optional<std::filesystem::path>& result_distorted_path,
                             const std::optional<EnginePlace>& engine) {
-    try {
-        return score_pair_once(environment, source, distorted, options, source_crop, distorted_crop, decoding,
-                               on_progress, on_status, cancel, result_distorted_path, engine);
-    } catch (const VmafRunError& error) {
-        // (The proofs are kept: this asks for what the run was given.)
-        const RangeSeeks seeks = reading_near_range(options, environment, source, distorted, cancel).range_seeks;
-        if (!seeks.source && !seeks.distorted) {
-            throw;  // read from the videos' start already: the same again would fail the same way
-        }
-        turn_off_range_seek(error.what());
-    }
-    return score_pair_once(environment, source, distorted, options, source_crop, distorted_crop, decoding, on_progress,
-                           on_status, cancel, result_distorted_path, engine);
+    return again_from_start_if_seeked(
+        [&] {
+            return score_pair_once(environment, source, distorted, options, source_crop, distorted_crop, decoding,
+                                   on_progress, on_status, cancel, result_distorted_path, engine);
+        },
+        [&] {
+            // (The proofs are kept: this asks for what the run was given.)
+            const RangeSeeks seeks = reading_near_range(options, environment, source, distorted, cancel).range_seeks;
+            return seeks.source || seeks.distorted;
+        });
 }
 
 // Logs why each video the plan leaves off the GPU is decoded in software, as
@@ -851,43 +849,35 @@ ComparisonResult run_vmaf(const RunEnvironment& environment, const VideoInfo& so
     VideoInfo scored_source = source;
     VideoInfo scored_test = distorted;
     SizeChangeMarks marks(scored_source, scored_test);
-    while (true) {
+    const DistrustedDecoding scored_pair{
         // The GPU decodes the pair: by FFmpeg's -hwaccel, or by the app's decoders, which take the videos FFmpeg
         // would decode there
-        const bool on_gpu = options.gpu_decode && plan_hardware_decoding(environment.decoding, options.gpu_vendor,
-                                                                         scored_source, scored_test)
-                                                      .uses_gpu();
-        const std::optional<std::string> distrusted = gpu_decoding_distrusted();
-        if (on_gpu && distrusted) {  // found wrong earlier in the run
-            decode_on_cpu(options, *distrusted, {&scored_source, &scored_test}, on_status);
-            continue;
-        }
-        try {
-            ComparisonResult result = run_vmaf_once(environment, scored_source, scored_test, options, on_progress,
-                                                    on_status, cancel, result_distorted_path, engine);
-            if (!on_gpu || !gpu_decoding_distrusted()) {
-                marks.finished();
-                return result;
-            }
-        } catch (const VideoSizeChanged& changed) {
-            cancel.throw_if_cancelled();  // not made again after a Cancel
-            if (!marks.after(changed, options.scale_algorithm)) {
-                throw VmafRunError(size_change_unfixed);
-            }
-            continue;
-        } catch (const Cancelled&) {
-            throw;
-        } catch (const std::exception&) {
-            // Its failure may come from the GPU's wrong pictures: made again on the CPU where they were found wrong
-            if (!on_gpu || !gpu_decoding_distrusted()) {
-                throw;
-            }
-        }
-        // The GPU's video decoding was found wrong while the pair was scored, maybe by another video: its scores
-        // may come from wrong pictures (FFmpeg's -hwaccel does not notice them), so the pair is scored again
-        cancel.throw_if_cancelled();
-        decode_on_cpu(options, *gpu_decoding_distrusted(), {&scored_source, &scored_test}, on_status);
-    }
+        .from_gpu =
+            [&] {
+                return options.gpu_decode &&
+                       plan_hardware_decoding(environment.decoding, options.gpu_vendor, scored_source, scored_test)
+                           .uses_gpu();
+            },
+        .to_cpu =
+            [&](const std::string& reason) {
+                decode_on_cpu(options, reason, {&scored_source, &scored_test}, on_status);
+            },
+        .on_size_change =
+            [&](const VideoSizeChanged& changed) {
+                cancel.throw_if_cancelled();  // not made again after a Cancel
+                if (!marks.after(changed, options.scale_algorithm)) {
+                    throw VmafRunError(size_change_unfixed);
+                }
+            },
+    };
+    ComparisonResult result = rescored_on_cpu_if_distrusted(
+        [&] {
+            return run_vmaf_once(environment, scored_source, scored_test, options, on_progress, on_status, cancel,
+                                 result_distorted_path, engine);
+        },
+        scored_pair, cancel);
+    marks.finished();
+    return result;
 }
 
 namespace {
@@ -1068,21 +1058,17 @@ ComparisonResult resample_test_run(const RunEnvironment& environment, const Vide
             resample_test_on_gpu(environment, source, options, source_crop, on_progress, on_status, cancel)) {
         return with_unfit(std::move(*on_gpu));
     }
-    // A run that fails where FFmpeg may have read the range from a seek, which it
-    // cannot check picture by picture (ffmpeg_range_seek), is made again from the
-    // video's start, as score_pair's: a video really cut short then fails for good.
-    try {
-        return with_unfit(resample_test_by_ffmpeg(environment, source, options, source_crop, decoding, on_progress,
-                                                  on_status, cancel));
-    } catch (const VmafRunError& error) {
-        if (!ffmpeg_range_seek(source, run_range(options, source).decode_start, environment.ffmpeg,
-                               environment.ffprobe, cancel)) {
-            throw;  // read from the video's start already: the same again would fail the same way
-        }
-        turn_off_range_seek(error.what());
-    }
-    return with_unfit(
-        resample_test_by_ffmpeg(environment, source, options, source_crop, decoding, on_progress, on_status, cancel));
+    // Made again from the video's start where FFmpeg read the range from a seek, as score_pair's
+    return with_unfit(again_from_start_if_seeked(
+        [&] {
+            return resample_test_by_ffmpeg(environment, source, options, source_crop, decoding, on_progress,
+                                           on_status, cancel);
+        },
+        [&] {
+            return ffmpeg_range_seek(source, run_range(options, source).decode_start, environment.ffmpeg,
+                                     environment.ffprobe, cancel)
+                .has_value();
+        }));
 }
 
 }  // namespace
@@ -1102,32 +1088,16 @@ ComparisonResult run_resample_test(const RunEnvironment& environment, const Vide
         }
         return result;
     };
-    while (true) {
-        const bool on_gpu =
-            options.gpu_decode && pick_decode(environment.decoding, options.gpu_vendor, source).has_value();
-        const std::optional<std::string> distrusted = gpu_decoding_distrusted();
-        if (on_gpu && distrusted) {  // found wrong earlier in the run (run_vmaf)
-            decode_on_cpu(options, *distrusted, {&source}, on_status);
-            continue;
-        }
-        try {
-            ComparisonResult result = resample_test_run(environment, source, options, on_progress, on_status, cancel);
-            if (!on_gpu || !gpu_decoding_distrusted()) {
-                return with_hdr_refusal(std::move(result));
-            }
-        } catch (const VideoSizeChanged&) {
-            throw VmafRunError(size_change_in_resample_test);
-        } catch (const Cancelled&) {
-            throw;
-        } catch (const std::exception&) {
-            if (!on_gpu || !gpu_decoding_distrusted()) {
-                throw;
-            }
-        }
-        // Found wrong while it ran: scored again on the CPU (run_vmaf)
-        cancel.throw_if_cancelled();
-        decode_on_cpu(options, *gpu_decoding_distrusted(), {&source}, on_status);
-    }
+    // Scored again on the CPU where the GPU's video decoding is found wrong (run_vmaf)
+    const DistrustedDecoding resolution_test{
+        .from_gpu =
+            [&] { return options.gpu_decode && pick_decode(environment.decoding, options.gpu_vendor, source).has_value(); },
+        .to_cpu = [&](const std::string& reason) { decode_on_cpu(options, reason, {&source}, on_status); },
+        .on_size_change = [](const VideoSizeChanged&) { throw VmafRunError(size_change_in_resample_test); },
+    };
+    return with_hdr_refusal(rescored_on_cpu_if_distrusted(
+        [&] { return resample_test_run(environment, source, options, on_progress, on_status, cancel); }, resolution_test,
+        cancel));
 }
 
 ProgressCallback part_in_sequence(const ProgressCallback& on_progress, long long index, long long parts) {

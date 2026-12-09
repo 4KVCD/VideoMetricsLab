@@ -26,6 +26,7 @@
 #include "vml/metrics.h"
 #include "vml/python_text.h"
 #include "vml/run_errors.h"
+#include "vml/run_again.h"
 #include "vml/size_changes.h"
 
 namespace vml {
@@ -567,52 +568,34 @@ PerceptualTaskOutput run_perceptual_task(const PerceptualRequest& request, const
                                                                     scored.distorted, MacGpuDecoding::on)
                                                  .uses_gpu());
     };
-    // Where the GPU's video decoding was found wrong (gpu_decoding_distrusted, as ffmpeg_run.cpp's run_vmaf): the
-    // task decodes on the CPU, its black-bar answers found again, and the video is noted
-    const auto decode_on_cpu = [&scored, &hooks](const std::string& reason) {
-        scored.options.gpu_decode = false;
-        forget_crop_answer(scored.source);
-        forget_crop_answer(scored.distorted);
-        if (hooks.on_status) {
-            hooks.on_status(gpu_decoding_off_status(reason));
-        }
+    const DistrustedDecoding task{
+        .from_gpu = from_gpu,
+        // Where the GPU's video decoding was found wrong (as ffmpeg_run.cpp's run_vmaf): the task decodes on the CPU,
+        // its black-bar answers found again, and the video is noted
+        .to_cpu =
+            [&scored, &hooks](const std::string& reason) {
+                scored.options.gpu_decode = false;
+                forget_crop_answer(scored.source);
+                forget_crop_answer(scored.distorted);
+                if (hooks.on_status) {
+                    hooks.on_status(gpu_decoding_off_status(reason));
+                }
+            },
+        .on_size_change =
+            [&](const VideoSizeChanged& changed) {
+                cancel.throw_if_cancelled();  // not made again after a Cancel
+                if (scored.options.resample_test) {
+                    throw PerceptualRunError(size_change_in_resample_test);
+                }
+                if (!marks.after(changed, scored.options.scale_algorithm)) {
+                    throw PerceptualRunError(size_change_unfixed);
+                }
+            },
     };
-    bool off = false;  // decoding on the CPU already, the GPU's having been found wrong
-    while (true) {
-        if (const std::optional<std::string> distrusted = gpu_decoding_distrusted(); !off && distrusted && from_gpu()) {
-            decode_on_cpu(*distrusted);
-            off = true;
-        }
-        // Made again if the GPU's decoding is found wrong while it runs
-        const bool watched = !off && from_gpu();
-        try {
-            PerceptualTaskOutput output = MetricRouting(scored, keys, together, hooks, cancel, routes).run();
-            if (!watched || !gpu_decoding_distrusted()) {
-                marks.finished();
-                return output;
-            }
-        } catch (const VideoSizeChanged& changed) {
-            cancel.throw_if_cancelled();  // not made again after a Cancel
-            if (scored.options.resample_test) {
-                throw PerceptualRunError(size_change_in_resample_test);
-            }
-            if (!marks.after(changed, scored.options.scale_algorithm)) {
-                throw PerceptualRunError(size_change_unfixed);
-            }
-            continue;
-        } catch (const Cancelled&) {
-            throw;
-        } catch (const std::exception&) {
-            // Its failure may come from the GPU's wrong pictures: made again on the CPU where they were found wrong
-            if (!watched || !gpu_decoding_distrusted()) {
-                throw;
-            }
-        }
-        // Found wrong while it ran, maybe by another video: scored again on the CPU
-        cancel.throw_if_cancelled();
-        decode_on_cpu(*gpu_decoding_distrusted());
-        off = true;
-    }
+    PerceptualTaskOutput output = rescored_on_cpu_if_distrusted(
+        [&] { return MetricRouting(scored, keys, together, hooks, cancel, routes).run(); }, task, cancel);
+    marks.finished();
+    return output;
 }
 
 PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(bool native)>& attempt,
