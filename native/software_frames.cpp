@@ -1747,7 +1747,8 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
         const bool picture = (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
         if (query.streams == packet_streams_all) {
             listed[i] = 1;
-        } else if (video && (query.streams == packet_streams_first_video || !picture)) {
+        } else if (video && (query.streams == packet_streams_first_video ||
+                             (query.streams == packet_streams_first_video_not_picture && !picture))) {
             listed[i] = 1;
             break;  // `v:0` / `V:0`: the first
         }
