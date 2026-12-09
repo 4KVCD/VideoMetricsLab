@@ -5,7 +5,7 @@
 // N, counted from each video's first frame: frame_sync.h), so that its
 // scores are the same frames' scores of a run over the whole video. Its
 // seconds are counted as CVVDP counts them, the reference's frame i being in
-// second (long long)(i / fps) (vship_run.cpp's CvvdpLane): a range is then
+// second (long long)(i / fps) (vship_lanes.h's CvvdpLane): a range is then
 // whole CVVDP seconds, each scored as in a run over the whole video.
 //
 // Some metrics look at frames around the one they score: VMAF's motion up to

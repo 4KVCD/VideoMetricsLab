@@ -232,8 +232,8 @@ struct VshipLibrary {
 
 // Where a Vship build is. Stock Vship 5.1.2's Vulkan build is also what
 // Vship-fast's metrics fall back to when Vship-fast fails (MetricRouting in
-// vship_run.cpp). A package may bundle only Vship-fast, and HIP's and CUDA's
-// are Windows' alone.
+// perceptual_routing.cpp). A package may bundle only Vship-fast, and HIP's
+// and CUDA's are Windows' alone.
 std::filesystem::path vship_library_path(VshipBuild build = VshipBuild::fast);
 
 // Whether a build is bundled, and those that are, in VshipBuild's order.

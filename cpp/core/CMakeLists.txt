@@ -75,6 +75,7 @@ add_library(vml_core
     src/pair_pass.cpp
     src/perceptual.cpp
     src/perceptual_cpu.cpp
+    src/perceptual_routing.cpp
     src/picture_checks.cpp
     src/picture_placement.cpp
     src/process_start.cpp
@@ -119,6 +120,7 @@ add_library(vml_core
     src/video_playback.cpp
     src/vship.cpp
     src/vship_run.cpp
+    src/vship_pass.cpp
     src/weak_frames.cpp
     src/vmaf_cuda.cpp
     src/vmaf_hdr.cpp

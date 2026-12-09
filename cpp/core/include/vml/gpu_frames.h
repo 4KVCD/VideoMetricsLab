@@ -94,7 +94,7 @@ private:
 // -hwaccel decoding does not notice at all (an RTX 5090: NVDEC's pictures
 // wrong under a long compute dispatch of another process, FFmpeg's and
 // D3D11VA's too). Once the app's decoder has seen it fail, nothing more of
-// the run decodes on the GPU (ffmpeg_run.cpp's and vship_run.cpp's re-runs).
+// the run decodes on the GPU (ffmpeg_run.cpp's and perceptual_routing.cpp's re-runs).
 // Process-wide, as the GPU is; `reason`: what the decoder said, the first one
 // kept. Reset when a run starts (trust_gpu_decoding, which also turns vvdec-vulkan on again: vvdec_wanted).
 void distrust_gpu_decoding(const std::string& reason);
