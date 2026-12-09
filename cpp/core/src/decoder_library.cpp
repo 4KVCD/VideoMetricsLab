@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <system_error>
 #include <thread>
 
@@ -53,19 +54,52 @@ std::filesystem::path library_path(std::string_view backend) {
 // The folder of the software decoder's libraries (gpu_frames_parts.h).
 std::filesystem::path software_folder() { return resource_folder() / "tools" / "ffmpeg"; }
 
-// Loads a decoder library once, and keeps it for the life of the process.
-// Throws GpuDecodeUnavailableError when it is not bundled or will not load.
-const DecoderLibrary& load_decoder(std::string_view backend) {
-    static std::mutex mutex;
-    static std::map<std::string, std::unique_ptr<DecoderLibrary>, std::less<>> loaded;
+namespace {
+
+// The decoder libraries loaded (load_decoder), and what the software decoder
+// is given. A static: they are unloaded as the program's statics end, but
+// for the decoders a thread was left running in (keep_decoder_loaded).
+struct LoadedDecoders {
+    LoadedDecoders() = default;
+    LoadedDecoders(const LoadedDecoders&) = delete;
+    LoadedDecoders& operator=(const LoadedDecoders&) = delete;
+    // A kept decoder's entry is let go of, not ended: the thread still in it
+    // calls its library through the entry's function pointers, which outlive
+    // this destructor with it.
+    ~LoadedDecoders() {
+        for (auto& entry : decoders) {
+            if (kept.contains(entry.second.get())) {
+                (void)entry.second.release();
+            }
+        }
+    }
+
+    std::mutex mutex;
+    std::map<std::string, std::unique_ptr<DecoderLibrary>, std::less<>> decoders;
     // The libraries the software decoder is given, kept loaded with it. Each
     // is loaded by its path, which finds the libraries it needs beside it.
     // Loaded once: the Apple decoder, which shares its library, is given the
     // same.
-    static std::vector<platform::DynamicLibrary> software_libraries;
-    static std::optional<std::array<void*, 4>> software_handles;
-    const std::lock_guard lock(mutex);
-    if (const auto found = loaded.find(backend); found != loaded.end()) {
+    std::vector<platform::DynamicLibrary> software_libraries;
+    std::optional<std::array<void*, 4>> software_handles;
+    std::set<const DecoderLibrary*> kept;  // keep_decoder_loaded's
+};
+
+LoadedDecoders& loaded_decoders() {
+    static LoadedDecoders loaded;
+    return loaded;
+}
+
+}  // namespace
+
+// Loads a decoder library once, and keeps it for the life of the process.
+// Throws GpuDecodeUnavailableError when it is not bundled or will not load.
+const DecoderLibrary& load_decoder(std::string_view backend) {
+    LoadedDecoders& loaded = loaded_decoders();
+    std::vector<platform::DynamicLibrary>& software_libraries = loaded.software_libraries;
+    std::optional<std::array<void*, 4>>& software_handles = loaded.software_handles;
+    const std::lock_guard lock(loaded.mutex);
+    if (const auto found = loaded.decoders.find(backend); found != loaded.decoders.end()) {
         return *found->second;
     }
     if (backend == software_decoder && software_decode_off()) {
@@ -121,7 +155,25 @@ const DecoderLibrary& load_decoder(std::string_view backend) {
             logger.info("The software decoder: " + buffer_text(said.data(), said.size()));
         }
     }
-    return *loaded.emplace(std::string(backend), std::move(library)).first->second;
+    return *loaded.decoders.emplace(std::string(backend), std::move(library)).first->second;
+}
+
+void keep_decoder_loaded(const DecoderLibrary& library) {
+    LoadedDecoders& loaded = loaded_decoders();
+    const std::lock_guard lock(loaded.mutex);
+    bool kept = library.library.keep_loaded();
+    // The software and Apple decoders' library calls the libraries it was
+    // handed (it does not link to them): kept loaded too.
+    if (library.set_libraries != nullptr) {
+        for (const platform::DynamicLibrary& handed : loaded.software_libraries) {
+            kept = handed.keep_loaded() && kept;
+        }
+    }
+    loaded.kept.insert(&library);
+    if (!kept) {
+        logger.warning(platform::path_text(library.library.path().filename()) +
+                       ": could not be kept loaded for the thread left in it");
+    }
 }
 
 // Closes a decoder on a thread of its own, waited for only so long: a close
@@ -148,7 +200,8 @@ bool close_decoder(const DecoderLibrary& library, void* handle) {
     if (closed) {
         closer.join();
     } else {
-        closer.detach();  // the library stays loaded, so the thread may go on
+        keep_decoder_loaded(library);  // the thread may go on, even as the program ends
+        closer.detach();
         ++stuck_closes;
     }
     return closed;

@@ -63,4 +63,12 @@ DynamicLibrary::Function DynamicLibrary::find(const char* name) const {
     return function;
 }
 
+bool DynamicLibrary::keep_loaded() const {
+    // Opened again by the name it was loaded by (its absolute path; a system
+    // library's bare name), without loading it, and marked never to be
+    // unloaded. The reference this takes is never let go.
+    const std::string name = path_.has_parent_path() ? std::filesystem::absolute(path_).string() : path_text_;
+    return handle_ != nullptr && dlopen(name.c_str(), RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE) != nullptr;
+}
+
 }  // namespace vml::platform

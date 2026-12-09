@@ -54,6 +54,11 @@ public:
         return reinterpret_cast<F>(found);
     }
 
+    // Keeps the library loaded until the process ends, whatever unloads it
+    // later (this object's end included): for a library a thread left
+    // running may still be in. Whether it could.
+    bool keep_loaded() const;
+
     const std::filesystem::path& path() const { return path_; }
 
     // The system's own handle of the library (an HMODULE on Windows), for a

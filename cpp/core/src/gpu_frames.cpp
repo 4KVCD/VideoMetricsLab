@@ -1637,7 +1637,10 @@ void GpuFrameStream::close() {
         if (feeder_stopped) {
             state.feeder.join();
         } else {
-            state.feeder.detach();  // it holds the state, which lives on with it
+            // It holds the state, which lives on with it, and the library it
+            // feeds stays loaded for it, even as the program ends.
+            keep_decoder_loaded(*state.library);
+            state.feeder.detach();
         }
     }
     if (!feeder_stopped) {

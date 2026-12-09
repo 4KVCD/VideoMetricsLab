@@ -78,4 +78,13 @@ DynamicLibrary::Function DynamicLibrary::find(const char* name) const {
     return reinterpret_cast<Function>(GetProcAddress(static_cast<HMODULE>(handle_), name));
 }
 
+bool DynamicLibrary::keep_loaded() const {
+    // Pinned: no FreeLibrary unloads it from now on. A module's handle is its
+    // address, which lies inside it.
+    HMODULE pinned = nullptr;
+    return handle_ != nullptr &&
+           GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                              static_cast<LPCWSTR>(handle_), &pinned) != 0;
+}
+
 }  // namespace vml::platform

@@ -237,12 +237,15 @@ struct DecoderLibrary {
 // (buffer_text); whether the software decoder is turned off
 // (software_decode_off); a decoder library's file (library_path); a
 // decoder library loaded once, for the life of the process (load_decoder);
-// a decoder closed on a thread of its own, waited for only so long
-// (close_decoder).
+// a decoder library kept loaded, with the libraries it was handed, to the
+// process's very end, for a thread left running in it: not unloaded as the
+// program's statics end (keep_decoder_loaded); a decoder closed on a thread
+// of its own, waited for only so long (close_decoder).
 std::string buffer_text(const char* buffer, std::size_t size);
 bool software_decode_off();
 std::filesystem::path library_path(std::string_view backend);
 const DecoderLibrary& load_decoder(std::string_view backend);
+void keep_decoder_loaded(const DecoderLibrary& library);
 bool close_decoder(const DecoderLibrary& library, void* handle);
 
 // The software decoder's libraries: FFmpeg's libavutil and libavcodec with
