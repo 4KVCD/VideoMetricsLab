@@ -10,6 +10,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateEdit>
+#include <QDir>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -44,6 +45,7 @@
 #include "app_dialog.h"
 #include "test_videos.h"
 #include "vml/analysis_request.h"
+#include "vml/ffmpeg_tools.h"
 #include "vml/metric_cache.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
@@ -130,13 +132,14 @@ TEST(SettingsPanel, ARunLocksOnlyWhatItUsesAndSaysSo) {
 
     QTest::keyClicks(saved_results, "Y:/saved-a");
     panel.commit_typed_folders();  // F5
-    EXPECT_EQ(settings.cache_dir, "Y:/saved-a");
+    const auto kept = [](const char* folder) { return platform::path_text(path_of(folder)); };  // typed_folder's form
+    EXPECT_EQ(settings.cache_dir, kept("Y:/saved-a"));
 
     QTest::keyClicks(saved_results, "b");
     panel.set_run_active(true);  // the box locked while typed in
-    EXPECT_EQ(settings.cache_dir, "Y:/saved-a");
+    EXPECT_EQ(settings.cache_dir, kept("Y:/saved-a"));
     panel.set_run_active(false);
-    EXPECT_EQ(settings.cache_dir, "Y:/saved-ab");
+    EXPECT_EQ(settings.cache_dir, kept("Y:/saved-ab"));
 }
 
 // Settings > Saved Results' Delete...: the count says how many there are and
@@ -832,7 +835,9 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
         return settings.export_dir;
     };
     const std::string folder = platform::path_text(path_of(absolute_folder));
+#ifdef _WIN32  // quotes are a name's own elsewhere (folder_setting_text)
     EXPECT_EQ(typed(" \"" + QString::fromUtf8(absolute_folder) + "\" "), folder);
+#endif
     EXPECT_EQ(typed(QString::fromUtf8(absolute_folder) + "\t"), folder);
     EXPECT_EQ(typed("exports"), platform::path_text(default_export_folder() / "exports"));
     EXPECT_EQ(typed("exports/../vml"), platform::path_text(default_export_folder() / "vml"));
@@ -846,8 +851,10 @@ TEST(SettingsPanel, TheExportFolderIsTakenAsAFolder) {
 TEST(SettingsPanel, TheExportFolderSavedIsUsedAsTheBoxTakesIt) {
     const QString documents_exports = text_of(default_export_folder() / "exports");
     EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string("exports"); }).export_folder(), documents_exports);
+#ifdef _WIN32  // quotes are a name's own elsewhere (folder_setting_text)
     EXPECT_EQ(standard_dialogs(nullptr, [] { return "\"" + std::string(absolute_folder) + "\" "; }).export_folder(),
               text_of(path_of(absolute_folder)));
+#endif
     EXPECT_EQ(standard_dialogs(nullptr, [] { return std::string(); }).export_folder(),
               text_of(default_export_folder()));
 
@@ -1022,6 +1029,82 @@ TEST(SettingsPanel, TheWheelScrollsPastValueBoxes) {
     // wheel event, never returned.
     scrolling.hide();
     QCoreApplication::processEvents();
+}
+
+// Settings' FFmpeg folder is kept in one form however it comes (Browse's
+// answer, typed, pasted from "Copy as path", Locate's): the same folder in
+// another form is no change, so FFmpeg is not checked again, not even for one
+// saved before in another form when something else is edited.
+TEST(SettingsPanel, FoldersAreKeptInOneForm) {
+    const test::Folder folder;
+    const std::filesystem::path bin = folder / "bin";
+    std::filesystem::create_directories(bin);
+    std::ofstream(bin / platform::executable_name("ffmpeg")) << "x";
+    const QString qt_form = QDir::fromNativeSeparators(text_of(bin));  // as Qt's dialogs answer
+    const std::string kept = platform::path_text(normal_folder(path_of(qt_form)));  // as Locate keeps it
+    Settings settings;
+    settings.ffmpeg_dir = qt_form.toStdString();  // saved before by Browse
+    FileWrites writes(test_session().writes());
+    Dialogs dialogs = standard_dialogs(nullptr);
+    QString answer;
+    dialogs.choose_program_folder = [&answer](const QString&, const QString&) { return answer; };
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    QSignalSpy changed(&panel, &SettingsPanel::ffmpeg_folder_changed);
+    QPushButton* browse = nullptr;
+    for (QPushButton* button : panel.ffmpeg_edit->parentWidget()->findChildren<QPushButton*>()) {
+        if (button->text() == "Browse") {
+            browse = button;
+        }
+    }
+    ASSERT_NE(browse, nullptr);
+
+    emit panel.cache_edit->editingFinished();  // another setting edited
+    EXPECT_EQ(settings.ffmpeg_dir, kept);
+    EXPECT_EQ(panel.ffmpeg_edit->text().toStdString(), kept);
+    EXPECT_EQ(changed.count(), 0);
+
+    answer = qt_form + "/";  // the Mac's folder panel ends it with a separator
+    browse->click();
+    EXPECT_EQ(settings.ffmpeg_dir, kept);
+    EXPECT_EQ(changed.count(), 0);
+
+#ifdef _WIN32
+    panel.ffmpeg_edit->setText("\"" + text_of(bin) + "\\\"");  // pasted from "Copy as path"
+    emit panel.ffmpeg_edit->editingFinished();
+    EXPECT_EQ(settings.ffmpeg_dir, kept);
+    EXPECT_EQ(changed.count(), 0);
+    settings.ffmpeg_dir = "\"" + platform::path_text(bin) + "\"";  // saved so before: found all the same
+    EXPECT_EQ(find_tool("ffmpeg", settings), platform::path_text(bin / platform::executable_name("ffmpeg")));
+    settings.ffmpeg_dir = kept;
+#endif
+
+    answer = QDir::fromNativeSeparators(text_of(folder.path()));  // another folder
+    browse->click();
+    EXPECT_EQ(changed.count(), 1);
+}
+
+// typed_folder's one form: separators the system's and none at the end, but
+// a root keeps its own; a Windows device path stays as typed; the quotes of
+// "Copy as path" go on Windows only, where no name holds one; spaces go only
+// around what was typed.
+TEST(SettingsPanel, TypedFolderKeepsRootsAndNames) {
+    EXPECT_EQ(typed_folder("  "), "");
+    EXPECT_EQ(typed_folder("bin/"), text_of("bin"));  // relative stays relative
+#ifdef _WIN32
+    EXPECT_EQ(typed_folder("C:/"), "C:\\");
+    EXPECT_EQ(typed_folder("C:"), "C:");
+    EXPECT_EQ(typed_folder("\\\\server\\share\\"), "\\\\server\\share");
+    EXPECT_EQ(typed_folder(" \"C:\\Program Files\\ffmpeg\\bin\\\" "), "C:\\Program Files\\ffmpeg\\bin");
+    EXPECT_EQ(typed_folder("C://a//b//"), "C:\\a\\b");
+    EXPECT_EQ(typed_folder("\\\\?\\C:\\"), "\\\\?\\C:\\");
+    EXPECT_EQ(typed_folder("//./pipe/"), "//./pipe/");
+#else
+    EXPECT_EQ(typed_folder("/"), "/");
+    EXPECT_EQ(typed_folder("/opt/homebrew/bin/"), "/opt/homebrew/bin");
+    EXPECT_EQ(typed_folder("/x/my \"bin\""), "/x/my \"bin\"");
+    EXPECT_EQ(typed_folder("/x/bin /"), "/x/bin /");  // the folder "bin ", not "bin"
+#endif
 }
 
 }  // namespace

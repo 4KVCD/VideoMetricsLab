@@ -417,6 +417,10 @@ std::string name_as_compared(std::string_view name) { return composed_as_typed(n
 
 std::filesystem::path path_from_text(std::string_view utf8) { return std::filesystem::path(utf8); }
 
+std::string_view pasted_path(std::string_view text) { return text; }  // a quote is a name's own here
+
+bool is_device_path(std::string_view) { return false; }  // Windows' alone
+
 std::optional<std::string> fopen_path(const std::filesystem::path& path) { return path.string(); }
 
 std::FILE* open_for_reading(const std::filesystem::path& path, std::int64_t offset) {

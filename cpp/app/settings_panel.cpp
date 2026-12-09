@@ -157,6 +157,23 @@ public:
     }
 };
 
+// A folder box's `kept` folder (typed_folder's of its text), shown so in the
+// box, as it is saved.
+std::string shown_as_kept(QLineEdit* edit, const QString& kept) {
+    if (kept != edit->text()) {
+        const QSignalBlocker held(edit);
+        edit->setText(kept);
+    }
+    return kept.toStdString();
+}
+
+// Whether two folder settings name the same folder once kept as typed_folder
+// keeps them: a slash for a backslash, a separator at the end or the quotes
+// of "Copy as path" are no change.
+bool same_folder(const std::string& one, const std::string& other) {
+    return one == other || typed_folder(QString::fromStdString(one)) == typed_folder(QString::fromStdString(other));
+}
+
 }  // namespace
 
 SettingsPanel::SettingsPanel(Settings& settings, FileWrites& file_writes, const Dialogs& dialogs, Host& host,
@@ -1811,7 +1828,10 @@ void SettingsPanel::on_edited() {
     emit defaults_changed();
     // Saved by the window, which also shows the change in its other views.
     const std::optional<std::string> error = host_.save();
-    if (settings_.ffmpeg_dir != before.ffmpeg_dir) {
+    // A folder saved before in another form (C:/ffmpeg/bin), kept now in
+    // typed_folder's, is the same folder: not checked or counted again.
+    const bool ffmpeg_moved = !same_folder(settings_.ffmpeg_dir, before.ffmpeg_dir);
+    if (ffmpeg_moved) {
         emit ffmpeg_folder_changed();  // after the save: the tools are looked for in the folder saved
     }
     // A change that shows only once the app starts again: the window offers
@@ -1833,24 +1853,21 @@ void SettingsPanel::on_edited() {
     if (!error) {  // a failure is said by the window
         say(app::tr("Settings saved."), ExportIndicator::Note::done, note_from::settings_save);
     }
-    if (settings_.ffmpeg_dir != before.ffmpeg_dir || settings_.cache_dir != before.cache_dir) {
+    if (ffmpeg_moved || !same_folder(settings_.cache_dir, before.cache_dir)) {
         refresh_status();
     }
 }
 
 void SettingsPanel::read_controls() {
+    // The folders as they will be used, and shown so (typed_folder): the
+    // quotes of "Copy as path" failed every use, and Browse and Locate gave
+    // the same folder in different forms. A relative Export folder is taken
+    // in the one used while the box is blank, not wherever the app started.
     if (!run_active_) {  // locked: what the run uses stays as it started (set_run_active)
-        settings_.ffmpeg_dir = ffmpeg_edit->text().toStdString();
-        settings_.cache_dir = cache_edit->text().toStdString();
+        settings_.ffmpeg_dir = shown_as_kept(ffmpeg_edit, typed_folder(ffmpeg_edit->text()));
+        settings_.cache_dir = shown_as_kept(cache_edit, typed_folder(cache_edit->text()));
     }
-    // As it will be used, and shown so: a relative folder, a trailing space
-    // or the quotes of "Copy as path" failed every save, or went elsewhere.
-    if (const QString folder = typed_folder(export_edit->text(), default_export_folder());
-        folder != export_edit->text()) {
-        const QSignalBlocker held(export_edit);
-        export_edit->setText(folder);
-    }
-    settings_.export_dir = export_edit->text().toStdString();
+    settings_.export_dir = shown_as_kept(export_edit, typed_folder(export_edit->text(), default_export_folder()));
     settings_.saved_score_versions = saved_versions_each->isChecked() ? "each" : "used";
     settings_.saved_score_pick = saved_pick->currentData().toString().toStdString();
     settings_.saved_score_device = saved_device->currentData().toString().toStdString();
@@ -1976,8 +1993,8 @@ void SettingsPanel::set_run_active(bool active) {
 }
 
 void SettingsPanel::commit_typed_folders() {
-    if (!run_active_ && (ffmpeg_edit->text().toStdString() != settings_.ffmpeg_dir ||
-         cache_edit->text().toStdString() != settings_.cache_dir)) {
+    if (!run_active_ && (!same_folder(ffmpeg_edit->text().toStdString(), settings_.ffmpeg_dir) ||
+                         !same_folder(cache_edit->text().toStdString(), settings_.cache_dir))) {
         on_edited();
     }
 }

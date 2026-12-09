@@ -855,6 +855,19 @@ std::string name_as_compared(std::string_view name) {
 
 std::filesystem::path path_from_text(std::string_view utf8) { return std::filesystem::path(widen(utf8)); }
 
+std::string_view pasted_path(std::string_view text) {
+    if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
+        return text.substr(1, text.size() - 2);
+    }
+    return text;
+}
+
+bool is_device_path(std::string_view text) {
+    const auto separator = [](char c) { return c == '\\' || c == '/'; };
+    return text.size() >= 4 && separator(text[0]) && separator(text[3]) &&
+           ((separator(text[1]) && (text[2] == '?' || text[2] == '.')) || (text[1] == '?' && text[2] == '?'));
+}
+
 std::FILE* open_for_reading(const std::filesystem::path& path, std::int64_t offset) {
     std::FILE* file = nullptr;
     if (_wfopen_s(&file, path.c_str(), L"rb") != 0) {

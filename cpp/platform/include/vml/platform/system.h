@@ -278,6 +278,14 @@ std::string composed_as_typed(std::string_view name);
 std::string path_text(const std::filesystem::path& path);
 std::filesystem::path path_from_text(std::string_view utf8);
 
+// A path pasted from the file manager, without the quotes Windows Explorer's
+// "Copy as path" puts around it (a pair; no Windows name holds a quote).
+// Elsewhere a quote is a name's own: `text` as it is.
+std::string_view pasted_path(std::string_view text);
+// Whether `text` is a Windows device path (\\?\, \\.\ or \??\ at its start,
+// with either slash), which Windows takes as it is written. Never elsewhere.
+bool is_device_path(std::string_view text);
+
 // `path` made absolute, from the working folder, as the window gives its
 // videos: a video's path is recorded and read again from other folders (the
 // saved scores' context.json, which the window's Saved Results reads). Links

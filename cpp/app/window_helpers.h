@@ -5,13 +5,16 @@
 #include <QRect>
 #include <QString>
 
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 
 #include "vml/export_csv.h"
 #include "vml/platform/system.h"
+#include "vml/settings.h"
 #include "vml/vship.h"
 
 namespace vml::app {
@@ -69,26 +72,55 @@ inline std::filesystem::path path_of(const QString& text) {
     return platform::path_from_text(text.toStdString()).make_preferred();
 }
 
-// A folder as typed or pasted into a box (Settings' Export folder):
-// trimmed, the quotes of Explorer's "Copy as path" taken off, and a
-// relative one taken in `base` (the folder used while the box is blank),
-// never in whatever folder the app was started in; with the system's
-// separators, "." and ".." worked out. Nothing typed: empty.
-inline QString typed_folder(const QString& typed, const std::filesystem::path& base) {
-    QString text = typed.trimmed();
-    while (text.startsWith(QLatin1Char('"'))) {
-        text.remove(0, 1);
+// A folder in the one form Settings keeps a folder in, however it came
+// (typed, pasted, a dialog's answer, Locate's): the system's separators,
+// repeated ones, "." and ".." worked out, and no separator at its end but a
+// root's ("C:\", "/"): a Browse and a Locate of the same folder give the
+// same text. A separator after a name ending in a space stays, or the
+// setting's reader (folder_setting_text) would trim the name. Lexical only:
+// a link in it is kept, never resolved. A Windows device path (\\?\C:\) is
+// kept as it is: dropping its separator would name the volume itself.
+inline std::filesystem::path normal_folder(const std::filesystem::path& folder) {
+    if (platform::is_device_path(platform::path_text(folder))) {
+        return folder;
     }
-    while (text.endsWith(QLatin1Char('"'))) {
-        text.chop(1);
+    std::filesystem::path normal = folder.lexically_normal();
+    if (normal.has_relative_path() && !normal.has_filename()) {  // "C:\ffmpeg\bin\"; lexically_normal keeps it
+        std::filesystem::path parent = normal.parent_path();
+        const std::string name = platform::path_text(parent.filename());
+        if (name.empty() || !std::isspace(static_cast<unsigned char>(name.back()))) {
+            normal = std::move(parent);
+        }
     }
-    text = text.trimmed();
-    if (text.isEmpty()) {
-        return {};
-    }
-    const std::filesystem::path folder = path_of(text);
-    return text_of((folder.is_absolute() ? folder : base / folder).lexically_normal());
+    return normal;
 }
+
+namespace detail {
+
+inline QString typed_folder_in(const QString& typed, const std::filesystem::path* base) {
+    const std::string text = folder_setting_text(typed.toStdString());
+    if (text.empty() || platform::is_device_path(text)) {  // as typed, its slashes too
+        return QString::fromStdString(text);
+    }
+    const std::filesystem::path folder = path_of(QString::fromStdString(text));
+    return text_of(normal_folder(base != nullptr && !folder.is_absolute() ? *base / folder : folder));
+}
+
+}  // namespace detail
+
+// A folder as typed, pasted or picked into one of Settings' folder boxes, as
+// it is kept: folder_setting_text's (trimmed; on Windows, the quotes of
+// Explorer's "Copy as path" off), in normal_folder's form. A relative one is
+// taken in `base`, the folder used while the box is blank (the Export
+// folder's), never in whatever folder the app was started in. Nothing typed:
+// empty.
+inline QString typed_folder(const QString& typed, const std::filesystem::path& base) {
+    return detail::typed_folder_in(typed, &base);
+}
+
+// The same for a box with no such folder (FFmpeg's, the saved results'): a
+// relative folder stays relative.
+inline QString typed_folder(const QString& typed) { return detail::typed_folder_in(typed, nullptr); }
 
 // Whether two paths name the same file as Python's Path compares them: on
 // Windows, whatever the case of their letters.

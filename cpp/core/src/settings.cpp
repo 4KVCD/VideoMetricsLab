@@ -573,14 +573,32 @@ Settings Settings::from_object_text(const std::string& text) {
     return settings;
 }
 
-std::optional<std::filesystem::path> Settings::ffmpeg_dir_path() const {
-    const std::size_t start = ffmpeg_dir.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) {
+std::string folder_setting_text(std::string_view text) {
+    const auto trimmed = [](std::string_view part) {
+        constexpr std::string_view spaces = " \t\r\n";
+        const std::size_t start = part.find_first_not_of(spaces);
+        if (start == std::string_view::npos) {
+            return std::string_view();
+        }
+        return part.substr(start, part.find_last_not_of(spaces) - start + 1);
+    };
+    return std::string(trimmed(platform::pasted_path(trimmed(text))));
+}
+
+namespace {
+
+// A folder setting's folder, or nothing when it names none.
+std::optional<std::filesystem::path> folder_of_setting(const std::string& setting) {
+    const std::string text = folder_setting_text(setting);
+    if (text.empty()) {
         return std::nullopt;
     }
-    const std::size_t end = ffmpeg_dir.find_last_not_of(" \t\r\n");
-    return platform::path_from_text(ffmpeg_dir.substr(start, end - start + 1));
+    return platform::path_from_text(text);
 }
+
+}  // namespace
+
+std::optional<std::filesystem::path> Settings::ffmpeg_dir_path() const { return folder_of_setting(ffmpeg_dir); }
 
 namespace {
 
@@ -607,14 +625,7 @@ const bool* Settings::default_compute(std::string_view key) const {
     return field != nullptr ? &(this->*field) : nullptr;
 }
 
-std::optional<std::filesystem::path> Settings::cache_dir_path() const {
-    const std::size_t start = cache_dir.find_first_not_of(" \t\r\n");
-    if (start == std::string::npos) {
-        return std::nullopt;
-    }
-    const std::size_t end = cache_dir.find_last_not_of(" \t\r\n");
-    return platform::path_from_text(cache_dir.substr(start, end - start + 1));
-}
+std::optional<std::filesystem::path> Settings::cache_dir_path() const { return folder_of_setting(cache_dir); }
 
 std::string Settings::text() const {
     // In the Python dataclass's order, which json.dumps(asdict(...)) keeps.

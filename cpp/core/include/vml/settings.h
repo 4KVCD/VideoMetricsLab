@@ -441,6 +441,11 @@ struct Settings {
     std::string unopened;
 };
 
+// A folder setting's text as the folder it names: the spaces around it off
+// and, on Windows, a pair of quotes around it (Explorer's "Copy as path"; no
+// Windows name holds a quote). Empty: no folder named.
+std::string folder_setting_text(std::string_view text);
+
 // The settings that hold a notification service's key, or a URL or header
 // with one in it: kept as stored_secret keeps them, never written to the
 // log, entered in Settings > Notifications' key fields. Each one's name in

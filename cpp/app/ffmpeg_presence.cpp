@@ -282,7 +282,7 @@ void FfmpegPresence::downloaded(const std::filesystem::path& folder) {
     // setting as it was. (Locate keeps the folder first, then checks: a
     // folder the user chose is theirs to keep.)
     Settings trial = window_.settings;
-    trial.ffmpeg_dir = platform::path_text(folder);
+    trial.ffmpeg_dir = platform::path_text(normal_folder(folder));  // as Settings keeps a folder
     check_in_background(trial, false, [this, folder, kept = trial.ffmpeg_dir](const ToolsStatus& status, bool) {
         if (!status.ok()) {
             // Said in the setup, which stays open to try another way.
@@ -363,7 +363,7 @@ void FfmpegPresence::locate() {
     }
     // Kept as the Settings tab's folder: the one place it is kept. (Kept,
     // then checked, where a download is checked before it is kept.)
-    window_.settings.ffmpeg_dir = platform::path_text(directory);
+    window_.settings.ffmpeg_dir = platform::path_text(normal_folder(directory));  // as Settings keeps a folder
     if (SettingsPanel* panel = window_.built_settings_panel()) {
         panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));
     }
