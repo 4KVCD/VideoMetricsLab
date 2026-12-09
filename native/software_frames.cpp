@@ -1741,15 +1741,76 @@ std::array<long long, 9> filters_built_for(const AVFrame *picture) {
 // after them or their times; decode the preview again, skipping none.
 constexpr int kDecodeInFull = -100;
 
+// decode_frames' skipping: where it is asked for and the stream is HEVC of
+// one sub-layer (HevcOneSubLayer), the pictures before the preview's time
+// (`first`, in the stream's time base) that no picture refers to are not
+// decoded, while every packet so far had a time.
+class HevcSkipping {
+public:
+    HevcSkipping(bool skip, const AVCodecParameters *par, long long first)
+        : may_skip_(skip && par->codec_id == AV_CODEC_ID_HEVC), one_sub_layer_(par), first_(first) {}
+
+    // What the decoder does with the picture of `packet`, the packet just
+    // read: AVDISCARD_NONREF skips it if no picture refers to it,
+    // AVDISCARD_DEFAULT decodes it. Nothing where a picture was skipped and
+    // this packet has no time: its picture's time would be guessed from
+    // those before it (kDecodeInFull).
+    std::optional<AVDiscard> discard_for(const AVPacket &packet) {
+        if (packet.pts == AV_NOPTS_VALUE) {
+            if (skipped_) return std::nullopt;
+            timed_ = false;
+        }
+        if (may_skip_) one_sub_layer_.read(packet.data, packet.size);
+        const bool skipping = may_skip_ && timed_ && one_sub_layer_.yes() && packet.pts < first_;
+        skipped_ = skipped_ || skipping;
+        return skipping ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+    }
+
+    // Whether a picture may have been skipped.
+    bool skipped() const { return skipped_; }
+
+private:
+    const bool may_skip_;
+    HevcOneSubLayer one_sub_layer_;
+    const long long first_;
+    bool timed_ = true;     // every packet so far had a time
+    bool skipped_ = false;  // a picture may have been skipped
+};
+
+// The picture just decoded checked against what ffmpeg.exe makes of it: 0
+// where it is taken as it is; NVF_ERROR (why) where ffmpeg.exe builds its
+// filters again (`filters`: what they were built for, from the first
+// picture) or makes its time up; kDecodeInFull where its time may differ
+// for a picture skipped before it.
+int check_picture(const AVFrame *picture, std::optional<std::array<long long, 9>> &filters, bool skipped,
+                  std::string &why) {
+    const std::array<long long, 9> built_for = filters_built_for(picture);
+    if (filters && *filters != built_for) {
+        why = "its pictures change size or format (ffmpeg.exe builds its filters again)";
+        return NVF_ERROR;
+    }
+    filters = built_for;
+    if (picture->best_effort_timestamp == AV_NOPTS_VALUE) {
+        if (skipped) return kDecodeInFull;
+        why = "a picture of it has no time (ffmpeg.exe makes one up)";
+        return NVF_ERROR;
+    }
+    // The time FFmpeg picked from the packets' (guess_correct_pts) counts
+    // the pictures before: fewer here
+    if (skipped && picture->best_effort_timestamp != picture->pts) return kDecodeInFull;
+    return 0;
+}
+
 // nvf_frames_luma's work: the first `count` pictures from `start_us` on,
 // kept in k.kept, as ffmpeg.exe's own-frame preview command takes them
 // (an accurate -ss: decoded from the keyframe the seek lands on, those
 // before the time trimmed). Where `skip` is set and the stream is HEVC of
 // one sub-layer, the pictures before the time that no picture refers to are
-// not decoded (about half the work of a 4K film's preview); where that may
-// change what comes after (a packet or picture with no time once one was
-// skipped; a time guessed from fewer pictures than ffmpeg.exe's),
-// kDecodeInFull. NVF_FRAME: `count` kept; NVF_END: the file ended first.
+// not decoded (HevcSkipping: about half the work of a 4K film's preview);
+// where that may change what comes after (a packet or picture with no time
+// once one was skipped; a time guessed from fewer pictures than
+// ffmpeg.exe's: check_picture), kDecodeInFull. NVF_FRAME: `count` kept;
+// NVF_END: the file ended first.
 int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int count, int threads, bool skip,
                   StopCall stop, void *context, std::string &why) {
     const int index = open_at(k, path, start_us, Probe::frames, stop, context, why);
@@ -1768,15 +1829,12 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
     // before `first`, unshifted
     const long long file_start = k.input->start_time != AV_NOPTS_VALUE ? k.input->start_time : 0;
     const long long first = g_demux.av_rescale_q(start_us + file_start, AV_TIME_BASE_Q, stream->time_base);
-    const bool may_skip = skip && stream->codecpar->codec_id == AV_CODEC_ID_HEVC;
-    HevcOneSubLayer one_sub_layer(stream->codecpar);
+    HevcSkipping skipping(skip, stream->codecpar, first);
     // In MPEG-TS and MPEG-PS ffmpeg.exe moves the times after a jump
     // (ts_discontinuity_detect): left to it
     const bool jumps_matter = format_flags & AVFMT_TS_DISCONT;
     long long last_dts = AV_NOPTS_VALUE;
-    bool timed = true;     // every packet so far had a time
-    bool skipped = false;  // a picture may have been skipped
-    std::optional<std::array<long long, 9>> filters;
+    std::optional<std::array<long long, 9>> filters;  // what ffmpeg.exe's filters are built for (check_picture)
     while (true) {
         const int read = read_stream_packet(k, index, stop, context, why);
         if (read < 0) return read;
@@ -1793,14 +1851,9 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
                 }
                 last_dts = dts;
             }
-            if (k.packet->pts == AV_NOPTS_VALUE) {
-                if (skipped) return kDecodeInFull;  // its picture's time is guessed from those before it
-                timed = false;
-            }
-            if (may_skip) one_sub_layer.read(k.packet->data, k.packet->size);
-            const bool skipping = may_skip && timed && one_sub_layer.yes() && k.packet->pts < first;
-            k.decoder->skip_frame = skipping ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;  // frame threads take it per packet
-            skipped = skipped || skipping;
+            const std::optional<AVDiscard> discard = skipping.discard_for(*k.packet);
+            if (!discard) return kDecodeInFull;
+            k.decoder->skip_frame = *discard;  // frame threads take it per packet
         }
         const unsigned dropped = k.dropped_before_headers();
         int result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
@@ -1818,22 +1871,8 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
         }
         // Every picture the decoder has, so that it takes the next packet
         while ((result = g_av.avcodec_receive_frame(k.decoder, k.frame)) >= 0) {
-            const std::array<long long, 9> built_for = filters_built_for(k.frame);
-            if (filters && *filters != built_for) {
-                why = "its pictures change size or format (ffmpeg.exe builds its filters again)";
-                return NVF_ERROR;
-            }
-            filters = built_for;
-            const long long time = k.frame->best_effort_timestamp;
-            if (time == AV_NOPTS_VALUE) {
-                if (skipped) return kDecodeInFull;
-                why = "a picture of it has no time (ffmpeg.exe makes one up)";
-                return NVF_ERROR;
-            }
-            // The time FFmpeg picked from the packets' (guess_correct_pts)
-            // counts the pictures before: fewer here
-            if (skipped && time != k.frame->pts) return kDecodeInFull;
-            if (time < first) {
+            if (const int wrong = check_picture(k.frame, filters, skipping.skipped(), why)) return wrong;
+            if (k.frame->best_effort_timestamp < first) {
                 g_av.av_frame_unref(k.frame);
                 continue;
             }
@@ -2169,21 +2208,15 @@ std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery
     return listed;
 }
 
-// The packets an ffprobe command lists (`-show_packets` with `query`'s
-// options), read as fftools/ffprobe.c 9.0.2 reads them: opened with
-// scan_all_pmts (open_input_file), the streams probed with its codec
-// option, the streams not listed discarded before its seek (the seek's
-// stream is picked among those kept), then read_interval_packets: from the
-// interval's start, to its end (a count of listed packets, or a time that
-// the listed packets' times reach), or to the end of the file or the first
-// read error, where ffprobe stops too, its packets so far listed. NVF_END
-// when read, NVF_ABORTED, or NVF_ERROR (why) where ffprobe would fail (it
-// is then asked, for its own error) or where FFmpeg here might read the
-// file otherwise than the user's ffprobe: another demuxer (same_demuxer),
-// or a stream FFmpeg here has no parser for (listed_streams). `k` keeps
-// the read's FFmpeg logs to itself, as a preview's.
-int list_packets(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
-                 StopCall stop, PacketSink sink, void *context, std::string &why) {
+// Opens `path` for an ffprobe packet listing as fftools/ffprobe.c 9.0.2's
+// open_input_file opens it: with scan_all_pmts, the streams probed with
+// its codec option, the streams `query` does not list discarded (into
+// `listed`). 0 where it is open; NVF_ERROR (why) where ffprobe would fail
+// or where FFmpeg here might read the file otherwise than the user's
+// ffprobe: another demuxer (same_demuxer), or a stream FFmpeg here has no
+// parser for (listed_streams); NVF_ABORTED.
+int open_for_listing(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
+                     StopCall stop, void *context, std::vector<char> &listed, std::string &why) {
     k.input = g_demux.avformat_alloc_context();
     k.packet = g_av.av_packet_alloc();
     if (!k.input || !k.packet) {
@@ -2219,13 +2252,69 @@ int list_packets(KeyframeDecode &k, const char *path, const char *format_name, c
         why = "its streams could not be probed: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
-    const std::vector<char> listed = listed_streams(k.input, query, why);
+    listed = listed_streams(k.input, query, why);
     if (listed.empty()) return NVF_ERROR;
     for (unsigned i = 0; i < k.input->nb_streams; i++) {
         if (!listed[i]) k.input->streams[i]->discard = AVDISCARD_ALL;
     }
-    // read_interval_packets, its names kept
-    int64_t cur_ts = k.input->start_time;
+    return 0;
+}
+
+// read_interval_packets' interval, its names kept: from the first listed
+// packet with a time to the interval's end, a count of listed packets or a
+// time (microseconds) that the listed packets' times reach, given or
+// counted from the first.
+struct IntervalWindow {
+    const PacketQuery &query;
+    int64_t cur_ts;  // the last listed packet's time with one, at first the file's start
+    int64_t start = -INT64_MAX, end;
+    bool has_start = false, has_end;
+    long long frame_count = 0;
+
+    IntervalWindow(const PacketQuery &q, int64_t file_start)
+        : query(q), cur_ts(file_start), end(q.end), has_end(q.has_end && !q.end_is_offset) {}
+
+    // Whether a listed packet, of a stream with `time_base`, is within the
+    // interval (counted in); false: it is past the end, where the listing
+    // stops.
+    bool takes(const AVPacket &packet, AVRational time_base) {
+        const int64_t pts = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
+        if (pts != AV_NOPTS_VALUE) cur_ts = g_demux.av_rescale_q(pts, time_base, AV_TIME_BASE_Q);
+        if (!has_start && cur_ts != AV_NOPTS_VALUE) {
+            start = cur_ts;
+            has_start = true;
+        }
+        if (has_start && !has_end && query.end_is_offset) {
+            end = start + query.end;
+            has_end = true;
+        }
+        if (query.end_is_offset && query.end_is_packets) {
+            if (frame_count >= query.end) return false;
+        } else if (has_end && cur_ts != AV_NOPTS_VALUE && cur_ts >= end) {
+            return false;
+        }
+        frame_count++;
+        return true;
+    }
+};
+
+// The packets an ffprobe command lists (`-show_packets` with `query`'s
+// options), read as fftools/ffprobe.c 9.0.2 reads them: opened as
+// open_input_file opens the file (open_for_listing), then
+// read_interval_packets: the seek to the interval's start (its stream
+// picked among those kept), the packets to its end (IntervalWindow), or to
+// the end of the file or the first read error, where ffprobe stops too,
+// its packets so far listed. NVF_END when read, NVF_ABORTED, or NVF_ERROR
+// (why) where ffprobe would fail (it is then asked, for its own error) or
+// where FFmpeg here might read the file otherwise than the user's ffprobe
+// (open_for_listing). `k` keeps the read's FFmpeg logs to itself, as a
+// preview's.
+int list_packets(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
+                 StopCall stop, PacketSink sink, void *context, std::string &why) {
+    std::vector<char> listed;
+    int result = open_for_listing(k, path, format_name, query, stop, context, listed, why);
+    if (result != 0) return result;
+    IntervalWindow window(query, k.input->start_time);
     if (query.has_start) {
         result = g_demux.avformat_seek_file(k.input, -1, -INT64_MAX, query.start, INT64_MAX, 0);
         if (result < 0) {
@@ -2233,9 +2322,6 @@ int list_packets(KeyframeDecode &k, const char *path, const char *format_name, c
             return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
         }
     }
-    int64_t start = -INT64_MAX, end = query.end;
-    bool has_start = false, has_end = query.has_end && !query.end_is_offset;
-    long long frame_count = 0;
     constexpr size_t batch_size = 4096;
     std::vector<PacketFacts> batch;
     batch.reserve(batch_size);
@@ -2254,22 +2340,7 @@ int list_packets(KeyframeDecode &k, const char *path, const char *format_name, c
         const AVPacket &packet = *k.packet;
         if (static_cast<size_t>(packet.stream_index) < listed.size() && listed[packet.stream_index]) {
             const AVRational time_base = k.input->streams[packet.stream_index]->time_base;
-            const int64_t pts = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
-            if (pts != AV_NOPTS_VALUE) cur_ts = g_demux.av_rescale_q(pts, time_base, AV_TIME_BASE_Q);
-            if (!has_start && cur_ts != AV_NOPTS_VALUE) {
-                start = cur_ts;
-                has_start = true;
-            }
-            if (has_start && !has_end && query.end_is_offset) {
-                end = start + query.end;
-                has_end = true;
-            }
-            if (query.end_is_offset && query.end_is_packets) {
-                if (frame_count >= query.end) break;
-            } else if (has_end && cur_ts != AV_NOPTS_VALUE && cur_ts >= end) {
-                break;
-            }
-            frame_count++;
+            if (!window.takes(packet, time_base)) break;
             batch.push_back({packet.pts, packet.dts, packet.duration, packet.pos, packet.size,
                              packet.flags & (AV_PKT_FLAG_KEY | AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT),
                              packet.stream_index, time_base.num, time_base.den, packet.side_data_elems});
@@ -2304,6 +2375,186 @@ NVF_API int nvf_list_packets(const char *path, const char *format_name, const Pa
     return result;
 }
 
+namespace {
+
+// Which library decodes a video of `params`: libavcodec, dav1d or splot in
+// software, or libavcodec with VideoToolbox when asked.
+Engine engine_for(const Params &params, bool videotoolbox) {
+    return videotoolbox                ? Engine::videotoolbox
+           : params.codec == CODEC_AV1 ? Engine::dav1d
+           : params.codec == CODEC_AV2 ? Engine::splot
+                                       : Engine::libavcodec;
+}
+
+// A decoder of `params` by `engine`, not yet started: its info as the
+// parameters give it (the video's own size and depth, 4:2:0, progressive),
+// AV1's sequence header kept for dav1d, all its slots free.
+Decoder *allocate_decoder(const Params &params, Engine engine) {
+    Decoder *d = new Decoder();
+    d->params = params;
+    d->engine = engine;
+    if (engine == Engine::dav1d && params.extradata && params.extradata_size > 0)
+        d->extradata.assign(params.extradata, params.extradata + params.extradata_size);
+    d->params.extradata = nullptr;
+    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
+    d->info.coded_width = d->info.display_right = params.width;
+    d->info.coded_height = d->info.display_bottom = params.height;
+    d->info.bit_depth = params.bit_depth;
+    d->info.chroma_format = 1;
+    d->info.progressive = 1;
+    d->info.decode_surfaces = params.pool;
+    d->slots.resize(params.pool);
+    for (int slot = 0; slot < params.pool; slot++) d->free_slots.push_back(slot);
+    return d;
+}
+
+// A scaled video's filters, made once: in two steps, each step's, and the
+// picture between them. False (why) where the downscale is too large for
+// one step's filters.
+bool prepare_scaling(Decoder *d, std::string &why) {
+    if (!is_scaled(d->params)) return true;
+    const bool two = two_steps(d->params);
+    if (two) {
+        d->step_one = first_step(d->params);
+        d->via.resize(frame_bytes(d->step_one));
+    }
+    if (prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
+        (!two || prepare_scaler(second_step(d->params), d->via_scaler)))
+        return true;
+    why = "so large a downscale is left to FFmpeg, which makes it in two steps";
+    return false;
+}
+
+// Starts dav1d (AV1) or splot (AV2), the film grain added unless the video
+// is scored without it. False (why) where it cannot start.
+bool open_dav_or_splot(Decoder *d, bool apply_grain, std::string &why) {
+    const bool dav1d = d->engine == Engine::dav1d;
+    if (dav1d ? open_dav(d, g_dav1d, apply_grain) : open_splot(d, apply_grain)) return true;
+    why = std::string(dav1d ? "dav1d" : "splot") + " could not start";
+    return false;
+}
+
+// libavcodec's context for `codec`, its errors the decoder's own, and the
+// packet and frames it is fed and decodes into. False where any of them
+// could not be allocated.
+bool allocate_codec_and_frames(Decoder *d, const AVCodec *codec) {
+    d->codec_context = g_av.avcodec_alloc_context3(codec);
+    if (d->codec_context) {
+        // Its errors told from the other video's (count_errors): its frame
+        // threads' copies of the context keep the opaque.
+        d->codec_context->opaque = &d->own_errors;
+        std::lock_guard<std::mutex> guard(g_last_error_lock);
+        g_streams.insert(&d->own_errors);
+    }
+    d->packet = g_av.av_packet_alloc();
+    d->frame = g_av.av_frame_alloc();
+    for (Slot &slot : d->slots) slot.frame = g_av.av_frame_alloc();
+    bool allocated = d->codec_context && d->packet && d->frame;
+    for (Slot &slot : d->slots) allocated = allocated && slot.frame;
+    return allocated;
+}
+
+// FFV1's size, which its frames do not carry, and its configuration (a
+// version 3 stream's is not in its packets): the container's, as
+// ffmpeg.exe gives its decoder. AV1's sequence header, from which
+// libavcodec opens VideoToolbox (its av1C), as the container gives it to
+// ffmpeg. Both from `given`, the caller's parameters (the decoder's own
+// keep no extradata). Allocated as libavcodec frees it with the context,
+// padded. False where that allocation failed.
+bool give_container_config(Decoder *d, const Params &given) {
+    const bool av1_videotoolbox = d->engine == Engine::videotoolbox && given.codec == CODEC_AV1;
+    if (given.codec != CODEC_FFV1 && !av1_videotoolbox) return true;
+    AVCodecContext *context = d->codec_context;
+    if (given.codec == CODEC_FFV1) {
+        context->width = given.width;
+        context->height = given.height;
+    }
+    if (given.extradata && given.extradata_size > 0) {
+        const size_t size = static_cast<size_t>(given.extradata_size);
+        context->extradata = static_cast<uint8_t *>(g_av.av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE));
+        if (!context->extradata) return false;
+        memcpy(context->extradata, given.extradata, size);
+        context->extradata_size = given.extradata_size;
+    }
+    return true;
+}
+
+#ifdef __APPLE__
+// VideoToolbox's decoding, as `ffmpeg -hwaccel videotoolbox
+// -hwaccel_output_format videotoolbox_vld` asks for it: the pictures stay
+// VideoToolbox's (pick_videotoolbox), never turned to software.
+// av_hwdevice_ctx_create's result: below 0 where VideoToolbox could not
+// start.
+int start_videotoolbox(Decoder *d) {
+    const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
+    if (made < 0) return made;
+    d->codec_context->hw_device_ctx = g_av.av_buffer_ref(d->hw_device);
+    d->codec_context->get_format = pick_videotoolbox;
+    return made;
+}
+#endif
+
+// The options libavcodec's decoder `name` opens with. FFmpeg's own
+// threading, as its decode in ffmpeg.exe has it; two frame threads for
+// VideoToolbox. VideoToolbox's pictures are decoded by the hardware, one at
+// a time, so more frame threads only hold them back: with "auto" (11 on an
+// M1 Pro) a 4K HEVC video's first picture came out after 13-14 packets,
+// 210 ms after a VMAF pass fed the first one; with two after 3-4, in
+// 116 ms. Whole passes took as long with two as with "auto" (within 1%:
+// VMAF on 1,200 pairs, SSIMULACRA2 on 600); with one, 1-3% longer, as each
+// packet then waits for the hardware in the thread that feeds it.
+AVDictionary *codec_options(const Decoder *d, const char *name) {
+    AVDictionary *options = nullptr;
+    g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
+    if (std::string(name) == "libvvdec") {
+        // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
+        const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));
+        g_av.av_dict_set(&options, "parse_delay", delay.c_str(), 0);
+    }
+    return options;
+}
+
+// Starts libavcodec's decoder of the video, in software or with
+// VideoToolbox, as `grain` says for its film grain; `given`: the caller's
+// parameters. False (why) where it cannot start.
+bool open_libavcodec(Decoder *d, const Params &given, const GrainDecoding &grain, std::string &why) {
+    d->errors_seen = g_ffmpeg_errors.load();
+    const char *name = d->engine == Engine::videotoolbox ? videotoolbox_decoder_name(given.codec)
+                       : grain.decoder != nullptr          ? grain.decoder
+                                                           : decoder_name(given.codec);
+    const AVCodec *codec = g_av.avcodec_find_decoder_by_name(name);
+    if (!codec) {
+        why = std::string("this FFmpeg build has no ") + name + " decoder (scripts/build_ffmpeg_decoders.ps1)";
+        return false;
+    }
+    bool allocated = allocate_codec_and_frames(d, codec) && give_container_config(d, given);
+    // A video scored without its film grain: its parameters given as the
+    // frames' side data, not added (H.274's, AFGS1, and VVdeC's).
+    if (allocated && grain.export_grain) {
+        d->codec_context->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
+    }
+#ifdef __APPLE__
+    if (allocated && d->engine == Engine::videotoolbox) {
+        const int made = start_videotoolbox(d);
+        if (made < 0) {
+            why = "VideoToolbox could not start: " + av_error(made);
+            return false;
+        }
+        allocated = d->codec_context->hw_device_ctx != nullptr;
+    }
+#endif
+    AVDictionary *options = codec_options(d, name);
+    const int result = allocated ? g_av.avcodec_open2(d->codec_context, codec, &options) : -1;
+    g_av.av_dict_free(&options);
+    if (result < 0) {
+        why = allocated ? "the decoder could not start: " + av_error(result) : std::string("out of memory");
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
 // nvf_open's and, on a Mac, nvf_open_videotoolbox's: the decoder of a
 // video, by libavcodec, dav1d or splot in software, or by libavcodec with
 // VideoToolbox.
@@ -2313,138 +2564,15 @@ static void *open_decoder(const Params *params, char *error, int error_size, boo
         copy_text(error, error_size, why.empty() ? "invalid decoder parameters" : why);
         return nullptr;
     }
-    Decoder *d = new Decoder();
-    d->params = *params;
-    d->engine = videotoolbox ? Engine::videotoolbox
-                : params->codec == CODEC_AV1 ? Engine::dav1d
-                : params->codec == CODEC_AV2 ? Engine::splot
-                                             : Engine::libavcodec;
-    if (d->engine == Engine::dav1d && params->extradata && params->extradata_size > 0)
-        d->extradata.assign(params->extradata, params->extradata + params->extradata_size);
-    d->params.extradata = nullptr;
-    d->info.frame_bytes = static_cast<long long>(frame_bytes(d->params));
-    d->info.coded_width = d->info.display_right = params->width;
-    d->info.coded_height = d->info.display_bottom = params->height;
-    d->info.bit_depth = params->bit_depth;
-    d->info.chroma_format = 1;
-    d->info.progressive = 1;
-    d->info.decode_surfaces = params->pool;
-    // In two steps, each step's filters, and the picture between them made once
-    const bool two = two_steps(d->params);
-    if (two) {
-        d->step_one = first_step(d->params);
-        d->via.resize(frame_bytes(d->step_one));
-    }
-    if (is_scaled(d->params) && !(prepare_scaler(two ? d->step_one : d->params, d->scaler) &&
-                                  (!two || prepare_scaler(second_step(d->params), d->via_scaler)))) {
-        copy_text(error, error_size, "so large a downscale is left to FFmpeg, which makes it in two steps");
+    Decoder *d = allocate_decoder(*params, engine_for(*params, videotoolbox));
+    const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
+    const bool dav_or_splot = d->engine == Engine::dav1d || d->engine == Engine::splot;
+    const bool opened = prepare_scaling(d, why) && (dav_or_splot ? open_dav_or_splot(d, grain.apply_grain, why)
+                                                                 : open_libavcodec(d, *params, grain, why));
+    if (!opened) {
+        copy_text(error, error_size, why);
         destroy(d);
         return nullptr;
-    }
-    d->slots.resize(params->pool);
-    for (int slot = 0; slot < params->pool; slot++) d->free_slots.push_back(slot);
-    const GrainDecoding grain = grain_decoding(params->codec == CODEC_VVC, params->film_grain);
-    if (d->engine == Engine::dav1d || d->engine == Engine::splot) {
-        const bool opened =
-            d->engine == Engine::dav1d ? open_dav(d, g_dav1d, grain.apply_grain) : open_splot(d, grain.apply_grain);
-        if (!opened) {
-            copy_text(error, error_size, std::string(d->engine == Engine::dav1d ? "dav1d" : "splot") + " could not start");
-            destroy(d);
-            return nullptr;
-        }
-    } else {
-        d->errors_seen = g_ffmpeg_errors.load();
-        const char *name = d->engine == Engine::videotoolbox ? videotoolbox_decoder_name(params->codec)
-                           : grain.decoder != nullptr          ? grain.decoder
-                                                               : decoder_name(params->codec);
-        const AVCodec *codec = g_av.avcodec_find_decoder_by_name(name);
-        if (!codec) {
-            copy_text(error, error_size,
-                      std::string("this FFmpeg build has no ") + name + " decoder (scripts/build_ffmpeg_decoders.ps1)");
-            destroy(d);
-            return nullptr;
-        }
-        d->codec_context = g_av.avcodec_alloc_context3(codec);
-        if (d->codec_context) {
-            // Its errors told from the other video's (count_errors): its frame
-            // threads' copies of the context keep the opaque.
-            d->codec_context->opaque = &d->own_errors;
-            std::lock_guard<std::mutex> guard(g_last_error_lock);
-            g_streams.insert(&d->own_errors);
-        }
-        d->packet = g_av.av_packet_alloc();
-        d->frame = g_av.av_frame_alloc();
-        for (Slot &slot : d->slots) slot.frame = g_av.av_frame_alloc();
-        bool allocated = d->codec_context && d->packet && d->frame;
-        for (Slot &slot : d->slots) allocated = allocated && slot.frame;
-        const bool av1_videotoolbox = d->engine == Engine::videotoolbox && params->codec == CODEC_AV1;
-        if (allocated && (params->codec == CODEC_FFV1 || av1_videotoolbox)) {
-            // FFV1's size, which its frames do not carry, and its configuration
-            // (a version 3 stream's is not in its packets): the container's,
-            // as ffmpeg.exe gives its decoder. AV1's sequence header, from
-            // which libavcodec opens VideoToolbox (its av1C), as the
-            // container gives it to ffmpeg. Allocated as libavcodec frees
-            // it with the context, padded.
-            AVCodecContext *context = d->codec_context;
-            if (params->codec == CODEC_FFV1) {
-                context->width = params->width;
-                context->height = params->height;
-            }
-            if (params->extradata && params->extradata_size > 0) {
-                const size_t size = static_cast<size_t>(params->extradata_size);
-                context->extradata = static_cast<uint8_t *>(g_av.av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE));
-                allocated = context->extradata != nullptr;
-                if (allocated) {
-                    memcpy(context->extradata, params->extradata, size);
-                    context->extradata_size = params->extradata_size;
-                }
-            }
-        }
-        // A video scored without its film grain: its parameters given as the
-        // frames' side data, not added (H.274's, AFGS1, and VVdeC's).
-        if (allocated && grain.export_grain) {
-            d->codec_context->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
-        }
-#ifdef __APPLE__
-        // VideoToolbox's decoding, as `ffmpeg -hwaccel videotoolbox
-        // -hwaccel_output_format videotoolbox_vld` asks for it: the pictures
-        // stay VideoToolbox's (pick_videotoolbox), never turned to software.
-        if (allocated && d->engine == Engine::videotoolbox) {
-            const int made = g_av.av_hwdevice_ctx_create(&d->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
-            if (made < 0) {
-                copy_text(error, error_size, "VideoToolbox could not start: " + av_error(made));
-                destroy(d);
-                return nullptr;
-            }
-            d->codec_context->hw_device_ctx = g_av.av_buffer_ref(d->hw_device);
-            d->codec_context->get_format = pick_videotoolbox;
-            allocated = d->codec_context->hw_device_ctx != nullptr;
-        }
-#endif
-        // FFmpeg's own threading, as its decode in ffmpeg.exe has it; two
-        // frame threads for VideoToolbox. VideoToolbox's pictures are decoded
-        // by the hardware, one at a time, so more frame threads only hold
-        // them back: with "auto" (11 on an M1 Pro) a 4K HEVC video's first
-        // picture came out after 13-14 packets, 210 ms after a VMAF pass fed
-        // the first one; with two after 3-4, in 116 ms. Whole passes took as
-        // long with two as with "auto" (within 1%: VMAF on 1,200 pairs,
-        // SSIMULACRA2 on 600); with one, 1-3% longer, as each packet then
-        // waits for the hardware in the thread that feeds it.
-        AVDictionary *options = nullptr;
-        g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
-        if (std::string(name) == "libvvdec") {
-            // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
-            const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));
-            g_av.av_dict_set(&options, "parse_delay", delay.c_str(), 0);
-        }
-        int result = allocated ? g_av.avcodec_open2(d->codec_context, codec, &options) : -1;
-        g_av.av_dict_free(&options);
-        if (result < 0) {
-            copy_text(error, error_size, allocated ? "the decoder could not start: " + av_error(result)
-                                                   : std::string("out of memory"));
-            destroy(d);
-            return nullptr;
-        }
     }
     return d;
 }
