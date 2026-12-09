@@ -54,6 +54,11 @@ From the repository root, after changing a script or the window's text:
 git diff --check
 ```
 
+The catalogs are also checked as the tests are built: while one lacks a text
+of the window or keeps one it no longer has,
+`I18n.EveryCatalogHasTheWindowsTextsAndNoOthers` fails and lists them (with
+no Python 3 found by CMake, it skips).
+
 `vml_appearance_tests` draws the window in VML Modern, light and dark. It
 checks that every widget's role is one the style sheet styles. Dark needs a
 platform that takes the app's dark, so offscreen it is skipped. To save

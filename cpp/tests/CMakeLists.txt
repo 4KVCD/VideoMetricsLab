@@ -256,6 +256,38 @@ if(TARGET vml_app)
     endif()
     vml_add_test_shards(vml_app_tests vml_app_tests 4 "*")
 
+    # The translation catalogs held to the window's text: building the
+    # window's tests writes scripts/i18n_catalog.py's report of what each
+    # catalog lacks or keeps that the text no longer has (empty: nothing),
+    # again whenever the script, a catalog or a source it reads changes, and
+    # I18n.EveryCatalogHasTheWindowsTextsAndNoOthers fails on a report that
+    # is not empty. Made in the build, not by a ctest test: reading the
+    # sources takes about 0.4 s, more than a test may.
+    find_package(Python3 3.9 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        cmake_path(SET vml_repository NORMALIZE "${PROJECT_SOURCE_DIR}/..")
+        file(GLOB_RECURSE i18n_sources CONFIGURE_DEPENDS
+             "${PROJECT_SOURCE_DIR}/app/*.cpp" "${PROJECT_SOURCE_DIR}/app/*.h"
+             "${PROJECT_SOURCE_DIR}/core/*.cpp" "${PROJECT_SOURCE_DIR}/core/*.h")
+        file(GLOB i18n_catalogs CONFIGURE_DEPENDS "${vml_repository}/resources/translations/*.json")
+        # Rewritten only when the list changes: a source removed or added
+        # with an old time makes the report again too.
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/i18n_sources.txt" CONTENT "${i18n_sources}")
+        set(i18n_report "${CMAKE_CURRENT_BINARY_DIR}/i18n_catalogs.txt")
+        add_custom_command(OUTPUT "${i18n_report}"
+            COMMAND "${Python3_EXECUTABLE}" -I -S "${vml_repository}/scripts/i18n_catalog.py" report "${i18n_report}"
+            DEPENDS "${vml_repository}/scripts/i18n_catalog.py" "${CMAKE_CURRENT_BINARY_DIR}/i18n_sources.txt"
+                    ${i18n_catalogs} ${i18n_sources}
+            COMMENT "Checking the translation catalogs (scripts/i18n_catalog.py)"
+            VERBATIM)
+        add_custom_target(vml_i18n_report DEPENDS "${i18n_report}")
+        add_dependencies(vml_app_tests vml_i18n_report)
+        target_compile_definitions(vml_app_tests PRIVATE VML_I18N_REPORT="${i18n_report}")
+    else()
+        message(WARNING "Python 3 not found: the window's tests do not check the translation catalogs "
+                        "(scripts/i18n_catalog.py; I18n.EveryCatalogHasTheWindowsTextsAndNoOthers skips).")
+    endif()
+
     # The window in each interface (app/appearance_test.cpp): a program of
     # its own, as an interface applied is the whole application's, and one
     # shard, as its tests run in order (Classic first). Beside the window's

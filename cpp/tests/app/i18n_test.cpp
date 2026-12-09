@@ -72,6 +72,22 @@ struct InEnglishAfter {
     ~InEnglishAfter() { set_language("en"); }
 };
 
+// Every text the window translates is in every catalog, with its placeholders, and no catalog keeps a text the window
+// no longer has: scripts/i18n_catalog.py's report, which building these tests writes whenever the script, a catalog or
+// a source it reads changes (cpp/tests/CMakeLists.txt), empty when all is well.
+TEST(I18n, EveryCatalogHasTheWindowsTextsAndNoOthers) {
+#ifdef VML_I18N_REPORT
+    QFile report(QString::fromUtf8(VML_I18N_REPORT));
+    ASSERT_TRUE(report.open(QIODevice::ReadOnly)) << "no report at " << VML_I18N_REPORT << ": build the tests";
+    const QByteArray problems = report.readAll();
+    EXPECT_TRUE(problems.isEmpty()) << "the catalogs (resources/translations) lack or keep these texts, as "
+                                       "scripts/i18n_catalog.py check lists them:\n"
+                                    << problems.toStdString();
+#else
+    GTEST_SKIP() << "Python 3 was not found when the build was configured: the catalogs are not checked";
+#endif
+}
+
 // Content alignment, step 3: each new sentence, its times filled in, is found among the templates and said in
 // every language, the times kept.
 TEST(I18n, TheAlignmentsSentencesOfPartsAndReleasesAreTranslated) {

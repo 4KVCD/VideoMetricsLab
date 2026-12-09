@@ -2,6 +2,9 @@
 
     python scripts/i18n_catalog.py keys              every key, as JSON
     python scripts/i18n_catalog.py check [CODE ...]  missing and stale keys
+    python scripts/i18n_catalog.py report FILE       every catalog's problems
+                                                     into FILE (empty: none),
+                                                     exit code 0 (the build's)
 
 The keys are the English text of the C++ window's tr("..."), N_("...") and
 ntr("...", "...") calls with literal text (cpp/app), the engine's texts
@@ -11,7 +14,9 @@ cpp/app/i18n.cpp). A catalog,
 resources/translations/<code>.json, holds {"strings": {English:
 translation}, "plurals": {English singular: [forms]}} with as many forms
 as the language's plural rules have (plural_forms, as cpp/app/i18n.cpp's
-plural_index gives them). Run `check` after changing the window's text.
+plural_index gives them). Run `check` after changing the window's text;
+building the window's tests writes the report, and a test of theirs fails
+on any problem in it (I18n.EveryCatalogHasTheWindowsTextsAndNoOthers).
 """
 from __future__ import annotations
 
@@ -30,48 +35,28 @@ TRANSLATIONS_DIR = ROOT / "resources" / "translations"
 
 # ------------------------------------------------------------- C++ sources
 
-def tokens(source: str):
-    """The C++ source's tokens that matter here, comments left out: string
-    literals as ("string", their text), identifiers as ("name", it), and
-    other characters as ("punct", it)."""
-    at, end = 0, len(source)
-    while at < end:
-        c = source[at]
-        if source.startswith("//", at):
-            at = source.find("\n", at)
-            at = end if at < 0 else at
-        elif source.startswith("/*", at):
-            at = source.find("*/", at + 2)
-            at = end if at < 0 else at + 2
-        elif c.isspace():
-            at += 1
-        elif c == "'" and at > 0 and (source[at - 1].isalnum() or source[at - 1] == "_"):
-            at += 1  # a digit separator, as in 10'000
-        elif c == "'":  # a character literal, skipped
-            at += 1
-            while at < end and source[at] != "'":
-                at += 2 if source[at] == "\\" else 1
-            at += 1
-        elif c.isalpha() or c == "_":
-            raw = re.match(r'(?:u8|u|U|L)?R"([^(\s]*)\(', source[at:])
-            prefixed = re.match(r'(?:u8|u|U|L)"', source[at:])
-            if raw:  # R"delimiter( ... )delimiter"
-                start = at + raw.end()
-                close = source.index(")" + raw.group(1) + '"', start)
-                yield "string", source[start:close]
-                at = close + len(raw.group(1)) + 2
-            elif prefixed:
-                at += prefixed.end() - 1  # the literal itself is read next
-            else:
-                word = re.match(r"[A-Za-z_]\w*", source[at:]).group()
-                yield "name", word
-                at += len(word)
-        elif c == '"':
-            text, at = _literal(source, at + 1)
-            yield "string", text
-        else:
-            yield "punct", c
-            at += 1
+#: What the scan steps over, so that no name inside it is read as a call
+#: (comments, and string and character literals: a quote after a letter or
+#: a digit is a digit separator, as in 10'000), and the names that may
+#: translate (_translated says which do). The regex engine finds them in one
+#: pass over a file: reading the sources a character at a time in Python
+#: took seconds. The lookahead, the characters any of them starts with,
+#: lets the engine skip every other position at once (a fourth of the time).
+_SCAN = re.compile(r"""(?=[/"'uULRtNns])(?:
+      //[^\n]*
+    | /\*.*?(?:\*/|\Z)
+    | (?<!\w)(?:u8|[uUL])?R"(?P<delimiter>[^(\s]*)\(.*?\)(?P=delimiter)"
+    | (?<!\w)(?:u8|[uUL])?"(?:[^"\\]|\\.)*"
+    | (?<!\w)'(?:[^'\\]|\\.)*'
+    | (?<!\w)(?P<name>tr|N_|ntr|say|text)(?!\w)
+    )""", re.S | re.X)
+#: A file with none of these has nothing to translate (most of the engine's).
+_CALL = re.compile(r"(?=[tNnsw])(?:(?<!\w)(?:tr|N_|ntr|say)\s*\(|wording\s*\.\s*text)")
+#: Spaces and comments, between a call's name and its literals.
+_GAP = re.compile(r"(?:\s|//[^\n]*|/\*.*?(?:\*/|\Z))*", re.S)
+#: A string literal's start: a raw one whole, its text in "raw"; else up to
+#: its opening quote (_literal reads the rest).
+_LITERAL = re.compile(r'(?:u8|[uUL])?(?:R"(?P<delimiter>[^(\s]*)\((?P<raw>.*?)\)(?P=delimiter)"|")', re.S)
 
 
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'", "a": "\a", "b": "\b",
@@ -112,32 +97,38 @@ def _literal(source: str, at: int) -> tuple[str, int]:
     return out.decode("utf-8", errors="replace"), at + 1
 
 
-def _strings(found: list, at: int) -> tuple[str | None, int]:
-    """The text of the adjacent string literals from token `at`, joined as
-    the compiler joins them, and the token after them; None if there is no
-    literal there."""
+def _strings(source: str, at: int) -> tuple[str | None, int]:
+    """The text of the adjacent string literals from `at` (spaces and
+    comments between them), joined as the compiler joins them, and where
+    they end; None if there is no literal there."""
     parts = []
-    while at < len(found) and found[at][0] == "string":
-        parts.append(found[at][1])
-        at += 1
-    return ("".join(parts) if parts else None), at
+    while True:
+        at = _GAP.match(source, at).end()
+        literal = _LITERAL.match(source, at)
+        if not literal:
+            return ("".join(parts) if parts else None), at
+        if literal["raw"] is not None:
+            parts.append(literal["raw"])
+            at = literal.end()
+        else:
+            text, at = _literal(source, literal.end())
+            parts.append(text)
 
 
-def _translated(found: list, index: int) -> bool:
-    """Whether the name at token `index` is a call that translates its text
-    (or marks it to be translated where it is shown): the window's tr, ntr
-    and N_ by their bare names or as app::tr (not another class's, as
+def _translated(source: str, start: int, name: str) -> bool:
+    """Whether the name at `start` is a call that translates its text (or
+    marks it to be translated where it is shown): the window's tr, ntr and
+    N_ by their bare names or as app::tr (not another class's, as
     QObject::tr, nor a member's); the engine's N_; and the run line's
     Wording (cpp/core/src/run_line.cpp: say and wording.text), which the
     window gives its translation."""
-    value = found[index][1]
-    before = found[index - 1] if index >= 1 else None
-    if value == "text":
-        return index >= 2 and found[index - 2:index] == [("name", "wording"), ("punct", ".")]
-    if value not in {"tr", "N_", "ntr", "say"} or before in {("punct", "."), ("punct", ">")}:
+    before = source[max(0, start - 64):start].rstrip()
+    if name == "text":
+        return re.search(r"(?<!\w)wording\s*\.$", before) is not None
+    if before.endswith((".", ">")):
         return False
-    if before == ("punct", ":") and index >= 2 and found[index - 2] == ("punct", ":"):  # qualified
-        return index >= 3 and found[index - 3] == ("name", "app")
+    if before.endswith("::"):  # qualified
+        return re.search(r"(?<!\w)app\s*::$", before) is not None
     return True
 
 
@@ -147,42 +138,47 @@ def keys(sources: tuple[Path, ...] = SOURCES) -> tuple[set[str], dict[str, str]]
     plurals: dict[str, str] = {}
     files = [path for folder in sources for pattern in ("*.cpp", "*.h") for path in folder.rglob(pattern)]
     for path in sorted(files):
-        found = list(tokens(path.read_text(encoding="utf-8")))
-        for index, (kind, value) in enumerate(found):
-            if kind != "name" or not _translated(found, index):
+        source = path.read_text(encoding="utf-8")
+        if not _CALL.search(source):
+            continue
+        for found in _SCAN.finditer(source):
+            name = found["name"]
+            if name is None or not _translated(source, found.start(), name):
                 continue
-            if index + 1 >= len(found) or found[index + 1] != ("punct", "("):
+            at = _GAP.match(source, found.end()).end()
+            if not source.startswith("(", at):
                 continue
-            first, after = _strings(found, index + 2)
+            first, after = _strings(source, at + 1)
             if first is None:
                 continue  # text that is not a literal, or the declaration
-            if value == "ntr":
-                if after < len(found) and found[after] == ("punct", ","):
-                    second, _ = _strings(found, after + 1)
-                    if second is not None:
-                        plurals[first] = second
-            else:
+            if name != "ntr":
                 strings.add(first)
+                continue
+            after = _GAP.match(source, after).end()
+            if source.startswith(",", after):
+                second, _ = _strings(source, after + 1)
+                if second is not None:
+                    plurals[first] = second
     return strings, plurals
 
 
 def templates() -> list[str]:
     """The engine's message shapes the window translates: the templates array
     in cpp/app/i18n.cpp."""
-    found = list(tokens(I18N.read_text(encoding="utf-8")))
-    for index in range(len(found) - 2):
-        if found[index] == ("name", "templates") and found[index + 1:index + 3] == [("punct", "["),
-                                                                                   ("punct", "]")]:
-            shapes, at = [], index + 3
-            while found[at] != ("punct", "}"):
-                text, after = _strings(found, at)
-                if text is None:
-                    at += 1
-                else:
-                    shapes.append(text)
-                    at = after
+    source = I18N.read_text(encoding="utf-8")
+    start = re.search(r"(?<!\w)templates\s*\[\s*\]\s*=\s*\{", source)
+    if not start:
+        raise RuntimeError("cpp/app/i18n.cpp has no templates array")
+    shapes, at = [], start.end()
+    while True:
+        text, at = _strings(source, at)
+        if text is not None:
+            shapes.append(text)
+        if source.startswith("}", at):
             return shapes
-    raise RuntimeError("cpp/app/i18n.cpp has no templates array")
+        if not source.startswith(",", at):
+            raise RuntimeError(f"cpp/app/i18n.cpp's templates array holds more than text, at {source[at:at + 40]!r}")
+        at += 1
 
 
 def languages() -> list[str]:
@@ -207,6 +203,8 @@ def plural_forms(code: str) -> int:
 
 def fields(text: str) -> list[tuple[str, str]]:
     """The {placeholders} of a text, with their format specs, in a stable order."""
+    if "{" not in text and "}" not in text:
+        return []  # most texts, at once (it is asked for each text of each catalog)
     return sorted((name, spec) for _literal, name, spec, _conversion in string.Formatter().parse(text)
                   if name is not None)
 
@@ -239,8 +237,19 @@ def problems(code: str, catalog: dict, expected: tuple[set[str], dict[str, str]]
     return found
 
 
+def catalog_problems(codes: list[str], expected: tuple[set[str], dict[str, str]]) -> dict[str, list[str]]:
+    """Each catalog's problems, by its language's code."""
+    found = {}
+    for code in codes:
+        path = TRANSLATIONS_DIR / f"{code}.json"
+        found[code] = (problems(code, json.loads(path.read_text(encoding="utf-8")), expected) if path.is_file()
+                       else ["no catalog"])
+    return found
+
+
 def main(argv: list[str]) -> int:
-    """Prints the keys, or checks every catalog; returns the exit code."""
+    """Prints the keys, checks the catalogs or writes the report; returns
+    the exit code."""
     sys.stdout.reconfigure(encoding="utf-8")  # the texts, whatever the console's code page
     expected = keys()
     if argv[:1] == ["keys"]:
@@ -248,19 +257,20 @@ def main(argv: list[str]) -> int:
         print(json.dumps({"strings": sorted(strings), "plurals": dict(sorted(plurals.items()))},
                          ensure_ascii=False, indent=1))
         return 0
-    codes = argv[1:] or [code for code in languages() if code != "en"]
+    every_code = [code for code in languages() if code != "en"]
+    if argv[:1] == ["report"] and len(argv) == 2:
+        # The build's (cpp/tests/CMakeLists.txt): it goes on whatever the
+        # catalogs lack, and the window's tests fail on a report not empty.
+        found = catalog_problems(every_code, expected)
+        Path(argv[1]).write_text("".join(f"{code}: {line}\n" for code, lines in found.items() for line in lines),
+                                 encoding="utf-8")
+        return 0
     status = 0
-    for code in codes:
-        path = TRANSLATIONS_DIR / f"{code}.json"
-        if not path.is_file():
-            print(f"{code}: no catalog")
-            status = 1
-            continue
-        found = problems(code, json.loads(path.read_text(encoding="utf-8")), expected)
-        print(f"{code}: {'OK' if not found else f'{len(found)} problems'}")
-        for line in found:
+    for code, lines in catalog_problems(argv[1:] or every_code, expected).items():
+        print(f"{code}: {'OK' if not lines else f'{len(lines)} problems'}")
+        for line in lines:
             print("   ", line)
-        status |= bool(found)
+        status |= bool(lines)
     return status
 
 
