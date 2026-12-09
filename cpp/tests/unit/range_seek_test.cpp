@@ -160,7 +160,9 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
     info.fps = 24000.0 / 1001;
     std::error_code ignored;
     const RangeProofFile as_read{file, std::filesystem::file_size(file, ignored),
-                                 std::filesystem::last_write_time(file, ignored).time_since_epoch().count(), "hevc",
+                                 static_cast<long long>(
+                                     std::filesystem::last_write_time(file, ignored).time_since_epoch().count()),
+                                 "hevc",
                                  film};
     RangeProofs made;
     made.grids.push_back({as_read, false, 20000, std::pair(42LL, milliseconds)});
