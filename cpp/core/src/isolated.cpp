@@ -601,6 +601,8 @@ void warm_up(ChildWarmUp what) {
         } catch (const std::exception&) {
         }
     }
+    // Whatever the task: a CPU pass may decode with VideoToolbox too. Nothing off a Mac (hardware_decoding.h).
+    warm_video_toolbox();
 }
 
 int run_task(std::string_view task, const std::filesystem::path& request_file);
