@@ -23,6 +23,7 @@
 #include <variant>
 
 #include "bitrate_panel.h"
+#include "ffmpeg_presence.h"
 #include "file_writes.h"
 #include "click_twice.h"
 #include "title_bar.h"
@@ -533,7 +534,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
     try {
         PairSetup setup = pair_setup(*rows_.reference(), info, options_for_metrics(std::move(options), metric_keys),
-                                     tools_status_.ffmpeg.path);
+                                     ffmpeg_->tools().ffmpeg.path);
         // Answered before the run (wait_for_gpu_checks): no probe waited for here.
         return pair_job(*rows_.reference(), info, std::move(setup), metric_keys, backends, row_data.cvvdp,
                         row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
@@ -1713,9 +1714,9 @@ void MainWindow::complete_run_record() {
 }
 
 MachineFacts MainWindow::current_machine() const {
-    return this_machine(tools_status_.ffmpeg.path,
-                        tools_status_.ffmpeg.path.empty() ? "unknown" : format_version(tools_status_.ffmpeg.version),
-                        tools_status_.ffmpeg.build);
+    return this_machine(ffmpeg_->tools().ffmpeg.path,
+                        ffmpeg_->tools().ffmpeg.path.empty() ? "unknown" : format_version(ffmpeg_->tools().ffmpeg.version),
+                        ffmpeg_->tools().ffmpeg.build);
 }
 
 void MainWindow::on_run_ended() {

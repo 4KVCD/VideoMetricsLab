@@ -3,6 +3,7 @@
 
 #include "export_indicator.h"
 #include "exports.h"
+#include "ffmpeg_presence.h"
 #include "i18n.h"
 #include "results_export.h"
 #include "window_helpers.h"
@@ -53,7 +54,7 @@ std::filesystem::path MainWindow::BitrateHost::store_folder() const { return win
 
 // ----------------------------------------------------------- Video Compare
 
-std::string MainWindow::FrameCompareHost::ffmpeg() const { return window_.tools_status_.ffmpeg.path; }
+std::string MainWindow::FrameCompareHost::ffmpeg() const { return window_.ffmpeg_->tools().ffmpeg.path; }
 
 QString MainWindow::FrameCompareHost::export_folder() const { return window_.dialogs_.export_folder(); }
 
@@ -108,7 +109,7 @@ bool MainWindow::SavedResultsHost::videos_would_use(const SavedComparison& saved
 
 // ----------------------------------------------------------------- Settings
 
-ToolsStatus MainWindow::SettingsHost::tools() const { return window_.tools_status_; }
+ToolsStatus MainWindow::SettingsHost::tools() const { return window_.ffmpeg_->tools(); }
 
 void MainWindow::SettingsHost::notify(const QString& text, ExportIndicator::Note kind, const QString& from) {
     window_.export_indicator_->show_note(text, kind, {}, from);

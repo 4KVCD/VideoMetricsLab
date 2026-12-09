@@ -27,6 +27,7 @@ add_library(vml_app STATIC
     export_indicator.cpp
     export_panel.cpp
     ffmpeg_download_dialog.cpp
+    ffmpeg_presence.cpp
     export_queue.cpp
     exports.cpp
     file_checks.cpp

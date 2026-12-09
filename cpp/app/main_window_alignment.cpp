@@ -22,6 +22,7 @@
 #include "callout.h"
 #include "table_widgets.h"
 #include "vml/frame_range.h"
+#include "ffmpeg_presence.h"
 #include "formatting.h"
 #include "i18n.h"
 #include "main_window.h"
@@ -211,8 +212,8 @@ void MainWindow::start_alignment_check(const std::shared_ptr<RowData>& row_data)
         return;  // every way in (restart_stopped_alignments too): nothing new starts as the window goes
     }
     PairAlignmentRequest request;
-    request.ffmpeg = tools_status_.ffmpeg.path;
-    request.ffprobe = tools_status_.ffprobe.path;
+    request.ffmpeg = ffmpeg_->tools().ffmpeg.path;
+    request.ffprobe = ffmpeg_->tools().ffprobe.path;
     request.reference = *rows_.reference();
     request.test = *row_data->video_info;
     request.crops = row_data->options.crop_choice();

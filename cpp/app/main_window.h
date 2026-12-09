@@ -93,7 +93,7 @@ class ClickTwice;
 class ElidedLabel;
 class WarningNote;
 class CvvdpDisplayDialog;
-class FfmpegDownload;
+class FfmpegPresence;
 class FfmpegSetupDialog;
 class FileWrites;
 class StreamRecords;
@@ -247,7 +247,7 @@ public:
     // With the settings the program read as it started (main.cpp), so that
     // they are read once, and the process's Session (session.h), which must
     // outlive the window. `tools_checked`: check_tools of those settings,
-    // begun as the program started, the start's check (check_ffmpeg).
+    // begun as the program started, the start's check (FfmpegPresence).
     MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked = {});
     // Stops the videos still being read, whose answers are then dropped
     // (tasks_), and ends a run, waiting for it: a thread must not outlive
@@ -299,9 +299,9 @@ private:
 
     // ------------------------------------------------------------ the window
     void build_ui();
-    // build_ui's parts, in the order it calls them: the FFmpeg banner's row
-    // and the status line, laid out in `root`, then each tab's page.
-    void build_banner_row(QVBoxLayout* root);
+    // build_ui's parts, in the order it calls them: the status line, laid
+    // out in `root` under FFmpeg's banner row (FfmpegPresence), then each
+    // tab's page.
     void build_status_row(QVBoxLayout* root);
     void build_videos_tab();
     void build_graph_tab();
@@ -461,19 +461,6 @@ private:
     // Once the window is next idle, Done or Cancelled is Ready again if the
     // ticks have changed since the run ended.
     void check_ticks_soon();
-
-    // ------------------------------------------------------ FFmpeg's presence
-    bool check_ffmpeg(bool prompt);
-    // The tools found (tools_status_), for the Session's services, and
-    // where new videos decode on the GPU, its decoders asked in the
-    // background, so that a run's plan does not wait for them.
-    void use_tools(const ToolsStatus& status);
-    bool on_locate_ffmpeg();
-    // Downloads FFmpeg into the app's own folder and uses it (Windows).
-    void on_download_ffmpeg();
-    void on_ffmpeg_downloaded(const std::filesystem::path& folder);
-    // Hides the FFmpeg banner and says which ffmpeg is used now.
-    void ffmpeg_found(const ToolsStatus& status, const std::filesystem::path& directory);
 
     // ------------------------------------------------------------ the source
     void on_browse_source();
@@ -1080,7 +1067,7 @@ private:
     Settings saved_settings_;  // as settings.json holds them (settings_changed)
     // The process's (session.h): the saved scores' services, set up from
     // settings_ as they change (use_saved_scores, recognise_test_remuxes)
-    // and from the FFmpeg found (use_tools).
+    // and from the FFmpeg found (FfmpegPresence).
     Session& session_;
     // The Videos list's rows, in the table's order, and the reference.
     RowsModel rows_;
@@ -1181,6 +1168,8 @@ private:
     // The other dialogs that wait for the user, which the tests answer in
     // the user's place.
     Dialogs dialogs_;
+    // FFmpeg's presence: the tools used, the banner and FFmpeg's setup.
+    std::unique_ptr<FfmpegPresence> ffmpeg_;
 
     // The lookups of saved scores under way, and which answers still apply
     // (they were for the reference and settings when asked). The stream
@@ -1231,18 +1220,6 @@ private:
     // Seconds on a steady clock; a clock of their own in the tests.
     std::function<double()> clock_;
 
-    QFrame* ffmpeg_banner_box_ = nullptr;  // the banner: the warning glyph and ffmpeg_banner_
-    QLabel* ffmpeg_banner_ = nullptr;
-    QPushButton* locate_ffmpeg_button_ = nullptr;
-    QPushButton* download_ffmpeg_button_ = nullptr;  // Windows only
-    FfmpegDownload* ffmpeg_download_ = nullptr;  // while one runs
-    // FFmpeg's setup while it is open: the one dialog for an ffmpeg the app
-    // can't use, where what goes wrong on the way is said (issue #239).
-    QPointer<FfmpegSetupDialog> ffmpeg_setup_;
-    // Opens it (or keeps it open), `problem` on its line; empty: none.
-    void open_ffmpeg_setup(const QString& problem = {});
-    // What it says is wrong, from tools_status_.
-    QString ffmpeg_setup_text(const ToolsStatus& status) const;
     QuietTabWidget* tabs_ = nullptr;
     int shown_tab_ = tab_videos;  // the tab open before on_tab_changed's (the window opens on Videos)
     QGroupBox* files_box_ = nullptr;
@@ -1312,16 +1289,12 @@ private:
     // the line beside the buttons that says it will start (wait_for_reads).
     bool run_waits_for_reads_ = false;
     WaitingNote* reads_note_ = nullptr;
-    // The Settings tab, and the latest check of FFmpeg, which it shows.
+    // Saved Results, and the Settings tab.
     SavedResultsPanel* saved_results_panel_ = nullptr;
     // Built when first wanted (settings_panel()): nullptr until then. What
     // only shows the settings in it waits, as building it reads them.
     SettingsPanel* settings_panel_ = nullptr;
     ScrollingPage* settings_page_ = nullptr;
-    ToolsStatus tools_status_;
-    // The start's check of the tools, begun before the window (main.cpp);
-    // taken by the first check_ffmpeg, which then asks afresh.
-    std::future<ToolsStatus> tools_checked_;
     // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
     // The tab bar's right end (build_tab_corner).

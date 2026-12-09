@@ -31,6 +31,7 @@
 #include <variant>
 
 #include "app_dialog.h"
+#include "ffmpeg_presence.h"
 #include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
@@ -752,8 +753,8 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         row_data.video_info = info;
         // Whether its packets repeat timestamps, asked now off this thread, so that Video Compare knows before it
         // first plays it (its native player counts such a file's frames).
-        if (!info->is_raw_stream() && !timestamps_repeat_known(info->path) && !tools_status_.ffprobe.path.empty()) {
-            (void)QtConcurrent::run([ffprobe = tools_status_.ffprobe.path, path = info->path] {
+        if (!info->is_raw_stream() && !timestamps_repeat_known(info->path) && !ffmpeg_->tools().ffprobe.path.empty()) {
+            (void)QtConcurrent::run([ffprobe = ffmpeg_->tools().ffprobe.path, path = info->path] {
                 timestamps_repeat_early(ffprobe, path);
             });
         }
@@ -1087,7 +1088,7 @@ void MainWindow::detect_bars_ahead() {
     // Black bars are Auto, and the reference where any video's (or the
     // Options' default) detect them. Black bars Off or set by hand detect
     // nothing.
-    if (tools_status_.ffmpeg.path.empty()) {
+    if (ffmpeg_->tools().ffmpeg.path.empty()) {
         return;  // no FFmpeg found: a run cannot start either
     }
     std::vector<VideoInfo> wanted;
@@ -1102,7 +1103,7 @@ void MainWindow::detect_bars_ahead() {
     if (reference_wanted && rows_.reference()) {
         wanted.insert(wanted.begin(), *rows_.reference());
     }
-    bars_ahead_.detect(tools_status_.ffmpeg.path, wanted, default_options_.scale_algorithm);
+    bars_ahead_.detect(ffmpeg_->tools().ffmpeg.path, wanted, default_options_.scale_algorithm);
 }
 
 void MainWindow::on_rate_estimated(const RateEstimated& estimated) {

@@ -25,7 +25,6 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
-#include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
 #include <chrono>
@@ -39,8 +38,7 @@
 #include "export_queue.h"
 #include "exports.h"
 #include "cvvdp_display_dialog.h"
-#include "ffmpeg_download_dialog.h"
-#include "ffmpeg_setup_dialog.h"
+#include "ffmpeg_presence.h"
 #include "file_writes.h"
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
@@ -67,7 +65,6 @@
 #include "vml/hardware_decoding.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
-#include "vml/python_text.h"
 #include "vml/platform/system.h"
 #include "vml/segment_profiles.h"
 #include "vml/vship.h"
@@ -132,40 +129,6 @@ void fit_on_its_screen(QWidget& window) {
     const QRect fitted = fit_inside(window.geometry(), screen->availableGeometry());
     window.resize(fitted.size());
     window.move(fitted.topLeft());
-}
-
-// What is wrong with FFmpeg, one text each.
-QStringList tool_problems(const ToolsStatus& status) {
-    QStringList problems;
-    for (const std::string& problem : status.problems()) {
-        problems.append(QString::fromStdString(problem));
-    }
-    return problems;
-}
-
-// FFmpeg's version and the GPUs found, for this session's log, from the
-// checks made at the start (the Python app's log_tools).
-void log_tools(const ToolsStatus& status, const std::vector<GpuVendor>& gpus) {
-    const app_log::Logger main_logger("vml.main");
-    if (status.ok()) {
-        main_logger.info("FFmpeg " + format_version(status.ffmpeg.version) + ": " + status.ffmpeg.path);
-    } else {
-        for (const std::string& problem : status.problems()) {
-            main_logger.warning("FFmpeg: " + problem);
-        }
-    }
-    // Only where the system lists its GPUs: on macOS and Linux the list is
-    // empty whatever the GPU, which is not "none detected"; the GPU metrics'
-    // own lines name the GPU there.
-    if (!platform::lists_gpus()) {
-        return;
-    }
-    std::vector<std::string_view> names;
-    for (const GpuVendor vendor : gpus) {
-        names.push_back(vendor_label(vendor));
-    }
-    const std::string vendors = join(names, ", ");
-    main_logger.info("GPUs: " + (vendors.empty() ? std::string("none detected") : vendors));
 }
 
 }  // namespace
@@ -246,8 +209,7 @@ const MetricColumn* metric_column_of(int column) {
 // ======================================================================= window
 
 MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked)
-    : settings_(std::move(settings)), saved_settings_(settings_), session_(session),
-      tools_checked_(std::move(tools_checked)) {
+    : settings_(std::move(settings)), saved_settings_(settings_), session_(session) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
@@ -307,6 +269,23 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         notify_failed(app::tr("Could not {description}: {error}", {{"description", description}, {"error", error}}));
     });
 
+    // FFmpeg's presence: its banner is built with the window, and the
+    // start's check made once the window is.
+    ffmpeg_ = std::make_unique<FfmpegPresence>(
+        FfmpegPresence::Window{
+            .window = *this,
+            .settings = settings_,
+            .session = session_,
+            .dialogs = dialogs_,
+            .gpu_vendors = detected_gpu_vendors_,
+            .built_settings_panel = [this] { return settings_panel_; },
+            .save_settings_file = [this] { return save_settings_file(); },
+            .show_status = [this](const QString& text) { show_status(text); },
+            .notify_done = [this](const QString& text) { notify_done(text); },
+            .notify_info = [this](const QString& text) { notify_info(text); },
+        },
+        std::move(tools_checked));
+
     // Before the window is built: building it may already change the videos.
     open_videos_timer_ = new QTimer(this);
     open_videos_timer_->setSingleShot(true);
@@ -330,7 +309,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     // Light or dark changed (Settings, or Windows when following it).
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { theme_changed(); });
     use_saved_scores_settings();
-    check_ffmpeg(true);  // the start's check: both tools present, ffmpeg new enough
+    ffmpeg_->check(true);  // the start's check: both tools present, ffmpeg new enough
     // The rows say which metrics can be calculated here (CVVDP needs a GPU
     // Vship can use) without waiting for the GPU check that starts with the
     // app (window_helpers.h), and are brought up to date when it finishes:
@@ -339,7 +318,7 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         QMetaObject::invokeMethod(this, [this] { on_vship_checked(); }, Qt::QueuedConnection);
     });
     // The saved scores' lookups (restore_open_videos' first of them) know a
-    // remuxed reference from the start: check_ffmpeg, above, gave them the
+    // remuxed reference from the start: the check, above, gave them the
     // tools Settings name now.
     restore_open_videos();
     on_table_selection_changed();
@@ -927,7 +906,7 @@ void MainWindow::build_ui() {
     setCentralWidget(central);
     auto* root = new QVBoxLayout(central);
 
-    build_banner_row(root);
+    ffmpeg_->build_banner_row(root);
 
     // Tabs, not separate windows. Each tab but Video Compare scrolls when the
     // window is too small for it (ScrollingPage).
@@ -974,40 +953,6 @@ void MainWindow::build_ui() {
             },
     });
     add_dev_tools();
-}
-
-void MainWindow::build_banner_row(QVBoxLayout* root) {
-    // The FFmpeg warning and its button, in one row.
-    auto* banner_row = new QHBoxLayout;
-    // The banner a box with the app's warning glyph and the text in it (the
-    // box's colours by its name: a sheet without a selector is a tooltip's
-    // and every child's too).
-    ffmpeg_banner_box_ = new QFrame;
-    ffmpeg_banner_box_->setObjectName("ffmpegBanner");
-    theme::style(ffmpeg_banner_box_, "#ffmpegBanner { background: {banner_background}; "
-                                     "border: 1px solid {banner_border}; }");
-    auto* banner_layout = new QHBoxLayout(ffmpeg_banner_box_);
-    banner_layout->setContentsMargins(6, 6, 6, 6);
-    banner_layout->setSpacing(6);
-    banner_layout->addWidget(new WarningGlyph, 0, Qt::AlignTop);
-    ffmpeg_banner_ = new QLabel;
-    ffmpeg_banner_->setObjectName("ffmpegBannerText");
-    theme::style(ffmpeg_banner_, "#ffmpegBannerText { color: {banner_text}; background: transparent; }");
-    ffmpeg_banner_->setWordWrap(true);
-    banner_layout->addWidget(ffmpeg_banner_, 1);
-    ffmpeg_banner_box_->setVisible(false);
-    locate_ffmpeg_button_ = new QPushButton(app::with_program_names(app::tr("Locate ffmpeg.exe")));
-    connect(locate_ffmpeg_button_, &QPushButton::clicked, this, [this] { on_locate_ffmpeg(); });
-    locate_ffmpeg_button_->setVisible(false);
-    banner_row->addWidget(ffmpeg_banner_box_, 1);
-#ifdef _WIN32
-    download_ffmpeg_button_ = new QPushButton(app::tr("Download FFmpeg"));
-    connect(download_ffmpeg_button_, &QPushButton::clicked, this, [this] { on_download_ffmpeg(); });
-    download_ffmpeg_button_->setVisible(false);
-    banner_row->addWidget(download_ffmpeg_button_);
-#endif
-    banner_row->addWidget(locate_ffmpeg_button_);
-    root->addLayout(banner_row);
 }
 
 void MainWindow::build_status_row(QVBoxLayout* root) {
@@ -1303,7 +1248,7 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::defaults_changed, this, [this] { on_default_settings_changed(); });
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
             &FrameComparePanel::set_decoded_videos);
-    connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
+    connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, ffmpeg_.get(), [this] { ffmpeg_->check(false); });
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, shortcuts_.get(),
             [this] { shortcuts_->show_list(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, shortcuts_.get(),
@@ -2027,226 +1972,6 @@ void MainWindow::follow_reference_cvvdp() {
     if (!panel_target_rows_.empty()) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
-}
-
-// ------------------------------------------------------- FFmpeg's presence
-
-void MainWindow::use_tools(const ToolsStatus& status) {
-    tools_status_ = status;
-    // A remuxed or moved reference, and a remuxed test video, keep their
-    // saved scores (file_fingerprint.h).
-    session_.use_tools(status.ffmpeg.path, status.ffprobe.path);
-    if (status.ok() && settings_.default_gpu_decode) {
-        (void)QtConcurrent::run([ffmpeg = status.ffmpeg.path] { DecodingCapabilities::remembered(ffmpeg); });
-    }
-}
-
-bool MainWindow::check_ffmpeg(bool prompt) {
-    // Both tools must run, and ffmpeg be new enough. At the start (prompt),
-    // a file picker to point at ffmpeg.exe is offered rather than only a
-    // banner.
-    const ToolsStatus status = tools_checked_.valid() ? tools_checked_.get() : check_tools(settings_);
-    use_tools(status);
-    if (prompt) {
-        log_tools(status, detected_gpu_vendors_);
-    }
-    if (status.ok()) {
-        ffmpeg_banner_box_->setVisible(false);
-        locate_ffmpeg_button_->setVisible(false);
-        if (download_ffmpeg_button_ != nullptr) {
-            download_ffmpeg_button_->setVisible(false);
-        }
-        if (ffmpeg_setup_ != nullptr) {
-            ffmpeg_setup_->accept();  // Settings' folder made it usable
-        }
-        return true;
-    }
-    const QStringList problems = tool_problems(status);
-#ifdef __APPLE__
-    // The formula with zscale, which plain ffmpeg lacks (missing_zscale_text).
-    const QString install = app::tr("  Install it with Homebrew: brew install ffmpeg-full.");
-#else
-    const QString install;
-#endif
-#ifdef _WIN32
-    const QString click = app::tr("  Click \"Download FFmpeg\" to get it, or \"Locate ffmpeg.exe\" to point at it.");
-    download_ffmpeg_button_->setVisible(true);
-#else
-    const QString click = app::with_program_names(app::tr("  Click \"Locate ffmpeg.exe\" to point at it."));
-#endif
-    ffmpeg_banner_->setText(problems.join("  ") + install + click);
-    ffmpeg_banner_box_->setVisible(true);
-    locate_ffmpeg_button_->setVisible(true);
-    if (ffmpeg_setup_ != nullptr) {
-        ffmpeg_setup_->set_text(ffmpeg_setup_text(tools_status_));  // looked at again: what it says is wrong now
-    }
-    // A run with no screen (the tests) has nobody to answer a dialog.
-    if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
-        return false;
-    }
-    open_ffmpeg_setup();
-    return false;
-}
-
-QString MainWindow::ffmpeg_setup_text(const ToolsStatus& status) const {
-    const QStringList problems = tool_problems(status);
-    const QString found_where = app::tr("\n\nFFmpeg was looked for at:\n  {path}", {{"path", status.ffmpeg.path}}) +
-                                app::tr("\nffprobe at:\n  {path}", {{"path", status.ffprobe.path}});
-#ifdef _WIN32
-    return problems.join("\n") + found_where +
-           app::tr("\n\nVideoMetricsLab can download FFmpeg for you (about 200 MB, from the FFmpeg-Builds project on "
-                   "GitHub), or you can point it at an ffmpeg.exe you already have.");
-#elif defined(__APPLE__)
-    return problems.join("\n") + app::tr("  Install it with Homebrew: brew install ffmpeg-full.") + found_where;
-#else
-    return problems.join("\n") + found_where;
-#endif
-}
-
-void MainWindow::open_ffmpeg_setup(const QString& problem) {
-    // Not waited for: a download's progress and the file pickers come over
-    // it, and what they find is said on its line.
-    if (ffmpeg_setup_ == nullptr) {
-        ffmpeg_setup_ = new FfmpegSetupDialog(this, ffmpeg_setup_text(tools_status_));
-        ffmpeg_setup_->setAttribute(Qt::WA_DeleteOnClose);
-        connect(ffmpeg_setup_, &FfmpegSetupDialog::download_requested, this, [this] { on_download_ffmpeg(); });
-        connect(ffmpeg_setup_, &FfmpegSetupDialog::locate_requested, this, [this] { on_locate_ffmpeg(); });
-    }
-    ffmpeg_setup_->set_busy(ffmpeg_download_ != nullptr);
-    ffmpeg_setup_->show_problem(problem);
-    if (!ffmpeg_setup_->isVisible()) {
-        ffmpeg_setup_->open();
-    }
-    ffmpeg_setup_->raise();
-}
-
-void MainWindow::on_download_ffmpeg() {
-#ifdef _WIN32
-    if (ffmpeg_download_ != nullptr) {
-        return;  // one is running
-    }
-    ffmpeg_download_ = new FfmpegDownload(downloaded_ffmpeg_folder(), this);
-    const auto finished = [this] {
-        ffmpeg_download_->deleteLater();
-        ffmpeg_download_ = nullptr;
-        if (ffmpeg_setup_ != nullptr) {
-            ffmpeg_setup_->set_busy(false);
-        }
-    };
-    if (ffmpeg_setup_ != nullptr) {
-        ffmpeg_setup_->show_problem({});  // a new try
-        ffmpeg_setup_->set_busy(true);
-    }
-    connect(ffmpeg_download_, &FfmpegDownload::downloaded, this, [this, finished](const QString& folder) {
-        finished();
-        on_ffmpeg_downloaded(path_of(folder));
-    });
-    connect(ffmpeg_download_, &FfmpegDownload::failed, this, [this, finished](const QString& message) {
-        finished();
-        open_ffmpeg_setup(app::tr("FFmpeg download failed") + ": " + message);
-    });
-    connect(ffmpeg_download_, &FfmpegDownload::cancelled, this, [this, finished] {
-        finished();
-        notify_info(app::tr("FFmpeg download canceled"));
-    });
-    ffmpeg_download_->start();
-#endif
-}
-
-void MainWindow::on_ffmpeg_downloaded(const std::filesystem::path& folder) {
-    // Checked before it is kept: a download that does not run leaves the
-    // setting as it was.
-    Settings trial = settings_;
-    trial.ffmpeg_dir = platform::path_text(folder);
-    const ToolsStatus status = check_tools(trial);
-    if (!status.ok()) {
-        // Said in the setup, which stays open to try another way.
-        open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
-        // Of no use, and the app's own: not left for the next start.
-        std::error_code error;
-        std::filesystem::remove(folder / "ffmpeg.exe", error);
-        std::filesystem::remove(folder / "ffprobe.exe", error);
-        return;
-    }
-    settings_.ffmpeg_dir = trial.ffmpeg_dir;
-    if (settings_panel_ != nullptr) {
-        settings_panel_->show_ffmpeg_folder(QString::fromStdString(settings_.ffmpeg_dir));
-    }
-    use_tools(status);
-    log_tools(status, detected_gpu_vendors_);
-    ffmpeg_found(status, folder);
-    if (const std::optional<std::string> problem = save_settings_file()) {
-        show_status(tr_message(QString::fromStdString(*problem)));  // used until the app closes
-    }
-}
-
-void MainWindow::ffmpeg_found(const ToolsStatus& status, const std::filesystem::path& directory) {
-    if (ffmpeg_setup_ != nullptr) {
-        ffmpeg_setup_->accept();  // done with: FFmpeg is usable
-    }
-    ffmpeg_banner_box_->setVisible(false);
-    locate_ffmpeg_button_->setVisible(false);
-    if (download_ffmpeg_button_ != nullptr) {
-        download_ffmpeg_button_->setVisible(false);
-    }
-    notify_done(app::tr("Using FFmpeg {version} from {directory}",
-                        {{"version", format_version(status.ffmpeg.version)}, {"directory", text_of(directory)}}));
-}
-
-bool MainWindow::on_locate_ffmpeg() {
-    // Asks for ffmpeg.exe itself, not its folder, which a file picker makes
-    // clearer; then looks for ffprobe beside it.
-#ifdef _WIN32
-    const QString ffmpeg_exe = "ffmpeg.exe";
-    const QString ffprobe_exe = "ffprobe.exe";
-#else
-    const QString ffmpeg_exe = "ffmpeg";
-    const QString ffprobe_exe = "ffprobe";
-#endif
-    const QString chosen = dialogs_.open_file_at(
-        app::tr("Select {ffmpeg_exe}", {{"ffmpeg_exe", ffmpeg_exe}}), QString(),
-        app::tr("{ffmpeg_exe} ({ffmpeg_exe});;All files (*)", {{"ffmpeg_exe", ffmpeg_exe}}));
-    if (chosen.isEmpty()) {
-        return false;
-    }
-    const std::filesystem::path directory = path_of(chosen).parent_path();
-    std::error_code error;
-    if (!std::filesystem::is_regular_file(directory / platform::path_from_text(ffprobe_exe.toStdString()), error)) {
-        // Said in the setup, the picker for ffprobe opening over it.
-        open_ffmpeg_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. "
-                                  "Select {ffprobe_exe} as well (it normally ships in the same folder).",
-                                  {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
-        const QString probe_chosen = dialogs_.open_file_at(
-            app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),
-            app::tr("{ffprobe_exe} ({ffprobe_exe});;All files (*)", {{"ffprobe_exe", ffprobe_exe}}));
-        if (probe_chosen.isEmpty()) {
-            return false;
-        }
-        if (!same_path(path_of(probe_chosen).parent_path(), directory)) {
-            open_ffmpeg_setup(app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for "
-                                      "VideoMetricsLab to find both.",
-                                      {{"ffmpeg_exe", ffmpeg_exe}, {"ffprobe_exe", ffprobe_exe}}));
-            return false;
-        }
-    }
-    // Kept as the Settings tab's folder: the one place it is kept.
-    settings_.ffmpeg_dir = platform::path_text(directory);
-    if (settings_panel_ != nullptr) {
-        settings_panel_->show_ffmpeg_folder(QString::fromStdString(settings_.ffmpeg_dir));
-    }
-    if (const std::optional<std::string> problem = save_settings_file()) {
-        show_status(tr_message(QString::fromStdString(*problem)));
-        return false;
-    }
-    const ToolsStatus status = check_tools(settings_);
-    use_tools(status);
-    if (!status.ok()) {
-        check_ffmpeg(false);  // the banner, and the setup's text, as they are now
-        open_ffmpeg_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
-        return false;
-    }
-    ffmpeg_found(status, directory);
-    return true;
 }
 
 }  // namespace vml::app

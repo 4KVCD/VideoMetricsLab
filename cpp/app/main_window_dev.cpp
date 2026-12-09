@@ -8,6 +8,7 @@
 #include <algorithm>
 
 #include "dev_tools.h"
+#include "ffmpeg_presence.h"
 #include "ffmpeg_setup_dialog.h"
 #include "i18n.h"
 #include "main_window.h"
