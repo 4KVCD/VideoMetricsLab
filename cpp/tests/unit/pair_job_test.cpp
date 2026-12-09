@@ -22,8 +22,8 @@ TEST(PairJob, TheOptionsSwitchOnTheMetricsAskedFor) {
     const VmafOptions run = options_for_metrics(options, {"psnr", "ssim", "vmaf_yuv", "vmaf"});
     EXPECT_EQ(run.extra_features, (std::vector<std::string>{"name=psnr", "name=float_ssim"}));
     EXPECT_FALSE(run.metric_enabled("xpsnr"));
-    EXPECT_TRUE(run.compute_vmaf);  // VMAF YUV's "vmaf", asked with it
-    EXPECT_FALSE(options_for_metrics(options, {"psnr"}).compute_vmaf);
+    EXPECT_TRUE(run.switches.on("vmaf"));  // VMAF YUV's "vmaf", asked with it
+    EXPECT_FALSE(options_for_metrics(options, {"psnr"}).switches.on("vmaf"));
 }
 
 // A range that holds none of the frames subsampling scores is refused before

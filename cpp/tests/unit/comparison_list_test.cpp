@@ -84,7 +84,7 @@ TEST(ComparisonList, AnotherDisplayScoresCvvdpAlone) {
     ASSERT_TRUE(other);
     EXPECT_EQ(other->metrics, std::vector<std::string>{"cvvdp"});
     EXPECT_FALSE(other->options.metric_enabled("psnr"));
-    EXPECT_FALSE(other->options.compute_vmaf);
+    EXPECT_FALSE(other->options.switches.on("vmaf"));
     EXPECT_TRUE(other->cvvdp.resize_to_display);
     EXPECT_EQ(other->cvvdp_preset, "TV");
     EXPECT_EQ(other->cvvdp_display_of, std::filesystem::path("test.mkv"));

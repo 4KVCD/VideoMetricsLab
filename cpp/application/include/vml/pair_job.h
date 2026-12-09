@@ -21,7 +21,7 @@ namespace vml {
 
 // The options a run of `metric_keys` calculates with: every FFmpeg-bound
 // metric (metric_definition(key).ffmpeg_binding: the planes, VMAF's
-// compute_vmaf, PSNR, SSIM, ...) on exactly when asked, those libvmaf
+// switch, PSNR, SSIM, ...) on exactly when asked, those libvmaf
 // takes as features listed in `metric_keys` order.
 VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::string>& metric_keys);
 

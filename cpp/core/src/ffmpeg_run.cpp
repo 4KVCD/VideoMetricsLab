@@ -180,7 +180,7 @@ const char* const xpsnr_refusal =
 // them, or nobody does.
 std::map<std::string, std::string> app_only_metrics(const VmafOptions& options, int bit_depth) {
     std::map<std::string, std::string> refused;
-    if (options.compute_xpsnr && !ffmpeg_scores_xpsnr(bit_depth)) {
+    if (options.switches.on("xpsnr") && !ffmpeg_scores_xpsnr(bit_depth)) {
         refused["xpsnr"] = xpsnr_refusal;
     }
     for (const MetricDefinition& metric : metrics()) {
@@ -242,8 +242,8 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
     const TempFolder folder = run_folder(folder_prefix);
     const std::filesystem::path log_path = folder.path() / "vmaf_log.json";
     const std::optional<std::filesystem::path> xpsnr_log_path =
-        options.compute_xpsnr ? std::optional(folder.path() / "xpsnr_log.txt") : std::nullopt;
-    const std::string run_model = model_for_run_folder(options.compute_vmaf ? model : "", folder.path());
+        options.switches.on("xpsnr") ? std::optional(folder.path() / "xpsnr_log.txt") : std::nullopt;
+    const std::string run_model = model_for_run_folder(options.switches.on("vmaf") ? model : "", folder.path());
     if (const std::optional<std::filesystem::path> v1_file = v1_model_file(options)) {
         std::filesystem::copy_file(*v1_file, folder.path() / v1_file->filename(),
                                    std::filesystem::copy_options::overwrite_existing);
@@ -380,13 +380,13 @@ namespace {
 // explicit or custom choice is the user's. VMAF v1's and HDR VMAF's models
 // are resolved into `options` the same way.
 std::string resolve_run_models(VmafOptions& options, int width, int height) {
-    if (options.compute_vmaf_v1) {
+    if (options.switches.on("vmaf_v1")) {
         options.model_v1 = resolve_v1_model(options, width, height);
     }
-    if (options.compute_vmaf_hdr) {
+    if (options.switches.on("vmaf_hdr")) {
         options.model_hdr = resolve_hdr_model(options, width, height);
     }
-    if (!options.compute_vmaf) {
+    if (!options.switches.on("vmaf")) {
         return {};
     }
     return run_vmaf_model(options, width, height);
@@ -590,8 +590,9 @@ GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, in
                      [](const std::string& key) { return is_vmaf_model_key(key); })) {
         return {};
     }
-    GpuModels gpu = scores_on_gpu(options.compute_vmaf, options.compute_vmaf_neg, model, options.vmaf_on_gpu, depth,
-                                  std::pair(width, height), cancel, options.compute_vmaf_v1, options.model_v1);
+    GpuModels gpu =
+        scores_on_gpu(options.switches.on("vmaf"), options.switches.on("vmaf_neg"), model, options.vmaf_on_gpu, depth,
+                      std::pair(width, height), cancel, options.switches.on("vmaf_v1"), options.model_v1);
     if (gpu.size() != requested.size()) {
         gpu.clear();
     }
@@ -660,7 +661,7 @@ ComparisonResult score_pair_once(const RunEnvironment& environment, const VideoI
                                  const CancelToken& cancel,
                                  const std::optional<std::filesystem::path>& result_distorted_path,
                                  const std::optional<EnginePlace>& engine) {
-    if (options.compute_vmaf_yuv || options.compute_vmaf_yuv_y) {
+    if (options.switches.on("vmaf_yuv") || options.switches.on("vmaf_yuv_y")) {
         // Made from VMAF and its U and V by the video's job (JobRun::merged), which asks for those instead.
         throw std::invalid_argument("VMAF YUV and its Y are not scored by a run: they are made from VMAF and "
                                     "its U and V");
@@ -1078,7 +1079,8 @@ ComparisonResult run_resample_test(const RunEnvironment& environment, const Vide
                                    const CancelToken& cancel) {
     // A resolution test makes its test video in FFmpeg's filters, which HDR
     // VMAF's conversion is not part of: it fails alone, the others stand.
-    const bool hdr_refused = std::exchange(options.compute_vmaf_hdr, false);
+    const bool hdr_refused = options.switches.on("vmaf_hdr");
+    options.switches.set("vmaf_hdr", false);
     if (hdr_refused && options.requested_metrics().empty()) {
         throw VmafRunError(hdr_vmaf_in_resolution_tests);
     }

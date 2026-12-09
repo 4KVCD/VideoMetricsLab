@@ -190,7 +190,8 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
                                             std::string* failure = nullptr) {
     logger.info(cpu_run_text(plan));
     const std::vector<std::string> keys = plan_keys(plan);
-    const bool left_to_ffmpeg = options.compute_xpsnr && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end();
+    const bool left_to_ffmpeg =
+        options.switches.on("xpsnr") && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end();
     const bool beside = left_to_ffmpeg && ffmpeg_scores_xpsnr(plan.bit_depth);
     SlowerProgress progress(on_progress, beside ? 2 : 1);
     std::optional<ScoresBeside> xpsnr;
@@ -207,7 +208,7 @@ std::optional<ParsedScores> run_cpu_metrics(const RunFrames& run, const VmafOpti
     }
     VmafOptions scored = options;
     if (left_to_ffmpeg) {
-        scored.compute_xpsnr = false;
+        scored.switches.set("xpsnr", false);
     } else if (keys == std::vector<std::string>{"xpsnr"}) {  // XPSNR alone
         scored.n_subsample = 1;
     }
@@ -462,7 +463,7 @@ bool shares_pass(const RunFrames& run, const GpuPlan& gpu, const GpuPlan& cpu, c
         return false;
     }
     const std::vector<std::string> keys = plan_keys(cpu);
-    if (cpu_options.compute_xpsnr && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end()) {
+    if (cpu_options.switches.on("xpsnr") && std::find(keys.begin(), keys.end(), "xpsnr") == keys.end()) {
         return false;
     }
     return !cpu_metrics_need_every_frame(keys, cpu_options.n_subsample);
@@ -837,10 +838,10 @@ ComparisonResult result_of_pair(const VideoInfo& source, const VideoInfo& distor
     }
     result.model_choice = options.model_choice;
     result.model_v1 = options.model_v1;
-    if (options.compute_vmaf_v1) {
+    if (options.switches.on("vmaf_v1")) {
         result.model_choice_v1 = options.model_choice_v1;
     }
-    if (options.compute_vmaf_hdr) {
+    if (options.switches.on("vmaf_hdr")) {
         result.model_hdr = options.model_hdr;
         result.model_choice_hdr = options.model_choice_hdr;
     }
@@ -860,18 +861,18 @@ RunScores score_run_metrics(const RunFrames& run, const VmafOptions& options, co
                             const ProgressCallback& on_progress, const StatusCallback& on_status) {
     VmafOptions scored = options;
     std::optional<std::string> v1_refusal;
-    if (options.compute_vmaf_v1) {
+    if (options.switches.on("vmaf_v1")) {
         v1_refusal = vmaf_v1_size_refusal(options.model_v1, run.width, run.height);
         if (v1_refusal) {
             logger.error(*v1_refusal);
-            scored.compute_vmaf_v1 = false;
+            scored.switches.set("vmaf_v1", false);
         }
     }
     VmafOptions others = scored;
-    others.compute_vmaf_hdr = false;
+    others.switches.set("vmaf_hdr", false);
     const bool with_others = !others.requested_metrics().empty();
     std::optional<std::variant<GpuPlan, std::string>> hdr;
-    if (scored.compute_vmaf_hdr) {
+    if (scored.switches.on("vmaf_hdr")) {
         hdr = hdr_plan(run, scored);
     }
     std::optional<RunScores> scores;

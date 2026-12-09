@@ -43,6 +43,7 @@ add_executable(vml_tests
     unit/libvmaf_test.cpp
     unit/memory_fit_test.cpp
     unit/metric_cache_test.cpp
+    unit/metric_switches_test.cpp
     unit/metrics_test.cpp
     unit/notifications_test.cpp
     unit/number_format_test.cpp

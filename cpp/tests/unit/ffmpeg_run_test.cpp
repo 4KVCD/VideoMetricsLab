@@ -83,11 +83,12 @@ HardwareDecoding plan_named(const std::string& name) {
 
 VmafOptions options_named(const std::string& choice, const std::string& setting) {
     VmafOptions options;
-    options.compute_vmaf = choice != "psnr, xpsnr" && choice != "xpsnr" && choice != "neg alone";
-    options.compute_vmaf_neg = choice == "vmaf, neg" || choice == "all" || choice == "neg alone";
-    options.compute_xpsnr = choice == "vmaf, xpsnr" || choice == "all" || choice == "psnr, xpsnr" || choice == "xpsnr";
+    options.switches.set("vmaf", choice != "psnr, xpsnr" && choice != "xpsnr" && choice != "neg alone");
+    options.switches.set("vmaf_neg", choice == "vmaf, neg" || choice == "all" || choice == "neg alone");
+    options.switches.set("xpsnr",
+                         choice == "vmaf, xpsnr" || choice == "all" || choice == "psnr, xpsnr" || choice == "xpsnr");
     if (choice == "vmaf, v1") {
-        options.compute_vmaf_v1 = true;
+        options.switches.set("vmaf_v1", true);
         options.model_v1 = "path=models/vmaf_v1.0.16/vmaf_v1.0.16_3d0h.json";  // only its file name is used
     }
     if (choice == "vmaf, psnr, ssim" || choice == "all") {
@@ -128,7 +129,7 @@ TEST(FfmpegRun, BuildsThePythonAppsResolutionTestCommands) {
         // The Python app scaled a test with the Options' algorithm, a test's own now.
         options.resample_test->scaler = options.scale_algorithm;
         const std::optional<std::string> xpsnr_log =
-            options.compute_xpsnr ? std::optional<std::string>("xpsnr_log.txt") : std::nullopt;
+            options.switches.on("xpsnr") ? std::optional<std::string>("xpsnr_log.txt") : std::nullopt;
         const std::string graph =
             build_resample_filtergraph(source, options, source_crop, hwaccel, "vmaf_log.json",
                                        item["model"].get<std::string>(), xpsnr_log, item["cores"].get<unsigned>());
@@ -195,14 +196,15 @@ TEST(FfmpegRun, ARangesFramesAreKeptAtTheHeadOfBothChains) {
 TEST(FfmpegRun, VmafUAndVAloneDecodeTheFramesTheirMotionLooksAt) {
     const VideoInfo source = pair_named("4k against 1080p").first;
     VmafOptions options;
-    options.compute_vmaf = false;
-    options.compute_vmaf_yuv_u = true;
-    options.compute_vmaf_yuv_v = true;
+    options.switches.set("vmaf", false);
+    options.switches.set("vmaf_yuv_u", true);
+    options.switches.set("vmaf_yuv_v", true);
     options.range_start = 5;
     options.range_end = 6;
     EXPECT_EQ(run_range(options, source), (FrameRange{600, 720, 480, 721}));
-    options.compute_vmaf_yuv_u = options.compute_vmaf_yuv_v = false;
-    options.compute_cambi = true;  // looks at its own frame only
+    options.switches.set("vmaf_yuv_u", false);
+    options.switches.set("vmaf_yuv_v", false);
+    options.switches.set("cambi", true);  // looks at its own frame only
     EXPECT_EQ(run_range(options, source), (FrameRange{600, 720, 600, 720}));
 }
 

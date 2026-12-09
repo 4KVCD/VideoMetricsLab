@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <filesystem>
 #include <cmath>
 #include <optional>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "vml/compared_range.h"
+#include "vml/metrics.h"
 #include "vml/option_values.h"
 #include "vml/range_seek.h"
 #include "vml/video.h"
@@ -114,6 +116,30 @@ struct RangeSeeks {
     bool operator==(const RangeSeeks&) const = default;
 };
 
+// Which of FFmpeg's on/off metrics a comparison asks for: those switched on
+// by an option of their own (FfmpegMetricBinding::bool_option, "compute_"
+// and the key: VMAF, NEG, XPSNR, CAMBI ... and the planes of the YUV
+// metrics), one bit each at the metric's place in the registry (metrics()).
+// Not PSNR and SSIM, which are libvmaf features (VmafOptions::extra_features).
+// VMAF alone by default.
+class MetricSwitches {
+public:
+    MetricSwitches();
+
+    // Whether metric `key`, or `metric` (an entry of metrics()), is on, and
+    // switching it. Each throws std::logic_error for a metric with no option
+    // of its own.
+    bool on(std::string_view key) const;
+    bool on(const MetricDefinition& metric) const;
+    void set(std::string_view key, bool on);
+    void set(const MetricDefinition& metric, bool on);
+
+    bool operator==(const MetricSwitches&) const = default;
+
+private:
+    std::bitset<metric_count> on_;
+};
+
 struct VmafOptions {
     std::string model = "version=vmaf_v0.6.1";  // the FFmpeg model= value a run uses
     // What the user chose, from which `model` is worked out.
@@ -124,53 +150,16 @@ struct VmafOptions {
     int n_subsample = 1;
     std::string scale_algorithm = std::string(default_scaler);
     ScaleDirection scale_direction = ScaleDirection::source_to_distorted;
-    bool compute_xpsnr = false;
-    // PSNR and SSIM of the three planes weighted 6:1:1, as JVET's PSNR and MSU's YUV-SSIM:
-    // scored by the app's own libvmaf-fast only (its SSIM of the chroma is
-    // not upstream libvmaf's, which FFmpeg's filter runs).
-    bool compute_psnr_yuv = false;
-    // MSU's YUV-PSNR avg. MSE 6:1:1, from PSNR YUV's planes (metrics.cpp).
-    bool compute_psnr_yuv_mse = false;
-    bool compute_ssim_yuv = false;
-    // MS-SSIM, MS-SSIM YUV, PSNR-HVS-M, CAMBI and CIEDE2000: also scored by
-    // the app's own libvmaf-fast only (libvmaf_cpu.h).
-    bool compute_ms_ssim = false;
-    bool compute_ms_ssim_yuv = false;
-    bool compute_psnr_hvs = false;
-    // The Y, U and V planes of PSNR YUV, SSIM YUV, MS-SSIM YUV, PSNR-HVS-M
-    // and VMAF YUV, as metrics of their own (MetricDefinition::plane_of):
-    // scored in their metric's pass, at no extra cost. Each named
-    // "compute_" and its key.
-    bool compute_psnr_yuv_y = false;
-    bool compute_psnr_yuv_u = false;
-    bool compute_psnr_yuv_v = false;
-    bool compute_ssim_yuv_y = false;
-    bool compute_ssim_yuv_u = false;
-    bool compute_ssim_yuv_v = false;
-    bool compute_ms_ssim_yuv_y = false;
-    bool compute_ms_ssim_yuv_u = false;
-    bool compute_ms_ssim_yuv_v = false;
-    bool compute_psnr_hvs_y = false;
-    bool compute_psnr_hvs_u = false;
-    bool compute_psnr_hvs_v = false;
-    bool compute_cambi = false;
-    bool compute_ciede2000 = false;
-    // MSU's YUV-VMAF 6:1:1, and its planes: Y is VMAF's score, U and V the
-    // VMAF model on the chroma planes (chroma_vmaf.h).
-    bool compute_vmaf_yuv = false;
-    bool compute_vmaf_yuv_y = false;
-    bool compute_vmaf_yuv_u = false;
-    bool compute_vmaf_yuv_v = false;
-    bool compute_vmaf = true;
-    bool compute_vmaf_neg = false;
-    // VMAF v1, with its own model: what the user chose, and what a run
-    // worked it out to be ("path=<file>").
-    bool compute_vmaf_v1 = false;
+    // The on/off metrics asked for (VMAF, NEG, XPSNR, CAMBI ... and the
+    // planes); PSNR and SSIM are in extra_features. metric_enabled and
+    // set_metric_enabled read and set either.
+    MetricSwitches switches;
+    // VMAF v1's own model: what the user chose, and what a run worked it out
+    // to be ("path=<file>").
     std::string model_choice_v1 = std::string(auto_model_choice);
     std::string model_v1;
-    // HDR VMAF (Netflix's HDR models, which convert both videos to ICtCp
+    // HDR VMAF's (Netflix's HDR models, which convert both videos to ICtCp
     // first), the same way.
-    bool compute_vmaf_hdr = false;
     std::string model_choice_hdr = std::string(auto_model_choice);
     std::string model_hdr;
     // The range compared, in range_unit (RangeUnit): from range_start to
@@ -277,7 +266,7 @@ inline constexpr std::array<MetricGpuRoute, 3> metric_gpu_routes{{
     {"ms_ssim", &VmafOptions::ms_ssim_on_gpu},
 }};
 
-// The metrics switched on by a compute_<key> field of their own (VMAF, VMAF
+// The metrics switched on by a MetricSwitches bit of their own (VMAF, VMAF
 // NEG, XPSNR, CAMBI ...), in the registry's order: not PSNR and SSIM (libvmaf
 // features, in extra_features), and not the planes, which come with their
 // metric's tick (MetricDefinition::plane_of).

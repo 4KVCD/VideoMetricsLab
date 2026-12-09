@@ -28,7 +28,7 @@ namespace {
 // A video's PSNR on the CPU, of files that are not there.
 RunJob missing_video(const std::filesystem::path& saved_in) {
     VmafJob job;
-    job.options.compute_vmaf = false;
+    job.options.switches.set("vmaf", false);
     job.options.set_metric_enabled("psnr", true);
     job.metric_keys = {"psnr"};
     job.tasks = {{TaskKind::ffmpeg, {"psnr"}}};
@@ -139,7 +139,7 @@ TEST(ComparisonRun, APartWithNoPacketsToRateItIsSavedAsReadNotReadAgain) {
 // where a real run would save it.
 RunJob job_with_saved_scores() {
     VmafJob job;
-    job.options.compute_vmaf = false;
+    job.options.switches.set("vmaf", false);
     job.options.set_metric_enabled("psnr", true);
     job.metric_keys = {"psnr", "ssim"};
     job.tasks = {{TaskKind::ffmpeg, {"psnr"}}};

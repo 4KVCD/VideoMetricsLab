@@ -67,7 +67,7 @@ PairSetup pair_setup(const VideoInfo& source, const VideoInfo& test, VmafOptions
     // known yet. The run works this out again after auto crop.
     const auto [width, height] = options.resample_test ? resample_analysis_dimensions(source, std::nullopt)
                                                        : analysis_dimensions(source, test, options);
-    options.model = options.compute_vmaf ? resolve_model(options, width, height) : "";
+    options.model = options.switches.on("vmaf") ? resolve_model(options, width, height) : "";
     // This PC's decoders are asked only when a video may be decoded on the
     // GPU (once per FFmpeg: Video Compare asks too).
     const DecodingCapabilities capabilities =

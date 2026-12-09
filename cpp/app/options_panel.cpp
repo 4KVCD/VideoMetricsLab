@@ -802,12 +802,12 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     }
 
     const auto any = [&selected](auto&& predicate) { return std::any_of(selected.begin(), selected.end(), predicate); };
-    model_combo->setEnabled(any([](const VmafOptions& item) { return item.compute_vmaf; }));
-    model_v1_combo->setEnabled(any([](const VmafOptions& item) { return item.compute_vmaf_v1; }));
-    model_hdr_combo->setEnabled(any([](const VmafOptions& item) { return item.compute_vmaf_hdr; }));
+    model_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf"); }));
+    model_v1_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_v1"); }));
+    model_hdr_combo->setEnabled(any([](const VmafOptions& item) { return item.switches.on("vmaf_hdr"); }));
     const bool uses_libvmaf = any([](const VmafOptions& item) {
-        return item.compute_vmaf || item.compute_vmaf_neg || item.compute_vmaf_v1 || item.compute_vmaf_hdr ||
-               !item.extra_features.empty();
+        return item.switches.on("vmaf") || item.switches.on("vmaf_neg") || item.switches.on("vmaf_v1") ||
+               item.switches.on("vmaf_hdr") || !item.extra_features.empty();
     });
     threads_spin->setEnabled(uses_libvmaf);
     // Also while it is above 1: CVVDP is unavailable then, and the way back

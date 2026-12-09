@@ -71,7 +71,7 @@ ComparisonResult result_with(const std::vector<std::pair<std::string, std::vecto
 // A video whose metrics are calculated in these tasks.
 VmafJob job_of(const std::vector<MetricTask>& tasks, int subsample = 1) {
     VmafJob job;
-    job.options.compute_vmaf = false;
+    job.options.switches.set("vmaf", false);
     for (const MetricTask& task : tasks) {
         for (const std::string& key : task.metric_keys) {
             job.metric_keys.push_back(key);
@@ -209,7 +209,7 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
             asked.push_back(keys);
             met = met && together;
             vmaf_on_gpu_as_planned = vmaf_on_gpu_as_planned && options.vmaf_on_gpu;
-            if (options.compute_vmaf) {
+            if (options.switches.on("vmaf")) {
                 return result_with({{"vmaf", {0, 2, 4}}}, "version=vmaf_v0.6.1");
             }
             // XPSNR as a run of its own scores it: every frame.
@@ -342,7 +342,7 @@ TEST(JobRunner, AFailedTaskLeavesTheVideosOtherMetrics) {
         jobs, reported.events(),
         [&](const VmafJob& job, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
-            if (options.compute_vmaf) {
+            if (options.switches.on("vmaf")) {
                 throw VmafRunError("Vulkan ran out of memory.", "the end of its output");
             }
             if (&job == &jobs[1]) {
@@ -380,7 +380,7 @@ TEST(JobRunner, AFailedVideoSaysItsCause) {
             const CancelToken&) -> ComparisonResult {
             const auto index = &job - jobs.data();
             if (index == 5) {  // one task cut short, the other failing with no frames: in either order, cut short
-                if (options.compute_vmaf) {
+                if (options.switches.on("vmaf")) {
                     throw VmafCutShortError("Only 120 of the 1440 frames expected could be compared");
                 }
                 throw VmafRunError("FFmpeg finished but no metric log was produced.");
@@ -423,7 +423,7 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
         jobs, events,
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken& token) {
-            if (options.compute_vmaf) {
+            if (options.switches.on("vmaf")) {
                 return result_with({{"vmaf", {0, 1}}});
             }
             for (int waited = 0; !token.cancelled() && waited < 60000; ++waited) {
@@ -464,7 +464,7 @@ TEST(JobRunner, ACancelledRunKeepsTheSavedFramePairingVerdict) {
         {job}, events,
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken& token) {
-            if (options.compute_vmaf) {
+            if (options.switches.on("vmaf")) {
                 return result_with({{"vmaf", {0, 1}}});
             }
             for (int waited = 0; !token.cancelled() && waited < 60000; ++waited) {
@@ -519,7 +519,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
         {job}, events,
         [&](const VmafJob&, const VmafOptions& options, const ProgressCallback& progress, const StatusCallback& status,
             const CancelToken&) {
-            if (options.compute_vmaf) {
+            if (options.switches.on("vmaf")) {
                 throw VmafRunError("Vulkan ran out of memory.");
             }
             RunStatus planned{"", StatusKind::decoding_why};
@@ -700,7 +700,7 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
         {job}, events,
         [&gpu_done](const VmafJob&, const VmafOptions& options, const ProgressCallback& progress,
                     const StatusCallback& status, const CancelToken&) {
-            if (!options.compute_vmaf) {
+            if (!options.switches.on("vmaf")) {
                 gpu_done.wait_for(std::chrono::minutes(1));  // a guard: it comes as VMAF's pass ends
                 return result_with({{"psnr", {0, 1}}});
             }
@@ -743,7 +743,7 @@ TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
         jobs, reported.events(),
         [&](const VmafJob& job, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
             const CancelToken&) {
-            const bool on_gpu = options.compute_vmaf;
+            const bool on_gpu = options.switches.on("vmaf");
             bool first = false;
             {
                 const std::lock_guard lock(mutex);
@@ -849,7 +849,7 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     test.path = "encode.mkv";
     test.fps = 24.0;
     VmafOptions options;
-    options.compute_vmaf = false;
+    options.switches.set("vmaf", false);
     const std::vector<MetricTask> planned =
         plan_tasks_of(source, test, options, {"ssimulacra2", "butteraugli", "cvvdp"},
                       {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::gpu}}, {});
@@ -1365,7 +1365,7 @@ TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
     VmafJob job;
     job.source_info = source;
     job.distorted_info = test;
-    job.options.compute_vmaf = false;
+    job.options.switches.set("vmaf", false);
     job.metric_keys = {"psnr", "ssim", "psnr_yuv", "ssim_yuv"};
     for (const std::string& key : job.metric_keys) {
         job.options.set_metric_enabled(key, true);
@@ -1777,7 +1777,7 @@ TEST(JobRunner, SavedScoresFillInWhatTheRunDoesNotCalculate) {
         jobs, reported.events(),
         [](const VmafJob&, const VmafOptions& options, const ProgressCallback&, const StatusCallback&,
            const CancelToken&) {
-            if (!options.compute_vmaf) {
+            if (!options.switches.on("vmaf")) {
                 return result_with({{"psnr", {0, 1}}});
             }
             ComparisonResult result = result_with({{"psnr", {0, 1}}}, "version=vmaf_v0.6.1");

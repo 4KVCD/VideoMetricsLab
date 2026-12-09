@@ -688,14 +688,12 @@ std::string JobRun::describe() const {
             ? ", lead reference " + std::to_string(options.source_lead_frames) + " frames, test " +
                   std::to_string(options.test_lead_frames) + " frames"
             : std::string();
-    std::string settings = "black bars " + black_bars + ", range " + range + leads +
-                           ", resolution mismatch " +
-                           scale_direction_value(options.scale_direction) + " (" + options.scale_algorithm +
-                           "), VMAF v0.6.1 model " + options.model_choice + ", VMAF v1 model " +
-                           options.model_choice_v1 +
-                           (options.compute_vmaf_hdr ? ", HDR VMAF model " + options.model_choice_hdr : "") +
-                           ", frame subsample " + std::to_string(options.n_subsample) + ", GPU decode " +
-                           (options.gpu_decode ? "on" : "off");
+    std::string settings =
+        "black bars " + black_bars + ", range " + range + leads + ", resolution mismatch " +
+        scale_direction_value(options.scale_direction) + " (" + options.scale_algorithm + "), VMAF v0.6.1 model " +
+        options.model_choice + ", VMAF v1 model " + options.model_choice_v1 +
+        (options.switches.on("vmaf_hdr") ? ", HDR VMAF model " + options.model_choice_hdr : "") + ", frame subsample " +
+        std::to_string(options.n_subsample) + ", GPU decode " + (options.gpu_decode ? "on" : "off");
 #ifndef __APPLE__
     // A Mac decodes with its own media engine, whichever maker is asked.
     if (options.gpu_decode && !vendor_label(options.gpu_vendor).empty()) {

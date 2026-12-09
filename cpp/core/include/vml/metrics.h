@@ -72,6 +72,8 @@ struct MetricDefinition {
     std::string_view plane_of = {};
 
     bool is_plane() const { return !plane_of.empty(); }
+    // Whether the metric is switched on by an option of its own (bool_option; MetricSwitches).
+    bool has_switch() const { return ffmpeg_binding && !ffmpeg_binding->bool_option.empty(); }
 
     // A score as shown: at the metric's precision, infinity as a sign, and
     // no value (or NaN) as a dash.
@@ -91,6 +93,9 @@ struct MetricDefinition {
     // metrics averaged in decibels of their error.
     bool can_be_infinite() const { return aggregation != MetricAggregation::arithmetic; }
 };
+
+// How many metrics metrics() holds.
+inline constexpr std::size_t metric_count = 34;
 
 // Every metric, in the order the app shows them until the user orders them
 // (ordered_metrics): Add/remove metrics' General purpose, then Specialized.

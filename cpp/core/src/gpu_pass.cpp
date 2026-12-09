@@ -568,13 +568,13 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     }
     const auto [width, height] = size;
     GpuModels models;  // VMAF's (CpuScorer's vmaf_models)
-    if (options.compute_vmaf) {
+    if (options.switches.on("vmaf")) {
         models.emplace_back("vmaf", run_vmaf_model(options, width, height));
     }
-    if (options.compute_vmaf_neg) {
+    if (options.switches.on("vmaf_neg")) {
         models.emplace_back("vmaf_neg", "version=vmaf_v0.6.1neg");
     }
-    if (options.compute_vmaf_v1) {
+    if (options.switches.on("vmaf_v1")) {
         models.emplace_back("vmaf_v1", options.model_v1);  // its file (resolve_run_models)
     }
     std::vector<std::string> metrics;
@@ -595,13 +595,13 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
         }
     }
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, distorted.pix_fmt}));
-    const std::optional<int> frame_rate = options.compute_xpsnr ? xpsnr_frame_rate(distorted) : std::nullopt;
+    const std::optional<int> frame_rate = options.switches.on("xpsnr") ? xpsnr_frame_rate(distorted) : std::nullopt;
     // Where FFmpeg's filter would score XPSNR wrongly, the speed it would
     // give is no reason to leave XPSNR to it.
     const bool ffmpeg_may_score = ffmpeg_scores_xpsnr(depth);
     if (frame_rate && xpsnr_in_app(width, height, depth)) {
         metrics.emplace_back("xpsnr");
-    } else if (options.compute_xpsnr && ffmpeg_may_score && !(decoding.source && decoding.distorted) &&
+    } else if (options.switches.on("xpsnr") && ffmpeg_may_score && !(decoding.source && decoding.distorted) &&
                !app_only && models.empty()) {
         // XPSNR's FFmpeg beside them would decode the videos again, and a
         // video the CPU decodes would then be decoded twice on the CPU: 70%

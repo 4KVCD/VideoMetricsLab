@@ -1,7 +1,6 @@
 #include "vml/options.h"
 
 #include <algorithm>
-#include <array>
 #include <stdexcept>
 #include <string_view>
 
@@ -12,52 +11,48 @@ namespace vml {
 
 namespace {
 
-// The options that switch an on/off metric on, by the names the registry
-// gives them (FfmpegMetricBinding::bool_option): the metrics' (as
-// switched_metrics), then the planes' (MetricDefinition::plane_of).
-constexpr std::array<std::pair<std::string_view, bool VmafOptions::*>, 29> bool_options{{
-    {"compute_vmaf", &VmafOptions::compute_vmaf},
-    {"compute_vmaf_neg", &VmafOptions::compute_vmaf_neg},
-    {"compute_vmaf_v1", &VmafOptions::compute_vmaf_v1},
-    {"compute_vmaf_hdr", &VmafOptions::compute_vmaf_hdr},
-    {"compute_xpsnr", &VmafOptions::compute_xpsnr},
-    {"compute_psnr_yuv", &VmafOptions::compute_psnr_yuv},
-    {"compute_psnr_yuv_mse", &VmafOptions::compute_psnr_yuv_mse},
-    {"compute_ssim_yuv", &VmafOptions::compute_ssim_yuv},
-    {"compute_ms_ssim", &VmafOptions::compute_ms_ssim},
-    {"compute_ms_ssim_yuv", &VmafOptions::compute_ms_ssim_yuv},
-    {"compute_psnr_hvs", &VmafOptions::compute_psnr_hvs},
-    {"compute_cambi", &VmafOptions::compute_cambi},
-    {"compute_ciede2000", &VmafOptions::compute_ciede2000},
-    {"compute_vmaf_yuv", &VmafOptions::compute_vmaf_yuv},
-    {"compute_psnr_yuv_y", &VmafOptions::compute_psnr_yuv_y},
-    {"compute_psnr_yuv_u", &VmafOptions::compute_psnr_yuv_u},
-    {"compute_psnr_yuv_v", &VmafOptions::compute_psnr_yuv_v},
-    {"compute_ssim_yuv_y", &VmafOptions::compute_ssim_yuv_y},
-    {"compute_ssim_yuv_u", &VmafOptions::compute_ssim_yuv_u},
-    {"compute_ssim_yuv_v", &VmafOptions::compute_ssim_yuv_v},
-    {"compute_ms_ssim_yuv_y", &VmafOptions::compute_ms_ssim_yuv_y},
-    {"compute_ms_ssim_yuv_u", &VmafOptions::compute_ms_ssim_yuv_u},
-    {"compute_ms_ssim_yuv_v", &VmafOptions::compute_ms_ssim_yuv_v},
-    {"compute_psnr_hvs_y", &VmafOptions::compute_psnr_hvs_y},
-    {"compute_psnr_hvs_u", &VmafOptions::compute_psnr_hvs_u},
-    {"compute_psnr_hvs_v", &VmafOptions::compute_psnr_hvs_v},
-    {"compute_vmaf_yuv_y", &VmafOptions::compute_vmaf_yuv_y},
-    {"compute_vmaf_yuv_u", &VmafOptions::compute_vmaf_yuv_u},
-    {"compute_vmaf_yuv_v", &VmafOptions::compute_vmaf_yuv_v},
-}};
-
-// The option that switches an on/off metric on, by its name (bool_options).
-bool VmafOptions::*bool_option(std::string_view name) {
-    for (const auto& [option_name, option] : bool_options) {
-        if (name == option_name) {
-            return option;
-        }
+// The bit of `metric`, an entry of metrics(), in MetricSwitches: its place in
+// the registry.
+std::size_t switch_bit(const MetricDefinition& metric) {
+    if (!metric.has_switch()) {
+        throw std::logic_error("no option called compute_" + std::string(metric.key));
     }
-    throw std::logic_error("no option called " + std::string(name));
+    return static_cast<std::size_t>(&metric - metrics().data());
+}
+
+// The registry's entry of metric `key`, for MetricSwitches (which refuses one
+// without a switch).
+const MetricDefinition& switched_metric(std::string_view key) {
+    if (const MetricDefinition* metric = find_metric(key)) {
+        return *metric;
+    }
+    throw std::logic_error("no option called compute_" + std::string(key));
+}
+
+// Whether `options` ask for `metric`, an entry of metrics(): by its switch,
+// or as a libvmaf feature; never a metric FFmpeg's run does not score.
+bool asks_for(const VmafOptions& options, const MetricDefinition& metric) {
+    if (!metric.ffmpeg_binding) {
+        return false;
+    }
+    if (metric.has_switch()) {
+        return options.switches.on(metric);
+    }
+    const std::vector<std::string>& features = options.extra_features;
+    return std::find(features.begin(), features.end(), metric.ffmpeg_binding->libvmaf_feature) != features.end();
 }
 
 }  // namespace
+
+MetricSwitches::MetricSwitches() { set("vmaf", true); }
+
+bool MetricSwitches::on(std::string_view key) const { return on(switched_metric(key)); }
+
+bool MetricSwitches::on(const MetricDefinition& metric) const { return on_.test(switch_bit(metric)); }
+
+void MetricSwitches::set(std::string_view key, bool on) { set(switched_metric(key), on); }
+
+void MetricSwitches::set(const MetricDefinition& metric, bool on) { on_.set(switch_bit(metric), on); }
 
 std::string_view vship_build_value(VshipBuild build) {
     switch (build) {
@@ -198,24 +193,14 @@ std::vector<std::string> ticked_metrics(const VmafOptions& options, const std::s
 std::vector<std::string> VmafOptions::requested_metrics() const {
     std::vector<std::string> keys;
     for (const MetricDefinition& metric : metrics()) {
-        if (metric.kind == MetricKind::frame && metric.ffmpeg_binding && metric_enabled(metric.key)) {
+        if (metric.kind == MetricKind::frame && asks_for(*this, metric)) {
             keys.emplace_back(metric.key);
         }
     }
     return keys;
 }
 
-bool VmafOptions::metric_enabled(std::string_view key) const {
-    const MetricDefinition& metric = metric_definition(key);
-    if (!metric.ffmpeg_binding) {
-        return false;
-    }
-    if (!metric.ffmpeg_binding->bool_option.empty()) {
-        return this->*bool_option(metric.ffmpeg_binding->bool_option);
-    }
-    return std::find(extra_features.begin(), extra_features.end(), metric.ffmpeg_binding->libvmaf_feature) !=
-           extra_features.end();
-}
+bool VmafOptions::metric_enabled(std::string_view key) const { return asks_for(*this, metric_definition(key)); }
 
 bool VmafOptions::on_gpu_chosen(std::string_view key) const {
     if (key == "cambi") {
@@ -235,8 +220,8 @@ void VmafOptions::set_metric_enabled(std::string_view key, bool enabled) {
     if (!metric.ffmpeg_binding) {
         throw std::invalid_argument("metric '" + std::string(key) + "' is not provided by the FFmpeg options backend");
     }
-    if (!metric.ffmpeg_binding->bool_option.empty()) {
-        this->*bool_option(metric.ffmpeg_binding->bool_option) = enabled;
+    if (metric.has_switch()) {
+        switches.set(metric, enabled);
         return;
     }
     const std::string feature(metric.ffmpeg_binding->libvmaf_feature);
@@ -251,7 +236,7 @@ const std::vector<std::string_view>& switched_metrics() {
     static const std::vector<std::string_view> keys = [] {
         std::vector<std::string_view> found;
         for (const MetricDefinition& metric : metrics()) {
-            if (metric.ffmpeg_binding && !metric.ffmpeg_binding->bool_option.empty() && !metric.is_plane()) {
+            if (metric.has_switch() && !metric.is_plane()) {
                 found.push_back(metric.key);
             }
         }

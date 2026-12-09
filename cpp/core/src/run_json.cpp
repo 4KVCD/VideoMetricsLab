@@ -249,22 +249,8 @@ nlohmann::json options_json(const VmafOptions& options) {
         {"n_subsample", options.n_subsample},
         {"scale_algorithm", options.scale_algorithm},
         {"scale_direction", static_cast<int>(options.scale_direction)},
-        {"compute_xpsnr", options.compute_xpsnr},
-        {"compute_psnr_yuv", options.compute_psnr_yuv},
-        {"compute_psnr_yuv_mse", options.compute_psnr_yuv_mse},
-        {"compute_vmaf_yuv", options.compute_vmaf_yuv},
-        {"compute_ssim_yuv", options.compute_ssim_yuv},
-        {"compute_ms_ssim", options.compute_ms_ssim},
-        {"compute_ms_ssim_yuv", options.compute_ms_ssim_yuv},
-        {"compute_psnr_hvs", options.compute_psnr_hvs},
-        {"compute_cambi", options.compute_cambi},
-        {"compute_ciede2000", options.compute_ciede2000},
-        {"compute_vmaf", options.compute_vmaf},
-        {"compute_vmaf_neg", options.compute_vmaf_neg},
-        {"compute_vmaf_v1", options.compute_vmaf_v1},
         {"model_choice_v1", options.model_choice_v1},
         {"model_v1", options.model_v1},
-        {"compute_vmaf_hdr", options.compute_vmaf_hdr},
         {"model_choice_hdr", options.model_choice_hdr},
         {"model_hdr", options.model_hdr},
         {"range_start", options.range_start},
@@ -283,10 +269,11 @@ nlohmann::json options_json(const VmafOptions& options) {
         {"manual_source_crop", edges_json(options.manual_source_crop)},
         {"manual_test_crop", edges_json(options.manual_test_crop)}
     };
+    // Each on/off metric by its option's name, "compute_" and its key; a plane only when it is on: a run without
+    // the planes is written as before.
     for (const MetricDefinition& metric : metrics()) {
-        // Only those asked for: a run without the planes is written as before.
-        if (metric.is_plane() && options.metric_enabled(metric.key)) {
-            text["compute_" + std::string(metric.key)] = true;
+        if (metric.has_switch() && (!metric.is_plane() || options.switches.on(metric))) {
+            text[std::string(metric.ffmpeg_binding->bool_option)] = options.switches.on(metric);
         }
     }
     if (options.has_lead()) {
@@ -316,22 +303,18 @@ VmafOptions options_from(const nlohmann::json& text) {
     text.at("n_subsample").get_to(options.n_subsample);
     text.at("scale_algorithm").get_to(options.scale_algorithm);
     options.scale_direction = static_cast<ScaleDirection>(text.at("scale_direction").get<int>());
-    text.at("compute_xpsnr").get_to(options.compute_xpsnr);
-    options.compute_psnr_yuv = text.value("compute_psnr_yuv", false);
-    options.compute_psnr_yuv_mse = text.value("compute_psnr_yuv_mse", false);
-    options.compute_vmaf_yuv = text.value("compute_vmaf_yuv", false);
-    options.compute_ssim_yuv = text.value("compute_ssim_yuv", false);
-    options.compute_ms_ssim = text.value("compute_ms_ssim", false);
-    options.compute_ms_ssim_yuv = text.value("compute_ms_ssim_yuv", false);
-    options.compute_psnr_hvs = text.value("compute_psnr_hvs", false);
-    options.compute_cambi = text.value("compute_cambi", false);
-    options.compute_ciede2000 = text.value("compute_ciede2000", false);
-    text.at("compute_vmaf").get_to(options.compute_vmaf);
-    text.at("compute_vmaf_neg").get_to(options.compute_vmaf_neg);
-    text.at("compute_vmaf_v1").get_to(options.compute_vmaf_v1);
+    // VMAF's, NEG's, v1's and XPSNR's options are in every request; any other may be missing (a plane's, when it is
+    // off): off.
+    for (const MetricDefinition& metric : metrics()) {
+        if (metric.has_switch()) {
+            const std::string name(metric.ffmpeg_binding->bool_option);
+            const bool required =
+                metric.key == "vmaf" || metric.key == "vmaf_neg" || metric.key == "vmaf_v1" || metric.key == "xpsnr";
+            options.switches.set(metric, required ? text.at(name).get<bool>() : text.value(name, false));
+        }
+    }
     text.at("model_choice_v1").get_to(options.model_choice_v1);
     text.at("model_v1").get_to(options.model_v1);
-    options.compute_vmaf_hdr = text.value("compute_vmaf_hdr", false);
     options.model_choice_hdr = text.value("model_choice_hdr", std::string(auto_model_choice));
     options.model_hdr = text.value("model_hdr", std::string());
     text.at("range_start").get_to(options.range_start);
@@ -359,11 +342,6 @@ VmafOptions options_from(const nlohmann::json& text) {
     options.test_lead_near = std::max(0.0, text.value("test_lead_near", 0.0));
     if (const auto test = text.find("resample_test"); test != text.end() && !test->is_null()) {
         options.resample_test = resample_target_from_dict(*test);
-    }
-    for (const MetricDefinition& metric : metrics()) {
-        if (metric.is_plane()) {
-            options.set_metric_enabled(metric.key, text.value("compute_" + std::string(metric.key), false));
-        }
     }
     return options;
 }

@@ -35,17 +35,17 @@ std::vector<std::string> libvmaf_options(const VmafOptions& options, const std::
                                          const std::string& model, unsigned cores) {
     std::string model_value = model;
     const std::optional<std::filesystem::path> v1_file = v1_model_file(options);
-    if (options.compute_vmaf_neg || v1_file) {
+    if (options.switches.on("vmaf_neg") || v1_file) {
         // Each model gets a name, so each has its own scores in the log
         // ("\\:" is a colon escaped for the filter graph).
         std::vector<std::string> models;
-        if (options.compute_vmaf) {
+        if (options.switches.on("vmaf")) {
             models.push_back(model_value + "\\\\:name=vmaf");
         }
         if (v1_file) {
             models.push_back(model_option_for_file(platform::path_text(v1_file->filename())) + "\\\\:name=vmaf_v1");
         }
-        if (options.compute_vmaf_neg) {
+        if (options.switches.on("vmaf_neg")) {
             models.emplace_back("version=vmaf_v0.6.1neg\\\\:name=vmaf_neg");
         }
         model_value = join(models, "|");
@@ -88,7 +88,7 @@ std::string libvmaf_stage(const VmafOptions& options, const std::string& log_nam
         return xpsnr_filter(ref_label, main_label, *xpsnr_log_name);  // XPSNR alone needs no libvmaf
     }
     std::vector<std::string> chains;
-    if (options.compute_xpsnr && xpsnr_log_name) {
+    if (options.switches.on("xpsnr") && xpsnr_log_name) {
         // xpsnr takes [main] and libvmaf needs it too, but a label can be
         // taken once: without this split, FFmpeg silently gives libvmaf the
         // wrong stream (one video against itself: VMAF 100 for every frame).
@@ -247,11 +247,12 @@ VideoChains video_chains(const VideoInfo& source, const VideoInfo& distorted, co
 namespace run_parts {
 
 bool uses_vmaf_model(const VmafOptions& options) {
-    return options.compute_vmaf || options.compute_vmaf_neg || options.compute_vmaf_v1;
+    return options.switches.on("vmaf") || options.switches.on("vmaf_neg") || options.switches.on("vmaf_v1");
 }
 
 std::optional<std::filesystem::path> v1_model_file(const VmafOptions& options) {
-    if (const std::optional<std::string_view> file = model_file_of(options.model_v1); options.compute_vmaf_v1 && file) {
+    if (const std::optional<std::string_view> file = model_file_of(options.model_v1);
+        options.switches.on("vmaf_v1") && file) {
         return platform::path_from_text(*file);
     }
     return std::nullopt;
@@ -265,8 +266,8 @@ std::string build_filtergraph(const VideoInfo& source, const VideoInfo& distorte
                               const std::optional<std::string>& xpsnr_log_name, unsigned cores) {
     // XPSNR beside libvmaf's metrics: each in a graph of its own, which
     // FFmpeg runs on a thread of its own (44 fps at 4K, against 31 chained).
-    const bool split = options.compute_xpsnr && xpsnr_log_name &&
-                       (uses_vmaf_model(options) || !options.extra_features.empty());
+    const bool split =
+        options.switches.on("xpsnr") && xpsnr_log_name && (uses_vmaf_model(options) || !options.extra_features.empty());
     VideoChains chains = video_chains(source, distorted, options, source_crop, distorted_crop, decoding, split);
     // Both videos' frames with the same colour tags: where they differ,
     // FFmpeg 9 converts one video's colours to the other's before a filter
