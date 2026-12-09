@@ -117,6 +117,13 @@ std::string_view scored_by(std::string_view key);
 // the same model choice.
 bool uses_vmaf_model(std::string_view key);
 
+// Whether `key` is a score a VMAF model makes: VMAF v0.6.1 ("vmaf"), NEG
+// or v1. Unlike uses_vmaf_model (the run's VMAF model choice), NEG and v1
+// count, and VMAF YUV does not.
+bool is_vmaf_model_key(std::string_view key);
+// Whether any of `keys` is (is_vmaf_model_key).
+bool has_vmaf_model_key(const std::vector<std::string>& keys);
+
 // Whether `key` is one of the metrics the app's libvmaf-fast alone scores
 // (libvmaf_cpu.h), never FFmpeg's filters, or a plane of one: the 6:1:1
 // metrics (PSNR YUV, SSIM YUV: FFmpeg's filters have no SSIM of the chroma

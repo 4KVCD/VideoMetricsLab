@@ -22,6 +22,7 @@
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
+#include "vml/metrics.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
@@ -104,7 +105,7 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
         const long long video_frames = std::min(source.estimated_frame_count(), distorted.estimated_frame_count());
         bool fits = false;
         if (auto* frames = std::get_if<FrameMetricResult>(&metric)) {
-            const bool looks_ahead = frames->key == "vmaf" || frames->key == "vmaf_neg" || frames->key == "vmaf_v1";
+            const bool looks_ahead = is_vmaf_model_key(frames->key);
             fits = fit_frames(*frames, end, video_frames, looks_ahead);
         } else {
             fits = fit_seconds(std::get<SequenceMetricResult>(metric), end, video_frames, distorted,

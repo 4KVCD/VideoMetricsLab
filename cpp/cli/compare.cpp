@@ -490,9 +490,7 @@ namespace {
 // nothing.
 std::optional<std::string> not_yet(const CompareArguments& arguments, const Settings& settings,
                                    const std::vector<std::string>& asked) {
-    const bool vmaf = std::any_of(asked.begin(), asked.end(), [](const std::string& key) {
-        return key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1";
-    });
+    const bool vmaf = has_vmaf_model_key(asked);
     const std::optional<std::string> vmaf_on = vmaf_where(arguments);
     const bool cpu_metrics = std::any_of(asked.begin(), asked.end(), [](const std::string& key) {
         return is_cpu_metric(key);

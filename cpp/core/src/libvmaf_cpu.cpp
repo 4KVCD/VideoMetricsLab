@@ -329,8 +329,6 @@ const CpuFeature* cpu_feature(std::string_view key) {
     return found == cpu_features.end() ? nullptr : &*found;
 }
 
-bool is_vmaf_model_key(std::string_view key) { return key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1"; }
-
 bool keeps_exact(std::string_view key) {
     const std::string_view metric = scored_by(key);
     return key == "psnr" || key == "ssim" || (key != metric && (metric == "psnr_yuv" || metric == "ssim_yuv"));

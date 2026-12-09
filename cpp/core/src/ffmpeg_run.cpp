@@ -1825,9 +1825,8 @@ std::pair<std::optional<CropBox>, std::optional<CropBox>> run_crops(const RunEnv
 GpuModels models_on_gpu(const VmafOptions& options, const std::string& model, int depth, int width, int height,
                         const CancelToken& cancel) {
     const std::vector<std::string> requested = options.requested_metrics();
-    if (!std::all_of(requested.begin(), requested.end(), [](const std::string& key) {
-            return key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1";
-        })) {
+    if (!std::all_of(requested.begin(), requested.end(),
+                     [](const std::string& key) { return is_vmaf_model_key(key); })) {
         return {};
     }
     GpuModels gpu = scores_on_gpu(options.compute_vmaf, options.compute_vmaf_neg, model, options.vmaf_on_gpu, depth,

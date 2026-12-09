@@ -596,9 +596,7 @@ std::pair<std::vector<std::string>, std::vector<std::string>> JobRun::shown_keys
 bool JobRun::vmaf_family_on_gpu(std::size_t task) const {
     const MetricTask& planned = plan_[task];
     const std::vector<std::string>& keys = planned.metric_keys;
-    const bool kept_on_cpu = planned.backend != gpu_vmaf_task &&
-                             (planned.vmaf_on_cpu || contains(keys, "vmaf") || contains(keys, "vmaf_neg") ||
-                              contains(keys, "vmaf_v1"));
+    const bool kept_on_cpu = planned.backend != gpu_vmaf_task && (planned.vmaf_on_cpu || has_vmaf_model_key(keys));
     return job_.options.vmaf_on_gpu && !kept_on_cpu;
 }
 
@@ -1934,7 +1932,7 @@ std::vector<std::pair<std::string, std::string>> planned_cambi_options(const Vid
 // 2,233 MB and CIEDE2000 1,250 MB, the CPU-only metrics 92 to 1,684 MB. VMAF YUV's U
 // and V make one metric.
 std::string heavy_cpu_unit(const std::string& key, const TaskRoutes& routes) {
-    if (key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1") {
+    if (is_vmaf_model_key(key)) {
         return key;  // in a CPU task's keys only: the GPU's task scores them on the GPU
     }
     if (key == vmaf_u_key || key == vmaf_v_key) {
@@ -2153,7 +2151,7 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
     const bool vmaf = contains(metric_keys, "vmaf");
     const bool neg = contains(metric_keys, "vmaf_neg");
     const bool v1 = contains(metric_keys, "vmaf_v1");
-    const bool vmaf_family_left = contains(keys, "vmaf") || contains(keys, "vmaf_neg") || contains(keys, "vmaf_v1");
+    const bool vmaf_family_left = has_vmaf_model_key(keys);
     const bool chroma_left = contains(keys, vmaf_u_key) || contains(keys, vmaf_v_key);
     const int depth = bit_depth(analysis_pix_fmt({source.pix_fmt, test.pix_fmt}));
     const std::optional<std::pair<int, int>> size =
@@ -2187,8 +2185,7 @@ std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& tes
         (scored_on_gpu ? gpu : ffmpeg).metric_keys.push_back(key);
     }
     // The CPU's task keeps VMAF, NEG or v1 (a model file, say), and with it VMAF YUV's U and V and HDR VMAF.
-    const bool vmaf_on_cpu = contains(ffmpeg.metric_keys, "vmaf") || contains(ffmpeg.metric_keys, "vmaf_neg") ||
-                             contains(ffmpeg.metric_keys, "vmaf_v1");
+    const bool vmaf_on_cpu = has_vmaf_model_key(ffmpeg.metric_keys);
     // The Vulkan engine scores here, or its check has not answered yet.
     const bool engine = !gpu_answers.engine || gpu_answers.engine->on_engine;
     // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV set to the GPU, where the Vulkan engine takes them, make a GPU pass

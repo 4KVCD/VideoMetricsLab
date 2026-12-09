@@ -69,10 +69,6 @@ struct CpuFeature {
 // The extractor of metric `key`, or nullptr for one not scored this way.
 const CpuFeature* cpu_feature(std::string_view key);
 
-// Whether `key` is a VMAF model's score CpuScorer predicts from its model's
-// features: VMAF v0.6.1 ("vmaf"), NEG or v1.
-bool is_vmaf_model_key(std::string_view key);
-
 // Whether `metrics` (cpu_feature keys and VMAF's, is_vmaf_model_key) read
 // the chroma planes: the 6:1:1 metrics, PSNR-HVS-M, CIEDE2000 and VMAF v1
 // (its models' SpEED chroma feature) do; the others read the luma alone.

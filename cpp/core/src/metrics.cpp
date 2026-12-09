@@ -261,6 +261,12 @@ std::string_view scored_by(std::string_view key) {
 
 bool uses_vmaf_model(std::string_view key) { return key == "vmaf" || scored_by(key) == "vmaf_yuv"; }
 
+bool is_vmaf_model_key(std::string_view key) { return key == "vmaf" || key == "vmaf_neg" || key == "vmaf_v1"; }
+
+bool has_vmaf_model_key(const std::vector<std::string>& keys) {
+    return std::any_of(keys.begin(), keys.end(), [](const std::string& key) { return is_vmaf_model_key(key); });
+}
+
 bool scored_in_app(std::string_view key) {
     constexpr std::array<std::string_view, 9> in_app{"psnr_yuv", "psnr_yuv_mse", "ssim_yuv",  "ms_ssim",  "ms_ssim_yuv",
                                                      "psnr_hvs", "cambi",        "ciede2000", "vmaf_yuv"};
