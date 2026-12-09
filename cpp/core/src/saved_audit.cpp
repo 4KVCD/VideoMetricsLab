@@ -51,21 +51,14 @@ bool is_plane(const std::string& key) {
     return metric != nullptr && metric->is_plane();
 }
 
-std::string text_at(const nlohmann::json& data, const char* side, const char* field) {
-    if (!data.is_object() || !data.contains(side) || !data[side].is_object()) {
-        return {};
-    }
-    const nlohmann::json value = data[side].value(field, nlohmann::json());
-    return value.is_string() ? value.get<std::string>() : std::string();
-}
-
 // Where a comparison's file is, as its identity.json recorded it (`side`).
 AuditFile file_state(const std::filesystem::path& path, const nlohmann::json& identity, const char* side) {
     std::error_code error;
     if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
         return AuditFile::gone;
     }
-    return reference_still_there(path, text_at(identity, side, "path"), text_at(identity, side, "sampled"))
+    return reference_still_there(path, cache_parts::text_at(identity, side, "path"),
+                                 cache_parts::text_at(identity, side, "sampled"))
                ? AuditFile::here
                : AuditFile::stale;
 }

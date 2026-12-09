@@ -191,11 +191,6 @@ std::chrono::system_clock::time_point time_of(std::int64_t us) {
         std::chrono::duration_cast<std::chrono::system_clock::duration>(std::chrono::microseconds(us)));
 }
 
-std::string text_at(const nlohmann::json& data, const char* side, const char* field) {
-    const nlohmann::json value = data.value(side, nlohmann::json::object()).value(field, nlohmann::json());
-    return value.is_string() ? value.get<std::string>() : std::string();
-}
-
 // A comparison's folder as read for the index.
 struct ReadFolder {
     IndexedComparison comparison;
@@ -267,8 +262,8 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
     }
     if (const std::optional<nlohmann::json> identity = cache_parts::read_json(folder / "identity.json", unread);
         identity && identity->is_object()) {
-        comparison.source_identity = text_at(*identity, "source", "path");
-        comparison.source_sampled = text_at(*identity, "source", "sampled");
+        comparison.source_identity = cache_parts::text_at(*identity, "source", "path");
+        comparison.source_sampled = cache_parts::text_at(*identity, "source", "sampled");
         read.identity = identity->dump();
     }
     read.complete = !unread;

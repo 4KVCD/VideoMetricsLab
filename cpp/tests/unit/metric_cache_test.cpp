@@ -2776,6 +2776,48 @@ TEST(MetricCache, ASaveTakesTheReferencesRecordedFingerprint) {
     set_video_fingerprinter(nullptr);
 }
 
+// An identity.json whose side is not an object ("source": null, written by
+// hand or by another program) threw out of every read of it: the save into
+// its folder (which reads what the folder recorded before), the index's
+// reading of the folder (left marked stale, so every later listing read
+// every folder again), and the lookup of a renamed copy. Such a side reads
+// as not recorded, and the next save writes the file whole.
+TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "t.mkv", std::string(4000, 't'));
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mkv";
+    result.distorted = folder / "t.mkv";
+    const std::filesystem::path cache = folder / "cache";
+    set_video_fingerprinter(nullptr);
+    const std::filesystem::path saved =
+        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    ASSERT_TRUE(saved_index::comparisons(cache).has_value());  // the index made
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    identity["source"] = nullptr;
+    touch(saved / "identity.json", identity.dump());
+
+    saved_index::changed(saved);
+    EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale"));
+    const std::optional<std::vector<IndexedComparison>> listed = saved_index::comparisons(cache);
+    EXPECT_TRUE(listed && listed->size() == 1 && listed->front().source_identity.empty());
+
+    // The reference not recorded: a copy of it is not known as it.
+    copy_keeping_time(folder / "s.mkv", folder / "s copy.mkv");
+    std::optional<std::pair<ComparisonResult, std::string>> copied;
+    EXPECT_NO_THROW(copied = load_result(cache, folder / "s copy.mkv", folder / "t.mkv", request.recipe,
+                                         request.metrics, request.perceptual_backends));
+    EXPECT_FALSE(copied.has_value());
+
+    EXPECT_NO_THROW(
+        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics));
+    identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    EXPECT_EQ(identity["source"].value("path", std::string()), file_identity(folder / "s.mkv"));
+}
+
 // The command line makes the reference's fingerprint as its run starts
 // (fingerprint_ahead), so that its user does not wait for it after the
 // scores: a save asking for it meanwhile waits for that one instead of

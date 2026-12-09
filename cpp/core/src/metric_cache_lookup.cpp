@@ -526,8 +526,28 @@ std::string rate_text(double fps) {
     return text;
 }
 
+namespace {
+
+// `field` of `side` ("source", "distorted") in identity.json `data`; null
+// where it has none, or where `data` or its side is not an object (a file
+// damaged, or edited by hand: "source": null), which reads as not recorded.
+// nlohmann's value() throws on a non-object: that threw out of the save
+// into the folder (record_identity), its listing and its lookups.
+nlohmann::json identity_field(const nlohmann::json& data, const char* side, const char* field) {
+    if (!data.is_object()) {
+        return nlohmann::json();
+    }
+    const auto recorded = data.find(side);
+    return recorded != data.end() && recorded->is_object() ? recorded->value(field, nlohmann::json())
+                                                           : nlohmann::json();
+}
+
+}  // namespace
+
+// The text `field` of `side` in identity.json `data`: empty where it is not
+// a text.
 std::string text_at(const nlohmann::json& data, const char* side, const char* field) {
-    const nlohmann::json value = data.value(side, nlohmann::json::object()).value(field, nlohmann::json());
+    const nlohmann::json value = identity_field(data, side, field);
     return value.is_string() ? value.get<std::string>() : std::string();
 }
 
@@ -535,7 +555,7 @@ std::string text_at(const nlohmann::json& data, const char* side, const char* fi
 // it is not a list of texts.
 std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, const char* field) {
     std::vector<std::string> texts;
-    const nlohmann::json value = data.value(side, nlohmann::json::object()).value(field, nlohmann::json());
+    const nlohmann::json value = identity_field(data, side, field);
     if (value.is_array()) {
         for (const nlohmann::json& text : value) {
             if (text.is_string()) {
@@ -551,7 +571,7 @@ std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, 
 // one recorded in another (or before forms were recorded: 1) is as if none
 // were, read again and never matched.
 bool stream_of_this_format(const nlohmann::json& data, const char* side = "distorted") {
-    const nlohmann::json format = data.value(side, nlohmann::json::object()).value("stream_format", nlohmann::json());
+    const nlohmann::json format = identity_field(data, side, "stream_format");
     return format.is_number_integer() && format.get<int>() == stream_fingerprint_format;
 }
 
