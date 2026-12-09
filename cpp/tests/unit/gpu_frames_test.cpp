@@ -8,10 +8,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,6 +31,7 @@
 #include "vml/keyframe_listing.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/temp_files.h"
 
 namespace vml {
 namespace {
@@ -702,6 +706,31 @@ TEST(GpuFrames, AnAnswerGivenByTheParentProcessIsNotAskedAgain) {
     note_timestamps_repeat(file, true);
     EXPECT_TRUE(timestamps_repeat_early("no-such-ffprobe", file));
     EXPECT_EQ(timestamps_repeat_known(file), std::optional<bool>(true));
+}
+
+// A test video encoded again under the same name, as an encoder overwrites its output, is no longer given the
+// old file's answers: its packets are asked again and the app's decoders tried again. The same size here, so
+// that only its time tells it apart; the other pair, untouched, keeps its answer.
+TEST(GpuFrames, AVideoReplacedUnderTheSameNameIsAskedAgain) {
+    const TempFolder folder = TempFolder::make<std::runtime_error>("decode_facts_test", "no temporary folder");
+    const auto write = [](const std::filesystem::path& path, std::string_view bytes) {
+        std::ofstream(path, std::ios::binary) << bytes;
+    };
+    const std::filesystem::path source = folder.path() / "source.mkv";
+    const std::filesystem::path test = folder.path() / "test.mkv";
+    const std::filesystem::path other = folder.path() / "other.mkv";
+    write(source, "source");
+    write(test, "test 1");
+    write(other, "other");
+    note_timestamps_repeat(test, true);
+    note_app_decoding_refused(source, test);
+    note_app_decoding_refused(source, other);
+    const auto time = std::filesystem::last_write_time(test);
+    write(test, "test 2");
+    std::filesystem::last_write_time(test, time + std::chrono::hours(1));
+    EXPECT_FALSE(timestamps_repeat_known(test).has_value());
+    EXPECT_FALSE(app_decoding_refused(source, test));
+    EXPECT_TRUE(app_decoding_refused(source, other));
 }
 
 }  // namespace

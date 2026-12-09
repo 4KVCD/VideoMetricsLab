@@ -499,7 +499,8 @@ std::optional<std::pair<std::string, std::string>> decoders_here(const HardwareD
 // decoders can't match their pictures to them and fail where they meet one, after whatever came before
 // (a whole film's start, where the other video can't be sought). Once one has, the pair's later passes in
 // this process decode through FFmpeg at once; a pass in a process of its own is told (Vship's request).
-// Not the GPU's fault: its decoding stays trusted.
+// Not the GPU's fault: its decoding stays trusted. These answers, and the ones below, hold for the files as
+// they were (file_identity): a file replaced under the same name since is asked again.
 bool says_timestamps_repeat(std::string_view message);
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
 bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted);
@@ -510,7 +511,8 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
 // given, asked as it reads; true ends the read, with no answer (asked again next time).
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop = nullptr);
-// Its answer where it was given already, without asking (the window's thread): nothing where it wasn't.
+// Its answer where it was given already, without asking ffprobe (the window's thread; it reads the file's
+// size and time): nothing where it wasn't.
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
 // Notes the answer for `file`, given by the process that started this one (a pass's request), so that
 // timestamps_repeat_early does not ask ffprobe again here.

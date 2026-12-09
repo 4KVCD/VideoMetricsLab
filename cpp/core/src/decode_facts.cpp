@@ -1,6 +1,8 @@
 // What the app learns of a file's decoding and keeps for the process
 // (gpu_frames.h): whether its packets repeat timestamps, and the pairs the
-// app's own decoding refused.
+// app's own decoding refused. Each is kept with the file as it was then
+// (file_identity: path, size and time): a file replaced under the same name
+// (a test video encoded again) is asked again, not given the old file's.
 
 #include "vml/gpu_frames.h"
 
@@ -11,9 +13,9 @@
 #include <map>
 #include <sstream>
 #include <mutex>
-#include <set>
 #include <system_error>
 
+#include "vml/analysis_request.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/packet_listing.h"
 #include "vml/platform/library.h"
@@ -27,43 +29,70 @@ namespace vml {
 
 namespace {
 
+using Pair = std::pair<std::filesystem::path, std::filesystem::path>;
+
+// Each refused pair, with its two files' identities when it was refused.
 std::mutex refused_mutex;
-std::set<std::pair<std::filesystem::path, std::filesystem::path>>& refused_pairs() {
-    static std::set<std::pair<std::filesystem::path, std::filesystem::path>> pairs;
+std::map<Pair, std::pair<std::string, std::string>>& refused_pairs() {
+    static std::map<Pair, std::pair<std::string, std::string>> pairs;
     return pairs;
 }
 
-}  // namespace
-
-namespace {
-
+// Whether a file's packets repeat timestamps, with its identity when that was found.
+struct RepeatsVerdict {
+    bool repeats = false;
+    std::string identity;
+};
 std::mutex repeats_mutex;
-std::map<std::filesystem::path, bool>& repeats_known() {
-    static std::map<std::filesystem::path, bool> known;
+std::map<std::filesystem::path, RepeatsVerdict>& repeats_known() {
+    static std::map<std::filesystem::path, RepeatsVerdict> known;
     return known;
+}
+
+// The verdict on `file` where one was given of it as it is now (`identity`, read before the lock: a slow
+// share's stat does not hold up the window's thread behind it); one given of a file since replaced is
+// forgotten. With repeats_mutex held, the compare and the erase in one hold.
+std::optional<bool> repeats_now(const std::filesystem::path& file, const std::string& identity) {
+    std::map<std::filesystem::path, RepeatsVerdict>& known = repeats_known();
+    const auto found = known.find(file);
+    if (found == known.end()) {
+        return std::nullopt;
+    }
+    if (found->second.identity != identity) {
+        known.erase(found);
+        return std::nullopt;
+    }
+    return found->second.repeats;
 }
 
 }  // namespace
 
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file) {
+    {
+        const std::lock_guard lock(repeats_mutex);
+        if (!repeats_known().contains(file)) {
+            return std::nullopt;  // the file is not read for a name never answered
+        }
+    }
+    const std::string identity = file_identity(file);
     const std::lock_guard lock(repeats_mutex);
-    const auto found = repeats_known().find(file);
-    return found == repeats_known().end() ? std::nullopt : std::optional(found->second);
+    return repeats_now(file, identity);
 }
 
 void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
+    std::string identity = file_identity(file);
     const std::lock_guard lock(repeats_mutex);
-    repeats_known()[file] = repeats;
+    repeats_known()[file] = {.repeats = repeats, .identity = std::move(identity)};
 }
 
 bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
                              const std::function<bool()>& stop) {
-    std::mutex& mutex = repeats_mutex;
-    std::map<std::filesystem::path, bool>& known = repeats_known();
+    // Read before the packets are: a file replaced while they are read is asked again next time.
+    std::string identity = file_identity(file);
     {
-        const std::lock_guard lock(mutex);
-        if (const auto found = known.find(file); found != known.end()) {
-            return found->second;
+        const std::lock_guard lock(repeats_mutex);
+        if (const std::optional<bool> known = repeats_now(file, identity)) {
+            return *known;
         }
     }
     // A file that is not there has no answer either: no process is started to find that out (each would take
@@ -172,8 +201,8 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
         const long long usual = sorted_gaps[sorted_gaps.size() / 2];
         repeats = usual > 0 && std::ranges::any_of(gaps, [usual](long long gap) { return 2 * gap >= 3 * usual; });
     }
-    const std::lock_guard lock(mutex);
-    known[file] = repeats;
+    const std::lock_guard lock(repeats_mutex);
+    repeats_known()[file] = {.repeats = repeats, .identity = std::move(identity)};
     return repeats;
 }
 
@@ -182,13 +211,31 @@ bool says_timestamps_repeat(std::string_view message) {
 }
 
 void note_app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    std::pair identities{file_identity(source), file_identity(distorted)};
     const std::lock_guard lock(refused_mutex);
-    refused_pairs().emplace(source, distorted);
+    refused_pairs()[{source, distorted}] = std::move(identities);
 }
 
 bool app_decoding_refused(const std::filesystem::path& source, const std::filesystem::path& distorted) {
+    {
+        const std::lock_guard lock(refused_mutex);
+        if (!refused_pairs().contains({source, distorted})) {
+            return false;  // the files are not read for a pair never refused, as almost every pair is
+        }
+    }
+    // Read outside the lock, as timestamps_repeat_known does; then compared, and erased, in one hold.
+    const std::pair identities{file_identity(source), file_identity(distorted)};
     const std::lock_guard lock(refused_mutex);
-    return refused_pairs().contains({source, distorted});
+    std::map<Pair, std::pair<std::string, std::string>>& pairs = refused_pairs();
+    const auto found = pairs.find({source, distorted});
+    if (found == pairs.end()) {
+        return false;
+    }
+    if (found->second != identities) {
+        pairs.erase(found);  // either file replaced since: the app's decoding is tried again
+        return false;
+    }
+    return true;
 }
 
 }  // namespace vml
