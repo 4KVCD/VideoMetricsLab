@@ -1,6 +1,8 @@
 #include "vml/range_seek.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "vml/number_format.h"
 
@@ -51,6 +53,74 @@ bool pictures_fill_grid(long long first_pts, long long last_pts, long long pictu
                         Rational frame_rate) {
     const double last = grid_position(last_pts, first_pts, time_base, frame_rate);
     return pictures > 0 && std::abs(last - static_cast<double>(pictures - 1)) <= grid_tolerance;
+}
+
+PicturesBeforeRange::PicturesBeforeRange(long long last, Rational time_base, Rational frame_rate, int origin_packets)
+    : last_(last),
+      time_base_(time_base),
+      frame_rate_(frame_rate),
+      origin_packets_(origin_packets),
+      seen_(static_cast<std::size_t>(last + 1)) {}
+
+PicturesBeforeRange::Verdict PicturesBeforeRange::add(long long pts, bool shown) {
+    if (verdict_ != Verdict::reading) {
+        return verdict_;
+    }
+    if (!has_origin_) {
+        if (shown) {
+            before_origin_.push_back(pts);
+        }
+        if (++packets_ == origin_packets_) {
+            take_origin();
+        }
+        return verdict_;
+    }
+    return shown ? number(pts) : verdict_;
+}
+
+PicturesBeforeRange::Verdict PicturesBeforeRange::end() {
+    if (!has_origin_) {
+        take_origin();
+    }
+    if (verdict_ == Verdict::reading) {
+        verdict_ = complete_to_ > last_ ? Verdict::proved : Verdict::refuted;
+    }
+    return verdict_;
+}
+
+void PicturesBeforeRange::take_origin() {
+    has_origin_ = true;
+    if (before_origin_.empty()) {
+        verdict_ = Verdict::refuted;
+        return;
+    }
+    origin_ = *std::min_element(before_origin_.begin(), before_origin_.end());
+    for (const long long pts : std::exchange(before_origin_, {})) {
+        if (number(pts) != Verdict::reading) {
+            return;
+        }
+    }
+}
+
+PicturesBeforeRange::Verdict PicturesBeforeRange::number(long long pts) {
+    const long long at = picture_number_at(pts, origin_, time_base_, frame_rate_);
+    const bool all_came = complete_to_ > last_;
+    // Off the grid, a second picture of a number, or one so far past a missing number that no reordering
+    // brings that one later: the timestamps do not number the pictures.
+    if (at < 0 || (at <= last_ && seen_[static_cast<std::size_t>(at)]) ||
+        (!all_came && at > complete_to_ + reorder_pictures)) {
+        return verdict_ = Verdict::refuted;
+    }
+    if (all_came) {
+        return verdict_ = ++shown_after_ >= reorder_pictures ? Verdict::proved : Verdict::reading;
+    }
+    if (at <= last_) {
+        seen_[static_cast<std::size_t>(at)] = true;
+        while (complete_to_ <= last_ && seen_[static_cast<std::size_t>(complete_to_)]) {
+            ++complete_to_;
+        }
+    }
+    return verdict_;
 }
 
 std::vector<std::string> with_seek(std::vector<std::string> input_options, const std::optional<RangeSeek>& seek) {

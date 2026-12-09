@@ -184,7 +184,9 @@ struct DecodePlan {
 // late enough and the file proves its pictures can be numbered from their
 // timestamps (range_seek.h): HEVC, VVC or H.264 opening at a picture that needs
 // none before it (AV1's and VP9's container keyframes may be hidden ones), with
-// no film grain to carry over. The file's checks are done once a process. Throws
+// no film grain to carry over. A file that states no count of pictures is read
+// from its start to the range for that (PicturesBeforeRange), not through. The
+// file's checks are done once a process. Throws
 // Cancelled. VML_RANGE_SEEK=0 turns seeking off.
 void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                      const std::string& ffprobe, const CancelToken& cancel);

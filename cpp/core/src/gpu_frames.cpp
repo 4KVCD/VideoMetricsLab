@@ -2229,15 +2229,15 @@ std::optional<long long> highest_pts_to_the_end(PacketReader& reader) {
     return highest;
 }
 
-// The packets of the file's video: stated, or counted where that pays.
-std::optional<long long> packets_in_file(const VideoInfo& info, long long decode_start, const std::string& ffprobe,
-                                         const CancelToken& cancel) {
+// The packets of the file's video: stated, or counted where `may_count` and that pays.
+std::optional<long long> packets_in_file(const VideoInfo& info, long long decode_start, bool may_count,
+                                         const std::string& ffprobe, const CancelToken& cancel) {
     if (const std::optional<long long> stated = stated_frame_count(info.path, ffprobe, cancel)) {
         return stated;
     }
     std::error_code size_error;
     const auto bytes = static_cast<long long>(std::filesystem::file_size(info.path, size_error));
-    if (size_error || !counting_packets_pays(bytes, decode_start)) {
+    if (!may_count || size_error || !counting_packets_pays(bytes, decode_start)) {
         return std::nullopt;
     }
     const long long counted = count_video_packets(info.path, ffprobe, cancel);
@@ -2245,10 +2245,10 @@ std::optional<long long> packets_in_file(const VideoInfo& info, long long decode
 }
 
 // Reads the file's first and last pictures and compares them with its count.
-std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                              const std::string& ffmpeg, const std::string& ffprobe,
-                                              const CancelToken& cancel) {
-    const std::optional<long long> packets = packets_in_file(info, decode_start, ffprobe, cancel);
+std::optional<PictureGrid> prove_whole_file(const VideoInfo& info, std::string_view codec, long long decode_start,
+                                            bool may_count, const std::string& ffmpeg, const std::string& ffprobe,
+                                            const CancelToken& cancel) {
+    const std::optional<long long> packets = packets_in_file(info, decode_start, may_count, ffprobe, cancel);
     if (!packets) {
         return std::nullopt;
     }
@@ -2266,20 +2266,76 @@ std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string
     return PictureGrid{*first, *time_base};
 }
 
+// Reads the file from its start only as far as PicturesBeforeRange needs (range_seek.h), with the reader the
+// decoding uses: the same packets, the same leading pictures passed over. Reading packets costs a fraction of
+// decoding them, in every pass of a run (an FFmpeg-made Matroska film's default metric set, 1440 pictures in:
+// started 1.5 s sooner, RTX 5090).
+std::optional<PictureGrid> prove_to_the_range(const VideoInfo& info, std::string_view codec, long long decode_start,
+                                              const std::string& ffmpeg, const CancelToken& cancel) {
+    PacketReader reader(ffmpeg, info.path, codec, {"-copyts"});
+    reader.start_within(cancel);
+    const std::optional<Rational> time_base = reader.wait_time_base(cancel);
+    if (!time_base) {
+        return std::nullopt;
+    }
+    PicturesBeforeRange proof(decode_start, *time_base, frame_rate(info), packets_for_first_picture);
+    std::vector<std::uint8_t> data;
+    long long pts = 0;
+    int flags = 0;
+    PicturesBeforeRange::Verdict verdict = PicturesBeforeRange::Verdict::reading;
+    while (verdict == PicturesBeforeRange::Verdict::reading) {
+        if (!reader.next(data, pts, flags)) {
+            verdict = proof.end();
+        } else if (flags & discard_flag) {
+            return std::nullopt;  // pictures a run from the start never hands out (lowest_pts)
+        } else {
+            verdict = proof.add(pts, !(flags & no_picture_flag));
+        }
+    }
+    if (verdict != PicturesBeforeRange::Verdict::proved) {
+        return std::nullopt;
+    }
+    return PictureGrid{proof.origin(), *time_base};
+}
+
+// How far a file's pictures must be proved to have the numbers their timestamps give.
+enum class GridReach {
+    whole_file,    // FFmpeg's graph, which cuts the range by time at both ends
+    to_the_range,  // a decoded stream, which pairs the pictures in the range by their order
+};
+
+// The proof `reach` asks for. To the range: the whole-file proof where the file states its count (two short
+// reads), else, or where that fails, the read to the range.
+std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
+                                              GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
+                                              const CancelToken& cancel) {
+    const bool whole_file = reach == GridReach::whole_file;
+    if (std::optional<PictureGrid> grid =
+            prove_whole_file(info, codec, decode_start, whole_file, ffmpeg, ffprobe, cancel);
+        grid || whole_file) {
+        return grid;
+    }
+    return prove_to_the_range(info, codec, decode_start, ffmpeg, cancel);
+}
+
 // A process's proofs: a pass of each metric's task asks for the same files.
-// Kept apart by whether counting the packets pays, which depends on the range:
-// a range near the start gets none for a file without a stated count, and a
-// range further in still gets its own.
+// The whole-file proofs are kept apart by whether counting the packets pays,
+// which depends on the range: a range near the start gets none for a file
+// without a stated count, and a range further in still gets its own. A proof
+// to the range holds for that range alone.
 const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                               const std::string& ffmpeg, const std::string& ffprobe,
+                                               GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                                const CancelToken& cancel) {
-    using FileAsItIs = std::tuple<std::filesystem::path, std::uintmax_t, std::filesystem::file_time_type, bool>;
+    using FileAsItIs =
+        std::tuple<std::filesystem::path, std::uintmax_t, std::filesystem::file_time_type, GridReach, long long>;
     static std::mutex mutex;
     static std::map<FileAsItIs, std::optional<PictureGrid>> proved;
     std::error_code ignored;  // a file that cannot be read has no size or time, and fails to prove below
     const std::uintmax_t bytes = std::filesystem::file_size(info.path, ignored);
-    const FileAsItIs file{info.path, bytes, std::filesystem::last_write_time(info.path, ignored),
-                          counting_packets_pays(static_cast<long long>(bytes), decode_start)};
+    const long long proof_of = reach == GridReach::whole_file
+                                   ? counting_packets_pays(static_cast<long long>(bytes), decode_start)
+                                   : decode_start;
+    const FileAsItIs file{info.path, bytes, std::filesystem::last_write_time(info.path, ignored), reach, proof_of};
     {
         const std::lock_guard lock(mutex);
         if (const auto known = proved.find(file); known != proved.end()) {
@@ -2289,7 +2345,7 @@ const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::strin
     // Not under the lock: it reads the file, and two videos are asked at once.
     std::optional<PictureGrid> grid;
     try {
-        grid = prove_picture_grid(info, codec, decode_start, ffmpeg, ffprobe, cancel);
+        grid = prove_picture_grid(info, codec, decode_start, reach, ffmpeg, ffprobe, cancel);
     } catch (const Cancelled&) {
         throw;
     } catch (const std::exception& error) {
@@ -2531,18 +2587,21 @@ bool seek_lands_before_range(const VideoInfo& info, std::string_view codec, doub
 
 // The seek for a range starting at `decode_start`, where the codec and the file allow one.
 std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                         const std::string& ffmpeg, const std::string& ffprobe,
+                                         GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                          const CancelToken& cancel) {
     const bool codec_seeks = codec == "hevc" || codec == "vvc" || codec == "h264";
     const Rational rate = frame_rate(info);
     if (!codec_seeks || !range_may_seek(decode_start, rate)) {
         return std::nullopt;
     }
-    const std::optional<PictureGrid>& grid = picture_grid(info, codec, decode_start, ffmpeg, ffprobe, cancel);
+    const std::optional<PictureGrid>& grid = picture_grid(info, codec, decode_start, reach, ffmpeg, ffprobe, cancel);
     if (!grid) {
         logger.info(platform::path_text(info.path.filename()) +
-                    ": decoded from its start to the range (its pictures' numbers cannot be proved from their "
-                    "timestamps without reading it through)");
+                    (reach == GridReach::whole_file
+                         ? ": decoded from its start to the range (its pictures' numbers cannot be proved from their "
+                           "timestamps without reading it through)"
+                         : ": decoded from its start to the range (its pictures' timestamps before the range do not "
+                           "give their numbers)"));
         return std::nullopt;
     }
     const double seconds = seek_seconds(decode_start, rate);
@@ -2574,7 +2633,7 @@ void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_s
                      const std::string& ffprobe, const CancelToken& cancel) {
     const bool grain_carries_over = plan.film_grain != 0 && plan.film_grain_kinds != 0;
     if (!plan.untimed && !plan.software_only && !grain_carries_over) {
-        plan.seek = find_range_seek(info, plan.codec, decode_start, ffmpeg, ffprobe, cancel);
+        plan.seek = find_range_seek(info, plan.codec, decode_start, GridReach::to_the_range, ffmpeg, ffprobe, cancel);
     }
 }
 
@@ -2585,7 +2644,8 @@ std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long deco
     if (info.is_raw_stream() || decoded_by_the_app(info) || fed_to_ffmpeg(info) || grain_carries_over) {
         return std::nullopt;
     }
-    return find_range_seek(info, ascii_lower(info.codec_name), decode_start, ffmpeg, ffprobe, cancel);
+    return find_range_seek(info, ascii_lower(info.codec_name), decode_start, GridReach::whole_file, ffmpeg, ffprobe,
+                           cancel);
 }
 
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,

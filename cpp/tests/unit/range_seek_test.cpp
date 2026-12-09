@@ -67,4 +67,79 @@ TEST(RangeSeek, FfmpegInputOptionsFollowTheVideosOwn) {
     EXPECT_EQ(with_seek(own, RangeSeek{598.0, 0, milliseconds, Rational{25, 1}}), seeking);
 }
 
+namespace {
+
+// Picture numbers 0 to `count` - 1 in decode order, as a B-pyramid of four feeds them: 0 4 2 1 3 8 6 5 7 ...
+std::vector<long long> pyramid_order(long long count) {
+    std::vector<long long> order{0};
+    for (long long anchor = 4; anchor - 3 < count; anchor += 4) {
+        for (const long long number : {anchor, anchor - 2, anchor - 3, anchor - 1}) {
+            if (number < count) {
+                order.push_back(number);
+            }
+        }
+    }
+    return order;
+}
+
+// The verdict once `numbers` are added as shown pictures of a film from timestamp 42; `ends` adds the file's end.
+PicturesBeforeRange::Verdict read_pictures(PicturesBeforeRange& proof, const std::vector<long long>& numbers,
+                                           bool ends) {
+    PicturesBeforeRange::Verdict verdict = PicturesBeforeRange::Verdict::reading;
+    for (const long long number : numbers) {
+        verdict = proof.add(matroska_pts(number, 42), true);
+    }
+    return ends ? proof.end() : verdict;
+}
+
+}  // namespace
+
+// The pictures up to the range's first, reordered as decoded, are read; nothing near the file's end is needed.
+TEST(PicturesBeforeRange, ProvesThroughReordering) {
+    PicturesBeforeRange proof(1000, milliseconds, film, 64);
+    EXPECT_EQ(read_pictures(proof, pyramid_order(1200), false), PicturesBeforeRange::Verdict::proved);
+    EXPECT_EQ(proof.origin(), 42);
+}
+
+TEST(PicturesBeforeRange, RefusesAMissingSecondOrOffGridPictureBeforeTheRange) {
+    std::vector<long long> missing = pyramid_order(1200);
+    std::erase(missing, 500);
+    PicturesBeforeRange without(1000, milliseconds, film, 64);
+    EXPECT_EQ(read_pictures(without, missing, true), PicturesBeforeRange::Verdict::refuted);
+
+    std::vector<long long> twice = pyramid_order(1200);
+    twice.insert(twice.begin() + 600, 500);
+    PicturesBeforeRange doubled(1000, milliseconds, film, 64);
+    EXPECT_EQ(read_pictures(doubled, twice, true), PicturesBeforeRange::Verdict::refuted);
+
+    PicturesBeforeRange off_grid(1000, milliseconds, film, 64);
+    read_pictures(off_grid, pyramid_order(300), false);
+    EXPECT_EQ(off_grid.add(matroska_pts(300, 42) + 20, true), PicturesBeforeRange::Verdict::refuted);
+}
+
+// A jump in the timestamps right after the range's first picture is the range's own (paired by order, as from
+// the start), but the pictures read next could still be shown before it: a second picture of a number is refused.
+TEST(PicturesBeforeRange, ReadsOnPastAJumpAfterTheRangesFirstPicture) {
+    std::vector<long long> numbers = pyramid_order(1001);
+    for (long long number = 5000; number < 5070; ++number) {
+        numbers.push_back(number);
+    }
+    PicturesBeforeRange jumping(1000, milliseconds, film, 64);
+    EXPECT_EQ(read_pictures(jumping, numbers, false), PicturesBeforeRange::Verdict::proved);
+
+    numbers.insert(numbers.end() - 60, 998);
+    PicturesBeforeRange doubled(1000, milliseconds, film, 64);
+    EXPECT_EQ(read_pictures(doubled, numbers, false), PicturesBeforeRange::Verdict::refuted);
+}
+
+// A range near the file's end is proved by the end; a hidden packet (decoded, never shown) is not numbered.
+TEST(PicturesBeforeRange, TheFilesEndProvesAndHiddenPacketsAreNotNumbered) {
+    PicturesBeforeRange proof(1000, milliseconds, film, 64);
+    read_pictures(proof, pyramid_order(497), false);
+    EXPECT_EQ(proof.add(7, false), PicturesBeforeRange::Verdict::reading);
+    std::vector<long long> rest = pyramid_order(1003);
+    rest.erase(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(pyramid_order(497).size()));
+    EXPECT_EQ(read_pictures(proof, rest, true), PicturesBeforeRange::Verdict::proved);
+}
+
 }  // namespace vml

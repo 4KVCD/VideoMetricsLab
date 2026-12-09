@@ -59,6 +59,53 @@ long long picture_number_at(long long pts, long long first_pts, Rational time_ba
 bool pictures_fill_grid(long long first_pts, long long last_pts, long long pictures, Rational time_base,
                         Rational frame_rate);
 
+// The proof of a file without a stated count of pictures, for a stream that is
+// decoded and handed out picture by picture (plan_range_seek): its pictures
+// from its start to the range's first, `last`, have the numbers their
+// timestamps give. Only those are read, not the whole file. Given the packets
+// in decode order as the decoding reader gives them, it proves that the
+// numbers 0 to `last` each come exactly once (so the picture numbered `last`
+// is the one a decode from the start would number so), then reads on through
+// the pictures that could still be shown before it. Within the range the
+// stream pairs pictures by their order, as from the start; FFmpeg's graph,
+// which cuts a range by time, needs the whole-file proof. The origin is the
+// lowest timestamp of the first `origin_packets` packets, as that proof's.
+class PicturesBeforeRange {
+public:
+    enum class Verdict { reading, proved, refuted };
+
+    PicturesBeforeRange(long long last, Rational time_base, Rational frame_rate, int origin_packets);
+
+    // The next packet: its timestamp, and whether it is a picture that will be
+    // shown (a hidden one only counts towards the origin's packets).
+    Verdict add(long long pts, bool shown);
+    // The file ended: proved when every picture up to `last` came.
+    Verdict end();
+
+    long long origin() const { return origin_; }
+
+private:
+    // Pictures fed after one in decode order but shown before it: more than any
+    // decoder reorders (16 at most in H.264, HEVC and VVC).
+    static constexpr long long reorder_pictures = 64;
+
+    void take_origin();
+    Verdict number(long long pts);
+
+    long long last_;
+    Rational time_base_;
+    Rational frame_rate_;
+    int origin_packets_;
+    int packets_ = 0;
+    std::vector<long long> before_origin_;  // the first packets' shown timestamps, until the origin is known
+    bool has_origin_ = false;
+    long long origin_ = 0;
+    std::vector<bool> seen_;     // numbers 0 to last
+    long long complete_to_ = 0;  // every number below it has come
+    long long shown_after_ = 0;  // pictures read since every number to `last` came
+    Verdict verdict_ = Verdict::reading;
+};
+
 // FFmpeg's options before a video's -i, with its reading from the seek added: every
 // picture after the place it lands on comes through, on the file's own timestamps
 // (range_trim_filter then keeps the range's).
