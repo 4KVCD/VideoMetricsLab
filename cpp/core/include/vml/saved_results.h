@@ -90,7 +90,8 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list,
                                    const std::function<bool()>& stopped = {});
 
 // The comparison's result and label with one score per metric: the file
-// `chosen` gives for it, else its newest. A file that cannot be read, or
+// `chosen` gives for it (one of its listed files), else its newest
+// (score_files_in_load_order). A file that cannot be read, or
 // whose score the Videos tab refuses (read_saved_score's `outdated`), is
 // left out (the next newest of its metric stands in). Nothing when the
 // context cannot be read. Each file is read by `read`: read_saved_score, or
@@ -98,6 +99,13 @@ std::vector<bool> references_found(const std::vector<SavedComparison>& list,
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
     const SavedComparison& comparison, const std::map<std::string, std::filesystem::path>& chosen = {},
     const std::function<std::optional<SavedScore>(const std::filesystem::path&)>& read = read_saved_score);
+
+// The saved files of the comparison's metric `key` in the order a load
+// tries them: the one `chosen` gives for it first (where it is one of
+// them), then the others as listed, newest first.
+std::vector<const SavedScoreFile*> score_files_in_load_order(
+    const SavedComparison& comparison, const std::string& key,
+    const std::map<std::string, std::filesystem::path>& chosen);
 
 // A saved score of a metric to choose among: its file, when it was saved,
 // and how it was made (none where its file can't be read, or is out of
@@ -181,6 +189,15 @@ private:
 // Score files read once: a file read to choose among a metric's several
 // scores is not read again to load it (readable or not).
 using SavedScoreReads = std::map<std::filesystem::path, std::optional<SavedScore>>;
+
+// The score of `file`, read the first time it is asked for and kept in
+// `reads` (readable or not); nullptr where it cannot be read.
+const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file);
+
+// The score of `file` as `reads` has it (readable or not), taken out, else
+// read now. Taken out: a file listed under two keys (a YUV metric's Y,
+// list_luma_planes) is read again, not handed out moved from.
+std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file);
 
 // Each metric's file `rule` picks (saved_score_by_rule, the "videos" pick
 // asking `videos_would_use`), the files read to choose kept in `reads`.

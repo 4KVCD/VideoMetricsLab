@@ -240,17 +240,7 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
         if (loaded) {
             ComparisonResult& result = loaded->first;
             for (const std::string& key : comparison.keys()) {
-                // The chosen file first, then the metric's others, newest first (load_saved_comparison's).
-                std::vector<const SavedScoreFile*> files;
-                const auto pick = chosen.find(key);
-                for (const SavedScoreFile& file : comparison.scores) {
-                    if (file.key == key && pick != chosen.end() && file.file == pick->second) {
-                        files.insert(files.begin(), &file);
-                    } else if (file.key == key) {
-                        files.push_back(&file);
-                    }
-                }
-                for (const SavedScoreFile* file : files) {
+                for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
                     const auto read = reads.find(file->file);
                     if (read == reads.end() || !read->second || read->second->outdated) {
                         continue;

@@ -747,15 +747,8 @@ std::optional<std::filesystem::path> SavedResultsPanel::used_file(const SavedCom
     // where the metric has several, whose choice needs how each was made).
     const bool shown = details_read_.folder == saved.folder;
     SavedScoreReads kept;
-    const auto score_of = [this, shown, &kept](const std::filesystem::path& file) -> const SavedScore* {
-        if (shown) {
-            return read_score(file);
-        }
-        const auto [at, first_read] = kept.try_emplace(file);
-        if (first_read) {
-            at->second = read_saved_score(file);
-        }
-        return at->second ? &*at->second : nullptr;
+    const auto score_of = [this, shown, &kept](const std::filesystem::path& file) {
+        return shown ? read_score(file) : read_once(kept, file);
     };
     const auto videos = [this, &saved, &key](const SavedScoreChoice& choice) {
         return host_.videos_would_use(saved, key, choice);
@@ -1072,25 +1065,12 @@ std::vector<LoadedSavedResult> SavedResultsPanel::load(LoadJob job) {
         // be used, as the cards show it; else the rule's.
         if (const auto picked = job.picks.find(saved.folder); picked != job.picks.end()) {
             for (const auto& [key, file] : picked->second) {
-                const auto [kept, first_read] = reads.try_emplace(file);
-                if (first_read) {
-                    kept->second = read_saved_score(file);
-                }
-                if (kept->second && !kept->second->outdated) {
+                if (const SavedScore* score = read_once(reads, file); score && !score->outdated) {
                     chosen[key] = file;
                 }
             }
         }
-        const auto read = [&reads](const std::filesystem::path& file) -> std::optional<SavedScore> {
-            if (const auto kept = reads.find(file); kept != reads.end()) {
-                // Read once (readable or not). Taken out: a file listed under two keys (a YUV metric's Y,
-                // list_luma_planes) is read again, not handed out moved from.
-                std::optional<SavedScore> score = std::move(kept->second);
-                reads.erase(kept);
-                return score;
-            }
-            return read_saved_score(file);
-        };
+        const auto read = [&reads](const std::filesystem::path& file) { return take_read(reads, file); };
         std::optional<std::pair<ComparisonResult, std::string>> loaded = load_saved_comparison(saved, chosen, read);
         if (!loaded) {
             continue;

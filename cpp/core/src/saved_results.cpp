@@ -276,18 +276,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
         return std::nullopt;
     }
     for (const std::string& key : comparison.keys()) {
-        // The chosen file first, then the metric's others, newest first.
-        std::vector<std::filesystem::path> files;
-        if (const auto pick = chosen.find(key); pick != chosen.end()) {
-            files.push_back(pick->second);
-        }
-        for (const SavedScoreFile& score : comparison.scores) {
-            if (score.key == key && std::find(files.begin(), files.end(), score.file) == files.end()) {
-                files.push_back(score.file);
-            }
-        }
-        for (const std::filesystem::path& file : files) {
-            if (auto score = read(file); score && !score->outdated) {
+        for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
+            if (auto score = read(file->file); score && !score->outdated) {
                 // Under the key listed: a YUV metric's Y is read from its plain metric's file (list_luma_planes).
                 std::visit(
                     [&loaded, &key](auto&& metric) {
@@ -300,6 +290,39 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_comparison(
         }
     }
     return loaded;
+}
+
+std::vector<const SavedScoreFile*> score_files_in_load_order(
+    const SavedComparison& comparison, const std::string& key,
+    const std::map<std::string, std::filesystem::path>& chosen) {
+    std::vector<const SavedScoreFile*> files;
+    const auto pick = chosen.find(key);
+    for (const SavedScoreFile& file : comparison.scores) {
+        if (file.key == key && pick != chosen.end() && file.file == pick->second) {
+            files.insert(files.begin(), &file);
+        } else if (file.key == key) {
+            files.push_back(&file);
+        }
+    }
+    return files;
+}
+
+const SavedScore* read_once(SavedScoreReads& reads, const std::filesystem::path& file) {
+    const auto [kept, first_read] = reads.try_emplace(file);
+    if (first_read) {
+        kept->second = read_saved_score(file);
+    }
+    return kept->second ? &*kept->second : nullptr;
+}
+
+std::optional<SavedScore> take_read(SavedScoreReads& reads, const std::filesystem::path& file) {
+    const auto kept = reads.find(file);
+    if (kept == reads.end()) {
+        return read_saved_score(file);
+    }
+    std::optional<SavedScore> score = std::move(kept->second);
+    reads.erase(kept);
+    return score;
 }
 
 namespace {
@@ -460,13 +483,7 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
 std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedComparison& comparison,
                                                                   const SavedScoreRule& rule, SavedScoreReads& reads,
                                                                   VideosWouldUse* videos_would_use) {
-    const auto score_of = [&reads](const std::filesystem::path& file) -> const SavedScore* {
-        const auto [kept, first_read] = reads.try_emplace(file);
-        if (first_read) {
-            kept->second = read_saved_score(file);
-        }
-        return kept->second ? &*kept->second : nullptr;
-    };
+    const auto score_of = [&reads](const std::filesystem::path& file) { return read_once(reads, file); };
     std::map<std::string, std::filesystem::path> chosen;
     for (const std::string& key : comparison.keys()) {
         std::function<bool(const SavedScoreChoice&)> videos;

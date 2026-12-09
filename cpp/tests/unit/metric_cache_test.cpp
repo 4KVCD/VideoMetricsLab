@@ -1336,6 +1336,29 @@ TEST(MetricCache, SavedComparisonsAreListedReadAndDeleted) {
     EXPECT_EQ(list[0].label, "t");
 }
 
+// A metric's saved files are loaded in one order (load_saved_comparison and
+// the audit's cards): the one chosen first, then the others as listed (the
+// newest first). A chosen file that is not listed is not tried.
+TEST(MetricCache, AMetricsSavedFilesAreLoadedTheChosenOneFirst) {
+    SavedComparison comparison;
+    comparison.scores = {{"v2/c/vmaf_3.npz", "vmaf", {}, 0},
+                         {"v2/c/psnr_1.npz", "psnr", {}, 0},
+                         {"v2/c/vmaf_2.npz", "vmaf", {}, 0},
+                         {"v2/c/vmaf_1.npz", "vmaf", {}, 0}};
+    const auto order = [&comparison](const std::map<std::string, std::filesystem::path>& chosen) {
+        std::vector<std::filesystem::path> files;
+        for (const SavedScoreFile* file : score_files_in_load_order(comparison, "vmaf", chosen)) {
+            files.push_back(file->file);
+        }
+        return files;
+    };
+    using Files = std::vector<std::filesystem::path>;
+    EXPECT_EQ(order({}), (Files{"v2/c/vmaf_3.npz", "v2/c/vmaf_2.npz", "v2/c/vmaf_1.npz"}));
+    EXPECT_EQ(order({{"vmaf", "v2/c/vmaf_2.npz"}}), (Files{"v2/c/vmaf_2.npz", "v2/c/vmaf_3.npz", "v2/c/vmaf_1.npz"}));
+    EXPECT_EQ(order({{"vmaf", "v2/c/vmaf_9.npz"}}), (Files{"v2/c/vmaf_3.npz", "v2/c/vmaf_2.npz", "v2/c/vmaf_1.npz"}));
+    EXPECT_EQ(order({{"psnr", "v2/c/vmaf_1.npz"}}), (Files{"v2/c/vmaf_3.npz", "v2/c/vmaf_2.npz", "v2/c/vmaf_1.npz"}));
+}
+
 // #205: the Saved Results tab lists the saved comparisons each time it is
 // shown; a listing nobody waited for any more (a newer one, or the window
 // closing, which waited for it) still read every folder, minutes on a slow

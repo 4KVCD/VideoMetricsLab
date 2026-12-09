@@ -298,15 +298,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_by_rule(
     const std::map<std::string, std::filesystem::path> chosen =
         saved_scores_by_rule(comparison, saved_score_rule(settings), reads, &would_use);
     const auto read = [&reads, &used](const std::filesystem::path& file) {
-        std::optional<SavedScore> score;
-        if (const auto kept = reads.find(file); kept != reads.end()) {
-            // Read once (readable or not). Taken out: a file listed under two keys (a YUV metric's Y,
-            // list_luma_planes) is read again, not handed out moved from.
-            score = std::move(kept->second);
-            reads.erase(kept);
-        } else {
-            score = read_saved_score(file);
-        }
+        std::optional<SavedScore> score = take_read(reads, file);
         if (score && !score->outdated && used) {
             used(file);
         }
