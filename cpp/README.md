@@ -231,11 +231,21 @@ On Windows the app is built with MSVC, and CMake stops at any other
 compiler. The `windows` preset finds MSVC from any shell; another generator,
 such as Ninja, needs a vcvars64 prompt (`docs/BUILD.md`).
 
+The Mac's clang gives warnings MSVC does not (a brace list that leaves out a
+field, `-Wmissing-field-initializers`), and its build makes them errors.
+`scripts/check_clang.ps1` (from the repository root) compiles the whole app,
+tests included, with clang-cl and the Mac's warnings (the `windows-clang`
+preset, in `build/windows-clang`, LLVM needed: `winget install LLVM.LLVM`)
+and fails on any warning: about 2 minutes the first time, then seconds for a
+change. Its programs are not run, and no Qt is put beside them
+(`VML_DEPLOY_QT` off).
+
 The window and its tests are built where CMake finds Qt 6.5 or newer; name
 Qt's folder when configuring, as in
 `cmake --preset windows -DCMAKE_PREFIX_PATH=C:/Qt/6.12.0/msvc2022_64`. On
 Windows the build puts Qt's libraries beside the window and its tests
-(windeployqt), so that they run from the build folder, and Qt's translations
+(windeployqt; `-DVML_DEPLOY_QT=OFF` leaves them out), so that they run from
+the build folder, and Qt's translations
 of its own dialogs where they are installed with Qt (qttranslations), which
 the package needs. On macOS the window is an app bundle,
 `build/macos/app/Release/VideoMetricsLab.app`, which runs from the build

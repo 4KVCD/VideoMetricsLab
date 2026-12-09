@@ -263,11 +263,13 @@ if(WIN32)
     # Qt's libraries and plugins beside the program, so that it runs from the
     # build folder, the same ones as the packaged app's
     # (scripts/build_release.ps1 says why the others are left out), and
-    # Qt's translations.
-    add_custom_command(TARGET VideoMetricsLab POST_BUILD
-        COMMAND Qt6::windeployqt --no-translations --no-system-d3d-compiler --no-system-dxc-compiler
-                --no-opengl-sw --no-compiler-runtime --skip-plugin-types generic,networkinformation
-                --exclude-plugins qcertonlybackend $<TARGET_FILE:VideoMetricsLab>
-        VERBATIM)
-    vml_deploy_qt_translations(VideoMetricsLab)
+    # Qt's translations. Not where VML_DEPLOY_QT is off (cpp/CMakeLists.txt).
+    if(VML_DEPLOY_QT)
+        add_custom_command(TARGET VideoMetricsLab POST_BUILD
+            COMMAND Qt6::windeployqt --no-translations --no-system-d3d-compiler --no-system-dxc-compiler
+                    --no-opengl-sw --no-compiler-runtime --skip-plugin-types generic,networkinformation
+                    --exclude-plugins qcertonlybackend $<TARGET_FILE:VideoMetricsLab>
+            VERBATIM)
+        vml_deploy_qt_translations(VideoMetricsLab)
+    endif()
 endif()

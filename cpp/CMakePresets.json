@@ -16,6 +16,14 @@
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
     {
+      "name": "windows-clang",
+      "inherits": "base",
+      "displayName": "Windows (clang-cl, a compile check: scripts/check_clang.ps1)",
+      "generator": "Ninja Multi-Config",
+      "cacheVariables": { "CMAKE_C_COMPILER": "clang-cl", "CMAKE_CXX_COMPILER": "clang-cl", "VML_DEPLOY_QT": "OFF" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
       "name": "linux",
       "inherits": "base",
       "displayName": "Linux (GCC)",
@@ -44,6 +52,7 @@
   "buildPresets": [
     { "name": "windows-debug", "configurePreset": "windows", "configuration": "Debug", "nativeToolOptions": ["/m"] },
     { "name": "windows-release", "configurePreset": "windows", "configuration": "Release", "nativeToolOptions": ["/m"] },
+    { "name": "windows-clang-release", "configurePreset": "windows-clang", "configuration": "Release" },
     { "name": "linux-debug", "configurePreset": "linux", "configuration": "Debug" },
     { "name": "linux-release", "configurePreset": "linux", "configuration": "Release" },
     { "name": "linux-sanitizers-debug", "configurePreset": "linux-sanitizers", "configuration": "Debug" },

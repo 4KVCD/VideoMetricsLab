@@ -244,7 +244,7 @@ if(TARGET vml_app)
                                              app/native_upload_test.cpp)
         target_include_directories(vml_app_tests SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/../native/ffmpeg/include)
     endif()
-    if(WIN32)
+    if(WIN32 AND VML_DEPLOY_QT)
         # Qt beside the tests, with the platform they run on, and Qt's
         # translations (app/CMakeLists.txt); before the tests are listed,
         # which starts them.

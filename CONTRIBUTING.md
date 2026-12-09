@@ -46,6 +46,11 @@ themselves without it. The golden suite's synthetic cases need only FFmpeg:
 `golden.py clips --synthetic` makes their clips, and a run with your build
 compared to one with the build before your change shows what it changed.
 
+The macOS build makes clang's warnings errors, and clang warns about things
+MSVC does not (a brace list that leaves out a field). To find them on
+Windows, `scripts\check_clang.ps1` compiles everything with clang-cl and the
+Mac's warnings (`cpp/README.md`).
+
 From the repository root, after changing a script or the window's text:
 
 ```powershell

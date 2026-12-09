@@ -31,6 +31,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(VML_BUILD_TESTS "Build the tests" ON)
+# Off in the windows-clang preset, a compile check (scripts/check_clang.ps1)
+# whose programs are not run (windeployqt also fails on them there: "Unable
+# to find dependent libraries", its cause not yet looked into).
+option(VML_DEPLOY_QT "On Windows, put Qt beside the window and its tests after building them (windeployqt)" ON)
 
 # Visual Studio's generator compiles one file at a time within a project
 # (MSBuild's /m only builds projects side by side). MSBuild's MultiToolTask
@@ -47,6 +51,17 @@ add_library(vml_compile_options INTERFACE)
 if(MSVC)
     # /utf-8: the sources are UTF-8 (the "∞" and "—" the app shows).
     target_compile_options(vml_compile_options INTERFACE /W4 /WX /permissive- /utf-8)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # clang-cl (the windows-clang preset, scripts/check_clang.ps1): its
+        # /W4 is clang's -Wall -Wextra, and with -Wpedantic these are the
+        # Mac's warnings (below), so that a warning MSVC does not give (a
+        # brace list leaving out a field: -Wmissing-field-initializers)
+        # fails on Windows too. Microsoft's extensions (__uuidof) stay
+        # allowed: only Windows' own code uses them. No fused multiply-adds,
+        # as below and as the engines' clang-cl commands (core/CMakeLists.txt).
+        target_compile_options(vml_compile_options INTERFACE
+            /clang:-Wpedantic /clang:-Wno-language-extension-token /clang:-ffp-contract=off)
+    endif()
 else()
     target_compile_options(vml_compile_options INTERFACE -Wall -Wextra -Wpedantic -Werror
         # A multiply and an add fused into one instruction round once instead
