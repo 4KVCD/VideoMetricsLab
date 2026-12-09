@@ -166,6 +166,28 @@ TEST(GpuShare, AFailureBesideOthersRunsAgainAlone) {
     EXPECT_FALSE(gpu_retry_alone(CancelToken()));  // its failure is its own
 }
 
+// An ended GPU pass's process still going holds a new pass back until it is gone, as long as the bound allows and a
+// Cancel does not end the wait; a task that went on beside it runs again alone if it fails.
+TEST(GpuShare, AnEndedPassStillGoingHoldsTheNextBack) {
+    EXPECT_TRUE(wait_for_ended_gpu_work(CancelToken(), std::chrono::milliseconds(0)));  // none
+    gpu_work_ending_began();
+    EXPECT_FALSE(wait_for_ended_gpu_work(CancelToken(), std::chrono::milliseconds(0)));  // the bound ran out
+    CancelToken cancelled;
+    cancelled.cancel();
+    EXPECT_THROW(wait_for_ended_gpu_work(cancelled, std::chrono::minutes(1)), Cancelled);
+    GpuLedger ledger(&free_8_gb);
+    const int video = 0;
+    std::optional<GpuShare> vmaf = ledger.try_take(at_4k(false, {"vmaf"}), &video, gpu_pass_capacity);
+    ASSERT_TRUE(vmaf);
+    {
+        const GpuShare::Bound bound(*vmaf);
+        gpu_note_beside_ended_work();  // it went on beside it
+        gpu_work_ending_done();        // gone before the retry's own wait
+        EXPECT_TRUE(gpu_retry_alone(CancelToken()));
+    }
+    EXPECT_TRUE(wait_for_ended_gpu_work(CancelToken(), std::chrono::milliseconds(0)));
+}
+
 // Two tasks failing together each run again alone in turn, rather than wait for each other; a Cancel ends a wait.
 TEST(GpuShare, TwoFailuresRetryInTurn) {
     GpuLedger ledger(&free_8_gb);

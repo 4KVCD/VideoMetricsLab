@@ -979,7 +979,8 @@ void run_vship_child(const PerceptualRequest& request, const PassPlan& plan, con
             } else {
                 output = perceptual_output_from(result, folder);
             }
-        });
+        },
+        ChildGpu::pass);
 }
 
 }  // namespace

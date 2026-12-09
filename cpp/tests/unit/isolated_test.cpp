@@ -85,6 +85,13 @@ constexpr IsolatedTask test_tasks[] = {
          std::this_thread::sleep_for(std::chrono::minutes(1));
          return nullptr;
      }},
+    // Answers with its process's id, then goes on for a minute, as a process that held a GPU can take seconds to end.
+    {"test-answer-then-stay",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         send_isolated_message({{"result", platform::process_id()}});
+         std::this_thread::sleep_for(std::chrono::minutes(1));
+         return nullptr;
+     }},
     // Holds the request's file open.
     {"test-hold-file",
      [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
@@ -291,6 +298,20 @@ TEST(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
     set_isolation_program(std::nullopt);
     ASSERT_FALSE(folder.empty());
     EXPECT_FALSE(std::filesystem::exists(folder));
+}
+
+// A child that has answered is not waited for to end (nor one ended by a Cancel, the same wait): a process that held
+// a GPU can take seconds to go, which a run does not wait for. Its answer comes back while it still runs; it is left
+// to end on its own (ended once `answered` has passed, or with this program).
+TEST(Isolated, AChildIsNotWaitedForToEndOnceItAnswered) {
+    set_isolation_program(this_program());
+    set_child_end_waits({.end = std::chrono::milliseconds(0), .answered = std::chrono::minutes(10)});
+    const nlohmann::json result =
+        run_isolated("test-answer-then-stay", "the test", nlohmann::json::object(), {}, CancelToken());
+    set_child_end_waits({});
+    set_isolation_program(std::nullopt);
+    ASSERT_TRUE(result.is_number_integer());
+    EXPECT_TRUE(platform::process_running(result.get<int>()));
 }
 
 // Each GPU check runs under the token it is given (inside a run, the run's):

@@ -9,6 +9,7 @@
 // capacity together gained nothing, as a busy GPU does not get faster by sharing.
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -139,6 +140,8 @@ public:
 
     // See gpu_retry_alone.
     bool retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry);
+    // See gpu_note_beside_ended_work.
+    void note_beside();
 
 private:
     friend class GpuShare;
@@ -169,7 +172,27 @@ void prepare_gpu_memory_reads();
 // any fallback (the CPU, stock Vship), whose scores differ: running side by side never changes a score. False when it
 // ran alone (the failure is its own), outside a pass, or after its retry. A Cancel ends the wait (Cancelled).
 // `on_retry`, when given, is called once the retry is decided, before any wait, outside the ledger's lock: with
-// whether it waits for the other tasks to finish, so that the task can say so (gpu_retry_alone_status).
+// whether it waits for the other tasks to finish, so that the task can say so (gpu_retry_alone_status). The retry
+// also waits for ended GPU work to be gone (wait_for_ended_gpu_work).
 bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry = {});
+
+// GPU work whose pass has ended while its process has not: a GPU pass's child (isolated.h) that answered or was ended
+// by a Cancel, which the run stopped waiting for while the system takes it down, still holding its GPU memory and
+// decoders (on an RTX 5090: 2-30 s for one ended mid-pass, 1-3 s for some that had answered). Counted from the run's
+// giving up on its end until it is gone.
+void gpu_work_ending_began();
+void gpu_work_ending_done();
+
+// How long a GPU pass waits for ended GPU work to be gone before it starts beside it all the same.
+inline constexpr std::chrono::seconds ended_gpu_work_wait{5};
+
+// Waits until no ended GPU work is being taken down, at most `bound`, so that a GPU pass does not start beside it
+// (on a GPU of 8 GB with one decoder, its memory and decoder could send the pass to another route, whose scores
+// differ): true when none is left, false when the bound ran out. A Cancel ends the wait (Cancelled).
+bool wait_for_ended_gpu_work(const CancelToken& cancel, std::chrono::milliseconds bound);
+
+// Marks the calling thread's GPU task (GpuShare::Bound) as having run beside other GPU work, as one beside it in its
+// pass does, so that a failure runs again alone (gpu_retry_alone) before any fallback. Nothing outside a pass.
+void gpu_note_beside_ended_work();
 
 }  // namespace vml

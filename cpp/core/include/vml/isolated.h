@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -52,16 +53,34 @@ std::optional<std::filesystem::path> isolation_program();
 // leaves in a file there.
 using IsolatedFiles = std::function<void(const nlohmann::json& result, const std::filesystem::path& folder)>;
 
+// Whether a child's task holds the GPU's memory and decoders as a GPU pass does (the Vulkan or CUDA engine): a
+// pass of such a task does not start while an ended one's process is still being taken down (gpu_share.h's
+// wait_for_ended_gpu_work), and one left to end is counted as such.
+enum class ChildGpu { none, pass };
+
 // Runs `task` in a child, with `request`, and returns its result.
 // `on_message` gets each message the child sends while it runs, in order,
 // on this thread. `what` names the work in IsolatedCrashError's message
 // ("libvmaf crashed (exit code 0xC0000005)"). Throws what the child threw,
 // as std::runtime_error with its message; IsolatedCrashError; and
 // Cancelled when `cancel` is set, after ending the child and every program
-// it started.
+// it started. Once the child has answered, or been ended by the Cancel, its
+// process is waited for a moment only (child_end_waits): a process holding
+// a GPU can take seconds to go (2-30 s ended mid-pass on an RTX 5090), and
+// is then left to end on its own.
 nlohmann::json run_isolated(std::string_view task, std::string_view what, const nlohmann::json& request,
                             const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
-                            const IsolatedFiles& on_files = {});
+                            const IsolatedFiles& on_files = {}, ChildGpu gpu = ChildGpu::none);
+
+// How long run_isolated waits for a child's process to end once the child has answered or been ended (`end`), and
+// how long a child left to end on its own may still run after its answer before it is ended (`answered`): one that
+// hangs as it ends (a GPU driver unloading) must not run on for good, and its answer is all that is wanted (the
+// Python app's join(timeout=5)). The tests shorten them.
+struct ChildEndWaits {
+    std::chrono::milliseconds end{500};
+    std::chrono::milliseconds answered{5000};
+};
+void set_child_end_waits(ChildEndWaits waits);
 
 // What a child started ahead (ChildrenAhead) loads while it waits for its task: the GPU's Vulkan driver
 // (vulkan_devices: 250-330 ms the first time in a process on an RTX 5090), for a run with a metric on the GPU. It

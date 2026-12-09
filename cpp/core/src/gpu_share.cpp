@@ -249,6 +249,14 @@ bool GpuLedger::retry_alone(const CancelToken& cancel, const std::function<void(
     return true;
 }
 
+void GpuLedger::note_beside() {
+    auto* held = static_cast<GpuShare::Held*>(bound_share.held);
+    const std::lock_guard lock(mutex_);
+    if (held != nullptr) {
+        held->shared = true;
+    }
+}
+
 GpuLedger& gpu_ledger() {
     static GpuLedger ledger(&vulkan_free_memory);
     return ledger;
@@ -261,7 +269,63 @@ void prepare_gpu_memory_reads() {
 }
 
 bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry) {
-    return bound_share.ledger != nullptr && bound_share.ledger->retry_alone(cancel, on_retry);
+    if (bound_share.ledger == nullptr || !bound_share.ledger->retry_alone(cancel, on_retry)) {
+        return false;
+    }
+    // Alone in its pass now; nor beside a process of an ended pass still going (the failed one's own, often).
+    wait_for_ended_gpu_work(cancel, ended_gpu_work_wait);
+    return true;
+}
+
+namespace {
+
+// The ended GPU work being taken down (gpu_work_ending_began). Never destroyed: the thread that waits for such a
+// process (isolated.cpp) may still count it off while this process exits.
+struct EndingGpuWork {
+    std::mutex mutex;
+    std::condition_variable gone;
+    int count = 0;
+};
+EndingGpuWork& ending_gpu_work() {
+    static EndingGpuWork* const work = new EndingGpuWork;
+    return *work;
+}
+
+}  // namespace
+
+void gpu_work_ending_began() {
+    EndingGpuWork& work = ending_gpu_work();
+    const std::lock_guard lock(work.mutex);
+    ++work.count;
+}
+
+void gpu_work_ending_done() {
+    EndingGpuWork& work = ending_gpu_work();
+    const std::lock_guard lock(work.mutex);
+    --work.count;
+    work.gone.notify_all();
+}
+
+bool wait_for_ended_gpu_work(const CancelToken& cancel, std::chrono::milliseconds bound) {
+    EndingGpuWork& work = ending_gpu_work();
+    const auto deadline = std::chrono::steady_clock::now() + bound;
+    std::unique_lock lock(work.mutex);
+    while (work.count > 0) {
+        cancel.throw_if_cancelled();
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            return false;
+        }
+        // Cancel is looked at between waits short enough to answer it at once.
+        work.gone.wait_until(lock, std::min(deadline, now + std::chrono::milliseconds(100)));
+    }
+    return true;
+}
+
+void gpu_note_beside_ended_work() {
+    if (bound_share.ledger != nullptr) {
+        bound_share.ledger->note_beside();
+    }
 }
 
 // ------------------------------------------------------------ GPU kind check

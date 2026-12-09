@@ -208,11 +208,16 @@ bool exited(const siginfo_t& info) {
 }
 
 // The programs started and not yet reaped, and whether each leads a group
-// of its own, for end_programs_now.
-std::mutex running_mutex;
+// of its own, for end_programs_now. Never destroyed, as the reaper: a
+// program let go of by a thread still waiting for it as this process exits
+// (run_isolated's child left to end on its own) is reaped through them.
+std::mutex& running_mutex() {
+    static std::mutex* const mutex = new std::mutex;
+    return *mutex;
+}
 std::map<pid_t, bool>& running_programs() {
-    static std::map<pid_t, bool> running;
-    return running;
+    static std::map<pid_t, bool>* const running = new std::map<pid_t, bool>;
+    return *running;
 }
 
 // An exit status as Python's subprocess gives it: the exit code, or minus
@@ -299,7 +304,7 @@ struct ChildProcess::State {
     void finish(bool seen, bool block) {
         if (seen && own_group) {
             kill(-id, SIGKILL);
-            const std::lock_guard running_lock(running_mutex);
+            const std::lock_guard running_lock(running_mutex());
             tell_reaper('-', id);
         }
         int status = 0;
@@ -312,7 +317,7 @@ struct ChildProcess::State {
             // ECHILD: reaped by something else, and so no longer ours to signal.
             ended = true;
             exit_code = done == id ? exit_code_of(status) : -1;
-            const std::lock_guard running_lock(running_mutex);
+            const std::lock_guard running_lock(running_mutex());
             running_programs().erase(id);
             if (!seen && own_group) {
                 tell_reaper('-', id);  // only now known to be gone
@@ -443,7 +448,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     state->id = id;
     state->own_group = own_group;
     {
-        const std::lock_guard running_lock(running_mutex);
+        const std::lock_guard running_lock(running_mutex());
         running_programs()[id] = own_group;
         if (own_group) {
             tell_reaper('+', id);
@@ -580,7 +585,7 @@ void start_programs_in_this_group() { programs_in_this_group = true; }
 void end_programs_now() {
     // Not waiting for the lock: the process is ending, and a thread that
     // holds it may be the one that will not come back.
-    std::unique_lock lock(running_mutex, std::try_to_lock);
+    std::unique_lock lock(running_mutex(), std::try_to_lock);
     for (const auto& [id, own_group] : running_programs()) {
         kill(own_group ? -id : id, SIGKILL);
     }
