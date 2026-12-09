@@ -6,8 +6,10 @@
 
 #include <future>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -227,6 +229,19 @@ TEST(GpuVmaf, OnlyAFailureAMinuteOldIsAskedAgain) {
     EXPECT_TRUE(stale_failure(true, seconds(60)));
     EXPECT_TRUE(stale_failure(true, seconds(61)));
     EXPECT_FALSE(stale_failure(false, seconds(61)));
+}
+
+// A GPU plan's route is written in the words it always was: the plan's JSON to its child process, the log, and a
+// score's implementation ("libvmaf/cuda"). Other text is not a route.
+TEST(GpuVmaf, PlanRoutesKeepTheirWrittenWords) {
+    for (const auto& [route, text] : {std::pair(PlanRoute::vulkan, "vulkan"), std::pair(PlanRoute::cuda, "cuda"),
+                                      std::pair(PlanRoute::cpu, "cpu"), std::pair(PlanRoute::hdr, "hdr")}) {
+        EXPECT_EQ(plan_route_text(route), text);
+        EXPECT_EQ(nlohmann::json(route), text);
+        EXPECT_EQ(nlohmann::json(text).get<PlanRoute>(), route);
+    }
+    EXPECT_EQ(plan_route_named(""), std::nullopt);
+    EXPECT_THROW(nlohmann::json("CUDA").get<PlanRoute>(), std::invalid_argument);
 }
 
 // A VMAF pass keeps its pictures on the GPU beside nothing or beside metrics that take them there (VMAF YUV's U and

@@ -56,10 +56,11 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
                                       vship_build_api(device->build) + ")"
                                 : "not available (" + reason + ")"));
     }
-    if (!found.vmaf.backend.empty()) {
+    if (found.vmaf.backend != GpuApi::none) {
         lines.push_back("VMAF v0.6.1, VMAF NEG: GPU (" +
-                        (found.vmaf.backend == "cuda" ? std::string("libvmaf CUDA")
-                                                      : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0))) +
+                        (found.vmaf.backend == GpuApi::cuda
+                             ? std::string("libvmaf CUDA")
+                             : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0))) +
                         ")");
     }
     // On the CPU, VMAF goes where PSNR, SSIM and XPSNR do: the app's libvmaf-fast, else FFmpeg's libvmaf.
@@ -67,7 +68,7 @@ std::vector<std::string> device_lines(const DeviceFindings& found) {
     const auto on_cpu = [&](const std::string& why) {
         return "CPU (" + (found.cpu_metrics_in_app ? in_app + "; " : std::string()) + why + ")";
     };
-    if (found.vmaf.backend.empty()) {
+    if (found.vmaf.backend == GpuApi::none) {
         lines.push_back("VMAF v0.6.1, VMAF NEG: " + on_cpu(found.vmaf.text));
     }
     lines.push_back("VMAF v1: " + (found.v1.available ? "GPU (" + found.v1.text + ")" : on_cpu(found.v1.text)));
@@ -93,13 +94,13 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
              {"path", found.tools.ffmpeg.path.empty() ? Json(nullptr) : Json(found.tools.ffmpeg.path)},
              {"problems", found.tools.problems()}};
     Json metrics = Json::object();
-    const std::string vmaf_detail = found.vmaf.backend.empty()     ? found.vmaf.text
-                                    : found.vmaf.backend == "cuda" ? std::string("libvmaf CUDA")
-                                                                   : "Vulkan, GPU " +
-                                                                         std::to_string(found.vmaf.device.value_or(0));
-    const char* vmaf_on = found.vmaf.backend.empty() ? "cpu" : "gpu";
+    const std::string vmaf_detail = found.vmaf.backend == GpuApi::none ? found.vmaf.text
+                                    : found.vmaf.backend == GpuApi::cuda
+                                        ? std::string("libvmaf CUDA")
+                                        : "Vulkan, GPU " + std::to_string(found.vmaf.device.value_or(0));
+    const char* vmaf_on = found.vmaf.backend == GpuApi::none ? "cpu" : "gpu";
     const std::optional<std::string> vmaf_gpu =
-        found.vmaf.backend.empty() ? std::nullopt : found.chosen_gpu;  // (the GPU chosen, where one is)
+        found.vmaf.backend == GpuApi::none ? std::nullopt : found.chosen_gpu;  // (the GPU chosen, where one is)
     metrics["vmaf"] = where(vmaf_on, vmaf_gpu, vmaf_detail);
     metrics["vmaf_neg"] = metrics["vmaf"];
     metrics["vmaf_v1"] = where(found.v1.available ? "gpu" : "cpu", std::nullopt, found.v1.text);
@@ -118,9 +119,10 @@ nlohmann::ordered_json devices_json(const DeviceFindings& found, const std::vect
                                      : where(nullptr, std::nullopt, "not available: needs the app's libvmaf");
     }
     // VMAF YUV: VMAF's score with its U and V, which the app's libvmaf scores on the GPU where VMAF is on Vulkan.
-    metrics["vmaf_yuv"] = !found.cpu_metrics_in_app ? where(nullptr, std::nullopt, "not available: needs the app's libvmaf")
-                          : found.vmaf.backend == "vulkan" ? where("gpu", vmaf_gpu, vmaf_detail)
-                                                           : where("cpu", std::nullopt, cpu_detail);
+    metrics["vmaf_yuv"] = !found.cpu_metrics_in_app
+                              ? where(nullptr, std::nullopt, "not available: needs the app's libvmaf")
+                          : found.vmaf.backend == GpuApi::vulkan ? where("gpu", vmaf_gpu, vmaf_detail)
+                                                                 : where("cpu", std::nullopt, cpu_detail);
     if (found.vship) {
         const std::string detail = vship_build_name(*found.vship) + ", " + vship_build_api(found.vship->build);
         for (const char* key : {"ssimulacra2", "butteraugli", "cvvdp"}) {

@@ -228,7 +228,7 @@ void check_gpu_metrics(SelfTestReport& report) {
     }
 
     const GpuVmafBackend vmaf = gpu_vmaf_backend(gpu_probes_token());
-    if (!vmaf.backend.empty()) {
+    if (vmaf.backend != GpuApi::none) {
         report.ok("VMAF on the GPU (" + vmaf.text + ")");
     } else {
         report.warn("VMAF on the GPU unavailable; the CPU is used (" + vmaf.text + ")");

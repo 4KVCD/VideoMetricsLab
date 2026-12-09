@@ -302,8 +302,8 @@ std::optional<GpuPlan> gpu_plan(const RunFrames& run, const VmafOptions& options
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;
-    plan.backend = backend.backend == "vulkan" ? "vulkan" : "cuda";
-    plan.device = backend.backend == "vulkan" && backend.device ? *backend.device : -1;
+    plan.backend = backend.backend == GpuApi::vulkan ? PlanRoute::vulkan : PlanRoute::cuda;
+    plan.device = backend.backend == GpuApi::vulkan && backend.device ? *backend.device : -1;
     return plan;
 }
 
@@ -458,7 +458,7 @@ bool shares_pass(const RunFrames& run, const GpuPlan& gpu, const GpuPlan& cpu, c
         return false;
     }
     const std::vector<std::string> gpu_keys = plan_keys(gpu);
-    if (gpu.backend == "cuda" && std::find(gpu_keys.begin(), gpu_keys.end(), "vmaf_v1") == gpu_keys.end()) {
+    if (gpu.backend == PlanRoute::cuda && std::find(gpu_keys.begin(), gpu_keys.end(), "vmaf_v1") == gpu_keys.end()) {
         return false;
     }
     const std::vector<std::string> keys = plan_keys(cpu);
@@ -499,7 +499,7 @@ ParsedScores take_metrics(ParsedScores& scores, const std::vector<std::string>& 
 // The GPU for the CPU metrics' CIEDE2000, CAMBI and MS-SSIM (cpu.extra_gpu) when they are scored beside `pass`: the
 // GPU VMAF's own on Vulkan, else the one VMAF would run on.
 std::optional<int> beside_gpu(const GpuPlan& cpu, const GpuPlan& pass) {
-    if (cpu.extra_gpu && pass.backend == "vulkan" && pass.device >= 0) {
+    if (cpu.extra_gpu && pass.backend == PlanRoute::vulkan && pass.device >= 0) {
         return pass.device;
     }
     return cpu.extra_gpu;
@@ -628,7 +628,7 @@ std::variant<GpuPlan, std::string> hdr_plan(const RunFrames& run, const VmafOpti
         return *refusal;
     }
     GpuPlan plan;
-    plan.backend = "hdr";
+    plan.backend = PlanRoute::hdr;
     plan.width = run.width;
     plan.height = run.height;
     plan.bit_depth = run.depth;

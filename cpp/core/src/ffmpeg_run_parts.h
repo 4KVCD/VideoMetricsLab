@@ -252,7 +252,7 @@ struct RunScores {
     std::vector<ParsedScores> parts;
     std::set<std::string, std::less<>> cpu_keys;  // by the bundled libvmaf on the CPU
     std::set<std::string, std::less<>> gpu_keys;  // by the bundled libvmaf on the GPU
-    std::string gpu_backend = "cuda";
+    PlanRoute gpu_backend = PlanRoute::cuda;      // of the scores in gpu_keys (run_provenance)
 };
 
 // The GPU's metrics filed as the run's (file_gpu_metrics); the frames a

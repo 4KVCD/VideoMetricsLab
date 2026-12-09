@@ -110,8 +110,8 @@ namespace {
 // What a plan's run is doing, for its statuses: "VMAF on the GPU", or
 // "PSNR and SSIM in the app", or "HDR VMAF in the app".
 std::string doing(const GpuPlan& plan) {
-    return plan.backend == "cpu" || plan.backend == "hdr" ? metric_names(plan) + " in VideoMetricsLab"
-                                                          : "VMAF on the GPU";
+    return plan.backend == PlanRoute::cpu || plan.backend == PlanRoute::hdr ? metric_names(plan) + " in VideoMetricsLab"
+                                                                            : "VMAF on the GPU";
 }
 
 // `plan`, with its CPU scorers saying which of their metrics the GPU
@@ -142,8 +142,8 @@ ParsedScores execute_gpu_run(const RunFrames& run, const VmafOptions& options, c
     if (options.requested_metrics().empty()) {
         throw VmafRunError("Select at least one metric to calculate.");
     }
-    const TempFolder folder =
-        run_folder(plan.backend == "cpu" || plan.backend == "hdr" ? "vmaf_cpu_run_" : "vmaf_gpu_run_");
+    const TempFolder folder = run_folder(
+        plan.backend == PlanRoute::cpu || plan.backend == PlanRoute::hdr ? "vmaf_cpu_run_" : "vmaf_gpu_run_");
     const VmafOptions seeking = reading_near_range(options, environment, source, distorted, cancel);
     const std::vector<HardwareDecoding> ladder = fallback_ladder(run.decoding);
     std::optional<PairScores> scored;
@@ -283,21 +283,21 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     const std::vector<std::string> keys = plan_keys(plan);
     const bool want_vvdec = vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
     const PairScores scored =
-        plan.backend == "cpu"
+        plan.backend == PlanRoute::cpu
             ? score_decoded_cpu(source, distorted, run.source_crop, run.distorted_crop, plan.width, plan.height,
                                 plan.bit_depth, keys, options.n_subsample, range, run.total_frames, decoders,
                                 plan.threads, plan.frame_rate, plan.cambi, plan.extra_gpu, plan.kept_on_cpu,
                                 plan.vmaf_model, plan.models, plan.vmaf_on_vulkan, options.scale_algorithm, ffmpeg,
-                                ffprobe, want_vvdec,
-                                on_vvdec_opening(on_status), plan.on_gpu_metrics, on_progress, run.cancel)
-        : plan.backend == "hdr"
+                                ffprobe, want_vvdec, on_vvdec_opening(on_status), plan.on_gpu_metrics, on_progress,
+                                run.cancel)
+        : plan.backend == PlanRoute::hdr
             ? score_decoded_hdr(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample,
-                                range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe,
-                                want_vvdec, on_vvdec_opening(on_status), on_progress, run.cancel)
+                                range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
+                                on_vvdec_opening(on_status), on_progress, run.cancel)
         : std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end()
-            ? score_decoded_v1(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample,
-                               range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe,
-                               want_vvdec, on_vvdec_opening(on_status), on_progress, run.cancel)
+            ? score_decoded_v1(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample, range,
+                               run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
+                               on_vvdec_opening(on_status), on_progress, run.cancel)
             : score_decoded(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample, range,
                             run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
                             on_vvdec_opening(on_status), on_progress, run.cancel);
@@ -340,7 +340,7 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
         decoders.reset();
     }
     const std::vector<std::string> keys = plan_keys(plan);
-    if (decoders && (plan.backend != "cuda" || std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end() ||
+    if (decoders && (plan.backend != PlanRoute::cuda || std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end() ||
                      (libvmaf_cuda_takes(decoders->first) && libvmaf_cuda_takes(decoders->second)))) {
         try {
             return score_decoded_here(run, options, plan, *decoders, on_progress, on_status);
@@ -369,7 +369,7 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
                 turn_off_vvdec(error.what(), on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
-            logger.warning("Decoding for " + (plan.backend == "cpu" ? metric_names(plan) : "VMAF on the GPU") +
+            logger.warning("Decoding for " + (plan.backend == PlanRoute::cpu ? metric_names(plan) : "VMAF on the GPU") +
                            " failed; decoding through FFmpeg instead: " + error.what());
             if (says_timestamps_repeat(error.what())) {
                 // The pair's later passes too, in this process and (told) in the run's
@@ -420,9 +420,9 @@ std::vector<std::string> pass_keys(const GpuPlan& plan) {
 // its metrics on. None where it uses none (libvmaf's CUDA code alone, whose
 // memory Vulkan's budget may not see, and the CPU).
 MemoryWatch::GpuReader pass_gpu_memory(const GpuPlan& plan) {
-    const std::optional<int> device = plan.backend == "vulkan" ? std::optional(plan.device)
-                                      : plan.extra_gpu         ? plan.extra_gpu
-                                                               : plan.hdr_gpu;
+    const std::optional<int> device = plan.backend == PlanRoute::vulkan ? std::optional(plan.device)
+                                      : plan.extra_gpu                  ? plan.extra_gpu
+                                                                        : plan.hdr_gpu;
     if (!device) {
         return nullptr;
     }
@@ -648,7 +648,7 @@ std::optional<GpuPlan> cpu_metrics_plan(const VmafOptions& options, std::pair<in
     plan.width = width;
     plan.height = height;
     plan.bit_depth = depth;
-    plan.backend = "cpu";
+    plan.backend = PlanRoute::cpu;
     plan.threads = options.n_threads > 0 ? options.n_threads : static_cast<int>(cores);
     plan.frame_rate = frame_rate.value_or(0);
     plan.cambi = cambi_input(source, distorted, distorted_crop);
@@ -875,7 +875,7 @@ ParsedScores score_on_gpu(const RunFrames& run, const VmafOptions& options, cons
         }
     }
     logger.info("VMAF on the GPU (" + models +
-                "): " + (plan.backend == "vulkan" ? vulkan_library_build() : cuda_library_build()) + beside);
+                "): " + (plan.backend == PlanRoute::vulkan ? vulkan_library_build() : cuda_library_build()) + beside);
     if (!isolation_program()) {
         return score_plan(run, options, plan, on_progress, on_status);
     }

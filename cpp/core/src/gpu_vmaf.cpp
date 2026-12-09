@@ -86,7 +86,7 @@ Probe& probe_state() {
 
 // The backends to try, in order: libvmaf-fast's Vulkan engine, the faster,
 // and libvmaf's CUDA code for an NVIDIA GPU whose Vulkan cannot score VMAF.
-const std::vector<std::string> backend_order{"vulkan", "cuda"};
+constexpr GpuApi backend_order[] = {GpuApi::vulkan, GpuApi::cuda};
 
 // The Vulkan probe, in a process of its own where a program to run it is
 // set (the Python app's run_isolated(vmaf_vulkan.probe)): a driver that
@@ -155,11 +155,11 @@ GpuVmafBackend probe_backends(const CancelToken& cancel) {
     const auto add_reason = [&reasons](const std::string& reason) {
         reasons += (reasons.empty() ? "" : "; ") + reason;
     };
-    for (const std::string& backend : backend_order) {
+    for (const GpuApi backend : backend_order) {
         // Any failure means "not on this GPU": one that escaped would fail
         // every video's setup instead of VMAF being calculated on the CPU.
         try {
-            if (backend == "cuda") {
+            if (backend == GpuApi::cuda) {
                 const std::vector<unsigned> vendors = platform::gpu_vendor_ids();
                 if (std::find(vendors.begin(), vendors.end(), platform::nvidia_pci_vendor) == vendors.end()) {
                     add_reason("no NVIDIA GPU");
@@ -171,26 +171,27 @@ GpuVmafBackend probe_backends(const CancelToken& cancel) {
                 }
                 const CudaProbe probe = probe_cuda_apart(failed, cancel);
                 if (probe.available) {
-                    return {"cuda", std::nullopt, probe.text + " with CUDA"};
+                    return {GpuApi::cuda, std::nullopt, probe.text + " with CUDA"};
                 }
                 add_reason("CUDA: " + probe.text);
                 continue;
             }
             const VulkanProbe probe = probe_vulkan_apart(failed, cancel);
             if (probe.available) {
-                return {"vulkan", probe.device, probe.text};
+                return {GpuApi::vulkan, probe.device, probe.text};
             }
             add_reason("Vulkan: " + probe.text);
             failed = failed || probe.failed;
         } catch (const Cancelled&) {
             throw;  // the run's Cancel, or the app ending (stop_gpu_probes): no answer, nothing kept
         } catch (const std::exception& error) {
-            logger.warning("The " + backend + " VMAF probe failed: " + error.what());
-            add_reason(backend + ": the GPU probe failed: " + error.what());
+            const std::string api(gpu_api_text(backend));
+            logger.warning("The " + api + " VMAF probe failed: " + error.what());
+            add_reason(api + ": the GPU probe failed: " + error.what());
             failed = true;
         }
     }
-    return {"", std::nullopt, reasons, failed};
+    return {GpuApi::none, std::nullopt, reasons, failed};
 }
 
 }  // namespace
@@ -225,9 +226,9 @@ GpuVmafBackend gpu_vmaf_backend(const CancelToken& cancel) {
     if (!probe.found) {
         probe.found = probe_backends(cancel);
         probe.found_at = std::chrono::steady_clock::now();
-        logger.info((probe.found->backend.empty() ? "VMAF on the GPU unavailable: " : "VMAF on the GPU: ") +
+        logger.info((probe.found->backend == GpuApi::none ? "VMAF on the GPU unavailable: " : "VMAF on the GPU: ") +
                     probe.found->text);
-        if (probe.found->backend == "vulkan") {
+        if (probe.found->backend == GpuApi::vulkan) {
             note_vulkan_proven();
         }
     }
@@ -242,13 +243,14 @@ bool gpu_vmaf_probe_ready() {
     Probe& probe = probe_state();
     const std::unique_lock lock(probe.mutex, std::try_to_lock);
     return lock.owns_lock() && probe.found.has_value() &&
-           !stale_failure(probe.found->backend.empty(), std::chrono::steady_clock::now() - probe.found_at);
+           !stale_failure(probe.found->backend == GpuApi::none, std::chrono::steady_clock::now() - probe.found_at);
 }
 
 void forget_failed_gpu_vmaf_probe() {
     Probe& probe = probe_state();
     const std::lock_guard lock(probe.mutex);
-    if (probe.found && stale_failure(probe.found->backend.empty(), std::chrono::steady_clock::now() - probe.found_at)) {
+    if (probe.found &&
+        stale_failure(probe.found->backend == GpuApi::none, std::chrono::steady_clock::now() - probe.found_at)) {
         probe.found.reset();
     }
 }
@@ -280,7 +282,7 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
     // VMAF v1 runs on Vulkan whatever scores VMAF v0.6.1 and NEG.
     if (!std::all_of(models.begin(), models.end(), is_v1)) {
         if (const GpuVmafBackend found = backend != nullptr ? *backend : gpu_vmaf_backend(cancel);
-            found.backend.empty()) {
+            found.backend == GpuApi::none) {
             for (const auto& entry : models) {
                 if (found.check_failed && !is_v1(entry)) {
                     left_out(entry.first, found.text);
@@ -425,9 +427,10 @@ void start_beside(std::optional<BesideScorer>& scorer, const GpuPlan& plan, int 
         plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
     }
     // Which pass took them, so that a run shows it decoded the videos once for all of its metrics.
-    const std::string pass = plan.backend == "hdr"    ? "HDR VMAF"
-                             : plan.backend == "cpu" ? "the CPU's metrics"
-                                                     : "VMAF on the GPU (" + plan.backend + ")";
+    const std::string pass = plan.backend == PlanRoute::hdr ? "HDR VMAF"
+                             : plan.backend == PlanRoute::cpu
+                                 ? "the CPU's metrics"
+                                 : "VMAF on the GPU (" + std::string(plan_route_text(plan.backend)) + ")";
     logger.info(metric_labels(plan.beside, " and ") + " beside " + pass + ", from the same frames");
 }
 
@@ -656,7 +659,7 @@ struct GpuAttempt::State {
 
 GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_unique<State>()) {
     State& s = *state_;
-    s.gpu_vmaf = plan.backend != "cpu";
+    s.gpu_vmaf = plan.backend != PlanRoute::cpu;
     // Every scorer takes whole packed frames of the plan's size (checked
     // once it is built), so the pipes can open before it exists.
     s.frame_bytes = PackedFrame(plan.width, plan.height, plan.bit_depth).bytes();
@@ -674,7 +677,7 @@ GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_
 
 void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
     State& s = *state_;
-    if (plan.backend == "cpu") {
+    if (plan.backend == PlanRoute::cpu) {
         std::vector<std::string> metrics;
         for (const auto& [key, same] : plan.models) {
             metrics.push_back(key);
@@ -687,14 +690,14 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
             plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
         }
         s.scorer = std::move(cpu);
-    } else if (plan.backend == "hdr") {
+    } else if (plan.backend == PlanRoute::hdr) {
         s.scorer = make_hdr_scorer(plan, n_subsample);
     } else if (std::any_of(plan.models.begin(), plan.models.end(),
                            [](const auto& model) { return model.first == "vmaf_v1"; })) {
         s.scorer = std::make_unique<MultiScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
                                                  plan.backend,
                                                  plan.device >= 0 ? std::optional(plan.device) : std::nullopt);
-    } else if (plan.backend == "cuda") {
+    } else if (plan.backend == PlanRoute::cuda) {
         s.scorer = std::make_unique<CudaScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample);
     } else {
         s.scorer = std::make_unique<VulkanScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
@@ -903,7 +906,7 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                          const std::function<void(long long, long long, double)>& on_progress,
                          const CancelToken& cancel) {
     const auto& [source_backend, test_backend] = decoders;
-    const bool cuda = plan.backend == "cuda";
+    const bool cuda = plan.backend == PlanRoute::cuda;
     if (cuda && !plan.beside.empty()) {
         throw std::invalid_argument("libvmaf's CUDA code is not given CPU metrics to score beside it");
     }

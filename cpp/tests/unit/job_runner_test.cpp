@@ -1503,7 +1503,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     // On a PC whose GPU scores VMAF, said rather than checked: the check takes seconds and needs such a GPU.
     options.vmaf_on_gpu = true;
     options.cambi_on_gpu = options.ms_ssim_on_gpu = false;
-    const GpuAnswers vmaf_on_vulkan{std::nullopt, true, GpuVmafBackend{"vulkan", 0, "Vulkan (test)", false}};
+    const GpuAnswers vmaf_on_vulkan{std::nullopt, true, GpuVmafBackend{GpuApi::vulkan, 0, "Vulkan (test)", false}};
     EXPECT_EQ(
         shape(plan_tasks(
             {source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}, {}, {}, false, vmaf_on_vulkan})),

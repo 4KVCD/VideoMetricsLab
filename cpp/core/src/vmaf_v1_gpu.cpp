@@ -1378,8 +1378,8 @@ VulkanProbeFrames v1_probe_frames(int bits, int count) {
 // --------------------------------------------------------------- MultiScorer
 
 MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& models, int n_subsample,
-                         const std::string& backend, std::optional<int> device, GpuFrameStream* shared,
-                         bool pictures, GpuFrameStream* shared_reference) {
+                         PlanRoute backend, std::optional<int> device, GpuFrameStream* shared, bool pictures,
+                         GpuFrameStream* shared_reference) {
     GpuModels vmaf_models;
     std::optional<std::string> v1_model;
     for (const auto& [key, model] : models) {
@@ -1391,7 +1391,7 @@ MultiScorer::MultiScorer(int width, int height, int bit_depth, const GpuModels& 
     }
     luma_row_bytes_ = static_cast<std::size_t>(width) * bytes_per_sample(bit_depth);
     luma_rows_ = static_cast<std::size_t>(height);
-    const bool vulkan = backend == "vulkan";
+    const bool vulkan = backend == PlanRoute::vulkan;
     if (shared_reference != nullptr && !vulkan) {
         throw std::invalid_argument("libvmaf's CUDA code shares memory with one decoder only");
     }
@@ -1562,7 +1562,7 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     const bool v1 = std::any_of(plan.models.begin(), plan.models.end(),
                                 [](const auto& model) { return model.first == "vmaf_v1"; });
     const bool hand_over = pass_may_hand_over_beside(plan);
-    const int pool = hand_over && plan.backend == "vulkan" && v1 && source_backend == test_backend &&
+    const int pool = hand_over && plan.backend == PlanRoute::vulkan && v1 && source_backend == test_backend &&
                              hands_over_textures(test_backend)
                          ? 6
                          : 4;
@@ -1573,7 +1573,7 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     if ((test_vvdec || reference_vvdec) && on_vvdec_opening) {
         on_vvdec_opening();
     }
-    const int vvdec_device = plan.backend == "vulkan" ? plan.device : -1;
+    const int vvdec_device = plan.backend == PlanRoute::vulkan ? plan.device : -1;
     plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
     GpuFrameStream test =
         open_pass_stream(distorted, plans[0], pool, test_backend, test_vvdec, vvdec_device, ffmpeg, ffprobe, hand_over);
@@ -1585,7 +1585,7 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     // `shared`); the GPU's scorers then do as well. After the streams, so
     // that it goes before them: it holds on to the decoders' memory.
     const bool may_share = !test_vvdec && !reference_vvdec && test.shares_gpu_memory_with(reference) &&
-                           (gpu_decoder(test_backend).cuda_copies || plan.backend == "vulkan");
+                           (gpu_decoder(test_backend).cuda_copies || plan.backend == PlanRoute::vulkan);
     std::optional<BesideScorer> beside;
     start_beside(beside, plan, n_subsample, may_share ? &test : nullptr);
     // The scorers' making (their GPU pipelines compiled where the driver has
@@ -1614,14 +1614,14 @@ PairScores score_decoded_v1(const VideoInfo& source, const VideoInfo& distorted,
     // score_decoded's), where Vulkan scores and nothing runs beside (it would read both pictures in system memory).
     std::optional<VulkanScorer::HostSide> mixed;
     const std::optional<VulkanScorer::HostSide> cpu_side =
-        test_vvdec || reference_vvdec || !hand_over || plan.backend != "vulkan" || !plan.beside.empty()
+        test_vvdec || reference_vvdec || !hand_over || plan.backend != PlanRoute::vulkan || !plan.beside.empty()
             ? std::nullopt
             : gpu_beside_cpu(plans[0], test_backend, plans[1], source_backend);
     if (test_vvdec || reference_vvdec) {
         if (!hand_over || !plan.beside.empty()) {
             logger.info("VMAF v1 with the GPU: vvdec-vulkan's pictures go through system memory (the metrics beside "
                         "read them)");
-        } else if (plan.backend == "vulkan" && both_copy_on_gpu(test, reference)) {
+        } else if (plan.backend == PlanRoute::vulkan && both_copy_on_gpu(test, reference)) {
             try {
                 scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample, plan.backend,
                                device, &test, false, &reference);

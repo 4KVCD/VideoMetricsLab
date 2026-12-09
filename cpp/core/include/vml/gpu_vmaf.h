@@ -14,10 +14,13 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "vml/cancel.h"
 #include "vml/libvmaf_cpu.h"
@@ -42,13 +45,73 @@ using GpuModels = std::vector<std::pair<std::string, std::string>>;
 GpuModels gpu_models(bool compute_vmaf, bool compute_vmaf_neg, const std::string& model,
                      bool compute_vmaf_v1 = false, const std::string& model_v1 = "");
 
+// What scores VMAF on this PC's GPU (GpuVmafBackend): the Vulkan engine,
+// libvmaf's CUDA code (an NVIDIA GPU whose Vulkan cannot), or none (the CPU
+// scores VMAF).
+enum class GpuApi { none, vulkan, cuda };
+
+// As the log writes it ("the vulkan VMAF probe failed").
+constexpr std::string_view gpu_api_text(GpuApi api) {
+    switch (api) {
+    case GpuApi::vulkan:
+        return "vulkan";
+    case GpuApi::cuda:
+        return "cuda";
+    case GpuApi::none:
+        break;
+    }
+    return "none";
+}
+
+// How a GpuPlan scores its frames: VMAF v0.6.1 and NEG with the Vulkan engine
+// or libvmaf's CUDA code (VMAF v1 is Vulkan's on every GPU); PSNR, SSIM and
+// XPSNR with libvmaf's CPU extractors (libvmaf_cpu.h), which take their
+// frames the same way; or HDR VMAF (HdrScorer), whole frames.
+enum class PlanRoute { vulkan, cuda, cpu, hdr };
+
+// As the plan's JSON, the log and a score's implementation ("libvmaf/cuda")
+// write it.
+constexpr std::string_view plan_route_text(PlanRoute route) {
+    switch (route) {
+    case PlanRoute::cuda:
+        return "cuda";
+    case PlanRoute::cpu:
+        return "cpu";
+    case PlanRoute::hdr:
+        return "hdr";
+    case PlanRoute::vulkan:
+        break;
+    }
+    return "vulkan";
+}
+
+// The route plan_route_text() writes as `text`; nothing for other text.
+constexpr std::optional<PlanRoute> plan_route_named(std::string_view text) {
+    for (const PlanRoute route : {PlanRoute::vulkan, PlanRoute::cuda, PlanRoute::cpu, PlanRoute::hdr}) {
+        if (text == plan_route_text(route)) {
+            return route;
+        }
+    }
+    return std::nullopt;
+}
+
+// JSON holds a route as its words (plan_route_text); reading other text throws
+// std::invalid_argument.
+inline void to_json(nlohmann::json& json, PlanRoute route) { json = plan_route_text(route); }
+inline void from_json(const nlohmann::json& json, PlanRoute& route) {
+    const std::string text = json.get<std::string>();
+    const std::optional<PlanRoute> named = plan_route_named(text);
+    if (!named) {
+        throw std::invalid_argument("Not a GPU plan's route: '" + text + "'");
+    }
+    route = *named;
+}
+
 // What scores VMAF on this PC's GPU: the Vulkan engine, or else libvmaf's
 // CUDA code (an NVIDIA GPU whose Vulkan cannot), the first that scores VMAF
 // here.
 struct GpuVmafBackend {
-    // "vulkan" for the Vulkan engine, "cuda" for libvmaf's CUDA code (on an
-    // NVIDIA GPU), "" when the CPU scores VMAF.
-    std::string backend;
+    GpuApi backend = GpuApi::none;
     std::optional<int> device;  // Vulkan's number for the GPU
     std::string text;           // what scores it ("Vulkan on ..."), or why the GPU does not
     // With no backend: a check crashed, failed with an error or scored
@@ -97,7 +160,7 @@ GpuModels scores_on_gpu(bool compute_vmaf, bool compute_vmaf_neg, const std::str
 // VMAF, NEG and VMAF v1 on the GPU, or PSNR, SSIM and XPSNR with libvmaf's
 // CPU extractors, or HDR VMAF in the app (vmaf_hdr.h).
 struct GpuPlan {
-    // With backend "cpu": each metric's key with itself; with "hdr":
+    // With PlanRoute::cpu: each metric's key with itself; with hdr:
     // "vmaf_hdr" with its model's file.
     GpuModels models;
     int width = 0;     // the size and depth frames are compared at
@@ -106,11 +169,7 @@ struct GpuPlan {
     // Vulkan's number for the GPU; -1 for the best one, for VMAF v1 where
     // the Vulkan engine does not score VMAF v0.6.1.
     int device = 0;
-    // What scores VMAF v0.6.1 and NEG: "vulkan" or "cuda" (VMAF v1 is
-    // Vulkan's on every GPU); or "cpu" for PSNR, SSIM and XPSNR with
-    // libvmaf's CPU extractors (libvmaf_cpu.h), which take their frames the
-    // same way; or "hdr" for HDR VMAF (HdrScorer), whole frames.
-    std::string backend = "vulkan";
+    PlanRoute backend = PlanRoute::vulkan;
     // With HDR VMAF (backend "hdr", or "vmaf_hdr" in `beside`): how the
     // videos' pictures are coded (hdr_colours), its model's file, and its
     // libvmaf threads.

@@ -598,7 +598,10 @@ TEST(CommandLine, SaysWhereEachMetricIsCalculatedAsThePythonApp) {
                                       vship["gpu_id"].get<int>(), vship["version"].get<std::string>(), std::nullopt};
         }
         found.no_vship = expected["no_vship"].get<std::string>();
-        found.vmaf.backend = expected["vmaf"]["backend"].get<std::string>();
+        // The fixture's "vulkan", "cuda", or "" for the CPU.
+        const std::string api = expected["vmaf"]["backend"].get<std::string>();
+        found.vmaf.backend = api == "vulkan" ? GpuApi::vulkan : api == "cuda" ? GpuApi::cuda : GpuApi::none;
+        ASSERT_TRUE(api.empty() || found.vmaf.backend != GpuApi::none) << api;
         if (!expected["vmaf"]["device"].is_null()) {
             found.vmaf.device = expected["vmaf"]["device"].get<int>();
         }

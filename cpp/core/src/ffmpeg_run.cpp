@@ -457,7 +457,7 @@ namespace {
 // for those).
 bool plan_opens_vulkan(const GpuPlan& plan) {
     const std::vector<std::string> keys = plan_keys(plan);
-    return plan.backend == "vulkan" || plan.extra_gpu || plan.hdr_gpu ||
+    return plan.backend == PlanRoute::vulkan || plan.extra_gpu || plan.hdr_gpu ||
            std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end();
 }
 
@@ -534,7 +534,7 @@ bool follows_vulkan_engine(std::string_view key) {
 
 EnginePlace engine_place(const CancelToken& cancel) {
     const GpuVmafBackend backend = gpu_vmaf_backend(cancel);
-    if (backend.backend != "vulkan") {
+    if (backend.backend != GpuApi::vulkan) {
         return {};
     }
     return {true, backend.device.value_or(-1)};
@@ -607,7 +607,7 @@ namespace {
 MetricProvenance run_provenance(const std::string& key, const std::string& model, const VmafOptions& options,
                                 const std::string& ffmpeg_version, const std::string& ffmpeg_build,
                                 const std::set<std::string, std::less<>>& cpu_keys,
-                                const std::set<std::string, std::less<>>& gpu_keys, const std::string& gpu_backend) {
+                                const std::set<std::string, std::less<>>& gpu_keys, PlanRoute gpu_backend) {
     // Each parameter's JSON text, as every provenance keeps them
     // (results.h): the saved scores write them out as JSON.
     std::map<std::string, std::string> parameters;
@@ -641,12 +641,12 @@ MetricProvenance run_provenance(const std::string& key, const std::string& model
         const bool v1_engine = key == "vmaf_v1" || key == "vmaf_hdr";
         const bool engine_metric = engine_takes_cpu_metric(key);
         const bool chroma_vmaf = key == "vmaf_yuv_u" || key == "vmaf_yuv_v";
-        const std::string backend = v1_engine || engine_metric || chroma_vmaf ? "vulkan" : gpu_backend;
-        provenance.implementation = "libvmaf/" + backend;
+        const PlanRoute backend = v1_engine || engine_metric || chroma_vmaf ? PlanRoute::vulkan : gpu_backend;
+        provenance.implementation = "libvmaf/" + std::string(plan_route_text(backend));
         provenance.compute_backend = "gpu";
-        provenance.implementation_version = v1_engine               ? v1_library_build()
-                                            : backend == "vulkan" ? vulkan_library_build()
-                                                                  : cuda_library_build();
+        provenance.implementation_version = v1_engine                      ? v1_library_build()
+                                            : backend == PlanRoute::vulkan ? vulkan_library_build()
+                                                                           : cuda_library_build();
     }
     return provenance;
 }
@@ -930,7 +930,7 @@ std::optional<ComparisonResult> resample_test_on_gpu(const RunEnvironment& envir
             logger.info(std::string("Resolution test made by FFmpeg: ") + error.what());
             return std::nullopt;
         }
-    } else if ((!options.vmaf_on_gpu || gpu_vmaf_backend(cancel).backend.empty()) && !cpu_metrics_in_app()) {
+    } else if ((!options.vmaf_on_gpu || gpu_vmaf_backend(cancel).backend == GpuApi::none) && !cpu_metrics_in_app()) {
         return std::nullopt;
     }
     try {
