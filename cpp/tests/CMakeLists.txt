@@ -47,6 +47,7 @@ add_executable(vml_tests
     unit/number_format_test.cpp
     unit/pair_job_test.cpp
     unit/packet_listing_test.cpp
+    unit/pass_clock_test.cpp
     unit/picture_placement_test.cpp
     unit/range_seek_test.cpp
     unit/perceptual_cpu_test.cpp

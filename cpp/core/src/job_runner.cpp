@@ -30,6 +30,7 @@
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
+#include "vml/pass_clock.h"
 #include "vml/perceptual.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -317,10 +318,6 @@ public:
     bool finalized() const;
     bool has_results() const;
 
-    // Changed under the scheduler's lock: whether the video is in progress,
-    // and which of its tasks a lane has taken.
-    bool started = false;
-    std::vector<bool> admitted;
     // What task `task` takes of a GPU pass (MetricTask::gpu_cost).
     const GpuCost& gpu_cost(std::size_t task) const { return plan_[task].gpu_cost; }
 
@@ -357,19 +354,9 @@ private:
         std::optional<HardwareDecoding> decode;  // the last decode plan a status named
         SoftwareDecodingWhy plan_why;            // why the run's last plan left videos in software (decoding_why)
         bool on_vvdec_vulkan = false;            // its VVC videos are decoded on the GPU (a vvdec_used status)
-        // Its passes' times: those that ended, and the one under way (while
-        // `open`): its metrics, and the run's clock, paused time and the
-        // task's progress count at its start.
+        // Its passes' times: those that ended, and the one under way.
         std::vector<PassTiming> timings;
-        bool open = false;
-        std::vector<std::string> pass_keys;
-        double pass_began = 0.0;
-        double pass_paused_before = 0.0;
-        long long pass_frames_before = 0;
-        // The run's clock, paused time and the task's progress count at its first progress report
-        std::optional<double> pass_first_frame;
-        double pass_paused_at_first_frame = 0.0;
-        long long pass_count_at_first_frame = 0;
+        PassClock pass_clock;
 
         bool finished() const { return result.has_value() || perceptual.has_value(); }
     };
@@ -527,10 +514,10 @@ public:
 
     void run();
 
-    // Which of a video's tasks lanes have taken.
-    std::vector<bool> admitted(const JobRun& run) {
+    // Which of video `index`'s tasks lanes have taken.
+    std::vector<bool> admitted(std::size_t index) {
         const std::lock_guard lock(mutex_);
-        return run.admitted;
+        return admission_[index].taken;
     }
 
     // Sends `cancelled` once: it means the run stopped, and when several
@@ -591,6 +578,13 @@ private:
     std::array<std::deque<Picked>, 2> queues_;
     std::array<int, 2> busy_{0, 0};
     std::set<std::size_t> in_flight_;
+    // Each video's admission, by its index (run() makes them before any lane starts): whether a lane has taken
+    // any of its tasks, which puts it in progress, and which of them.
+    struct Admission {
+        bool started = false;
+        std::vector<bool> taken;
+    };
+    std::vector<Admission> admission_;
     // The videos running a heavy_cpu task (MetricTask): each runs one at a time, in either queue.
     std::set<std::size_t> heavy_running_;
     // What ended a lane, to be thrown by run(). The other lanes then start
@@ -609,7 +603,6 @@ JobRun::JobRun(Scheduler& scheduler, std::size_t index, const VmafJob& job)
       cancel_(scheduler.job_cancels.at(index)),
       options_(job.options),
       tasks_(plan_.size()) {
-    admitted.assign(plan_.size(), false);
     // Vship's passes come from the plan, and are updated as each starts
     // (report_pass_start), with any retry after the others.
     for (std::size_t task = 0; task < tasks_.size(); ++task) {
@@ -747,7 +740,7 @@ bool JobRun::begin() {
         scheduler_.events.job_started(index_);
     }
     if (tasks_.size() > 1) {
-        const std::vector<bool> taken = scheduler_.admitted(*this);
+        const std::vector<bool> taken = scheduler_.admitted(index_);
         for (std::size_t task = 0; task < tasks_.size(); ++task) {
             if (!taken[task]) {
                 tasks_[task].waiting_for = pool_of(task);
@@ -824,8 +817,8 @@ void JobRun::report_pass_start(std::size_t task, int number, int count, const st
     }
     passes[static_cast<std::size_t>(number) - 1] = keys;
     passes.resize(std::min(passes.size(), static_cast<std::size_t>(std::max(count, number))));
-    if (state.open && state.timings.empty() && number == 1) {
-        state.pass_keys = keys;  // the time since the task began is its first pass's
+    if (state.pass_clock.is_open() && state.timings.empty() && number == 1) {
+        state.pass_clock.rename(keys);  // the time since the task began is its first pass's
     } else {
         close_pass(task, "done");
         open_pass(task, keys);
@@ -853,10 +846,8 @@ void JobRun::report_cpu(std::size_t task, const std::vector<std::string>& keys) 
 void JobRun::report_progress(std::size_t task, long long current, long long total, double fps) {
     const std::lock_guard lock(mutex_);
     tasks_[task].waiting_for.reset();
-    if (tasks_[task].open && !tasks_[task].pass_first_frame) {
-        tasks_[task].pass_first_frame = scheduler_.cancel.now();
-        tasks_[task].pass_paused_at_first_frame = scheduler_.cancel.paused_seconds();
-        tasks_[task].pass_count_at_first_frame = current;
+    if (PassClock& clock = tasks_[task].pass_clock; clock.awaits_first_report()) {
+        clock.first_report(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(), current);
     }
     tasks_[task].progress = Counts{current, total, fps};
     send_snapshots();
@@ -1446,61 +1437,30 @@ SoftwareDecodingWhy JobRun::decode_why(const TaskState& state, const std::option
 
 void JobRun::open_pass(std::size_t task, const std::vector<std::string>& keys) {
     TaskState& state = tasks_[task];
-    state.open = true;
-    state.pass_keys = keys;
-    state.pass_began = scheduler_.cancel.now();
-    state.pass_paused_before = scheduler_.cancel.paused_seconds();
-    state.pass_frames_before = state.progress ? state.progress->current : 0;
-    state.pass_first_frame.reset();
+    state.pass_clock.open(keys, scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(),
+                          state.progress ? state.progress->current : 0);
 }
 
 void JobRun::close_pass(std::size_t task, const std::string& end, std::optional<long long> frames) {
     TaskState& state = tasks_[task];
-    if (!state.open) {
+    std::optional<PassTiming> pass = state.pass_clock.close(scheduler_.cancel.now(), scheduler_.cancel.paused_seconds(),
+                                                            state.progress ? state.progress->current : 0, frames);
+    if (!pass) {
         return;
     }
-    state.open = false;
-    PassTiming pass;
-    pass.task = plan_[task].kind;
-    pass.metric_keys = state.pass_keys;
+    pass->task = plan_[task].kind;
     // Where its scores came from: the CPU once the GPU's VMAF fell back; the GPU for a CPU-route task whose metrics
     // the GPU calculated all (MS-SSIM, CAMBI or CIEDE2000, as in the engine's pass: gpu_keys)
-    const bool all_on_gpu = !state.pass_keys.empty() &&
-                            std::all_of(state.pass_keys.begin(), state.pass_keys.end(),
-                                        [&state](const std::string& key) { return contains(state.gpu_keys, key); });
+    const std::vector<std::string>& keys = pass->metric_keys;
+    const bool all_on_gpu = !keys.empty() && std::all_of(keys.begin(), keys.end(), [&state](const std::string& key) {
+        return contains(state.gpu_keys, key);
+    });
     const bool gpu_route = pool_of(task) == Place::gpu && !plan_[task].engine_lane && state.cpu_keys.empty();
-    pass.on = gpu_route || all_on_gpu ? "gpu" : "cpu";
-    pass.seconds = scheduler_.cancel.now() - state.pass_began;
-    pass.paused_seconds = scheduler_.cancel.paused_seconds() - state.pass_paused_before;
-    pass.frames = frames.value_or(
-        std::max(0LL, (state.progress ? state.progress->current : 0) - state.pass_frames_before));
-    if (state.pass_first_frame) {
-        pass.setup_seconds = *state.pass_first_frame - state.pass_began;
-    } else if (pass.frames == 0) {
-        pass.setup_seconds = pass.seconds;  // it scored nothing
-    }
-    // Its fps: the frames scored after its first report over the time since. The frames that report already
-    // counts were scored in time not measured: FFmpeg's first -progress block comes half a second in. A pass too
-    // short to time that way (nothing, or under a tenth of a second, after its first report) is timed over its
-    // whole length, its start included.
-    if (state.pass_first_frame) {
-        constexpr double shortest_timed_seconds = 0.1;
-        const double scoring = scheduler_.cancel.now() - *state.pass_first_frame -
-                               (scheduler_.cancel.paused_seconds() - state.pass_paused_at_first_frame);
-        const long long before_first =
-            std::clamp(state.pass_count_at_first_frame - state.pass_frames_before, 0LL, pass.frames);
-        const long long after_first = pass.frames - before_first;
-        const double whole = pass.seconds - pass.paused_seconds;
-        if (after_first > 0 && scoring >= shortest_timed_seconds) {
-            pass.fps = static_cast<double>(after_first) / scoring;
-        } else {
-            pass.fps = whole > 0 ? static_cast<double>(pass.frames) / whole : 0.0;
-        }
-    }
-    pass.end = end;
-    pass.decode = shown_decoding(state);
-    pass.decode_why = decode_why(state, pass.decode);
-    state.timings.push_back(std::move(pass));
+    pass->on = gpu_route || all_on_gpu ? "gpu" : "cpu";
+    pass->end = end;
+    pass->decode = shown_decoding(state);
+    pass->decode_why = decode_why(state, pass->decode);
+    state.timings.push_back(std::move(*pass));
 }
 
 void JobRun::send_facts(const std::optional<ComparisonResult>& result, const PerceptualFailures& failed) {
@@ -1745,6 +1705,7 @@ void JobRun::send_result_so_far() const {
 void Scheduler::run() {
     for (std::size_t index = 0; index < jobs_.size(); ++index) {
         runs_.push_back(std::make_unique<JobRun>(*this, index, jobs_[index]));
+        admission_.push_back({false, std::vector<bool>(runs_.back()->task_count(), false)});
     }
     gpu_serial_ = !isolation_program().has_value();
     logger.info(std::string(app_log::run_start) + " " + std::to_string(jobs_.size()) +
@@ -1793,7 +1754,7 @@ void Scheduler::run() {
         // A video cancelled before all of its tasks started was not finished
         // by any lane, but the tasks it did finish are still its result.
         for (const std::unique_ptr<JobRun>& run : runs_) {
-            if (run->started && !run->finalized() && run->has_results()) {
+            if (admission_[run->index()].started && !run->finalized() && run->has_results()) {
                 run->finish();
             }
             run->report_stopped();  // its facts, where nothing sent them: a video with no result
@@ -1843,8 +1804,9 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Place pool) {
         JobRun* run = entry->first;
         const std::size_t task = entry->second;
         const bool heavy = run->heavy_cpu(task);
+        Admission& admission = admission_[run->index()];
         if ((heavy && heavy_running_.contains(run->index())) ||
-            (!run->started && in_flight_.size() >= max_videos_in_flight)) {
+            (!admission.started && in_flight_.size() >= max_videos_in_flight)) {
             continue;
         }
         std::optional<GpuShare> share =
@@ -1857,9 +1819,9 @@ std::optional<Scheduler::Taken> Scheduler::take_next(Place pool) {
         if (heavy) {
             heavy_running_.insert(run->index());
         }
-        run->admitted[task] = true;
-        if (!run->started) {
-            run->started = true;
+        admission.taken[task] = true;
+        if (!admission.started) {
+            admission.started = true;
             in_flight_.insert(run->index());
         }
         return Taken{run, task, std::move(share)};
