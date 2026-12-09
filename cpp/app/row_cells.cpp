@@ -1,9 +1,6 @@
 #include "row_cells.h"
 
-#include <QFont>
-#include <QIcon>
 #include <QStringList>
-#include <QTableWidgetItem>
 #include <QTextDocument>
 
 #include <algorithm>
@@ -11,7 +8,6 @@
 #include <string_view>
 #include <utility>
 
-#include "app_dialog.h"
 #include "i18n.h"
 #include "metric_order.h"
 #include "row_metrics.h"
@@ -102,30 +98,9 @@ QString size_text(int width, int height) { return QStringLiteral("%1x%2").arg(wi
 
 namespace {
 
-void write_foreground(QTableWidgetItem& item, const CellForeground& foreground) {
-    switch (foreground.write) {
-    case CellForeground::Write::keep:
-        break;
-    case CellForeground::Write::clear:
-        theme::foreground(&item, std::nullopt);
-        break;
-    case CellForeground::Write::colour:
-        theme::foreground(&item, foreground.colour);
-        break;
-    case CellForeground::Write::brush:
-        item.setForeground(foreground.colour);
-        break;
-    }
-}
-
 CellForeground cleared() { return {CellForeground::Write::clear, {}}; }
 CellForeground coloured(const char* name) { return {CellForeground::Write::colour, theme::color(name)}; }
 CellForeground brushed(const char* name) { return {CellForeground::Write::brush, theme::color(name)}; }
-
-// A cell's text as a screen reader reads it where it warns: the warning
-// sign first, as the cell shows the app's warning glyph (warning_icon), not
-// the font's sign.
-QString warned_text(const QString& text) { return QString::fromUtf8("\xE2\x9A\xA0 ") + text; }
 
 // What a row's FramesShort (frame_pairing.h) means, for its name's tooltip:
 // that it may be out of sync with the reference and how to find out, or
@@ -304,52 +279,6 @@ MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& met
     return look;
 }
 
-void apply(QTableWidgetItem& item, const MetricCellLook& look) {
-    // Each kind's calls in the order its cell always had them. Taking the
-    // check state's value away is what removes the tick box: Qt draws one for
-    // any item that has the role set at all.
-    switch (look.kind) {
-    case MetricCellLook::Kind::score: {
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setData(score_role, look.score ? QVariant(*look.score) : QVariant());
-        item.setToolTip(look.tooltip);
-        QFont font;
-        font.setBold(true);
-        item.setFont(font);
-        write_foreground(item, look.foreground);
-        break;
-    }
-    case MetricCellLook::Kind::plane:
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    case MetricCellLook::Kind::unavailable:
-        item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setData(Qt::CheckStateRole, QVariant());
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        write_foreground(item, look.foreground);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    case MetricCellLook::Kind::tick:
-        item.setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        item.setCheckState(look.ticked ? Qt::Checked : Qt::Unchecked);
-        item.setText(look.text);
-        item.setToolTip(look.tooltip);
-        write_foreground(item, look.foreground);
-        item.setData(score_role, QVariant());
-        item.setFont(QFont());
-        break;
-    }
-}
-
 // ------------------------------------------------------------- other cells
 
 NameLook name_look(const RowData& row_data, RowState state) {
@@ -381,14 +310,6 @@ NameLook name_look(const RowData& row_data, RowState state) {
         look.foreground = cleared();
     }
     return look;
-}
-
-void apply(QTableWidgetItem& item, const NameLook& look) {
-    item.setText(look.text);
-    item.setIcon(look.warns ? warning_icon() : QIcon());
-    item.setData(Qt::AccessibleTextRole, look.warns ? warned_text(look.text) : QVariant());
-    item.setToolTip(look.tooltip);
-    write_foreground(item, look.foreground);
 }
 
 BarsLook black_bars_look(const RowData& row_data, bool probe_failed) {
@@ -452,12 +373,6 @@ BarsLook black_bars_look(const RowData& row_data, bool probe_failed) {
     }
     const auto [width, height] = subject_info.frame_size();  // as compared (crop_detail)
     return show(subject_crop->is_noop(width, height) ? app::tr("No") : app::tr("Yes"), tooltip, false);
-}
-
-void apply(QTableWidgetItem& item, const BarsLook& look) {
-    item.setText(look.text);
-    item.setToolTip(look.tooltip);
-    write_foreground(item, look.foreground);
 }
 
 ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoInfo>& read_reference) {
@@ -570,27 +485,6 @@ ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoIn
                                            "handling to \"Manual (enter the crops)\" and enter both crops.");
     }
     return scaling;
-}
-
-void apply(QTableWidgetItem& item, const ScalingNote& note) {
-    item.setText(note.tag);
-    item.setToolTip(note.explanation);
-    item.setIcon(note.warns ? warning_icon() : QIcon());
-    item.setData(Qt::AccessibleTextRole, note.warns ? warned_text(note.tag) : QVariant());
-}
-
-void apply(QTableWidgetItem& item, const InfoLook& look) {
-    if (look.text) {
-        item.setText(*look.text);
-    }
-    if (look.tooltip) {
-        item.setToolTip(*look.tooltip);
-    }
-    if (look.warns) {
-        item.setIcon(*look.warns ? warning_icon() : QIcon());
-        item.setData(Qt::AccessibleTextRole, *look.warns ? warned_text(item.text()) : QVariant());
-    }
-    write_foreground(item, look.foreground);
 }
 
 }  // namespace vml::app

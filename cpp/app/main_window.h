@@ -51,6 +51,7 @@
 #include "row_metrics.h"
 #include "row_state.h"
 #include "rows_model.h"
+#include "videos_table.h"
 #include "saved_lookups.h"
 #include "window_run.h"
 #include "run_badge.h"
@@ -81,13 +82,11 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QPushButton;
-class QTableWidgetItem;
 class QTimer;
 class QVBoxLayout;
 
 namespace vml::app {
 
-class CheckableHeaderView;
 class ClickTwice;
 class ElidedLabel;
 class WarningNote;
@@ -103,7 +102,6 @@ class Exports;
 class WindowExports;
 class FrameComparePanel;
 struct FrameComparisonEntry;
-class FillColumnTable;
 class FlowLayout;
 class GraphPanel;
 class WorstFramesTab;
@@ -256,24 +254,15 @@ private:
     void log_settings() const;
     bool restore_geometry();
     QWidget* build_files_panel();
-    // The Videos table's columns at least as wide as their headings.
-    void fit_table_columns();
     // build_files_panel's parts.
     void add_reference_row(QBoxLayout* layout);
     QHBoxLayout* build_table_heading();
+    // The test videos' table (videos_), its signals to the window's
+    // handlers.
     void build_test_table();
-    // The test-video table's columns in their places: the marks, the tick
-    // box, File name and the video's columns first, then the metrics in the
-    // order shown (metric_columns), each plane after its metric.
-    void lay_out_metric_columns();
-    // A heading dragged to another place (QHeaderView::sectionMoved): a
-    // metric's moves it in every list (Settings::metric_order); any other
-    // column, or a plane, goes back to its place.
-    void on_column_moved(int column);
     // The metrics in `order` (keys of metrics that are not planes) in every
     // list, saved; the registry's order saved as none.
     void apply_metric_order(std::vector<std::string> order);
-    bool laying_out_columns_ = false;  // lay_out_metric_columns' own moves are not the user's
     std::vector<QWidget*> add_file_buttons(FlowLayout* buttons);
     QWidget* build_run_panel();
     void theme_changed();
@@ -395,8 +384,6 @@ private:
     QString scores_detail(const ComparisonResult& result) const;
     void refresh_row_state(int row);
     void set_row_black_bars(int row, bool probe_failed = false);
-    void fit_columns(std::initializer_list<int> columns);
-    void fit_pending_columns();
     void set_row_scaling(int row);
     void set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error = QString());
     void set_row_status(int row, RowState state, const QString& detail = QString());
@@ -511,18 +498,15 @@ private:
     bool ask_frame_rates(bool reference, const std::vector<std::filesystem::path>& videos);
     void enter_frame_rate(const std::filesystem::path& path, double fps);
     void enter_reference_frame_rate(const std::filesystem::path& path, double fps);
-    void apply_row_order(const std::vector<int>& order);
+    // Rows dragged within the table, and a heading clicked: the rows
+    // moved or sorted, but not during a run.
     void on_rows_dragged(const QList<int>& rows, int target);
     void on_header_clicked(int column);
-    void clear_sort_indicator();
     std::optional<int> row_index_of_path(const std::filesystem::path& path) const;
     void on_remove_distorted();
     // Removes `rows` (indexes into rows_) and their CVVDP display rows, and
     // their lines from Metric Graphs: Remove selected's, a row's remove mark's.
     void remove_distorted_rows(std::set<int, std::greater<>> rows);
-    // The rows' remove marks drawn again (a run started or ended), in the
-    // frozen columns' own view too.
-    void repaint_row_marks();
     void on_remove_all_distorted();
     // The footer's note: Start over's line while it is armed
     // (click_twice_), else the length note.
@@ -539,8 +523,6 @@ private:
     void clear_reference();
     void on_table_selection_changed();
     void on_highlight_toggled(bool on);
-    void schedule_best_worst();
-    void apply_best_worst();
 
     // ----------------------------------------------------------- the metrics
     // The facts of `row_data`'s saved scores, shown as `shown`.
@@ -561,7 +543,10 @@ private:
     // `more_shown`, their saved scores looked up again.
     void refresh_shown_metrics(bool more_shown);
     void apply_metric_selection(const std::vector<int>& rows, int column, bool checked, bool set_default);
-    void on_table_item_changed(QTableWidgetItem* item);
+    // A metric's tick box clicked in `row` (VideosTable::metric_ticked):
+    // for every selected row when `row` is one of them, else for it alone;
+    // during a run, the box goes back.
+    void on_metric_ticked(int row, int column, bool checked);
     void on_metric_column_toggled(int column, bool checked);
 
     // ------------------------------------------------------ the saved scores
@@ -700,7 +685,6 @@ private:
     void next_fake_state();
 
     // ---------------------------------------------------- the run (main_window_run.cpp)
-    std::vector<int> checked_rows() const;
     // asked: Calculate metrics clicked or F5 pressed; false for a run that
     // waited and now starts by itself (the reference box is not read then).
     void on_run_clicked(bool asked);
@@ -853,7 +837,6 @@ private:
         std::vector<std::filesystem::path> not_added;
     };
     std::optional<OpeningList> opening_list_;
-    std::set<int> columns_to_fit_;
     QStringList reference_drop_;  // the files a drag over the reference box carries
     QString reading_text_;        // the status line's "Reading..." while it shows
     bool run_active_ = false;
@@ -880,14 +863,11 @@ private:
     // (on_vship_checked).
     bool vship51_in_use_ = false;
     bool syncing_panel_ = false;
-    bool syncing_table_ = false;
     bool theme_refresh_due_ = true;  // until the window is built
     std::optional<std::tuple<bool, unsigned, unsigned>> theme_applied_;
     // The contrast theme's colours when the theme was last applied: turning
     // one on or off, or changing it, changes no palette the app set.
     std::optional<theme::SystemColours> contrast_applied_;
-    std::optional<int> sort_column_;
-    Qt::SortOrder sort_order_ = Qt::AscendingOrder;
 
     // What a newly added row starts with: each row's own settings are edited
     // in the Options panel.
@@ -899,6 +879,10 @@ private:
     std::set<std::string> hidden_metrics_;
     // The rules of the rows' metrics, over rows_, hidden_metrics_ and settings_.
     RowMetrics metrics_{rows_, hidden_metrics_, settings_};
+    // The Videos tab's table, the only code that changes rows_ (made by
+    // build_ui). Before the members that call into it (the run, its status
+    // and waits, the tasks), so that it outlives them.
+    std::unique_ptr<VideosTable> videos_;
 
     // The Options panel, the rows it edits (the selected ones, top to
     // bottom), and the GPUs found here, which it offers.
@@ -944,10 +928,6 @@ private:
     WindowRun run_book_;
     // Rows whose after-run export waits for their CVVDP display rows (export_when_whole).
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
-    // apply_best_worst once the window is next idle: one pass over the table
-    // for every change that lands in one go (a run's results, the saved
-    // scores', rows removed).
-    QTimer* best_worst_timer_ = nullptr;
     // Seconds on a steady clock; a clock of their own in the tests.
     std::function<double()> clock_;
 
@@ -959,8 +939,6 @@ private:
     QLabel* source_info_label_ = nullptr;
     QPushButton* metrics_button_ = nullptr;
     QLabel* metrics_count_label_ = nullptr;  // "x of y shown", beside metrics_button_
-    FillColumnTable* distorted_table_ = nullptr;
-    CheckableHeaderView* metric_header_ = nullptr;
     QPushButton* remove_all_button_ = nullptr;
     QPushButton* remove_selected_button_ = nullptr;  // locked during a run, the rows' remove marks with it
     QPushButton* start_over_button_ = nullptr;

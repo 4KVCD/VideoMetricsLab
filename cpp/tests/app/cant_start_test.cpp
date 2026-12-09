@@ -184,10 +184,10 @@ protected:
         return row;
     }
     static void check(int row, bool checked) {
-        window_->distorted_table_->item(row, col_check)->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        window_->videos_->set_checked(row, checked);
     }
     static bool checked(int row) {
-        return window_->distorted_table_->item(row, col_check)->checkState() == Qt::Checked;
+        return window_->videos_->checked(row);
     }
     // Every metric of the row unticked.
     static void untick_all(int row) {
@@ -201,7 +201,7 @@ protected:
     }
     // Where row `row`'s tick box is, in the table's viewport.
     static QRect cell(int row) {
-        return window_->distorted_table_->visualRect(window_->distorted_table_->model()->index(row, col_check));
+        return window_->videos_->cell_rect(row, col_check);
     }
     static QPushButton* run_button() { return window_->run_button_; }
     static void add_resolution_test() { window_->on_add_resample_test(); }
@@ -209,7 +209,7 @@ protected:
     static QPushButton* add_files_button() { return window_->add_files_button_; }
     static QPushButton* metrics_button() { return window_->metrics_button_; }
     static QWidget* reference_box() { return window_->source_edit_; }
-    static QWidget* table() { return window_->distorted_table_->viewport(); }
+    static QWidget* table() { return window_->videos_->table().viewport(); }
     static QComboBox* scale_combo() { return window_->options_panel_->scale_direction_combo; }
     static void test_both() { window_->add_opposite_scale_direction_rows({}); }
     static Dialogs& dialogs() { return window_->dialogs_; }
@@ -343,7 +343,7 @@ protected:
         return window_->rows_[static_cast<std::size_t>(row)]->options.compared_range();
     }
     static const VmafOptions& options_of(int row) { return window_->rows_[static_cast<std::size_t>(row)]->options; }
-    static QString media_info(int row) { return window_->distorted_table_->item(row, col_info)->text(); }
+    static QString media_info(int row) { return *window_->videos_->text(row, col_info); }
     static QString length_note() { return window_->length_note_; }
     static bool length_note_plain() { return window_->length_note_plain_; }
     static void set_range(int row, const ComparedRange& range) {
@@ -399,9 +399,9 @@ protected:
     // F5 and what is still being typed (on_run_clicked).
     static void select_row(int row) {  // -1: none
         if (row < 0) {
-            window_->distorted_table_->clearSelection();
+            window_->videos_->table().clearSelection();
         } else {
-            window_->distorted_table_->selectRow(row);
+            window_->videos_->table().selectRow(row);
         }
         QApplication::processEvents();
     }

@@ -10,7 +10,6 @@
 #include "run_waits.h"
 
 #include <QMenu>
-#include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -19,14 +18,12 @@
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
 #include <QStyleHints>
-#include <QTableWidgetItem>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -373,7 +370,7 @@ MainWindow::~MainWindow() {
     // members, before its widgets, whose deletion can switch the tab shown.
     // Nor a change of the table's model (the run's display looks at the ticks).
     tabs_->disconnect(this);
-    distorted_table_->model()->disconnect(this);
+    videos_->table().model()->disconnect(this);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
@@ -417,15 +414,8 @@ void MainWindow::apply_theme_colours() {
         show_theme_in_title();
         status_->show_badge();  // its panel's muted line in the new theme's colour
     }
-    // Only the cells with a colour of their own, each to its counterpart.
-    for (int row = 0; row < distorted_table_->rowCount(); ++row) {
-        for (int column = 0; column < distorted_table_->columnCount(); ++column) {
-            if (QTableWidgetItem* item = distorted_table_->item(row, column)) {
-                theme::recolour(item);
-            }
-        }
-    }
-    apply_best_worst();  // the backgrounds, in the new theme's greens and reds
+    videos_->recolour();
+    videos_->apply_best_worst();  // the backgrounds, in the new theme's greens and reds
     graph_panel_->refresh_theme();  // its table's colours are set cell by cell too
     bd_rate_panel_->refresh_theme();
     if (settings_panel_ != nullptr) {
@@ -766,7 +756,7 @@ void MainWindow::build_ui() {
         .saved_results = *saved_results_panel_,
         .bitrate = *bitrate_panel_,
         .tabs = *tabs_,
-        .table = *distorted_table_,
+        .table = videos_->table(),
         .export_button = *tab_export_button_,
         .settled =
             [this](const RowData& row_data, const std::vector<std::string>& failed) {
@@ -790,7 +780,7 @@ void MainWindow::build_ui() {
     shortcuts_ = std::make_unique<WindowShortcuts>(WindowShortcuts::Window{
         .window = *this,
         .tabs = *tabs_,
-        .table = *distorted_table_,
+        .table = videos_->table(),
         .settings = settings_,
         .buttons = {.add_files = *add_files_button_,
                     .choose_reference = *source_browse_button_,
@@ -1290,7 +1280,7 @@ QWidget* MainWindow::build_files_panel() {
     theme::modern_margins(heading_gap, QMargins(0, 8, 0, 0));
     table_block->addWidget(heading_gap);
     build_test_table();
-    table_block->addWidget(distorted_table_, 1);
+    table_block->addWidget(&videos_->table(), 1);
     table_area->addLayout(table_block, 1);
     // The buttons under the table go on to another line where the window is
     // too narrow for them on one (a longer language, a larger text size): on
@@ -1388,187 +1378,45 @@ QHBoxLayout* MainWindow::build_table_heading() {
     return table_heading;
 }
 
-// The test videos' table (distorted_table_), its metric columns' header
-// with their tick boxes, and how it behaves.
 void MainWindow::build_test_table() {
-    std::vector<int> other_columns{col_remove, col_check, col_info, col_black_bars, col_scaling, col_bitrate};
-    for (const MetricColumn& item : metric_columns()) {
-        other_columns.push_back(item.column);
-    }
-    distorted_table_ = new FillColumnTable(0, column_count, col_path, other_columns);
-    distorted_table_->setAccessibleName(app::tr("Test videos"));
-    distorted_table_->keep_a_row_selected();  // the Options panel always has a row to show
-    // Seeded from the same defaults a new row gets, so the headers agree with
-    // the Settings tab.
-    QMap<int, bool> checkable;
+    videos_ = std::make_unique<VideosTable>(VideosTable::Window{
+        .rows = rows_,
+        .removal_locked =
+            [this] { return remove_selected_button_ != nullptr && !remove_selected_button_->isEnabled(); },
+        .highlighted = [this] { return highlight_check_->isChecked(); },
+        .before_best_worst = [this] { videos_save_->refresh(); },
+    });
+    VideosTable* videos = videos_.get();
+    connect(videos, &VideosTable::metric_moved, this,
+            [this](const std::vector<std::string>& order) { apply_metric_order(order); });
+    connect(videos, &VideosTable::header_tick_toggled, this,
+            [this](int column, bool checked) { on_metric_column_toggled(column, checked); });
+    connect(videos, &VideosTable::remove_clicked, this, [this](int row) { remove_distorted_rows({row}); });
+    connect(videos, &VideosTable::header_menu_requested, this,
+            [this](const QPoint& global) { show_metrics_panel(global); });
+    connect(videos, &VideosTable::menu_requested, this, [this](const QPoint& position) { show_table_menu(position); });
+    connect(videos, &VideosTable::selection_changed, this, [this] { on_table_selection_changed(); });
+    connect(videos, &VideosTable::metric_ticked, this,
+            [this](int row, int column, bool checked) { on_metric_ticked(row, column, checked); });
+    connect(videos, &VideosTable::files_dropped, this,
+            [this](const QStringList& paths) { on_files_dropped_on_table(paths); });
+    connect(videos, &VideosTable::rows_dragged, this,
+            [this](const QList<int>& rows, int target) { on_rows_dragged(rows, target); });
+    connect(videos, &VideosTable::heading_clicked, this, [this](int column) { on_header_clicked(column); });
+    connect(videos, &VideosTable::rows_reordered, this, [this] {
+        on_table_selection_changed();
+        result_tabs_->sync_frame_compare();  // Video Compare and Metric Graphs list the videos in the table's order
+    });
+    // The headings' ticks seeded from the same defaults a new row gets, so
+    // the headers agree with the Settings tab.
+    QMap<int, bool> header_ticks;
     for (const MetricColumn& item : metric_columns()) {
         if (!metric_definition(item.key).is_plane()) {  // a plane comes with its metric's tick
-            checkable.insert(item.column,
-                             default_metric_ticked(default_options_, default_extra_metric_keys_, item.column));
+            header_ticks.insert(item.column,
+                                default_metric_ticked(default_options_, default_extra_metric_keys_, item.column));
         }
     }
-    metric_header_ = new CheckableHeaderView(checkable, distorted_table_);
-    distorted_table_->setHorizontalHeader(metric_header_);
-    lay_out_metric_columns();
-    // A metric's heading dragged to another place moves the metric in every
-    // list; the marks, the tick box and File name are under the frozen
-    // columns' own heading (freeze_leading_columns), which does not move.
-    metric_header_->setSectionsMovable(true);
-    connect(metric_header_, &QHeaderView::sectionMoved, this, [this](int column) { on_column_moved(column); });
-    connect(&metric_order_signal(), &MetricOrderSignal::changed, this, [this] { lay_out_metric_columns(); });
-    connect(metric_header_, &CheckableHeaderView::sectionToggled, this,
-            [this](int column, bool checked) { on_metric_column_toggled(column, checked); });
-    // The centred headings on two lines where that makes them narrower, so a
-    // long name takes less of the row's width (measured in the header's bold,
-    // as Qt measures a heading). The checkbox's room on both sides is in the
-    // header's size (CheckableHeaderView::sectionSizeFromContents).
-    QFont heading_font = metric_header_->font();
-    heading_font.setBold(true);
-    const QFontMetrics heading_metrics(heading_font);
-    const auto two_lines = [&heading_metrics](const QString& text) { return two_line_heading(text, heading_metrics); };
-    const auto header_of = [&two_lines](const char* key) {
-        return two_lines(qt_text(metric_definition(key).table_header));
-    };
-    distorted_table_->setHorizontalHeaderLabels({
-        "", app::tr("File name"), app::tr("Media info"), two_lines(app::tr("Black bars")), app::tr("Scaling"),
-        two_lines(app::tr("Approx. bitrate")), header_of("psnr"), header_of("ssim"), header_of("vmaf"), header_of("xpsnr"),
-        header_of("vmaf_neg"), header_of("ssimulacra2"), header_of("butteraugli"), header_of("cvvdp"),
-        header_of("vmaf_v1"), header_of("vmaf_hdr"), header_of("psnr_yuv"), header_of("psnr_yuv_mse"),
-        header_of("ssim_yuv"), header_of("ms_ssim"), header_of("ms_ssim_yuv"), header_of("psnr_hvs"),
-        header_of("cambi"), header_of("ciede2000"), header_of("vmaf_yuv"), header_of("psnr_yuv_y"),
-        header_of("psnr_yuv_u"), header_of("psnr_yuv_v"),
-        header_of("ssim_yuv_y"), header_of("ssim_yuv_u"), header_of("ssim_yuv_v"), header_of("ms_ssim_yuv_y"),
-        header_of("ms_ssim_yuv_u"), header_of("ms_ssim_yuv_v"), header_of("psnr_hvs_y"), header_of("psnr_hvs_u"),
-        header_of("psnr_hvs_v"), header_of("vmaf_yuv_y"), header_of("vmaf_yuv_u"), header_of("vmaf_yuv_v"), "",
-    });
-    // A row's remove mark first, at the start of its row, as Metric Graphs'
-    // lines have it; frozen with the tick box and File name.
-    auto* remove_marks = new RemoveMarkDelegate(distorted_table_);
-    remove_marks->tooltip = [this](const QModelIndex& index) {
-        const QTableWidgetItem* name = distorted_table_->item(index.row(), col_path);
-        return remove_selected_button_ != nullptr && !remove_selected_button_->isEnabled()
-                   ? app::tr("Locked while metrics are calculated.")
-                   : app::tr("Remove {name} from the list", {{"name", name != nullptr ? name->text() : QString()}});
-    };
-    remove_marks->off = [this](const QModelIndex&) {
-        return remove_selected_button_ != nullptr && !remove_selected_button_->isEnabled();
-    };
-    distorted_table_->setItemDelegateForColumn(col_remove, remove_marks);
-    distorted_table_->unselecting_columns = {col_remove};  // a press on the mark leaves the selection
-    RemoveMarkDelegate::track_hover(distorted_table_);
-    connect(distorted_table_, &QAbstractItemView::clicked, this, [this](const QModelIndex& index) {
-        if (index.row() >= static_cast<int>(rows_.size())) {
-            return;
-        }
-        if (index.column() == col_remove && remove_selected_button_->isEnabled()) {
-            remove_distorted_rows({index.row()});
-        }
-    });
-    // What each metric measures, as Add/remove metrics says (metric_tip): a
-    // plane's says whose plane it is. Wrapped here: WrapLongToolTips wraps
-    // an item's tooltip by the item under the mouse, which a header has none of.
-    for (const MetricColumn& item : metric_columns()) {
-        distorted_table_->horizontalHeaderItem(item.column)->setToolTip(wrapped_tool_tip(metric_tip(item.key)));
-    }
-    distorted_table_->verticalHeader()->setVisible(false);
-    // Kept as a column, but not shown: cropping is in the row's options.
-    distorted_table_->setColumnHidden(col_black_bars, true);
-    metric_header_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(metric_header_, &QWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { show_metrics_panel(metric_header_->mapToGlobal(position)); });
-    apply_metric_visibility();
-
-    // A selected row's best and worst scores keep their green and red (Highlight best/worst scores).
-    distorted_table_->setItemDelegate(new MarkedCellDelegate(distorted_table_));
-    distorted_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    distorted_table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    distorted_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    distorted_table_->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(distorted_table_, &QWidget::customContextMenuRequested, this,
-            [this](const QPoint& position) { show_table_menu(position); });
-    connect(distorted_table_, &QTableWidget::itemSelectionChanged, this, [this] { on_table_selection_changed(); });
-    connect(distorted_table_, &QTableWidget::itemChanged, this,
-            [this](QTableWidgetItem* item) { on_table_item_changed(item); });
-    // Files dropped from a file manager are added, and rows dragged within
-    // the table are reordered; a click on a heading (not on a metric's tick
-    // box) sorts by that column, and another click reverses the order.
-    distorted_table_->setDragEnabled(true);
-    distorted_table_->setDragDropMode(QAbstractItemView::DragDrop);
-    distorted_table_->setDropIndicatorShown(false);
-    connect(distorted_table_, &FillColumnTable::filesDropped, this,
-            [this](const QStringList& paths) { on_files_dropped_on_table(paths); });
-    connect(distorted_table_, &FillColumnTable::rowsMoved, this,
-            [this](const QList<int>& rows, int target) { on_rows_dragged(rows, target); });
-    // A quick second click comes as a double-click, which the heading takes
-    // for no click (Windows sends no second press): it is a click too. A
-    // double-click on a column's edge is sectionHandleDoubleClicked, and on
-    // a tick box ticks it again (CheckableHeaderView).
-    for (const auto heard : {&QHeaderView::sectionClicked, &QHeaderView::sectionDoubleClicked}) {
-        connect(metric_header_, heard, this, [this](int column) { on_header_clicked(column); });
-    }
-
-    // Every column can be resized by dragging, File name included, which
-    // also fills whatever space is left over (FillColumnTable).
-    QHeaderView* header = distorted_table_->horizontalHeader();
-    header->setSectionResizeMode(QHeaderView::Interactive);
-    // File name and Media info grow with the window, so their headings stay
-    // above their content.
-    for (const int column : {static_cast<int>(col_path), static_cast<int>(col_info)}) {
-        if (QTableWidgetItem* item = distorted_table_->horizontalHeaderItem(column)) {
-            item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        }
-    }
-    header->setStretchLastSection(false);
-    distorted_table_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    fit_table_columns();
-    // The remove mark, the tick box and File name stay in place while the
-    // metrics scroll sideways, so a row's scores are always beside its name.
-    distorted_table_->freeze_leading_columns(3);
-}
-
-void MainWindow::lay_out_metric_columns() {
-    laying_out_columns_ = true;
-    int visual = 0;
-    const auto place = [this, &visual](int column) {
-        if (metric_header_->visualIndex(column) != visual) {
-            metric_header_->moveSection(metric_header_->visualIndex(column), visual);
-        }
-        ++visual;
-    };
-    for (const int column : {col_remove, col_check, col_path, col_info, col_black_bars, col_scaling,
-                             col_bitrate}) {
-        place(column);
-    }
-    for (const MetricColumn& item : metric_columns()) {
-        place(item.column);
-    }
-    laying_out_columns_ = false;
-}
-
-void MainWindow::on_column_moved(int column) {
-    if (laying_out_columns_) {
-        return;
-    }
-    const MetricColumn* moved = metric_column_of(column);
-    if (moved == nullptr || metric_definition(moved->key).is_plane()) {
-        lay_out_metric_columns();  // back to its place
-        return;
-    }
-    // The metrics as their headings now stand, hidden ones where they were;
-    // one dropped among the video's columns comes first.
-    std::vector<std::pair<int, std::string>> placed;
-    for (const MetricColumn& item : metric_columns()) {
-        if (!metric_definition(item.key).is_plane()) {
-            placed.emplace_back(metric_header_->visualIndex(item.column), item.key);
-        }
-    }
-    std::sort(placed.begin(), placed.end());
-    std::vector<std::string> order;
-    for (auto& [visual, key] : placed) {
-        order.push_back(std::move(key));
-    }
-    apply_metric_order(std::move(order));
-    lay_out_metric_columns();  // its planes after it, the video's columns back in place
+    videos_->build(header_ticks, [this] { apply_metric_visibility(); });
 }
 
 void MainWindow::apply_metric_order(std::vector<std::string> order) {
@@ -1581,31 +1429,6 @@ void MainWindow::apply_metric_order(std::vector<std::string> order) {
     settings_.metric_order = std::move(order);
     settings_changed();
     set_metric_order(settings_.metric_order);  // every list told (metric_order_signal)
-}
-
-void MainWindow::fit_table_columns() {
-    // Never narrower than the heading needs: an empty table would clip its
-    // headings ("Video bitrate" at 65 px showed as "'ideo bitrat"). Measured
-    // for hidden columns too: Qt's size hint of a hidden section is 0, so the
-    // metrics hidden at first, shown later, kept a guessed width and their
-    // headings were cut at both ends.
-    std::map<int, int> starting_widths{
-        {col_remove, 26}, {col_check, 28}, {col_info, 150}, {col_black_bars, 78}, {col_scaling, 90}, {col_bitrate, 65},
-    };
-    for (const MetricColumn& item : metric_columns()) {
-        starting_widths[item.column] = 78;
-    }
-    for (const auto& [column, width] : starting_widths) {
-        distorted_table_->setColumnWidth(column, std::max(width, metric_header_->content_size(column).width()));
-    }
-    // As tall as the tallest heading, hidden ones included: Qt's own height
-    // counts only the shown ones, so showing a two-line heading would make
-    // the header grow under the user.
-    int height = 0;
-    for (int column = 0; column < distorted_table_->columnCount(); ++column) {
-        height = std::max(height, metric_header_->content_size(column).height());
-    }
-    metric_header_->setMinimumHeight(height);
 }
 
 // The buttons under the table, and Highlight best/worst. Returns the
@@ -1687,14 +1510,9 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(highlight_check_, &QCheckBox::toggled, this, [this](bool on) { on_highlight_toggled(on); });
     end->addWidget(highlight_check_);
     buttons->add_end(end);
-    best_worst_timer_ = new QTimer(this);
-    best_worst_timer_->setSingleShot(true);
-    best_worst_timer_->setInterval(0);
-    connect(best_worst_timer_, &QTimer::timeout, this, [this] { apply_best_worst(); });
-    connect(distorted_table_->model(), &QAbstractItemModel::rowsRemoved, this, [this] { schedule_best_worst(); });
     // Any change to the table may be a change to what is ticked: a row's
     // tick, a metric's, a row added, removed or moved.
-    QAbstractItemModel* model = distorted_table_->model();
+    QAbstractItemModel* model = videos_->table().model();
     connect(model, &QAbstractItemModel::rowsInserted, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { status_->check_ticks_soon(); });
     connect(model, &QAbstractItemModel::rowsMoved, this, [this] { status_->check_ticks_soon(); });
@@ -1713,7 +1531,7 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     connect(model, &QAbstractItemModel::modelReset, this, [this] { status_->check_ticks_soon(); });
     // The card's save button saves the selected rows' results: grayed or not
     // as the selection changes.
-    connect(distorted_table_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
+    connect(videos_->table().selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { videos_save_->refresh(); });
     return {add_button,    add_resample_button, load_button_,      comparison_button,
             remove_button, remove_all_button_,  start_over_button_};
@@ -1810,7 +1628,7 @@ void MainWindow::on_default_settings_changed() {
 // ------------------------------------------------------------ the update check
 
 void MainWindow::fit_to_style() {
-    fit_table_columns();
+    videos_->fit_to_headings();
     bd_rate_panel_->fit_to_style();
 }
 

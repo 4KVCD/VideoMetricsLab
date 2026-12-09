@@ -8,7 +8,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QTableWidgetItem>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
@@ -99,16 +98,6 @@ bool frames_to_count(const RowData& row_data) {
 
 void set_keep_awake(std::function<bool(bool awake)> keep) { keep_awake() = std::move(keep); }
 
-std::vector<int> MainWindow::checked_rows() const {
-    std::vector<int> rows;
-    for (int row = 0; row < distorted_table_->rowCount(); ++row) {
-        if (distorted_table_->item(row, col_check)->checkState() == Qt::Checked) {
-            rows.push_back(row);
-        }
-    }
-    return rows;
-}
-
 void MainWindow::on_run_clicked(bool asked) {
     if (run_ != nullptr) {
         return;
@@ -131,7 +120,7 @@ void MainWindow::on_run_clicked(bool asked) {
         refused_note_tip_.clear();
         show_footer_note();
     }
-    const std::vector<int> checked = checked_rows();
+    const std::vector<int> checked = videos_->checked_rows();
     if (!ready_to_run(checked)) {
         return;
     }
@@ -245,7 +234,7 @@ bool MainWindow::wait_for_reads(const std::vector<int>& checked) {
 
 bool MainWindow::checked_being_read() const {
     // Reads first: a video read may need its alignment checked next.
-    const std::vector<int> checked = checked_rows();
+    const std::vector<int> checked = videos_->checked_rows();
     return reading_videos(source_read_) || std::ranges::any_of(checked, [this](int row) {
                return being_read(*rows_[static_cast<std::size_t>(row)]);
            });
@@ -258,7 +247,7 @@ void MainWindow::reads_progressed() {
     if (!waits_->waiting_for_reads()) {
         return;
     }
-    if (const int awaited = videos_awaited(checked_rows()); awaited > 0) {
+    if (const int awaited = videos_awaited(videos_->checked_rows()); awaited > 0) {
         waits_->show_awaited(awaited, checked_being_read());
         return;
     }
@@ -335,7 +324,7 @@ void MainWindow::call_for_reference(QWidget* anchor) {
 }
 
 void MainWindow::call_for_checks() {
-    if (distorted_table_->rowCount() == 0) {
+    if (rows_.empty()) {
         // Nothing to check: the videos are added first.
         call_out(run_button_, app::tr("Add a test video first"),
                  app::tr("Add the videos to score against the reference."),
@@ -346,23 +335,23 @@ void MainWindow::call_for_checks() {
     // last that is seen.
     const auto boxes = [this] {
         QRect area;
-        for (int row = 0; row < distorted_table_->rowCount(); ++row) {
-            area |= distorted_table_->visualRect(distorted_table_->model()->index(row, col_check));
+        for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
+            area |= videos_->cell_rect(row, col_check);
         }
         return area;
     };
     call_out(run_button_, app::tr("No test video is checked"),
              app::tr("Check the videos to calculate, in the first column."),
              Callout::Action{app::tr("Check all"), [this] { check_all_rows(); }},
-             {{distorted_table_->viewport(), boxes}});
+             {{videos_->table().viewport(), boxes}});
 }
 
 void MainWindow::check_all_rows() {
     if (run_active_) {
         return;  // the ticks are the run's
     }
-    for (int row = 0; row < distorted_table_->rowCount(); ++row) {
-        distorted_table_->item(row, col_check)->setCheckState(Qt::Checked);
+    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
+        videos_->set_checked(row, true);
     }
 }
 
@@ -371,20 +360,20 @@ void MainWindow::call_for_metrics(int row) {
     // title says "has no metrics chosen" of it); its row edged, wherever it
     // is by the time the edge is drawn.
     const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
-    const QString name = QFileInfo(distorted_table_->item(row, col_path)->text()).completeBaseName();
+    const QString name = QFileInfo(*videos_->text(row, col_path)).completeBaseName();
     const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
         const std::shared_ptr<RowData> held = video.lock();
         const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
         if (!at) {
             return QRect();
         }
-        const QRect cell = distorted_table_->visualRect(distorted_table_->model()->index(*at, col_check));
-        return QRect(0, cell.top(), distorted_table_->viewport()->width(), cell.height());
+        const QRect cell = videos_->cell_rect(*at, col_check);
+        return QRect(0, cell.top(), videos_->table().viewport()->width(), cell.height());
     };
     call_out(run_button_, app::tr("{name} has no metrics chosen", {{"name", name}}),
              app::tr("Choose its metrics, or uncheck it to calculate the others."),
              Callout::Action{app::tr("Add/remove metrics"), [this] { metrics_button_->click(); }},
-             {{distorted_table_->viewport(), row_area}});
+             {{videos_->table().viewport(), row_area}});
 }
 
 // Nothing to run: each of the `checked` rows (`count` of them) has every
@@ -854,16 +843,15 @@ void MainWindow::set_run_ui_active(bool active) {
     }
     // The table itself stays live, so that the queue can be scrolled and
     // read while it runs. Nothing reachable through it can change a running
-    // job: the metric tick boxes refuse edits (on_table_item_changed), and
+    // job: the metric tick boxes refuse edits (on_metric_ticked), and
     // each row's tick is read once, as the run starts.
     for (QWidget* widget : file_action_widgets_) {
         widget->setEnabled(!active);
     }
-    repaint_row_marks();  // the remove marks, drawn locked with Remove selected
+    videos_->repaint_marks();  // the remove marks, drawn locked with Remove selected
     // The same for what the table and the reference box take by hand:
     // dropped files, dragged rows, a typed path, a click to sort.
-    distorted_table_->drops_allowed = !active;
-    distorted_table_->setDragEnabled(!active);
+    videos_->set_locked(active);
     source_edit_->setReadOnly(active);
     options_panel_->setEnabled(!active && !panel_target_rows_.empty());
     // Settings stays open: only what the run uses is locked there, and the
@@ -881,7 +869,7 @@ void MainWindow::set_run_ui_active(bool active) {
 
 void MainWindow::on_cancel_clicked() {
     if (waits_->waiting_for_reads()) {
-        stop_alignments(checked_rows());   // their checks too, started again at the next click
+        stop_alignments(videos_->checked_rows());   // their checks too, started again at the next click
         waits_->stop_waiting_for_reads();  // nothing started yet: the run is not
         return;
     }
@@ -942,7 +930,7 @@ RunTicks MainWindow::run_ticks() const {
     // Each ticked row by its identity: its data, and its file, so that a
     // row made where a removed one was is not taken for it.
     RunTicks ticks;
-    for (const int row : checked_rows()) {
+    for (const int row : videos_->checked_rows()) {
         if (row >= static_cast<int>(rows_.size())) {
             continue;  // a row still being built
         }

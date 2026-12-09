@@ -5,7 +5,6 @@
 
 #include <QLabel>
 #include <QPushButton>
-#include <QTableWidgetItem>
 
 #include <numeric>
 #include <utility>
@@ -26,7 +25,7 @@ void MainWindow::apply_metric_visibility() {
     long long shown = 0;
     for (const MetricColumn& item : metric_columns()) {
         const bool visible = metrics_.metric_shown(item.key);
-        distorted_table_->setColumnHidden(item.column, !visible);
+        videos_->set_column_shown(item.column, visible);
         shown += visible && !metric_definition(item.key).is_plane() ? 1 : 0;
     }
     metrics_count_label_->setText(shown_count_text(shown, listed_metric_count()));
@@ -163,38 +162,15 @@ void MainWindow::apply_metric_selection(const std::vector<int>& rows, int column
     on_table_selection_changed();
 }
 
-void MainWindow::on_table_item_changed(QTableWidgetItem* item) {
-    // A metric tick box in the table was clicked. It applies to every
-    // selected row when the clicked row is one of them, so ticking PSNR
-    // across a selection is one click; otherwise to the clicked row alone.
-    if (syncing_table_) {
-        return;
-    }
-    const int column = item->column();
-    if (metric_column_of(column) == nullptr) {
-        return;
-    }
-    const int row = item->row();
-    if (row >= static_cast<int>(rows_.size())) {
-        return;  // a row still being built: its boxes are filled in after
-    }
-    if (!(item->flags() & Qt::ItemIsUserCheckable)) {
-        return;  // a cell showing a score or live progress, not a tick box
-    }
-    const bool checked = item->checkState() == Qt::Checked;
-    if (checked == row_metric_enabled(*rows_[static_cast<std::size_t>(row)], column)) {
-        // itemChanged also fires for text, colour and font edits: only a box
-        // that now disagrees with the row it stands for is a click.
-        return;
-    }
+void MainWindow::on_metric_ticked(int row, int column, bool checked) {
+    // It applies to every selected row when the clicked row is one of them,
+    // so ticking PSNR across a selection is one click; otherwise to the
+    // clicked row alone.
     if (run_active_) {
         set_row_metrics(row);  // nothing may change mid-run
         return;
     }
-    std::set<int> selected;
-    for (const QModelIndex& index : distorted_table_->selectionModel()->selectedIndexes()) {
-        selected.insert(index.row());
-    }
+    const std::set<int> selected = videos_->selected_rows();
     const std::vector<int> rows = selected.contains(row) ? std::vector<int>(selected.begin(), selected.end())
                                                          : std::vector<int>{row};
     apply_metric_selection(rows, column, checked, false);
@@ -204,7 +180,7 @@ void MainWindow::on_metric_column_toggled(int column, bool checked) {
     // The header's shortcuts apply to every row. Not during a run, which owns
     // them: the box the click flipped goes back.
     if (run_active_) {
-        metric_header_->set_checked(column, !checked);
+        videos_->set_header_tick(column, !checked);
         return;
     }
     std::vector<int> rows(rows_.size());

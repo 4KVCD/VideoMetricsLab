@@ -1,8 +1,9 @@
 // What the Videos table's cells show (the window's test videos): its
 // columns, and each kind of cell's look as a value, built from a row by the
-// functions here and written to the cell's item by apply(), which makes the
-// same calls in the same order the window made them before: a theme switch
-// (theme::recolour) and a screen reader read the roles exactly as written.
+// functions here and shown by VideosTable (videos_table.h), which writes it
+// to the cell's item with the same calls in the same order the window made
+// them before: a theme switch (theme::recolour) and a screen reader read the
+// roles exactly as written.
 #pragma once
 
 #include <QColor>
@@ -13,8 +14,6 @@
 
 #include "row_state.h"
 #include "rows_model.h"
-
-class QTableWidgetItem;
 
 namespace vml::app {
 
@@ -93,7 +92,7 @@ constexpr int score_role = Qt::UserRole;
 QString size_text(int width, int height);
 
 // How a look sets a cell's text colour. theme::foreground stores a QColor
-// (or clears the role), QTableWidgetItem::setForeground a QBrush; recolour
+// (or clears the role), an item's setForeground a QBrush; recolour
 // reads both, and the cells keep the kind each one had.
 struct CellForeground {
     enum class Write {
@@ -123,7 +122,6 @@ struct MetricCellLook {
 // empty CVVDP cell's tooltip.
 MetricCellLook metric_cell_look(const RowData& row_data, const MetricColumn& metric, const RowMetrics& metrics,
                                 const QString& cvvdp_elsewhere);
-void apply(QTableWidgetItem& item, const MetricCellLook& look);
 
 // The File name cell: the name, the full path then the row's state and any
 // detail in the tooltip, the warning glyph where frames may be compared out
@@ -135,7 +133,6 @@ struct NameLook {
     CellForeground foreground;
 };
 NameLook name_look(const RowData& row_data, RowState state);
-void apply(QTableWidgetItem& item, const NameLook& look);
 
 // The Black bars cell: whether the test video has black bars, with the
 // crops in the tooltip; muted while it is not known yet or not checked.
@@ -146,7 +143,6 @@ struct BarsLook {
 };
 // `probe_failed`: the video could not be read.
 BarsLook black_bars_look(const RowData& row_data, bool probe_failed);
-void apply(QTableWidgetItem& item, const BarsLook& look);
 
 // The Scaling cell: its short tag, the full explanation for its tooltip, and
 // whether it warns (the app's warning glyph beside it).
@@ -160,7 +156,6 @@ struct ScalingNote {
 // window read it), after one as the run compared them; nothing before both
 // are read.
 ScalingNote resize_mismatch(const RowData& row_data, const std::optional<VideoInfo>& read_reference);
-void apply(QTableWidgetItem& item, const ScalingNote& note);
 
 // The Media info cell, as the window composes it (with the alignment and
 // film grain notes): what is set, the rest left as it is.
@@ -172,6 +167,5 @@ struct InfoLook {
     std::optional<bool> warns;
     CellForeground foreground;
 };
-void apply(QTableWidgetItem& item, const InfoLook& look);
 
 }  // namespace vml::app

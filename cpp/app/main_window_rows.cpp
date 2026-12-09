@@ -12,24 +12,16 @@
 #include "click_twice.h"
 #include "quick_save.h"
 
-#include <QAbstractItemView>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QCheckBox>
 #include <QDialog>
-#include <QHeaderView>
-#include <QItemSelection>
-#include <QItemSelectionModel>
 #include <QScopedValueRollback>
-#include <QTableWidgetItem>
 #include <QTimer>
 
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <numeric>
-#include <tuple>
 #include <utility>
-#include <variant>
 
 #include "app_dialog.h"
 #include "ffmpeg_presence.h"
@@ -49,113 +41,13 @@
 
 namespace vml::app {
 
-namespace {
-
-// A file name split into its runs of digits and of other text, for sorting
-// "clip 9" before "clip 10" (the Python app's re.split(r"(\d+)", name)): the
-// text casefolded, the digits compared as numbers.
-std::vector<QString> natural_parts(const QString& name) {
-    std::vector<QString> parts{QString()};
-    bool digits = false;
-    for (const QChar c : name) {
-        if (c.isDigit() != digits) {
-            digits = c.isDigit();
-            parts.emplace_back();
-        }
-        parts.back() += c;
-    }
-    for (std::size_t i = 0; i < parts.size(); i += 2) {
-        parts[i] = parts[i].toCaseFolded();
-    }
-    return parts;
-}
-
-// A run of digits as the number Python's int() reads in it, of any length
-// and in any script's digits: its digits' values, without leading zeros.
-std::vector<int> digit_values(const QString& digits) {
-    std::vector<int> values;
-    for (const QChar c : digits) {
-        if (!values.empty() || c.digitValue() != 0) {
-            values.push_back(c.digitValue());
-        }
-    }
-    return values;
-}
-
-// Python's comparison of the parts' lists: the text parts (even places) as
-// text, the digit parts (odd places) as whole numbers.
-bool natural_less(const std::vector<QString>& a, const std::vector<QString>& b) {
-    for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
-        if (i % 2 == 0) {
-            if (const int order = QString::compare(a[i], b[i]); order != 0) {
-                return order < 0;
-            }
-            continue;
-        }
-        const std::vector<int> x = digit_values(a[i]);
-        const std::vector<int> y = digit_values(b[i]);
-        if (x.size() != y.size()) {
-            return x.size() < y.size();
-        }
-        if (x != y) {
-            return x < y;
-        }
-    }
-    return a.size() < b.size();
-}
-
-// What a column sorts a row by: one kind for every row of a column.
-using SortKey = std::variant<std::vector<QString>, std::tuple<long long, double, double>, long long, int, QString,
-                             double>;
-
-bool sort_less(const SortKey& a, const SortKey& b) {
-    if (const auto* x = std::get_if<std::vector<QString>>(&a)) {
-        return natural_less(*x, std::get<std::vector<QString>>(b));
-    }
-    if (const auto* x = std::get_if<QString>(&a)) {
-        return QString::compare(*x, std::get<QString>(b)) < 0;
-    }
-    return a < b;
-}
-
-}  // namespace
-
 // --------------------------------------------------------- the test videos
 
 int MainWindow::add_table_row(const std::filesystem::path& path) {
     waits_->drop();
     // Rows are added at the end, so the table is not in the order a heading's
     // sort arrow says any more.
-    clear_sort_indicator();
-    const int row = distorted_table_->rowCount();
-    distorted_table_->insertRow(row);
-
-    auto* check_item = new QTableWidgetItem;
-    check_item->setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    check_item->setCheckState(Qt::Checked);
-    distorted_table_->setItem(row, col_check, check_item);
-    // The remove mark's cell, for what a screen reader says of it (new_item).
-    if (const auto* marks = dynamic_cast<const RemoveMarkDelegate*>(distorted_table_->itemDelegateForColumn(col_remove))) {
-        distorted_table_->setItem(row, col_remove, marks->new_item());
-    }
-
-    auto* path_item = new QTableWidgetItem(name_of(path));
-    path_item->setToolTip(text_of(path));  // the full path on hover
-    distorted_table_->setItem(row, col_path, path_item);
-    distorted_table_->setItem(row, col_info, new QTableWidgetItem(app::tr("Probing...")));
-    auto* bars_item = new QTableWidgetItem;
-    bars_item->setTextAlignment(Qt::AlignCenter);
-    distorted_table_->setItem(row, col_black_bars, bars_item);
-    distorted_table_->setItem(row, col_scaling, new QTableWidgetItem(QString()));
-    distorted_table_->setItem(row, col_bitrate, new QTableWidgetItem(QString()));
-    for (const MetricColumn& item : metric_columns()) {
-        auto* cell = new QTableWidgetItem(QString());
-        cell->setTextAlignment(Qt::AlignCenter);
-        // Coloured by the best/worst highlighting alone from here on.
-        cell->setBackground(QColor(0, 0, 0, 0));
-        distorted_table_->setItem(row, item.column, cell);
-    }
-
+    videos_->clear_sort();
     // New rows start with a copy of the defaults, so that several similar
     // files need not each be set up from scratch. Each row has its own copy,
     // so editing one row never changes another.
@@ -169,7 +61,7 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     row_data->cvvdp.display = preset.settings.display;
     row_data->cvvdp_preset = preset.name;
     row_data->cvvdp_automatic = cvvdp_default_automatic();
-    rows_.append(row_data);
+    const int row = videos_->append(std::move(row_data));
     set_row_metrics(row);
     remembered_->changed();
     result_tabs_->sync_video_looks();  // its slot now, before anything asks for its look
@@ -182,7 +74,7 @@ void MainWindow::refresh_metric_cells() {
     for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
         set_row_metrics(row);
     }
-    schedule_best_worst();
+    videos_->schedule_best_worst();
 }
 
 void MainWindow::on_vship_checked() {
@@ -212,17 +104,10 @@ void MainWindow::on_vship_checked() {
 void MainWindow::set_row_metrics(int row) {
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
     const QString cvvdp_elsewhere = cvvdp_elsewhere_note(row_data);
-    // setCheckState/setData below emit itemChanged, which is also how a real
-    // click arrives: without this the window would read its own repaint back
-    // as the user asking for a change.
-    syncing_table_ = true;
-    for (const MetricColumn& metric : metric_columns()) {
-        if (QTableWidgetItem* item = distorted_table_->item(row, metric.column)) {
-            apply(*item, metric_cell_look(row_data, metric, metrics_, cvvdp_elsewhere));
-        }
-    }
-    syncing_table_ = false;
-    schedule_best_worst();
+    videos_->show_metric_cells(row, [&](const MetricColumn& metric) {
+        return metric_cell_look(row_data, metric, metrics_, cvvdp_elsewhere);
+    });
+    videos_->schedule_best_worst();
     refresh_row_state(row);
     set_row_black_bars(row);
     set_row_scaling(row);
@@ -230,64 +115,30 @@ void MainWindow::set_row_metrics(int row) {
 
 void MainWindow::refresh_row_state(int row) {
     // The row's state on its file name (name_look).
-    if (QTableWidgetItem* item = distorted_table_->item(row, col_path)) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        apply(*item, name_look(row_data, metrics_.row_state(row_data)));
-    }
+    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+    videos_->show_name(row, name_look(row_data, metrics_.row_state(row_data)));
 }
 
 void MainWindow::set_row_black_bars(int row, bool probe_failed) {
-    if (QTableWidgetItem* item = distorted_table_->item(row, col_black_bars)) {
-        apply(*item, black_bars_look(*rows_[static_cast<std::size_t>(row)], probe_failed));
-    }
-}
-
-void MainWindow::fit_columns(std::initializer_list<int> columns) {
-    // Fitted once, when the window is next idle: fitting measures every
-    // row's cell, and fitting for each row as it is drawn would take 90,000
-    // measurements a column for 300 rows.
-    if (columns_to_fit_.empty()) {
-        QTimer::singleShot(0, this, [this] { fit_pending_columns(); });
-    }
-    columns_to_fit_.insert(columns.begin(), columns.end());
-}
-
-void MainWindow::fit_pending_columns() {
-    const std::set<int> columns = std::exchange(columns_to_fit_, {});
-    // Fitted as if no column were sorted: once one is, Qt makes room for the
-    // sort arrow in every heading, so a column fitted after sorting would
-    // come out wider (Video bitrate 112 px rather than 84), and File name
-    // narrower.
-    QHeaderView* header = distorted_table_->horizontalHeader();
-    const bool sorted_shown = header->isSortIndicatorShown();
-    header->setSortIndicatorShown(false);
-    for (const int column : columns) {
-        distorted_table_->resizeColumnToContents(column);
-    }
-    header->setSortIndicatorShown(sorted_shown);
+    videos_->show_bars(row, black_bars_look(*rows_[static_cast<std::size_t>(row)], probe_failed));
 }
 
 void MainWindow::set_row_scaling(int row) {
-    QTableWidgetItem* item = distorted_table_->item(row, col_scaling);
-    if (item == nullptr) {
-        return;
+    if (videos_->show_scaling(row, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()))) {
+        videos_->fit_columns({col_scaling});
     }
-    apply(*item, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()));
-    fit_columns({col_scaling});
 }
 
 void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error) {
-    QTableWidgetItem* item = distorted_table_->item(row, col_info);
-    QTableWidgetItem* scaling_item = distorted_table_->item(row, col_scaling);
     if (!error.isEmpty() || !info) {
         set_row_status(row, RowState::failed, error);
         // No length mark of the video as it was read before.
-        apply(*item, InfoLook{.text = app::tr("Probe failed"),
-                              .tooltip = error,
-                              .warns = false,
-                              .foreground = {CellForeground::Write::brush, theme::color("failed")}});
-        distorted_table_->item(row, col_bitrate)->setText(QString());
-        apply(*scaling_item, ScalingNote{});
+        videos_->show_info(row, InfoLook{.text = app::tr("Probe failed"),
+                                         .tooltip = error,
+                                         .warns = false,
+                                         .foreground = {CellForeground::Write::brush, theme::color("failed")}});
+        videos_->show_bitrate(row, QString());
+        videos_->show_scaling(row, ScalingNote{});
         set_row_black_bars(row, true);
     } else {
         // Its length too, as the reference's line has it: a test video's was
@@ -295,10 +146,11 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         const QString length = length_string(*info);
         // Back to normal text: the placeholder shown while probing greys the
         // cell, and leaving it grey makes a probed row look disabled.
-        apply(*item, InfoLook{.text = media_info_string(*info) + (length.isEmpty() ? QString() : "  (" + length + ")"),
-                              .tooltip = std::nullopt,
-                              .warns = std::nullopt,
-                              .foreground = {CellForeground::Write::clear, QColor()}});
+        videos_->show_info(row, InfoLook{.text = media_info_string(*info) +
+                                                 (length.isEmpty() ? QString() : "  (" + length + ")"),
+                                         .tooltip = std::nullopt,
+                                         .warns = std::nullopt,
+                                         .foreground = {CellForeground::Write::clear, QColor()}});
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
@@ -323,7 +175,7 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         set_row_black_bars(row);
     }
     // Snug to what is in them, while staying draggable in between updates.
-    fit_columns({col_info, col_bitrate, col_scaling});
+    videos_->fit_columns({col_info, col_bitrate, col_scaling});
 }
 
 void MainWindow::set_row_status(int row, RowState state, const QString& detail) {
@@ -377,7 +229,7 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
         }
         added.push_back(path);
     }
-    const int first_added = distorted_table_->rowCount();  // rows are added at the end
+    const int first_added = static_cast<int>(rows_.size());  // rows are added at the end
     for (const std::filesystem::path& path : added) {
         const int row = add_table_row(path);
         set_row_status(row, RowState::reading);
@@ -385,7 +237,7 @@ void MainWindow::add_test_videos(const std::vector<std::filesystem::path>& paths
     if (!added.empty()) {
         // With no row selected, the first new one is, so the Options panel
         // shows its settings without a click on it first.
-        distorted_table_->select_row_if_none_is(first_added);
+        videos_->select_if_none(first_added);
         start_media_probe(added);
         start_cache_lookup(added);
     }
@@ -453,7 +305,7 @@ void MainWindow::add_resample_row(const ComparisonEntry& entry, bool whole_entry
     row_data.video_info = *rows_.reference();
     set_resample_row_info(row, *row_data.options.resample_test);
     set_row_metrics(row);  // drawn again now it has its video
-    distorted_table_->select_row_if_none_is(row);  // as add_test_videos does
+    videos_->select_if_none(row);  // as add_test_videos does
     start_cache_lookup({entry.path});
 }
 
@@ -468,14 +320,16 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
     const std::shared_ptr<CompletedRun>& run = row_data.completed_run;
     const Size picture = run ? content_size(run->result.source_info, run->result.source_crop) : Size(info.width, info.height);
     const int down_h = resample_down_height(target.width, picture);
-    QTableWidgetItem* item = distorted_table_->item(row, col_info);
-    item->setText(app::tr("Downscale to {down}, upscale back to {back}",
-                          {{"down", size_text(target.width, down_h)}, {"back", size_text(picture.first, picture.second)}}) +
-                  " (" + QString::fromStdString(target.scaler) + ")");
-    item->setToolTip(length_string(info));
-    distorted_table_->item(row, col_bitrate)->setText("N/A");
+    videos_->show_info(row, InfoLook{.text = app::tr("Downscale to {down}, upscale back to {back}",
+                                                     {{"down", size_text(target.width, down_h)},
+                                                      {"back", size_text(picture.first, picture.second)}}) +
+                                             " (" + QString::fromStdString(target.scaler) + ")",
+                                     .tooltip = length_string(info),
+                                     .warns = std::nullopt,
+                                     .foreground = {}});
+    videos_->show_bitrate(row, "N/A");
     set_row_black_bars(row);
-    fit_columns({col_info, col_bitrate});
+    videos_->fit_columns({col_info, col_bitrate});
 }
 
 ReadRules MainWindow::read_rules(StreamScan scan) const {
@@ -673,8 +527,7 @@ void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
 }
 
 void MainWindow::set_row_bitrate(int row, const VideoInfo& info) {
-    distorted_table_->item(row, col_bitrate)->setText(bitrate_string(info));
-    distorted_table_->item(row, col_bitrate)->setToolTip(bitrate_note(info));
+    videos_->show_bitrate(row, bitrate_string(info), bitrate_note(info));
 }
 
 void MainWindow::ask_new_frame_rates() {
@@ -829,9 +682,9 @@ std::optional<double> MainWindow::length_mismatch(const RowData& row_data) const
 }
 
 void MainWindow::mark_row_length(int row) {
-    QTableWidgetItem* item = distorted_table_->item(row, col_info);
+    const std::optional<QString> shown = videos_->text(row, col_info);
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    if (item == nullptr || !row_data.video_info) {
+    if (!shown || !row_data.video_info) {
         return;  // not read yet, or could not be: its cell says so (set_row_info)
     }
     QStringList tip;
@@ -846,9 +699,9 @@ void MainWindow::mark_row_length(int row) {
                          (length.isEmpty() ? QString() : "  (" + length + ")") +
                          (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
     InfoLook look;
-    if (!row_data.options.resample_test && item->text() != text) {  // a resolution test's cell says its sizes
+    if (!row_data.options.resample_test && *shown != text) {  // a resolution test's cell says its sizes
         look.text = text;
-        fit_columns({col_info});
+        videos_->fit_columns({col_info});
     }
     const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
     const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
@@ -865,7 +718,7 @@ void MainWindow::mark_row_length(int row) {
     }
     look.tooltip = tip.join("\n\n");
     look.warns = apart || (!aligned.isEmpty() && !lined_up);
-    apply(*item, look);
+    videos_->show_info(row, look);
 }
 
 void MainWindow::show_footer_note() {
@@ -982,155 +835,21 @@ void MainWindow::enter_reference_frame_rate(const std::filesystem::path& path, d
     result_tabs_->sync_frame_compare();  // Video Compare's copy of its details
 }
 
-void MainWindow::apply_row_order(const std::vector<int>& order) {
-    // The table's cells and the rows move together, and the same videos stay
-    // selected. Every other piece of state finds its row by identity or by
-    // path, never by position.
-    QTableWidget* table = distorted_table_;
-    std::set<const RowData*> selected;
-    for (const QModelIndex& index : table->selectionModel()->selectedRows()) {
-        selected.insert(rows_[static_cast<std::size_t>(index.row())].get());
-    }
-    const QModelIndex current = table->currentIndex();
-    const RowData* current_row = current.isValid() ? rows_[static_cast<std::size_t>(current.row())].get() : nullptr;
-    if (!rows_.reorder(order)) {
-        return;  // not a new order of every row
-    }
-    const int columns = table->columnCount();
-    table->blockSignals(true);
-    table->selectionModel()->blockSignals(true);
-    syncing_table_ = true;
-    std::vector<std::vector<QTableWidgetItem*>> cells(order.size());
-    for (int row = 0; row < static_cast<int>(order.size()); ++row) {
-        for (int column = 0; column < columns; ++column) {
-            cells[static_cast<std::size_t>(row)].push_back(table->takeItem(row, column));
-        }
-    }
-    for (int position = 0; position < static_cast<int>(order.size()); ++position) {
-        const int old = order[static_cast<std::size_t>(position)];
-        for (int column = 0; column < columns; ++column) {
-            if (QTableWidgetItem* item = cells[static_cast<std::size_t>(old)][static_cast<std::size_t>(column)]) {
-                table->setItem(position, column, item);
-            }
-        }
-    }
-    table->clearSelection();
-    QItemSelection selection;
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        if (selected.contains(rows_[static_cast<std::size_t>(row)].get())) {
-            selection.select(table->model()->index(row, 0), table->model()->index(row, columns - 1));
-        }
-    }
-    table->selectionModel()->select(selection, QItemSelectionModel::Select);
-    if (current_row != nullptr) {
-        const auto found = std::find_if(rows_.begin(), rows_.end(),
-                                        [current_row](const auto& row) { return row.get() == current_row; });
-        table->selectionModel()->setCurrentIndex(
-            table->model()->index(static_cast<int>(found - rows_.begin()), current.column()),
-            QItemSelectionModel::NoUpdate);
-    }
-    syncing_table_ = false;
-    table->selectionModel()->blockSignals(false);
-    table->blockSignals(false);
-    table->viewport()->update();
-    on_table_selection_changed();
-    result_tabs_->sync_frame_compare();  // Video Compare and Metric Graphs list the videos in the table's order
-}
-
 void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
     // Rows dragged within the table go, in their order, before `target`.
     if (run_active_ || rows.isEmpty()) {
         return;
     }
-    const std::set<int> moved(rows.begin(), rows.end());
-    std::vector<int> rest;
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        if (!moved.contains(row)) {
-            rest.push_back(row);
-        }
-    }
-    const int at =
-        target - static_cast<int>(std::count_if(rows.begin(), rows.end(), [target](int row) { return row < target; }));
-    std::vector<int> order(rest.begin(), rest.begin() + at);
-    append(order, moved);
-    order.insert(order.end(), rest.begin() + at, rest.end());
-    std::vector<int> identity(order.size());
-    std::iota(identity.begin(), identity.end(), 0);
-    if (order != identity) {
-        clear_sort_indicator();
-    }
-    apply_row_order(order);
+    videos_->move_rows(rows, target);
 }
 
 void MainWindow::on_header_clicked(int column) {
     // Sorts the rows by the column whose heading was clicked; the same
-    // heading again reverses it. A row without a value goes last whichever
-    // way.
+    // heading again reverses it.
     if (run_active_ || rows_.empty()) {
         return;
     }
-    const Qt::SortOrder order = column == sort_column_ && sort_order_ == Qt::AscendingOrder ? Qt::DescendingOrder
-                                                                                              : Qt::AscendingOrder;
-    std::vector<std::optional<SortKey>> keys;
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        const std::optional<VideoInfo>& info = row_data.video_info;
-        std::optional<SortKey> key;
-        if (column == col_path) {
-            key = natural_parts(name_of(row_data.path));
-        } else if (column == col_info) {
-            if (info) {
-                key = std::tuple{static_cast<long long>(info->width) * info->height, info->fps, info->duration};
-            }
-        } else if (column == col_bitrate) {
-            if (info && info->bit_rate != 0) {
-                key = info->bit_rate;
-            }
-        } else if (column == col_check) {
-            const QTableWidgetItem* item = distorted_table_->item(row, col_check);
-            key = item != nullptr && item->checkState() == Qt::Checked ? 0 : 1;
-        } else if (column == col_scaling) {
-            const QTableWidgetItem* item = distorted_table_->item(row, col_scaling);
-            if (item != nullptr && !item->text().isEmpty()) {
-                key = item->text().toCaseFolded();
-            }
-        } else if (metric_column_of(column) != nullptr && row_data.completed_run) {
-            // NaN would scramble the sort.
-            if (const std::optional<double> score = score_of(*row_data.completed_run, column);
-                score && !std::isnan(*score)) {
-                key = *score;
-            }
-        }
-        keys.push_back(std::move(key));
-    }
-    std::vector<int> present;
-    std::vector<int> missing;
-    for (int row = 0; row < static_cast<int>(keys.size()); ++row) {
-        (keys[static_cast<std::size_t>(row)] ? present : missing).push_back(row);
-    }
-    if (present.empty()) {
-        return;  // nothing in that column to sort by
-    }
-    std::stable_sort(present.begin(), present.end(), [&keys, order](int a, int b) {
-        const SortKey& x = *keys[static_cast<std::size_t>(a)];
-        const SortKey& y = *keys[static_cast<std::size_t>(b)];
-        return order == Qt::DescendingOrder ? sort_less(y, x) : sort_less(x, y);
-    });
-    sort_column_ = column;
-    sort_order_ = order;
-    QHeaderView* header = distorted_table_->horizontalHeader();
-    header->setSortIndicator(column, order);
-    header->setSortIndicatorShown(true);
-    append(present, missing);
-    apply_row_order(present);
-}
-
-void MainWindow::clear_sort_indicator() {
-    if (!sort_column_) {
-        return;
-    }
-    sort_column_.reset();
-    distorted_table_->horizontalHeader()->setSortIndicatorShown(false);
+    videos_->sort_by(column);
 }
 
 std::optional<int> MainWindow::row_index_of_path(const std::filesystem::path& path) const {
@@ -1142,22 +861,9 @@ std::optional<int> MainWindow::row_index_of_path(const std::filesystem::path& pa
     return std::nullopt;
 }
 
-void MainWindow::repaint_row_marks() {
-    if (distorted_table_ == nullptr) {
-        return;  // before the table is built
-    }
-    distorted_table_->viewport()->update();
-    if (auto* frozen = distorted_table_->findChild<QAbstractItemView*>(QStringLiteral("frozenColumns"))) {
-        frozen->viewport()->update();
-    }
-}
-
 void MainWindow::on_remove_distorted() {
-    std::set<int, std::greater<>> rows;
-    for (const QModelIndex& index : distorted_table_->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
-    }
-    remove_distorted_rows(std::move(rows));
+    const std::set<int> selected = videos_->selected_rows();
+    remove_distorted_rows({selected.begin(), selected.end()});
 }
 
 void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
@@ -1183,10 +889,7 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
         }
     }
     graph_panel_->remove_by_identities(lines);
-    for (const int row : rows) {
-        distorted_table_->removeRow(row);
-        rows_.remove(static_cast<std::size_t>(row));
-    }
+    videos_->remove_rows(rows);
     on_table_selection_changed();
     result_tabs_->sync_frame_compare();
     refresh_length_note();
@@ -1245,8 +948,7 @@ void MainWindow::remove_all_rows() {
         }
     }
     graph_panel_->remove_by_identities(lines);
-    distorted_table_->setRowCount(0);
-    rows_.clear();
+    videos_->clear();
     opening_list_.reset();  // a comparison being opened goes with its rows
     on_table_selection_changed();
     result_tabs_->sync_frame_compare();
@@ -1257,45 +959,7 @@ void MainWindow::remove_all_rows() {
 void MainWindow::on_highlight_toggled(bool on) {
     settings_.highlight_best_worst = on;
     settings_changed();
-    apply_best_worst();
-}
-
-void MainWindow::schedule_best_worst() { best_worst_timer_->start(); }
-
-void MainWindow::apply_best_worst() {
-    // Run once whatever lands in the table has landed (schedule_best_worst):
-    // the test videos card's save button greyed or not for it too.
-    videos_save_->refresh();
-    // Colours each metric's best score green and its worst red, among the
-    // test videos' (MetricDefinition::best_and_worst), while Highlight
-    // best/worst results is ticked: only where two or more videos have a
-    // score to compare. A score from the other implementation than its row
-    // asks for, marked "(CPU)" or "(GPU)", is on another scale and is not
-    // compared (set_row_metrics gives it no score_role). Unticked, no cell
-    // has a colour.
-    const bool on = highlight_check_->isChecked();
-    const QColor none(0, 0, 0, 0);
-    // setData emits itemChanged, as a click's edit does.
-    const bool syncing = std::exchange(syncing_table_, true);
-    for (const MetricColumn& column : metric_columns()) {
-        std::vector<QTableWidgetItem*> items;
-        std::vector<std::optional<double>> scores;
-        for (int row = 0; row < distorted_table_->rowCount(); ++row) {
-            if (QTableWidgetItem* item = distorted_table_->item(row, column.column)) {
-                const QVariant score = item->data(score_role);
-                items.push_back(item);
-                scores.push_back(score.isValid() ? std::optional(score.toDouble()) : std::nullopt);
-            }
-        }
-        const std::vector<ScoreMark> marks = on ? metric_definition(column.key).best_and_worst(scores)
-                                                : std::vector<ScoreMark>(items.size(), ScoreMark::none);
-        for (std::size_t index = 0; index < items.size(); ++index) {
-            items[index]->setData(Qt::BackgroundRole, marks[index] == ScoreMark::best    ? theme::color("best")
-                                                      : marks[index] == ScoreMark::worst ? theme::color("worst")
-                                                                                         : none);
-        }
-    }
-    syncing_table_ = syncing;
+    videos_->apply_best_worst();
 }
 
 }  // namespace vml::app

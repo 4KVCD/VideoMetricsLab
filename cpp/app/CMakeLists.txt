@@ -110,6 +110,7 @@ add_library(vml_app STATIC
     update_offer.cpp
     video_compare_view.cpp
     video_names.cpp
+    videos_table.cpp
     widgets.cpp
     label_widgets.cpp
     layout_widgets.cpp

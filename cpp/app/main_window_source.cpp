@@ -354,8 +354,7 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
             lines.push_back(run->graph_identity);
         }
         removed.push_back(name_of(rows_[static_cast<std::size_t>(row)]->path));
-        distorted_table_->removeRow(row);
-        rows_.remove(static_cast<std::size_t>(row));
+        videos_->remove(row);
     }
     graph_panel_->remove_by_identities(lines);
     if (!removed.empty()) {

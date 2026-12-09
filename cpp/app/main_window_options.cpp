@@ -57,10 +57,7 @@ bool field_is_fixed_for(const RowData& row, PanelField field) {
 
 void MainWindow::on_table_selection_changed() {
     // Shows the selected rows' options in the Options panel.
-    std::set<int> rows;
-    for (const QModelIndex& index : distorted_table_->selectionModel()->selectedIndexes()) {
-        rows.insert(index.row());
-    }
+    const std::set<int> rows = videos_->selected_rows();
     // The same rows shown again, as background work ends: what is being typed
     // in the panel for them stays.
     const bool same_rows = std::vector<int>(rows.begin(), rows.end()) == panel_target_rows_;
@@ -122,7 +119,7 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     const std::vector<std::string> requested =
         first != nullptr ? metrics_.requested_metrics(*first) : std::vector<std::string>();
     for (const MetricColumn& metric : metric_columns()) {
-        metric_header_->set_checked(
+        videos_->set_header_tick(
             metric.column, first != nullptr
                                ? std::find(requested.begin(), requested.end(), metric.key) != requested.end()
                                : default_metric_ticked(default_options_, default_extra_metric_keys_, metric.column));
@@ -173,7 +170,7 @@ VmafOptions MainWindow::read_panel_options() const {
         }
         for (const MetricColumn& column : metric_columns()) {
             if (column.key == metric.key) {
-                options.set_metric_enabled(metric.key, metric_header_->is_checked(column.column));
+                options.set_metric_enabled(metric.key, videos_->header_ticked(column.column));
             }
         }
     }

@@ -8,7 +8,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QTableWidgetItem>
 
 #include <algorithm>
 #include <string_view>
@@ -153,8 +152,7 @@ void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
         if (replaced.completed_run && !graph_panel_->remove_by_identity(replaced.completed_run->graph_identity)) {
             graph_panel_->remove_by_path(replaced.path);
         }
-        distorted_table_->removeRow(*existing);
-        rows_.remove(static_cast<std::size_t>(*existing));
+        videos_->remove(*existing);
     }
 }
 
@@ -221,7 +219,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
         }
     }
     take_run_kind(row_data, result);
-    distorted_table_->item(row, col_check)->setCheckState(Qt::Unchecked);
+    videos_->set_checked(row, false);
     if (result.resample_target) {
         // As one added or found in the saved scores: what the test scales the
         // reference to, not the reference's own details and bitrate.

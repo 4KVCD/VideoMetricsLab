@@ -3,7 +3,6 @@
 // when it is added or the reference changes, a run's saved as it finishes,
 // and the table's right-click menu: Recalculate, which forgets a row's, and
 // Export results.
-#include <QItemSelectionModel>
 #include <QMenu>
 
 #include <algorithm>
@@ -408,10 +407,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // not during a run (it forgets saved scores and puts rows back to
     // calculate, which would fight the run using them); and the exports, at
     // any time.
-    std::set<int> selected;
-    for (const QModelIndex& index : distorted_table_->selectionModel()->selectedIndexes()) {
-        selected.insert(index.row());
-    }
+    const std::set<int> selected = videos_->selected_rows();
     QMenu menu(this);
     const QAction* recalculate = nullptr;
     if (!run_active_ && !selected.empty()) {
@@ -422,7 +418,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // else the video clicked, once all its metrics are scored. Each of what
     // Settings' Exports include. Every video's is the tab bar's Export
     // panel's.
-    const int clicked = distorted_table_->rowAt(position.y());
+    const int clicked = videos_->table().rowAt(position.y());
     const bool scored =
         clicked >= 0 && window_exports_->scored_video(*rows_[static_cast<std::size_t>(clicked)]).has_value();
     const bool in_selection = selected.size() > 1 && selected.contains(clicked);
@@ -447,7 +443,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
     SavedResultsPanel::add_quick_grabs(
         menu, !window_exports_->export_menu_rows().empty(),
         [this](SavedResultsPanel::Export kind) { window_exports_->export_rows_as(kind); });
-    const QAction* chosen = menu.exec(distorted_table_->viewport()->mapToGlobal(position));
+    const QAction* chosen = menu.exec(videos_->table().viewport()->mapToGlobal(position));
     if (chosen != nullptr && chosen == recalculate) {
         recompute_rows(std::vector<int>(selected.begin(), selected.end()));
     } else if (chosen != nullptr && chosen == this_video) {

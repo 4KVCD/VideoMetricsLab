@@ -11,7 +11,6 @@
 // a check is under way waits for it, as for a read (wait_for_reads).
 #include <QFileInfo>
 #include <QRect>
-#include <QTableWidgetItem>
 #include <QTimer>
 
 #include <algorithm>
@@ -518,15 +517,15 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
             !row_data->options.compared_range().whole() || alignment->reference != rows_.reference()->path) {
             continue;
         }
-        const QString name = QFileInfo(distorted_table_->item(row, col_path)->text()).completeBaseName();
+        const QString name = QFileInfo(*videos_->text(row, col_path)).completeBaseName();
         const auto row_area = [this, video = std::weak_ptr<RowData>(row_data)] {
             const std::shared_ptr<RowData> held = video.lock();
             const std::optional<int> at = held ? row_index_of(held.get()) : std::nullopt;
             if (!at) {
                 return QRect();
             }
-            const QRect cell = distorted_table_->visualRect(distorted_table_->model()->index(*at, col_check));
-            return QRect(0, cell.top(), distorted_table_->viewport()->width(), cell.height());
+            const QRect cell = videos_->cell_rect(*at, col_check);
+            return QRect(0, cell.top(), videos_->table().viewport()->width(), cell.height());
         };
         const std::optional<ComparedRange> anyway =
             common_length_range(alignment->found->alignment, *rows_.reference(), *row_data->video_info);
@@ -550,7 +549,7 @@ bool MainWindow::call_for_alignment(const std::vector<int>& checked) {
             text += " " + app::tr("Uncheck it to calculate the others.");
         }
         call_out(run_button_, app::tr("{name} may not line up with the reference", {{"name", name}}), text,
-                 std::move(action), {{distorted_table_->viewport(), row_area}});
+                 std::move(action), {{videos_->table().viewport(), row_area}});
         return true;
     }
     return false;

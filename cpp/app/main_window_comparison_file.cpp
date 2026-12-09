@@ -310,7 +310,7 @@ void MainWindow::add_listed_variants() {
         }
         add_companion_row(*row, entry);
     }
-    apply_row_order(listed_order(
+    videos_->reorder(listed_order(
         opening.list, [this](const std::filesystem::path& path) { return row_index_of_path(path); },
         static_cast<int>(rows_.size())));
     if (!opening.not_added.empty()) {
