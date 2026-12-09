@@ -148,155 +148,174 @@ SegmentRules rules_for(const SegmentRules& rules, const ComparisonResult& result
     return scored_rules(result.metric_results, used);
 }
 
-}  // namespace
+using LoadedComparison = std::optional<std::pair<ComparisonResult, std::string>>;
 
-SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOptions& options,
-                       const std::function<bool()>& stopped, const std::function<void(int, int)>& progress) {
-    SavedAudit audit;
-    const int total = static_cast<int>(list.size());
-    for (const SavedComparison& comparison : list) {
-        if (stopped && stopped()) {
-            audit.stopped = true;
+// The pixels of the reference's pictures, as the comparison saved it (0: not known).
+long long pixels_of(const LoadedComparison& loaded) {
+    return loaded ? static_cast<long long>(loaded->first.source_info.width) * loaded->first.source_info.height : 0;
+}
+
+// Each score file of `comparison` read once into `reads`, and what each
+// says of how it was made, or of a metric of an older format or that would
+// be calculated again, added to `row`.
+void read_score_files(const SavedComparison& comparison, const nlohmann::json& context, HealthRow& row,
+                      SavedScoreReads& reads) {
+    for (const SavedScoreFile& file : comparison.scores) {
+        if (reads.contains(file.file)) {
+            continue;  // a YUV metric's Y, listed under two keys
+        }
+        SavedScoreFileRead read = read_saved_score_file(file.file, context);
+        add_made(row, read.metadata);
+        if (!cache_parts::current_format(read.metadata)) {
+            add_once(row.older_format, file.key);
+        } else if (read.score && read.score->outdated) {
+            add_once(row.outdated, file.key);
+        }
+        reads.emplace(file.file, std::move(read.score));
+    }
+    row.older_format = in_metric_order(row.older_format);
+    row.outdated = in_metric_order(row.outdated);
+}
+
+// The Health Report's row of `comparison`, its score files read into
+// `reads` (each once: what the rule picks from, and what is loaded).
+HealthRow health_row(const SavedComparison& comparison, const nlohmann::json& context, const nlohmann::json& identity,
+                     const LoadedComparison& loaded, const std::string& range, const AuditOptions& options,
+                     SavedScoreReads& reads) {
+    HealthRow health;
+    health.id = platform::path_text(comparison.folder.filename());
+    health.folder = comparison.folder;
+    health.label = comparison.label;
+    health.test = comparison.distorted;
+    health.reference = comparison.source;
+    health.saved = comparison.saved;
+    health.bytes = comparison.bytes;
+    health.format_version = static_cast<int>(number_at(context, "format_version"));
+    health.reference_file = file_state(comparison.source, identity, "source");
+    health.test_file = file_state(comparison.distorted, identity, "distorted");
+    if (context.is_object() && context.value("saved_by", nlohmann::json()).is_string()) {
+        add_once(health.builds, context["saved_by"].get<std::string>());
+    }
+    if (loaded) {
+        const VideoInfo& source = loaded->first.source_info;
+        health.compared_frames = loaded->first.compared_frame_count;
+        health.reference_frames = source.nb_frames > 0 ? source.nb_frames
+                                  : source.duration > 0 && source.fps > 0
+                                      ? std::llround(source.duration * source.fps)
+                                      : 0;
+    }
+    if (!range.empty()) {
+        health.partial = "range " + range;
+    } else if (health.reference_frames > 0 && health.compared_frames > 0 &&
+               static_cast<double>(health.compared_frames) <
+                   whole_share * static_cast<double>(health.reference_frames)) {
+        health.partial =
+            std::to_string(health.compared_frames) + " of " + std::to_string(health.reference_frames) + " frames";
+    }
+    read_score_files(comparison, context, health, reads);
+    std::vector<std::string> rescore = health.older_format;
+    for (const std::string& key : health.outdated) {
+        add_once(rescore, key);
+    }
+    // Scored again as it was: over the frames it compared (a range, a part).
+    const long long frames = health.compared_frames > 0 ? health.compared_frames : health.reference_frames;
+    health.rescore = estimate(rescore, options, pixels_of(loaded), frames);
+    return health;
+}
+
+// Each metric's score added to `result` from the first of its files, in
+// load order, that is read and not outdated; the card scored when the
+// newest of them was.
+void add_saved_scores(ComparisonResult& result, const SavedComparison& comparison,
+                      const std::map<std::string, std::filesystem::path>& chosen, const SavedScoreReads& reads,
+                      CardRow& card) {
+    for (const std::string& key : comparison.keys()) {
+        for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
+            const auto read = reads.find(file->file);
+            if (read == reads.end() || !read->second || read->second->outdated) {
+                continue;
+            }
+            std::visit(
+                [&result, &key](auto metric) {
+                    metric.key = key;
+                    result.metric_results.add(std::move(metric));
+                },
+                read->second->metric);  // copied: a Y plane's file is listed under two keys
+            card.scored = std::max(card.scored.value_or(file->saved), file->saved);
             break;
         }
-        const std::string id = platform::path_text(comparison.folder.filename());
-        const nlohmann::json context =
-            cache_parts::read_json(comparison.folder / "context.json").value_or(nlohmann::json());
-        const nlohmann::json identity =
-            cache_parts::read_json(comparison.folder / "identity.json").value_or(nlohmann::json());
-        std::optional<std::pair<ComparisonResult, std::string>> loaded = saved_comparison(context);
+    }
+}
 
-        HealthRow health;
-        health.id = id;
-        health.folder = comparison.folder;
-        health.label = comparison.label;
-        health.test = comparison.distorted;
-        health.reference = comparison.source;
-        health.saved = comparison.saved;
-        health.bytes = comparison.bytes;
-        health.format_version = static_cast<int>(number_at(context, "format_version"));
-        health.reference_file = file_state(comparison.source, identity, "source");
-        health.test_file = file_state(comparison.distorted, identity, "distorted");
-        if (context.is_object() && context.value("saved_by", nlohmann::json()).is_string()) {
-            add_once(health.builds, context["saved_by"].get<std::string>());
+// The Card's score and worst 1 % of each metric of `result` (not its planes).
+std::vector<CardScore> card_scores(const ComparisonResult& result) {
+    std::vector<CardScore> scores;
+    for (const std::string& key : in_metric_order(result.metric_results.keys())) {
+        if (is_plane(key)) {
+            continue;
         }
-        long long pixels = 0;
-        if (loaded) {
-            const VideoInfo& source = loaded->first.source_info;
-            health.compared_frames = loaded->first.compared_frame_count;
-            health.reference_frames = source.nb_frames > 0 ? source.nb_frames
-                                      : source.duration > 0 && source.fps > 0
-                                          ? std::llround(source.duration * source.fps)
-                                          : 0;
-            pixels = static_cast<long long>(source.width) * source.height;
+        CardScore score{key, std::nullopt, std::nullopt};
+        if (const std::optional<Json> summary = metric_summary(result, key)) {
+            score.score = summary_number(summary->value("score", Json()));
+            score.worst_1_percent = summary_number(summary->value("worst_1_percent", Json()));
         }
-        const nlohmann::json recipe =
-            context.is_object() ? context.value("recipe", nlohmann::json()) : nlohmann::json();
-        const std::string range = range_text(recipe);
-        if (!range.empty()) {
-            health.partial = "range " + range;
-        } else if (health.reference_frames > 0 && health.compared_frames > 0 &&
-                   static_cast<double>(health.compared_frames) <
-                       whole_share * static_cast<double>(health.reference_frames)) {
-            health.partial = std::to_string(health.compared_frames) + " of " + std::to_string(health.reference_frames) +
-                             " frames";
-        }
+        scores.push_back(std::move(score));
+    }
+    return scores;
+}
 
-        // Each score file read once: what the rule picks from, and what is loaded.
-        SavedScoreReads reads;
-        for (const SavedScoreFile& file : comparison.scores) {
-            if (reads.contains(file.file)) {
-                continue;  // a YUV metric's Y, listed under two keys
-            }
-            SavedScoreFileRead read = read_saved_score_file(file.file, context);
-            add_made(health, read.metadata);
-            if (!cache_parts::current_format(read.metadata)) {
-                add_once(health.older_format, file.key);
-            } else if (read.score && read.score->outdated) {
-                add_once(health.outdated, file.key);
-            }
-            reads.emplace(file.file, std::move(read.score));
-        }
-        health.older_format = in_metric_order(health.older_format);
-        health.outdated = in_metric_order(health.outdated);
-        std::vector<std::string> rescore = health.older_format;
-        for (const std::string& key : health.outdated) {
-            add_once(rescore, key);
-        }
-        // Scored again as it was: over the frames it compared (a range, a part).
-        const long long frames = health.compared_frames > 0 ? health.compared_frames : health.reference_frames;
-        health.rescore = estimate(rescore, options, pixels, frames);
-        audit.health.push_back(std::move(health));
+// The weak segments of `result` by the rules `segments`, counted in `card`.
+void count_weak_segments(CardRow& card, const ComparisonResult& result, const SegmentRules& segments) {
+    const SegmentRules rules = rules_for(segments, result);
+    if (rules.conditions.empty()) {
+        return;
+    }
+    const std::vector<WeakSegment> found = weak_segments(result, rules);
+    card.weak_segments = static_cast<long long>(found.size());
+    for (const WeakSegment& segment : found) {
+        card.weak_frames += segment.frames();
+    }
+    for (const std::string& text : condition_texts(rules.conditions)) {
+        card.weak_rules += (card.weak_rules.empty() ? "" : (rules.all ? " and " : " or ")) + text;
+    }
+}
 
-        CardRow card;
-        card.id = id;
-        card.folder = comparison.folder;
-        card.label = comparison.label;
-        card.test = comparison.distorted;
-        card.reference = comparison.source;
-        card.range = range;
-        const std::map<std::string, std::filesystem::path> chosen =
-            saved_scores_by_rule(comparison, options.rule, reads, options.would_use);
-        if (loaded) {
-            ComparisonResult& result = loaded->first;
-            for (const std::string& key : comparison.keys()) {
-                for (const SavedScoreFile* file : score_files_in_load_order(comparison, key, chosen)) {
-                    const auto read = reads.find(file->file);
-                    if (read == reads.end() || !read->second || read->second->outdated) {
-                        continue;
-                    }
-                    std::visit(
-                        [&result, &key](auto metric) {
-                            metric.key = key;
-                            result.metric_results.add(std::move(metric));
-                        },
-                        read->second->metric);  // copied: a Y plane's file is listed under two keys
-                    card.scored = std::max(card.scored.value_or(file->saved), file->saved);
-                    break;
-                }
-            }
-            for (const std::string& key : in_metric_order(result.metric_results.keys())) {
-                if (is_plane(key)) {
-                    continue;
-                }
-                CardScore score{key, std::nullopt, std::nullopt};
-                if (const std::optional<Json> summary = metric_summary(result, key)) {
-                    score.score = summary_number(summary->value("score", Json()));
-                    score.worst_1_percent = summary_number(summary->value("worst_1_percent", Json()));
-                }
-                card.scores.push_back(std::move(score));
-            }
-            const SegmentRules rules = rules_for(options.segments, result);
-            if (!rules.conditions.empty()) {
-                const std::vector<WeakSegment> segments = weak_segments(result, rules);
-                card.weak_segments = static_cast<long long>(segments.size());
-                for (const WeakSegment& segment : segments) {
-                    card.weak_frames += segment.frames();
-                }
-                for (const std::string& text : condition_texts(rules.conditions)) {
-                    card.weak_rules += (card.weak_rules.empty() ? "" : (rules.all ? " and " : " or ")) + text;
-                }
-            }
-        }
-        // Its metrics with a score the Card can show: one only of an older format, or that would be calculated
-        // again, is missing as much as one never scored.
-        for (const SavedScoreFile& file : comparison.scores) {
-            const auto read = reads.find(file.file);
-            if (read != reads.end() && read->second && !read->second->outdated) {
-                add_once(card.keys, file.key);
-            }
-        }
-        card.pixels = pixels;
-        // A missing metric is scored over the frames the others were.
-        card.reference_frames = audit.health.back().compared_frames > 0 ? audit.health.back().compared_frames
-                                                                        : audit.health.back().reference_frames;
-        audit.card.push_back(std::move(card));
-        if (progress) {
-            progress(static_cast<int>(audit.health.size()), total);
+// The Report Card's row of `comparison`, its scores loaded from `reads` as
+// the rule picks them; `health` is its Health Report row.
+CardRow card_row(const SavedComparison& comparison, LoadedComparison loaded, SavedScoreReads& reads,
+                 const AuditOptions& options, const std::string& range, const HealthRow& health) {
+    CardRow card;
+    card.id = health.id;
+    card.folder = comparison.folder;
+    card.label = comparison.label;
+    card.test = comparison.distorted;
+    card.reference = comparison.source;
+    card.range = range;
+    const std::map<std::string, std::filesystem::path> chosen =
+        saved_scores_by_rule(comparison, options.rule, reads, options.would_use);
+    if (loaded) {
+        ComparisonResult& result = loaded->first;
+        add_saved_scores(result, comparison, chosen, reads, card);
+        card.scores = card_scores(result);
+        count_weak_segments(card, result, options.segments);
+    }
+    // Its metrics with a score the Card can show: one only of an older format, or that would be calculated
+    // again, is missing as much as one never scored.
+    for (const SavedScoreFile& file : comparison.scores) {
+        const auto read = reads.find(file.file);
+        if (read != reads.end() && read->second && !read->second->outdated) {
+            add_once(card.keys, file.key);
         }
     }
-    audit_gaps(audit, options);
-    // The same two files saved more than once.
+    card.pixels = pixels_of(loaded);
+    // A missing metric is scored over the frames the others were.
+    card.reference_frames = health.compared_frames > 0 ? health.compared_frames : health.reference_frames;
+    return card;
+}
+
+// Each Health Report row given the IDs of the others saved for the same two
+// files.
+void mark_duplicates(SavedAudit& audit) {
     std::map<std::pair<std::string, std::string>, std::vector<std::size_t>> pairs;
     for (std::size_t i = 0; i < audit.health.size(); ++i) {
         pairs[{path_as_compared(audit.health[i].reference), path_as_compared(audit.health[i].test)}].push_back(i);
@@ -310,6 +329,35 @@ SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOpti
             }
         }
     }
+}
+
+}  // namespace
+
+SavedAudit audit_saved(const std::vector<SavedComparison>& list, const AuditOptions& options,
+                       const std::function<bool()>& stopped, const std::function<void(int, int)>& progress) {
+    SavedAudit audit;
+    const int total = static_cast<int>(list.size());
+    for (const SavedComparison& comparison : list) {
+        if (stopped && stopped()) {
+            audit.stopped = true;
+            break;
+        }
+        const nlohmann::json context =
+            cache_parts::read_json(comparison.folder / "context.json").value_or(nlohmann::json());
+        const nlohmann::json identity =
+            cache_parts::read_json(comparison.folder / "identity.json").value_or(nlohmann::json());
+        LoadedComparison loaded = saved_comparison(context);
+        const std::string range =
+            range_text(context.is_object() ? context.value("recipe", nlohmann::json()) : nlohmann::json());
+        SavedScoreReads reads;
+        audit.health.push_back(health_row(comparison, context, identity, loaded, range, options, reads));
+        audit.card.push_back(card_row(comparison, std::move(loaded), reads, options, range, audit.health.back()));
+        if (progress) {
+            progress(static_cast<int>(audit.health.size()), total);
+        }
+    }
+    audit_gaps(audit, options);
+    mark_duplicates(audit);  // the same two files saved more than once
     return audit;
 }
 
