@@ -420,6 +420,8 @@ private:
     bool decode_some();
     void take_sound();
     bool feed_device(bool enabled);
+    std::size_t copy_queued(std::uint8_t* data, std::size_t given, bool enabled) const;
+    void drop_queued(std::size_t frames);
     void read_clock();
 
     FfmpegSoundtrack& soundtrack_;
@@ -1017,6 +1019,31 @@ void FfmpegSoundtrack::Player::take_sound() {
     *next_ms_ += made_frames * 1000.0 / rate_;
 }
 
+// Writes `given` frames for the device into `data`: the queue's first, as
+// many as it has, then silence; silence alone while muted (not `enabled`).
+// Returns how many came from the queue, which drop_queued takes once the
+// device has them.
+std::size_t FfmpegSoundtrack::Player::copy_queued(std::uint8_t* data, std::size_t given, bool enabled) const {
+    const std::size_t from_queue = std::min(given, queued_frames());
+    if (enabled) {
+        std::memcpy(data, queue_.data() + queue_start_, from_queue * frame_bytes_);
+        std::memset(data + from_queue * frame_bytes_, 0, (given - from_queue) * frame_bytes_);
+    } else {
+        std::memset(data, 0, given * frame_bytes_);
+    }
+    return from_queue;
+}
+
+// The queue's first `frames` given to the device. The vector lets go of
+// what was played only once that is half of it, not at every buffer.
+void FfmpegSoundtrack::Player::drop_queued(std::size_t frames) {
+    queue_start_ += frames * frame_bytes_;
+    if (queue_start_ > queue_.size() / 2) {
+        queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(queue_start_));
+        queue_start_ = 0;
+    }
+}
+
 // Gives the device as much sound as it has room for: as far as decoded,
 // then, past the soundtrack's end, silence, so that its clock goes on timing
 // the frames; silence too while muted (not `enabled`). False when the device
@@ -1032,14 +1059,7 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
             return true;
         }
         AudioQueueBufferRef buffer = buffers_[index];
-        auto* data = static_cast<std::uint8_t*>(buffer->mAudioData);
-        const std::size_t from_queue = std::min(given, queued_frames());
-        if (enabled) {
-            std::memcpy(data, queue_.data() + queue_start_, from_queue * frame_bytes_);
-            std::memset(data + from_queue * frame_bytes_, 0, (given - from_queue) * frame_bytes_);
-        } else {
-            std::memset(data, 0, given * frame_bytes_);
-        }
+        const std::size_t from_queue = copy_queued(static_cast<std::uint8_t*>(buffer->mAudioData), given, enabled);
         buffer->mAudioDataByteSize = static_cast<UInt32>(given * frame_bytes_);
         // A queue that had nothing left to play has gone on in silence: this
         // buffer plays from where its clock is, not from where the last one
@@ -1055,11 +1075,7 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         }
         given_frames_ += static_cast<double>(given);
         queued_[index] = true;
-        queue_start_ += from_queue * frame_bytes_;
-        if (queue_start_ > queue_.size() / 2) {
-            queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(queue_start_));
-            queue_start_ = 0;
-        }
+        drop_queued(from_queue);
     }
     return true;
 #else
@@ -1078,19 +1094,9 @@ bool FfmpegSoundtrack::Player::feed_device(bool enabled) {
         fail(QStringLiteral("the sound device can't play"));
         return false;
     }
-    const std::size_t from_queue = std::min<std::size_t>(given, queued_frames());
-    if (enabled) {
-        std::memcpy(data, queue_.data() + queue_start_, from_queue * frame_bytes_);
-        std::memset(data + from_queue * frame_bytes_, 0, (given - from_queue) * frame_bytes_);
-    } else {
-        std::memset(data, 0, static_cast<std::size_t>(given) * frame_bytes_);
-    }
+    const std::size_t from_queue = copy_queued(data, given, enabled);
     render_->ReleaseBuffer(given, 0);
-    queue_start_ += from_queue * frame_bytes_;
-    if (queue_start_ > queue_.size() / 2) {
-        queue_.erase(queue_.begin(), queue_.begin() + static_cast<std::ptrdiff_t>(queue_start_));
-        queue_start_ = 0;
-    }
+    drop_queued(from_queue);
     return true;
 #endif
 }
