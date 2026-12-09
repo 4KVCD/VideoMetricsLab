@@ -63,6 +63,8 @@
 #include <dlfcn.h>
 #endif
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -1032,6 +1034,14 @@ bool keyframe_codec(AVCodecID id) {
            (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
+// Whether a codec's own-frame previews (nvf_frames_luma) are decoded here:
+// FFmpeg's own decoders, which ffmpeg.exe uses too. AV1 (ffmpeg.exe's
+// libdav1d) and VVC (VVdeC, fed by the app: crop_detect.cpp's
+// app_decoder_previews) are not.
+bool frames_codec(AVCodecID id) {
+    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO;
+}
+
 // Whether the container crops the stream's pictures (Matroska's or MP4's
 // cropping), which ffmpeg.exe does with a filter of its own.
 bool container_crops(const AVCodecParameters *par) {
@@ -1086,9 +1096,13 @@ struct KeyframeDecode {
     StreamErrors errors;
     bool at_keyframe = false;  // the first packet flagged as a keyframe has been sent
     bool vvdec = false;        // decoded by VVdeC (open_keyframe_decoder)
+    // An own-frame preview's pictures (decode_frames), held until all are
+    // known to be ffmpeg.exe's
+    std::vector<AVFrame *> kept;
 
     KeyframeDecode() { t_preview_errors = &probe_errors; }
     ~KeyframeDecode() {
+        for (AVFrame *&picture : kept) g_av.av_frame_free(&picture);
         if (decoder) g_av.avcodec_free_context(&decoder);  // its threads joined: no log names `errors` after
         if (input) g_demux.avformat_close_input(&input);
         g_av.av_packet_free(&packet);
@@ -1125,11 +1139,18 @@ struct KeyframeDecode {
     }
 };
 
-// Opens `path` and seeks it to `start_us` as ffmpeg.exe's `-noaccurate_seek
-// -ss` does (ffmpeg_demux.c's ifile_open): its stream picked as `-map 0:V:0`
-// picks it, the others discarded. The stream's index, or NVF_ERROR (why)
-// or NVF_ABORTED.
-int open_at(KeyframeDecode &k, const char *path, long long start_us, StopCall stop, void *context, std::string &why) {
+// How open_at probes a file's streams: with the decoder options of a
+// keyframe preview's command (probe_options), or with none, as an own-frame
+// preview's command (crop_detect.cpp's preview_command) leaves them. The
+// probe sets the stream's video_delay, which the seek and the decoder use.
+enum class Probe { keyframes, frames };
+
+// Opens `path` and seeks it to `start_us` as ffmpeg.exe's `-ss` does
+// (ffmpeg_demux.c's ifile_open; an accurate seek seeks the same way): its
+// stream picked as `-map 0:V:0` picks it, the others discarded. The
+// stream's index, or NVF_ERROR (why) or NVF_ABORTED.
+int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probing, StopCall stop, void *context,
+            std::string &why) {
     k.input = g_demux.avformat_alloc_context();
     if (!k.input) {
         why = "out of memory";
@@ -1148,7 +1169,9 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, StopCall st
     // Probed with each stream's decoder options (a run that finds no
     // parameters goes on, as ffmpeg.exe goes on, if there are streams).
     std::vector<AVDictionary *> probe(k.input->nb_streams);
-    for (unsigned i = 0; i < k.input->nb_streams; i++) probe[i] = probe_options(k.input->streams[i]);
+    if (probing == Probe::keyframes) {
+        for (unsigned i = 0; i < k.input->nb_streams; i++) probe[i] = probe_options(k.input->streams[i]);
+    }
     result = g_demux.avformat_find_stream_info(k.input, probe.data());
     for (AVDictionary *&options : probe) g_av.av_dict_free(&options);
     if (stop(context)) return NVF_ABORTED;
@@ -1162,8 +1185,9 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, StopCall st
         return NVF_ERROR;
     }
     const AVCodecParameters *par = k.input->streams[index]->codecpar;
-    if (!keyframe_codec(par->codec_id)) {
-        why = "its codec's keyframes are decoded by ffmpeg.exe";
+    if (probing == Probe::keyframes ? !keyframe_codec(par->codec_id) : !frames_codec(par->codec_id)) {
+        why = probing == Probe::keyframes ? "its codec's keyframes are decoded by ffmpeg.exe"
+                                          : "its codec's own frames are decoded by ffmpeg.exe";
         return NVF_ERROR;
     }
     if (container_crops(par)) {
@@ -1202,6 +1226,35 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, StopCall st
     return index;
 }
 
+// k's decoder of `codec` (null: FFmpeg has none) for `stream`, not yet
+// opened: the stream's parameters given, its errors the preview's, its
+// times in the stream's time base; k's packet and frame too.
+bool new_decoder(KeyframeDecode &k, const AVCodec *codec, const AVStream *stream, std::string &why) {
+    k.decoder = codec ? g_av.avcodec_alloc_context3(codec) : nullptr;
+    k.packet = g_av.av_packet_alloc();
+    k.frame = g_av.av_frame_alloc();
+    if (!codec || !k.decoder || !k.packet || !k.frame) {
+        why = codec ? "out of memory" : "FFmpeg has no decoder for it";
+        return false;
+    }
+    const int result = g_demux.avcodec_parameters_to_context(k.decoder, stream->codecpar);
+    if (result < 0) {
+        why = "the decoder could not start: " + av_error(result);
+        return false;
+    }
+    k.decoder->opaque = &k.errors;  // its errors are the preview's (count_errors)
+    k.decoder->pkt_timebase = stream->time_base;
+    return true;
+}
+
+// Opens new_decoder's decoder with `options`, which it frees.
+bool open_decoder(KeyframeDecode &k, const AVCodec *codec, AVDictionary *options, std::string &why) {
+    const int result = g_av.avcodec_open2(k.decoder, codec, &options);
+    g_av.av_dict_free(&options);
+    if (result < 0) why = "the decoder could not start: " + av_error(result);
+    return result >= 0;
+}
+
 // The decoder of `stream` as ffmpeg.exe's `-thread_type slice -skip_frame
 // nokey` opens it (ffmpeg_dec.c's dec_open): keyframes alone, on slice
 // threads; its pictures' cropping applied by the caller.
@@ -1213,36 +1266,35 @@ bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::strin
     k.vvdec = stream->codecpar->codec_id == AV_CODEC_ID_VVC;
     const AVCodec *codec = k.vvdec ? g_av.avcodec_find_decoder_by_name(vvc.decoder)
                                    : g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
-    k.decoder = codec ? g_av.avcodec_alloc_context3(codec) : nullptr;
-    k.packet = g_av.av_packet_alloc();
-    k.frame = g_av.av_frame_alloc();
-    if (!codec || !k.decoder || !k.packet || !k.frame) {
-        why = codec ? "out of memory" : "FFmpeg has no decoder for it";
-        return false;
+    if (!new_decoder(k, codec, stream, why)) return false;
+    AVDictionary *options = nullptr;
+    g_av.av_dict_set(&options, "threads", "auto", 0);
+    g_av.av_dict_set(&options, "thread_type", "slice", 0);
+    g_av.av_dict_set(&options, "skip_frame", "nokey", 0);
+    g_av.av_dict_set(&options, "apply_cropping", "0", 0);
+    if (k.vvdec) {
+        // Several previews decode at once (keyframe_preview_jobs, as many
+        // as VVdeC's memory allows): two threads each (one took as much
+        // memory and was slower), nothing parsed ahead of the keyframe.
+        k.decoder->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
+        g_av.av_dict_set(&options, "vvdec_threads", "2", 0);
+        g_av.av_dict_set(&options, "parse_delay", "0", 0);
+        g_av.av_dict_set(&options, "afgs1_threads", "0", 0);
     }
-    int result = g_demux.avcodec_parameters_to_context(k.decoder, stream->codecpar);
-    if (result >= 0) {
-        k.decoder->opaque = &k.errors;  // its errors are the preview's (count_errors)
-        k.decoder->pkt_timebase = stream->time_base;
-        AVDictionary *options = nullptr;
-        g_av.av_dict_set(&options, "threads", "auto", 0);
-        g_av.av_dict_set(&options, "thread_type", "slice", 0);
-        g_av.av_dict_set(&options, "skip_frame", "nokey", 0);
-        g_av.av_dict_set(&options, "apply_cropping", "0", 0);
-        if (k.vvdec) {
-            // Several previews decode at once (keyframe_preview_jobs, as many
-            // as VVdeC's memory allows): two threads each (one took as much
-            // memory and was slower), nothing parsed ahead of the keyframe.
-            k.decoder->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
-            g_av.av_dict_set(&options, "vvdec_threads", "2", 0);
-            g_av.av_dict_set(&options, "parse_delay", "0", 0);
-            g_av.av_dict_set(&options, "afgs1_threads", "0", 0);
-        }
-        result = g_av.avcodec_open2(k.decoder, codec, &options);
-        g_av.av_dict_free(&options);
-    }
-    if (result < 0) why = "the decoder could not start: " + av_error(result);
-    return result >= 0;
+    return open_decoder(k, codec, options, why);
+}
+
+// The decoder of `stream` as ffmpeg.exe's own-frame preview command
+// (preview_command, in software) opens it: every picture, on frame and
+// slice threads, `threads` of them (any number gives the same pictures; the
+// caller's share of the CPU); its pictures' cropping applied by the caller.
+bool open_frames_decoder(KeyframeDecode &k, const AVStream *stream, int threads, std::string &why) {
+    const AVCodec *codec = g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!new_decoder(k, codec, stream, why)) return false;
+    AVDictionary *options = nullptr;
+    g_av.av_dict_set(&options, "threads", std::to_string(std::max(1, threads)).c_str(), 0);
+    g_av.av_dict_set(&options, "apply_cropping", "0", 0);
+    return open_decoder(k, codec, options, why);
 }
 
 // The luma of a `width` x `height` picture in `pixel_format`, its first
@@ -1474,7 +1526,7 @@ int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget 
 // with none.
 int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, StopCall stop, LumaTarget target,
                     void *context, std::string &why) {
-    const int index = open_at(k, path, start_us, stop, context, why);
+    const int index = open_at(k, path, start_us, Probe::keyframes, stop, context, why);
     if (index < 0) return index;
     k.seeked();
     if (k.input->streams[index]->codecpar->codec_id == AV_CODEC_ID_AV1) {
@@ -1527,6 +1579,260 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
         if (result >= 0) return write_luma(k, k.frame, target, context, why);
         if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
             const std::optional<std::string> failed = k.failure();  // another FFmpeg may have given a picture
+            if (failed) why = *failed;
+            return failed ? NVF_ERROR : NVF_END;
+        }
+        if (result != AVERROR(EAGAIN)) {
+            why = "decoding it failed: " + av_error(result);
+            return NVF_ERROR;
+        }
+    }
+}
+
+// ------------------------------------- an own-frame preview's pictures
+
+// Whether an HEVC stream's pictures are all in one temporal sub-layer, as
+// its sequence parameter sets (SPS) say: then a picture FFmpeg's
+// AVDISCARD_NONREF skips (TRAIL_N, RASL_N and the others: a sub-layer
+// non-reference picture, which only a picture of a higher sub-layer may
+// refer to) is referred to by no picture at all, and skipping it changes no
+// other picture. Read from the stream's extradata (hvcC, or Annex B) and
+// from the packets given to read (in-band SPSs); no until an SPS is seen,
+// and for good once any NAL unit says more layers or sub-layers.
+class HevcOneSubLayer {
+public:
+    explicit HevcOneSubLayer(const AVCodecParameters *par) {
+        const uint8_t *data = par->extradata;
+        const size_t size = par->extradata_size > 0 ? static_cast<size_t>(par->extradata_size) : 0;
+        if (size >= 23 && data[0] == 1) {  // hvcC (ISO/IEC 14496-15): packets' NAL units length-prefixed
+            length_size_ = (data[21] & 3) + 1;
+            read_hvcc(data, size);
+        } else {
+            read_annex_b(data, size);
+        }
+    }
+
+    // A packet's NAL units
+    void read(const uint8_t *data, int packet_size) {
+        const size_t size = packet_size > 0 ? static_cast<size_t>(packet_size) : 0;
+        if (length_size_ == 0) {
+            read_annex_b(data, size);
+            return;
+        }
+        size_t at = 0;
+        while (size - at >= length_size_) {
+            size_t length = 0;
+            for (size_t i = 0; i < length_size_; i++) length = length << 8 | data[at++];
+            if (length > size - at) return;
+            nal(data + at, length);
+            at += length;
+        }
+    }
+
+    bool yes() const { return seen_sps_ && one_; }
+
+private:
+    // hvcC's arrays of NAL units after its 23-byte header, each unit's
+    // length in 2 bytes
+    void read_hvcc(const uint8_t *data, size_t size) {
+        size_t at = 23;
+        for (int array = 0; array < data[22]; array++) {
+            if (size - at < 3) return;
+            const size_t units = static_cast<size_t>(data[at + 1] << 8 | data[at + 2]);
+            at += 3;
+            for (size_t unit = 0; unit < units; unit++) {
+                if (size - at < 2) return;
+                const size_t length = static_cast<size_t>(data[at] << 8 | data[at + 1]);
+                at += 2;
+                if (length > size - at) return;
+                nal(data + at, length);
+                at += length;
+            }
+        }
+    }
+
+    // NAL units each after a 00 00 01 start code, up to the next one (a
+    // 4-byte start code's first 00 ends the unit before: only the first
+    // bytes of a unit are read)
+    void read_annex_b(const uint8_t *data, size_t size) {
+        size_t begin = 0;
+        bool in_unit = false;
+        for (size_t i = 0; i + 2 < size; i++) {
+            if (data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1) {
+                if (in_unit) nal(data + begin, i - begin);
+                begin = i + 3;
+                in_unit = true;
+                i += 2;
+            }
+        }
+        if (in_unit && begin < size) nal(data + begin, size - begin);
+    }
+
+    // One NAL unit, its 2-byte header first (forbidden bit, nal_unit_type 6
+    // bits, nuh_layer_id 6, nuh_temporal_id_plus1 3); an SPS's first byte
+    // after it holds sps_video_parameter_set_id (4 bits), then
+    // sps_max_sub_layers_minus1 (3 bits). No emulation prevention byte can
+    // come before that byte: the header's second byte is never 0.
+    void nal(const uint8_t *unit, size_t size) {
+        constexpr int sps = 33;
+        if (size < 2) return;
+        const int type = (unit[0] >> 1) & 63;
+        const int layer = (unit[0] & 1) << 5 | unit[1] >> 3;
+        const int temporal_id_plus1 = unit[1] & 7;
+        if (layer != 0 || temporal_id_plus1 > 1) one_ = false;
+        if (type != sps || size < 3) return;
+        seen_sps_ = true;
+        if ((unit[2] >> 1) & 7) one_ = false;
+    }
+
+    size_t length_size_ = 0;  // the bytes of a NAL unit's length in packets (hvcC); 0: Annex B start codes
+    bool seen_sps_ = false;
+    bool one_ = true;
+};
+
+// What ffmpeg.exe's filters are built for (ffmpeg_filter.c's
+// ifilter_send_frame): a picture that differs from the first in any of it
+// has them built again, which a detection takes as the video changing size
+// (crop_detect.cpp's run_detection).
+std::array<long long, 9> filters_built_for(const AVFrame *picture) {
+    return {picture->width,
+            picture->height,
+            picture->format,
+            picture->color_range,
+            picture->colorspace,
+            static_cast<long long>(picture->crop_top),
+            static_cast<long long>(picture->crop_bottom),
+            static_cast<long long>(picture->crop_left),
+            static_cast<long long>(picture->crop_right)};
+}
+
+// decode_frames: pictures were skipped where that may change the pictures
+// after them or their times; decode the preview again, skipping none.
+constexpr int kDecodeInFull = -100;
+
+// nvf_frames_luma's work: the first `count` pictures from `start_us` on,
+// kept in k.kept, as ffmpeg.exe's own-frame preview command takes them
+// (an accurate -ss: decoded from the keyframe the seek lands on, those
+// before the time trimmed). Where `skip` is set and the stream is HEVC of
+// one sub-layer, the pictures before the time that no picture refers to are
+// not decoded (about half the work of a 4K film's preview); where that may
+// change what comes after (a packet or picture with no time once one was
+// skipped; a time guessed from fewer pictures than ffmpeg.exe's),
+// kDecodeInFull. NVF_FRAME: `count` kept; NVF_END: the file ended first.
+int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int count, int threads, bool skip,
+                  StopCall stop, void *context, std::string &why) {
+    const int index = open_at(k, path, start_us, Probe::frames, stop, context, why);
+    if (index < 0) return index;
+    const AVStream *stream = k.input->streams[index];
+    const int format_flags = k.input->iformat->flags;
+    if (format_flags & AVFMT_NOTIMESTAMPS) {
+        why = "its container has no times (ffmpeg.exe makes them up)";
+        return NVF_ERROR;
+    }
+    k.seeked();
+    if (!open_frames_decoder(k, stream, threads, why)) return NVF_ERROR;
+    // ffmpeg.exe shifts the times back by the seek's and the file's start
+    // (ffmpeg_demux.c's ts_offset, rounded to the nearest in the stream's
+    // time base, half away from 0) and trims the pictures before 0: those
+    // before `first`, unshifted
+    const long long file_start = k.input->start_time != AV_NOPTS_VALUE ? k.input->start_time : 0;
+    const long long first = g_demux.av_rescale_q(start_us + file_start, AV_TIME_BASE_Q, stream->time_base);
+    const bool may_skip = skip && stream->codecpar->codec_id == AV_CODEC_ID_HEVC;
+    HevcOneSubLayer one_sub_layer(stream->codecpar);
+    // In MPEG-TS and MPEG-PS ffmpeg.exe moves the times after a jump
+    // (ts_discontinuity_detect): left to it
+    const bool jumps_matter = format_flags & AVFMT_TS_DISCONT;
+    long long last_dts = AV_NOPTS_VALUE;
+    bool timed = true;     // every packet so far had a time
+    bool skipped = false;  // a picture may have been skipped
+    std::optional<std::array<long long, 9>> filters;
+    while (true) {
+        if (stop(context)) return NVF_ABORTED;
+        int result = g_demux.av_read_frame(k.input, k.packet);
+        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        const bool end = result == AVERROR_EOF;
+        if (result < 0 && !end) {
+            why = "reading it failed: " + av_error(result);
+            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
+        }
+        if (!end && k.packet->stream_index != index) {
+            g_av.av_packet_unref(k.packet);
+            continue;
+        }
+        if (!end) {
+            if (!k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_KEY)) k.at_key_packet();
+            if (k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_CORRUPT)) {
+                why = "a packet of it is damaged";
+                return NVF_ERROR;
+            }
+            const long long dts = k.packet->dts;
+            if (jumps_matter && dts != AV_NOPTS_VALUE) {
+                if (last_dts != AV_NOPTS_VALUE &&
+                    (dts < last_dts ||
+                     g_demux.av_rescale_q(dts - last_dts, stream->time_base, AV_TIME_BASE_Q) > AV_TIME_BASE)) {
+                    why = "its times jump (ffmpeg.exe moves the pictures after)";
+                    return NVF_ERROR;
+                }
+                last_dts = dts;
+            }
+            if (k.packet->pts == AV_NOPTS_VALUE) {
+                if (skipped) return kDecodeInFull;  // its picture's time is guessed from those before it
+                timed = false;
+            }
+            if (may_skip) one_sub_layer.read(k.packet->data, k.packet->size);
+            const bool skipping = may_skip && timed && one_sub_layer.yes() && k.packet->pts < first;
+            k.decoder->skip_frame = skipping ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;  // frame threads take it per packet
+            skipped = skipped || skipping;
+        }
+        const unsigned dropped = k.dropped_before_headers();
+        result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
+        g_av.av_packet_unref(k.packet);
+        if (result < 0 && result != AVERROR_EOF) {
+            if (const std::optional<std::string> failed = k.failure()) {
+                why = *failed;
+                return NVF_ERROR;
+            }
+            // This packet's picture dropped before the stream's headers:
+            // ffmpeg.exe counts a decode error and reads on, as here
+            if (!end && k.dropped_before_headers() > dropped) continue;
+            why = "decoding it failed: " + av_error(result);
+            return NVF_ERROR;
+        }
+        // Every picture the decoder has, so that it takes the next packet
+        while ((result = g_av.avcodec_receive_frame(k.decoder, k.frame)) >= 0) {
+            const std::array<long long, 9> built_for = filters_built_for(k.frame);
+            if (filters && *filters != built_for) {
+                why = "its pictures change size or format (ffmpeg.exe builds its filters again)";
+                return NVF_ERROR;
+            }
+            filters = built_for;
+            const long long time = k.frame->best_effort_timestamp;
+            if (time == AV_NOPTS_VALUE) {
+                if (skipped) return kDecodeInFull;
+                why = "a picture of it has no time (ffmpeg.exe makes one up)";
+                return NVF_ERROR;
+            }
+            // The time FFmpeg picked from the packets' (guess_correct_pts)
+            // counts the pictures before: fewer here
+            if (skipped && time != k.frame->pts) return kDecodeInFull;
+            if (time < first) {
+                g_av.av_frame_unref(k.frame);
+                continue;
+            }
+            AVFrame *picture = g_av.av_frame_alloc();
+            if (!picture) {
+                why = "out of memory";
+                return NVF_ERROR;
+            }
+            k.kept.push_back(picture);  // reserved: freed with k from here
+            g_av.av_frame_move_ref(picture, k.frame);
+            if (k.kept.size() == static_cast<size_t>(count)) return NVF_FRAME;
+        }
+        if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
+            const std::optional<std::string> failed = k.failure();
             if (failed) why = *failed;
             return failed ? NVF_ERROR : NVF_END;
         }
@@ -1682,6 +1988,45 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
     {
         KeyframeDecode k;
         result = decode_keyframe(k, path, start_us, stop, target, context, why);
+    }
+    copy_text(error, error_size, why);
+    return result;
+}
+
+// The lumas of the `count` pictures ffmpeg.exe's `-ss <start> -noautorotate
+// -i <path> -map 0:V:0 -frames:v <count> -vf extractplanes=y -fps_mode
+// passthrough` gives (crop_detect.cpp's preview_command in software: a
+// black-bar preview's own frames, from the keyframe the seek lands on, those
+// before the time trimmed), each at 8 bits where `target` says, in order,
+// decoded here on `threads` threads instead (FFmpeg's own decoders: H.264,
+// HEVC, VP9, MPEG-2). Written only once all are known to be ffmpeg.exe's.
+// NVF_FRAME: `count` written; NVF_END: the file ended after fewer (perhaps
+// none); NVF_ABORTED: stopped (`stop` as nvf_keyframe_luma's); NVF_ERROR:
+// left to ffmpeg.exe, why in `error`.
+NVF_API int nvf_frames_luma(const char *path, long long start_us, int count, int threads, StopCall stop,
+                            LumaTarget target, void *context, char *error, int error_size) {
+    {
+        std::lock_guard<std::mutex> lock(g_libraries_lock);
+        if (!g_demux_ready) {
+            copy_text(error, error_size, g_demux_error);
+            return NVF_ERROR;
+        }
+    }
+    std::string why = count < 1 ? "no pictures asked for" : "";
+    int result = count < 1 ? NVF_ERROR : kDecodeInFull;
+    for (bool skip = true; result == kDecodeInFull; skip = false) {
+        KeyframeDecode k;
+        k.kept.reserve(static_cast<size_t>(count));
+        result = decode_frames(k, path, start_us, count, threads, skip, stop, context, why);
+        if (result == NVF_FRAME || result == NVF_END) {
+            for (AVFrame *picture : k.kept) {
+                const int written = write_luma(k, picture, target, context, why);
+                if (written != NVF_FRAME) {
+                    result = written;
+                    break;
+                }
+            }
+        }
     }
     copy_text(error, error_size, why);
     return result;

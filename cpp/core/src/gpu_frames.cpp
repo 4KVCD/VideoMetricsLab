@@ -410,6 +410,7 @@ struct DecoderLibrary {
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
+            frames_luma = optional_function<decltype(frames_luma)>(library, "nvf_frames_luma");
             list_packets = optional_function<decltype(list_packets)>(library, "nvf_list_packets");
         }
         if (backend == intel_decoder || amd) {
@@ -467,6 +468,10 @@ struct DecoderLibrary {
     int (*keyframe_luma)(const char* path, long long start_us, int (*stop)(void*),
                          unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
                          int error_size) = nullptr;
+    // A preview's own frames' lumas (software_frames_luma). Not in older builds.
+    int (*frames_luma)(const char* path, long long start_us, int count, int threads, int (*stop)(void*),
+                       unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
+                       int error_size) = nullptr;
     // A video's packets as ffprobe lists them (software_list_packets). Not in
     // older builds.
     int (*list_packets)(const char* path, const char* format_name, const PacketQuery* query, int (*stop)(void*),
@@ -1497,6 +1502,20 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
     }
 }
 
+// What nvf_keyframe_luma's or nvf_frames_luma's status means
+KeyframeLuma keyframe_luma_result(int status) {
+    switch (status) {
+    case nvf_frame:
+        return KeyframeLuma::picture;
+    case nvf_end:
+        return KeyframeLuma::none;
+    case nvf_aborted:
+        return KeyframeLuma::stopped;
+    default:
+        return KeyframeLuma::refused;
+    }
+}
+
 // software_list_packets' callbacks, as the library calls them: no
 // exception may leave them (one stops the read, which ffprobe then does).
 struct PacketCalls {
@@ -1709,16 +1728,27 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
     const int result = library->keyframe_luma(platform::path_text(path).c_str(), start_us, keyframe_stop,
                                               keyframe_target, &calls, said.data(), static_cast<int>(said.size()));
     why = buffer_text(said.data(), said.size());
-    switch (result) {
-    case nvf_frame:
-        return KeyframeLuma::picture;
-    case nvf_end:
-        return KeyframeLuma::none;
-    case nvf_aborted:
-        return KeyframeLuma::stopped;
-    default:
+    return keyframe_luma_result(result);
+}
+
+KeyframeLuma software_frames_luma(const std::filesystem::path& path, long long start_us, int count, int threads,
+                                  const std::function<bool()>& stop,
+                                  const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                  std::string& why) {
+    const DecoderLibrary* library = keyframe_library(why);
+    if (library == nullptr) {
         return KeyframeLuma::refused;
     }
+    if (library->frames_luma == nullptr) {
+        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
+        return KeyframeLuma::refused;
+    }
+    KeyframeCalls calls{stop, target};
+    std::array<char, 512> said{};
+    const int result = library->frames_luma(platform::path_text(path).c_str(), start_us, count, threads, keyframe_stop,
+                                            keyframe_target, &calls, said.data(), static_cast<int>(said.size()));
+    why = buffer_text(said.data(), said.size());
+    return keyframe_luma_result(result);
 }
 
 KeyframeLuma av2_keyframe_luma(const VideoInfo& info, double start, const std::function<bool()>& stop,

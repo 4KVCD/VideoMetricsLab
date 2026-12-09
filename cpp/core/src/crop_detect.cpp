@@ -8,6 +8,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -988,6 +989,11 @@ unsigned keyframe_preview_jobs(const VideoInfo& info) {
 // thread, with the others mostly done. Once stopped after a preview
 // (its keyframes are not used from there), no later one starts and those
 // running are ended.
+//
+// A preview whose keyframe turns out to be an earlier one's is given its own
+// frames instead (queue_own_frames), decoded by the same workers after the
+// keyframes wanted, beside the other previews: in this process where it can
+// be (software_frames_luma), else by ffmpeg.exe.
 class KeyframePrefetch {
 public:
     KeyframePrefetch(const std::string& ffmpeg, const VideoInfo& info, const std::vector<double>& times,
@@ -998,7 +1004,9 @@ public:
           // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream); an AV2 video's
           // is read by the app itself, from a raw stream too
           here_((av2_ || info.input_options().empty()) && before.luma({}) == "extractplanes=y"),
+          own_here_(!av2_ && here_.load()),
           ffmpeg_decodes_(!samples_through_the_app(info)),
+          run_cancel_(cancel),
           slots_(times.size()) {
         for (std::size_t at = 0; at < times.size(); ++at) {
             if (!av2_) {
@@ -1021,9 +1029,58 @@ public:
             workers_.emplace_back([this] { work(); });
         }
     }
-    ~KeyframePrefetch() { stop_after(std::nullopt); }  // then workers_, the last member, are joined
+    ~KeyframePrefetch() {
+        stop_after(std::nullopt);
+        {
+            const std::lock_guard lock(mutex_);
+            for (OwnFrames& own : own_) {
+                if (!own.done) {
+                    own.cancel.cancel();
+                }
+            }
+            closing_ = true;
+        }
+        wanted_.notify_all();
+    }  // then workers_, the last member, are joined
     KeyframePrefetch(const KeyframePrefetch&) = delete;
     KeyframePrefetch& operator=(const KeyframePrefetch&) = delete;
+
+    // Has the workers decode the two pictures from `time` on (run_preview's
+    // own frames) after the keyframes wanted: in this process where it can,
+    // else by `software` (ffmpeg.exe's command, decoding in software), else
+    // not at all. Its number for own_frames.
+    std::size_t queue_own_frames(double time, std::vector<std::string> software) {
+        std::size_t number = 0;
+        {
+            const std::lock_guard lock(mutex_);
+            number = own_.size();
+            OwnFrames& own = own_.emplace_back();  // a deque: the workers' references to the others stay
+            own.start = format_fixed(time, 3);
+            own.software = std::move(software);
+            own.cancel = run_cancel_.child();
+        }
+        wanted_.notify_one();
+        return number;
+    }
+
+    // queue_own_frames' pictures, waiting for them; none where they were
+    // not decoded (no `software` command to run). Throws what decoding them
+    // threw (CropDetectError, VideoSizeChanged, Cancelled).
+    std::optional<Pictures> own_frames(std::size_t number) {
+        std::unique_lock lock(mutex_);
+        decoded_.wait(lock, [&] { return own_[number].done; });
+        OwnFrames& own = own_[number];
+        const int threads = own_frames_threads(decoding_ + 1);
+        lock.unlock();
+        if (own.failure) {
+            try {
+                std::rethrow_exception(own.failure);
+            } catch (const DetectionTimedOut&) {
+                return decode(own, threads);  // as it would run alone
+            }
+        }
+        return std::move(own.pictures);
+    }
 
     // Preview `at`'s pictures, waiting for them; throws what decoding it
     // threw (CropDetectError, VideoSizeChanged, Cancelled).
@@ -1064,9 +1121,106 @@ private:
         std::exception_ptr failure;
     };
 
+    // A preview's own frames (queue_own_frames)
+    struct OwnFrames {
+        std::string start;                  // -ss's time
+        std::vector<std::string> software;  // ffmpeg.exe's command, in software; empty: none
+        CancelToken cancel;                 // a part of the run's: ends this preview alone
+        bool done = false;
+        std::optional<Pictures> pictures;   // none: not decoded
+        std::exception_ptr failure;
+    };
+
     // How long a preview may run (paused time not counted): a busy PC may
-    // need more than a keyframe's decode takes.
+    // need more than a keyframe's decode takes. Its own frames, from the
+    // keyframe up to its time, as long as run_preview gives them.
     static constexpr std::chrono::seconds limit = 10s;
+    static constexpr std::chrono::seconds own_frames_limit = 60s;
+
+    // The threads of an own-frame preview's decoder started while `decoding`
+    // previews (it too) are decoded: their share of the CPU's threads, at
+    // most FFmpeg's own number (`-threads auto`'s 16). One left to decode
+    // alone gets them all, as ffmpeg.exe would: a 4K film whose one such
+    // preview is decoded last took 1.49 s on two threads against ffmpeg.exe's
+    // 1.22 s.
+    static int own_frames_threads(std::size_t decoding) {
+        const std::size_t share = std::thread::hardware_concurrency() / std::max<std::size_t>(1, decoding);
+        return static_cast<int>(std::clamp<std::size_t>(share, 1, 16));
+    }
+
+    // A decode's `stop` here: held while the run is paused; true once
+    // `cancel` is cancelled or the decode has run for `seconds`, paused time
+    // not counted.
+    static std::function<bool()> stopper(const CancelToken& cancel, std::chrono::seconds seconds) {
+        const auto running = [&cancel] { return cancel.now() - cancel.paused_seconds(); };
+        const double began = running();
+        return [&cancel, running, began, seconds] {
+            while (cancel.paused() && !cancel.cancelled()) {
+                std::this_thread::sleep_for(50ms);  // held, as Pause holds ffmpeg.exe
+            }
+            return cancel.cancelled() || running() - began >= static_cast<double>(seconds.count());
+        };
+    }
+
+    // An own-frame preview's pictures, decoded in this process where it can
+    // be (its decoder on `threads` threads), else by its ffmpeg.exe command,
+    // if it has one.
+    std::optional<Pictures> decode(const OwnFrames& own, int threads) {
+        if (own_here_.load()) {
+            if (std::optional<Pictures> pictures = own_frames_here(own, threads)) {
+                return pictures;
+            }
+        }
+        if (own.software.empty()) {
+            return std::nullopt;
+        }
+        std::optional<std::string> software;
+        return run_detection([&](const std::optional<std::string>&) { return own.software; }, path_, own.cancel,
+                             software, own_frames_limit);
+    }
+
+    // Its two pictures decoded in this process (software_frames_luma): the
+    // same lumas as its ffmpeg.exe command's. Nothing where FFmpeg here
+    // leaves them to ffmpeg.exe, which then decodes this video's own frames
+    // from here on. Throws as decode_here.
+    std::optional<Pictures> own_frames_here(const OwnFrames& own, int threads) {
+        own.cancel.throw_if_cancelled();
+        std::vector<LumaPicture> lumas;
+        const auto target = [&lumas](int width, int height, std::string_view pix_fmt) -> unsigned char* {
+            if (!luma_in_its_own_depth(std::string(pix_fmt))) {
+                return nullptr;  // ffmpeg.exe's command would not take its luma as it is either
+            }
+            LumaPicture& picture = lumas.emplace_back();
+            picture.width = width;
+            picture.height = height;
+            picture.luma.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+            return picture.luma.data();
+        };
+        const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
+        std::string why;
+        const KeyframeLuma decoded = software_frames_luma(file_, ffmpeg_microseconds(own.start), 2, threads,
+                                                          stopper(own.cancel, own_frames_limit), target, why);
+        switch (decoded) {
+        case KeyframeLuma::picture:
+        case KeyframeLuma::none: {
+            logger.info(about + "the frames at " + own.start + " s decoded in this process");
+            Pictures pictures;
+            for (LumaPicture& picture : lumas) {
+                add_picture(pictures, std::move(picture), Keep::edges);
+            }
+            return pictures;
+        }
+        case KeyframeLuma::stopped:
+            own.cancel.throw_if_cancelled();
+            throw DetectionTimedOut("Crop detection timed out (" + path_ + ")");
+        case KeyframeLuma::refused:
+            break;
+        }
+        if (own_here_.exchange(false)) {
+            logger.info(about + "own frames not decoded in this process from here: " + why);
+        }
+        return std::nullopt;
+    }
 
     // Decoded in this process where it can be, else by ffmpeg.exe; a
     // video whose codec the app decodes itself (VVC: VVdeC) only here, its
@@ -1093,14 +1247,7 @@ private:
     std::optional<Pictures> decode_here(const Slot& slot) {
         const CancelToken& cancel = slot.cancel;
         cancel.throw_if_cancelled();
-        const auto running = [&cancel] { return cancel.now() - cancel.paused_seconds(); };
-        const double began = running();
-        const auto stop = [&] {
-            while (cancel.paused() && !cancel.cancelled()) {
-                std::this_thread::sleep_for(50ms);  // held, as Pause holds ffmpeg.exe
-            }
-            return cancel.cancelled() || running() - began >= static_cast<double>(limit.count());
-        };
+        const std::function<bool()> stop = stopper(cancel, limit);
         LumaPicture picture;
         const auto target = [&picture](int width, int height, std::string_view pix_fmt) -> unsigned char* {
             if (!luma_in_its_own_depth(std::string(pix_fmt))) {
@@ -1139,37 +1286,63 @@ private:
         return std::nullopt;
     }
 
-    // A worker: decodes the next preview wanted until none is left.
+    // A worker: decodes the next keyframe preview wanted, else the next own
+    // frames queued, until the prefetch ends.
     void work() {
         while (true) {
             std::unique_lock lock(mutex_);
-            if (next_ >= end_) {
+            wanted_.wait(lock, [&] { return next_ < end_ || own_next_ < own_.size() || closing_; });
+            if (next_ < end_) {
+                Slot& slot = slots_[next_++];
+                ++decoding_;
+                lock.unlock();
+                finish(slot.pictures, slot.failure, slot.done, [&] { return decode(slot); });
+            } else if (own_next_ < own_.size()) {
+                OwnFrames& own = own_[own_next_++];
+                const int threads = own_frames_threads(++decoding_);
+                lock.unlock();
+                finish(own.pictures, own.failure, own.done, [&] { return decode(own, threads); });
+            } else {
                 return;
             }
-            Slot& slot = slots_[next_++];
-            lock.unlock();
-            Pictures pictures;
-            std::exception_ptr failure;
-            try {
-                pictures = decode(slot);
-            } catch (...) {
-                failure = std::current_exception();
-            }
-            lock.lock();
-            slot.pictures = std::move(pictures);
-            slot.failure = failure;
-            slot.done = true;
-            lock.unlock();
-            decoded_.notify_all();
         }
+    }
+
+    // A preview's decode run on a worker (counted in decoding_), its pictures
+    // or what it threw kept for the taking thread (under the lock), which is
+    // then woken.
+    template <typename Result, typename Decode>
+    void finish(Result& pictures, std::exception_ptr& failure, bool& done, const Decode& decode_it) {
+        Result decoded{};
+        std::exception_ptr thrown;
+        try {
+            decoded = decode_it();
+        } catch (...) {
+            thrown = std::current_exception();
+        }
+        {
+            const std::lock_guard lock(mutex_);
+            pictures = std::move(decoded);
+            failure = thrown;
+            done = true;
+            --decoding_;
+        }
+        decoded_.notify_all();
     }
 
     std::string path_;
     std::filesystem::path file_;
     std::optional<VideoInfo> av2_;  // an AV2 video's: its keyframes by av2_keyframe_luma
     std::atomic<bool> here_;        // previews still decoded in this process (decode_here)
+    std::atomic<bool> own_here_;    // own frames still decoded in this process (own_frames_here)
     bool ffmpeg_decodes_;           // whether ffmpeg.exe may decode them where this process does not
+    CancelToken run_cancel_;        // the run's: the own frames' tokens are parts of it
     std::mutex mutex_;
+    std::condition_variable wanted_;  // a preview queued, or the prefetch ending
+    std::deque<OwnFrames> own_;
+    std::size_t own_next_ = 0;  // the next own frames a worker takes
+    std::size_t decoding_ = 0;  // the previews the workers are decoding
+    bool closing_ = false;      // no more work: the workers end
     std::condition_variable decoded_;
     std::vector<Slot> slots_;
     std::size_t next_ = 0;  // the next preview a worker takes
@@ -1552,6 +1725,40 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
     std::vector<Pictures> previews;
     std::vector<double> for_the_app;  // the times whose own frames the app's decoder gives
     KeyframeSampling sampling;
+    // Own frames decoded beside the other previews (queue_own_frames): their
+    // time, number, and places in previews (held by an empty one) and failures
+    struct Queued {
+        double time;
+        std::size_t number;
+        std::size_t preview;
+        std::size_t failure;
+    };
+    std::vector<Queued> queued;
+    // Their pictures put in their places, in order: those no worker decoded
+    // (the GPU's decoder asked for) decoded here, as run_preview decodes them
+    const auto take_queued = [&](KeyframePrefetch& prefetch) {
+        std::vector<std::size_t> failed;  // the places of those that failed, in order
+        for (const Queued& own : queued) {
+            try {
+                std::optional<Pictures> pictures = prefetch.own_frames(own.number);
+                if (!pictures) {
+                    const bool on_gpu = hwaccel.has_value();
+                    pictures = run_preview(ffmpeg, info, own.time, 2, cancel, hwaccel, before);
+                    gpu_pictures = gpu_pictures || (on_gpu && hwaccel.has_value());  // none if it fell back
+                }
+                previews[own.preview] = std::move(*pictures);
+            } catch (const CropDetectError& error) {
+                const std::size_t place = own.failure + failed.size();  // after the earlier ones inserted
+                failures.insert(failures.begin() + static_cast<std::ptrdiff_t>(place), error.what());
+                failed.push_back(own.preview);
+            }
+            progress.advance();
+        }
+        for (auto place = failed.rbegin(); place != failed.rend(); ++place) {
+            previews.erase(previews.begin() + static_cast<std::ptrdiff_t>(*place));
+        }
+        queued.clear();
+    };
     try {
         KeyframePrefetch prefetch(ffmpeg, info, times, cancel, before);  // ended before a pass from the start
         for (std::size_t at = 0; at < times.size(); ++at) {
@@ -1561,7 +1768,20 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
                 } else if (app_decodes) {
                     for_the_app.push_back(times[at]);
                     continue;  // counted when fed
+                } else if (sampling.keyframes) {
+                    // Its keyframe is an earlier preview's: its own frames decoded beside the next previews (by
+                    // ffmpeg.exe in software where no GPU decoder is asked for, else here, with it)
+                    std::vector<std::string> software;
+                    if (!hwaccel) {
+                        software = preview_command(ffmpeg, platform::path_text(info.path), info.input_options(),
+                                                   times[at], 2, std::nullopt, before);
+                    }
+                    queued.push_back({times[at], prefetch.queue_own_frames(times[at], std::move(software)),
+                                      previews.size(), failures.size()});
+                    previews.emplace_back();
+                    continue;  // counted when taken
                 } else {
+                    take_queued(prefetch);  // first: the check below counts them
                     const bool on_gpu = hwaccel.has_value();
                     previews.push_back(run_preview(ffmpeg, info, times[at], 2, cancel, hwaccel, before));
                     gpu_pictures = gpu_pictures || (on_gpu && hwaccel.has_value());  // none if it fell back
@@ -1579,6 +1799,7 @@ std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoIn
                 break;
             }
         }
+        take_queued(prefetch);
     } catch (const CropDetectError& error) {
         failures.emplace_back(error.what());
     }

@@ -306,6 +306,18 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
                                     const std::function<unsigned char*(int, int, std::string_view)>& target,
                                     std::string& why);
 
+// The same for a black-bar preview's own frames: the lumas of the `count`
+// pictures its ffmpeg.exe gives (crop_detect.cpp's preview_command in
+// software: the pictures from `start_us` on, decoded from the keyframe
+// before), `target` asked for each in turn, decoded here on `threads`
+// threads. picture: all `count` written; none: the file ended after fewer
+// (those written). Refused, besides, for codecs other than H.264, HEVC, VP9
+// and MPEG-2 (nvf_frames_luma).
+KeyframeLuma software_frames_luma(const std::filesystem::path& path, long long start_us, int count, int threads,
+                                  const std::function<bool()>& stop,
+                                  const std::function<unsigned char*(int, int, std::string_view)>& target,
+                                  std::string& why);
+
 // The same for an AV2 video, which no ffmpeg.exe reads: the luma of its last
 // closed-loop keyframe at or before `start` seconds, that keyframe's unit
 // alone read by the app's AV2 reader and decoded by the software decoder's
