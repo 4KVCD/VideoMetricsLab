@@ -1,5 +1,6 @@
 #include "videos_table.h"
 
+#include <QEvent>
 #include <QFont>
 #include <QHeaderView>
 #include <QIcon>
@@ -204,6 +205,12 @@ void apply(QTableWidgetItem& item, const InfoLook& look) {
     write_foreground(item, look.foreground);
 }
 
+// What sets the width of a column fitted to its contents: a cell's text, and
+// whether the warning glyph is beside it (its room comes and goes with it).
+// Whether the icon is null, not the icon itself: warning_icon() may make a
+// new QIcon each time, which would never compare equal.
+std::pair<QString, bool> fitted_content(const QTableWidgetItem& item) { return {item.text(), item.icon().isNull()}; }
+
 }  // namespace
 
 VideosTable::VideosTable(Window window) : window_(std::move(window)) {
@@ -229,6 +236,7 @@ void VideosTable::build(const QMap<int, bool>& header_ticks, const std::function
         other_columns.push_back(item.column);
     }
     table_ = new FillColumnTable(0, column_count, col_path, other_columns);
+    table_->installEventFilter(this);  // its FontChange: the fitted columns fitted again
     table_->setAccessibleName(app::tr("Test videos"));
     table_->keep_a_row_selected();  // the Options panel always has a row to show
     build_header(header_ticks);
@@ -666,27 +674,30 @@ void VideosTable::show_bars(int row, const BarsLook& look) {
     }
 }
 
-bool VideosTable::show_scaling(int row, const ScalingNote& note) {
-    QTableWidgetItem* item = table_->item(row, col_scaling);
-    if (item == nullptr) {
-        return false;
+void VideosTable::show_scaling(int row, const ScalingNote& note) {
+    if (QTableWidgetItem* item = table_->item(row, col_scaling)) {
+        const std::pair<QString, bool> before = fitted_content(*item);
+        apply(*item, note);
+        fit_if_changed(col_scaling, before, *item);
     }
-    apply(*item, note);
-    return true;
 }
 
 void VideosTable::show_info(int row, const InfoLook& look) {
     if (QTableWidgetItem* item = table_->item(row, col_info)) {
+        const std::pair<QString, bool> before = fitted_content(*item);
         apply(*item, look);
+        fit_if_changed(col_info, before, *item);
     }
 }
 
 void VideosTable::show_bitrate(int row, const QString& text, const std::optional<QString>& tooltip) {
     QTableWidgetItem* item = table_->item(row, col_bitrate);
+    const std::pair<QString, bool> before = fitted_content(*item);
     item->setText(text);
     if (tooltip) {
         item->setToolTip(*tooltip);
     }
+    fit_if_changed(col_bitrate, before, *item);
 }
 
 std::optional<QString> VideosTable::text(int row, int column) const {
@@ -736,6 +747,21 @@ void VideosTable::select_if_none(int row) { table_->select_row_if_none_is(row); 
 // ---------------------------------------------------- columns and looks
 
 void VideosTable::set_column_shown(int column, bool shown) { table_->setColumnHidden(column, !shown); }
+
+void VideosTable::fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item) {
+    if (fitted_content(item) != before) {
+        fit_columns({column});
+    }
+}
+
+void VideosTable::refit_content_columns() { fit_columns({col_info, col_scaling, col_bitrate}); }
+
+bool VideosTable::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::FontChange && watched == table_) {
+        refit_content_columns();
+    }
+    return QObject::eventFilter(watched, event);
+}
 
 void VideosTable::fit_columns(std::initializer_list<int> columns) {
     // Fitted once, when the window is next idle: fitting measures every

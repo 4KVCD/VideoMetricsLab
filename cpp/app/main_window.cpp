@@ -398,6 +398,8 @@ void MainWindow::theme_changed() {
     if (!theme_refresh_due_) {
         theme_refresh_due_ = true;
         QTimer::singleShot(0, this, [this] { apply_theme_colours(); });
+        // Another style's padding and glyph: the columns fitted to their contents fitted again.
+        videos_->refit_content_columns();
     }
 }
 

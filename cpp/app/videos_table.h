@@ -26,6 +26,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "row_cells.h"
@@ -102,8 +103,10 @@ public:
     void show_metric_cells(int row, const std::function<MetricCellLook(const MetricColumn&)>& look_of);
     void show_name(int row, const NameLook& look);
     void show_bars(int row, const BarsLook& look);
-    // False where the row has no Scaling cell.
-    bool show_scaling(int row, const ScalingNote& note);
+    // Scaling, Media info and Video bitrate are fitted to their contents:
+    // each refits its column when the cell's text or warning glyph changes,
+    // the glyph alone too (a length mark once the reference is read).
+    void show_scaling(int row, const ScalingNote& note);
     void show_info(int row, const InfoLook& look);
     // The Approx. bitrate cell's text, and its tooltip where given.
     void show_bitrate(int row, const QString& text, const std::optional<QString>& tooltip = std::nullopt);
@@ -127,9 +130,11 @@ public:
 
     // --------------------------------------------------- columns and looks
     void set_column_shown(int column, bool shown);
-    // Fitted to their contents once the window is next idle, however many
-    // rows ask meanwhile.
-    void fit_columns(std::initializer_list<int> columns);
+    // The columns fitted to their contents (show_scaling) fitted again, once
+    // the window is next idle: after a video is read, and for a new theme,
+    // whose text and glyph widths may differ. A new text size is seen by the
+    // table itself (eventFilter).
+    void refit_content_columns();
     // apply_best_worst once the window is next idle: one pass over the table
     // for every change that lands in one go (a run's results, the saved
     // scores', rows removed).
@@ -187,7 +192,17 @@ private:
     void on_column_moved(int column);
     // itemChanged, read as a click on a metric's tick box or not.
     void on_item_changed(QTableWidgetItem* item);
+    // `column` fitted again where `item`, its cell just written, changed
+    // what sets the column's width (its text, or whether it has the glyph)
+    // from `before` (fitted_content, read before the write).
+    void fit_if_changed(int column, const std::pair<QString, bool>& before, const QTableWidgetItem& item);
+    // Fitted to their contents once the window is next idle, however many
+    // rows ask meanwhile.
+    void fit_columns(std::initializer_list<int> columns);
     void fit_pending_columns();
+    // The table's own FontChange (a new Windows Text size, or Modern's
+    // sizes): the fitted columns fitted again.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
     Window window_;
     FillColumnTable* table_ = nullptr;  // the window's widget: deleted with it, after this

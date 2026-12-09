@@ -211,6 +211,7 @@ if(TARGET vml_app)
         app/theme_colours_test.cpp
         app/tool_tips_test.cpp
         app/video_names_test.cpp
+        app/videos_table_test.cpp
         app/vship_names_test.cpp
         app/wrapping_label_test.cpp
         unit/reference.cpp

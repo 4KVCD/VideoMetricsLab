@@ -124,9 +124,7 @@ void MainWindow::set_row_black_bars(int row, bool probe_failed) {
 }
 
 void MainWindow::set_row_scaling(int row) {
-    if (videos_->show_scaling(row, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()))) {
-        videos_->fit_columns({col_scaling});
-    }
+    videos_->show_scaling(row, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()));
 }
 
 void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, const QString& error) {
@@ -174,8 +172,10 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
         }
         set_row_black_bars(row);
     }
-    // Snug to what is in them, while staying draggable in between updates.
-    videos_->fit_columns({col_info, col_bitrate, col_scaling});
+    // Snug to what is in them once a video is read (an empty Scaling column
+    // too, which starts wider than its heading), while staying draggable in
+    // between updates.
+    videos_->refit_content_columns();
 }
 
 void MainWindow::set_row_status(int row, RowState state, const QString& detail) {
@@ -329,7 +329,7 @@ void MainWindow::set_resample_row_info(int row, const ResampleTarget& target) {
                                      .foreground = {}});
     videos_->show_bitrate(row, "N/A");
     set_row_black_bars(row);
-    videos_->fit_columns({col_info, col_bitrate});
+    videos_->refit_content_columns();  // as set_row_info does
 }
 
 ReadRules MainWindow::read_rules(StreamScan scan) const {
@@ -701,7 +701,6 @@ void MainWindow::mark_row_length(int row) {
     InfoLook look;
     if (!row_data.options.resample_test && *shown != text) {  // a resolution test's cell says its sizes
         look.text = text;
-        videos_->fit_columns({col_info});
     }
     const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
     const bool lined_up = row_data.alignment && row_data.alignment->found && row_data.alignment->found->common;
