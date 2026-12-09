@@ -75,11 +75,10 @@ struct PlannedRelocation {
 // video moved with its reference, to the path a new test of it there would
 // have, nothing to check.
 // `progress` is told after each file checked (done, of how many);
-// `stopped`, asked before each, ends the plan with nothing; `cancel` stops a
+// `cancel`, asked before each, ends the plan with nothing, and stops a
 // whole stream being read to check one.
 std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
                                                const std::filesystem::path& from, const std::filesystem::path& to,
-                                               const std::function<bool()>& stopped = {},
                                                const std::function<void(int, int)>& progress = {},
                                                const CancelToken& cancel = {});
 

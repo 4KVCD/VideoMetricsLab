@@ -68,8 +68,7 @@ private:
     QPushButton* close_button_ = nullptr;
     QFutureWatcher<std::vector<PlannedRelocation>>* planning_ = nullptr;
     QFutureWatcher<std::vector<bool>>* writing_ = nullptr;
-    std::shared_ptr<std::atomic<bool>> stopped_;
-    CancelToken preview_cancel_;  // stops a whole stream being read for the preview
+    CancelToken preview_cancel_;  // stops the preview, and a whole stream being read for it
     std::shared_ptr<std::atomic<int>> checked_ = std::make_shared<std::atomic<int>>(0);
     std::shared_ptr<std::atomic<int>> to_check_ = std::make_shared<std::atomic<int>>(0);
     std::vector<PlannedRelocation> plan_;

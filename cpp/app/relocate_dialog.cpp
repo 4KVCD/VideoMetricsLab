@@ -228,16 +228,10 @@ void RelocateDialog::reject() {
     AppDialog::reject();
 }
 
-void RelocateDialog::stop_preview() {
-    if (stopped_) {
-        *stopped_ = true;
-    }
-    preview_cancel_.cancel();  // a whole stream being read to check a file
-}
+void RelocateDialog::stop_preview() { preview_cancel_.cancel(); }
 
 void RelocateDialog::preview() {
     stop_preview();
-    stopped_ = std::make_shared<std::atomic<bool>>(false);
     preview_cancel_ = CancelToken();
     *checked_ = 0;
     *to_check_ = 0;
@@ -246,12 +240,12 @@ void RelocateDialog::preview() {
     status_->setText(app::tr("Reading the saved results..."));
     const std::filesystem::path from = platform::path_from_text(from_->currentText().trimmed().toStdString());
     const std::filesystem::path to = platform::path_from_text(to_->text().trimmed().toStdString());
-    planning_->setFuture(QtConcurrent::run([base = base_, from, to, stopped = stopped_, checked = checked_,
-                                            to_check = to_check_, cancel = preview_cancel_] {
-        const auto stop = [&stopped] { return stopped->load(); };
+    planning_->setFuture(QtConcurrent::run([base = base_, from, to, checked = checked_, to_check = to_check_,
+                                            cancel = preview_cancel_] {
+        const auto stop = [&cancel] { return cancel.cancelled(); };
         const std::vector<SavedComparison> saved = list_saved_comparisons(base, stop, ReferenceCheck::later);
         return plan_relocation(
-            saved, from, to, stop,
+            saved, from, to,
             [&](int done, int total) {
                 *checked = done;
                 *to_check = total;
@@ -299,7 +293,7 @@ void RelocateDialog::show_plan() {
         }
     }
     const auto total = static_cast<long long>(plan_.size());
-    if (stopped_ && stopped_->load()) {
+    if (preview_cancel_.cancelled()) {
         status_->setText(app::tr("Stopped."));
     } else if (total == 0) {
         status_->setText(app::tr("No saved result has a file in that folder."));

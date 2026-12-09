@@ -86,7 +86,6 @@ bool PlannedRelocation::verified() const {
 std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
                                                const std::filesystem::path& from_folder,
                                                const std::filesystem::path& to_folder,
-                                               const std::function<bool()>& stopped,
                                                const std::function<void(int, int)>& progress,
                                                const CancelToken& cancel) {
     const auto absolute = [](const std::filesystem::path& folder) {
@@ -122,7 +121,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     };
     std::vector<PlannedRelocation> plan;
     for (const SavedComparison& comparison : saved) {
-        if (stopped && stopped()) {
+        if (cancel.cancelled()) {
             return {};
         }
         PlannedRelocation planned;
@@ -181,7 +180,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     const int total = static_cast<int>(hashes.size()) + sides;
     int done = 0;
     for (auto& [text, read] : hashes) {
-        if (stopped && stopped()) {
+        if (cancel.cancelled()) {
             return {};
         }
         std::error_code error;
@@ -218,7 +217,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
             // file.
             if (side->check == RelocationCheck::same_file) {
                 const std::optional<bool> same = saved_file_confirmed(planned.folder, reference, side->to, cancel);
-                if (stopped && stopped()) {
+                if (cancel.cancelled()) {
                     return {};
                 }
                 side->check = !same   ? RelocationCheck::written_since

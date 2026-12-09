@@ -4473,6 +4473,27 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
     }
 }
 
+// The Relocate dialog's Stop cancels its preview's token: a plan whose
+// token is cancelled ends with nothing planned.
+TEST(MetricCache, ARelocationPlanCancelledPlansNothing) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = one_metric(request_from(stored));
+    const std::filesystem::path cache = folder / "cache";
+    std::filesystem::create_directories(folder / "old");
+    touch(folder / "old" / "r.mp4", "r");
+    touch(folder / "old" / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "old" / "r.mp4";
+    result.distorted = folder / "old" / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    const std::vector<SavedComparison> saved = list_saved_comparisons(cache);
+    EXPECT_EQ(plan_relocation(saved, folder / "old", folder / "new").size(), 1u);
+    CancelToken cancel;
+    cancel.cancel();
+    EXPECT_TRUE(plan_relocation(saved, folder / "old", folder / "new", {}, cancel).empty());
+}
+
 // Relocate files vouches for a file at its new path by the lookups' rule: its
 // sampled hash, and its size and time those recorded (2 s apart at most, as
 // a FAT disk keeps them), or, with streams read, its whole stream the one
