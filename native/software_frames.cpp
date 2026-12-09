@@ -1663,6 +1663,133 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
     return result;
 }
 
+// ------------------------------- a video's packets, as ffprobe lists them
+
+// One packet of the stream `ffprobe -select_streams v:0` picks, as
+// `-show_packets` gives it: its times in the stream's time base
+// (AV_NOPTS_VALUE where it has none), its place in the file (-1 where
+// unknown), its size, and whether it is a keyframe's. Mirrored by the app
+// (vml::PacketFacts, gpu_frames.h).
+struct PacketFacts {
+    long long pts, dts, duration, pos;
+    int size, key;
+};
+static_assert(sizeof(PacketFacts) == 40, "PacketFacts");
+// Takes a batch of packets and their stream's time base; nonzero: stop.
+using PacketSink = int (*)(void *context, const PacketFacts *packets, int count, int time_base_num,
+                           int time_base_den);
+
+// The codecs FFmpeg here has both a parser and a decoder for: packets are
+// cut and timed by them, so a codec without them here could be read
+// otherwise than by the user's ffprobe.
+bool packets_codec(AVCodecID id) {
+    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VVC || id == AV_CODEC_ID_VP9 ||
+           id == AV_CODEC_ID_AV1 || id == AV_CODEC_ID_MPEG2VIDEO;
+}
+
+// The packets of `path`'s first video stream, as `ffprobe -select_streams
+// v:0 -show_packets` reads them (fftools/ffprobe.c's open_input_file and
+// read_packets): opened with scan_all_pmts and the app's ffprobe codec
+// option (-export_side_data film_grain) for each stream's probe, the other
+// streams discarded once probed, read to the end or to the first read
+// error, where ffprobe stops too (its packets so far listed, exit code 0).
+// NVF_END when read, NVF_ABORTED, or NVF_ERROR (why) where FFmpeg here
+// might read it otherwise than the user's ffprobe: a demuxer other than the
+// one ffprobe named (`format_name`), or a codec without a parser and decoder
+// here. `k` keeps the read's FFmpeg logs to itself, as a preview's.
+int read_packets(KeyframeDecode &k, const char *path, const char *format_name, StopCall stop, PacketSink sink,
+                 void *context, std::string &why) {
+    k.input = g_demux.avformat_alloc_context();
+    k.packet = g_av.av_packet_alloc();
+    if (!k.input || !k.packet) {
+        why = "out of memory";
+        return NVF_ERROR;
+    }
+    k.input->interrupt_callback = {stop, context};
+    AVDictionary *format_options = nullptr;
+    g_av.av_dict_set(&format_options, "scan_all_pmts", "1", 0);
+    int result = g_demux.avformat_open_input(&k.input, path, nullptr, &format_options);
+    g_av.av_dict_free(&format_options);
+    if (result < 0) {
+        why = "the file could not be opened: " + av_error(result);
+        return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
+    }
+    if (strcmp(k.input->iformat->name, format_name) != 0) {
+        why = std::string("FFmpeg here reads it as ") + k.input->iformat->name + ", ffprobe as " + format_name;
+        return NVF_ERROR;
+    }
+    std::vector<AVDictionary *> probe(k.input->nb_streams, nullptr);
+    for (AVDictionary *&options : probe) g_av.av_dict_set(&options, "export_side_data", "film_grain", 0);
+    result = g_demux.avformat_find_stream_info(k.input, probe.data());
+    for (AVDictionary *&options : probe) g_av.av_dict_free(&options);
+    if (result < 0) {
+        why = "its streams could not be probed: " + av_error(result);
+        return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
+    }
+    int index = -1;
+    for (unsigned i = 0; i < k.input->nb_streams; i++) {
+        if (index < 0 && k.input->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+            index = static_cast<int>(i);  // `v:0`: attached pictures too
+        } else {
+            k.input->streams[i]->discard = AVDISCARD_ALL;
+        }
+    }
+    if (index < 0) {
+        why = "it has no video stream";
+        return NVF_ERROR;
+    }
+    const AVStream *stream = k.input->streams[index];
+    if (!packets_codec(stream->codecpar->codec_id)) {
+        why = "FFmpeg here has no parser for its codec (FFmpeg's codec id " +
+              std::to_string(static_cast<int>(stream->codecpar->codec_id)) + ")";
+        return NVF_ERROR;
+    }
+    constexpr size_t batch_size = 4096;
+    std::vector<PacketFacts> batch;
+    batch.reserve(batch_size);
+    const auto hand_over = [&] {
+        const bool more = sink(context, batch.data(), static_cast<int>(batch.size()), stream->time_base.num,
+                               stream->time_base.den) == 0;
+        batch.clear();
+        return more;
+    };
+    while (true) {
+        if (stop(context)) return NVF_ABORTED;
+        result = g_demux.av_read_frame(k.input, k.packet);
+        if (result < 0) {
+            if (result == AVERROR_EXIT || stop(context)) return NVF_ABORTED;
+            break;  // the end, or a read error
+        }
+        if (k.packet->stream_index == index) {
+            batch.push_back({k.packet->pts, k.packet->dts, k.packet->duration, k.packet->pos, k.packet->size,
+                             (k.packet->flags & AV_PKT_FLAG_KEY) ? 1 : 0});
+        }
+        g_av.av_packet_unref(k.packet);
+        if (batch.size() == batch_size && !hand_over()) return NVF_ABORTED;
+    }
+    if (!batch.empty() && !hand_over()) return NVF_ABORTED;
+    return NVF_END;
+}
+
+NVF_API int nvf_read_packets(const char *path, const char *format_name, StopCall stop, PacketSink sink,
+                             void *context, char *error, int error_size) {
+    {
+        std::lock_guard<std::mutex> lock(g_libraries_lock);
+        if (!g_demux_ready) {
+            copy_text(error, error_size, g_demux_error);
+            return NVF_ERROR;
+        }
+    }
+    std::string why;
+    int result;
+    {
+        KeyframeDecode k;
+        result = read_packets(k, path, format_name, stop, sink, context, why);
+    }
+    copy_text(error, error_size, why);
+    return result;
+}
+
 // nvf_open's and, on a Mac, nvf_open_videotoolbox's: the decoder of a
 // video, by libavcodec, dav1d or splot in software, or by libavcodec with
 // VideoToolbox.

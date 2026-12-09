@@ -1,6 +1,8 @@
 #include "vml/bitrate.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
 #include <deque>
 #include <memory>
@@ -8,12 +10,14 @@
 #include <numeric>
 #include <utility>
 
+#include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/av2_stream.h"
 #include "vml/difference.h"
 #include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
+#include "vml/gpu_frames.h"
 #include "vml/number_format.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
@@ -596,7 +600,75 @@ BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
     return data;
 }
 
+// A time as ffprobe's print_time prints it: `ts` in time_base_num /
+// time_base_den seconds, as "%f" gives it in the C locale; N/A for none,
+// and for a duration of 0.
+void append_ffprobe_time(std::string& line, long long ts, int time_base_num, int time_base_den, bool is_duration) {
+    if ((!is_duration && ts == no_timestamp) || (is_duration && ts == 0)) {
+        line += "N/A";
+        return;
+    }
+    // av_q2d's division, then the product, as ffprobe works it out
+    const double seconds =
+        static_cast<double>(ts) * (static_cast<double>(time_base_num) / static_cast<double>(time_base_den));
+    std::array<char, 512> text{};  // room for any double's 6 decimals
+    const std::to_chars_result written =
+        std::to_chars(text.data(), text.data() + text.size(), seconds, std::chars_format::fixed, 6);
+    line.append(text.data(), written.ptr);
+}
+
+// The packets read in this process (software_read_packets), each put in the
+// line ffprobe prints for it and read as its lines are. Nothing where the
+// read is left to ffprobe.
+std::optional<BitrateData> bitrate_read_here(const VideoInfo& info, const CancelToken& cancel,
+                                             const std::function<void(long long, long long)>& on_progress) {
+    PacketList packets(info.fps, info.timed_raw);
+    const long long total = std::max(1LL, info.estimated_frame_count());
+    std::string line;
+    const auto sink = [&](const PacketFacts* batch, int count, int time_base_num, int time_base_den) {
+        for (int i = 0; i < count; i++) {
+            packets.add(ffprobe_packet_line(batch[i], time_base_num, time_base_den, line));
+            if (on_progress && packets.size() % 500 == 0) {
+                on_progress(static_cast<long long>(packets.size()), total);
+            }
+        }
+        return true;
+    };
+    std::string why;
+    switch (software_read_packets(info.path, info.format_name, [&cancel] { return cancel.cancelled(); }, sink,
+                                  why)) {
+    case PacketsRead::read:
+        break;
+    case PacketsRead::stopped:
+        cancel.throw_if_cancelled();
+        [[fallthrough]];
+    case PacketsRead::refused:
+        app_log::Logger("vml.bitrate")
+            .info(platform::path_text(info.path.filename()) + ": its packets read by ffprobe: " + why);
+        return std::nullopt;
+    }
+    BitrateData data = packets.finish(info.path);
+    if (on_progress) {
+        on_progress(data.frame_count(), total);
+    }
+    return data;
+}
+
 }  // namespace
+
+const std::string& ffprobe_packet_line(const PacketFacts& packet, int time_base_num, int time_base_den,
+                                       std::string& line) {
+    line.assign("pts_time=");
+    append_ffprobe_time(line, packet.pts, time_base_num, time_base_den, false);
+    line += "|dts_time=";
+    append_ffprobe_time(line, packet.dts, time_base_num, time_base_den, false);
+    line += "|duration_time=";
+    append_ffprobe_time(line, packet.duration, time_base_num, time_base_den, true);
+    line += "|size=" + std::to_string(packet.size);
+    line += "|pos=" + (packet.pos == -1 ? std::string("N/A") : std::to_string(packet.pos));
+    line += packet.key ? "|flags=K__" : "|flags=___";
+    return line;
+}
 
 BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& info, const CancelToken& cancel,
                                   const std::function<void(long long, long long)>& on_progress,
@@ -608,6 +680,11 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
     cancel.throw_if_cancelled();
     if (info.codec_name == "av2") {
         return av2_bitrate(info, cancel, on_progress);
+    }
+    if (read_intervals.empty() && info.probe_options().empty()) {
+        if (std::optional<BitrateData> data = bitrate_read_here(info, cancel, on_progress)) {
+            return std::move(*data);
+        }
     }
     // ffprobe's complaints, read as they come, the last 200 lines kept: a
     // damaged file can report one for every packet.

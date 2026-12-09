@@ -300,6 +300,36 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
                                     const std::function<unsigned char*(int, int, std::string_view)>& target,
                                     std::string& why);
 
+// One packet as software_read_packets gives it: `ffprobe -show_packets`'
+// facts of it, its times in its stream's time base (no_timestamp where it
+// has none), its place in the file (-1 where unknown), its size, and
+// whether it is a keyframe's (native/software_frames.cpp's PacketFacts).
+struct PacketFacts {
+    long long pts = 0, dts = 0, duration = 0, pos = -1;
+    int size = 0, key = 0;
+};
+static_assert(sizeof(PacketFacts) == 40, "PacketFacts as the software decoder lays it out");
+inline constexpr long long no_timestamp = INT64_MIN;  // FFmpeg's AV_NOPTS_VALUE
+
+// How software_read_packets went: every packet given; left to ffprobe (why
+// says why); stopped by `stop` or by `sink`.
+enum class PacketsRead { read, refused, stopped };
+
+// The packets of `path`'s first video stream as `ffprobe -select_streams
+// v:0 -show_packets` lists them (the app's ffprobe options, no input
+// options), read in this process by the software decoder's libavformat:
+// no program started, no text. `sink` gets them in batches, in the file's
+// order, with their stream's time base (numerator, denominator); false
+// stops. `stop` is asked between packets. Refused where FFmpeg here might
+// read the file otherwise than ffprobe: `format_name` (ffprobe's name of
+// its format) not the demuxer here, a codec FFmpeg here has no parser for,
+// libavformat not bundled, or VML_SOFTWARE_DECODE set to ffmpeg
+// (nvf_read_packets in native/software_frames.cpp).
+PacketsRead software_read_packets(const std::filesystem::path& path, const std::string& format_name,
+                                  const std::function<bool()>& stop,
+                                  const std::function<bool(const PacketFacts*, int, int, int)>& sink,
+                                  std::string& why);
+
 // Whether `backend`'s decoder library is bundled and loads (the GPU is not
 // asked).
 bool decoder_available(std::string_view backend);

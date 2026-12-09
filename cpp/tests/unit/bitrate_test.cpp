@@ -16,6 +16,7 @@
 #include "reference.h"
 #include "test_videos.h"
 #include "vml/ffprobe.h"
+#include "vml/gpu_frames.h"
 #include "vml/platform/system.h"
 
 namespace vml {
@@ -248,6 +249,20 @@ TEST(Bitrate, SubtractsTwoGraphsFrameByFrameOrOverTime) {
     // No time in common: no difference anywhere
     const BitratePlot later = stepped({{5, 6, 1}});
     EXPECT_TRUE(std::ranges::all_of(step_difference_plot(a, later).values, [](float v) { return std::isnan(v); }));
+}
+
+// A packet read in this process is put in the line ffprobe prints for it
+// (print_time's seconds with 6 decimals, rounded; N/A for no time, a
+// duration of 0 and an unknown place), so it is read as ffprobe's lines are.
+TEST(Bitrate, PutsAPacketReadHereInFfprobesLine) {
+    std::string line;
+    EXPECT_EQ(ffprobe_packet_line({1001, 0, 1001, 4096, 52000, 1}, 1, 24000, line),
+              "pts_time=0.041708|dts_time=0.000000|duration_time=0.041708|size=52000|pos=4096|flags=K__");
+    EXPECT_EQ(ffprobe_packet_line({no_timestamp, -42, 0, -1, 7, 0}, 1, 1000, line),
+              "pts_time=N/A|dts_time=-0.042000|duration_time=N/A|size=7|pos=N/A|flags=___");
+    PacketList packets(24.0);
+    packets.add(ffprobe_packet_line({2002, 1001, 1001, 0, 900, 1}, 1, 24000, line));
+    EXPECT_EQ(packets.finish("v.mkv").times.front(), 0.083417);
 }
 
 }  // namespace

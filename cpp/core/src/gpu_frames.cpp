@@ -409,6 +409,7 @@ struct DecoderLibrary {
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
+            read_packets = optional_function<decltype(read_packets)>(library, "nvf_read_packets");
         }
         if (backend == intel_decoder || amd) {
             scale_note = library.function<decltype(scale_note)>("nvf_scale_note");
@@ -465,6 +466,11 @@ struct DecoderLibrary {
     int (*keyframe_luma)(const char* path, long long start_us, int (*stop)(void*),
                          unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
                          int error_size) = nullptr;
+    // A video's packets as ffprobe lists them (software_read_packets). Not in
+    // older builds.
+    int (*read_packets)(const char* path, const char* format_name, int (*stop)(void*),
+                        int (*sink)(void*, const PacketFacts*, int, int, int), void* context, char* error,
+                        int error_size) = nullptr;
     // Intel's and AMD's, which scale the pictures on the GPU when they can:
     // why they were scaled on the CPU instead.
     int (*scale_note)(void* decoder, char* out, int size) = nullptr;
@@ -1490,7 +1496,57 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
     }
 }
 
+// software_read_packets' callbacks, as the library calls them: no
+// exception may leave them (one stops the read, which ffprobe then does).
+struct PacketCalls {
+    const std::function<bool()>& stop;
+    const std::function<bool(const PacketFacts*, int, int, int)>& sink;
+};
+
+int packets_stop(void* context) {
+    try {
+        return static_cast<const PacketCalls*>(context)->stop() ? 1 : 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+int packets_sink(void* context, const PacketFacts* packets, int count, int time_base_num, int time_base_den) {
+    try {
+        return static_cast<const PacketCalls*>(context)->sink(packets, count, time_base_num, time_base_den) ? 0 : 1;
+    } catch (...) {
+        return 1;
+    }
+}
+
 }  // namespace
+
+PacketsRead software_read_packets(const std::filesystem::path& path, const std::string& format_name,
+                                  const std::function<bool()>& stop,
+                                  const std::function<bool(const PacketFacts*, int, int, int)>& sink,
+                                  std::string& why) {
+    const DecoderLibrary* library = keyframe_library(why);
+    if (library == nullptr) {
+        return PacketsRead::refused;
+    }
+    if (library->read_packets == nullptr) {
+        why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
+        return PacketsRead::refused;
+    }
+    PacketCalls calls{stop, sink};
+    std::array<char, 512> said{};
+    const int result = library->read_packets(platform::path_text(path).c_str(), format_name.c_str(), packets_stop,
+                                             packets_sink, &calls, said.data(), static_cast<int>(said.size()));
+    why = buffer_text(said.data(), said.size());
+    switch (result) {
+    case nvf_end:
+        return PacketsRead::read;
+    case nvf_aborted:
+        return PacketsRead::stopped;
+    default:
+        return PacketsRead::refused;
+    }
+}
 
 KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long start_us,
                                     const std::function<bool()>& stop,
