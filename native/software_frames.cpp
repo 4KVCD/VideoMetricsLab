@@ -1234,6 +1234,39 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
     return index;
 }
 
+// The next packet of stream `index` into k.packet, the other streams'
+// passed over, as ffmpeg.exe reads them. NVF_FRAME: one read; NVF_END: the
+// file ended; NVF_ABORTED; NVF_ERROR (why).
+int read_stream_packet(KeyframeDecode &k, int index, StopCall stop, void *context, std::string &why) {
+    while (true) {
+        if (stop(context)) return NVF_ABORTED;
+        const int result = g_demux.av_read_frame(k.input, k.packet);
+        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        if (result == AVERROR_EOF) return NVF_END;
+        if (result < 0) {
+            why = "reading it failed: " + av_error(result);
+            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
+        }
+        if (k.packet->stream_index == index) return NVF_FRAME;
+        g_av.av_packet_unref(k.packet);
+    }
+}
+
+// The packet just read noted: the first flagged as a keyframe's starts the
+// preview's errors (at_key_packet). False (why) where it is damaged and is
+// that keyframe's or one after it.
+bool note_key_packet(KeyframeDecode &k, std::string &why) {
+    if (!k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_KEY)) k.at_key_packet();
+    if (k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_CORRUPT)) {
+        why = "a packet of it is damaged";
+        return false;
+    }
+    return true;
+}
+
 // k's decoder of `codec` (null: FFmpeg has none) for `stream`, not yet
 // opened: the stream's parameters given, its errors the preview's, its
 // times in the stream's time base; k's packet and frame too.
@@ -1456,36 +1489,19 @@ int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget 
         why = "out of memory";
         return NVF_ERROR;
     }
-    bool first = true;
     while (true) {
-        if (stop(context)) return NVF_ABORTED;
-        int result = g_demux.av_read_frame(k.input, k.packet);
-        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            continue;
-        }
-        const bool end = result == AVERROR_EOF;
-        if (result < 0 && !end) {
-            why = "reading it failed: " + av_error(result);
-            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
-        }
-        if (!end && k.packet->stream_index != index) {
-            g_av.av_packet_unref(k.packet);
-            continue;
-        }
+        const int read = read_stream_packet(k, index, stop, context, why);
+        if (read < 0) return read;
+        const bool end = read == NVF_END;
+        int result = 0;
         if (!end) {
-            if (first && (!(k.packet->flags & AV_PKT_FLAG_KEY) || !has_sequence_header(k.packet->data, k.packet->size))) {
-                g_av.av_packet_unref(k.packet);
+            // The first packet (none noted yet) must be a key frame's with its sequence header
+            if (!k.at_keyframe &&
+                (!(k.packet->flags & AV_PKT_FLAG_KEY) || !has_sequence_header(k.packet->data, k.packet->size))) {
                 why = "the seek did not land on a key frame with its sequence header";
                 return NVF_ERROR;
             }
-            if (first) k.at_key_packet();
-            first = false;
-            if (k.packet->flags & AV_PKT_FLAG_CORRUPT) {
-                g_av.av_packet_unref(k.packet);
-                why = "a packet of it is damaged";
-                return NVF_ERROR;
-            }
+            if (!note_key_packet(k, why)) return NVF_ERROR;
             Dav1dData data{};
             uint8_t *buffer = g_dav1d.data_create(&data, static_cast<size_t>(k.packet->size));
             if (!buffer) {
@@ -1543,26 +1559,10 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
     if (!open_keyframe_decoder(k, k.input->streams[index], why)) return NVF_ERROR;
     bool key_sent = false;  // the keyframe's packet has been given to the decoder
     while (true) {
-        if (stop(context)) return NVF_ABORTED;
-        int result = g_demux.av_read_frame(k.input, k.packet);
-        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            continue;
-        }
-        const bool end = result == AVERROR_EOF;
-        if (result < 0 && !end) {
-            why = "reading it failed: " + av_error(result);
-            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
-        }
-        if (!end && k.packet->stream_index != index) {
-            g_av.av_packet_unref(k.packet);
-            continue;
-        }
-        if (!end && !k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_KEY)) k.at_key_packet();
-        if (!end && k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_CORRUPT)) {
-            why = "a packet of it is damaged";
-            return NVF_ERROR;
-        }
+        const int read = read_stream_packet(k, index, stop, context, why);
+        if (read < 0) return read;
+        const bool end = read == NVF_END;
+        if (!end && !note_key_packet(k, why)) return NVF_ERROR;
         // A packet after the keyframe's, which was decoded with no error
         // reported: ffmpeg.exe counts what goes wrong from here (an HEVC
         // CRA's "Duplicate POC" once the pictures before it were skipped) and
@@ -1574,7 +1574,7 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
         // Every picture the decoder has is taken after each packet, so it
         // always takes the next one.
         const unsigned dropped = k.dropped_before_headers();
-        result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
+        int result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
         g_av.av_packet_unref(k.packet);
         if (result < 0 && result != AVERROR_EOF && result != AVERROR(EAGAIN) && k.past_keyframe) {
             continue;  // as ffmpeg.exe, which asks for no picture after a packet that failed
@@ -1778,27 +1778,11 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
     bool skipped = false;  // a picture may have been skipped
     std::optional<std::array<long long, 9>> filters;
     while (true) {
-        if (stop(context)) return NVF_ABORTED;
-        int result = g_demux.av_read_frame(k.input, k.packet);
-        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            continue;
-        }
-        const bool end = result == AVERROR_EOF;
-        if (result < 0 && !end) {
-            why = "reading it failed: " + av_error(result);
-            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
-        }
-        if (!end && k.packet->stream_index != index) {
-            g_av.av_packet_unref(k.packet);
-            continue;
-        }
+        const int read = read_stream_packet(k, index, stop, context, why);
+        if (read < 0) return read;
+        const bool end = read == NVF_END;
         if (!end) {
-            if (!k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_KEY)) k.at_key_packet();
-            if (k.at_keyframe && (k.packet->flags & AV_PKT_FLAG_CORRUPT)) {
-                why = "a packet of it is damaged";
-                return NVF_ERROR;
-            }
+            if (!note_key_packet(k, why)) return NVF_ERROR;
             const long long dts = k.packet->dts;
             if (jumps_matter && dts != AV_NOPTS_VALUE) {
                 if (last_dts != AV_NOPTS_VALUE &&
@@ -1819,7 +1803,7 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
             skipped = skipped || skipping;
         }
         const unsigned dropped = k.dropped_before_headers();
-        result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
+        int result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
         g_av.av_packet_unref(k.packet);
         if (result < 0 && result != AVERROR_EOF) {
             if (const std::optional<std::string> failed = k.failure()) {
