@@ -1007,6 +1007,7 @@ void MainWindow::stop_background_reads() {
         batch.reads->cancel();
     }
     tasks_.cancel_all();  // the saved scores' lookups
+    bars_ahead_.cancel();
 }
 
 void MainWindow::start_media_probe(const std::vector<std::filesystem::path>& paths) {
@@ -1091,8 +1092,7 @@ void MainWindow::detect_bars_ahead() {
     // The videos a run would detect black bars in: each test video whose
     // Black bars are Auto, and the reference where any video's (or the
     // Options' default) detect them. Black bars Off or set by hand detect
-    // nothing. A run finds the answer kept (detect_crop), or waits for the
-    // detection under way rather than making its own.
+    // nothing.
     if (tools_status_.ffmpeg.path.empty()) {
         return;  // no FFmpeg found: a run cannot start either
     }
@@ -1108,20 +1108,7 @@ void MainWindow::detect_bars_ahead() {
     if (reference_wanted && rows_.reference()) {
         wanted.insert(wanted.begin(), *rows_.reference());
     }
-    for (const VideoInfo& info : wanted) {
-        if (info.scaled_to || kept_crop_answer(info) || !bars_asked_.insert(info.path).second) {
-            continue;  // (a video whose size changes keeps no answer: detected by its run)
-        }
-        tasks_.run(bars_pool_, TaskPool::When::later,
-                   [ffmpeg = tools_status_.ffmpeg.path, info, scale = default_options_.scale_algorithm](
-                       const BackgroundTasks::Post&, const CancelToken& cancel) {
-                       try {
-                           detect_crop(ffmpeg, info, cancel, std::nullopt, scale);  // kept for the run
-                       } catch (const std::exception&) {
-                           // (logged by detect_crop; the run detects it again and says why it failed)
-                       }
-                   });
-    }
+    bars_ahead_.detect(tools_status_.ffmpeg.path, wanted, default_options_.scale_algorithm);
 }
 
 void MainWindow::on_rate_estimated(const RateEstimated& estimated) {

@@ -494,7 +494,8 @@ void MainWindow::close_when_idle() {
 }
 
 bool MainWindow::working() const {
-    return !read_batches_.empty() || tasks_.busy() || frame_compare_panel_->busy() || bitrate_panel_->busy();
+    return !read_batches_.empty() || tasks_.busy() || bars_ahead_.busy() || frame_compare_panel_->busy() ||
+           bitrate_panel_->busy();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

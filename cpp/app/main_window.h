@@ -38,6 +38,7 @@
 #include <variant>
 #include <vector>
 
+#include "black_bars_ahead.h"
 #include "callout.h"
 #include "waiting_note.h"
 #include "dialogs.h"
@@ -1279,10 +1280,7 @@ private:
     // its checks, so a check still queued never runs and one under way ends
     // its FFmpeg, rather than the pool running them to the end as it goes.
     TaskPool alignment_pool_{1};
-    // The black-bar detections started ahead (detect_bars_ahead), one video at a time
-    // (each decodes several previews at once), and the files they were started for.
-    TaskPool bars_pool_{1};
-    std::set<std::filesystem::path> bars_asked_;
+    BlackBarsAhead bars_ahead_;  // the detections detect_bars_ahead starts
     // Last, so that it goes first: no read's or lookup's answer reaches a
     // window being destroyed.
     BackgroundTasks tasks_;

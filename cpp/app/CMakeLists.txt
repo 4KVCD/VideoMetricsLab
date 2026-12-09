@@ -13,6 +13,7 @@ add_library(vml_app STATIC
     app_dialog.cpp
     background_tasks.cpp
     bd_rate_panel.cpp
+    black_bars_ahead.cpp
     bitrate_panel.cpp
     chart.cpp
     chevron_icons.cpp
