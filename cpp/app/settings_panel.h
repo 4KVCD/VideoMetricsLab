@@ -431,8 +431,10 @@ private:
     // Applies at once what changed since `before` and is not the window's
     // alone: the theme.
     void apply_global_changes(const Settings& before);
-    // Lets the user pick a folder for `edit`, and saves it.
-    void pick_directory(const QString& title, QLineEdit* edit);
+    // Lets the user pick a folder for `edit`, and saves it; a programs'
+    // folder (`programs`: FFmpeg's) kept as picked, through any link
+    // (Dialogs::choose_program_folder).
+    void pick_directory(const QString& title, QLineEdit* edit, bool programs = false);
     // Exported graphs' colour buttons: each shows the colour exports use
     // now, and its value when one is chosen.
     void show_export_colors();

@@ -401,6 +401,8 @@ std::vector<unsigned> gpu_vendor_ids() {
 
 bool lists_gpus() { return true; }
 
+bool file_pickers_keep_links() { return false; }
+
 namespace {
 
 // A driver version as Windows shows it ("32.0.15.9692"), from the four

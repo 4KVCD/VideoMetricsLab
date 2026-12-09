@@ -267,7 +267,8 @@ void FfmpegPresence::hide_banner() {
 
 bool FfmpegPresence::locate() {
     // Asks for ffmpeg.exe itself, not its folder, which a file picker makes
-    // clearer; then looks for ffprobe beside it.
+    // clearer; then looks for ffprobe beside it. The folder kept is the one
+    // picked, through any link (open_program_at).
 #ifdef _WIN32
     const QString ffmpeg_exe = "ffmpeg.exe";
     const QString ffprobe_exe = "ffprobe.exe";
@@ -275,7 +276,7 @@ bool FfmpegPresence::locate() {
     const QString ffmpeg_exe = "ffmpeg";
     const QString ffprobe_exe = "ffprobe";
 #endif
-    const QString chosen = window_.dialogs.open_file_at(
+    const QString chosen = window_.dialogs.open_program_at(
         app::tr("Select {ffmpeg_exe}", {{"ffmpeg_exe", ffmpeg_exe}}), QString(),
         app::tr("{ffmpeg_exe} ({ffmpeg_exe});;All files (*)", {{"ffmpeg_exe", ffmpeg_exe}}));
     if (chosen.isEmpty()) {
@@ -288,7 +289,7 @@ bool FfmpegPresence::locate() {
         open_setup(app::tr("{ffprobe_exe} wasn't found next to {ffmpeg_exe}.\n\nVideoMetricsLab needs both. "
                            "Select {ffprobe_exe} as well (it normally ships in the same folder).",
                            {{"ffprobe_exe", ffprobe_exe}, {"ffmpeg_exe", ffmpeg_exe}}));
-        const QString probe_chosen = window_.dialogs.open_file_at(
+        const QString probe_chosen = window_.dialogs.open_program_at(
             app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),
             app::tr("{ffprobe_exe} ({ffprobe_exe});;All files (*)", {{"ffprobe_exe", ffprobe_exe}}));
         if (probe_chosen.isEmpty()) {

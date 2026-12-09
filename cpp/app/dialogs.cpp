@@ -113,6 +113,15 @@ std::optional<CloseAnswer> ask_close_during_run(QWidget* parent) {
     return CloseAnswer{answer.checked};
 }
 
+// The file dialogs' options that keep a picked path as picked, through any
+// link, where the system's picker needs telling
+// (platform::file_pickers_keep_links: Qt's macOS panel sets NSOpenPanel's
+// resolvesAliases from DontResolveSymlinks).
+QFileDialog::Options keeping_links() {
+    return platform::file_pickers_keep_links() ? QFileDialog::Options(QFileDialog::DontResolveSymlinks)
+                                               : QFileDialog::Options();
+}
+
 }  // namespace
 
 QString save_dialog_start(const QString& suggested, const QString& folder) {
@@ -177,6 +186,12 @@ Dialogs standard_dialogs(QWidget* parent, std::function<std::string()> export_di
     };
     dialogs.choose_folder = [parent](const QString& title, const QString& start) {
         return QFileDialog::getExistingDirectory(parent, title, start);
+    };
+    dialogs.open_program_at = [parent](const QString& title, const QString& start, const QString& filter) {
+        return QFileDialog::getOpenFileName(parent, title, start, filter, nullptr, keeping_links());
+    };
+    dialogs.choose_program_folder = [parent](const QString& title, const QString& start) {
+        return QFileDialog::getExistingDirectory(parent, title, start, QFileDialog::ShowDirsOnly | keeping_links());
     };
     dialogs.ask_film_grain = [parent](const QStringList& videos) { return ask_film_grain(parent, videos); };
     dialogs.ask_frame_rate = [parent](const QString& video, double reference_fps, int others) {

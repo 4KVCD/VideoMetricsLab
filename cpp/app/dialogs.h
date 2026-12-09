@@ -58,6 +58,12 @@ struct Dialogs {
     std::function<QString(const QString& title, const QString& suggested, const QString& filter)> save_file;
     // A folder, the dialog opening at `start` (none: wherever it opens).
     std::function<QString(const QString& title, const QString& start)> choose_folder;
+    // open_file_at and choose_folder for a program and its folder (FFmpeg's),
+    // the path kept as picked, through any link: a link to a program
+    // (Homebrew's /opt/homebrew/bin/ffmpeg) is not replaced by the file it
+    // points to, whose versioned folder goes with the next upgrade.
+    std::function<QString(const QString& title, const QString& start, const QString& filter)> open_program_at;
+    std::function<QString(const QString& title, const QString& start)> choose_program_folder;
     // Whether the `videos` named, which have film grain and no choice for it
     // yet, are scored with it or without: nothing for Cancel.
     std::function<std::optional<FilmGrainAnswer>(const QStringList& videos)> ask_film_grain;

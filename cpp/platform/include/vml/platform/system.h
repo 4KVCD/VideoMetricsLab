@@ -198,6 +198,12 @@ std::vector<unsigned> gpu_vendor_ids();
 // Whether this system lists its GPUs in gpu_vendor_ids: Windows does; on
 // macOS and Linux the list is empty whatever GPU there is.
 bool lists_gpus();
+// Whether a file picker is told to keep a path picked through a link as
+// picked: macOS's panel (and Qt's own on Linux) otherwise gives the file the
+// link points to. Not on Windows, where being told would make a picked .lnk
+// shortcut come back as the shortcut itself, and a path through a junction
+// is kept as picked anyway.
+bool file_pickers_keep_links();
 // DirectX's number for the GPU that Video Compare decodes and draws on: 0,
 // the first, unless VML_GPU_VENDOR names another maker's; nothing when it
 // names a maker with no GPU here (as with no GPU, none to draw on).

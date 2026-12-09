@@ -250,7 +250,10 @@ QGroupBox* SettingsPanel::build_ffmpeg_box() {
     connect(ffmpeg_edit, &QLineEdit::editingFinished, this, [this] { on_edited(); });
     auto* browse_ffmpeg = new QPushButton(app::tr("Browse"));
     connect(browse_ffmpeg, &QPushButton::clicked, this,
-            [this] { pick_directory(app::with_program_names(app::tr("Select the folder containing ffmpeg.exe")), ffmpeg_edit); });
+            [this] {
+                pick_directory(app::with_program_names(app::tr("Select the folder containing ffmpeg.exe")), ffmpeg_edit,
+                               true);
+            });
     auto* ffmpeg_row = new QHBoxLayout;
     ffmpeg_row->addWidget(ffmpeg_edit, 1);
     ffmpeg_row->addWidget(browse_ffmpeg);
@@ -2033,8 +2036,8 @@ void SettingsPanel::choose_export_color(QPushButton* button, const QString& titl
     on_edited();
 }
 
-void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit) {
-    const QString directory = dialogs_.choose_folder(title, edit->text());
+void SettingsPanel::pick_directory(const QString& title, QLineEdit* edit, bool programs) {
+    const QString directory = (programs ? dialogs_.choose_program_folder : dialogs_.choose_folder)(title, edit->text());
     if (!directory.isEmpty()) {
         edit->setText(directory);
         on_edited();

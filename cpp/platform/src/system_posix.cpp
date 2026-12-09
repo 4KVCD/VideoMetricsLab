@@ -235,6 +235,8 @@ std::string chip_name() {
 
 bool lists_gpus() { return false; }
 
+bool file_pickers_keep_links() { return true; }
+
 std::optional<unsigned> first_gpu_adapter() { return 0; }
 
 std::vector<GpuAdapter> gpu_adapters() { return {}; }
