@@ -38,7 +38,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 
 | Concern | Main files (`cpp/core/src` unless named) |
 | --- | --- |
-| Media metadata and geometry | `ffprobe.cpp`, `video.cpp`, `geometry.cpp`, `crop_detect.cpp`, `model_select.cpp` |
+| Media metadata and geometry | `ffprobe.cpp`, `video.cpp`, `geometry.cpp`, `crop_detect.cpp` (the black bars found), `crop_boxes.cpp` (their boxes' arithmetic), `model_select.cpp` |
 | Metric requests and planning | `analysis_request.cpp`, `options.cpp`, `job_runner.cpp` (`plan_tasks`, `run_jobs`, `JobScheduler`) |
 | FFmpeg's runs | `ffmpeg_run.cpp`, `ffmpeg_tools.cpp`, `hardware_decoding.cpp` |
 | What each GPU maker's decoder can do | `gpu_decoders.cpp`: one row per decoder, which features ask rather than compare a maker's name |

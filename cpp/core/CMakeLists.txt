@@ -16,6 +16,7 @@ add_library(vml_core
     src/colour.cpp
     src/content_alignment.cpp
     src/cpu_pair_scorer.cpp
+    src/crop_boxes.cpp
     src/crop_detect.cpp
     src/csv_rows.cpp
     src/cvvdp.cpp
