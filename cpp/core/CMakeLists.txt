@@ -75,6 +75,7 @@ add_library(vml_core
     src/packet_listing.cpp
     src/packet_reader.cpp
     src/pair_pass.cpp
+    src/pair_transport.cpp
     src/pass_clock.cpp
     src/perceptual.cpp
     src/perceptual_cpu.cpp
