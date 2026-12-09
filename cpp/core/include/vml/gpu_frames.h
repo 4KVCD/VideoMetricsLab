@@ -300,35 +300,59 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
                                     const std::function<unsigned char*(int, int, std::string_view)>& target,
                                     std::string& why);
 
-// One packet as software_read_packets gives it: `ffprobe -show_packets`'
-// facts of it, its times in its stream's time base (no_timestamp where it
-// has none), its place in the file (-1 where unknown), its size, and
-// whether it is a keyframe's (native/software_frames.cpp's PacketFacts).
+// One packet as software_list_packets gives it, as `ffprobe -show_packets`
+// lists it: its times in its stream's time base (no_timestamp where it has
+// none), its place in the file (-1 where unknown), its size, its flags
+// (packet_flag_*: ffprobe's K, D and C), its stream and that stream's time
+// base, and how many pieces of side data it carries (ffprobe lists them)
+// (native/software_frames.cpp's PacketFacts).
 struct PacketFacts {
     long long pts = 0, dts = 0, duration = 0, pos = -1;
-    int size = 0, key = 0;
+    int size = 0, flags = 0, stream_index = 0, time_base_num = 0, time_base_den = 1, side_data = 0;
 };
-static_assert(sizeof(PacketFacts) == 40, "PacketFacts as the software decoder lays it out");
+static_assert(sizeof(PacketFacts) == 56, "PacketFacts as the software decoder lays it out");
 inline constexpr long long no_timestamp = INT64_MIN;  // FFmpeg's AV_NOPTS_VALUE
+// FFmpeg's AV_PKT_FLAG_KEY, _CORRUPT and _DISCARD
+inline constexpr int packet_flag_key = 0x1, packet_flag_corrupt = 0x2, packet_flag_discard = 0x4;
 
-// How software_read_packets went: every packet given; left to ffprobe (why
+// The streams an ffprobe packet listing lists: every stream (no
+// -select_streams), `v:0` (the first video stream) or `V:0` (the first that
+// is not an attached picture such as cover art).
+enum class PacketStreams { all = 0, first_video = 1, first_video_not_picture = 2 };
+
+// An ffprobe packet listing's options as the software decoder takes them
+// (packet_query in packet_listing.h; native/software_frames.cpp's
+// PacketQuery): its streams, -probesize 32 -analyzeduration 0 where not
+// `analysed`, -export_side_data film_grain, and its -read_intervals
+// interval as ffprobe keeps it: a start in microseconds, an end in
+// microseconds or (end_is_packets) packets, counted from the first packet
+// read where end_is_offset.
+struct PacketQuery {
+    int size = sizeof(PacketQuery);
+    int streams = 0, analysed = 1, export_film_grain = 1;
+    int has_start = 0, has_end = 0, end_is_offset = 0, end_is_packets = 0;
+    long long start = 0, end = 0;
+};
+static_assert(sizeof(PacketQuery) == 48, "PacketQuery as the software decoder lays it out");
+
+// How software_list_packets went: every packet given; left to ffprobe (why
 // says why); stopped by `stop` or by `sink`.
 enum class PacketsRead { read, refused, stopped };
 
-// The packets of `path`'s first video stream as `ffprobe -select_streams
-// v:0 -show_packets` lists them (the app's ffprobe options, no input
-// options), read in this process by the software decoder's libavformat:
-// no program started, no text. `sink` gets them in batches, in the file's
-// order, with their stream's time base (numerator, denominator); false
-// stops. `stop` is asked between packets. Refused where FFmpeg here might
-// read the file otherwise than ffprobe: `format_name` (ffprobe's name of
-// its format) not the demuxer here, a codec FFmpeg here has no parser for,
-// libavformat not bundled, or VML_SOFTWARE_DECODE set to ffmpeg
-// (nvf_read_packets in native/software_frames.cpp).
-PacketsRead software_read_packets(const std::filesystem::path& path, const std::string& format_name,
-                                  const std::function<bool()>& stop,
-                                  const std::function<bool(const PacketFacts*, int, int, int)>& sink,
-                                  std::string& why);
+// The packets an ffprobe packet listing with `query`'s options lists for
+// `path`, read in this process by the software decoder's libavformat as
+// fftools/ffprobe.c reads them: no program started, no text. `sink` gets
+// them in batches, in the file's order; false stops. `stop` is asked
+// between packets. Refused where ffprobe would fail (it is asked then, for
+// its own error) or where FFmpeg here might read the file otherwise:
+// `format_name` (ffprobe's name of its format; empty: not known, then
+// Matroska, MP4 and MPEG-TS only) not the demuxer here, a stream FFmpeg
+// here has no parser for, every stream or a seek asked of a file other
+// than Matroska or MP4, libavformat not bundled, or VML_SOFTWARE_DECODE
+// set to ffmpeg (nvf_list_packets in native/software_frames.cpp).
+PacketsRead software_list_packets(const std::filesystem::path& path, const std::string& format_name,
+                                  const PacketQuery& query, const std::function<bool()>& stop,
+                                  const std::function<bool(const PacketFacts*, int)>& sink, std::string& why);
 
 // Whether `backend`'s decoder library is bundled and loads (the GPU is not
 // asked).

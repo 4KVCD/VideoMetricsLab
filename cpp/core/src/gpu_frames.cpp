@@ -39,6 +39,7 @@
 #include "vml/hevc.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
+#include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/process.h"
@@ -409,7 +410,7 @@ struct DecoderLibrary {
             slot_planes = library.function<decltype(slot_planes)>("nvf_slot_planes");
             set_demuxer = optional_function<decltype(set_demuxer)>(library, "nvf_set_demuxer");
             keyframe_luma = optional_function<decltype(keyframe_luma)>(library, "nvf_keyframe_luma");
-            read_packets = optional_function<decltype(read_packets)>(library, "nvf_read_packets");
+            list_packets = optional_function<decltype(list_packets)>(library, "nvf_list_packets");
         }
         if (backend == intel_decoder || amd) {
             scale_note = library.function<decltype(scale_note)>("nvf_scale_note");
@@ -466,10 +467,10 @@ struct DecoderLibrary {
     int (*keyframe_luma)(const char* path, long long start_us, int (*stop)(void*),
                          unsigned char* (*target)(void*, int, int, const char*), void* context, char* error,
                          int error_size) = nullptr;
-    // A video's packets as ffprobe lists them (software_read_packets). Not in
+    // A video's packets as ffprobe lists them (software_list_packets). Not in
     // older builds.
-    int (*read_packets)(const char* path, const char* format_name, int (*stop)(void*),
-                        int (*sink)(void*, const PacketFacts*, int, int, int), void* context, char* error,
+    int (*list_packets)(const char* path, const char* format_name, const PacketQuery* query, int (*stop)(void*),
+                        int (*sink)(void*, const PacketFacts*, int), void* context, char* error,
                         int error_size) = nullptr;
     // Intel's and AMD's, which scale the pictures on the GPU when they can:
     // why they were scaled on the CPU instead.
@@ -1496,11 +1497,11 @@ unsigned char* keyframe_target(void* context, int width, int height, const char*
     }
 }
 
-// software_read_packets' callbacks, as the library calls them: no
+// software_list_packets' callbacks, as the library calls them: no
 // exception may leave them (one stops the read, which ffprobe then does).
 struct PacketCalls {
     const std::function<bool()>& stop;
-    const std::function<bool(const PacketFacts*, int, int, int)>& sink;
+    const std::function<bool(const PacketFacts*, int)>& sink;
 };
 
 int packets_stop(void* context) {
@@ -1511,9 +1512,9 @@ int packets_stop(void* context) {
     }
 }
 
-int packets_sink(void* context, const PacketFacts* packets, int count, int time_base_num, int time_base_den) {
+int packets_sink(void* context, const PacketFacts* packets, int count) {
     try {
-        return static_cast<const PacketCalls*>(context)->sink(packets, count, time_base_num, time_base_den) ? 0 : 1;
+        return static_cast<const PacketCalls*>(context)->sink(packets, count) ? 0 : 1;
     } catch (...) {
         return 1;
     }
@@ -1521,22 +1522,22 @@ int packets_sink(void* context, const PacketFacts* packets, int count, int time_
 
 }  // namespace
 
-PacketsRead software_read_packets(const std::filesystem::path& path, const std::string& format_name,
-                                  const std::function<bool()>& stop,
-                                  const std::function<bool(const PacketFacts*, int, int, int)>& sink,
-                                  std::string& why) {
+PacketsRead software_list_packets(const std::filesystem::path& path, const std::string& format_name,
+                                  const PacketQuery& query, const std::function<bool()>& stop,
+                                  const std::function<bool(const PacketFacts*, int)>& sink, std::string& why) {
     const DecoderLibrary* library = keyframe_library(why);
     if (library == nullptr) {
         return PacketsRead::refused;
     }
-    if (library->read_packets == nullptr) {
+    if (library->list_packets == nullptr) {
         why = "the software decoder is out of date: build it again (scripts/build_gpu_frames.ps1)";
         return PacketsRead::refused;
     }
     PacketCalls calls{stop, sink};
     std::array<char, 512> said{};
-    const int result = library->read_packets(platform::path_text(path).c_str(), format_name.c_str(), packets_stop,
-                                             packets_sink, &calls, said.data(), static_cast<int>(said.size()));
+    const int result =
+        library->list_packets(platform::path_text(path).c_str(), format_name.c_str(), &query, packets_stop,
+                              packets_sink, &calls, said.data(), static_cast<int>(said.size()));
     why = buffer_text(said.data(), said.size());
     switch (result) {
     case nvf_end:
@@ -1848,20 +1849,35 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
               : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
                                          "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
                                          "framecrc", "-"};
-    std::optional<platform::ProcessOutput> output;
-    try {
-        platform::ProcessOutput read = platform::run_program(command, std::chrono::seconds(20), {}, stop);
-        if (!read.timed_out && !read.stopped) {
-            output = std::move(read);
+    // ffprobe's listing in this process where FFmpeg here reads the file as it does (list_packets_here)
+    std::optional<std::string> listed;
+    if (probe) {
+        PacketListing listing;
+        listing.film_grain_option = false;
+        listing.read_intervals = "%+#240";
+        listing.entries = {"pts"};
+        listed = packets_listed_here(file, {}, listing, [&stop] { return stop && stop(); });
+        if (!listed && stop && stop()) {
+            return false;  // stopped: no answer
         }
-    } catch (const platform::ProcessError&) {
-        // not started: no answer
     }
-    if (!output || output->exit_code != 0) {
-        return false;  // no answer: asked again next time, not remembered as one
+    if (!listed) {
+        std::optional<platform::ProcessOutput> output;
+        try {
+            platform::ProcessOutput read = platform::run_program(command, std::chrono::seconds(20), {}, stop);
+            if (!read.timed_out && !read.stopped) {
+                output = std::move(read);
+            }
+        } catch (const platform::ProcessError&) {
+            // not started: no answer
+        }
+        if (!output || output->exit_code != 0) {
+            return false;  // no answer: asked again next time, not remembered as one
+        }
+        listed = std::move(output->standard_output);
     }
     std::vector<long long> times;
-    std::istringstream lines(output->standard_output);
+    std::istringstream lines(*listed);
     for (std::string line; std::getline(lines, line);) {
         if (!probe) {
             if (line.starts_with("#")) {

@@ -25,6 +25,7 @@
 #include "vml/ffmpeg_log.h"
 #include "vml/matroska.h"
 #include "vml/number_format.h"
+#include "vml/packet_listing.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -638,6 +639,21 @@ std::string run_ffprobe(const std::vector<std::string>& command, const std::file
     return output.standard_output;
 }
 
+// The text of the packet listing `command` asks ffprobe for (`listing`: its
+// options), listed in this process where FFmpeg here reads the file as
+// ffprobe does (packets_listed_here; `format_name`: ffprobe's name of its
+// format, empty where not known), else by ffprobe (run_ffprobe).
+std::string listed_packets_text(const PacketListing& listing, const std::vector<std::string>& command,
+                                const std::filesystem::path& path, const std::string& format_name,
+                                std::chrono::seconds limit, const CancelToken& cancel) {
+    if (std::optional<std::string> listed =
+            packets_listed_here(path, format_name, listing, [&cancel] { return cancel.cancelled(); })) {
+        return std::move(*listed);
+    }
+    cancel.throw_if_cancelled();
+    return run_ffprobe(command, path, limit, cancel);
+}
+
 // The packets of the file's first seconds (packet_sample_seconds of a file
 // of `bits_per_second`), for the rates of the streams that state none (Opus
 // and subtitles in Matroska) and the container's own share: the whole file
@@ -646,20 +662,26 @@ std::string run_ffprobe(const std::vector<std::string>& command, const std::file
 // most of it). A start that is not typical of the film is a few percent off
 // its average (audio 108.7 against 112.9 kb/s), under 1 % of the video's
 // rate. None where they cannot be read.
-std::optional<PacketSample> sampled_packets(const std::filesystem::path& path, long long bits_per_second,
-                                            const std::string& ffprobe, const CancelToken& cancel) {
+std::optional<PacketSample> sampled_packets(const std::filesystem::path& path, const std::string& format_name,
+                                            long long bits_per_second, const std::string& ffprobe,
+                                            const CancelToken& cancel) {
     const int seconds = packet_sample_seconds(bits_per_second);
     // Without the stream analysis first; with it where that reads nothing
     for (const bool analysed : {false, true}) {
+        PacketListing listing;
+        listing.streams = PacketStreams::all;
+        listing.analysed = analysed;
+        listing.read_intervals = "%+" + std::to_string(seconds);
+        listing.entries = {"stream_index", "size", "pos"};
         std::vector<std::string> command = ffprobe_command_start(ffprobe);
         if (!analysed) {
             append(command, no_stream_analysis());
         }
-        command.insert(command.end(), {"-read_intervals", "%+" + std::to_string(seconds), "-show_entries",
+        command.insert(command.end(), {"-read_intervals", listing.read_intervals, "-show_entries",
                                        "packet=stream_index,size,pos", "-of", "csv=p=0", text(path)});
         try {
-            PacketSample sample =
-                packet_sample_from_csv(run_ffprobe(command, path, std::chrono::seconds(60), cancel), seconds);
+            PacketSample sample = packet_sample_from_csv(
+                listed_packets_text(listing, command, path, format_name, std::chrono::seconds(60), cancel), seconds);
             if (!sample.bytes.empty()) {
                 return sample;
             }
@@ -750,6 +772,16 @@ bool reorders_pictures(std::string_view probe_json) {
     return video != nullptr && integer_member(*video, "has_b_frames") > 0;
 }
 
+// The listing of the first video stream's first packets (stamps_judged), as
+// first_timestamps and first_shown_lead_in ask ffprobe for it, with `entry`.
+PacketListing first_packets(const char* entry = "pts") {
+    PacketListing listing;
+    listing.streams = PacketStreams::first_video;
+    listing.read_intervals = stamps_judged;
+    listing.entries = {entry};
+    return listing;
+}
+
 // The first packets' or pictures' timestamps (`entry`: packet=pts or
 // frame=pts); nothing when ffprobe cannot list them.
 std::optional<std::vector<long long>> first_timestamps(const VideoInfo& info, const char* entry,
@@ -759,6 +791,10 @@ std::optional<std::vector<long long>> first_timestamps(const VideoInfo& info, co
     command.insert(command.end(), {"-select_streams", "v:0", "-read_intervals", stamps_judged, "-show_entries", entry,
                                    "-of", "csv=p=0", text(info.path)});
     try {
+        if (std::string_view(entry) == "packet=pts") {
+            return listed_timestamps(listed_packets_text(first_packets(), command, info.path, info.format_name,
+                                                         std::chrono::seconds(30), cancel));
+        }
         return listed_timestamps(run_ffprobe(command, info.path, std::chrono::seconds(30), cancel));
     } catch (const ProbeError&) {
         return std::nullopt;
@@ -833,7 +869,8 @@ double first_shown_lead_in(const VideoInfo& info, const std::string& ffprobe, co
                                    "packet=pts_time", "-of", "csv=p=0", text(info.path)});
     std::optional<double> earliest;
     try {
-        earliest = earliest_listed_time(run_ffprobe(command, info.path, std::chrono::seconds(30), cancel));
+        earliest = earliest_listed_time(listed_packets_text(first_packets("pts_time"), command, info.path,
+                                                            info.format_name, std::chrono::seconds(30), cancel));
     } catch (const ProbeError&) {
         return info.lead_in;
     }
@@ -915,7 +952,7 @@ private:
         std::vector<Read> needed;
         if (sample_rate_) {
             needed.emplace_back([this](const CancelToken& cancel) {
-                sample = sampled_packets(probed_.path, probed_.bit_rate, ffprobe_, cancel);
+                sample = sampled_packets(probed_.path, probed_.format_name, probed_.bit_rate, ffprobe_, cancel);
             });
         }
         needed.emplace_back([this](const CancelToken& cancel) {
@@ -966,7 +1003,8 @@ std::optional<VideoInfo> sampled_video_rate(const std::filesystem::path& path, c
     }
     try {
         const VideoInfo info = video_info_from_probe(path, read.probe, std::nullopt, read.writer);
-        if (const std::optional<PacketSample> sample = sampled_packets(path, info.bit_rate, ffprobe, cancel)) {
+        if (const std::optional<PacketSample> sample =
+                sampled_packets(path, info.format_name, info.bit_rate, ffprobe, cancel)) {
             return video_info_from_probe(path, read.probe, sample, read.writer);
         }
     } catch (const ProbeError&) {

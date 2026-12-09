@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <deque>
 #include <memory>
@@ -17,8 +16,8 @@
 #include "vml/ffmpeg_log.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
-#include "vml/gpu_frames.h"
 #include "vml/number_format.h"
+#include "vml/packet_listing.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -540,6 +539,15 @@ BitrateData PacketList::finish(const std::filesystem::path& path) const {
 
 // ------------------------------------------------------------- reading a video
 
+namespace {
+
+// What the bitrate read lists of each packet (bitrate_command; PacketList
+// reads them).
+constexpr std::array<std::string_view, 6> bitrate_entries{"pts_time", "dts_time", "duration_time",
+                                                          "size",     "pos",      "flags"};
+
+}  // namespace
+
 std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info,
                                          const std::string& read_intervals) {
     std::vector<std::string> command = ffprobe_command_start(ffprobe);
@@ -548,9 +556,12 @@ std::vector<std::string> bitrate_command(const std::string& ffprobe, const Video
     if (!read_intervals.empty()) {
         command.insert(command.end(), {"-read_intervals", read_intervals});
     }
+    std::string entries = "packet=";
+    for (const std::string_view entry : bitrate_entries) {
+        entries.append(entry).append(entry == bitrate_entries.back() ? "" : ",");
+    }
     command.insert(command.end(), {"-select_streams", std::string(video_stream), "-show_packets", "-show_entries",
-                                   "packet=pts_time,dts_time,duration_time,size,pos,flags", "-of",
-                                   "compact=p=0:nk=0", platform::path_text(info.path)});
+                                   entries, "-of", "compact=p=0:nk=0", platform::path_text(info.path)});
     return command;
 }
 
@@ -600,51 +611,31 @@ BitrateData av2_bitrate(const VideoInfo& info, const CancelToken& cancel,
     return data;
 }
 
-// A time as ffprobe's print_time prints it: `ts` in time_base_num /
-// time_base_den seconds, as "%f" gives it in the C locale; N/A for none,
-// and for a duration of 0.
-void append_ffprobe_time(std::string& line, long long ts, int time_base_num, int time_base_den, bool is_duration) {
-    if ((!is_duration && ts == no_timestamp) || (is_duration && ts == 0)) {
-        line += "N/A";
-        return;
-    }
-    // av_q2d's division, then the product, as ffprobe works it out
-    const double seconds =
-        static_cast<double>(ts) * (static_cast<double>(time_base_num) / static_cast<double>(time_base_den));
-    std::array<char, 512> text{};  // room for any double's 6 decimals
-    const std::to_chars_result written =
-        std::to_chars(text.data(), text.data() + text.size(), seconds, std::chars_format::fixed, 6);
-    line.append(text.data(), written.ptr);
-}
-
-// The packets read in this process (software_read_packets), each put in the
-// line ffprobe prints for it and read as its lines are. Nothing where the
-// read is left to ffprobe.
+// The packets ffprobe would list (bitrate_command), listed in this process
+// where FFmpeg here reads them as ffprobe does (list_packets_here) and read
+// as ffprobe's lines are. Nothing where the listing is left to ffprobe.
 std::optional<BitrateData> bitrate_read_here(const VideoInfo& info, const CancelToken& cancel,
-                                             const std::function<void(long long, long long)>& on_progress) {
+                                             const std::function<void(long long, long long)>& on_progress,
+                                             const std::string& read_intervals) {
+    PacketListing listing;
+    listing.read_intervals = read_intervals;
+    listing.entries.assign(bitrate_entries.begin(), bitrate_entries.end());
+    listing.compact = true;
     PacketList packets(info.fps, info.timed_raw);
     const long long total = std::max(1LL, info.estimated_frame_count());
-    std::string line;
-    const auto sink = [&](const PacketFacts* batch, int count, int time_base_num, int time_base_den) {
-        for (int i = 0; i < count; i++) {
-            packets.add(ffprobe_packet_line(batch[i], time_base_num, time_base_den, line));
+    const PacketsRead read = list_packets_here(
+        info.path, info.format_name, listing, [&cancel] { return cancel.cancelled(); },
+        [&](std::string_view line) {
+            packets.add(line);
             if (on_progress && packets.size() % 500 == 0) {
                 on_progress(static_cast<long long>(packets.size()), total);
             }
-        }
-        return true;
-    };
-    std::string why;
-    switch (software_read_packets(info.path, info.format_name, [&cancel] { return cancel.cancelled(); }, sink,
-                                  why)) {
-    case PacketsRead::read:
-        break;
-    case PacketsRead::stopped:
+            return true;
+        });
+    if (read == PacketsRead::stopped) {
         cancel.throw_if_cancelled();
-        [[fallthrough]];
-    case PacketsRead::refused:
-        app_log::Logger("vml.bitrate")
-            .info(platform::path_text(info.path.filename()) + ": its packets read by ffprobe: " + why);
+    }
+    if (read != PacketsRead::read) {
         return std::nullopt;
     }
     BitrateData data = packets.finish(info.path);
@@ -655,20 +646,6 @@ std::optional<BitrateData> bitrate_read_here(const VideoInfo& info, const Cancel
 }
 
 }  // namespace
-
-const std::string& ffprobe_packet_line(const PacketFacts& packet, int time_base_num, int time_base_den,
-                                       std::string& line) {
-    line.assign("pts_time=");
-    append_ffprobe_time(line, packet.pts, time_base_num, time_base_den, false);
-    line += "|dts_time=";
-    append_ffprobe_time(line, packet.dts, time_base_num, time_base_den, false);
-    line += "|duration_time=";
-    append_ffprobe_time(line, packet.duration, time_base_num, time_base_den, true);
-    line += "|size=" + std::to_string(packet.size);
-    line += "|pos=" + (packet.pos == -1 ? std::string("N/A") : std::to_string(packet.pos));
-    line += packet.key ? "|flags=K__" : "|flags=___";
-    return line;
-}
 
 BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& info, const CancelToken& cancel,
                                   const std::function<void(long long, long long)>& on_progress,
@@ -681,8 +658,8 @@ BitrateData analyze_video_bitrate(const std::string& ffprobe, const VideoInfo& i
     if (info.codec_name == "av2") {
         return av2_bitrate(info, cancel, on_progress);
     }
-    if (read_intervals.empty() && info.probe_options().empty()) {
-        if (std::optional<BitrateData> data = bitrate_read_here(info, cancel, on_progress)) {
+    if (info.probe_options().empty()) {
+        if (std::optional<BitrateData> data = bitrate_read_here(info, cancel, on_progress, read_intervals)) {
             return std::move(*data);
         }
     }

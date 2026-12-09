@@ -205,21 +205,9 @@ private:
 std::vector<std::string> bitrate_command(const std::string& ffprobe, const VideoInfo& info,
                                          const std::string& read_intervals = {});
 
-struct PacketFacts;  // gpu_frames.h
-
-// A packet's line as `ffprobe -show_packets -show_entries
-// packet=pts_time,dts_time,duration_time,size,pos,flags -of compact=p=0:nk=0`
-// prints it, from its facts read in this process (software_read_packets)
-// and its stream's time base: times as ffprobe's print_time gives them
-// (seconds, 6 decimals, a point in any locale; N/A for none, and for a
-// duration of 0), pos N/A where unknown, the flags' K for a keyframe.
-// Written into `line`, which is returned.
-const std::string& ffprobe_packet_line(const PacketFacts& packet, int time_base_num, int time_base_den,
-                                       std::string& line);
-
 // Reads the first video stream's packets, ordered by presentation time: in
 // this process by the bundled libavformat where it reads them as `ffprobe`
-// does (software_read_packets: whole files without input options), else
+// does (list_packets_here: files without input options), else
 // with `ffprobe`; `on_progress` hears the packets read so far and the
 // frames expected, every 500 packets and at the end. An AV2 video, which
 // ffprobe cannot read, has its temporal units read by the app instead

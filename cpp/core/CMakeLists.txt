@@ -63,6 +63,7 @@ add_library(vml_core
     src/npz.cpp
     src/number_format.cpp
     src/options.cpp
+    src/packet_listing.cpp
     src/perceptual.cpp
     src/perceptual_cpu.cpp
     src/picture_placement.cpp

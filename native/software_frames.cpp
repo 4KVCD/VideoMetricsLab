@@ -1009,6 +1009,7 @@ struct Demuxer {
     decltype(&::av_frame_apply_cropping) av_frame_apply_cropping;
     decltype(&::av_pix_fmt_desc_get) av_pix_fmt_desc_get;
     decltype(&::av_get_pix_fmt_name) av_get_pix_fmt_name;
+    decltype(&::av_rescale_q) av_rescale_q;
 };
 Demuxer g_demux{};
 bool g_demux_set = false, g_demux_ready = false;
@@ -1614,7 +1615,8 @@ NVF_API int nvf_set_demuxer(void *avutil, void *avcodec, void *avformat, char *e
                            && bind(avcodec, d.avcodec_parameters_to_context, "avcodec_parameters_to_context", missing)
                            && bind(avutil, d.av_frame_apply_cropping, "av_frame_apply_cropping", missing)
                            && bind(avutil, d.av_pix_fmt_desc_get, "av_pix_fmt_desc_get", missing)
-                           && bind(avutil, d.av_get_pix_fmt_name, "av_get_pix_fmt_name", missing);
+                           && bind(avutil, d.av_get_pix_fmt_name, "av_get_pix_fmt_name", missing)
+                           && bind(avutil, d.av_rescale_q, "av_rescale_q", missing);
         if (!g_av_ready) {
             g_demux_error = g_libraries_error;
         } else if (!avformat) {
@@ -1665,40 +1667,140 @@ NVF_API int nvf_keyframe_luma(const char *path, long long start_us, StopCall sto
 
 // ------------------------------- a video's packets, as ffprobe lists them
 
-// One packet of the stream `ffprobe -select_streams v:0` picks, as
-// `-show_packets` gives it: its times in the stream's time base
-// (AV_NOPTS_VALUE where it has none), its place in the file (-1 where
-// unknown), its size, and whether it is a keyframe's. Mirrored by the app
-// (vml::PacketFacts, gpu_frames.h).
+// One packet as `ffprobe -show_packets` gives it: its times in its
+// stream's time base (AV_NOPTS_VALUE where it has none), its place in the
+// file (-1 where unknown), its size, its flags (AV_PKT_FLAG_KEY, _DISCARD,
+// _CORRUPT, ffprobe's K, D and C), its stream and that stream's time base,
+// and how many pieces of side data it carries (ffprobe lists them).
+// Mirrored by the app (vml::PacketFacts, gpu_frames.h).
 struct PacketFacts {
     long long pts, dts, duration, pos;
-    int size, key;
+    int size, flags, stream_index, time_base_num, time_base_den, side_data;
 };
-static_assert(sizeof(PacketFacts) == 40, "PacketFacts");
-// Takes a batch of packets and their stream's time base; nonzero: stop.
-using PacketSink = int (*)(void *context, const PacketFacts *packets, int count, int time_base_num,
-                           int time_base_den);
+static_assert(sizeof(PacketFacts) == 56, "PacketFacts");
+// Takes a batch of packets; nonzero: stop.
+using PacketSink = int (*)(void *context, const PacketFacts *packets, int count);
 
-// The codecs FFmpeg here has both a parser and a decoder for: packets are
-// cut and timed by them, so a codec without them here could be read
+// Which packets an ffprobe command lists, its options as nvf_list_packets
+// takes them. Mirrored by the app (vml::PacketQuery, gpu_frames.h).
+struct PacketQuery {
+    int size;     // sizeof(PacketQuery), so that a library and app of other builds refuse each other
+    int streams;  // packet_streams_*: no -select_streams, v:0 or V:0
+    int analysed;           // 0: -probesize 32 -analyzeduration 0
+    int export_film_grain;  // -export_side_data film_grain
+    // -read_intervals' one interval, as ffprobe's parse_read_interval
+    // keeps it: a start (microseconds), an end in microseconds or, with
+    // end_is_packets, in packets, which with end_is_offset counts from the
+    // first packet read
+    int has_start, has_end, end_is_offset, end_is_packets;
+    long long start, end;
+};
+static_assert(sizeof(PacketQuery) == 48, "PacketQuery");
+constexpr int packet_streams_all = 0, packet_streams_first_video = 1, packet_streams_first_video_not_picture = 2;
+
+// The video codecs FFmpeg here has both a parser and a decoder for: packets
+// are cut and timed by them, so a codec without them here could be read
 // otherwise than by the user's ffprobe.
 bool packets_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VVC || id == AV_CODEC_ID_VP9 ||
            id == AV_CODEC_ID_AV1 || id == AV_CODEC_ID_MPEG2VIDEO;
 }
 
-// The packets of `path`'s first video stream, as `ffprobe -select_streams
-// v:0 -show_packets` reads them (fftools/ffprobe.c's open_input_file and
-// read_packets): opened with scan_all_pmts and the app's ffprobe codec
-// option (-export_side_data film_grain) for each stream's probe, the other
-// streams discarded once probed, read to the end or to the first read
-// error, where ffprobe stops too (its packets so far listed, exit code 0).
-// NVF_END when read, NVF_ABORTED, or NVF_ERROR (why) where FFmpeg here
-// might read it otherwise than the user's ffprobe: a demuxer other than the
-// one ffprobe named (`format_name`), or a codec without a parser and decoder
-// here. `k` keeps the read's FFmpeg logs to itself, as a preview's.
-int read_packets(KeyframeDecode &k, const char *path, const char *format_name, StopCall stop, PacketSink sink,
-                 void *context, std::string &why) {
+// The other codecs whose packets a Matroska or MP4 file's every-stream
+// listing may read here: those FFmpeg here has a parser for
+// (scripts/build_ffmpeg_decoders.ps1), and those no FFmpeg has one for
+// (libavcodec/parsers.c, 9.0.2). Any other is left to ffprobe.
+bool listed_codec(AVCodecID id) {
+    switch (id) {
+    case AV_CODEC_ID_AAC: case AV_CODEC_ID_AAC_LATM: case AV_CODEC_ID_AC3: case AV_CODEC_ID_EAC3:
+    case AV_CODEC_ID_DTS: case AV_CODEC_ID_MLP: case AV_CODEC_ID_TRUEHD: case AV_CODEC_ID_FLAC:
+    case AV_CODEC_ID_OPUS: case AV_CODEC_ID_VORBIS: case AV_CODEC_ID_MP1: case AV_CODEC_ID_MP2:
+    case AV_CODEC_ID_MP3:
+    case AV_CODEC_ID_PCM_S16LE: case AV_CODEC_ID_PCM_S16BE: case AV_CODEC_ID_PCM_S24LE:
+    case AV_CODEC_ID_PCM_S24BE: case AV_CODEC_ID_PCM_S32LE: case AV_CODEC_ID_PCM_S32BE:
+    case AV_CODEC_ID_PCM_F32LE: case AV_CODEC_ID_PCM_F32BE: case AV_CODEC_ID_PCM_U8:
+    case AV_CODEC_ID_SUBRIP: case AV_CODEC_ID_ASS: case AV_CODEC_ID_SSA: case AV_CODEC_ID_WEBVTT:
+    case AV_CODEC_ID_MOV_TEXT: case AV_CODEC_ID_HDMV_PGS_SUBTITLE: case AV_CODEC_ID_BIN_DATA:
+        return true;
+    default:
+        return packets_codec(id);
+    }
+}
+
+// Whether FFmpeg here picks the demuxer the user's ffprobe picked: the one
+// it named (`format_name`), or, where not known, one whose files say what
+// they are in their first bytes (FFmpeg gives that its highest score).
+bool same_demuxer(const char *name, const char *format_name) {
+    if (*format_name != '\0') return strcmp(name, format_name) == 0;
+    return strcmp(name, "matroska,webm") == 0 || strcmp(name, "mov,mp4,m4a,3gp,3g2,mj2") == 0 ||
+           strcmp(name, "mpegts") == 0;
+}
+
+// The streams `query` lists, as ffprobe's -select_streams matches them
+// once the streams are probed (none for a stream found later), or why the
+// listing is left to ffprobe.
+std::vector<char> listed_streams(const AVFormatContext *input, const PacketQuery &query, std::string &why) {
+    std::vector<char> listed(input->nb_streams, 0);
+    for (unsigned i = 0; i < input->nb_streams; i++) {
+        const AVStream *stream = input->streams[i];
+        const bool video = stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO;
+        const bool picture = (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0;
+        if (query.streams == packet_streams_all) {
+            listed[i] = 1;
+        } else if (video && (query.streams == packet_streams_first_video || !picture)) {
+            listed[i] = 1;
+            break;  // `v:0` / `V:0`: the first
+        }
+    }
+    // Matroska and MP4 files give every packet's times; others leave some to
+    // the parsers and libavformat's guesses, which may be another FFmpeg's
+    // than the user's ffprobe's: after a seek in MPEG-TS, FFmpeg 9.0.2 here
+    // gave the first packet half the duration 9.0.1's ffprobe gave it.
+    const bool every = query.streams == packet_streams_all;
+    const bool indexed = strcmp(input->iformat->name, "matroska,webm") == 0 ||
+                         strcmp(input->iformat->name, "mov,mp4,m4a,3gp,3g2,mj2") == 0;
+    if ((every || query.has_start) && !indexed) {
+        why = std::string(every ? "every stream's packets" : "packets from a seek") +
+              " are read here only from Matroska and MP4, not " + input->iformat->name;
+        return {};
+    }
+    bool any = false;
+    for (unsigned i = 0; i < input->nb_streams; i++) {
+        if (!listed[i]) continue;
+        any = true;
+        const AVStream *stream = input->streams[i];
+        const AVCodecID id = stream->codecpar->codec_id;
+        // Cover art's one packet, and a Matroska attachment's none (fonts), pass no parser
+        const bool uncut = (stream->disposition & AV_DISPOSITION_ATTACHED_PIC) != 0 ||
+                           stream->codecpar->codec_type == AVMEDIA_TYPE_ATTACHMENT;
+        if (!(every ? uncut || listed_codec(id) : packets_codec(id))) {
+            why = "FFmpeg here might cut the packets of stream " + std::to_string(i) +
+                  " otherwise (FFmpeg's codec id " + std::to_string(static_cast<int>(id)) + ")";
+            return {};
+        }
+    }
+    if (!any) {
+        why = "it has no video stream";
+        return {};
+    }
+    return listed;
+}
+
+// The packets an ffprobe command lists (`-show_packets` with `query`'s
+// options), read as fftools/ffprobe.c 9.0.2 reads them: opened with
+// scan_all_pmts (open_input_file), the streams probed with its codec
+// option, the streams not listed discarded before its seek (the seek's
+// stream is picked among those kept), then read_interval_packets: from the
+// interval's start, to its end (a count of listed packets, or a time that
+// the listed packets' times reach), or to the end of the file or the first
+// read error, where ffprobe stops too, its packets so far listed. NVF_END
+// when read, NVF_ABORTED, or NVF_ERROR (why) where ffprobe would fail (it
+// is then asked, for its own error) or where FFmpeg here might read the
+// file otherwise than the user's ffprobe: another demuxer (same_demuxer),
+// or a stream FFmpeg here has no parser for (listed_streams). `k` keeps
+// the read's FFmpeg logs to itself, as a preview's.
+int list_packets(KeyframeDecode &k, const char *path, const char *format_name, const PacketQuery &query,
+                 StopCall stop, PacketSink sink, void *context, std::string &why) {
     k.input = g_demux.avformat_alloc_context();
     k.packet = g_av.av_packet_alloc();
     if (!k.input || !k.packet) {
@@ -1708,48 +1810,54 @@ int read_packets(KeyframeDecode &k, const char *path, const char *format_name, S
     k.input->interrupt_callback = {stop, context};
     AVDictionary *format_options = nullptr;
     g_av.av_dict_set(&format_options, "scan_all_pmts", "1", 0);
+    if (!query.analysed) {
+        // They cap the probe below; it still runs, as in ffprobe
+        g_av.av_dict_set(&format_options, "probesize", "32", 0);
+        g_av.av_dict_set(&format_options, "analyzeduration", "0", 0);
+    }
     int result = g_demux.avformat_open_input(&k.input, path, nullptr, &format_options);
     g_av.av_dict_free(&format_options);
     if (result < 0) {
         why = "the file could not be opened: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
-    if (strcmp(k.input->iformat->name, format_name) != 0) {
-        why = std::string("FFmpeg here reads it as ") + k.input->iformat->name + ", ffprobe as " + format_name;
+    if (!same_demuxer(k.input->iformat->name, format_name)) {
+        why = std::string("FFmpeg here reads it as ") + k.input->iformat->name + ", ffprobe as " +
+              (*format_name ? format_name : "another format, perhaps");
         return NVF_ERROR;
     }
     std::vector<AVDictionary *> probe(k.input->nb_streams, nullptr);
-    for (AVDictionary *&options : probe) g_av.av_dict_set(&options, "export_side_data", "film_grain", 0);
+    if (query.export_film_grain) {
+        for (AVDictionary *&options : probe) g_av.av_dict_set(&options, "export_side_data", "film_grain", 0);
+    }
     result = g_demux.avformat_find_stream_info(k.input, probe.data());
     for (AVDictionary *&options : probe) g_av.av_dict_free(&options);
     if (result < 0) {
         why = "its streams could not be probed: " + av_error(result);
         return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
     }
-    int index = -1;
+    const std::vector<char> listed = listed_streams(k.input, query, why);
+    if (listed.empty()) return NVF_ERROR;
     for (unsigned i = 0; i < k.input->nb_streams; i++) {
-        if (index < 0 && k.input->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
-            index = static_cast<int>(i);  // `v:0`: attached pictures too
-        } else {
-            k.input->streams[i]->discard = AVDISCARD_ALL;
+        if (!listed[i]) k.input->streams[i]->discard = AVDISCARD_ALL;
+    }
+    // read_interval_packets, its names kept
+    int64_t cur_ts = k.input->start_time;
+    if (query.has_start) {
+        result = g_demux.avformat_seek_file(k.input, -1, -INT64_MAX, query.start, INT64_MAX, 0);
+        if (result < 0) {
+            why = "it could not be sought: " + av_error(result);
+            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
         }
     }
-    if (index < 0) {
-        why = "it has no video stream";
-        return NVF_ERROR;
-    }
-    const AVStream *stream = k.input->streams[index];
-    if (!packets_codec(stream->codecpar->codec_id)) {
-        why = "FFmpeg here has no parser for its codec (FFmpeg's codec id " +
-              std::to_string(static_cast<int>(stream->codecpar->codec_id)) + ")";
-        return NVF_ERROR;
-    }
+    int64_t start = -INT64_MAX, end = query.end;
+    bool has_start = false, has_end = query.has_end && !query.end_is_offset;
+    long long frame_count = 0;
     constexpr size_t batch_size = 4096;
     std::vector<PacketFacts> batch;
     batch.reserve(batch_size);
     const auto hand_over = [&] {
-        const bool more = sink(context, batch.data(), static_cast<int>(batch.size()), stream->time_base.num,
-                               stream->time_base.den) == 0;
+        const bool more = sink(context, batch.data(), static_cast<int>(batch.size())) == 0;
         batch.clear();
         return more;
     };
@@ -1760,9 +1868,28 @@ int read_packets(KeyframeDecode &k, const char *path, const char *format_name, S
             if (result == AVERROR_EXIT || stop(context)) return NVF_ABORTED;
             break;  // the end, or a read error
         }
-        if (k.packet->stream_index == index) {
-            batch.push_back({k.packet->pts, k.packet->dts, k.packet->duration, k.packet->pos, k.packet->size,
-                             (k.packet->flags & AV_PKT_FLAG_KEY) ? 1 : 0});
+        const AVPacket &packet = *k.packet;
+        if (static_cast<size_t>(packet.stream_index) < listed.size() && listed[packet.stream_index]) {
+            const AVRational time_base = k.input->streams[packet.stream_index]->time_base;
+            const int64_t pts = packet.pts != AV_NOPTS_VALUE ? packet.pts : packet.dts;
+            if (pts != AV_NOPTS_VALUE) cur_ts = g_demux.av_rescale_q(pts, time_base, AV_TIME_BASE_Q);
+            if (!has_start && cur_ts != AV_NOPTS_VALUE) {
+                start = cur_ts;
+                has_start = true;
+            }
+            if (has_start && !has_end && query.end_is_offset) {
+                end = start + query.end;
+                has_end = true;
+            }
+            if (query.end_is_offset && query.end_is_packets) {
+                if (frame_count >= query.end) break;
+            } else if (has_end && cur_ts != AV_NOPTS_VALUE && cur_ts >= end) {
+                break;
+            }
+            frame_count++;
+            batch.push_back({packet.pts, packet.dts, packet.duration, packet.pos, packet.size,
+                             packet.flags & (AV_PKT_FLAG_KEY | AV_PKT_FLAG_DISCARD | AV_PKT_FLAG_CORRUPT),
+                             packet.stream_index, time_base.num, time_base.den, packet.side_data_elems});
         }
         g_av.av_packet_unref(k.packet);
         if (batch.size() == batch_size && !hand_over()) return NVF_ABORTED;
@@ -1771,8 +1898,12 @@ int read_packets(KeyframeDecode &k, const char *path, const char *format_name, S
     return NVF_END;
 }
 
-NVF_API int nvf_read_packets(const char *path, const char *format_name, StopCall stop, PacketSink sink,
-                             void *context, char *error, int error_size) {
+NVF_API int nvf_list_packets(const char *path, const char *format_name, const PacketQuery *query, StopCall stop,
+                             PacketSink sink, void *context, char *error, int error_size) {
+    if (query == nullptr || query->size != static_cast<int>(sizeof(PacketQuery))) {
+        copy_text(error, error_size, "the app and the software decoder are of other builds");
+        return NVF_ERROR;
+    }
     {
         std::lock_guard<std::mutex> lock(g_libraries_lock);
         if (!g_demux_ready) {
@@ -1784,7 +1915,7 @@ NVF_API int nvf_read_packets(const char *path, const char *format_name, StopCall
     int result;
     {
         KeyframeDecode k;
-        result = read_packets(k, path, format_name, stop, sink, context, why);
+        result = list_packets(k, path, format_name, *query, stop, sink, context, why);
     }
     copy_text(error, error_size, why);
     return result;
