@@ -54,7 +54,15 @@ struct Dav1dSettings {
     int strict_std_compliance, output_invisible_frames, inloop_filters, decode_frame_type;
     uint8_t reserved[16];
 };
+// The start of Dav1dSequenceHeader (a picture's seq_hdr), up to the matrix
+// coefficients.
+struct Dav1dSequenceHeaderStart {
+    uint8_t profile;
+    int max_width, max_height;
+    int layout, pri, trc, mtrx;
+};
 static_assert(offsetof(Dav1dPicture, p) == 56 && offsetof(Dav1dPicture, m) == 72, "Dav1dPicture");
+static_assert(offsetof(Dav1dSequenceHeaderStart, mtrx) == 24, "Dav1dSequenceHeader");
 static_assert(offsetof(Dav1dSettings, logger_callback) == 56, "Dav1dSettings");
 // Dav1dPixelLayout's values.
 constexpr int kDav1dI400 = 0;
@@ -62,6 +70,10 @@ constexpr int kDav1dI420 = 1;
 constexpr int kDav1dI422 = 2;
 constexpr int kDav1dI444 = 3;
 constexpr unsigned kDav1dApiMajor = 7;
+// Dav1dMatrixCoefficients' identity (the pictures are RGB, G in the first plane).
+constexpr int kDav1dMatrixIdentity = 0;
+// Dav1dDecodeFrameType's: key frames alone.
+constexpr int kDav1dDecodeKeyFrames = 3;
 // DAV1D_ERR(EAGAIN): the system's EAGAIN, negated (11 on Windows and Linux,
 // 35 on macOS).
 constexpr int kDav1dAgain = -EAGAIN;

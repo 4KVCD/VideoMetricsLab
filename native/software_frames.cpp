@@ -65,6 +65,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdarg>
 #include <condition_variable>
 #include <cstddef>
@@ -1021,10 +1022,12 @@ using LumaTarget = unsigned char *(*)(void *, int width, int height, const char 
 
 // The codecs whose keyframes are decoded here: those whose decoder here is
 // the one ffmpeg.exe picks (avcodec_find_decoder), and whose previews were
-// checked against ffmpeg.exe's. Not AV1: this FFmpeg's AV1 decoder only
-// drives a GPU's.
+// checked against ffmpeg.exe's; and AV1, by dav1d where it is loaded, as
+// ffmpeg.exe's libdav1d decodes it (this FFmpeg's own AV1 decoder only
+// drives a GPU's).
 bool keyframe_codec(AVCodecID id) {
-    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO;
+    return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
+           (id == AV_CODEC_ID_AV1 && g_dav1d_ready);
 }
 
 // Whether the container crops the stream's pictures (Matroska's or MP4's
@@ -1224,9 +1227,45 @@ bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::strin
     return result >= 0;
 }
 
-// The luma of `frame` (decoded, not yet cropped) written where `target`
-// says, at 8 bits: as it is, or its 9- to 16-bit samples shifted down, as
-// ffmpeg.exe's `-vf extractplanes=y` gives it and Y4mLumaReader reads it.
+// The luma of a `width` x `height` picture in `pixel_format`, its first
+// plane at `plane`, `pitch` bytes a row, written where `target` says, at 8
+// bits: as it is, or its 9- to 16-bit samples shifted down, as ffmpeg.exe's
+// `-vf extractplanes=y` gives it and Y4mLumaReader reads it. A format whose
+// first plane is not the luma alone (RGB's gbrp: G) is left to ffmpeg.exe.
+int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t pitch, int width, int height,
+                     LumaTarget target, void *context, std::string &why) {
+    const AVPixFmtDescriptor *format = g_demux.av_pix_fmt_desc_get(pixel_format);
+    const char *name = g_demux.av_get_pix_fmt_name(pixel_format);
+    const int depth = format ? format->comp[0].depth : 0;
+    const uint64_t not_plain = AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM;
+    // The luma alone in the first plane, one sample to a byte or a word
+    const bool plain = format && name && depth >= 8 && depth <= 16 && !(format->flags & not_plain)
+                       && format->comp[0].plane == 0 && format->comp[0].offset == 0 && format->comp[0].shift == 0
+                       && format->comp[0].step == (depth > 8 ? 2 : 1);
+    unsigned char *luma = plain ? target(context, width, height, name) : nullptr;
+    if (!luma) {
+        why = std::string("its pictures' format (") + (name ? name : "unknown") + ") is left to ffmpeg.exe";
+        return NVF_ERROR;
+    }
+    const size_t row_samples = static_cast<size_t>(width);
+    for (int row = 0; row < height; row++) {
+        const uint8_t *src = plane + static_cast<ptrdiff_t>(row) * pitch;
+        unsigned char *out = luma + row * row_samples;
+        if (depth == 8) {
+            memcpy(out, src, row_samples);
+        } else {
+            const int shift = depth - 8;
+            for (size_t i = 0; i < row_samples; i++) {
+                const unsigned value = src[2 * i] | (unsigned{src[2 * i + 1]} << 8);
+                out[i] = static_cast<unsigned char>(value >> shift);
+            }
+        }
+    }
+    return NVF_FRAME;
+}
+
+// The luma of `frame` (decoded by libavcodec, not yet cropped) written as
+// write_plane_luma writes it.
 int write_luma(KeyframeDecode &k, AVFrame *frame, LumaTarget target, void *context, std::string &why) {
     // ffmpeg.exe crops by the stream's numbers to the sample (not aligned)
     if (g_demux.av_frame_apply_cropping(frame, AV_FRAME_CROP_UNALIGNED) < 0) {
@@ -1241,34 +1280,175 @@ int write_luma(KeyframeDecode &k, AVFrame *frame, LumaTarget target, void *conte
         why = "FFmpeg found its picture damaged";
         return NVF_ERROR;
     }
-    const AVPixFmtDescriptor *format = g_demux.av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
-    const char *name = g_demux.av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame->format));
-    const int depth = format ? format->comp[0].depth : 0;
-    const uint64_t not_plain = AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM;
-    // The luma alone in the first plane, one sample to a byte or a word
-    const bool plain = format && name && depth >= 8 && depth <= 16 && !(format->flags & not_plain)
-                       && format->comp[0].plane == 0 && format->comp[0].offset == 0 && format->comp[0].shift == 0
-                       && format->comp[0].step == (depth > 8 ? 2 : 1);
-    unsigned char *luma = plain ? target(context, frame->width, frame->height, name) : nullptr;
-    if (!luma) {
-        why = std::string("its pictures' format (") + (name ? name : "unknown") + ") is left to ffmpeg.exe";
+    return write_plane_luma(static_cast<AVPixelFormat>(frame->format), frame->data[0], frame->linesize[0],
+                            frame->width, frame->height, target, context, why);
+}
+
+// ------------------------------------------------- AV1's keyframes, by dav1d
+
+// The format FFmpeg's libdav1d decoder gives a picture of dav1d's
+// (libdav1d.c): by its layout and depth, and RGB (gbrp) for 4:4:4 with the
+// identity matrix; none for any other.
+AVPixelFormat dav1d_pixel_format(const Dav1dPicture &picture) {
+    static const AVPixelFormat yuv[4][3] = {
+        {AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10, AV_PIX_FMT_GRAY12},           // I400
+        {AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV420P10, AV_PIX_FMT_YUV420P12},  // I420
+        {AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV422P10, AV_PIX_FMT_YUV422P12},  // I422
+        {AV_PIX_FMT_YUV444P, AV_PIX_FMT_YUV444P10, AV_PIX_FMT_YUV444P12},  // I444
+    };
+    static const AVPixelFormat rgb[3] = {AV_PIX_FMT_GBRP, AV_PIX_FMT_GBRP10, AV_PIX_FMT_GBRP12};
+    const int layout = picture.p.layout;
+    const int bpc = picture.p.bpc;
+    if (layout < kDav1dI400 || layout > kDav1dI444 || (bpc != 8 && bpc != 10 && bpc != 12)) return AV_PIX_FMT_NONE;
+    const int depth = (bpc - 8) / 2;
+    const auto *sequence = static_cast<const Dav1dSequenceHeaderStart *>(picture.seq_hdr);
+    if (layout == kDav1dI444 && sequence && sequence->mtrx == kDav1dMatrixIdentity) return rgb[depth];
+    return yuv[layout][depth];
+}
+
+// Whether an AV1 packet (a temporal unit of OBUs, each with its size, as
+// Matroska and MP4 carry them) holds a sequence header.
+bool has_sequence_header(const uint8_t *data, int size) {
+    constexpr int sequence_header = 1;  // obu_type
+    int at = 0;
+    while (at < size) {
+        const uint8_t header = data[at++];
+        const int type = (header >> 3) & 15;
+        if (type == sequence_header) return true;
+        if (header & 4) at++;              // obu_extension_flag
+        if (!(header & 2)) return false;   // obu_has_size_field: no size, the rest is this OBU
+        unsigned long long length = 0;     // leb128
+        for (int shift = 0; at < size && shift < 56; shift += 7) {
+            const uint8_t byte = data[at++];
+            length |= static_cast<unsigned long long>(byte & 127) << shift;
+            if (!(byte & 128)) break;
+        }
+        if (length > static_cast<unsigned long long>(size - at)) return false;
+        at += static_cast<int>(length);
+    }
+    return false;
+}
+
+// A dav1d decoder for one preview, and the picture it gave.
+struct Dav1dKeyframe {
+    void *dav = nullptr;
+    Dav1dPicture picture{};
+    Dav1dKeyframe() = default;
+    ~Dav1dKeyframe() {
+        g_dav1d.picture_unref(&picture);
+        if (dav) g_dav1d.close(&dav);
+    }
+    Dav1dKeyframe(const Dav1dKeyframe &) = delete;
+    Dav1dKeyframe &operator=(const Dav1dKeyframe &) = delete;
+};
+
+// Starts dav1d as FFmpeg's libdav1d starts it for `-skip_frame nokey`
+// (libdav1d.c's libdav1d_init): key frames alone, film grain applied (no
+// export of it), the operating point's highest layer, its own threads,
+// FFmpeg's picture size limit. One frame in flight, where FFmpeg lets dav1d
+// choose: that changes when the picture comes out, not the picture.
+bool open_dav1d_keyframes(Dav1dKeyframe &d) {
+    Dav1dSettings settings{};
+    g_dav1d.default_settings(&settings);
+    settings.n_threads = 0;
+    settings.max_frame_delay = 1;
+    settings.apply_grain = 1;
+    settings.all_layers = 0;
+    settings.frame_size_limit = INT_MAX;  // AVCodecContext's max_pixels
+    settings.strict_std_compliance = 0;
+    settings.decode_frame_type = kDav1dDecodeKeyFrames;
+    settings.logger_callback = nullptr;
+    return g_dav1d.open(&d.dav, &settings) >= 0;
+}
+
+// An AV1 stream's keyframe preview (decode_keyframe's): its packets read on
+// from where the seek landed, and given to dav1d, which decodes the key
+// frames alone, as ffmpeg.exe's libdav1d does; the first picture it gives.
+// Where the first packet is not a key frame's with its sequence header, or
+// dav1d fails, the preview is left to ffmpeg.exe.
+int decode_av1_keyframe(KeyframeDecode &k, int index, StopCall stop, LumaTarget target, void *context,
+                        std::string &why) {
+    Dav1dKeyframe d;
+    if (!open_dav1d_keyframes(d)) {
+        why = "dav1d could not start";
         return NVF_ERROR;
     }
-    const size_t width = static_cast<size_t>(frame->width);
-    for (int row = 0; row < frame->height; row++) {
-        const uint8_t *src = frame->data[0] + static_cast<ptrdiff_t>(row) * frame->linesize[0];
-        unsigned char *out = luma + row * width;
-        if (depth == 8) {
-            memcpy(out, src, width);
-        } else {
-            const int shift = depth - 8;
-            for (size_t i = 0; i < width; i++) {
-                const unsigned value = src[2 * i] | (unsigned{src[2 * i + 1]} << 8);
-                out[i] = static_cast<unsigned char>(value >> shift);
-            }
-        }
+    k.packet = g_av.av_packet_alloc();
+    if (!k.packet) {
+        why = "out of memory";
+        return NVF_ERROR;
     }
-    return NVF_FRAME;
+    bool first = true;
+    while (true) {
+        if (stop(context)) return NVF_ABORTED;
+        int result = g_demux.av_read_frame(k.input, k.packet);
+        if (result == AVERROR(EAGAIN)) {  // not from a file; ffmpeg.exe waits as long
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        const bool end = result == AVERROR_EOF;
+        if (result < 0 && !end) {
+            why = "reading it failed: " + av_error(result);
+            return result == AVERROR_EXIT || stop(context) ? NVF_ABORTED : NVF_ERROR;
+        }
+        if (!end && k.packet->stream_index != index) {
+            g_av.av_packet_unref(k.packet);
+            continue;
+        }
+        if (!end) {
+            if (first && (!(k.packet->flags & AV_PKT_FLAG_KEY) || !has_sequence_header(k.packet->data, k.packet->size))) {
+                g_av.av_packet_unref(k.packet);
+                why = "the seek did not land on a key frame with its sequence header";
+                return NVF_ERROR;
+            }
+            if (first) k.at_key_packet();
+            first = false;
+            if (k.packet->flags & AV_PKT_FLAG_CORRUPT) {
+                g_av.av_packet_unref(k.packet);
+                why = "a packet of it is damaged";
+                return NVF_ERROR;
+            }
+            Dav1dData data{};
+            uint8_t *buffer = g_dav1d.data_create(&data, static_cast<size_t>(k.packet->size));
+            if (!buffer) {
+                g_av.av_packet_unref(k.packet);
+                why = "out of memory";
+                return NVF_ERROR;
+            }
+            memcpy(buffer, k.packet->data, static_cast<size_t>(k.packet->size));
+            g_av.av_packet_unref(k.packet);
+            // All of the packet to dav1d, its pictures taken as it wants them taken
+            while (data.sz > 0) {
+                result = g_dav1d.send_data(d.dav, &data);
+                if (result < 0 && result != kDav1dAgain) break;
+                const int picture = g_dav1d.get_picture(d.dav, &d.picture);
+                if (picture == 0 || (picture < 0 && picture != kDav1dAgain)) {
+                    result = picture;
+                    break;
+                }
+                if (stop(context)) {
+                    g_dav1d.data_unref(&data);
+                    return NVF_ABORTED;
+                }
+            }
+            g_dav1d.data_unref(&data);
+        } else {
+            result = g_dav1d.get_picture(d.dav, &d.picture);  // one frame in flight: all of them
+        }
+        if (result == 0 && d.picture.data[0]) {
+            if (const std::optional<std::string> failed = k.failure()) {
+                why = *failed;
+                return NVF_ERROR;
+            }
+            return write_plane_luma(dav1d_pixel_format(d.picture), static_cast<const uint8_t *>(d.picture.data[0]),
+                                    d.picture.stride[0], d.picture.p.w, d.picture.p.h, target, context, why);
+        }
+        if (result < 0 && result != kDav1dAgain) {
+            why = "dav1d failed decoding (error " + std::to_string(result) + ")";
+            return NVF_ERROR;
+        }
+        if (end) return NVF_END;
+    }
 }
 
 // nvf_keyframe_luma's work: the first picture the decoder gives from where
@@ -1279,6 +1459,9 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
     const int index = open_at(k, path, start_us, stop, context, why);
     if (index < 0) return index;
     k.seeked();
+    if (k.input->streams[index]->codecpar->codec_id == AV_CODEC_ID_AV1) {
+        return decode_av1_keyframe(k, index, stop, target, context, why);
+    }
     if (!open_keyframe_decoder(k, k.input->streams[index], why)) return NVF_ERROR;
     while (true) {
         if (stop(context)) return NVF_ABORTED;
