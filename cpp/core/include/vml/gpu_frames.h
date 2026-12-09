@@ -211,6 +211,52 @@ void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const
                     const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel);
 
+// A file as its range-seek proofs read it: as it was (its size and last write time, in the file system's ticks),
+// by the codec and frame rate they number its pictures with.
+struct RangeProofFile {
+    std::filesystem::path path;
+    std::uintmax_t bytes = 0;
+    long long time = 0;
+    std::string codec;
+    Rational frame_rate;
+};
+// Whether a file's pictures were proved to have the numbers their timestamps give (find_range_seek): read through
+// (whole_file) or up to picture `proof_of` (whole_file: whether counting its packets paid, which the proof depends
+// on); the first shown picture's timestamp and the time base where they were.
+struct GridProof {
+    RangeProofFile file;
+    bool whole_file = false;
+    long long proof_of = 0;
+    std::optional<std::pair<long long, Rational>> grid;
+};
+// Whether a seek for a range from picture `decode_start` lands where it may: none where it does, else why not, as
+// the log says it.
+struct LandingProof {
+    RangeProofFile file;
+    long long decode_start = 0;
+    std::optional<std::string> refusal;
+};
+// A process's range-seek proofs of some files, as they go from one of a run's processes to another, so that each
+// file is proved once a run and not again in every pass.
+struct RangeProofs {
+    std::vector<GridProof> grids;
+    std::vector<LandingProof> landings;
+};
+// This process's proofs of `files`: made here, or handed to it.
+RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files);
+// Proofs another process of the run made, kept as this process's own.
+void note_range_proofs(const RangeProofs& proofs);
+
+// Starts proving a ranged job's seeks in this process as the job starts, beside its black-bar detection, so that
+// its passes' processes need not: each video up to the first frame its `ranges` compare (which answers every
+// pass's decode start before it), and the landing for each range's decode start. Nothing for a video that would
+// not seek (find_range_seek's codecs and its shortest seek, a raw stream, film grain that carries over). A pass
+// waits for them (wait_range_proofs_ahead) and hands them to its process (run_isolated).
+void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted, const std::vector<FrameRange>& ranges,
+                             const std::string& ffmpeg, const std::string& ffprobe, const CancelToken& cancel);
+// Waits until the proofs started ahead for `files`, if any, are done. Throws Cancelled.
+void wait_range_proofs_ahead(const std::vector<std::filesystem::path>& files, const CancelToken& cancel);
+
 // No more seeks in this run: one was refused (SeekRefused). trust_gpu_decoding
 // clears it as a run starts. The processes the run then starts keep it
 // (run_isolated).

@@ -37,6 +37,84 @@ namespace vml {
 
 namespace {
 
+// RangeProofs (gpu_frames.h) as a request or a message carries them; a file as {"path", "bytes", "time", "codec",
+// "rate": [numerator, denominator]}.
+nlohmann::json proof_file_json(const RangeProofFile& file) {
+    return {{"path", platform::path_text(file.path)},
+            {"bytes", file.bytes},
+            {"time", file.time},
+            {"codec", file.codec},
+            {"rate", {file.frame_rate.numerator, file.frame_rate.denominator}}};
+}
+
+RangeProofFile proof_file_from(const nlohmann::json& text) {
+    const nlohmann::json& rate = text.at("rate");
+    return {platform::path_from_text(text.at("path").get<std::string>()), text.at("bytes").get<std::uintmax_t>(),
+            text.at("time").get<long long>(), text.at("codec").get<std::string>(),
+            Rational{rate.at(0).get<long long>(), rate.at(1).get<long long>()}};
+}
+
+nlohmann::json range_proofs_json(const RangeProofs& proofs) {
+    nlohmann::json grids = nlohmann::json::array();
+    for (const GridProof& proof : proofs.grids) {
+        grids.push_back({{"file", proof_file_json(proof.file)},
+                         {"whole_file", proof.whole_file},
+                         {"proof_of", proof.proof_of},
+                         {"grid", proof.grid ? nlohmann::json{proof.grid->first, proof.grid->second.numerator,
+                                                              proof.grid->second.denominator}
+                                             : nlohmann::json(nullptr)}});
+    }
+    nlohmann::json landings = nlohmann::json::array();
+    for (const LandingProof& proof : proofs.landings) {
+        landings.push_back({{"file", proof_file_json(proof.file)},
+                            {"decode_start", proof.decode_start},
+                            {"refusal", proof.refusal ? nlohmann::json(*proof.refusal) : nlohmann::json(nullptr)}});
+    }
+    return {{"grids", std::move(grids)}, {"landings", std::move(landings)}};
+}
+
+RangeProofs range_proofs_from(const nlohmann::json& text) {
+    RangeProofs proofs;
+    for (const nlohmann::json& proof : text.at("grids")) {
+        GridProof grid{proof_file_from(proof.at("file")), proof.at("whole_file").get<bool>(),
+                       proof.at("proof_of").get<long long>(), std::nullopt};
+        if (const nlohmann::json& found = proof.at("grid"); !found.is_null()) {
+            grid.grid = std::pair(found.at(0).get<long long>(),
+                                  Rational{found.at(1).get<long long>(), found.at(2).get<long long>()});
+        }
+        proofs.grids.push_back(std::move(grid));
+    }
+    for (const nlohmann::json& proof : text.at("landings")) {
+        const nlohmann::json& refusal = proof.at("refusal");
+        proofs.landings.push_back({proof_file_from(proof.at("file")), proof.at("decode_start").get<long long>(),
+                                   refusal.is_null() ? std::nullopt : std::optional(refusal.get<std::string>())});
+    }
+    return proofs;
+}
+
+// Proofs another process of the run handed over, kept as this process's own; where they cannot be read, the
+// proofs are made here as before.
+void take_range_proofs(const nlohmann::json& text) {
+    try {
+        note_range_proofs(range_proofs_from(text));
+    } catch (const nlohmann::json::exception&) {
+    }
+}
+
+// The paths of a request's two videos ("source" and "distorted"), where it names both.
+std::vector<std::filesystem::path> request_videos(const nlohmann::json& request) {
+    std::vector<std::filesystem::path> videos;
+    for (const char* side : {"source", "distorted"}) {
+        const auto video = request.find(side);
+        if (video == request.end() || !video->is_object() || !video->contains("path") ||
+            !(*video)["path"].is_string()) {
+            return {};
+        }
+        videos.push_back(platform::path_from_text((*video)["path"].get<std::string>()));
+    }
+    return videos;
+}
+
 // Starts each message's line, so that whatever else the child's libraries
 // write to its standard output is passed over.
 constexpr std::string_view message_mark = "\x1E" "vml:";
@@ -272,6 +350,8 @@ void ChildConversation::take(const std::string& text) {
         const nlohmann::json& line = message["log"];
         app_log::write(line.value("level", static_cast<int>(app_log::Level::info)),
                        line.value("name", std::string("vml")), line.value("text", std::string()));
+    } else if (message.is_object() && message.contains("range_proofs")) {
+        take_range_proofs(message["range_proofs"]);  // for the run's later passes
     } else if (!message.is_discarded() && !stopped && on_message_) {
         on_message_(message);
     }
@@ -527,6 +607,11 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
     if (range_seek_turned_off()) {
         sent["range_seek_off"] = true;
     }
+    // The seeks of its two videos as the run proved them already, ahead or in an earlier pass: not proved again.
+    if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
+        wait_range_proofs_ahead(videos, cancel);
+        sent["range_proofs"] = range_proofs_json(range_proofs_of(videos));
+    }
     const ChildFolder folder;  // outlives a child started ahead that failed (its files may be here)
     const std::filesystem::path request_file = write_request(folder.path(), sent, what);
     if (is_pass_task(task)) {
@@ -656,6 +741,10 @@ int run_task(std::string_view task, const std::filesystem::path& request_file) {
                 }
             }
         }
+        // Its parent's proofs of the videos' seeks (range_proofs_of): not made again.
+        if (const auto proofs = request.find("range_proofs"); proofs != request.end()) {
+            take_range_proofs(*proofs);
+        }
         // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
         if (request.value("app_decoding_refused", false) && request.contains("source") &&
             request.contains("distorted")) {
@@ -746,6 +835,10 @@ int run_task(std::string_view task, const std::filesystem::path& request_file) {
             std::this_thread::sleep_for(std::chrono::minutes(1));
         } else {
             throw std::invalid_argument("there is no task " + std::string(task));
+        }
+        // The seeks' proofs it made, for its parent's later passes: before its result, after which it is ended.
+        if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
+            send_isolated_message({{"range_proofs", range_proofs_json(range_proofs_of(videos))}});
         }
         send_isolated_message({{"result", result}});
     } catch (const VideoSizeChanged& error) {

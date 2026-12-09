@@ -95,6 +95,21 @@ const std::vector<std::string> vship_metrics{"ssimulacra2", "butteraugli", "cvvd
 
 std::string label_of(const std::string& key) { return std::string(metric_definition(key).label); }
 
+// The source's and the test video's leads (frame_range.h's with_leads); none where the test video is resampled.
+std::pair<long long, long long> leads(const VmafOptions& options) {
+    if (options.resample_test) {
+        return {0, 0};
+    }
+    return {std::max(0LL, options.source_lead_frames), std::max(0LL, options.test_lead_frames)};
+}
+
+// Where the pairs end in the reference's frames: the test video's end moved by the leads.
+long long pair_frames(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted) {
+    const auto [source_lead, test_lead] = leads(options);
+    return std::max(0LL, std::min(source.estimated_frame_count(),
+                                  distorted.estimated_frame_count() - test_lead + source_lead));
+}
+
 // An exit code as the log gives it: in hexadecimal too, as Windows' crash
 // codes are known (0xC0000005).
 std::string exit_code_for_log(int code) {
@@ -1301,28 +1316,13 @@ public:
         }
         // Both videos' frames are numbered at the test video's frame rate
         // (frame_sync.h) and both are kept to the same range's, so they keep
-        // the same frames. CVVDP looks at the frames before the one it scores.
+        // the same frames.
         numbering_rate_ = frame_rate(request.distorted);
-        // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test
-        // video's moved by the leads.
-        const long long source_lead = request.options.resample_test ? 0 : std::max(0LL, request.options.source_lead_frames);
-        const long long test_lead = request.options.resample_test ? 0 : std::max(0LL, request.options.test_lead_frames);
-        // Where the pairs end in the reference's frames: the test video's end moved by the leads.
-        const long long frames = std::max(0LL, std::min(request.source.estimated_frame_count(),
-                                                        request.distorted.estimated_frame_count() - test_lead +
-                                                            source_lead));
-        const ComparedRange compared = request.options.compared_range();
-        range_ = frame_range(compared, request.source.fps, step_, cvvdp_.has_value());
-        cvvdp_range_ = range_;
-        if (cvvdp_ && !compared.in_seconds()) {
-            // CVVDP scores whole seconds: those nearest a range of frames,
-            // decoded with the frames the others compare.
-            cvvdp_range_ = frame_range(cvvdp_seconds(compared, request.source.fps, frames), request.source.fps, step_,
-                                       true);
-            range_ = union_of(range_, cvvdp_range_);
-        }
-        range_ = with_leads(range_, source_lead, test_lead, step_);
-        cvvdp_range_ = with_leads(cvvdp_range_, source_lead, test_lead, step_);
+        const VshipRanges ranges =
+            vship_ranges(request.options, request.source, request.distorted, step_, cvvdp_.has_value());
+        range_ = ranges.pass;
+        cvvdp_range_ = ranges.cvvdp;
+        const long long frames = pair_frames(request.options, request.source, request.distorted);
         expected_frames_ = std::max(1LL, std::min(frames, range_.decode_end.value_or(frames)) - range_.decode_start);
         total_units_ = std::max(1LL, (expected_frames_ + step_ - 1) / step_) * step_;
         for (const std::string& key : frame_keys_) {
@@ -2510,6 +2510,24 @@ private:
 
 bool is_perceptual_metric(std::string_view key) {
     return std::find(vship_metrics.begin(), vship_metrics.end(), key) != vship_metrics.end();
+}
+
+VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
+                         bool with_cvvdp) {
+    // Each video's lead (frame_range.h's with_leads): the frames stay the reference's, the test video's moved by the
+    // leads.
+    const auto [source_lead, test_lead] = leads(options);
+    const ComparedRange compared = options.compared_range();
+    // CVVDP looks at the frames before the one it scores.
+    FrameRange pass = frame_range(compared, source.fps, step, with_cvvdp);
+    FrameRange cvvdp = pass;
+    if (with_cvvdp && !compared.in_seconds()) {
+        // CVVDP scores whole seconds: those nearest a range of frames, decoded with the frames the others compare.
+        cvvdp = frame_range(cvvdp_seconds(compared, source.fps, pair_frames(options, source, distorted)), source.fps,
+                            step, true);
+        pass = union_of(pass, cvvdp);
+    }
+    return {with_leads(pass, source_lead, test_lead, step), with_leads(cvvdp, source_lead, test_lead, step)};
 }
 
 std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string>& keys, int n_subsample,

@@ -2331,30 +2331,84 @@ std::optional<PictureGrid> prove_picture_grid(const VideoInfo& info, std::string
     return prove_to_the_range(info, codec, decode_start, ffmpeg, cancel);
 }
 
-// A process's proofs: a pass of each metric's task asks for the same files.
-// The whole-file proofs are kept apart by whether counting the packets pays,
-// which depends on the range: a range near the start gets none for a file
-// without a stated count, and a range further in still gets its own. A proof
-// to the range holds for that range alone.
-const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                               GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
-                                               const CancelToken& cancel) {
-    using FileAsItIs =
-        std::tuple<std::filesystem::path, std::uintmax_t, std::filesystem::file_time_type, GridReach, long long>;
-    static std::mutex mutex;
-    static std::map<FileAsItIs, std::optional<PictureGrid>> proved;
-    std::error_code ignored;  // a file that cannot be read has no size or time, and fails to prove below
+// A file as its proofs read it (RangeProofFile), ordered for the maps below.
+using FileKey = std::tuple<std::filesystem::path, std::uintmax_t, long long, std::string, long long, long long>;
+
+FileKey key_of(const RangeProofFile& file) {
+    return {file.path, file.bytes, file.time, file.codec, file.frame_rate.numerator, file.frame_rate.denominator};
+}
+
+RangeProofFile file_of(const FileKey& key) {
+    const auto& [path, bytes, time, codec, numerator, denominator] = key;
+    return {path, bytes, time, codec, Rational{numerator, denominator}};
+}
+
+// `info`'s file as it is now, read by `codec`. A file that cannot be read has no size or time, and fails to prove.
+FileKey file_as_it_is(const VideoInfo& info, std::string_view codec) {
+    std::error_code ignored;
     const std::uintmax_t bytes = std::filesystem::file_size(info.path, ignored);
-    const long long proof_of = reach == GridReach::whole_file
-                                   ? counting_packets_pays(static_cast<long long>(bytes), decode_start)
-                                   : decode_start;
-    const FileAsItIs file{info.path, bytes, std::filesystem::last_write_time(info.path, ignored), reach, proof_of};
-    {
-        const std::lock_guard lock(mutex);
-        if (const auto known = proved.find(file); known != proved.end()) {
-            return known->second;
+    const long long time = std::filesystem::last_write_time(info.path, ignored).time_since_epoch().count();
+    const Rational rate = frame_rate(info);
+    return {info.path, bytes, time, std::string(codec), rate.numerator, rate.denominator};
+}
+
+// A process's proofs: its own, and those another process of the run handed it (note_range_proofs). A pass of each
+// metric's task asks for the same files. The whole-file proofs are kept apart by whether counting the packets pays,
+// which depends on the range: a range near the start gets none for a file without a stated count, and a range
+// further in still gets its own. A proof to the range is kept by the picture it reached.
+struct Proofs {
+    using GridAsked = std::tuple<FileKey, GridReach, long long>;  // the file, the reach, proof_of
+    std::mutex mutex;
+    std::map<GridAsked, std::optional<PictureGrid>> grids;
+    std::map<std::pair<FileKey, long long>, std::optional<std::string>> landings;  // by decode start: why not
+};
+
+Proofs& proofs() {
+    static Proofs kept;
+    return kept;
+}
+
+// The grid known for `asked` (under the lock): its own answer, or to the range, a proof to a later picture: proved
+// to D, the pictures are numbered up to any picture before D too (PicturesBeforeRange reads the same packets and
+// checks more). A file not proved to D says nothing of a picture before D.
+std::optional<std::optional<PictureGrid>> known_grid(const Proofs& kept, const Proofs::GridAsked& asked) {
+    if (const auto found = kept.grids.find(asked); found != kept.grids.end()) {
+        return found->second;
+    }
+    const FileKey& file = std::get<0>(asked);
+    if (std::get<1>(asked) != GridReach::to_the_range) {
+        return std::nullopt;
+    }
+    for (auto later = kept.grids.upper_bound(asked); later != kept.grids.end() &&
+                                                      std::get<0>(later->first) == file &&
+                                                      std::get<1>(later->first) == GridReach::to_the_range;
+         ++later) {
+        if (later->second) {
+            return later->second;
         }
     }
+    return std::nullopt;
+}
+
+// The proof `reach` asks for, once a process for each file (as it is), codec, rate and reach (`known`: whether it
+// was known already, made here before or handed to this process).
+std::optional<PictureGrid> picture_grid(const VideoInfo& info, std::string_view codec, long long decode_start,
+                                        GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
+                                        const CancelToken& cancel, bool& known) {
+    const FileKey file = file_as_it_is(info, codec);
+    const long long proof_of = reach == GridReach::whole_file
+                                   ? counting_packets_pays(static_cast<long long>(std::get<1>(file)), decode_start)
+                                   : decode_start;
+    const Proofs::GridAsked asked{file, reach, proof_of};
+    Proofs& kept = proofs();
+    {
+        const std::lock_guard lock(kept.mutex);
+        if (std::optional<std::optional<PictureGrid>> grid = known_grid(kept, asked)) {
+            known = true;
+            return *grid;
+        }
+    }
+    known = false;
     // Not under the lock: it reads the file, and two videos are asked at once.
     std::optional<PictureGrid> grid;
     try {
@@ -2367,8 +2421,8 @@ const std::optional<PictureGrid>& picture_grid(const VideoInfo& info, std::strin
     }
     // A Cancel ended the reading: that says nothing about the file, so it is not kept.
     cancel.throw_if_cancelled();
-    const std::lock_guard lock(mutex);
-    return proved.try_emplace(file, grid).first->second;
+    const std::lock_guard lock(kept.mutex);
+    return kept.grids.try_emplace(asked, grid).first->second;
 }
 
 // An H.264 NAL unit's payload (after its header byte) with its emulation prevention bytes taken out.
@@ -2602,16 +2656,52 @@ bool seek_lands_before_range(const VideoInfo& info, std::string_view codec, doub
     return landed >= 0 && landed <= decode_start && opens_without_earlier_pictures(codec, data);
 }
 
+// Why a seek for a range from `decode_start` is not used, as the log says it (seek_lands_before_range), once a
+// process for each file, codec, rate and range; none where it lands well. `known` as picture_grid's.
+std::optional<std::string> landing_refusal(const VideoInfo& info, std::string_view codec, long long decode_start,
+                                           const PictureGrid& grid, const std::string& ffmpeg,
+                                           const CancelToken& cancel, bool& known) {
+    const std::pair asked{file_as_it_is(info, codec), decode_start};
+    Proofs& kept = proofs();
+    {
+        const std::lock_guard lock(kept.mutex);
+        if (const auto found = kept.landings.find(asked); found != kept.landings.end()) {
+            known = true;
+            return found->second;
+        }
+    }
+    known = false;
+    std::optional<std::string> refusal;
+    try {
+        if (!seek_lands_before_range(info, codec, seek_seconds(decode_start, frame_rate(info)), decode_start, grid,
+                                     ffmpeg, cancel)) {
+            refusal = "decoded from its start to the range (a seek there lands past it, or on a picture that needs "
+                      "earlier ones)";
+        }
+    } catch (const GpuDecodeFailedError& error) {
+        refusal = std::string("no seek to the range: ") + error.what();
+    }
+    cancel.throw_if_cancelled();  // a read Cancel ended says nothing about the file: not kept
+    const std::lock_guard lock(kept.mutex);
+    return kept.landings.try_emplace(asked, refusal).first->second;
+}
+
+// The codecs whose seeks are checked (opens_without_earlier_pictures).
+bool codec_seeks(std::string_view codec) {
+    return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1";
+}
+
 // The seek for a range starting at `decode_start`, where the codec and the file allow one.
 std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view codec, long long decode_start,
                                          GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                          const CancelToken& cancel) {
-    const bool codec_seeks = codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1";
     const Rational rate = frame_rate(info);
-    if (!codec_seeks || !range_may_seek(decode_start, rate)) {
+    if (!codec_seeks(codec) || !range_may_seek(decode_start, rate)) {
         return std::nullopt;
     }
-    const std::optional<PictureGrid>& grid = picture_grid(info, codec, decode_start, reach, ffmpeg, ffprobe, cancel);
+    bool grid_known = false;
+    const std::optional<PictureGrid> grid =
+        picture_grid(info, codec, decode_start, reach, ffmpeg, ffprobe, cancel, grid_known);
     if (!grid) {
         logger.info(platform::path_text(info.path.filename()) +
                     (reach == GridReach::whole_file
@@ -2621,23 +2711,32 @@ std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view
                            "give their numbers)"));
         return std::nullopt;
     }
-    const double seconds = seek_seconds(decode_start, rate);
-    try {
-        if (!seek_lands_before_range(info, codec, seconds, decode_start, *grid, ffmpeg, cancel)) {
-            cancel.throw_if_cancelled();
-            logger.info(platform::path_text(info.path.filename()) +
-                        ": decoded from its start to the range (a seek there lands past it, or on a picture that "
-                        "needs earlier ones)");
-            return std::nullopt;
-        }
-    } catch (const GpuDecodeFailedError& error) {
-        cancel.throw_if_cancelled();
-        logger.info(platform::path_text(info.path.filename()) + ": no seek to the range: " + error.what());
+    bool landing_known = false;
+    if (const std::optional<std::string> refusal =
+            landing_refusal(info, codec, decode_start, *grid, ffmpeg, cancel, landing_known)) {
+        logger.info(platform::path_text(info.path.filename()) + ": " + *refusal);
         return std::nullopt;
     }
+    const double seconds = seek_seconds(decode_start, rate);
     logger.info(platform::path_text(info.path.filename()) + ": reading starts near the range, " +
-                format_fixed(seconds, 3) + " s in");
+                format_fixed(seconds, 3) + " s in" +
+                (grid_known && landing_known ? " (proved earlier in the run)" : ""));
     return RangeSeek{seconds, grid->first_pts, grid->time_base, rate};
+}
+
+// The proofs started ahead (prove_range_seeks_ahead), by file, until a pass waited for them.
+struct ProvingAhead {
+    std::mutex mutex;
+    std::map<std::filesystem::path, std::shared_future<void>> files;
+};
+
+ProvingAhead& proving_ahead() {
+    static ProvingAhead running;
+    return running;
+}
+
+bool done(const std::shared_future<void>& proving) {
+    return proving.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
 // Whether a video's grain as it is scored could differ after a seek from a decode from its start: an H.274 or
@@ -2674,8 +2773,114 @@ std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long deco
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,
                     const FrameRange& range, const std::string& ffmpeg, const std::string& ffprobe,
                     const CancelToken& cancel) {
-    plan_range_seek(plans[0], test, test_frames(range).decode_start, ffmpeg, ffprobe, cancel);
+    // The two at once: a proof not made already is a few short reads by FFmpeg, mostly spent waiting for them.
+    // (Where the source's throws, the test video's is waited for as its future ends.)
+    std::future<void> test_seek = std::async(std::launch::async, [&] {
+        plan_range_seek(plans[0], test, test_frames(range).decode_start, ffmpeg, ffprobe, cancel);
+    });
     plan_range_seek(plans[1], source, source_frames(range).decode_start, ffmpeg, ffprobe, cancel);
+    test_seek.get();
+}
+
+RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files) {
+    const auto wanted = [&files](const FileKey& file) {
+        return std::find(files.begin(), files.end(), std::get<0>(file)) != files.end();
+    };
+    RangeProofs out;
+    Proofs& kept = proofs();
+    const std::lock_guard lock(kept.mutex);
+    for (const auto& [asked, grid] : kept.grids) {
+        const auto& [file, reach, proof_of] = asked;
+        if (wanted(file)) {
+            out.grids.push_back({file_of(file), reach == GridReach::whole_file, proof_of,
+                                 grid ? std::optional(std::pair(grid->first_pts, grid->time_base)) : std::nullopt});
+        }
+    }
+    for (const auto& [asked, refusal] : kept.landings) {
+        if (wanted(asked.first)) {
+            out.landings.push_back({file_of(asked.first), asked.second, refusal});
+        }
+    }
+    return out;
+}
+
+void note_range_proofs(const RangeProofs& proofs_made) {
+    Proofs& kept = proofs();
+    const std::lock_guard lock(kept.mutex);
+    for (const GridProof& proof : proofs_made.grids) {
+        const GridReach reach = proof.whole_file ? GridReach::whole_file : GridReach::to_the_range;
+        kept.grids.try_emplace(Proofs::GridAsked{key_of(proof.file), reach, proof.proof_of},
+                               proof.grid ? std::optional(PictureGrid{proof.grid->first, proof.grid->second})
+                                          : std::nullopt);
+    }
+    for (const LandingProof& proof : proofs_made.landings) {
+        kept.landings.try_emplace(std::pair{key_of(proof.file), proof.decode_start}, proof.refusal);
+    }
+}
+
+void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted, const std::vector<FrameRange>& ranges,
+                             const std::string& ffmpeg, const std::string& ffprobe, const CancelToken& cancel) {
+    for (const auto& [info, is_test] : {std::pair{&source, false}, std::pair{&distorted, true}}) {
+        const std::string codec = ascii_lower(info->codec_name);
+        const Rational rate = frame_rate(*info);
+        long long last_first = 0;  // the latest first frame compared: its proof answers every decode start
+        std::set<long long> starts;
+        for (const FrameRange& range : ranges) {
+            const FrameRange own = is_test ? test_frames(range) : source_frames(range);
+            last_first = std::max(last_first, own.start);
+            if (range_may_seek(own.decode_start, rate)) {
+                starts.insert(own.decode_start);
+            }
+        }
+        const FilmGrainScoring grain = effective_film_grain(*info);
+        if (starts.empty() || !codec_seeks(codec) || info->is_raw_stream() ||
+            grain_carries_over(grain.scoring != GrainScoring::without, grain.kinds)) {
+            continue;
+        }
+        ProvingAhead& ahead = proving_ahead();
+        const std::lock_guard lock(ahead.mutex);
+        if (const auto found = ahead.files.find(info->path); found != ahead.files.end() && !done(found->second)) {
+            continue;  // the run's other job of the same video proves it already
+        }
+        ahead.files[info->path] = std::async(std::launch::async, [video = *info, codec, last_first, starts, ffmpeg,
+                                                                  ffprobe, token = cancel.child()] {
+            try {
+                bool known = false;
+                const std::optional<PictureGrid> grid = picture_grid(video, codec, last_first, GridReach::to_the_range,
+                                                                     ffmpeg, ffprobe, token, known);
+                if (!grid) {
+                    return;
+                }
+                for (const long long start : starts) {
+                    static_cast<void>(landing_refusal(video, codec, start, *grid, ffmpeg, token, known));
+                }
+            } catch (const std::exception&) {  // Cancelled too: a pass then proves it itself
+            }
+        }).share();
+    }
+}
+
+void wait_range_proofs_ahead(const std::vector<std::filesystem::path>& files, const CancelToken& cancel) {
+    ProvingAhead& ahead = proving_ahead();
+    for (const std::filesystem::path& file : files) {
+        std::shared_future<void> proving;
+        {
+            const std::lock_guard lock(ahead.mutex);
+            if (const auto found = ahead.files.find(file); found != ahead.files.end()) {
+                proving = found->second;
+            }
+        }
+        if (!proving.valid()) {
+            continue;
+        }
+        while (proving.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+            cancel.throw_if_cancelled();
+        }
+        const std::lock_guard lock(ahead.mutex);
+        if (const auto found = ahead.files.find(file); found != ahead.files.end() && done(found->second)) {
+            ahead.files.erase(found);
+        }
+    }
 }
 
 // ----------------------------------------------------------------- streams

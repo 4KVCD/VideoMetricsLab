@@ -4,7 +4,13 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+
 #include "vml/frame_range.h"
+#include "vml/gpu_frames.h"
 
 namespace vml {
 
@@ -140,6 +146,39 @@ TEST(PicturesBeforeRange, TheFilesEndProvesAndHiddenPacketsAreNotNumbered) {
     std::vector<long long> rest = pyramid_order(1003);
     rest.erase(rest.begin(), rest.begin() + static_cast<std::ptrdiff_t>(pyramid_order(497).size()));
     EXPECT_EQ(read_pictures(proof, rest, true), PicturesBeforeRange::Verdict::proved);
+}
+
+// A seek proved by another of the run's processes (note_range_proofs) is used without reading the file again (here
+// the FFmpeg named does not exist), up to the picture it was proved to; a range further in is proved anew.
+TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / ("vml_range_proof_" + std::to_string(std::random_device{}()) + ".mkv");
+    std::ofstream(file) << "a stand-in for a video";
+    VideoInfo info;
+    info.path = file;
+    info.codec_name = "HEVC";
+    info.fps = 24000.0 / 1001;
+    std::error_code ignored;
+    const RangeProofFile as_read{file, std::filesystem::file_size(file, ignored),
+                                 std::filesystem::last_write_time(file, ignored).time_since_epoch().count(), "hevc",
+                                 film};
+    RangeProofs made;
+    made.grids.push_back({as_read, false, 20000, std::pair(42LL, milliseconds)});
+    made.landings.push_back({as_read, 14400, std::nullopt});
+    note_range_proofs(made);
+
+    const CancelToken cancel;
+    DecodePlan plan;
+    plan.codec = "hevc";
+    plan_range_seek(plan, info, 14400, "no-such-ffmpeg", "no-such-ffprobe", cancel);
+    ASSERT_TRUE(plan.seek.has_value());
+    EXPECT_EQ(plan.seek->first_pts, 42);
+    EXPECT_NEAR(plan.seek->start, seek_seconds(14400, film), 1e-9);
+
+    plan.seek.reset();
+    plan_range_seek(plan, info, 21600, "no-such-ffmpeg", "no-such-ffprobe", cancel);  // past the proof
+    EXPECT_FALSE(plan.seek.has_value());
+    std::filesystem::remove(file);
 }
 
 }  // namespace vml

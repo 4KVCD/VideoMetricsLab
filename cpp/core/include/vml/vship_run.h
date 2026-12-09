@@ -63,6 +63,16 @@ struct PerceptualHooks {
 std::vector<std::vector<std::string>> vship_passes(const std::vector<std::string>& keys, int n_subsample,
                                                    bool together);
 
+// The frames a Vship pass scoring every `step`-th frame decodes (`pass`, moved by the leads) and those CVVDP, if
+// the pass scores it (`with_cvvdp`), scores: whole seconds, those nearest a range of frames, and the frames before
+// each that it looks at.
+struct VshipRanges {
+    FrameRange pass;
+    FrameRange cvvdp;
+};
+VshipRanges vship_ranges(const VmafOptions& options, const VideoInfo& source, const VideoInfo& distorted, int step,
+                         bool with_cvvdp);
+
 // The steps run_perceptual_task takes a task's metrics through, each a
 // function, so that the tests can stand in for them (the Python app's tests
 // replace the same functions): finding the GPU a Vship build uses, and

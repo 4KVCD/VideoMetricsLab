@@ -18,6 +18,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/bitrate_store.h"
 #include "vml/deadlines.h"
+#include "vml/ffmpeg_run.h"
 #include "vml/file_fingerprint.h"
 #include "vml/frame_pairing.h"
 #include "vml/gpu_frames.h"
@@ -527,6 +528,30 @@ private:
             }).share()};
     }
 
+    // Starts proving job `job`'s range seeks as it starts, beside its black-bar detection (prove_range_seeks_ahead),
+    // for the passes that decode its videos on the GPU and so read them from a seek (a job with a metric on the GPU,
+    // GPU decoding on): their metrics' frames with and without VMAF's look around, and CVVDP's. A run of FFmpeg's
+    // or the CPU's decoding alone proves them in its pass, where they may need another proof (FFmpeg's graph reads
+    // the file through). Nothing for a job whose scores are all saved.
+    void prove_range_seeks_ahead_for(std::size_t job) const {
+        const VmafJob& starting = scheduler_.jobs()[job];
+        const VmafOptions& options = starting.options;
+        if (fake_ != FakeRun::none || starting.tasks.empty() || !options.gpu_decode || options.resample_test ||
+            !gpu_checks_for(options, starting.metric_keys, starting.perceptual_backends).gpu_kind) {
+            return;
+        }
+        const VideoInfo& source = starting.source_info;
+        std::vector<FrameRange> ranges{run_range(options, source, true), run_range(options, source, false)};
+        const std::vector<std::string>& keys = starting.metric_keys;
+        if (std::find(keys.begin(), keys.end(), "cvvdp") != keys.end()) {  // CVVDP's pass reads further back
+            ranges.push_back(vship_ranges(options, source, starting.distorted_info,
+                                          perceptual_step("cvvdp", options.n_subsample), true)
+                                 .pass);
+        }
+        prove_range_seeks_ahead(source, starting.distorted_info, ranges, environment_.ffmpeg, environment_.ffprobe,
+                                cancel_);
+    }
+
     // The counts files state, always (they cost nothing); whole files read
     // only when asked. Each file once: every test video's pairing asks for
     // the reference's, and a saved run's may be a job's. A fake run reads no
@@ -614,6 +639,7 @@ private:
                 deadlines_.started(job, running_seconds());
             }
             read_part_start_ahead(job);
+            prove_range_seeks_ahead_for(job);
             on_event_(JobStarted{job});
         };
         events.task_progress = [this](std::size_t job, const std::vector<TaskSnapshot>& tasks) {

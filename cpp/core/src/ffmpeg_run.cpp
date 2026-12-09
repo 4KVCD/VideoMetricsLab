@@ -1906,6 +1906,10 @@ FrameRange run_range(const VmafOptions& options, const VideoInfo& source) {
     const bool looks_around = options.compute_vmaf || options.compute_vmaf_neg || options.compute_vmaf_v1 ||
                               options.compute_vmaf_hdr || options.compute_vmaf_yuv_u ||
                               options.compute_vmaf_yuv_v || options.compute_xpsnr;
+    return run_range(options, source, looks_around);
+}
+
+FrameRange run_range(const VmafOptions& options, const VideoInfo& source, bool looks_around) {
     const FrameRange range = frame_range(options.compared_range(), source.fps, options.n_subsample, looks_around);
     if (options.resample_test) {
         return range;

@@ -257,6 +257,8 @@ void validate_display_geometry(const VideoInfo& source, const VideoInfo& distort
 // range's seconds counted at `source`'s frame rate, as CVVDP counts them:
 // VMAF and XPSNR look at the frames around the one they score.
 FrameRange run_range(const VmafOptions& options, const VideoInfo& source);
+// The same where a pass's metrics look around (`looks_around`) or not, whatever `options` asks for.
+FrameRange run_range(const VmafOptions& options, const VideoInfo& source, bool looks_around);
 
 // How many frames a run compares (to the shorter video's end, within the
 // range): the result's compared frames. An estimate, at `reference`'s frame
