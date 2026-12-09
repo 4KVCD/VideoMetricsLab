@@ -165,8 +165,9 @@ each difference is the one meant.
 **Read a run's results.** For a run of your own, `vml-cli compare ...
 --no-settings --no-cache --json out.json` uses the default settings, not
 the app's saved ones, and calculates every score again rather than reading
-saved ones. It still keeps its GPU checks in the app's folder: set
-`VML_HOME` to an empty folder for a run wholly apart.
+saved ones. It still keeps its GPU checks and its metric times
+(`speeds.json`) in the app's folder: set `VML_HOME` to an empty folder for
+a run wholly apart.
 
 - The exit code says how the run went ([the user guide](docs/USER_GUIDE.md#command-line):
   0 done, 1 a video or metric failed or a file could not be written, 2 a

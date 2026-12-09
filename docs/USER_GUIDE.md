@@ -1201,11 +1201,13 @@ run to settings of its own, give `--settings FILE` (a copy of
 `devices` takes them too. The JSON's `profile` says where the run's
 settings came from and which options left out they filled in (see [The
 results file](RESULTS_JSON.md)). These change the settings only: the saved
-scores, the GPU checks and the logs stay in the app's folder,
-`.videometricslab` in your home folder, unless `--cache-dir` or
-`--no-cache` says otherwise. To move all of it, set the environment
-variable `VML_HOME` to a folder: the app's own files (settings, saved
-results, logs, GPU checks) are kept there in place of `.videometricslab`, a
+scores stay in the app's folder, `.videometricslab` in your home folder,
+unless `--cache-dir` or `--no-cache` says otherwise, and the GPU checks'
+answers and the times each metric took (`speeds.json`, for the estimates
+in Saved Results) are kept there by every run. To move all of it, set the
+environment variable `VML_HOME` to a folder: the app's own files
+(settings, saved results, logs, GPU checks, metric times) are kept there in
+place of `.videometricslab`, a
 profile of its own. The window takes `VML_HOME` too, so a window started
 with it set shows that profile's settings and saved results.
 

@@ -70,7 +70,7 @@ Remove-Item Env:VML_RANGE_SEEK
 
 | Variable | Value | What it does |
 | --- | --- | --- |
-| `VML_HOME` | a folder | Takes the place of `.videometricslab` in the home folder: settings, saved scores, logs and GPU checks there instead. A profile of its own, so a problem can be tried without the settings and saved scores you use. |
+| `VML_HOME` | a folder | Takes the place of `.videometricslab` in the home folder: settings, saved scores, logs, GPU checks and metric times (`speeds.json`) there instead. A profile of its own, so a problem can be tried without the settings and saved scores you use. |
 | `VML_RANGE_SEEK` | `0` | A range late in a video is decoded from the video's start, never sought to. Scores must not change; if they do, or a problem goes away, the seek is at fault. |
 | `VML_SOFTWARE_DECODE` | `ffmpeg` | Videos the app would decode in software with its own decoder are decoded through FFmpeg instead (the pass's other video with them). An AV2 video, which FFmpeg does not decode, and a VVC video scored with its H.274 film grain, which only the app's decoder adds as it should, then have no metrics calculated. |
 | `VML_CPU_METRICS` | `ffmpeg` | VMAF on the CPU, PSNR, SSIM and XPSNR are calculated by FFmpeg's filters instead of the app's own libvmaf, to compare the two. |
