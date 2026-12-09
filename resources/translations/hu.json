@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/s",
   "{rate} kb/s": "{rate} kb/s",
   "Checking the GPU before the run…": "GPU ellenőrzése a futtatás előtt…",
+  "Checking FFmpeg…": "FFmpeg ellenőrzése…",
   "Hold to see the source": "Nyomva tartva a forrás látható",
   "Switch test video": "Tesztvideó váltása",
   "Play / pause": "Lejátszás / szünet",

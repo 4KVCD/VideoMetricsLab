@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mbps",
   "{rate} kb/s": "{rate} kbps",
   "Checking the GPU before the run…": "Đang kiểm tra GPU trước khi chạy…",
+  "Checking FFmpeg…": "Đang kiểm tra FFmpeg…",
   "Hold to see the source": "Giữ để xem nguồn",
   "Switch test video": "Đổi video thử",
   "Play / pause": "Phát / tạm dừng",

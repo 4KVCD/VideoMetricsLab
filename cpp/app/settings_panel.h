@@ -77,6 +77,9 @@ public:
         // The window's latest check of FFmpeg: each check starts two
         // programs, so the panel does not check again itself.
         virtual ToolsStatus tools() const = 0;
+        // Whether a check of FFmpeg is under way (the folder just changed):
+        // tools() is the one before it until it is done.
+        virtual bool checking_tools() const = 0;
         // Says what an action did, on the window's tab bar indicator
         // (ExportIndicator::show_note; `from`, its sender: note_from).
         virtual void notify(const QString& text, ExportIndicator::Note kind, const QString& from) = 0;
@@ -134,6 +137,10 @@ public:
     // Shows a FFmpeg folder the window has already saved (after the user
     // located ffmpeg.exe), without treating it as an edit.
     void show_ffmpeg_folder(const QString& directory);
+    // The line under the FFmpeg folder: "Checking FFmpeg..." while a check is
+    // under way, else what the latest check found. Called by the window as a
+    // check starts and once it is done.
+    void show_tools_status();
     // Settings > Saved Results shown (the details panel's link).
     void show_saved_results_section();
     // Settings > Shortcuts shown (the list of keys' button).

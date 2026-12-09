@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mbps",
   "{rate} kb/s": "{rate} kbps",
   "Checking the GPU before the run…": "Memeriksa GPU sebelum menjalankan…",
+  "Checking FFmpeg…": "Memeriksa FFmpeg…",
   "Hold to see the source": "Tahan untuk melihat sumber",
   "Switch test video": "Ganti video uji",
   "Play / pause": "Putar / jeda",

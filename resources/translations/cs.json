@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/s",
   "{rate} kb/s": "{rate} kb/s",
   "Checking the GPU before the run…": "Kontrola GPU před spuštěním…",
+  "Checking FFmpeg…": "Kontrola FFmpeg…",
   "Hold to see the source": "Podržením zobrazíte zdroj",
   "Switch test video": "Přepnout testovací video",
   "Play / pause": "Přehrát / pozastavit",

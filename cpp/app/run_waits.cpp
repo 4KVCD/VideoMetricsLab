@@ -83,9 +83,34 @@ void RunWaits::stop_waiting_for_gpu_checks() {
     stop_showing_waiting_to_run(app::tr("Checking the GPU before the run\xE2\x80\xA6"));
 }
 
+void RunWaits::wait_for_ffmpeg_check() {
+    if (waits_for_ffmpeg_check_) {
+        return;
+    }
+    waits_for_ffmpeg_check_ = true;
+    show_waiting_to_run(app::tr("Checking FFmpeg\xE2\x80\xA6"));
+}
+
+void RunWaits::stop_waiting_for_ffmpeg_check() {
+    waits_for_ffmpeg_check_ = false;
+    stop_showing_waiting_to_run(app::tr("Checking FFmpeg\xE2\x80\xA6"));
+}
+
+void RunWaits::ffmpeg_checked() {
+    if (!waits_for_ffmpeg_check_) {
+        return;
+    }
+    stop_waiting_for_ffmpeg_check();
+    window_.start_again();
+}
+
 bool RunWaits::cancel() {
     if (gpu_check_watcher_ != nullptr) {
         stop_waiting_for_gpu_checks();  // nothing started yet: the run is not
+        return true;
+    }
+    if (waits_for_ffmpeg_check_) {
+        stop_waiting_for_ffmpeg_check();  // likewise
         return true;
     }
     if (waits_for_saved_scores_) {
@@ -100,7 +125,7 @@ void RunWaits::drop() {
     // start does not start by itself on others, nor say why it cannot. As
     // Cancel, with the indicator saying why: the status line is the new
     // reference's "Reading..." at once.
-    if (gpu_check_watcher_ == nullptr && !waits_for_saved_scores_ && !waits_for_reads_) {
+    if (gpu_check_watcher_ == nullptr && !waits_for_saved_scores_ && !waits_for_reads_ && !waits_for_ffmpeg_check_) {
         return;
     }
     if (waits_for_reads_) {
@@ -108,6 +133,9 @@ void RunWaits::drop() {
     }
     if (gpu_check_watcher_ != nullptr) {
         stop_waiting_for_gpu_checks();
+    }
+    if (waits_for_ffmpeg_check_) {
+        stop_waiting_for_ffmpeg_check();
     }
     if (waits_for_saved_scores_) {
         stop_waiting_for_saved_scores();
@@ -118,6 +146,9 @@ void RunWaits::drop() {
 void RunWaits::stop_all() {
     if (gpu_check_watcher_ != nullptr) {
         stop_waiting_for_gpu_checks();  // a run asked for is not started now
+    }
+    if (waits_for_ffmpeg_check_) {
+        stop_waiting_for_ffmpeg_check();
     }
     if (waits_for_saved_scores_) {
         stop_waiting_for_saved_scores();

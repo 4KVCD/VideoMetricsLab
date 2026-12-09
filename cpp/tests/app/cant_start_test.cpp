@@ -17,6 +17,13 @@
 
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <thread>
+#include <vector>
+
 #include "callout.h"
 #include "frame_compare_panel.h"
 #include "vml/content_alignment.h"
@@ -24,8 +31,14 @@
 #include "result_tabs.h"
 #include "options_panel.h"
 #include "test_session.h"
+#include "ffmpeg_presence.h"
+#include "run_waits.h"
+#include "settings_panel.h"
 #include "vml/metrics.h"
+#include "vml/platform/blocking_calls.h"
+#include "vml/platform/system.h"
 #include "vml/run_file.h"
+#include "vml/settings.h"
 #include "vml/video_reader.h"
 #include "waiting_note.h"
 #include "widgets.h"
@@ -411,6 +424,12 @@ protected:
     static Settings& settings() { return window_->settings_; }
     static void settings_edited() { window_->on_default_settings_changed(); }
     static QSpinBox* subsample_box() { return window_->options_panel_->subsample_spin; }
+    // FFmpeg's checks (ffmpeg_presence.h), the run's wait for them
+    // (run_waits.h), and Settings' FFmpeg folder.
+    static FfmpegPresence& ffmpeg() { return *window_->ffmpeg_; }
+    static RunWaits& waits() { return *window_->waits_; }
+    static QLineEdit* ffmpeg_folder_edit() { return window_->settings_panel_->ffmpeg_edit; }
+    static void save_settings() { (void)window_->save_settings_file(); }
 
     static MainWindow* window_;
     Dialogs dialogs_;  // the window's own, given back after each test
@@ -969,6 +988,117 @@ TEST_F(CantStartTest, PauseThroughAccessibilityPausesAndResumes) {
     settle();
     EXPECT_FALSE(pause_button()->isChecked());
     EXPECT_EQ(pause_button()->text(), "Pause");
+}
+
+// A folder holding FFmpeg's two programs as empty files, in the tests' own
+// home: found there (any file is taken), they fail to start at once, so a
+// check of them takes milliseconds and starts no FFmpeg.
+std::filesystem::path empty_tools(const char* name) {
+    const std::filesystem::path folder = app_data_folder() / "empty_tools" / name;
+    std::filesystem::create_directories(folder);
+    for (const char* tool : {"ffmpeg", "ffprobe"}) {
+        std::ofstream(folder / platform::path_from_text(platform::executable_name(tool))).close();
+    }
+    return folder;
+}
+
+// Whether the tools in use are those in `folder`.
+bool uses_tools_in(const ToolsStatus& tools, const std::filesystem::path& folder) {
+    std::error_code error;
+    return std::filesystem::equivalent(platform::path_from_text(tools.ffmpeg.path).parent_path(), folder, error);
+}
+
+// FFmpeg checked off the window's thread (ffmpeg_presence.h), in a window
+// whose FFmpeg folder holds empty tools.
+class FfmpegCheckTest : public CantStartTest {
+protected:
+    static void SetUpTestSuite() {
+        Settings settings = Settings::load();
+        kept_folder_ = settings.ffmpeg_dir;
+        settings.ffmpeg_dir = platform::path_text(empty_tools("first"));
+        window_ = new MainWindow(settings, test_session());
+        window_->resize(1400, 1000);
+        window_->show();
+        QApplication::processEvents();
+        show_tab(tab_settings);  // the Settings tab built, its FFmpeg folder with it
+        settle();
+    }
+    static void TearDownTestSuite() {
+        settings().ffmpeg_dir = kept_folder_;  // settings.json as the tests after these read it
+        save_settings();
+        CantStartTest::TearDownTestSuite();
+    }
+
+    static std::string kept_folder_;
+};
+
+std::string FfmpegCheckTest::kept_folder_;
+
+// Return in Settings' FFmpeg folder: the tools there are checked off the
+// window's thread (no blocking call on it), then used.
+TEST_F(FfmpegCheckTest, ReturnInTheFolderChecksItOffTheWindowsThread) {
+    const std::filesystem::path second = empty_tools("second");
+    QLineEdit* folder = ffmpeg_folder_edit();  // built with the Settings tab (SetUpTestSuite), Return taken unshown
+    std::vector<std::string> told;
+    platform::watch_blocking_calls(std::this_thread::get_id(),
+                                   [&told](std::string_view what) { told.emplace_back(what); });
+    folder->setFocus();
+    folder->setText(QString::fromStdString(platform::path_text(second)));
+    QTest::keyClick(folder, Qt::Key_Return);
+    platform::watch_blocking_calls({}, {});
+    for (const std::string& what : told) {
+        ADD_FAILURE() << "Blocking call on the window's thread: " << what;
+    }
+    EXPECT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
+    EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), second));
+}
+
+// A folder asked for while the check of the one before runs: the newer one's
+// tools are used, whichever check ends first, and no check is left running.
+TEST_F(FfmpegCheckTest, TheFolderAskedForLastIsTheOneUsed) {
+    const std::filesystem::path first = empty_tools("first");
+    settings().ffmpeg_dir = platform::path_text(empty_tools("second"));
+    ffmpeg().recheck();
+    settings().ffmpeg_dir = platform::path_text(first);
+    ffmpeg().recheck();
+    EXPECT_TRUE(ffmpeg().checking());
+    ASSERT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
+    EXPECT_TRUE(uses_tools_in(ffmpeg().tools(), first));
+}
+
+// Calculate metrics while FFmpeg is checked: the run waits, Run grayed and
+// Cancel on, and starts by itself once the check is done, even one that
+// found the tools unusable (as here).
+TEST_F(FfmpegCheckTest, ARunAskedForDuringACheckStartsOnceItIsDone) {
+    fake_the_run();
+    set_reference(640, 360);
+    add_psnr_row("C:/clips/crf20.mkv");
+    ffmpeg().recheck();
+    run_button()->click();
+    EXPECT_FALSE(run_started());
+    EXPECT_TRUE(waits().waiting_for_ffmpeg_check());
+    EXPECT_FALSE(run_button()->isEnabled());
+    EXPECT_TRUE(cancel_button()->isEnabled());
+    ASSERT_TRUE(QTest::qWaitFor([] { return run_started(); }));
+    EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
+}
+
+// Cancel while the run waits for the check: dropped, and not started once
+// the check is done.
+TEST_F(FfmpegCheckTest, CancelDropsTheRunWaitingForACheck) {
+    fake_the_run();
+    set_reference(640, 360);
+    add_psnr_row("C:/clips/crf20.mkv");
+    ffmpeg().recheck();
+    run_button()->click();
+    ASSERT_TRUE(waits().waiting_for_ffmpeg_check());
+    cancel_button()->click();
+    EXPECT_FALSE(waits().waiting_for_ffmpeg_check());
+    EXPECT_TRUE(run_button()->isEnabled());
+    ASSERT_TRUE(QTest::qWaitFor([] { return !ffmpeg().checking(); }));
+    settle();
+    EXPECT_FALSE(run_started());
+    no_fake_run();
 }
 
 // lining up by content's rule for one row (settle_alignment), without a

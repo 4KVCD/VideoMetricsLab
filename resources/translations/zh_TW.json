@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/s",
   "{rate} kb/s": "{rate} kb/s",
   "Checking the GPU before the run…": "執行前正在檢查 GPU…",
+  "Checking FFmpeg…": "正在檢查 FFmpeg…",
   "Hold to see the source": "按住可顯示來源",
   "Switch test video": "切換測試影片",
   "Play / pause": "播放 / 暫停",

@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/s",
   "{rate} kb/s": "{rate} kb/s",
   "Checking the GPU before the run…": "実行前に GPU を確認しています…",
+  "Checking FFmpeg…": "FFmpeg を確認中…",
   "Hold to see the source": "押し続けるとソースを表示",
   "Switch test video": "テスト動画を切り替え",
   "Play / pause": "再生 / 一時停止",

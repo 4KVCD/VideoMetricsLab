@@ -111,6 +111,8 @@ bool MainWindow::SavedResultsHost::videos_would_use(const SavedComparison& saved
 
 ToolsStatus MainWindow::SettingsHost::tools() const { return window_.ffmpeg_->tools(); }
 
+bool MainWindow::SettingsHost::checking_tools() const { return window_.ffmpeg_->checking(); }
+
 void MainWindow::SettingsHost::notify(const QString& text, ExportIndicator::Note kind, const QString& from) {
     window_.export_indicator_->show_note(text, kind, {}, from);
 }

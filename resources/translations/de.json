@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/s",
   "{rate} kb/s": "{rate} kb/s",
   "Checking the GPU before the run…": "GPU wird vor dem Lauf geprüft…",
+  "Checking FFmpeg…": "FFmpeg wird geprüft…",
   "Hold to see the source": "Gedrückt halten: Quelle zeigen",
   "Switch test video": "Testvideo wechseln",
   "Play / pause": "Wiedergabe / Pause",

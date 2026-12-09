@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mb/sn",
   "{rate} kb/s": "{rate} kb/sn",
   "Checking the GPU before the run…": "Çalıştırmadan önce GPU denetleniyor…",
+  "Checking FFmpeg…": "FFmpeg denetleniyor…",
   "Hold to see the source": "Kaynağı görmek için basılı tutun",
   "Switch test video": "Test videosunu değiştir",
   "Play / pause": "Oynat / duraklat",

@@ -1472,7 +1472,12 @@ QGroupBox* SettingsPanel::build_window_box() {
 
 // ------------------------------------------------------------- for the window
 
-void SettingsPanel::refresh_status() {
+void SettingsPanel::show_tools_status() {
+    if (host_.checking_tools()) {
+        ffmpeg_status->setText(app::tr("Checking FFmpeg\xE2\x80\xA6"));
+        theme::style(ffmpeg_status, "color: {muted};");
+        return;
+    }
     const ToolsStatus tools = host_.tools();
     const std::vector<std::string> problems = tools.problems();
     QStringList said;
@@ -1483,6 +1488,10 @@ void SettingsPanel::refresh_status() {
                                                       {{"version", text_of(format_version(tools.ffmpeg.version))}})
                                             : said.join(' '));
     theme::style(ffmpeg_status, problems.empty() ? "color: {good};" : "color: {failed};");
+}
+
+void SettingsPanel::refresh_status() {
+    show_tools_status();
 
     // Counted on a thread of its own; a count asked for later replaces one
     // still running, whose answer is then never shown.

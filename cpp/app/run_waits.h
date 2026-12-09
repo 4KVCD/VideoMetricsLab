@@ -54,8 +54,16 @@ public:
     // (unless they already run).
     void wait_for_gpu_checks(std::function<void()> run_checks);
     void stop_waiting_for_gpu_checks();
-    // Cancel while the GPU checks or the saved scores are waited for: that
-    // wait dropped. False when the run waited for neither.
+    // The check of FFmpeg under way (Settings' folder or Locate, a moment
+    // ago) is waited for, so that the run uses the tools it finds: the run
+    // starts again once every check is done (ffmpeg_checked, told by
+    // FfmpegPresence), whatever they found.
+    void wait_for_ffmpeg_check();
+    bool waiting_for_ffmpeg_check() const { return waits_for_ffmpeg_check_; }
+    void stop_waiting_for_ffmpeg_check();
+    void ffmpeg_checked();
+    // Cancel while the GPU checks, the FFmpeg check or the saved scores are
+    // waited for: that wait dropped. False when the run waited for none.
     bool cancel();
     // A run waiting to start is dropped: the videos it was asked of are no
     // longer those listed (a row added or removed, another reference). Says
@@ -78,6 +86,7 @@ private:
     // film grain choice changed (settle_film_grain).
     bool waits_for_reads_ = false;
     bool waits_for_saved_scores_ = false;
+    bool waits_for_ffmpeg_check_ = false;
     // The GPU checks a run is waiting for, while it is, and what the status
     // line said before it waited for something.
     QFutureWatcher<void>* gpu_check_watcher_ = nullptr;

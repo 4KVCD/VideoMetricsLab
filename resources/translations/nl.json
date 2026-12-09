@@ -1109,6 +1109,7 @@
   "{rate:.1f} Mb/s": "{rate:.1f} Mbps",
   "{rate} kb/s": "{rate} kbps",
   "Checking the GPU before the run…": "GPU controleren vóór de uitvoering…",
+  "Checking FFmpeg…": "FFmpeg wordt gecontroleerd…",
   "Hold to see the source": "Ingedrukt houden: bron tonen",
   "Switch test video": "Testvideo wisselen",
   "Play / pause": "Afspelen / pauzeren",

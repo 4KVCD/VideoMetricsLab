@@ -95,6 +95,7 @@ struct FakeSettingsHost final : SettingsPanel::Host {
     int saves = 0;  // edits handed to the window to save
 
     ToolsStatus tools() const override { return status; }
+    bool checking_tools() const override { return false; }
     void notify(const QString& text, ExportIndicator::Note /*kind*/, const QString& /*from*/) override { said << text; }
     void report_export(const ExportOutcome& outcome) override { told.push_back(outcome); }
     std::optional<std::string> save() override {

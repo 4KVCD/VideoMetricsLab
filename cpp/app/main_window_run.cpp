@@ -173,6 +173,12 @@ void MainWindow::on_run_clicked(bool asked) {
 // the run starts by itself once they are done). Says why not, where it
 // cannot: over Calculate metrics, with the fix (issue #239).
 bool MainWindow::ready_to_run(const std::vector<int>& checked) {
+    // FFmpeg checked again a moment ago (Settings' folder, Locate): the run
+    // uses the tools that check finds, not those before it.
+    if (ffmpeg_->checking()) {
+        waits_->wait_for_ffmpeg_check();
+        return false;
+    }
     if (wait_for_reads(checked)) {
         return false;
     }

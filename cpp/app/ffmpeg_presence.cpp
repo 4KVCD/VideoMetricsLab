@@ -1,6 +1,7 @@
 #include "ffmpeg_presence.h"
 
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -8,6 +9,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <optional>
 #include <system_error>
 #include <utility>
 
@@ -132,6 +134,62 @@ bool FfmpegPresence::check(bool prompt) {
     // a file picker to point at ffmpeg.exe is offered rather than only a
     // banner.
     const ToolsStatus status = checked_.valid() ? checked_.get() : check_tools(window_.settings);
+    apply(status, prompt);
+    return status.ok();
+}
+
+void FfmpegPresence::recheck() {
+    check_in_background(window_.settings, true, [this](const ToolsStatus& status, bool latest) {
+        if (latest) {
+            apply(status, false);
+        }
+    });
+}
+
+void FfmpegPresence::check_in_background(Settings settings, bool supersedes, CheckDone done) {
+    // Off the window's thread: each tool is started, which takes about 0.1 s
+    // and on a busy PC up to tool_check_timeout. Checks may overlap (Return
+    // in Settings' folder, then Locate), and the window takes one result:
+    // a check of the folder asked for (Settings' field, Locate) supersedes
+    // the checks asked for before it, whose `done` still runs, for what it
+    // has to undo, with `latest` false. A download's trial check supersedes
+    // nothing, so that a download found unusable never hides a newer
+    // folder's result: it is taken only if usable, and then supersedes
+    // every check still running (downloaded).
+    const std::optional<std::uint64_t> id = supersedes ? std::optional(++latest_check_) : std::nullopt;
+    ++checks_running_;
+    if (setup_ != nullptr) {
+        setup_->set_busy(true);  // no second Locate or download meanwhile
+    }
+    show_settings_line();
+    auto* watcher = new QFutureWatcher<ToolsStatus>(this);  // deleted with the window: nothing told after it
+    connect(watcher, &QFutureWatcher<ToolsStatus>::finished, this, [this, watcher, id, done = std::move(done)] {
+        watcher->deleteLater();
+        --checks_running_;
+        done(watcher->result(), id == latest_check_);
+        if (checks_running_ > 0) {
+            return;
+        }
+        // None left: the setup usable again, Settings' line, and a run that
+        // waited for the checks told, whatever they found.
+        if (setup_ != nullptr) {
+            setup_->set_busy(download_ != nullptr);
+        }
+        show_settings_line();
+        if (window_.tools_checked) {
+            window_.tools_checked();
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([settings = std::move(settings)] { return check_tools(settings); }));
+}
+
+void FfmpegPresence::show_settings_line() {
+    if (SettingsPanel* panel = window_.built_settings_panel()) {
+        panel->show_tools_status();
+    }
+}
+
+void FfmpegPresence::apply(const ToolsStatus& status, bool prompt) {
     use_tools(status);
     if (prompt) {
         log_tools(status, window_.gpu_vendors);
@@ -141,7 +199,7 @@ bool FfmpegPresence::check(bool prompt) {
         if (setup_ != nullptr) {
             setup_->accept();  // Settings' folder made it usable
         }
-        return true;
+        return;
     }
     const QStringList problems = tool_problems(status);
 #ifdef __APPLE__
@@ -164,10 +222,9 @@ bool FfmpegPresence::check(bool prompt) {
     }
     // A run with no screen (the tests) has nobody to answer a dialog.
     if (!prompt || qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
-        return false;
+        return;
     }
     open_setup();
-    return false;
 }
 
 void FfmpegPresence::open_setup(const QString& problem) {
@@ -179,7 +236,7 @@ void FfmpegPresence::open_setup(const QString& problem) {
         connect(setup_, &FfmpegSetupDialog::download_requested, this, [this] { download(); });
         connect(setup_, &FfmpegSetupDialog::locate_requested, this, [this] { locate(); });
     }
-    setup_->set_busy(download_ != nullptr);
+    setup_->set_busy(download_ != nullptr || checking());
     setup_->show_problem(problem);
     if (!setup_->isVisible()) {
         setup_->open();
@@ -197,7 +254,7 @@ void FfmpegPresence::download() {
         download_->deleteLater();
         download_ = nullptr;
         if (setup_ != nullptr) {
-            setup_->set_busy(false);
+            setup_->set_busy(checking());
         }
     };
     if (setup_ != nullptr) {
@@ -226,26 +283,28 @@ void FfmpegPresence::downloaded(const std::filesystem::path& folder) {
     // folder the user chose is theirs to keep.)
     Settings trial = window_.settings;
     trial.ffmpeg_dir = platform::path_text(folder);
-    const ToolsStatus status = check_tools(trial);
-    if (!status.ok()) {
-        // Said in the setup, which stays open to try another way.
-        open_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
-        // Of no use, and the app's own: not left for the next start.
-        std::error_code error;
-        std::filesystem::remove(folder / "ffmpeg.exe", error);
-        std::filesystem::remove(folder / "ffprobe.exe", error);
-        return;
-    }
-    window_.settings.ffmpeg_dir = trial.ffmpeg_dir;
-    if (SettingsPanel* panel = window_.built_settings_panel()) {
-        panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));
-    }
-    use_tools(status);
-    log_tools(status, window_.gpu_vendors);
-    found(status, folder);
-    if (const std::optional<std::string> problem = window_.save_settings_file()) {
-        window_.show_status(tr_message(QString::fromStdString(*problem)));  // used until the app closes
-    }
+    check_in_background(trial, false, [this, folder, kept = trial.ffmpeg_dir](const ToolsStatus& status, bool) {
+        if (!status.ok()) {
+            // Said in the setup, which stays open to try another way.
+            open_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
+            // Of no use, and the app's own: not left for the next start.
+            std::error_code error;
+            std::filesystem::remove(folder / "ffmpeg.exe", error);
+            std::filesystem::remove(folder / "ffprobe.exe", error);
+            return;
+        }
+        ++latest_check_;  // taken: every check still running is superseded (check_in_background)
+        window_.settings.ffmpeg_dir = kept;
+        if (SettingsPanel* panel = window_.built_settings_panel()) {
+            panel->show_ffmpeg_folder(QString::fromStdString(window_.settings.ffmpeg_dir));
+        }
+        apply(status, false);
+        log_tools(status, window_.gpu_vendors);
+        found(status, folder);
+        if (const std::optional<std::string> problem = window_.save_settings_file()) {
+            window_.show_status(tr_message(QString::fromStdString(*problem)));  // used until the app closes
+        }
+    });
 }
 
 void FfmpegPresence::found(const ToolsStatus& status, const std::filesystem::path& directory) {
@@ -265,7 +324,7 @@ void FfmpegPresence::hide_banner() {
     }
 }
 
-bool FfmpegPresence::locate() {
+void FfmpegPresence::locate() {
     // Asks for ffmpeg.exe itself, not its folder, which a file picker makes
     // clearer; then looks for ffprobe beside it. The folder kept is the one
     // picked, through any link (open_program_at).
@@ -280,7 +339,7 @@ bool FfmpegPresence::locate() {
         app::tr("Select {ffmpeg_exe}", {{"ffmpeg_exe", ffmpeg_exe}}), QString(),
         app::tr("{ffmpeg_exe} ({ffmpeg_exe});;All files (*)", {{"ffmpeg_exe", ffmpeg_exe}}));
     if (chosen.isEmpty()) {
-        return false;
+        return;
     }
     const std::filesystem::path directory = path_of(chosen).parent_path();
     std::error_code error;
@@ -293,13 +352,13 @@ bool FfmpegPresence::locate() {
             app::tr("Select {ffprobe_exe}", {{"ffprobe_exe", ffprobe_exe}}), text_of(directory),
             app::tr("{ffprobe_exe} ({ffprobe_exe});;All files (*)", {{"ffprobe_exe", ffprobe_exe}}));
         if (probe_chosen.isEmpty()) {
-            return false;
+            return;
         }
         if (!same_path(path_of(probe_chosen).parent_path(), directory)) {
             open_setup(app::tr("{ffmpeg_exe} and {ffprobe_exe} need to be in the same folder for "
                                "VideoMetricsLab to find both.",
                                {{"ffmpeg_exe", ffmpeg_exe}, {"ffprobe_exe", ffprobe_exe}}));
-            return false;
+            return;
         }
     }
     // Kept as the Settings tab's folder: the one place it is kept. (Kept,
@@ -310,17 +369,19 @@ bool FfmpegPresence::locate() {
     }
     if (const std::optional<std::string> problem = window_.save_settings_file()) {
         window_.show_status(tr_message(QString::fromStdString(*problem)));
-        return false;
+        return;
     }
-    const ToolsStatus status = check_tools(window_.settings);
-    use_tools(status);
-    if (!status.ok()) {
-        check(false);  // the banner, and the setup's text, as they are now
-        open_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
-        return false;
-    }
-    found(status, directory);
-    return true;
+    check_in_background(window_.settings, true, [this, directory](const ToolsStatus& status, bool latest) {
+        if (!latest) {
+            return;  // another folder asked for since: its check says
+        }
+        apply(status, false);  // the banner, and the setup's text, as they are now
+        if (status.ok()) {
+            found(status, directory);
+        } else {
+            open_setup(app::tr("Still not usable") + ": " + tool_problems(status).join("\n"));
+        }
+    });
 }
 
 }  // namespace vml::app

@@ -227,6 +227,12 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
             .show_status = [this](const QString& text) { show_status(text); },
             .notify_done = [this](const QString& text) { notify_done(text); },
             .notify_info = [this](const QString& text) { notify_info(text); },
+            .tools_checked =
+                [this] {
+                    if (waits_ != nullptr) {
+                        waits_->ffmpeg_checked();
+                    }
+                },
         },
         std::move(tools_checked));
 
@@ -1105,7 +1111,7 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::defaults_changed, this, [this] { on_default_settings_changed(); });
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
             &FrameComparePanel::set_decoded_videos);
-    connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, ffmpeg_.get(), [this] { ffmpeg_->check(false); });
+    connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, ffmpeg_.get(), [this] { ffmpeg_->recheck(); });
     connect(settings_panel_, &SettingsPanel::shortcuts_requested, shortcuts_.get(),
             [this] { shortcuts_->show_list(); });
     connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, shortcuts_.get(),
