@@ -1096,6 +1096,9 @@ struct KeyframeDecode {
     StreamErrors errors;
     bool at_keyframe = false;  // the first packet flagged as a keyframe has been sent
     bool vvdec = false;        // decoded by VVdeC (open_keyframe_decoder)
+    // The keyframe's packet was decoded with no error reported: those
+    // reported from here on are the packets' after it (decode_keyframe)
+    bool past_keyframe = false;
     // An own-frame preview's pictures (decode_frames), held until all are
     // known to be ffmpeg.exe's
     std::vector<AVFrame *> kept;
@@ -1129,8 +1132,13 @@ struct KeyframeDecode {
     // Why the preview is left to ffmpeg.exe, if an error says it should be.
     std::optional<std::string> failure() {
         std::lock_guard<std::mutex> guard(g_last_error_lock);
-        if (errors.not_marking == errors.before_headers) return std::nullopt;
+        if (past_keyframe || errors.not_marking == errors.before_headers) return std::nullopt;
         return "FFmpeg reported an error: " + errors.last_other;
+    }
+    // Whether FFmpeg reported an error past_keyframe.
+    bool errors_past_keyframe() {
+        std::lock_guard<std::mutex> guard(g_last_error_lock);
+        return past_keyframe && errors.not_marking != errors.before_headers;
     }
     // How many pictures were dropped for want of the stream's headers.
     unsigned dropped_before_headers() {
@@ -1533,6 +1541,7 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
         return decode_av1_keyframe(k, index, stop, target, context, why);
     }
     if (!open_keyframe_decoder(k, k.input->streams[index], why)) return NVF_ERROR;
+    bool key_sent = false;  // the keyframe's packet has been given to the decoder
     while (true) {
         if (stop(context)) return NVF_ABORTED;
         int result = g_demux.av_read_frame(k.input, k.packet);
@@ -1554,11 +1563,22 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
             why = "a packet of it is damaged";
             return NVF_ERROR;
         }
+        // A packet after the keyframe's, which was decoded with no error
+        // reported: ffmpeg.exe counts what goes wrong from here (an HEVC
+        // CRA's "Duplicate POC" once the pictures before it were skipped) and
+        // reads on, and so does this decode: the same library given the same
+        // packets puts out the same first picture (not always the keyframe:
+        // a wrong POC can put a later one first). Not for VVdeC.
+        if (key_sent && !k.past_keyframe && !k.vvdec && !k.failure()) k.past_keyframe = true;
+        if (!end && k.at_keyframe) key_sent = true;
         // Every picture the decoder has is taken after each packet, so it
         // always takes the next one.
         const unsigned dropped = k.dropped_before_headers();
         result = g_av.avcodec_send_packet(k.decoder, end ? nullptr : k.packet);
         g_av.av_packet_unref(k.packet);
+        if (result < 0 && result != AVERROR_EOF && result != AVERROR(EAGAIN) && k.past_keyframe) {
+            continue;  // as ffmpeg.exe, which asks for no picture after a packet that failed
+        }
         if (result < 0 && result != AVERROR_EOF) {
             if (const std::optional<std::string> failed = k.failure()) {
                 why = *failed;
@@ -1571,12 +1591,23 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
             return NVF_ERROR;
         }
         result = g_av.avcodec_receive_frame(k.decoder, k.frame);
+        // Past the keyframe, a picture that failed is counted and the decoder
+        // asked again, as ffmpeg.exe asks it (ffmpeg_dec.c's packet_decode),
+        // at most 16 times: a decoder stuck on one error refuses below
+        for (int retries = 0; retries < 16 && result < 0 && result != AVERROR(EAGAIN) && result != AVERROR_EOF &&
+                              k.past_keyframe && !stop(context); ++retries) {
+            result = g_av.avcodec_receive_frame(k.decoder, k.frame);
+        }
         // VVdeC's leading pictures come out before their key frame: passed over
         while (result >= 0 && k.vvdec && !(k.frame->flags & AV_FRAME_FLAG_KEY)) {
             g_av.av_frame_unref(k.frame);
             result = g_av.avcodec_receive_frame(k.decoder, k.frame);
         }
         if (result >= 0) return write_luma(k, k.frame, target, context, why);
+        if ((result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) && k.errors_past_keyframe()) {
+            why = "a picture after its keyframe failed to decode, and none came out";  // another FFmpeg may differ
+            return NVF_ERROR;
+        }
         if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
             const std::optional<std::string> failed = k.failure();  // another FFmpeg may have given a picture
             if (failed) why = *failed;
