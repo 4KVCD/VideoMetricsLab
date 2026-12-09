@@ -121,6 +121,7 @@ class UpdateOffer;
 class TitleBar;
 class TitleButtons;
 class VideoColors;
+class WindowShortcuts;
 
 // The test-video table's columns, by their stable physical index (the
 // Python app's COL_* numbers): a new column goes last, so that every other
@@ -841,23 +842,11 @@ private:
     // The tab bar's right end (the indicator; VML Modern's title buttons
     // where the window has no title bar of its own), made once.
     void build_tab_corner();
-    // The window's keyboard shortcuts (shortcuts.h): each main action's key,
-    // and that key in its button's tooltip.
-    void add_shortcuts();
-    // The shortcuts on or off as Settings says (Settings.keyboard_shortcuts):
-    // their actions, and the buttons' tooltip lines.
-    void use_keyboard_shortcuts();
-    // Runs a window-wide action of key_bindings.h by its id.
-    void run_action(const std::string& id);
     // The developers' tools (dev_tools.h, main_window_dev.cpp), with VML_DEV=1.
     void add_dev_tools();
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
-    // The list of keys (F1), for the tab open; it follows the tab while open
-    // (on_tab_changed).
-    void show_shortcuts();
-    TabKeys tab_keys(int index) const;
     // The scored test videos of the reference the Videos tab compares with,
     // in its order; a row's, when it is one of them.
     std::vector<BundleVideo> scored_videos() const;
@@ -1294,10 +1283,9 @@ private:
     QPushButton* load_button_ = nullptr;
     QPushButton* add_files_button_ = nullptr;
     QPushButton* add_resample_button_ = nullptr;
-    std::map<std::string, QAction*> shortcut_actions_;  // add_shortcuts', by action id (key_bindings.h)
-    // The list of the window's keys (shortcuts.h), made when first shown.
-    QPointer<ShortcutsDialog> shortcuts_dialog_;  // the list of keys while open (F1), deleted when closed
-    bool shortcuts_show_all_ = false;             // its Show all tabs, for the session
+    // The window's keyboard shortcuts and the list of its keys (F1), made by
+    // build_ui once their buttons are.
+    std::unique_ptr<WindowShortcuts> shortcuts_;
     // The panels' answers (PanelHosts), made before the panels.
     std::unique_ptr<PanelHosts> hosts_;
     // The videos' colours, shared by the graphs, and Metric Graphs.

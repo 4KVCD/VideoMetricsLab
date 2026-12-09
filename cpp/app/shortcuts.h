@@ -1,6 +1,6 @@
 // The window's main actions that have keys, and the list of the keys
 // (Keyboard shortcuts, F1). The keys themselves are key_bindings.h's: its
-// one table makes the window's actions (MainWindow::add_shortcuts) and the
+// one table makes the window's actions (WindowShortcuts) and the
 // list's rows, so the list cannot say a key the window does not have.
 #pragma once
 

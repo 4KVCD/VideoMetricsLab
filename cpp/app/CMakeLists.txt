@@ -110,6 +110,7 @@ add_library(vml_app STATIC
     tab_widgets.cpp
     table_widgets.cpp
     window_reads.cpp
+    window_shortcuts.cpp
     worst_frame_list.cpp
     worst_frames_tab.cpp
     zoom.cpp

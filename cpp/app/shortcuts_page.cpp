@@ -45,7 +45,7 @@ ShortcutsPage::ShortcutsPage(Settings& settings, std::vector<QWidget*> top, std:
       settings_(settings),
       changed_(std::move(changed)),
       // The bindings in use, which the window read from the same settings
-      // (MainWindow::add_shortcuts): read again here, what they left out
+      // (WindowShortcuts): read again here, what they left out
       // was logged twice.
       keys_(key_bindings()),
       mouse_(mouse_bindings()) {

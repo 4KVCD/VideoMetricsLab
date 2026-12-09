@@ -16,6 +16,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "settings_panel.h"
+#include "window_shortcuts.h"
 
 namespace vml::app {
 
@@ -50,9 +51,7 @@ void MainWindow::on_tab_changed(int index) {
         settings_panel().refresh_status();  // built the first time it is opened
     }
     // The list of keys, open (not modal), lists the new tab's.
-    if (shortcuts_dialog_ != nullptr && shortcuts_dialog_->isVisible()) {
-        shortcuts_dialog_->show_tab(tab_keys(index));
-    }
+    shortcuts_->follow_tab(index);
     // Its save buttons greyed or not for what it shows now: what they save
     // may have changed while another tab was open.
     if (QWidget* page = tabs_->widget(index)) {

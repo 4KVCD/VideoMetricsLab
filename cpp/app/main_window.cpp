@@ -57,6 +57,7 @@
 #include "stream_records.h"
 #include "theme.h"
 #include "video_names.h"
+#include "window_shortcuts.h"
 #include "click_twice.h"
 #include "title_bar.h"
 #include "update_offer.h"
@@ -434,6 +435,9 @@ MainWindow::~MainWindow() {
     if (run_active_) {
         set_run_ui_active(false);  // the PC may sleep again
     }
+    // No tab change reaches the window from here: its controllers go with its
+    // members, before its widgets, whose deletion can switch the tab shown.
+    tabs_->disconnect(this);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
@@ -949,7 +953,26 @@ void MainWindow::build_ui() {
     // until a Tab or a click moved it. Taken when the window is first shown.
     tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
     name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
-    add_shortcuts();
+    shortcuts_ = std::make_unique<WindowShortcuts>(WindowShortcuts::Window{
+        .window = *this,
+        .tabs = *tabs_,
+        .table = *distorted_table_,
+        .settings = settings_,
+        .buttons = {.add_files = *add_files_button_,
+                    .choose_reference = *source_browse_button_,
+                    .import_run = *load_button_,
+                    .calculate = *run_button_,
+                    .pause = *pause_button_,
+                    .cancel = *cancel_button_,
+                    .export_all = *tab_export_button_,
+                    .remove_selected = *remove_selected_button_},
+        .built_settings_panel = [this] { return settings_panel_; },
+        .open_shortcut_settings =
+            [this] {
+                settings_panel().show_shortcuts_section();
+                tabs_->setCurrentWidget(settings_page_);
+            },
+    });
     add_dev_tools();
 }
 
@@ -1262,183 +1285,6 @@ void MainWindow::build_settings_tab() {
     });
 }
 
-void MainWindow::add_shortcuts() {
-    // Window-wide, while the window is the active one (not over a dialog),
-    // whatever has the focus: a shortcut presses its button, so it does what
-    // a click would, and nothing while the button is grayed. The keys are
-    // the user's (Settings > Shortcuts), else the defaults (key_bindings.h).
-    use_bindings(parse_key_bindings(settings_.key_bindings_json), parse_mouse_bindings(settings_.mouse_bindings_json));
-    for (const KeyAction& action : key_actions()) {
-        if (action.group == KeyGroup::video_compare || action.group == KeyGroup::graphs) {
-            continue;  // Video Compare's own (frame_compare_panel.cpp), the graphs' (ChartWidget)
-        }
-        const std::string id = action.id;
-        QAction* added = nullptr;
-        if (action.group == KeyGroup::videos) {
-            // Delete in the test videos' table removes the selected rows.
-            added = new QAction(distorted_table_);
-            added->setShortcutContext(Qt::WidgetShortcut);
-            distorted_table_->addAction(added);
-        } else {
-            added = new QAction(this);
-            added->setShortcutContext(Qt::WindowShortcut);
-            addAction(added);
-        }
-        connect(added, &QAction::triggered, this, [this, id] { run_action(id); });
-        shortcut_actions_[id] = added;
-    }
-    // Ctrl+PgDn and Ctrl+PgUp step the shown tab's own tabs (Settings'
-    // sections; Metric Graphs', Worst Frames' and Video Compare's metrics)
-    // wherever the focus is in it: a tab
-    // switched to by a key gives the focus to its page, above those tabs,
-    // where a key of theirs alone never reached them. Fixed, so on with the
-    // shortcuts off too.
-    for (const int step : {1, -1}) {
-        auto* action = new QAction(this);
-        action->setShortcut(QKeySequence(Qt::CTRL | (step > 0 ? Qt::Key_PageDown : Qt::Key_PageUp)));
-        action->setShortcutContext(Qt::WindowShortcut);
-        connect(action, &QAction::triggered, this, [this, step] {
-            if (QTabBar* inner = ctrl_page_tabs_in(tabs_->currentWidget())) {
-                step_tab(inner, step);
-            }
-        });
-        addAction(action);
-    }
-    connect(key_bindings_signal(), &KeyBindingsSignal::changed, this, [this] { use_keyboard_shortcuts(); });
-    use_keyboard_shortcuts();
-}
-
-void MainWindow::run_action(const std::string& id) {
-    // Most press a button of the window's, so they do what a click would.
-    // Those of the Videos tab go there first; nothing, the tab left as it is,
-    // while the button is grayed (during a run).
-    const auto on_videos = [this](QPushButton* button) {
-        if (button->isEnabled()) {
-            tabs_->setCurrentIndex(tab_videos);
-            button->click();
-        }
-    };
-    if (id == "add_videos") {
-        on_videos(add_files_button_);
-    } else if (id == "choose_reference") {
-        on_videos(source_browse_button_);
-    } else if (id == "import_run") {
-        on_videos(load_button_);
-    } else if (id == "calculate") {
-        run_button_->click();
-    } else if (id == "pause") {
-        pause_button_->click();
-    } else if (id == "cancel") {
-        cancel_button_->click();
-    } else if (id == "export_all") {
-        tab_export_button_->click();  // its panel opens on the press (PopupPanel::open_on_press)
-    } else if (id == "settings") {
-        tabs_->setCurrentIndex(tab_settings);
-    } else if (id == "shortcuts") {
-        show_shortcuts();
-    } else if (id.starts_with("tab_")) {
-        tabs_->setCurrentIndex(std::stoi(id.substr(4)) - 1);
-    } else if (id == "remove_selected") {
-        remove_selected_button_->click();
-    }
-}
-
-void MainWindow::use_keyboard_shortcuts() {
-    // Each action with its keys now; off (Settings), a disabled action lets
-    // its key through to the focused control, as if there were no shortcut.
-    const bool on = settings_.keyboard_shortcuts;
-    for (const auto& [id, action] : shortcut_actions_) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        action->setShortcuts(QList<QKeySequence>(keys.begin(), keys.end()));
-        action->setEnabled(on);
-    }
-    // Each button's first key in its tooltip, while the keys work.
-    const auto tip = [on](QAbstractButton* button, const char* id) {
-        const std::vector<QKeySequence> keys = keys_for(id);
-        show_shortcut_in_tip(button, keys.empty() ? QKeySequence() : keys.front(), on && !keys.empty());
-    };
-    tip(add_files_button_, "add_videos");
-    tip(source_browse_button_, "choose_reference");
-    tip(load_button_, "import_run");
-    tip(run_button_, "calculate");
-    tip(pause_button_, "pause");
-    tip(cancel_button_, "cancel");
-    tip(tab_export_button_, "export_all");
-    tip(remove_selected_button_, "remove_selected");
-    if (settings_panel_ != nullptr) {  // built when first shown (settings_panel)
-        tip(settings_panel_->shortcuts_list_button, "shortcuts");
-    }
-    if (shortcuts_dialog_ != nullptr) {  // its Go to a tab keys, as the window's
-        shortcuts_dialog_->set_tab_keys_on(on);
-    }
-}
-
-TabKeys MainWindow::tab_keys(int index) const {
-    // Besides the keys that work anywhere: Videos' table's; the graphs' on
-    // the three tabs with graphs, and Worst Frames' lists' on it; Video
-    // Compare's keys and mouse. The other tabs have none of their own.
-    TabKeys keys;
-    keys.tab = tabs_->tabText(index).remove(QLatin1Char('&'));
-    switch (index) {
-    case tab_videos:
-        keys.groups = {KeyGroup::videos};
-        break;
-    case tab_graph:
-    case tab_bitrate:
-        keys.groups = {KeyGroup::graphs};
-        break;
-    case tab_worst_frames:
-        keys.groups = {KeyGroup::graphs, KeyGroup::worst_frames};
-        break;
-    case tab_frame_compare:
-        keys.groups = {KeyGroup::video_compare};
-        keys.mouse = true;
-        break;
-    default:
-        break;
-    }
-    return keys;
-}
-
-void MainWindow::show_shortcuts() {
-    // Open: raised again. Else made anew, deleted when closed: a dialog with
-    // the app's title bar, hidden and then resized or moved, is placed by
-    // Qt (6.12) with frame margins 3 px off Windows' own (TitleBar::
-    // apply_place), which a kept list met at each opening after the first.
-    if (shortcuts_dialog_ == nullptr || !shortcuts_dialog_->isVisible()) {
-        shortcuts_dialog_ = new ShortcutsDialog(this, shortcuts_show_all_);
-        shortcuts_dialog_->setAttribute(Qt::WA_DeleteOnClose);
-        connect(shortcuts_dialog_, &ShortcutsDialog::show_all_toggled, this,
-                [this](bool on) { shortcuts_show_all_ = on; });
-        connect(shortcuts_dialog_, &ShortcutsDialog::settings_requested, this, [this] {
-            settings_panel().show_shortcuts_section();
-            tabs_->setCurrentWidget(settings_page_);
-        });
-        // The tab keys pressed in the list: as in the window, Go to a tab's
-        // through their actions (nothing while the shortcuts are off), the
-        // next-tab key over the tabs that can be opened, as QTabWidget's.
-        connect(shortcuts_dialog_, &ShortcutsDialog::tab_action_requested, this, [this](const std::string& id) {
-            if (const auto found = shortcut_actions_.find(id);
-                found != shortcut_actions_.end() && found->second->isEnabled()) {
-                found->second->trigger();
-            }
-        });
-        connect(shortcuts_dialog_, &ShortcutsDialog::tab_step_requested, this, [this](bool back) {
-            const int count = tabs_->count();
-            for (int step = 1; step < count; ++step) {
-                const int index = (tabs_->currentIndex() + (back ? count - step : step)) % count;
-                if (tabs_->isTabEnabled(index) && tabs_->isTabVisible(index)) {
-                    tabs_->setCurrentIndex(index);
-                    return;
-                }
-            }
-        });
-        shortcuts_dialog_->set_tab_keys_on(settings_.keyboard_shortcuts);
-    }
-    shortcuts_dialog_->show_tab(tab_keys(tabs_->currentIndex()));  // the keys as they are now
-    shortcuts_dialog_->present();
-}
-
 SettingsPanel& MainWindow::settings_panel() {
     if (settings_panel_ != nullptr) {
         return *settings_panel_;
@@ -1458,9 +1304,11 @@ SettingsPanel& MainWindow::settings_panel() {
     connect(settings_panel_, &SettingsPanel::decoded_videos_changed, frame_compare_panel_,
             &FrameComparePanel::set_decoded_videos);
     connect(settings_panel_, &SettingsPanel::ffmpeg_folder_changed, this, [this] { check_ffmpeg(false); });
-    connect(settings_panel_, &SettingsPanel::shortcuts_requested, this, [this] { show_shortcuts(); });
-    connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, this, [this] { use_keyboard_shortcuts(); });
-    use_keyboard_shortcuts();  // its Keyboard shortcuts button's tooltip names F1
+    connect(settings_panel_, &SettingsPanel::shortcuts_requested, shortcuts_.get(),
+            [this] { shortcuts_->show_list(); });
+    connect(settings_panel_, &SettingsPanel::keyboard_shortcuts_changed, shortcuts_.get(),
+            [this] { shortcuts_->use_settings(); });
+    shortcuts_->use_settings();  // its Keyboard shortcuts button's tooltip names F1
     // Turned on: Worst Frames and Video Compare take Metric Graphs' metric
     // (the one remembered).
     connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this, [this] {
