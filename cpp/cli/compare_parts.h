@@ -1,6 +1,7 @@
 // What the files of the compare command (compare.h) share: compare.cpp, the
-// command, and comparison_planner.cpp, which plans each reference's
-// comparisons. Private to vml_cli.
+// command, comparison_planner.cpp, which plans each reference's
+// comparisons, and compare_outputs.cpp, the files the command reads and
+// writes and the results it gives. Private to vml_cli.
 #pragma once
 
 #include "compare.h"
@@ -15,9 +16,13 @@
 #include <utility>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "arguments.h"
 #include "batch_file.h"
 #include "common.h"
+#include "file_names.h"
+#include "stills.h"
 #include "test_video.h"
 #include "watch.h"
 #include "vml/cancel.h"
@@ -25,6 +30,7 @@
 #include "vml/cvvdp.h"
 #include "vml/job_runner.h"
 #include "vml/pair_job.h"
+#include "vml/run_record.h"
 #include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/video.h"
@@ -205,6 +211,8 @@ struct Comparison {
     std::string error_code{};  // error's (codes.h)
 };
 
+using Comparisons = std::vector<std::unique_ptr<Comparison>>;
+
 // comparison_planner.cpp: `info` with --colour's colours where it gives
 // them; the note on a video whose name nearly matches another's.
 VideoInfo with_assumed_colour(VideoInfo info, const std::optional<std::string>& colour);
@@ -217,5 +225,29 @@ std::optional<std::string> sdr_display_note(const CompareArguments& arguments, c
 std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, PairSetup setup,
                                  const PerceptualBackends& backends, const CvvdpSettings& cvvdp, bool use_saved,
                                  bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs);
+
+// compare.cpp: the comparisons the command asks for, their test videos found.
+Comparisons comparisons_asked(const CompareArguments& arguments, const Settings& settings,
+                              std::vector<BatchGroup>& groups);
+
+// compare_outputs.cpp: the files the command reads and writes, the notes on
+// options no comparison used, the results given, the notice of the run, the
+// --name paths, the --log-file and the --save-list.
+std::vector<OutputFile> output_files(const CompareArguments& arguments);
+std::vector<InputFile> files_read(const CompareArguments& arguments);
+std::optional<std::string> output_names_a_file_read(const CompareArguments& arguments,
+                                                    const Comparisons& comparisons);
+std::vector<std::string> unused_argument_notes(const Comparisons& comparisons);
+bool write_results(const CompareArguments& arguments, const Comparisons& comparisons, bool cancelled,
+                   const std::optional<bool>& timed_out, const RunRecord& record,
+                   const nlohmann::ordered_json& profile, const NameFields& fields,
+                   StillsFfmpeg& stills_ffmpeg, Progress& progress);
+void notify_of_run(const Settings& settings, const Comparisons& comparisons, bool cancelled, bool every_ok,
+                   double seconds, Progress& progress);
+std::optional<std::string> name_paths(CompareArguments& arguments, const Comparisons& comparisons,
+                                      NameFields fields);
+bool start_log_file(const std::filesystem::path& file, const std::vector<std::string>& command_line,
+                    Progress& progress);
+bool save_list(const std::filesystem::path& file, const Comparison& comparison);
 
 }  // namespace vml::cli
