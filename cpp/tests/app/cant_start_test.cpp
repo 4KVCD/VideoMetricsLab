@@ -4,6 +4,7 @@
 // came too early, while the videos are read, is kept, and the run starts by
 // itself once they are. No dialog: the harness (main.cpp) fails a test in
 // which one opens.
+#include <QAccessible>
 #include <QApplication>
 #include <QComboBox>
 #include <QLineEdit>
@@ -215,6 +216,7 @@ protected:
     static void show_tab(int tab) { window_->tabs_->setCurrentIndex(tab); }
     static QPushButton* cancel_button() { return window_->cancel_button_; }
     static WaitingNote* reads_note() { return window_->reads_note_; }
+    static QPushButton* pause_button() { return window_->pause_button_; }
 
     // A test video's row as it is added, before it is read (`answers` reads
     // it: start_fake_read), asking for PSNR
@@ -945,6 +947,29 @@ TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
     default_options() = defaults;
 }
 
+// Pause pressed as a screen reader presses it, through the button's
+// accessible toggle action (VoiceOver's AXPress on a check box, Narrator's
+// UI Automation Toggle), pauses the run, and again resumes it: the toggle
+// emits no clicked.
+TEST_F(CantStartTest, PauseThroughAccessibilityPausesAndResumes) {
+    fake_the_run();
+    set_reference(640, 360);
+    add_psnr_row("C:/clips/crf20.mkv");
+    run_button()->click();
+    settle();
+    ASSERT_TRUE(run_started());
+    QAccessibleInterface* pause = QAccessible::queryAccessibleInterface(pause_button());
+    ASSERT_NE(pause, nullptr);
+    ASSERT_NE(pause->actionInterface(), nullptr);
+    pause->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+    settle();
+    EXPECT_TRUE(pause_button()->isChecked());
+    EXPECT_EQ(pause_button()->text(), "Resume");
+    pause->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+    settle();
+    EXPECT_FALSE(pause_button()->isChecked());
+    EXPECT_EQ(pause_button()->text(), "Pause");
+}
 
 // lining up by content's rule for one row (settle_alignment), without a
 // window: a pair whose lengths alone differ, and its reference.

@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTableWidgetItem>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
@@ -481,8 +482,7 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     status_->begin();
     set_run_ui_active(true);
     status_->update();  // the counts, the skipped included, before any video starts
-    pause_button_->setChecked(false);
-    pause_button_->setText(app::tr("Pause"));
+    reset_pause_button();
 }
 
 // Runs `jobs`, run_book_'s in order, on a ComparisonRun (comparison_run.h),
@@ -900,11 +900,11 @@ void MainWindow::on_cancel_clicked() {
     show_status(app::tr("Canceling..."));
 }
 
-void MainWindow::on_pause_clicked() {
+void MainWindow::on_pause_toggled(bool paused) {
     if (run_ == nullptr) {
         return;
     }
-    if (pause_button_->isChecked()) {
+    if (paused) {
         run_->pause();
         pause_button_->setText(app::tr("Resume"));
         run_book_.pause(clock_());
@@ -913,7 +913,14 @@ void MainWindow::on_pause_clicked() {
         pause_button_->setText(app::tr("Pause"));
         run_book_.resume(clock_());
     }
-    status_->paused(pause_button_->isChecked());
+    status_->paused(paused);
+}
+
+void MainWindow::reset_pause_button() {
+    // A run that ended while paused (Cancel while paused) is not resumed.
+    const QSignalBlocker quiet(pause_button_);
+    pause_button_->setChecked(false);
+    pause_button_->setText(app::tr("Pause"));
 }
 
 void MainWindow::on_job_started(int index) {
@@ -1231,8 +1238,7 @@ void MainWindow::on_all_finished() {
     complete_run_record();
     status_->end();
     set_run_ui_active(false);
-    pause_button_->setChecked(false);
-    pause_button_->setText(app::tr("Pause"));
+    reset_pause_button();
     job_lines_.hide_all();
     // Under Calculate metrics, and on the run badge (its panel, seen from
     // any tab); not beside Export, whose notes are the other tabs' saves.

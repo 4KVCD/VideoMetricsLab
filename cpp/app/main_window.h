@@ -775,7 +775,10 @@ private:
     // Called from the writes' thread: locks run `run`'s saved-scores folders.
     void add_run_folders(int run, std::vector<std::filesystem::path> folders, bool all);
     void on_cancel_clicked();
-    void on_pause_clicked();
+    void on_pause_toggled(bool paused);
+    // Pause unticked and named so, as a run starts or ends: no pause or
+    // resume told (its toggled blocked).
+    void reset_pause_button();
     void on_job_started(int index);
     void mark_job_over(int index, bool cut = false);  // `cut` short by the run's cancel
     void on_task_progress(int index, std::vector<TaskSnapshot> tasks);

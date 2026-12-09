@@ -1730,7 +1730,10 @@ QWidget* MainWindow::build_run_panel() {
     pause_button_ = new QPushButton(app::tr("Pause"));
     pause_button_->setEnabled(false);
     pause_button_->setCheckable(true);
-    connect(pause_button_, &QPushButton::clicked, this, [this] { on_pause_clicked(); });
+    // Toggled, not clicked: a screen reader presses a checkable button
+    // through its toggle action (VoiceOver's AXPress, Narrator's Toggle),
+    // which emits no clicked.
+    connect(pause_button_, &QPushButton::toggled, this, [this](bool paused) { on_pause_toggled(paused); });
     cancel_button_ = new QPushButton(app::tr("Cancel"));
     cancel_button_->setEnabled(false);
     connect(cancel_button_, &QPushButton::clicked, this, [this] { on_cancel_clicked(); });
