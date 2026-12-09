@@ -294,6 +294,16 @@ using MetricFailures = std::vector<std::pair<std::string, std::string>>;
 
 // The events a run reports, each on the thread of the lane it happens on.
 // The index is the job's in the list. An event left empty is not reported.
+//
+// Every event is sent with the video's lock held (JobRun's mutex), but
+// `cancelled` when the whole run ends (the two "Not an event" questions at
+// the end are asked without it). So a receiver must be quick, the video's
+// other tasks wait for it, and must not call back into the run. The lock
+// also keeps a video's events in order across its tasks' threads: a
+// result_updated (a result so far) comes before the job_finished of the
+// whole video, so a receiver that saves each never saves a partial result
+// over the full one. Sending the events after unlocking would need another
+// guard of that order.
 struct RunEvents {
     std::function<void(std::size_t index)> job_started;
     // The state of each of the video's tasks (TaskSnapshot), in its tasks'
