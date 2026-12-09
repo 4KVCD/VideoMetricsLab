@@ -11,7 +11,6 @@
 #include <QTableWidgetItem>
 
 #include <algorithm>
-#include <set>
 #include <string_view>
 
 #include "exports.h"
@@ -333,90 +332,6 @@ bool MainWindow::offer_to_switch_source(const ComparisonResult& result) {
     }
     adopt_source_from_run(result);
     return true;
-}
-
-std::vector<ExportedRun> MainWindow::exported_runs() const {
-    // What Export results saves, from either table's menu: each test video
-    // with its scores, in the Videos tab's order, then each other run on
-    // Metric Graphs (a saved run added there, say) in the graph's order. A
-    // video's result so far, during its run, is not its scores yet.
-    const auto display_of = [this](const ComparisonResult& result, const std::string& preferred) {
-        // The preset of the display its CVVDP score was made for, as its
-        // provenance records it.
-        const SequenceMetricResult* cvvdp = result.metric_results.sequence("cvvdp");
-        const std::optional<CvvdpSettings> settings = cvvdp != nullptr ? cvvdp_display_of(*cvvdp) : std::nullopt;
-        const std::optional<CvvdpPreset> preset =
-            settings ? matching_cvvdp_preset(*settings, settings_.cvvdp_presets_json, preferred) : std::nullopt;
-        return preset ? preset->name : std::string();
-    };
-    const auto facts_of = [this](const RowData& row_data, const CompletedRun& run) {
-        return run.from_saved_scores ? saved_facts(row_data, run.result) : run.facts;
-    };
-    // A row standing in for another row's file, scored another way (its
-    // path made up: add_companion_row), is that file's variant; a resolution
-    // test, a stand-in too, says what it is itself (resolution_test).
-    const auto variant_of = [](const RowData& row_data) -> std::optional<std::filesystem::path> {
-        if (row_data.options.resample_test || !row_data.media_path) {
-            return std::nullopt;
-        }
-        return *row_data.media_path;
-    };
-    std::vector<ExportedRun> runs;
-    std::set<std::string> listed;  // the rows' lines on the graph
-    std::map<std::filesystem::path, std::size_t> run_of_row;  // a row's path: its run's place in `runs`
-    std::vector<const RowData*> display_rows;                 // rows scoring another display (cvvdp_display_of)
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        const std::shared_ptr<CompletedRun>& run = row_data->completed_run;
-        if (!run) {
-            continue;
-        }
-        listed.insert(run->graph_identity);
-        if (run->partial) {
-            continue;
-        }
-        if (row_data->cvvdp_display_of) {
-            display_rows.push_back(row_data.get());
-            continue;
-        }
-        run_of_row[row_data->path] = runs.size();
-        runs.push_back({std::shared_ptr<const ComparisonResult>(run, &run->result),
-                        run->label,
-                        row_data->metric_failures,
-                        display_of(run->result, row_data->cvvdp_preset),
-                        {},
-                        facts_of(*row_data, *run),
-                        run->record,
-                        variant_of(*row_data),
-                        run->from_saved_scores});
-    }
-    // Another display's CVVDP is listed with the video it was scored for: in
-    // its row's entry, or as an entry of its own where that row has no
-    // scores to export.
-    for (const RowData* row_data : display_rows) {
-        const std::shared_ptr<CompletedRun>& run = row_data->completed_run;
-        std::shared_ptr<const ComparisonResult> result(run, &run->result);
-        const std::string display = display_of(run->result, row_data->cvvdp_preset);
-        if (const auto parent = run_of_row.find(*row_data->cvvdp_display_of); parent != run_of_row.end()) {
-            runs[parent->second].other_displays.push_back(
-                {display, std::move(result), facts_of(*row_data, *run), run->from_saved_scores});
-        } else {
-            runs.push_back({std::move(result),
-                            run->label,
-                            row_data->metric_failures,
-                            display,
-                            {},
-                            facts_of(*row_data, *run),
-                            run->record,
-                            *row_data->cvvdp_display_of,
-                            run->from_saved_scores});
-        }
-    }
-    for (const GraphPanel::Run& graphed : graph_panel_->runs()) {
-        if (!listed.contains(graphed.identity)) {
-            runs.push_back({graphed.result, graphed.label, {}, display_of(*graphed.result, "")});
-        }
-    }
-    return runs;
 }
 
 }  // namespace vml::app

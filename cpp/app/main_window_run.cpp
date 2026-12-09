@@ -31,6 +31,7 @@
 #include "i18n.h"
 #include "main_window.h"
 #include "result_tabs.h"
+#include "window_exports.h"
 #include "metric_order.h"
 #include "notifier.h"
 #include "options_panel.h"
@@ -1555,6 +1556,45 @@ void MainWindow::on_job_failed(int index, const QString& message, const QString&
     set_row_metrics(*row);
 }
 
+void MainWindow::export_when_whole(const RowData& row_data) {
+    if (!settings_.after_run_export) {
+        return;
+    }
+    // The row whose entry holds `row_data`'s scores: its own, or the video's
+    // it scores another display for.
+    std::shared_ptr<RowData> owner;
+    for (const std::shared_ptr<RowData>& candidate : rows_) {
+        if (row_data.cvvdp_display_of ? !candidate->cvvdp_display_of && candidate->path == *row_data.cvvdp_display_of
+                                      : candidate.get() == &row_data) {
+            owner = candidate;
+            break;
+        }
+    }
+    // Its own video run and finished in this run (not a result left from
+    // an earlier one): else its own end exports it, or nothing does.
+    const std::optional<std::size_t> owner_job = run_book_.job_of(owner.get());
+    if (!owner || !owner_job || !run_book_.over(static_cast<int>(*owner_job)) || !owner->completed_run ||
+        owner->completed_run->partial || owner->completed_run->record != run_book_.record()) {
+        return;
+    }
+    // Each display row of its in this run, still in the table, over:
+    // finished or failed (mark_job_over).
+    bool whole = true;
+    for (std::size_t job = 0; job < run_book_.jobs().size(); ++job) {
+        const RowData& job_row = *run_book_.jobs()[job].row;
+        if (job_row.cvvdp_display_of && *job_row.cvvdp_display_of == owner->path && row_index_of(&job_row) &&
+            !run_book_.over(static_cast<int>(job))) {
+            whole = false;
+        }
+    }
+    std::erase(auto_export_waiting_, owner);
+    if (whole) {
+        window_exports_->export_automatically(*owner);
+    } else {
+        auto_export_waiting_.push_back(owner);
+    }
+}
+
 void MainWindow::on_all_finished() {
     // Ends the run: settles the rows it did not finish, says how it ended
     // (in the log too), and shows its results on Metric Graphs.
@@ -1613,7 +1653,7 @@ void MainWindow::on_all_finished() {
     // Videos whose display rows never finished (failed, cancelled): as they are.
     for (const std::shared_ptr<RowData>& waiting : std::exchange(auto_export_waiting_, {})) {
         if (row_index_of(waiting.get())) {
-            export_automatically(*waiting);
+            window_exports_->export_automatically(*waiting);
         }
     }
     notify_run_end(not_started);

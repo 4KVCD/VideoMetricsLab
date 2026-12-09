@@ -5,7 +5,6 @@
 #pragma once
 
 #include "bitrate_panel.h"
-#include "export_panel.h"
 #include "frame_compare_panel.h"
 #include "graph_panel.h"
 #include "main_window.h"
@@ -97,22 +96,6 @@ private:
     MainWindow& window_;
 };
 
-class MainWindow::ExportPanelHost final : public ExportPanel::Host {
-public:
-    explicit ExportPanelHost(MainWindow& window) : window_(window) {}
-    ExportPanel::Videos videos() const override;
-    std::vector<std::pair<QString, QString>> rule_choices() const override;
-    QString rule_choice() const override;
-    void pick_rules(const QString& choice) override;
-    QString folder() const override;
-    void change_folder() override;
-    void choices_changed() override;
-    void export_videos(bool selection) override;
-
-private:
-    MainWindow& window_;
-};
-
 // All of them, one per panel; the chart tabs share chart_exports.
 struct MainWindow::PanelHosts {
     explicit PanelHosts(MainWindow& window)
@@ -121,8 +104,7 @@ struct MainWindow::PanelHosts {
           bitrate(window),
           frame_compare(window),
           saved_results(window),
-          settings(window),
-          export_panel(window) {}
+          settings(window) {}
 
     ChartExports chart_exports;
     GraphHost graph;
@@ -130,7 +112,6 @@ struct MainWindow::PanelHosts {
     FrameCompareHost frame_compare;
     SavedResultsHost saved_results;
     SettingsHost settings;
-    ExportPanelHost export_panel;
 };
 
 }  // namespace vml::app

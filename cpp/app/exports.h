@@ -1,5 +1,5 @@
 // The window's export writing: given the results chosen (the window chooses
-// them, main_window_exports.cpp), asks where they go, makes their files and
+// them, window_exports.cpp), asks where they go, makes their files and
 // writes them off the window's thread (FileWrites), and says how it went on
 // the indicator (export_indicator.h). No export opens a window, for success
 // or failure. It reads no rows, tabs or run: Settings, the dialogs, the

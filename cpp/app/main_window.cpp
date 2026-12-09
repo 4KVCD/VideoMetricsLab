@@ -3,6 +3,7 @@
 
 #include "quick_save.h"
 #include "remembered_videos.h"
+#include "popup_panel.h"
 #include "result_tabs.h"
 
 #include <QMenu>
@@ -55,6 +56,7 @@
 #include "stream_records.h"
 #include "theme.h"
 #include "video_names.h"
+#include "window_exports.h"
 #include "window_shortcuts.h"
 #include "click_twice.h"
 #include "title_bar.h"
@@ -243,7 +245,11 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         .writes = *file_writes_,
         .indicator = *export_indicator_,
         .queue_bundle = [this](PendingBundle bundle) { export_queue_->queue(std::move(bundle)); },
-        .bitrate = bitrate_lookup(),
+        .bitrate =
+            [this](const std::filesystem::path& file, bool reference, const ComparisonResult& result,
+                   const std::optional<std::filesystem::path>& saved_folder) {
+                return window_exports_->bitrate_stats_of(file, reference, result, saved_folder);
+            },
         .when_read =
             [this](std::vector<std::filesystem::path> files, std::function<void()> then) {
                 return export_queue_->when_read(std::move(files), std::move(then));
@@ -815,6 +821,29 @@ void MainWindow::build_ui() {
     build_settings_tab();
     connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
     build_tab_corner();
+    // Once its panels and the Export button are.
+    window_exports_ = std::make_unique<WindowExports>(WindowExports::Window{
+        .window = *this,
+        .rows = rows_,
+        .settings = settings_,
+        .exports = *exports_,
+        .dialogs = dialogs_,
+        .graph = *graph_panel_,
+        .saved_results = *saved_results_panel_,
+        .bitrate = *bitrate_panel_,
+        .tabs = *tabs_,
+        .table = *distorted_table_,
+        .export_button = *tab_export_button_,
+        .settled =
+            [this](const RowData& row_data, const std::vector<std::string>& failed) {
+                return settled_for_export(requested_metrics(row_data), reusable_metric_keys(row_data), failed);
+            },
+        .saved_facts = [this](const RowData& row_data,
+                              const ComparisonResult& shown) { return saved_facts(row_data, shown); },
+        .machine = [this] { return current_machine(); },
+        .row_index_of = [this](const RowData* row_data) { return row_index_of(row_data); },
+        .settings_changed = [this] { settings_changed(); },
+    });
     make_title_buttons();
     put_tab_order_ends();
     // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
@@ -844,6 +873,39 @@ void MainWindow::build_ui() {
             },
     });
     add_dev_tools();
+}
+
+void MainWindow::build_tab_corner() {
+    // The tab bar's right end: the Export button (the archive's panel), last.
+    // The title buttons join it there, before it, where the window has no
+    // title bar of its own (make_title_buttons). Nothing else: what is going
+    // on and what an action did are the status line's, under the tabs.
+    if (tab_corner_ != nullptr) {
+        return;
+    }
+    tab_corner_ = new QWidget;
+    auto* corner = new QHBoxLayout(tab_corner_);
+    corner->setContentsMargins(0, 0, 0, 0);
+    corner->setSpacing(6);
+    // A pixel above its buttons. Qt gives the corner the tab
+    // bar's height and puts its bottom on the tab pane's top, which Modern's
+    // style sheet sets a pixel into the tab bar, so the corner's first row
+    // lies above the tab widget and is not drawn: the Export button's rounded
+    // top border was cut off. Room at the right for its border too. None
+    // below: the corner is a row shorter than the button's 28 (Modern's
+    // button), and a margin there cut off its bottom border instead.
+    theme::modern_margins(tab_corner_, QMargins(0, 1, 2, 0));
+    tab_export_button_ = new QPushButton(app::tr("Export"));
+    tab_export_button_->setObjectName("tabExportButton");
+    tab_export_button_->setIcon(export_icon(tab_export_button_));
+    tab_export_button_->setIconSize(QSize(20, 16));  // the glyph, 16 square, then room before the word
+    tab_export_button_->setToolTip(app::tr("Export everything for these videos: results, per-frame scores, graphs, "
+                                           "worst frames and weak segments, as Settings > Storage > Exports include "
+                                           "says."));
+    PopupPanel::open_on_press(tab_export_button_, [this] { window_exports_->open_panel(); });
+    corner->addWidget(tab_export_button_);
+    tabs_->setCornerWidget(tab_corner_, Qt::TopRightCorner);
+    tab_corner_->show();
 }
 
 void MainWindow::build_status_row(QVBoxLayout* root) {
@@ -1024,8 +1086,8 @@ void MainWindow::build_bitrate_tab() {
     });
     // Metric Graphs' statistics menu offers the Videos table's exports.
     connect(graph_panel_, &GraphPanel::video_export_requested, this, [this](const std::string& identity) {
-        if (const std::optional<int> row = row_of_graph(identity)) {
-            export_this_video(*row);
+        if (const std::optional<int> row = window_exports_->row_of_graph(identity)) {
+            window_exports_->export_this_video(*row);
         }
     });
     connect(graph_panel_, &GraphPanel::video_compare_requested, this,
@@ -1064,7 +1126,7 @@ void MainWindow::build_saved_results_tab() {
             });
     connect(saved_results_panel_, &SavedResultsPanel::export_requested, this,
             [this](SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results) {
-                export_saved_results(kind, results);
+                window_exports_->export_saved_results(kind, results);
             });
     connect(saved_results_panel_, &SavedResultsPanel::deleted, this, [this] {
         if (settings_panel_ != nullptr) {
@@ -1366,13 +1428,15 @@ QHBoxLayout* MainWindow::build_table_heading() {
     // videos' results, else every scored video's.
     videos_save_ = new SaveButton(app::tr("Save results"), SaveKind::data);
     videos_save_->why_not = [this] {
-        return export_menu_rows().empty()             ? nothing_scored_text()
-               : quick_formats(settings_).empty() ? no_format_text()
-                                                    : QString();
+        return window_exports_->export_menu_rows().empty() ? nothing_scored_text()
+               : quick_formats(settings_).empty()               ? no_format_text()
+                                                                  : QString();
     };
-    videos_save_->describe = [this] { return quick_save_tooltip(rows_save_text(), quick_formats(settings_)); };
-    videos_save_->save = [this] { save_rows_results(); };
-    videos_save_->save_as = [this](QMenu& menu) { fill_videos_quick_menu(menu); };
+    videos_save_->describe = [this] {
+        return quick_save_tooltip(window_exports_->rows_save_text(), quick_formats(settings_));
+    };
+    videos_save_->save = [this] { window_exports_->save_rows_results(); };
+    videos_save_->save_as = [this](QMenu& menu) { window_exports_->fill_videos_quick_menu(menu); };
     table_heading->addWidget(videos_save_, 0, Qt::AlignBottom);
     return table_heading;
 }

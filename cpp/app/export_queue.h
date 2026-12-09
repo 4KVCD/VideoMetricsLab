@@ -1,7 +1,7 @@
 // Graph exports that wait for their bitrate: the bitrate graphs need the
 // files' bitrate, which the Bitrate tab reads after each run, so an export
 // made before it is read is queued here and written as soon as it is (the
-// window's graph exports, main_window_exports.cpp).
+// window's graph exports, window_exports.cpp).
 #pragma once
 
 #include <QObject>

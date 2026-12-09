@@ -45,7 +45,6 @@ add_library(vml_app STATIC
     job_lines.cpp
     main_window.cpp
     main_window_alignment.cpp
-    main_window_exports.cpp
     main_window_graph.cpp
     main_window_hosts.cpp
     main_window_metrics.cpp
@@ -112,6 +111,7 @@ add_library(vml_app STATIC
     tab_widgets.cpp
     table_widgets.cpp
     window_reads.cpp
+    window_exports.cpp
     window_shortcuts.cpp
     worst_frame_list.cpp
     worst_frames_tab.cpp

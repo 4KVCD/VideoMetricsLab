@@ -41,7 +41,6 @@
 #include "waiting_note.h"
 #include "dialogs.h"
 #include "export_indicator.h"
-#include "export_panel.h"
 #include "graph_bundle.h"
 #include "job_lines.h"
 #include "quick_save.h"
@@ -100,6 +99,7 @@ class BdRatePanel;
 class BitratePanel;
 class ExportQueue;
 class Exports;
+class WindowExports;
 class FrameComparePanel;
 struct FrameComparisonEntry;
 class FillColumnTable;
@@ -295,7 +295,6 @@ private:
     class FrameCompareHost;
     class SavedResultsHost;
     class SettingsHost;
-    class ExportPanelHost;
     struct PanelHosts;
 
     // ------------------------------------------------------------ the window
@@ -800,9 +799,8 @@ private:
     void take_read_details_of_file(const Probed& probed);
     bool offer_to_switch_source(const ComparisonResult& result);
     bool offer_to_take_reference_film_grain(const ComparisonResult& result);
-    std::vector<ExportedRun> exported_runs() const;
 
-    // ------------------------------------- exports (main_window_exports.cpp)
+    // -------------------------------- the tab bar's corner, the developers' tools
     // The tab bar's right end (the indicator; VML Modern's title buttons
     // where the window has no title bar of its own), made once.
     void build_tab_corner();
@@ -811,89 +809,6 @@ private:
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
-    // The scored test videos of the reference the Videos tab compares with,
-    // in its order; a row's, when it is one of them.
-    std::vector<BundleVideo> scored_videos() const;
-    std::optional<BundleVideo> scored_video(const RowData& row_data) const;
-    // The row whose scored video (scored_video) is Metric Graphs' line
-    // `identity`; none for a line of a saved run loaded, or of a row whose
-    // result is not one to export.
-    std::optional<int> row_of_graph(const std::string& identity) const;
-    // The rows of Metric Graphs' selected lines (row_of_graph), in its order.
-    std::vector<int> graph_selection_rows() const;
-    // The Saved results tab's exports of the comparisons it read.
-    void export_saved_results(SavedResultsPanel::Export kind, const std::vector<LoadedSavedResult>& results);
-    // The rules of the weak segment profile in use (Settings > Weak segments).
-    SegmentRules saved_weak_rules() const;
-    // The rules the archive finds weak segments by: the Export panel's
-    // Weak segments by (the profile in use until another is picked).
-    SegmentRules archive_rules() const;
-    // The Videos card's save button's Save as...: each kind on its own, of the
-    // rows export_menu_rows gives.
-    void fill_videos_quick_menu(QMenu& menu);
-    // A row's video for the Videos tab's Export menu: a finished run of the
-    // reference's, as scored_video, whatever metrics are ticked.
-    std::optional<BundleVideo> exportable_video(const RowData& row_data) const;
-    // The rows the Videos tab's Export menu acts on: the selected rows with
-    // a finished run (exportable_video), else, with none selected, every one.
-    std::vector<int> export_menu_rows() const;
-    // Whether rows are selected in the Videos table.
-    bool rows_selected() const;
-    // The archive of the rows (export_menu_rows) as they are now, those with
-    // every ticked metric scored (or failed on the run, scored_video): this
-    // video's, the selected ones', or all the videos' (export_all_videos)
-    // with none selected. Into `folder` (the Export panel's), or where a
-    // dialog asks.
-    void export_rows(const std::optional<std::filesystem::path>& folder = std::nullopt);
-    // The archive of `rows` (Videos table rows), those scored: one's alone,
-    // several's together.
-    void export_rows_of(std::vector<int> rows, const std::optional<std::filesystem::path>& folder);
-    // The menu's export of one kind, of its rows as they are now.
-    void export_rows_as(SavedResultsPanel::Export kind);
-    // The Videos card's save button: the selected rows' results (else every
-    // scored row's), what it would save, and why it cannot.
-    void save_rows_results();
-    QString rows_save_text() const;
-    // The archive of the video of `row`, and of all the videos (the Videos
-    // tab's run, every video Export results lists): into `folder`, or where
-    // a dialog asks.
-    void export_this_video(int row, const std::optional<std::filesystem::path>& folder = std::nullopt);
-    void export_all_videos(const std::optional<std::filesystem::path>& folder = std::nullopt);
-    // The Saved results tab's: the comparisons selected.
-    void export_saved_contents(const std::vector<LoadedSavedResult>& results,
-                               const std::optional<std::filesystem::path>& folder = std::nullopt);
-    // The tab bar's Export panel (export_panel.h): made once, its questions
-    // answered by the window, as the tab open has them.
-    void build_export_panel();
-    ExportPanel::Videos export_panel_videos() const;
-    void export_from_panel(bool selection);
-    // Settings > Storage > After each run, for a video just scored: what
-    // Exports include, next to it or in the export folder.
-    void export_automatically(const RowData& row_data);
-    // The same once `row_data`'s entry is whole: a video's own row, or the
-    // row a CVVDP display row scores for (its entry lists the display's
-    // scores), exported once it and each display row of its in the run have
-    // ended. Until then it waits in auto_export_waiting_, which the run's
-    // end exports as they are (a display that failed or was cancelled).
-    void export_when_whole(const RowData& row_data);
-    // Export results' entries of `rows` (exported_runs).
-    std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
-    // The results document of `runs` with the Videos tab's reference, made
-    // off the window's thread (document_preparer).
-    PrepareDocument runs_document(std::vector<ExportedRun> runs) const;
-    // Saved Results' `results`' (saved_results_document).
-    PrepareDocument saved_document(const std::vector<LoadedSavedResult>& results) const;
-    // A file's bitrate statistics for the reports (BitrateLookup): a saved
-    // comparison's as its bitrate was saved with it, else as the Bitrate tab
-    // has read the file, else as a run file recorded them.
-    std::optional<BitrateStats> bitrate_stats_of(const std::filesystem::path& file, bool reference,
-                                                 const ComparisonResult& result,
-                                                 const std::optional<std::filesystem::path>& saved_folder) const;
-    BitrateLookup bitrate_lookup() const;
-    // The saved bitrates' statistics loaded for the reports, by content
-    // (saved_bitrate_stats): a reference of many saved comparisons is read
-    // once. Kept for the session: a file's content has the same bitrate.
-    mutable SavedBitrateStats saved_bitrate_stats_;
 
     // ------------------------------------------------------------ the scores
     std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;
@@ -1031,6 +946,13 @@ private:
                                  const QString& stderr_tail, const MetricFailures& failures);
     void on_job_failed(int index, const QString& message, const QString& stderr_tail);
     void on_all_finished();
+    // Settings > Storage > After each run (WindowExports::export_automatically)
+    // once `row_data`'s entry is whole: a video's own row, or the
+    // row a CVVDP display row scores for (its entry lists the display's
+    // scores), exported once it and each display row of its in the run have
+    // ended. Until then it waits in auto_export_waiting_, which the run's
+    // end exports as they are (a display that failed or was cancelled).
+    void export_when_whole(const RowData& row_data);
     // Sends the run's notification, where Settings > Notifications asks for
     // one (on_all_finished), and says how it went in the status bar and log.
     // `not_started`: the rows a cancelled run never reached.
@@ -1151,6 +1073,10 @@ private:
     // Made with file_writes_ and the indicator, before the panels (their save
     // buttons ask it); destroyed after the members whose ends may export.
     ExportIndicator* export_indicator_ = nullptr;  // laid out by build_ui, in the status line
+    // What the exports export, made by build_ui once its panels and the
+    // Export button are. Before exports_, so that it outlives it: the
+    // document an export prepares asks it the files' bitrate.
+    std::unique_ptr<WindowExports> window_exports_;
     std::unique_ptr<Exports> exports_;
     // Test streams read after their scores are saved: shared with the writes
     // that queue them, which can outlive the window's other members.
@@ -1268,9 +1194,8 @@ private:
     SaveButton* videos_save_ = nullptr;
     // The tab bar's right end (build_tab_corner).
     QWidget* tab_corner_ = nullptr;
-    // The Export button there, and its panel.
+    // The Export button there (its panel: window_exports_).
     QPushButton* tab_export_button_ = nullptr;
-    ExportPanel* export_panel_ = nullptr;
     // Graph exports waiting for their bitrate (export_queue.h).
     ExportQueue* export_queue_ = nullptr;
     ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)

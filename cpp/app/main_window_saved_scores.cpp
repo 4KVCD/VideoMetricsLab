@@ -21,6 +21,7 @@
 #include "i18n.h"
 #include "main_window.h"
 #include "result_tabs.h"
+#include "window_exports.h"
 #include "stream_records.h"
 #include "widgets.h"
 #include "window_helpers.h"
@@ -421,7 +422,8 @@ void MainWindow::show_table_menu(const QPoint& position) {
     // Settings' Exports include. Every video's is the tab bar's Export
     // panel's.
     const int clicked = distorted_table_->rowAt(position.y());
-    const bool scored = clicked >= 0 && scored_video(*rows_[static_cast<std::size_t>(clicked)]).has_value();
+    const bool scored =
+        clicked >= 0 && window_exports_->scored_video(*rows_[static_cast<std::size_t>(clicked)]).has_value();
     const bool in_selection = selected.size() > 1 && selected.contains(clicked);
     const std::vector<std::string> items = exported_items(settings_);
     const bool anything = !export_contents(items).isEmpty();
@@ -431,7 +433,7 @@ void MainWindow::show_table_menu(const QPoint& position) {
         // Usable where one of them has every ticked metric scored, or failed
         // on its run, as the export takes only those (export_rows).
         const bool any_scored = std::any_of(selected.begin(), selected.end(), [this](int row) {
-            return scored_video(*rows_[static_cast<std::size_t>(row)]).has_value();
+            return window_exports_->scored_video(*rows_[static_cast<std::size_t>(row)]).has_value();
         });
         selected_videos = menu.addAction(export_action_text(ExportScope::selected_videos, items));
         selected_videos->setEnabled(anything && any_scored);
@@ -441,15 +443,16 @@ void MainWindow::show_table_menu(const QPoint& position) {
     }
     // Then the quick grabs (the save button's Save as...), of the same rows.
     menu.addSeparator();
-    SavedResultsPanel::add_quick_grabs(menu, !export_menu_rows().empty(),
-                                       [this](SavedResultsPanel::Export kind) { export_rows_as(kind); });
+    SavedResultsPanel::add_quick_grabs(
+        menu, !window_exports_->export_menu_rows().empty(),
+        [this](SavedResultsPanel::Export kind) { window_exports_->export_rows_as(kind); });
     const QAction* chosen = menu.exec(distorted_table_->viewport()->mapToGlobal(position));
     if (chosen != nullptr && chosen == recalculate) {
         recompute_rows(std::vector<int>(selected.begin(), selected.end()));
     } else if (chosen != nullptr && chosen == this_video) {
-        export_this_video(clicked);
+        window_exports_->export_this_video(clicked);
     } else if (chosen != nullptr && chosen == selected_videos) {
-        export_rows();
+        window_exports_->export_rows();
     }
 }
 

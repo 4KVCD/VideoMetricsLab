@@ -6,8 +6,8 @@
 #include "ffmpeg_presence.h"
 #include "i18n.h"
 #include "results_export.h"
+#include "window_exports.h"
 #include "window_helpers.h"
-#include "vml/platform/system.h"
 
 namespace vml::app {
 
@@ -32,7 +32,7 @@ void MainWindow::ChartExports::notify_failed(const QString& line, const QString&
 std::vector<std::string> MainWindow::GraphHost::export_items() const { return exported_items(window_.settings_); }
 
 bool MainWindow::GraphHost::video_exportable(const std::string& identity) const {
-    return window_.row_of_graph(identity).has_value();
+    return window_.window_exports_->row_of_graph(identity).has_value();
 }
 
 std::vector<std::string> MainWindow::GraphHost::row_identities() const {
@@ -84,7 +84,7 @@ void MainWindow::SavedResultsHost::save_results(const std::vector<LoadedSavedRes
         compared.emplace_back(saved.result.get(), std::nullopt);
     }
     window_.exports_->quick_save_results(
-        window_.saved_document(results), bitrate_files_of(compared),
+        window_.window_exports_->saved_document(results), bitrate_files_of(compared),
         results.size() == 1 ? results.front().label : text_of(results.front().result->source.stem()));
 }
 
@@ -122,37 +122,5 @@ void MainWindow::SettingsHost::report_export(const ExportOutcome& outcome) {
 std::optional<std::string> MainWindow::SettingsHost::save() {
     return window_.settings_changed(SettingsEditedIn::settings_panel);
 }
-
-// ------------------------------------------------- the tab bar's Export panel
-
-ExportPanel::Videos MainWindow::ExportPanelHost::videos() const { return window_.export_panel_videos(); }
-
-std::vector<std::pair<QString, QString>> MainWindow::ExportPanelHost::rule_choices() const {
-    return window_.saved_results_panel_->segment_rule_choices();
-}
-
-QString MainWindow::ExportPanelHost::rule_choice() const { return window_.saved_results_panel_->segment_rule_choice(); }
-
-void MainWindow::ExportPanelHost::pick_rules(const QString& choice) {
-    window_.saved_results_panel_->pick_segment_rules(choice);
-}
-
-QString MainWindow::ExportPanelHost::folder() const { return window_.dialogs_.export_folder(); }
-
-void MainWindow::ExportPanelHost::change_folder() {
-    // A dialog closes the panel (a popup): open again once it is answered.
-    window_.export_panel_->hide();
-    const QString chosen = window_.dialogs_.choose_folder(app::tr("Export to"), window_.dialogs_.export_folder());
-    if (!chosen.isEmpty()) {
-        window_.settings_.export_dir = platform::path_text(path_of(chosen));
-        window_.settings_changed();
-    }
-    window_.export_panel_->open_under(window_.tab_export_button_);
-}
-
-// The panel's ticks are Settings' Exports include itself.
-void MainWindow::ExportPanelHost::choices_changed() { window_.settings_changed(); }
-
-void MainWindow::ExportPanelHost::export_videos(bool selection) { window_.export_from_panel(selection); }
 
 }  // namespace vml::app
