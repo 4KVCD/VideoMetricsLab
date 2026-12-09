@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <deque>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -54,8 +56,9 @@ constexpr std::chrono::seconds folder_wait{5};
 // join(timeout=5)).
 constexpr std::chrono::seconds answered_wait{5};
 
-// The file in a child's folder where it reports a crash.
+// The file in a child's folder where it reports a crash, and the one its request is in.
 constexpr std::string_view crash_report_name = "crash.txt";
+constexpr std::string_view request_name = "request.json";
 
 // A folder of its own for a child's request and files, deleted with it.
 class ChildFolder {
@@ -119,7 +122,7 @@ namespace {
 // its file.
 std::filesystem::path write_request(const std::filesystem::path& folder, const nlohmann::json& request,
                                     std::string_view what) {
-    const std::filesystem::path request_file = folder / "request.json";
+    const std::filesystem::path request_file = folder / request_name;
     std::ofstream file(request_file, std::ios::binary);
     file << request.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     if (!file) {
@@ -168,6 +171,9 @@ public:
     // itself once it had answered.
     bool stopped = false;
     bool ended_after_answer = false;
+    // Whether a child started ahead said it took its task (run_waiting_task): one that ended before is no
+    // answer, and its pass starts a child of its own.
+    bool started = false;
 
 private:
     void read();
@@ -260,6 +266,8 @@ void ChildConversation::take(const std::string& text) {
         if (const auto size = message.find("changed_size"); size != message.end() && size->is_array()) {
             changed_size = size->get<std::pair<int, int>>();
         }
+    } else if (message.is_object() && message.contains("started")) {
+        started = true;
     } else if (message.is_object() && message.contains("log") && message["log"].is_object()) {
         const nlohmann::json& line = message["log"];
         app_log::write(line.value("level", static_cast<int>(app_log::Level::info)),
@@ -283,7 +291,142 @@ void ChildConversation::end_if_answered_long_ago() {
     }
 }
 
+// The tasks a run's passes are scored in, which take a child started ahead; the probes and the picture feed start
+// their own.
+bool is_pass_task(std::string_view task) {
+    return task == "gpu-run" || task == "cpu-metrics" || task == "vship-pass" || task == "cpu-perceptual";
+}
+
+// A child started ahead's argument for what it warms up, and back.
+std::string warm_up_word(ChildWarmUp warm_up) { return warm_up.vulkan ? "vulkan" : "none"; }
+
+ChildWarmUp warm_up_from(std::string_view word) { return {word == "vulkan"}; }
+
+// How much the pipe a task's name comes by holds: a line.
+constexpr std::size_t task_pipe_bytes = 4096;
+
+// A child started ahead of its pass, waiting on a pipe of its own for its task's name and its folder. The folder
+// is made by the pass that takes it: a command ended at once before its run (Ctrl+C during the reads), which ends
+// the child with it, leaves none behind. The run holds the child (Cancel ends it, Pause holds it) until its pass
+// takes it.
+struct WaitingChild {
+    WaitingChild(ChildWarmUp warm_up, const CancelToken& run)
+        : pipe_path(platform::OutboundPipe::unique_path("task")),
+          pipe(pipe_path, task_pipe_bytes),
+          child(platform::ChildProcess::start({platform::path_text(*program()), std::string(isolated_argument),
+                                               std::string(waiting_task), warm_up_word(warm_up), pipe_path})) {
+        run_hold.emplace(run.attach(child));
+    }
+    std::string pipe_path;
+    platform::OutboundPipe pipe;
+    platform::ChildProcess child;
+    std::optional<CancelToken::Attached> run_hold;  // last: let go of first
+};
+
+// The run's child started ahead, while a ChildrenAhead is in force.
+struct ChildrenAheadState {
+    std::mutex mutex;
+    bool in_force = false;
+    ChildWarmUp warm_up;
+    std::optional<CancelToken> run;
+    std::unique_ptr<WaitingChild> waiting;
+};
+
+ChildrenAheadState& children_ahead() {
+    static ChildrenAheadState state;
+    return state;
+}
+
+// Starts a child ahead, where a ChildrenAhead is in force and none waits.
+void start_child_ahead() {
+    ChildrenAheadState& state = children_ahead();
+    const std::lock_guard lock(state.mutex);
+    if (!state.in_force || state.waiting || state.run->cancelled()) {
+        return;
+    }
+    try {
+        state.waiting = std::make_unique<WaitingChild>(state.warm_up, *state.run);
+    } catch (const std::exception& error) {
+        app_log::write(app_log::Level::warning, "vml.isolated",
+                       std::string("A process could not be started ahead of its pass: ") + error.what());
+    }
+}
+
+// The child started ahead, for a pass, where one waits and has not ended.
+std::unique_ptr<WaitingChild> take_child_ahead() {
+    ChildrenAheadState& state = children_ahead();
+    std::unique_ptr<WaitingChild> taken;
+    {
+        const std::lock_guard lock(state.mutex);
+        taken = std::move(state.waiting);
+    }
+    if (taken && taken->child.wait_for(std::chrono::milliseconds(0))) {
+        app_log::write(app_log::Level::warning, "vml.isolated",
+                       "A process started ahead of its pass ended while it waited (" +
+                           describe_exit_code(taken->child.wait_untold()) + "); the pass starts its own");
+        return nullptr;
+    }
+    return taken;
+}
+
+// Gives `waiting` its task's name and its folder: true once written (on Windows, once read), false where the child
+// ended first. A pipe's writer waits for its reader, so a thread of its own writes while this one watches the
+// child: one that ended, or a Cancel, is answered by touching the pipe, which ends the wait.
+bool hand_over(WaitingChild& waiting, std::string_view task, const std::filesystem::path& folder,
+               const CancelToken& cancel) {
+    std::future<bool> handing = std::async(std::launch::async, [&waiting, line = std::string(task) + "\n" +
+                                                                               platform::path_text(folder) + "\n"] {
+        waiting.pipe.connect();
+        return waiting.pipe.write(line.data(), line.size()) && waiting.pipe.finish();
+    });
+    while (handing.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready) {
+        if (cancel.cancelled() || waiting.child.wait_for(std::chrono::milliseconds(0))) {
+            platform::OutboundPipe::touch(waiting.pipe_path);
+        }
+    }
+    try {
+        return handing.get();
+    } catch (const platform::PipeError& error) {
+        app_log::write(app_log::Level::warning, "vml.isolated",
+                       std::string("A process started ahead could not be given its task: ") + error.what());
+        return false;
+    }
+}
+
 }  // namespace
+
+ChildrenAhead::ChildrenAhead(const CancelToken& run, ChildWarmUp warm_up) {
+    if (!program()) {
+        return;  // the tests: work is done in this process
+    }
+    ChildrenAheadState& state = children_ahead();
+    {
+        const std::lock_guard lock(state.mutex);
+        if (state.in_force) {
+            return;
+        }
+        state.in_force = true;
+        state.warm_up = warm_up;
+        state.run.emplace(run);
+    }
+    in_force_ = true;
+    start_child_ahead();
+}
+
+ChildrenAhead::~ChildrenAhead() {
+    if (!in_force_) {
+        return;
+    }
+    ChildrenAheadState& state = children_ahead();
+    std::unique_ptr<WaitingChild> unused;
+    {
+        const std::lock_guard lock(state.mutex);
+        state.in_force = false;
+        unused = std::move(state.waiting);
+        state.run.reset();
+    }
+    // `unused` goes here, outside the lock: its pipe closed, which ends its child.
+}
 
 void set_isolation_program(std::optional<std::filesystem::path> path) { program() = std::move(path); }
 
@@ -302,30 +445,30 @@ const CancelToken& gpu_probes_token() { return gpu_probes(); }
 
 void stop_gpu_probes() { gpu_probes().cancel(); }
 
-nlohmann::json run_isolated(std::string_view task, std::string_view what, const nlohmann::json& request,
-                            const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
-                            const IsolatedFiles& on_files) {
-    cancel.throw_if_cancelled();
-    if (!program()) {
-        throw std::logic_error("no program to run " + std::string(what) + " in");
-    }
-    const ChildFolder folder;
-    // A process has its own run-wide state: seeks this run turned off stay off in it.
-    nlohmann::json sent = request;
-    if (range_seek_turned_off()) {
-        sent["range_seek_off"] = true;
-    }
-    const std::filesystem::path request_file = write_request(folder.path(), sent, what);
-    // In this process's working folder, as the Python app's child is: a
-    // video named by a relative path is found there (the child finds its own
-    // files by the request's path).
-    platform::ChildProcess child = platform::ChildProcess::start(
-        {platform::path_text(*program()), std::string(isolated_argument), std::string(task),
-         platform::path_text(request_file)});
+namespace {
+
+// Talks with `child`, which works in `folder`, until it ends: its result (`on_files` given its files first), or
+// what it threw. Nothing where it was started ahead (`ahead`) and ended before it took its task (its warm-up
+// crashed): its pass then starts one of its own. A pass's first progress starts the next pass's child
+// (ChildrenAhead): while this one scores, so that two never load the GPU's drivers at once.
+std::optional<nlohmann::json> converse(platform::ChildProcess& child, const std::filesystem::path& folder,
+                                       std::string_view task, std::string_view what,
+                                       const std::function<void(const nlohmann::json&)>& on_message,
+                                       const CancelToken& cancel, const IsolatedFiles& on_files, bool ahead) {
+    bool next_started = false;
+    const std::function<void(const nlohmann::json&)> on_pass_message = [&](const nlohmann::json& message) {
+        if (!next_started && message.contains("progress")) {
+            next_started = true;
+            start_child_ahead();
+        }
+        if (on_message) {
+            on_message(message);
+        }
+    };
     // Pause holds the child and every program it started (they are in its
     // job), so the work in it waits whatever it is doing.
     const CancelToken::Attached attached = cancel.attach(child);
-    ChildConversation conversation(child, on_message, cancel);
+    ChildConversation conversation(child, is_pass_task(task) ? on_pass_message : on_message, cancel);
     conversation.run();
     const int exit_code = child.wait();
     platform::OutboundPipe::remove_left_by(child.process_id());  // a Cancel's kill left them
@@ -350,8 +493,14 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
         throw std::runtime_error(*conversation.failure);
     }
     if (!conversation.result) {
+        if (ahead && !conversation.started) {
+            app_log::write(app_log::Level::warning, "vml.isolated",
+                           "A process started ahead of its pass ended before it took its task (" +
+                               describe_exit_code(exit_code) + "); the pass starts its own");
+            return std::nullopt;
+        }
         IsolatedCrashError crash(std::string(what), exit_code);
-        if (const std::optional<std::string> report = platform::read_file(folder.path() / crash_report_name);
+        if (const std::optional<std::string> report = platform::read_file(folder / crash_report_name);
             report && !report->empty()) {
             app_log::write(app_log::Level::error, "vml.isolated",
                            std::string(crash.what()) + "; its stack at the crash:\n" + *report);
@@ -359,9 +508,49 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
         throw crash;
     }
     if (on_files) {
-        on_files(*conversation.result, folder.path());
+        on_files(*conversation.result, folder);
     }
-    return *conversation.result;
+    return std::move(conversation.result);
+}
+
+}  // namespace
+
+nlohmann::json run_isolated(std::string_view task, std::string_view what, const nlohmann::json& request,
+                            const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
+                            const IsolatedFiles& on_files) {
+    cancel.throw_if_cancelled();
+    if (!program()) {
+        throw std::logic_error("no program to run " + std::string(what) + " in");
+    }
+    // A process has its own run-wide state: seeks this run turned off stay off in it.
+    nlohmann::json sent = request;
+    if (range_seek_turned_off()) {
+        sent["range_seek_off"] = true;
+    }
+    const ChildFolder folder;  // outlives a child started ahead that failed (its files may be here)
+    const std::filesystem::path request_file = write_request(folder.path(), sent, what);
+    if (is_pass_task(task)) {
+        if (const std::unique_ptr<WaitingChild> waiting = take_child_ahead()) {
+            waiting->run_hold.reset();  // the pass's own hold follows
+            if (hand_over(*waiting, task, folder.path(), cancel)) {
+                if (std::optional<nlohmann::json> result = converse(waiting->child, folder.path(), task, what,
+                                                                    on_message, cancel, on_files, true)) {
+                    return std::move(*result);
+                }
+            }
+            cancel.throw_if_cancelled();
+            // Its crash report, if it left one, is not the next child's.
+            std::error_code ignored;
+            std::filesystem::remove(folder.path() / crash_report_name, ignored);
+        }
+    }
+    // In this process's working folder, as the Python app's child is: a
+    // video named by a relative path is found there (the child finds its own
+    // files by the request's path).
+    platform::ChildProcess child = platform::ChildProcess::start(
+        {platform::path_text(*program()), std::string(isolated_argument), std::string(task),
+         platform::path_text(request_file)});
+    return *converse(child, folder.path(), task, what, on_message, cancel, on_files, false);
 }
 
 void send_isolated_message(const nlohmann::json& message) {
@@ -384,18 +573,69 @@ nlohmann::json timestamps_repeat_json(const std::string& ffprobe, const std::fil
     return answers;
 }
 
-int run_isolated_task(std::string_view task, const std::filesystem::path& request_file) {
+namespace {
+
+// Makes this process a child (its files are given with its task: report_crashes_to).
+void become_child() {
     platform::crash_quietly();  // its parent reports a crash; no dialog waits for the user
     // What it starts (FFmpeg) is ended and paused with it, by its parent's
     // Cancel and Pause.
     platform::start_programs_in_this_group();
-    // Where a crash happened, for the parent to put in its log: a crash ends
-    // this process before it could send anything.
-    platform::report_crashes_to(request_file.parent_path() / crash_report_name);
     // Its log's lines go to the app that started it, which writes them.
     app_log::forward_lines([](int level, std::string_view name, std::string_view text) {
         send_isolated_message({{"log", {{"name", std::string(name)}, {"level", level}, {"text", std::string(text)}}}});
     });
+}
+
+// Where a crash happened, for the parent to put in its log (from `folder`): a crash ends this process before it
+// could send anything.
+void report_crashes_into(const std::filesystem::path& folder) {
+    platform::report_crashes_to(folder / crash_report_name);
+}
+
+// A child started ahead's warm-up (ChildWarmUp). What fails is left to the task's own first use, which reports it.
+void warm_up(ChildWarmUp what) {
+    if (what.vulkan) {
+        try {
+            static_cast<void>(vulkan_devices());
+        } catch (const std::exception&) {
+        }
+    }
+}
+
+int run_task(std::string_view task, const std::filesystem::path& request_file);
+
+}  // namespace
+
+int run_isolated_task(std::string_view task, const std::filesystem::path& request_file) {
+    become_child();
+    report_crashes_into(request_file.parent_path());
+    return run_task(task, request_file);
+}
+
+int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_path) {
+    become_child();
+    // Opened at once: its parent made the pipe before starting it, and holds its writing end.
+    std::ifstream tasks(platform::path_from_text(pipe_path), std::ios::binary);
+    std::string task;
+    std::string folder;
+    {
+        // The task waits for the warm-up (the future's end), as it would for its own first use of the drivers.
+        const std::future<void> warming =
+            std::async(std::launch::async, [what = warm_up_from(warm_up_argument)] { warm_up(what); });
+        if (!tasks || !std::getline(tasks, task) || task.empty() || !std::getline(tasks, folder) || folder.empty()) {
+            return 0;  // its parent closed the pipe: not needed
+        }
+    }
+    const std::filesystem::path files = platform::path_from_text(folder);
+    report_crashes_into(files);
+    send_isolated_message({{"started", true}});
+    return run_task(task, files / request_name);
+}
+
+namespace {
+
+int run_task(std::string_view task, const std::filesystem::path& request_file) {
     int exit_code = 0;
     try {
         std::ifstream file(request_file, std::ios::binary);
@@ -535,5 +775,7 @@ int run_isolated_task(std::string_view task, const std::filesystem::path& reques
     }
     return exit_code;
 }
+
+}  // namespace
 
 }  // namespace vml

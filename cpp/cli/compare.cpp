@@ -492,6 +492,8 @@ struct StartedGpuChecks {
     // Then, for a GPU metric, the GPU's free memory read once ahead of the first GPU task, which would wait ~0.3 s
     // for that first read (prepare_gpu_memory_reads): beside the run's start, not waited for by it.
     std::future<void> memory_reads;
+    // What the run's children started ahead warm up (ChildrenAhead).
+    ChildWarmUp warm_up;
 };
 
 StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Settings& settings,
@@ -499,6 +501,7 @@ StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Setti
     const VmafOptions options = row_options(arguments, settings, metrics);
     StartedGpuChecks started;
     const GpuChecks gpu = gpu_checks_for(options, metrics, perceptual_backends(arguments));
+    add_child_warm_up(started.warm_up, gpu);
     std::shared_future<void> checked;
     if (!gpu_checks_ready(gpu)) {
         checked = std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }).share();
@@ -3341,6 +3344,10 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     }
     ComparisonReads reads(session.videos(), comparisons, arguments, settings, tools);  // started now, taken in order below
     const StartedGpuChecks gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
+    // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
+    // answer every video.
+    std::optional<ChildrenAhead> children_ahead;
+    children_ahead.emplace(cancel, gpu_checks.warm_up);
 
     {
         // The saved scores' lookups may read a test video's or a reference's
@@ -3422,8 +3429,9 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     const bool has_jobs = !jobs.empty();
     if (!has_jobs) {
         // Nothing to calculate: the GPU checks started with the command
-        // would only be waited for as it ends.
+        // would only be waited for as it ends, and no pass takes the child started ahead.
         stop_gpu_probes();
+        children_ahead.reset();
     }
     if (has_jobs || !saved_runs.empty()) {
         const Clock::time_point started = Clock::now();

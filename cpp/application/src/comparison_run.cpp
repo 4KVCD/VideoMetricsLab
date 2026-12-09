@@ -319,6 +319,9 @@ private:
     };
 
     void run_the_jobs() {
+        // The first pass's process starts and loads its GPU drivers while the run looks ahead (the command line's
+        // started earlier, as it read the videos: this one then does nothing).
+        const ChildrenAhead children_ahead(cancel_, child_warm_up());
         trust_gpu_decoding();  // found wrong in an earlier run, maybe under another program's load: asked again
         scheduler_.calculate_saved_scores_of_other_bars(environment_.ffmpeg);
         const FingerprintsAhead fingerprints_ahead(saved_references());
@@ -330,6 +333,15 @@ private:
         start_watch();
         scheduler_.run();
         stop_watch();
+    }
+
+    // What the run's children started ahead warm up: what any of its jobs' passes uses.
+    ChildWarmUp child_warm_up() const {
+        ChildWarmUp warm_up;
+        for (const VmafJob& job : scheduler_.jobs()) {
+            add_child_warm_up(warm_up, gpu_checks_for(job.options, job.metric_keys, job.perceptual_backends));
+        }
+        return warm_up;
     }
 
     // The saved runs' frames, counted with the jobs' counter (each file read

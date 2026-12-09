@@ -2056,6 +2056,8 @@ void add(GpuChecks& into, const GpuChecks& more) {
     into.gpu_kind = into.gpu_kind || more.gpu_kind;
 }
 
+void add_child_warm_up(ChildWarmUp& into, const GpuChecks& checks) { into.vulkan = into.vulkan || checks.gpu_kind; }
+
 bool gpu_checks_ready(const GpuChecks& checks) {
     return std::all_of(checks.vship.begin(), checks.vship.end(), vship_probe_ready) &&
            (!checks.vmaf || gpu_vmaf_probe_ready()) && (!checks.v1 || v1_probe_ready()) &&

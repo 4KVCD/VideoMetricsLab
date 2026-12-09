@@ -33,6 +33,7 @@
 #include "vml/frame_pairing.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/isolated.h"
 #include "vml/options.h"
 #include "vml/results.h"
 #include "vml/run_errors.h"
@@ -135,6 +136,9 @@ GpuChecks gpu_checks_for(const VmafOptions& options, const std::vector<std::stri
                          const PerceptualBackends& perceptual_backends);
 // `more`'s checks added to `into`'s: a run of several videos.
 void add(GpuChecks& into, const GpuChecks& more);
+// What a run's children started ahead warm up (ChildrenAhead, isolated.h) for a video: the GPU's Vulkan driver for a
+// metric on the GPU (checks.gpu_kind). `into` gets a video's more: a run of several.
+void add_child_warm_up(ChildWarmUp& into, const GpuChecks& checks);
 // Whether every check `checks` has is answered and kept: a failure of VMAF's a minute old is not (stale_failure,
 // gpu_vmaf.h), as it may pass now.
 bool gpu_checks_ready(const GpuChecks& checks);

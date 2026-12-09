@@ -62,6 +62,32 @@ nlohmann::json run_isolated(std::string_view task, std::string_view what, const 
                             const std::function<void(const nlohmann::json&)>& on_message, const CancelToken& cancel,
                             const IsolatedFiles& on_files = {});
 
+// What a child started ahead (ChildrenAhead) loads while it waits for its task: the GPU's Vulkan driver
+// (vulkan_devices: 250-330 ms the first time in a process on an RTX 5090), for a run with a metric on the GPU. It
+// makes no GPU context and takes no GPU memory. (CUDA's start, cuInit, 22 ms there, is not: the NVIDIA decoder's
+// start is not what a pass waits for, and loading it ahead gained nothing.)
+struct ChildWarmUp {
+    bool vulkan = false;
+};
+
+// While it lives, a run's next pass finds its child already started: one is started now and, while a pass runs
+// (from its first progress), one for the pass after it, so that the process's start, its libraries and the GPU's
+// drivers load while the parent reads the videos or another pass scores. At most one waits at a time; it holds no
+// GPU context or memory. It is the run's: attached to `run` (Cancel ends it, Pause holds it) and ended with this,
+// so nothing outlives the run. A pass (run_isolated with a pass's task) takes the waiting child; where none waits,
+// or the one waiting has ended, a child is started as before. One is in force at a time: another made meanwhile
+// (the window's run inside the command line's) does nothing. Without an isolation program it does nothing.
+class ChildrenAhead {
+public:
+    ChildrenAhead(const CancelToken& run, ChildWarmUp warm_up);
+    ~ChildrenAhead();
+    ChildrenAhead(const ChildrenAhead&) = delete;
+    ChildrenAhead& operator=(const ChildrenAhead&) = delete;
+
+private:
+    bool in_force_ = false;
+};
+
 // The token the GPU probes' children run under (Vship's, VMAF on the GPU's,
 // VMAF v1's) outside a run (inside one, a probe asked for again runs under
 // the run's own token): cancelled once, by stop_gpu_probes() as the
@@ -75,6 +101,16 @@ void stop_gpu_probes();
 // The child's side, for main(): runs task `task` with the request in
 // `request_file` and returns the process's exit code.
 int run_isolated_task(std::string_view task, const std::filesystem::path& request_file);
+
+// The task of a child started ahead (ChildrenAhead). Its arguments after it: what it warms up and the pipe its
+// task comes by.
+inline constexpr std::string_view waiting_task = "wait";
+
+// The child's side of a child started ahead, for main(): warms up what `warm_up` names while it waits on the pipe
+// at `pipe_path` for its task's name and its folder (a line each), then runs that task with the request its parent
+// wrote into that folder, as run_isolated_task does; returns the process's exit code (0 where its parent closed
+// the pipe without a task).
+int run_waiting_task(std::string_view warm_up, const std::string& pipe_path);
 
 // For a pass's request: whether each video's packets repeat timestamps (gpu_frames.h's
 // timestamps_repeat_early), asked here once for the life of this process, so that each pass's own process
