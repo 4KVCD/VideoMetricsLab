@@ -1597,9 +1597,17 @@ static void *open_decoder(const Params *params, char *error, int error_size, boo
             allocated = d->codec_context->hw_device_ctx != nullptr;
         }
 #endif
-        // FFmpeg's own threading, as its decode in ffmpeg.exe has it.
+        // FFmpeg's own threading, as its decode in ffmpeg.exe has it; two
+        // frame threads for VideoToolbox. VideoToolbox's pictures are decoded
+        // by the hardware, one at a time, so more frame threads only hold
+        // them back: with "auto" (11 on an M1 Pro) a 4K HEVC video's first
+        // picture came out after 13-14 packets, 210 ms after a VMAF pass fed
+        // the first one; with two after 3-4, in 116 ms. Whole passes took as
+        // long with two as with "auto" (within 1%: VMAF on 1,200 pairs,
+        // SSIMULACRA2 on 600); with one, 1-3% longer, as each packet then
+        // waits for the hardware in the thread that feeds it.
         AVDictionary *options = nullptr;
-        g_av.av_dict_set(&options, "threads", "auto", 0);
+        g_av.av_dict_set(&options, "threads", d->engine == Engine::videotoolbox ? "2" : "auto", 0);
         if (std::string(name) == "libvvdec") {
             // One picture parsed ahead per thread, not VVdeC's 1.5 (scoring_parse_delay).
             const std::string delay = std::to_string(scoring_parse_delay(std::thread::hardware_concurrency()));
