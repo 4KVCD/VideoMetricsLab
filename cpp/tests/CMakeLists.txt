@@ -181,6 +181,7 @@ if(TARGET vml_app)
         app/saved_lookups_test.cpp
         app/window_close_test.cpp
         app/window_run_test.cpp
+        app/run_notifications_test.cpp
         app/frame_compare_test.cpp
         app/graph_panel_test.cpp
         app/series_colors_test.cpp

@@ -106,7 +106,8 @@ class FillColumnTable;
 class FlowLayout;
 class GraphPanel;
 class WorstFramesTab;
-class Notifier;
+class RunNotifications;
+class RunStatus;
 class OptionsPanel;
 enum class PanelField;  // panel_field.h
 class QuietTabWidget;
@@ -426,25 +427,8 @@ private:
     void make_title_buttons();
     // The title bar's theme menu ticked as Settings has the theme and looks.
     void show_theme_in_title();
-    // The progress button as run_badge_ has it (#226): Ready, the run's
-    // progress, or how it ended, with its panel's details.
-    void show_progress_badge();
-    // The panel's details during a run: the queue's line (queue_line), after
-    // the status line's message while it has one (the counting at the end),
-    // then each video in progress with its metric groups' lines, as on its
-    // own line.
-    QString running_tooltip() const;
-    // The panel's details of a run that ended: its end message and counts, and each
-    // failed video's failed metrics.
-    QString ended_tooltip() const;
     // The ticked videos and the metrics a run would calculate for each.
     RunTicks run_ticks() const;
-    // `ticks` without the planes' metrics (Y, U and V of the YUV metrics),
-    // which come with their metric: for counting, as Add/remove metrics does.
-    static RunTicks listed_ticks(RunTicks ticks);
-    // Once the window is next idle, Done or Cancelled is Ready again if the
-    // ticks have changed since the run ended.
-    void check_ticks_soon();
 
     // ------------------------------------------------------------ the source
     void on_browse_source();
@@ -823,11 +807,6 @@ private:
     static QString crop_detail(const QString& label, const VideoInfo& info, const std::optional<CropBox>& crop);
 
     // ---------------------------------------------------- the run (main_window_run.cpp)
-    // The status line during a run says how much is done; this holds
-    // something else there: "Paused" before the counts, or a message alone
-    // ("Cancelling...").
-    enum class RunHold { none, paused, message };
-
     std::vector<int> checked_rows() const;
     // asked: Calculate metrics clicked or F5 pressed; false for a run that
     // waited and now starts by itself (the reference box is not read then).
@@ -873,7 +852,6 @@ private:
     void on_run_event(const RunEvent& event);
     void on_job_scores(const run_events::JobScores& scores);
     void on_scores_saved(std::size_t job, const std::filesystem::path& folder);
-    void on_counting_saved(std::size_t count);
     void on_saved_counted(const run_events::SavedCounted& counted);
     bool confirm_skipping(const std::vector<std::pair<std::shared_ptr<RowData>, QString>>& skipped, bool others);
     bool confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<RowData>>& job_rows);
@@ -917,18 +895,8 @@ private:
     void on_cancel_clicked();
     void on_pause_clicked();
     void on_job_started(int index);
-    void redraw_job_lines();
     void mark_job_over(int index);
-    void update_run_status();
-    // The queue's line on the status line during a run: its counts and the
-    // time it has taken, "Paused" before them while paused.
-    QString queue_line() const;
-    QString run_end_message() const;
     void on_task_progress(int index, std::vector<TaskSnapshot> tasks);
-    QString with_fallbacks(int index, const QString& detail) const;
-    int fallback_count() const;
-    void on_run_tick();
-    void render_job_progress(int index);
     std::optional<int> row_index_of(const RowData* row_data) const;
     void on_result_updated(int index, const ComparisonResult& result);
     // `failures`: the metrics that failed beside the result's (a video
@@ -1089,22 +1057,6 @@ private:
     WindowRun run_book_;
     // Rows whose after-run export waits for their CVVDP display rows (export_when_whole).
     std::vector<std::shared_ptr<RowData>> auto_export_waiting_;
-    // Whether the run counts its saved rows' frames now (run_events::CountingSaved).
-    bool counting_saved_ = false;
-    QString status_before_count_run_;
-    Notifier* notifier_ = nullptr;  // made at the first run-end notification
-    RunHold run_hold_ = RunHold::none;
-    QString run_hold_message_;
-    // Each video's line, by job index: what it shows apart from its figures,
-    // its metric groups' parts (for the progress button's panel), and
-    // whether its figures are due on the next tick. Emptied as a run starts.
-    struct RunLines {
-        std::map<int, QStringList> line_parts;
-        std::map<int, LineShape> line_shape;
-        std::set<int> lines_due;
-    };
-    RunLines run_lines_;
-    QTimer* run_tick_timer_ = nullptr;
     // apply_best_worst once the window is next idle: one pass over the table
     // for every change that lands in one go (a run's results, the saved
     // scores', rows removed).
@@ -1171,8 +1123,6 @@ private:
     UpdateOffer* update_offer_ = nullptr;
     TitleBar* title_bar_ = nullptr;          // Windows: the window's own title bar
     TitleButtons* title_buttons_ = nullptr;  // the progress, theme and update buttons
-    RunBadge run_badge_;                     // what the progress button shows
-    bool ticks_check_due_ = false;           // check_ticks_soon's, until it runs
     // The GPU checks a run is waiting for (wait_for_gpu_checks), while it is,
     // and what the status line said before it waited for something.
     QFutureWatcher<void>* gpu_check_watcher_ = nullptr;
@@ -1200,6 +1150,11 @@ private:
     ExportQueue* export_queue_ = nullptr;
     ElidedLabel* status_label_ = nullptr;  // the status line's left part (show_status)
     JobLines job_lines_;  // one line per running video, under the Run button
+    // What the window shows of a run (made before the window is built), and
+    // its end told to the notification services. After run_book_ and
+    // job_lines_, which they read: they go first.
+    std::unique_ptr<RunStatus> status_;
+    std::unique_ptr<RunNotifications> notifications_;
     // The alignment checks, one at a time: each reads both videos at two
     // places at once, and a share serving a long reference takes few readers.
     // Before tasks_, so that it outlives them: tasks_ goes first and cancels

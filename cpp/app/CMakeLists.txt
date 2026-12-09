@@ -78,6 +78,8 @@ add_library(vml_app STATIC
     quick_save.cpp
     rate_curve_chart.cpp
     result_tabs.cpp
+    run_notifications.cpp
+    run_status.cpp
     remembered_videos.cpp
     results_export.cpp
     row_additions.cpp

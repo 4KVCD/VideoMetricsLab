@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "i18n.h"
+#include "label_widgets.h"
 #include "main_window.h"
 #include "remembered_videos.h"
 #include "settings_panel.h"
@@ -58,7 +59,7 @@ protected:
         }
     }
     static void close_pass() { window_->close_when_idle(); }
-    static QString held() { return window_->run_hold_message_; }
+    static QString held() { return window_->status_label_->full_text(); }  // what the status line says
     static bool busy() { return window_->tasks_.busy(); }
     static MainWindow* window_;
     static double now_;

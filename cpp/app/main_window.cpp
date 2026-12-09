@@ -5,6 +5,8 @@
 #include "remembered_videos.h"
 #include "popup_panel.h"
 #include "result_tabs.h"
+#include "run_notifications.h"
+#include "run_status.h"
 
 #include <QMenu>
 #include <QAbstractItemView>
@@ -48,7 +50,6 @@
 #include "keyboard.h"
 #include "metric_list.h"
 #include "metric_order.h"
-#include "notifier.h"
 #include "options_panel.h"
 #include "chart.h"
 #include "series_colors.h"
@@ -226,12 +227,19 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     default_extra_metric_keys_ = settings_.default_extra_metrics();
     hidden_metrics_ = hidden_metrics_of(settings_);
 
-    // A run's clock, and its tick: once a second, its lines' new figures and
-    // the time it has taken.
+    // A run's clock, and what the window shows of a run: made before the
+    // window is built, which shows the progress button.
     clock_ = seconds_now;
-    run_tick_timer_ = new QTimer(this);
-    run_tick_timer_->setInterval(1000);
-    connect(run_tick_timer_, &QTimer::timeout, this, [this] { on_run_tick(); });
+    status_ = std::make_unique<RunStatus>(RunStatus::Window{
+        .book = run_book_,
+        .lines = job_lines_,
+        .clock = clock_,
+        .show_status = [this](const QString& text) { show_status(text); },
+        .badge = [this] { return title_buttons_; },
+        .run_active = [this] { return run_active_; },
+        .row_index_of = [this](const RowData* row_data) { return row_index_of(row_data); },
+        .ticks = [this] { return run_ticks(); },
+    });
     // Saved scores are written off the window's thread. A failure is said on
     // the status line, not in a dialog: a dialog taking the focus minutes
     // later would be worse than the failure it announces.
@@ -239,6 +247,11 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     // What an action did, said at the right of the window's status line
     // (build_ui lays it out).
     export_indicator_ = new ExportIndicator;  // Details: a tooltip beside it, no window
+    notifications_ = std::make_unique<RunNotifications>(RunNotifications::Window{
+        .window = *this,
+        .indicator = *export_indicator_,
+        .notify_failed = [this](const QString& line, const QString& from) { notify_failed(line, {}, from); },
+    });
     exports_ = std::make_unique<Exports>(Exports::Parts{
         .settings = settings_,
         .dialogs = dialogs_,
@@ -430,7 +443,9 @@ MainWindow::~MainWindow() {
     }
     // No tab change reaches the window from here: its controllers go with its
     // members, before its widgets, whose deletion can switch the tab shown.
+    // Nor a change of the table's model (the run's display looks at the ticks).
     tabs_->disconnect(this);
+    distorted_table_->model()->disconnect(this);
 }
 
 void MainWindow::changeEvent(QEvent* event) {
@@ -472,7 +487,7 @@ void MainWindow::apply_theme_colours() {
     make_title_buttons();  // VML Modern chosen in Settings: its buttons too
     if (title_buttons_ != nullptr) {
         show_theme_in_title();
-        show_progress_badge();  // its panel's muted line in the new theme's colour
+        status_->show_badge();  // its panel's muted line in the new theme's colour
     }
     // Only the cells with a colour of their own, each to its counterpart.
     for (int row = 0; row < distorted_table_->rowCount(); ++row) {
@@ -600,8 +615,7 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     if (busy) {
         close_clock_.restart();
     }
-    const bool notifying = notifier_ != nullptr && notifier_->pending() > 0 &&
-                           close_clock_.elapsed() < notification_close_wait_ms;
+    const bool notifying = notifications_->pending() > 0 && close_clock_.elapsed() < notification_close_wait_ms;
     // Nor unseen for long: the app's own work can take a while to stop (a
     // read on a slow share, a lookup in SQLite's busy wait), and a window
     // gone with its process still running looks like a hang. Past the limit
@@ -618,10 +632,10 @@ bool MainWindow::hold_close(QCloseEvent* event) {
     }
     if (busy || notifying) {
         // Held on the status line, where the run would put its counts.
-        run_hold_ = RunHold::message;
-        run_hold_message_ = busy ? app::tr("Finishing up; the window will close on its own.")
-                                 : app::tr("Sending the run's notification; the window will close on its own.");
-        show_status(run_hold_message_);
+        const QString message = busy ? app::tr("Finishing up; the window will close on its own.")
+                                     : app::tr("Sending the run's notification; the window will close on its own.");
+        status_->hold(message);
+        show_status(message);
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
         event->ignore();
         return true;
@@ -1263,9 +1277,9 @@ void MainWindow::make_title_buttons() {
         title_buttons_->show();
     }
     show_theme_in_title();
-    show_progress_badge();
+    status_->show_badge();
     connect(title_buttons_, &TitleButtons::progress_clicked, this, [this] { tabs_->setCurrentIndex(0); });
-    connect(title_buttons_, &TitleButtons::progress_panel_opening, this, [this] { show_progress_badge(); });
+    connect(title_buttons_, &TitleButtons::progress_panel_opening, this, [this] { status_->show_badge(); });
     connect(title_buttons_, &TitleButtons::theme_chosen, this, [this](const QString& value) {
         settings_panel().choose_theme(value);
         show_theme_in_title();
@@ -1747,9 +1761,9 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     // Any change to the table may be a change to what is ticked: a row's
     // tick, a metric's, a row added, removed or moved.
     QAbstractItemModel* model = distorted_table_->model();
-    connect(model, &QAbstractItemModel::rowsInserted, this, [this] { check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::rowsMoved, this, [this] { check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::rowsInserted, this, [this] { status_->check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::rowsRemoved, this, [this] { status_->check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::rowsMoved, this, [this] { status_->check_ticks_soon(); });
     // The footer's note of resolution tests a new reference removed is of
     // the table as it was: it goes once a video is added or removed.
     const auto table_changed = [this] {
@@ -1761,8 +1775,8 @@ std::vector<QWidget*> MainWindow::add_file_buttons(FlowLayout* buttons) {
     };
     connect(model, &QAbstractItemModel::rowsInserted, this, table_changed);
     connect(model, &QAbstractItemModel::rowsRemoved, this, table_changed);
-    connect(model, &QAbstractItemModel::dataChanged, this, [this] { check_ticks_soon(); });
-    connect(model, &QAbstractItemModel::modelReset, this, [this] { check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::dataChanged, this, [this] { status_->check_ticks_soon(); });
+    connect(model, &QAbstractItemModel::modelReset, this, [this] { status_->check_ticks_soon(); });
     // The card's save button saves the selected rows' results: grayed or not
     // as the selection changes.
     connect(distorted_table_->selectionModel(), &QItemSelectionModel::selectionChanged, this,

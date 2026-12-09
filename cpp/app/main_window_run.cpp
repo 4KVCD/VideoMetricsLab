@@ -7,7 +7,6 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLineEdit>
-#include <QLocale>
 #include <QPushButton>
 #include <QTableWidgetItem>
 #include <QTimer>
@@ -26,18 +25,18 @@
 #include "ffmpeg_presence.h"
 #include "file_writes.h"
 #include "click_twice.h"
-#include "title_bar.h"
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
 #include "result_tabs.h"
+#include "run_notifications.h"
+#include "run_status.h"
 #include "window_exports.h"
 #include "metric_order.h"
-#include "notifier.h"
+#include "vml/notifications.h"
 #include "options_panel.h"
 #include "settings_panel.h"
 #include "stream_records.h"
-#include "theme.h"
 #include "window_helpers.h"
 #include "vml/bd_rate_report.h"
 #include "vml/app_log.h"
@@ -74,21 +73,6 @@ QString rough_duration(double seconds) {
 std::function<bool(bool)>& keep_awake() {
     static std::function<bool(bool)> keep = [](bool awake) { return platform::keep_system_awake(awake); };
     return keep;
-}
-
-// The run line's words in the window's language (run_line.h's Wording).
-const Wording& window_wording() {
-    static const Wording wording{
-        [](std::string_view english, const WordingValues& values) {
-            std::vector<NamedValue> named;
-            for (const auto& [name, value] : values) {
-                named.push_back({name.c_str(), std::visit([](const auto& held) { return FormatValue(held); }, value)});
-            }
-            return app::tr(qt_text(english), named).toStdString();
-        },
-        [](std::string_view message) { return tr_message(qt_text(message)).toStdString(); },
-    };
-    return wording;
 }
 
 bool contains(const std::vector<std::string>& keys, const std::string& key) {
@@ -564,14 +548,9 @@ void MainWindow::begin_run(const std::vector<int>& checked, std::vector<std::sha
     for (const WindowRun::Job& job : run_book_.jobs()) {
         set_row_status(*row_index_of(job.row.get()), RowState::queued);
     }
-    run_lines_ = RunLines();
-    job_lines_.clear();
-    run_hold_ = RunHold::none;
-    counting_saved_ = false;
-    run_tick_timer_->start();
-    run_badge_.start();
+    status_->begin();
     set_run_ui_active(true);
-    update_run_status();  // the counts, the skipped included, before any video starts
+    status_->update();  // the counts, the skipped included, before any video starts
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
 }
@@ -647,9 +626,7 @@ std::optional<SaveTarget> MainWindow::resave_target_of(const RowData& row_data, 
 // what it counted is kept.
 void MainWindow::start_count_run(const std::vector<int>& checked) {
     run_book_.start_count(rows_at(checked));
-    counting_saved_ = false;
-    run_hold_ = RunHold::none;
-    status_before_count_run_ = status_label_->full_text();
+    status_->begin_count(status_label_->full_text());
     set_run_ui_active(true);
     pause_button_->setEnabled(false);
     start_run({});
@@ -659,9 +636,9 @@ void MainWindow::start_count_run(const std::vector<int>& checked) {
 // cancelled, the rows' scores on the graph as when nothing is to run.
 void MainWindow::end_count_run() {
     run_book_.end_count();
-    run_hold_ = RunHold::none;
+    status_->end_count();
     set_run_ui_active(false);
-    show_status(status_before_count_run_);
+    show_status(status_->status_before_count());
     if (run_book_.cancelled()) {
         return;
     }
@@ -702,7 +679,7 @@ void MainWindow::on_run_event(const RunEvent& event) {
             } else if constexpr (std::is_same_v<Event, RunCancelled>) {
                 run_book_.note_cancelled();
             } else if constexpr (std::is_same_v<Event, CountingSaved>) {
-                on_counting_saved(told.count);
+                status_->counting_saved(told.count);
             } else if constexpr (std::is_same_v<Event, SavedCounted>) {
                 on_saved_counted(told);
             } else {
@@ -725,23 +702,6 @@ void MainWindow::on_job_scores(const run_events::JobScores& scores) {
         on_job_partially_failed(index, *scores.result, QString::fromStdString(scores.message),
                                 QString::fromStdString(scores.stderr_tail), scores.failures);
         break;
-    }
-}
-
-// The run counts its saved rows' frames now, its jobs ended: said on the
-// status line until it ends, unless it is being cancelled (or, while it is
-// paused, once it resumes).
-void MainWindow::on_counting_saved(std::size_t count) {
-    counting_saved_ = true;
-    if (run_hold_ == RunHold::message) {
-        return;  // Canceling...
-    }
-    run_hold_message_ =
-        ntr("Counting the frames of the {count} video scored already\xE2\x80\xA6",
-            "Counting the frames of the {count} videos scored already\xE2\x80\xA6", static_cast<long long>(count));
-    if (run_hold_ == RunHold::none) {
-        run_hold_ = RunHold::message;
-        show_status(run_hold_message_);
     }
 }
 
@@ -917,7 +877,7 @@ void MainWindow::set_run_ui_active(bool active) {
         }
         start_alignment_checks();  // the other rows' checks wait for the run's end
     } else {
-        show_progress_badge();  // how the run ended (on_all_finished)
+        status_->show_badge();  // how the run ended (on_all_finished)
         refresh_length_note();  // the videos scored are compared already
     }
     // Saved Results' Delete, locked for the run's pairs' comparisons: the
@@ -1027,8 +987,7 @@ void MainWindow::on_cancel_clicked() {
     }
     run_->cancel();
     if (!closing_) {
-        run_hold_ = RunHold::message;
-        run_hold_message_ = app::tr("Canceling...");
+        status_->hold(app::tr("Canceling..."));
     }
     show_status(app::tr("Canceling..."));
 }
@@ -1041,17 +1000,12 @@ void MainWindow::on_pause_clicked() {
         run_->pause();
         pause_button_->setText(app::tr("Resume"));
         run_book_.pause(clock_());
-        run_hold_ = RunHold::paused;
     } else {
         run_->resume();
         pause_button_->setText(app::tr("Pause"));
         run_book_.resume(clock_());
-        if (run_hold_ == RunHold::paused) {
-            run_hold_ = counting_saved_ ? RunHold::message : RunHold::none;  // on_counting_saved's message
-        }
     }
-    redraw_job_lines();
-    update_run_status();
+    status_->paused(pause_button_->isChecked());
 }
 
 void MainWindow::on_job_started(int index) {
@@ -1060,131 +1014,13 @@ void MainWindow::on_job_started(int index) {
         set_row_status(*row, RowState::calculating);
     }
     run_book_.job_started(index);
-    job_lines_.open(index, app::tr("{label} — starting…", {{"label", run_book_.job_label(index)}}));
-    update_run_status();
-}
-
-void MainWindow::redraw_job_lines() {
-    // Every video's line with figures, now: on Pause and Resume.
-    for (const int index : job_lines_.indices()) {
-        if (run_book_.progress().tasks.contains(index)) {
-            render_job_progress(index);
-        }
-    }
+    status_->job_started(index);
 }
 
 void MainWindow::mark_job_over(int index) {
     // Takes a video out of the live figures and frees its line.
     run_book_.mark_over(index);
-    run_lines_.lines_due.erase(index);
-    run_lines_.line_shape.erase(index);
-    run_lines_.line_parts.erase(index);
-    job_lines_.close(index);
-    update_run_status();
-}
-
-void MainWindow::update_run_status() {
-    // How much is running, and for how long. There is no time left for the
-    // whole queue: the videos' metrics run at very different speeds, in a
-    // CPU queue and a GPU queue that overlap, and a video not started has no
-    // speed of its own, so it would swing by minutes. Each video's own time
-    // left is on its line. No video is named here: each running video has
-    // its own line below, with its name.
-    if (run_hold_ == RunHold::message) {
-        show_status(run_hold_message_);
-        show_progress_badge();  // its panel's elapsed time too, under the message
-        return;
-    }
-    const int running = run_book_.videos_in_progress();
-    if (run_hold_ != RunHold::paused && running == 0 && !(run_active_ && !run_book_.jobs().empty())) {
-        return;
-    }
-    show_status(queue_line());
-    show_progress_badge();
-}
-
-QString MainWindow::queue_line() const {
-    const int running = run_book_.videos_in_progress();
-    const std::optional<double> elapsed = run_book_.elapsed(clock_());
-    const QString elapsed_text =
-        elapsed ? "   ·   " + app::tr("Elapsed: {time}", {{"time", format_hms(*elapsed)}}) : QString();
-    const QString summary = run_book_.summary(running) + elapsed_text;
-    return run_hold_ == RunHold::paused ? app::tr("Paused   ·   ") + summary : summary;
-}
-
-namespace {
-
-// A tooltip's paragraph in rich text, its lines kept as they are (the
-// status line's wide gaps too).
-QString tooltip_lines(const QStringList& lines, const QString& style = {}) {
-    QStringList escaped;
-    for (const QString& line : lines) {
-        escaped.append(line.toHtmlEscaped());
-    }
-    return QStringLiteral("<p style=\"white-space:pre;%1\">%2</p>").arg(style, escaped.join(QStringLiteral("<br>")));
-}
-
-// A video's paragraph: its name in bold, and its lines under it, indented.
-// Progress lines stay whole, as on the Videos tab; a failure's reason,
-// which can name a path and how to fix it, wraps (at about 80 characters,
-// ProgressPanel).
-QString tooltip_video(const QString& name, const QStringList& lines, bool wrap = false) {
-    QString html = QStringLiteral("<p style=\"white-space:pre; margin-bottom:0\"><b>%1</b></p>").arg(name.toHtmlEscaped());
-    for (const QString& line : lines) {
-        html += QStringLiteral("<p style=\"margin:0 0 0 16px;%1\">%2</p>")
-                    .arg(wrap ? QString() : QStringLiteral(" white-space:pre;"),
-                         line.toHtmlEscaped().replace('\n', QStringLiteral("<br>")));
-    }
-    return html;
-}
-
-}  // namespace
-
-QString MainWindow::running_tooltip() const {
-    // While the status line says something else (the counting of the saved
-    // rows' frames at the end, Canceling...): that, then the queue's line.
-    QString html = run_hold_ == RunHold::message ? tooltip_lines({run_hold_message_, queue_line()})
-                                                 : tooltip_lines({queue_line()});
-    for (const int index : run_book_.progress().running) {  // in the order they started
-        if (run_book_.over(index)) {
-            continue;
-        }
-        const auto parts = run_lines_.line_parts.find(index);
-        html += tooltip_video(run_book_.job_label(index),
-                              parts != run_lines_.line_parts.end() ? parts->second : QStringList());
-    }
-    return html;
-}
-
-QString MainWindow::ended_tooltip() const {
-    // Made once, as the run ends: its elapsed time would grow after it.
-    QString html = tooltip_lines({run_end_message() + "  " + run_book_.summary(0)});
-    for (const WindowRun::Job& job : run_book_.jobs()) {
-        const std::shared_ptr<RowData>& row_data = job.row;
-        if (!row_index_of(row_data.get())) {
-            continue;  // removed during the run
-        }
-        QStringList lines;
-        if (row_data->analysis_status == RowState::failed) {
-            lines.append(tr_message(row_data->status_detail.section("\n\n", 0, 0)));  // the video's reason
-        } else if (row_data->analysis_status == RowState::partly_failed) {
-            for (const MetricDefinition* shown : shown_metrics()) {
-                const MetricDefinition& metric = *shown;
-                if (metric.is_plane()) {
-                    continue;  // a plane fails with its metric, which says so
-                }
-                const auto why = row_data->metric_failures.find(std::string(metric.key));
-                if (why != row_data->metric_failures.end()) {
-                    lines.append(app::tr("{metrics} failed: {error}",
-                                         {{"metrics", qt_text(metric.label)}, {"error", tr_message(why->second)}}));
-                }
-            }
-        }
-        if (!lines.isEmpty()) {
-            html += tooltip_video(text_of(row_data->path.stem()), lines, true);
-        }
-    }
-    return html;
+    status_->job_over(index);
 }
 
 RunTicks MainWindow::run_ticks() const {
@@ -1203,68 +1039,8 @@ RunTicks MainWindow::run_ticks() const {
     return ticks;
 }
 
-RunTicks MainWindow::listed_ticks(RunTicks ticks) {
-    // The metrics as Add/remove metrics counts them: a plane (Y, U, V of a
-    // YUV metric) comes with its metric, not as one of its own.
-    for (auto& [row, keys] : ticks) {
-        std::erase_if(keys, [](const std::string& key) { return metric_definition(key).is_plane(); });
-    }
-    return ticks;
-}
-
-void MainWindow::check_ticks_soon() {
-    // Only Done and Cancelled look, once per burst of table changes (a load
-    // changes many cells): when the window is next idle.
-    const RunBadge::Phase phase = run_badge_.phase();
-    if (ticks_check_due_ || run_active_ || (phase != RunBadge::Phase::done && phase != RunBadge::Phase::cancelled)) {
-        return;
-    }
-    ticks_check_due_ = true;
-    QTimer::singleShot(0, this, [this] {
-        ticks_check_due_ = false;
-        if (!run_active_ && run_badge_.ticks_now(run_ticks())) {
-            show_progress_badge();
-        }
-    });
-}
-
-void MainWindow::show_progress_badge() {
-    if (title_buttons_ == nullptr) {
-        return;
-    }
-    const RunBadge::Phase phase = run_badge_.phase();
-    const bool running = phase == RunBadge::Phase::running;
-    const bool ended = phase == RunBadge::Phase::done || phase == RunBadge::Phase::cancelled;
-    const BadgeLook look = badge_look(phase, run_hold_ == RunHold::paused,
-                                      running ? run_book_.counts()
-                                      : ended ? run_badge_.ended_counts()
-                                              : RunCounts{});
-    // Ready's details are made here only when asked for (as the button's
-    // panel is about to open) or as a run ends: not as ticks change.
-    QString tooltip = running ? running_tooltip()
-                      : ended ? run_badge_.ended_tooltip()
-                              : tooltip_lines({ready_tooltip(listed_ticks(run_ticks()))});
-    const QString click = look.tone == BadgeLook::Tone::error
-                              ? ntr("Click to open the Videos tab: the failed video's row says more.",
-                                    "Click to open the Videos tab: the failed videos' rows say more.",
-                                    run_badge_.ended_counts().failed)
-                              : app::tr("Click to open the Videos tab.");
-    tooltip += tooltip_lines({click}, "color:" + theme::color("muted").name() + ";");
-    using Tone = TitleButtons::Progress::Tone;
-    const Tone tone = look.tone == BadgeLook::Tone::error   ? Tone::error
-                      : look.tone == BadgeLook::Tone::muted ? Tone::muted
-                                                            : Tone::normal;
-    title_buttons_->set_progress({look.text, look.fraction, tooltip, look.state, tone});
-}
-
-QString MainWindow::run_end_message() const {
-    // WindowRun::end_message, with the videos whose rows show a fallback.
-    return run_book_.end_message(fallback_count(), clock_());
-}
-
 void MainWindow::on_task_progress(int index, std::vector<TaskSnapshot> tasks) {
-    // Kept; the line is drawn again at once only when what it says apart
-    // from its figures changes, and its figures on the next tick.
+    // Kept in the run's book; its line drawn (RunStatus::task_progress).
     if (run_book_.over(index)) {
         return;  // the video is over; its line is gone
     }
@@ -1272,72 +1048,7 @@ void MainWindow::on_task_progress(int index, std::vector<TaskSnapshot> tasks) {
     run_book_.pause_free_rates(index, tasks, clock_());
     LineShape shape = line_shape(tasks);
     run_book_.set_tasks(index, std::move(tasks));
-    const auto known = run_lines_.line_shape.find(index);
-    if (known == run_lines_.line_shape.end() || known->second != shape) {
-        run_lines_.line_shape[index] = std::move(shape);
-        render_job_progress(index);
-        run_lines_.lines_due.erase(index);
-    } else {
-        run_lines_.lines_due.insert(index);
-    }
-}
-
-QString MainWindow::with_fallbacks(int index, const QString& detail) const {
-    // A finished video's row detail, with its fallbacks after it.
-    const auto notes = run_book_.progress().fallbacks.find(index);
-    if (notes == run_book_.progress().fallbacks.end()) {
-        return detail;
-    }
-    QStringList lines{app::tr("Fallbacks:")};
-    for (const std::string& note : notes->second) {
-        lines.append("• " + tr_message(QString::fromStdString(note)));
-    }
-    return (detail.isEmpty() ? QString() : detail + "\n\n") + lines.join("\n");
-}
-
-int MainWindow::fallback_count() const {
-    // The videos with a fallback and every score, whose rows show it, for
-    // the run's end message: one that failed, wholly or partly, is counted as
-    // that, and its row names the fallback too.
-    return static_cast<int>(std::count_if(
-        run_book_.progress().fallbacks.begin(), run_book_.progress().fallbacks.end(), [this](const auto& notes) {
-            const RowData* row_data = run_book_.job_row(notes.first).get();
-            const std::optional<RowState> state = row_data->analysis_status;
-            return row_index_of(row_data) && state != RowState::failed && state != RowState::partly_failed &&
-                   !(state && finished_not_shown(*state));
-        }));
-}
-
-void MainWindow::on_run_tick() {
-    // Once a second during a run: the lines with new figures, then the
-    // status line (the time it has taken).
-    for (const int index : std::exchange(run_lines_.lines_due, {})) {
-        render_job_progress(index);
-    }
-    update_run_status();
-}
-
-void MainWindow::render_job_progress(int index) {
-    // Draws a video's line from its tasks' latest state.
-    const auto tasks = run_book_.progress().tasks.find(index);
-    if (!job_lines_.has(index) || tasks == run_book_.progress().tasks.end() || tasks->second.empty()) {
-        return;
-    }
-    const MetricLine line = metric_line(tasks->second, run_hold_ == RunHold::paused, window_wording());
-    QStringList parts;
-    for (const std::string& part : line.parts) {
-        parts.append(qt_text(part));
-    }
-    run_lines_.line_parts[index] = parts;  // the progress button's panel: its metric groups, one a line
-    if (!line.plans.empty()) {
-        // A resolution test decodes only its source.
-        const bool source_only = run_book_.job_row(index)->options.resample_test.has_value();
-        parts.append(qt_text(decoder_text(line.plans, source_only, window_wording())));
-    }
-    // Metric names are not broken at their hyphens (MS-SSIM); the video's
-    // name may be, a long one needing it.
-    job_lines_.set(index, run_book_.job_label(index) + " — " + WrappingLabel::unhyphenated(parts.join("   ·   ")),
-                   qt_text(line.tooltip));
+    status_->task_progress(index, std::move(shape));
 }
 
 std::optional<int> MainWindow::row_index_of(const RowData* row_data) const {
@@ -1434,7 +1145,7 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
         set_row_info(*row, run->result.distorted_info);  // its Scaling cell, with the crops the run used
     }
     if (final) {
-        row_data.status_detail = with_fallbacks(index, scores_detail(run->result));
+        row_data.status_detail = status_->with_fallbacks(index, scores_detail(run->result));
     }
     set_row_metrics(*row);
     // Straight onto the graph: a finished video is a line, and waiting for a
@@ -1536,7 +1247,7 @@ void MainWindow::on_job_partially_failed(int index, const ComparisonResult& resu
         return;
     }
     set_row_status(*row, RowState::partly_failed,
-                   with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
+                   status_->with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
     set_row_metrics(*row);
 }
 
@@ -1552,7 +1263,7 @@ void MainWindow::on_job_failed(int index, const QString& message, const QString&
     }
     rows_[static_cast<std::size_t>(*row)]->metric_failures.clear();  // the video's reason is every metric's
     set_row_status(*row, RowState::failed,
-                   with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
+                   status_->with_fallbacks(index, stderr_tail.isEmpty() ? message : message + "\n\n" + stderr_tail));
     set_row_metrics(*row);
 }
 
@@ -1618,19 +1329,17 @@ void MainWindow::on_all_finished() {
         set_row_metrics(*row);
     }
     complete_run_record();
-    run_tick_timer_->stop();
-    run_hold_ = RunHold::none;
-    run_badge_.end(run_book_.cancelled(), run_book_.counts(), ended_tooltip(), run_ticks());
+    status_->end();
     set_run_ui_active(false);
     pause_button_->setChecked(false);
     pause_button_->setText(app::tr("Pause"));
     job_lines_.hide_all();
     // Under Calculate metrics, and on the run badge (its panel, seen from
     // any tab); not beside Export, whose notes are the other tabs' saves.
-    show_status(run_end_message());
+    show_status(status_->end_message());
     {
         const InEnglish english;  // the log is always in English
-        logger.info("Run status: " + run_end_message().toStdString());
+        logger.info("Run status: " + status_->end_message().toStdString());
     }
     // Every row ticked, those skipped as already scored too, so that the
     // graph shows all that was asked for; rows removed during the run left
@@ -1672,75 +1381,13 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
     if (notification_skipped(settings_, outcome, seconds)) {
         return;
     }
-    NotifiedRun run;
-    run.outcome = outcome;
-    run.outcome_text = (outcome == RunOutcome::cancelled                ? app::tr("Canceled")
-                        : outcome == RunOutcome::finished_with_failures ? app::tr("Finished with failures")
-                                                                        : app::tr("Finished"))
-                           .toStdString();
-    run.seconds = seconds;
-    run.reference = QFileInfo(shown_source_path()).fileName().toStdString();
-    run.finished_at = QLocale().toString(QDateTime::currentDateTime(), QLocale::ShortFormat).toStdString();
-    run.app = "VideoMetricsLab " VML_VERSION;
-    for (const std::shared_ptr<RowData>& row_data : run_book_.checked()) {
-        if (!row_index_of(row_data.get())) {
-            continue;
-        }
-        const RowState state = row_state(*row_data);
-        NotifiedVideo video;
-        const CompletedRun* completed = row_data->completed_run.get();
-        video.name = completed != nullptr && !completed->label.isEmpty()
-                         ? completed->label.toStdString()
-                         : QString::fromStdU16String(row_data->path.filename().u16string()).toStdString();
-        if (not_started.contains(row_data.get())) {
-            // Scores it may have from before are not this run's.
-            video.result = app::tr("Not started").toStdString();
-            run.videos.push_back(std::move(video));
-            continue;
-        }
-        QString result = row_state_shown(state);
-        if (state == RowState::failed && !row_data->status_detail.isEmpty()) {
-            result += ": " + row_data->status_detail.section('\n', 0, 0);
-        }
-        video.result = result.toStdString();
-        video.failed = state == RowState::failed;
-        video.scored = completed != nullptr && state != RowState::failed && state != RowState::cancelled;
-        if (video.scored) {
-            video.frames = completed->result.compared_frame_count;
-            video.metrics = notified_metrics(completed->result, settings_.metric_order);
-        }
-        run.videos.push_back(std::move(video));
-    }
+    const NotifiedRun run = notified_run(
+        run_book_, [this](const RowData* row_data) { return row_index_of(row_data).has_value(); },
+        [this](const RowData& row_data) { return row_state(row_data); }, not_started, outcome, seconds,
+        QFileInfo(shown_source_path()).fileName().toStdString(), settings_.metric_order);
     const NotificationPlan plan =
         plan_notification(settings_, run, QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString());
-    if (const QStringList problems = notification_problems(plan); !problems.isEmpty()) {
-        notify_failed(problems.join(' '), {}, note_from::notifications);
-        const InEnglish english;  // the log is always in English
-        for (const QString& problem : notification_problems(plan)) {
-            logger.warning("Notification not sent: " + problem.toStdString());
-        }
-    }
-    if (plan.requests.empty()) {
-        return;
-    }
-    if (notifier_ == nullptr) {
-        notifier_ = new Notifier(this);
-        connect(notifier_, &Notifier::sent, this,
-                [this](const QString& service, const QString& error, const QString& logged) {
-            if (error.isEmpty()) {
-                logger.info("Notification sent to " + service.toStdString());
-                // Its earlier failure, if shown, is no longer so; the run's
-                // own message stays in the status bar.
-                export_indicator_->dismiss_from(note_from::notification(service));
-                return;
-            }
-            notify_failed(app::tr("Couldn't send the notification to {service}: {error}",
-                                  {{"service", service}, {"error", error}}),
-                          {}, note_from::notification(service));
-            logger.warning("Notification to " + service.toStdString() + " failed: " + logged.toStdString());
-        });
-    }
-    notifier_->send(plan.requests);
+    notifications_->send(plan);
 }
 
 void MainWindow::complete_run_record() {
@@ -1766,7 +1413,7 @@ void MainWindow::on_run_ended() {
         on_all_finished();
     }
     run_book_.clear_saved_rows();
-    counting_saved_ = false;
+    status_->run_ended();
     run_.reset();  // its thread has told its end: joined at once
 }
 

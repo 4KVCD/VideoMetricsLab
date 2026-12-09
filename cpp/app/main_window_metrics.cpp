@@ -15,6 +15,7 @@
 #include "i18n.h"
 #include "metric_list.h"
 #include "metric_order.h"
+#include "run_status.h"
 #include "options_panel.h"
 #include "settings_panel.h"
 #include "table_widgets.h"
@@ -176,7 +177,7 @@ void MainWindow::on_metrics_shown_changed(const std::set<std::string>& shown) {
     hidden_metrics_ = std::move(hidden);
     settings_changed();
     apply_metric_visibility();
-    check_ticks_soon();  // a hidden metric is not calculated: the ticks a run takes changed
+    status_->check_ticks_soon();  // a hidden metric is not calculated: the ticks a run takes changed
     refresh_shown_metrics(more_shown);
 }
 
@@ -186,7 +187,7 @@ void MainWindow::on_yuv_planes_toggled(bool shown) {
     settings_changed();
     apply_metric_visibility();
     refresh_shown_metrics(shown);
-    check_ticks_soon();  // the planes a run asks for changed with them
+    status_->check_ticks_soon();  // the planes a run asks for changed with them
 }
 
 void MainWindow::refresh_shown_metrics(bool more_shown) {
