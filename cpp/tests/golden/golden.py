@@ -34,7 +34,8 @@ differs between any two runs (VOLATILE: timings, when, where the files
 went, which build saved a score); and the same transport lines in the logs
 (TRANSPORT_WORDS: how the pictures went from the decoders to the metrics,
 which the scores do not show), counted, without their times, threads,
-folders and numbers.
+folders and numbers. A first run made before the cases kept their logs (no
+app.log, no log_file in its results) gets a note there instead.
 
 `parity` holds a run made on another OS or with another GPU maker's
 decoder (B) to one made on Windows with NVIDIA's (A), where the scores may
@@ -340,17 +341,18 @@ def json_differences(a, b, digits: int | None, where: str = "") -> list[str]:
     if VOLATILE.search(where):
         return []
     if isinstance(a, dict) and isinstance(b, dict):
+        def held(key: str) -> bool:
+            # Not the apps' own versions, which differ, nor the volatile keys,
+            # which one run may have and the other not (/log_file).
+            return not ((where == "" and key == "version") or VOLATILE.search(f"{where}/{key}"))
+
         lines = []
-        for key in dict.fromkeys([*a, *b]):
-            if where == "" and key == "version":  # the apps' own versions differ
-                continue
-            if VOLATILE.search(f"{where}/{key}"):
-                continue
+        for key in filter(held, dict.fromkeys([*a, *b])):
             if key not in a or key not in b:
                 lines.append(f"{where}/{key}: only in {'the second' if key not in a else 'the first'}")
             else:
                 lines += json_differences(a[key], b[key], digits, f"{where}/{key}")
-        if list(a) != list(b) and not lines:
+        if list(filter(held, a)) != list(filter(held, b)) and not lines:
             lines.append(f"{where}: the same keys in another order")
         return lines
     if isinstance(a, list) and isinstance(b, list):
@@ -416,17 +418,24 @@ def transport_lines(log: str) -> Counter[str]:
                    if any(word in record for word in TRANSPORT_WORDS))
 
 
-def transport_differences(a: Path, b: Path) -> list[str]:
-    """The transport lines one log (a case's app.log) has more of than the
-    other."""
-    if not (a.exists() or b.exists()):
-        return []  # runs made before the cases kept their logs
-    if not (a.exists() and b.exists()):
-        return [f"log: only in {'the first' if a.exists() else 'the second'} run"]
-    first, second = (transport_lines(path.read_text(encoding="utf-8", errors="replace")) for path in (a, b))
+def transport_differences(a: Path, b: Path) -> tuple[list[str], str | None]:
+    """The transport lines one case's log (its folder's app.log) has more of
+    than the other's; and a note where they are not compared because the
+    first run was made before the cases kept their logs (no log, and no
+    /log_file in its results). A log missing from a run that names one, or
+    from the second run, is a difference."""
+    first_log, second_log = a / "app.log", b / "app.log"
+    if not (first_log.exists() or second_log.exists()):
+        return [], None  # both runs made before the cases kept their logs
+    if not first_log.exists() and "log_file" not in (_json(a / "results.json") or {}):
+        return [], "the first run kept no log (made before the cases kept theirs): transport lines not compared"
+    if not (first_log.exists() and second_log.exists()):
+        return [f"log: only in {'the first' if first_log.exists() else 'the second'} run"], None
+    first, second = (transport_lines(path.read_text(encoding="utf-8", errors="replace"))
+                     for path in (first_log, second_log))
     return ([f"transport line only in the first (x{count}): {line!r}" for line, count in sorted((first - second).items())]
             + [f"transport line only in the second (x{count}): {line!r}"
-               for line, count in sorted((second - first).items())])
+               for line, count in sorted((second - first).items())]), None
 
 
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
@@ -451,7 +460,8 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
         csv_names = sorted({p.name for p in (a / "csv").glob("*.csv")} | {p.name for p in (b / "csv").glob("*.csv")})
         for name in csv_names:
             lines += text_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
-        lines += transport_differences(a / "app.log", b / "app.log")
+        transport, note = transport_differences(a, b)
+        lines += transport
         if lines:
             failed += 1
             print(f"{case}: DIFFERENT")
@@ -461,6 +471,8 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
                 print(f"  ... and {len(lines) - 12} more")
         else:
             print(f"{case}: same")
+        if note:
+            print(f"  note: {note}")
     print(f"{len(cases) - failed} of {len(cases)} cases the same"
           + ("" if digits is None else f" (numbers to {digits} significant digits)"))
     return 1 if failed else 0
