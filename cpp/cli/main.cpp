@@ -38,8 +38,110 @@
 #include "vml/session.h"
 #include "vml/settings.h"
 
+using namespace vml;
+
+namespace {
+
+// The profile options of the command, whose settings it runs with; none for a command that reads no settings.
+const cli::ProfileArguments* profile_of(const cli::Arguments& arguments) {
+    switch (arguments.command) {
+    case cli::Command::compare:
+        return &arguments.compare.profile;
+    case cli::Command::bitrate:
+        return &arguments.bitrate.profile;
+    case cli::Command::devices:
+        return &arguments.devices.profile;
+    case cli::Command::align:
+        return &arguments.align.profile;
+    case cli::Command::stills:
+        return &arguments.stills.profile;
+    case cli::Command::inspect:
+        return &arguments.inspect.profile;
+    case cli::Command::saved:
+    case cli::Command::report:
+    case cli::Command::diff:
+        return &arguments.saved.profile;
+    case cli::Command::settings:
+        return &arguments.settings.profile;
+    case cli::Command::none:
+    case cli::Command::bdrate:
+    case cli::Command::target:
+    case cli::Command::describe:
+        return nullptr;
+    }
+    return nullptr;
+}
+
+// The settings the command runs with (--settings, --no-settings, else the profile's), read once; the defaults for
+// a command that reads none (bdrate). Nothing where they cannot be read: said as the command says its errors, with
+// compare's error document.
+std::optional<cli::ChosenSettings> read_chosen_settings(const cli::Arguments& arguments) {
+    const cli::ProfileArguments* profile = profile_of(arguments);
+    if (profile == nullptr) {
+        return cli::ChosenSettings{};
+    }
+    try {
+        return cli::choose_settings(*profile);
+    } catch (const cli::SettingsUnreadable& error) {
+        if (arguments.command == cli::Command::compare && arguments.compare.progress == "jsonl") {
+            cli::Progress(false, true).problem(error.what());  // every line an event
+        } else {
+            platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
+        }
+        if (arguments.command == cli::Command::compare) {
+            cli::write_error_json(arguments.compare, error.what(), cli::codes::settings_unreadable);
+        }
+        return std::nullopt;
+    }
+}
+
+int run_command(const cli::Arguments& arguments, const cli::ChosenSettings& chosen, bool gpu_from_settings,
+                Session& session) {
+    switch (arguments.command) {
+    case cli::Command::compare:
+        return cli::compare(arguments.compare, chosen, gpu_from_settings, session);
+    case cli::Command::bitrate:
+        return cli::bitrate(arguments.bitrate, chosen);
+    case cli::Command::bdrate:
+        return cli::bdrate(arguments.bdrate);
+    case cli::Command::saved:
+        return cli::saved(arguments.saved, chosen.settings);
+    case cli::Command::report:
+        return cli::report(arguments.saved, chosen.settings);
+    case cli::Command::target:
+        return cli::target(arguments.target);
+    case cli::Command::diff:
+        return cli::diff(arguments.saved, chosen.settings);
+    case cli::Command::align:
+        return cli::align(arguments.align, chosen);
+    case cli::Command::stills:
+        return cli::stills_at(arguments.stills, chosen);
+    case cli::Command::describe:
+        return cli::describe(arguments.describe);
+    case cli::Command::inspect:
+        return cli::inspect(arguments.inspect, chosen);
+    case cli::Command::devices: {
+        std::vector<cli::InputFile> inputs;
+        cli::add_settings_input(inputs, arguments.devices.profile);
+        if (const std::optional<std::string> wrong =
+                cli::output_names_an_input({{"--json", arguments.devices.json_path}}, inputs)) {
+            cli::print_error(*wrong);
+            return cli::exit_usage;
+        }
+        return cli::devices(chosen.settings, arguments.devices.json_path);
+    }
+    case cli::Command::settings:
+        return cli::settings_command(arguments.settings, chosen);
+    case cli::Command::none:
+        platform::write_text(platform::Stream::output, cli::top_help());
+        return cli::exit_usage;
+    }
+    return cli::exit_usage;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
-    using namespace vml;
 #ifndef _WIN32
     // Output to a pipe whose reader has gone (`vml-cli compare ... | head`)
     // fails, as on Windows, rather than ending the program with SIGPIPE
@@ -58,36 +160,9 @@ int main(int argc, char** argv) {
             platform::write_text(platform::Stream::output, *arguments.print_and_exit);
             return cli::exit_ok;
         }
-        // The settings the command runs with (--settings, --no-settings, else
-        // the profile's), read once; bdrate reads none.
-        const cli::ProfileArguments* profile = arguments.command == cli::Command::compare  ? &arguments.compare.profile
-                                               : arguments.command == cli::Command::bitrate ? &arguments.bitrate.profile
-                                               : arguments.command == cli::Command::devices ? &arguments.devices.profile
-                                               : arguments.command == cli::Command::align   ? &arguments.align.profile
-                                               : arguments.command == cli::Command::stills  ? &arguments.stills.profile
-                                               : arguments.command == cli::Command::inspect ? &arguments.inspect.profile
-                                               : arguments.command == cli::Command::saved ||
-                                                       arguments.command == cli::Command::report ||
-                                                       arguments.command == cli::Command::diff
-                                                   ? &arguments.saved.profile
-                                               : arguments.command == cli::Command::settings
-                                                   ? &arguments.settings.profile
-                                                   : nullptr;
-        cli::ChosenSettings chosen;
-        if (profile != nullptr) {
-            try {
-                chosen = cli::choose_settings(*profile);
-            } catch (const cli::SettingsUnreadable& error) {
-                if (arguments.command == cli::Command::compare && arguments.compare.progress == "jsonl") {
-                    cli::Progress(false, true).problem(error.what());  // every line an event
-                } else {
-                    platform::write_text(platform::Stream::error, std::string(error.what()) + "\n");
-                }
-                if (arguments.command == cli::Command::compare) {
-                    cli::write_error_json(arguments.compare, error.what(), cli::codes::settings_unreadable);
-                }
-                return cli::exit_input;
-            }
+        const std::optional<cli::ChosenSettings> chosen = read_chosen_settings(arguments);
+        if (!chosen) {
+            return cli::exit_input;
         }
         // The GPU to score on: compare's --gpu, else one named in the
         // environment, else the settings' for the commands that score or list
@@ -97,52 +172,13 @@ int main(int argc, char** argv) {
             (arguments.command == cli::Command::saved && arguments.saved.action == "audit");
         const GpuChoiceSource gpu_source =
             choose_process_gpu(arguments.command == cli::Command::compare ? arguments.compare.gpu : std::nullopt,
-                               scores_or_lists_gpus ? std::optional(chosen.settings.gpu) : std::nullopt);
-        const bool gpu_from_settings = gpu_source == GpuChoiceSource::settings;
+                               scores_or_lists_gpus ? std::optional(chosen->settings.gpu) : std::nullopt);
         Session session;
         // The app's log on standard error: its failures always, everything
         // with --verbose.
         const bool verbose = arguments.command == cli::Command::compare && arguments.compare.verbose;
         app_log::log_to_console(verbose ? app_log::Level::info : app_log::Level::error);
-        switch (arguments.command) {
-            case cli::Command::compare:
-                return cli::compare(arguments.compare, chosen, gpu_from_settings, session);
-            case cli::Command::bitrate:
-                return cli::bitrate(arguments.bitrate, chosen);
-            case cli::Command::bdrate:
-                return cli::bdrate(arguments.bdrate);
-            case cli::Command::saved:
-                return cli::saved(arguments.saved, chosen.settings);
-            case cli::Command::report:
-                return cli::report(arguments.saved, chosen.settings);
-            case cli::Command::target:
-                return cli::target(arguments.target);
-            case cli::Command::diff:
-                return cli::diff(arguments.saved, chosen.settings);
-            case cli::Command::align:
-                return cli::align(arguments.align, chosen);
-            case cli::Command::stills:
-                return cli::stills_at(arguments.stills, chosen);
-            case cli::Command::describe:
-                return cli::describe(arguments.describe);
-            case cli::Command::inspect:
-                return cli::inspect(arguments.inspect, chosen);
-            case cli::Command::devices: {
-                std::vector<cli::InputFile> inputs;
-                cli::add_settings_input(inputs, arguments.devices.profile);
-                if (const std::optional<std::string> wrong =
-                        cli::output_names_an_input({{"--json", arguments.devices.json_path}}, inputs)) {
-                    cli::print_error(*wrong);
-                    return cli::exit_usage;
-                }
-                return cli::devices(chosen.settings, arguments.devices.json_path);
-            }
-            case cli::Command::settings:
-                return cli::settings_command(arguments.settings, chosen);
-            case cli::Command::none:
-                platform::write_text(platform::Stream::output, cli::top_help());
-                return cli::exit_usage;
-        }
+        return run_command(arguments, *chosen, gpu_source == GpuChoiceSource::settings, session);
     } catch (const cli::UsageError& error) {
         if (cli::progress_jsonl_asked(words)) {
             cli::Progress(false, true).problem(error.error());  // every line an event: the error, not the usage
@@ -154,5 +190,4 @@ int main(int argc, char** argv) {
         platform::write_text(platform::Stream::error, std::string("Error: ") + error.what() + "\n");
         return cli::exit_failed;
     }
-    return cli::exit_usage;
 }

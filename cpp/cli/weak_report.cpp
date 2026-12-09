@@ -205,113 +205,140 @@ std::string worst_text(const std::vector<TestVideo>& videos, std::size_t count) 
     return joined(lines);
 }
 
+namespace {
+
+// A video's segments' first line: how many, where which conditions hold, and their frames and time.
+std::string segments_head(const TestVideo& video, const SegmentRules& rules, const std::vector<WeakSegment>& segments,
+                          const Json& summary) {
+    std::string conditions;
+    for (const WeakCondition& condition : rules.conditions) {
+        conditions += (conditions.empty() ? "" : rules.all ? " and " : " or ") + condition.text();
+    }
+    std::string head = video.name() + ": " + with_thousands(static_cast<long long>(segments.size())) +
+                       (segments.size() == 1 ? " segment" : " segments") + " where " + conditions;
+    if (!segments.empty()) {
+        const long long frames = summary.at("weak_frames").get<long long>();
+        head += ": " + with_thousands(frames) + (frames == 1 ? " frame, " : " frames, ") +
+                format_fixed(summary.at("weak_seconds").get<double>(), 3) + " s";
+        if (summary.at("weak_percent").is_number()) {
+            head += ", " + format_fixed(summary.at("weak_percent").get<double>(), 1) + "% of the frames compared";
+        }
+    }
+    return head;
+}
+
+// The legend under the head: each condition's frames and how many are in the segments, as the Worst Frames tab
+// says them under its conditions; the conditions left out (`unscored`, said as `said_left_out`); and why frames
+// that hold are in no segment.
+void add_segments_legend(std::vector<std::string>& lines, const SegmentRules& rules, const Json& summary,
+                         const std::vector<WeakCondition>& unscored, const std::string& said_left_out) {
+    bool left_out = false;
+    for (const Json& count : summary.at("condition_counts")) {
+        const long long holds = count.at("holds").get<long long>();
+        const long long in = count.at("in_segments").get<long long>();
+        const std::string frames = with_thousands(holds) + (holds == 1 ? " frame" : " frames");
+        lines.push_back("  " + count.at("condition").get<std::string>() + ": " +
+                        (holds == 0    ? std::string("no frame")
+                         : in == 0     ? frames + ", in no segment"
+                         : in == holds ? frames + (holds == 1 ? ", in a segment" : ", all in segments")
+                                       : frames + ", " + with_thousands(in) + " of them in segments"));
+        left_out = left_out || in < holds;
+    }
+    if (!said_left_out.empty()) {
+        lines.push_back("  " + said_left_out + ": left out, as it has no scores of " +
+                        (unscored.size() == 1 ? "its metric" : "their metrics"));
+    }
+    if (left_out && rules.min_frames > 1) {
+        lines.push_back("  Runs shorter than " + std::to_string(rules.min_frames) + " frames are left out.");
+    }
+    if (left_out && rules.all && rules.conditions.size() > 1) {
+        lines.push_back("  A frame is weak only where every condition holds on it.");
+    }
+}
+
+// The segments table's header: the frames and times, then each metric's end and mean, and with `weak_by` which
+// conditions made each segment weak.
+std::vector<std::string> segments_table_header(const SegmentRules& rules, const WeakSegment& first, bool weak_by) {
+    std::vector<std::string> header{"First", "Last", "Frames", "Start", "End"};
+    for (const SegmentMetric& metric : first.metrics) {
+        // The end the metric's conditions look for (segment_end):
+        // VMAF's lowest, or its highest for vmaf>98; Butteraugli's highest.
+        const MetricDefinition& definition = metric_definition(metric.key);
+        const std::string label(definition.short_label);
+        header.push_back(label + (segment_end(rules, definition) == SegmentEnd::highest ? " max" : " min"));
+        header.push_back(label + " mean");
+    }
+    if (weak_by) {
+        header.emplace_back("Weak by");
+    }
+    return header;
+}
+
+std::vector<std::string> segment_row(const SegmentRules& rules, const WeakSegment& segment, bool weak_by) {
+    std::vector<std::string> row{std::to_string(segment.first_frame), std::to_string(segment.last_frame),
+                                 std::to_string(segment.frames()), format_hms(segment.start_time, 3),
+                                 format_hms(segment.end_time, 3)};
+    for (const SegmentMetric& metric : segment.metrics) {
+        const MetricDefinition& definition = metric_definition(metric.key);
+        row.push_back(definition.format_value(segment_end_value(metric, segment_end(rules, definition))));
+        row.push_back(definition.format_value(metric.mean));
+    }
+    if (weak_by) {
+        std::string held;
+        for (std::size_t c = 0; c < rules.conditions.size() && c < segment.condition_frames.size(); ++c) {
+            if (segment.condition_frames[c] > 0) {
+                held += (held.empty() ? "" : ", ") + rules.conditions[c].text();
+            }
+        }
+        row.push_back(held);
+    }
+    return row;
+}
+
+// One video's segments: by the conditions on metrics it has scores of, as its --segments-dir file and the JSON;
+// the others are said left out. At most `shown` rows.
+void add_video_segments(std::vector<std::string>& lines, const TestVideo& video, const SegmentRules& given,
+                        std::size_t shown) {
+    std::vector<WeakCondition> unscored;
+    const SegmentRules rules = scored_rules(video.result->metric_results, given, &unscored);
+    std::string said_left_out;
+    for (const WeakCondition& condition : unscored) {
+        said_left_out += (said_left_out.empty() ? "" : ", ") + condition.text();
+    }
+    lines.push_back("");
+    if (rules.conditions.empty()) {
+        lines.push_back(video.name() + ": no weak segments: it has no scores of the conditions' metrics (" +
+                        said_left_out + ", left out)");
+        return;
+    }
+    const std::vector<WeakSegment> segments = weak_segments(*video.result, rules);
+    const Json summary = segments_summary_json(*video.result, rules, segments);
+    lines.push_back(segments_head(video, rules, segments, summary));
+    add_segments_legend(lines, rules, summary, unscored, said_left_out);
+    if (segments.empty()) {
+        return;
+    }
+    // With more than one condition, any of which makes a frame weak:
+    // which of them made each segment weak (the tab's Weak by column).
+    const bool weak_by = rules.conditions.size() > 1 && !rules.all;
+    std::vector<std::vector<std::string>> rows{segments_table_header(rules, segments.front(), weak_by)};
+    for (std::size_t i = 0; i < segments.size() && i < shown; ++i) {
+        rows.push_back(segment_row(rules, segments[i], weak_by));
+    }
+    add_table(lines, rows, weak_by);
+    if (segments.size() > shown) {
+        lines.push_back("  ... and " + with_thousands(static_cast<long long>(segments.size() - shown)) +
+                        " more (all in --segments-dir's files and the --json)");
+    }
+}
+
+}  // namespace
+
 std::string segments_text(const std::vector<TestVideo>& videos, const SegmentRules& given, std::size_t shown) {
     std::vector<std::string> lines;
     for (const TestVideo& video : videos) {
-        if (!video.result) {
-            continue;
-        }
-        // By the conditions on metrics it has scores of, as its
-        // --segments-dir file and the JSON: the others are said left out.
-        std::vector<WeakCondition> unscored;
-        const SegmentRules rules = scored_rules(video.result->metric_results, given, &unscored);
-        std::string said_left_out;
-        for (const WeakCondition& condition : unscored) {
-            said_left_out += (said_left_out.empty() ? "" : ", ") + condition.text();
-        }
-        if (rules.conditions.empty()) {
-            lines.push_back("");
-            lines.push_back(video.name() + ": no weak segments: it has no scores of the conditions' metrics (" +
-                            said_left_out + ", left out)");
-            continue;
-        }
-        std::string conditions;
-        for (const WeakCondition& condition : rules.conditions) {
-            conditions += (conditions.empty() ? "" : rules.all ? " and " : " or ") + condition.text();
-        }
-        const std::vector<WeakSegment> segments = weak_segments(*video.result, rules);
-        const Json summary = segments_summary_json(*video.result, rules, segments);
-        lines.push_back("");
-        std::string head = video.name() + ": " + with_thousands(static_cast<long long>(segments.size())) +
-                           (segments.size() == 1 ? " segment" : " segments") + " where " + conditions;
-        if (!segments.empty()) {
-            const long long frames = summary.at("weak_frames").get<long long>();
-            head += ": " + with_thousands(frames) + (frames == 1 ? " frame, " : " frames, ") +
-                    format_fixed(summary.at("weak_seconds").get<double>(), 3) + " s";
-            if (summary.at("weak_percent").is_number()) {
-                head += ", " + format_fixed(summary.at("weak_percent").get<double>(), 1) + "% of the frames compared";
-            }
-        }
-        lines.push_back(head);
-        // Each condition's frames, and how many are in the segments, as the
-        // Worst Frames tab says them under its conditions.
-        bool left_out = false;
-        for (const Json& count : summary.at("condition_counts")) {
-            const long long holds = count.at("holds").get<long long>();
-            const long long in = count.at("in_segments").get<long long>();
-            const std::string frames = with_thousands(holds) + (holds == 1 ? " frame" : " frames");
-            lines.push_back("  " + count.at("condition").get<std::string>() + ": " +
-                            (holds == 0     ? std::string("no frame")
-                             : in == 0      ? frames + ", in no segment"
-                             : in == holds  ? frames + (holds == 1 ? ", in a segment" : ", all in segments")
-                                            : frames + ", " + with_thousands(in) + " of them in segments"));
-            left_out = left_out || in < holds;
-        }
-        if (!said_left_out.empty()) {
-            lines.push_back("  " + said_left_out + ": left out, as it has no scores of " +
-                            (unscored.size() == 1 ? "its metric" : "their metrics"));
-        }
-        if (left_out && rules.min_frames > 1) {
-            lines.push_back("  Runs shorter than " + std::to_string(rules.min_frames) + " frames are left out.");
-        }
-        if (left_out && rules.all && rules.conditions.size() > 1) {
-            lines.push_back("  A frame is weak only where every condition holds on it.");
-        }
-        if (segments.empty()) {
-            continue;
-        }
-        // With more than one condition, any of which makes a frame weak:
-        // which of them made each segment weak (the tab's Weak by column).
-        const bool weak_by = rules.conditions.size() > 1 && !rules.all;
-        std::vector<std::vector<std::string>> rows;
-        std::vector<std::string> header{"First", "Last", "Frames", "Start", "End"};
-        for (const SegmentMetric& metric : segments.front().metrics) {
-            // The end the metric's conditions look for (segment_end):
-            // VMAF's lowest, or its highest for vmaf>98; Butteraugli's highest.
-            const MetricDefinition& definition = metric_definition(metric.key);
-            const std::string label(definition.short_label);
-            header.push_back(label + (segment_end(rules, definition) == SegmentEnd::highest ? " max" : " min"));
-            header.push_back(label + " mean");
-        }
-        if (weak_by) {
-            header.emplace_back("Weak by");
-        }
-        rows.push_back(std::move(header));
-        for (std::size_t i = 0; i < segments.size() && i < shown; ++i) {
-            const WeakSegment& segment = segments[i];
-            std::vector<std::string> row{std::to_string(segment.first_frame), std::to_string(segment.last_frame),
-                                         std::to_string(segment.frames()), format_hms(segment.start_time, 3),
-                                         format_hms(segment.end_time, 3)};
-            for (const SegmentMetric& metric : segment.metrics) {
-                const MetricDefinition& definition = metric_definition(metric.key);
-                row.push_back(definition.format_value(segment_end_value(metric, segment_end(rules, definition))));
-                row.push_back(definition.format_value(metric.mean));
-            }
-            if (weak_by) {
-                std::string held;
-                for (std::size_t c = 0; c < rules.conditions.size() && c < segment.condition_frames.size(); ++c) {
-                    if (segment.condition_frames[c] > 0) {
-                        held += (held.empty() ? "" : ", ") + rules.conditions[c].text();
-                    }
-                }
-                row.push_back(held);
-            }
-            rows.push_back(std::move(row));
-        }
-        add_table(lines, rows, weak_by);
-        if (segments.size() > shown) {
-            lines.push_back("  ... and " + with_thousands(static_cast<long long>(segments.size() - shown)) +
-                            " more (all in --segments-dir's files and the --json)");
+        if (video.result) {
+            add_video_segments(lines, video, given, shown);
         }
     }
     return joined(lines);

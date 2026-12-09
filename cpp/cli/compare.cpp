@@ -1754,14 +1754,91 @@ std::vector<std::string> options_from_settings(const CompareArguments& arguments
     return taken;
 }
 
-int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings, Session& session) {
+namespace {
+
+// The compare command, in its phases. Each phase that can end the command returns its exit code; run() calls them
+// in order.
+//
+// What owns a thread or a future that waits as it ends (the console's events, the interrupt handler, --timeout's
+// watch, the tools' check, the reads, the GPU checks, the children started ahead) is a local of run(), lent to the
+// phases: they end in the reverse of their order there, before run() returns, and the command's data they use
+// outlive them. The members hold plain data.
+class CompareCommand {
+public:
+    CompareCommand(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings,
+                   Session& session)
+        : given_(given),
+          chosen_(chosen),
+          settings_(chosen.settings),
+          gpu_from_settings_(gpu_from_settings),
+          session_(session),
+          start_(std::chrono::system_clock::now()),
+          started_utc_(utc_text(start_)),
+          fields_(run_fields(platform::local_time(std::chrono::system_clock::to_time_t(start_)))),
+          progress_(std::make_shared<Progress>(given.quiet, given.progress == "jsonl")),
+          stage_(std::make_shared<std::atomic<RunStage>>(RunStage::outside)) {}
+
+    int run();
+
+private:
+    std::optional<int> find_comparisons();
+    std::optional<int> refuse_wrong_difference_or_gpu();
+    void take_saved_scores_use();
+    std::optional<int> refuse_wrong_arguments();
+    std::optional<int> plan_comparisons(ComparisonReads& reads);
+    void say_notes();
+    // Where the scores are saved, unless they are not.
+    std::optional<std::filesystem::path> saved_in() const;
+    void gather_jobs();
+    void run_jobs(const StartedGpuChecks& gpu_checks);
+    void tally();
+    void write_outputs(RunWatch& watch);
+    int exit_code(const RunWatch& watch) const;
+
+    const CompareArguments& given_;
+    const ChosenSettings& chosen_;
+    const Settings& settings_;
+    const bool gpu_from_settings_;
+    Session& session_;
     // The command's start, for the results' record and the files' names
-    const std::chrono::system_clock::time_point start = std::chrono::system_clock::now();
-    const std::string started_utc = utc_text(start);
-    const NameFields fields = run_fields(platform::local_time(std::chrono::system_clock::to_time_t(start)));
-    const Clock::time_point began = Clock::now();
-    CancelToken cancel;
-    const auto progress = std::make_shared<Progress>(given.quiet, given.progress == "jsonl");
+    const std::chrono::system_clock::time_point start_;
+    const std::string started_utc_;
+    const NameFields fields_;
+    const Clock::time_point began_ = Clock::now();
+    CancelToken cancel_;
+    const std::shared_ptr<Progress> progress_;
+    const std::shared_ptr<std::atomic<RunStage>> stage_;
+
+    std::vector<BatchGroup> groups_;  // --batch's rows, which the comparisons point to
+    Comparisons comparisons_;
+    CompareArguments arguments_;  // given, with the fields in its paths replaced
+    SavedScoresUse saved_;
+    SavedScoresUse scores_;  // the scores': read as asked (saved_, less --recalculate and the settings' choice)
+    ToolPaths tool_paths_;
+    ToolsStatus tools_;
+    std::vector<CvvdpDisplayChoice> displays_;
+    std::vector<std::string> asked_;               // the metrics compared
+    std::vector<std::string> saved_left_out_;      // --segments saved's conditions on metrics not compared
+    std::optional<WeakCondition> saved_fallback_;  // the one taken for a profile with none on them
+    bool list_saved_ = true;                       // --save-list's file written, where asked
+
+    // Every comparison's jobs in one run, and the videos answered by saved scores alone with something to add
+    std::vector<VmafJob> jobs_;
+    std::vector<TestVideo*> targets_;
+    std::vector<SavedRun> saved_runs_;
+    std::vector<TestVideo*> saved_targets_;
+    bool has_jobs_ = false;
+    bool cancelled_ = false;
+    std::vector<bool> jobs_timed_out_;  // each job: whether --video-timeout stopped it
+
+    bool every_ok_ = true;
+    bool input_unread_ = false;  // a reference or a test video could not be read, or a pattern found nothing
+    bool timed_out_ = false;
+    bool written_ = true;
+    bool gate_failed_ = false;
+};
+
+int CompareCommand::run() {
     // --progress jsonl: every line on standard error an event, the app's log
     // (its failures, everything with -v) and the errors said as well, until
     // the command returns.
@@ -1773,220 +1850,276 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
                 print_errors_to({});
             }
         }
-    } lines_as_events{progress->jsonl()};
-    if (progress->jsonl()) {
-        app_log::console_lines_to([progress](std::string_view level, std::string_view name, std::string_view text) {
+    } lines_as_events{progress_->jsonl()};
+    if (progress_->jsonl()) {
+        app_log::console_lines_to([progress = progress_](std::string_view level, std::string_view name,
+                                                         std::string_view text) {
             progress->event(
                 {{"event", "log"}, {"level", std::string(level)}, {"logger", std::string(name)}, {"text", std::string(text)}});
         });
-        print_errors_to([progress](const std::string& text) { progress->problem(text); });
+        print_errors_to([progress = progress_](const std::string& text) { progress->problem(text); });
     }
-    const auto stage = std::make_shared<std::atomic<RunStage>>(RunStage::outside);
-    const std::function<void(const std::string&)> interrupt = cancel_on_interrupt(cancel, progress, stage);
-    if (given.cancel_on_stdin_eof) {
-        cancel_at_end_of_input(interrupt, stage);
+    const std::function<void(const std::string&)> interrupt = cancel_on_interrupt(cancel_, progress_, stage_);
+    if (given_.cancel_on_stdin_eof) {
+        cancel_at_end_of_input(interrupt, stage_);
     }
-    RunWatch watch(given, cancel, progress, stage);  // --timeout, --video-timeout
-    // The test videos, found first (it reads only the file system), so that
-    // a wrong command is said before any work.
-    std::vector<BatchGroup> groups;  // --batch's rows, which the comparisons point to
+    RunWatch watch(given_, cancel_, progress_, stage_);  // --timeout, --video-timeout
+    if (const std::optional<int> code = find_comparisons()) {
+        return *code;
+    }
+    if (const std::optional<int> code = refuse_wrong_difference_or_gpu()) {
+        return *code;
+    }
+    take_saved_scores_use();
+    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads start;
+    // answered before anything else uses them (the GPU checks).
+    tool_paths_ = find_tools(settings_);
+    std::future<ToolsStatus> checked_tools =
+        std::async(std::launch::async, [tool_paths = tool_paths_] { return check_found_tools(tool_paths); });
+    // A remuxed or moved reference, and a remuxed test video with
+    // --test-remuxes on (or Settings'), keep their saved scores.
+    session_.recognise_test_remuxes(arguments_.test_remuxes ? *arguments_.test_remuxes == "on"
+                                                            : settings_.recognise_test_remuxes);
+    session_.use_tools(tool_paths_.ffmpeg, tool_paths_.ffprobe);
+    if (const std::optional<int> code = refuse_wrong_arguments()) {
+        return *code;
+    }
+    ComparisonReads reads(session_.videos(), comparisons_, arguments_, settings_, tool_paths_);  // started now
+    tools_ = checked_tools.get();
+    if (!tools_.ok()) {
+        print_error(ffmpeg_problem(tools_));
+        return exit_usage;
+    }
+    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments_, settings_, asked_, tools_.ffmpeg.path);
+    // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
+    // answer every video.
+    std::optional<ChildrenAhead> children_ahead;
+    children_ahead.emplace(cancel_, gpu_checks.warm_up);
+    if (const std::optional<int> code = plan_comparisons(reads)) {
+        return *code;
+    }
+    list_saved_ = !arguments_.save_list || save_list(python_path(*arguments_.save_list), *comparisons_.front());
+    say_notes();
+    gather_jobs();
+    if (!has_jobs_) {
+        // Nothing to calculate: the GPU checks started with the command
+        // would only be waited for as it ends, and no pass takes the child started ahead.
+        stop_gpu_probes();
+        children_ahead.reset();
+    }
+    if (has_jobs_ || !saved_runs_.empty()) {
+        run_jobs(gpu_checks);
+    }
+    // Until the results are given, Ctrl+C or --timeout marks the run
+    // cancelled, and the results are still given.
+    *stage_ = RunStage::running;
+    tally();
+    write_outputs(watch);
+    const int code = exit_code(watch);
+    app_log::Logger("vml.cli").info("Command line finished: exit code " + std::to_string(code));
+    if (progress_->jsonl()) {
+        progress_->event(
+            {{"event", "run_done"}, {"exit_code", code}, {"cancelled", cancelled_}, {"timed_out", timed_out_}});
+    }
+    return code;
+}
+
+// The test videos, found first (it reads only the file system), so that a wrong command is said before any work,
+// and the outputs checked against the files read.
+std::optional<int> CompareCommand::find_comparisons() {
     // An output over the --list file or the --batch list, before either is
     // read (an unreadable one's error document would replace it). The videos
     // are checked once found, below; a path with a video's field waits for them.
     {
-        CompareArguments named = given;
-        if (!name_paths(named, {}, fields)) {
+        CompareArguments named = given_;
+        if (!name_paths(named, {}, fields_)) {
             if (const std::optional<std::string> wrong = output_names_an_input(output_files(named), files_read(named))) {
                 print_error(*wrong);
                 return exit_usage;
             }
         }
     }
-    Comparisons comparisons;
     try {
-        comparisons = comparisons_asked(given, chosen.settings, groups);
+        comparisons_ = comparisons_asked(given_, settings_, groups_);
     } catch (const ComparisonListError& error) {
-        const std::string why = "--list: " + *given.list + ": " + error.what();
+        const std::string why = "--list: " + *given_.list + ": " + error.what();
         print_error(why);
-        write_error_json(given, why, codes::list_unreadable);
+        write_error_json(given_, why, codes::list_unreadable);
         return exit_input;
     } catch (const std::runtime_error& error) {
         const std::string why = "--batch: " + std::string(error.what());
         print_error(why);
-        write_error_json(given, why, codes::batch_unreadable);
+        write_error_json(given_, why, codes::batch_unreadable);
         return exit_input;
     }
-    CompareArguments arguments = given;  // with the fields in its paths replaced
-    if (const std::optional<std::string> wrong = name_paths(arguments, comparisons, fields)) {
+    arguments_ = given_;
+    if (const std::optional<std::string> wrong = name_paths(arguments_, comparisons_, fields_)) {
         print_error(*wrong);
         return exit_usage;
     }
-    if (const std::optional<std::string> wrong = output_names_a_file_read(arguments, comparisons)) {
+    if (const std::optional<std::string> wrong = output_names_a_file_read(arguments_, comparisons_)) {
         print_error(*wrong);
         return exit_usage;
     }
-    if (arguments.difference) {
-        if (const std::optional<std::string> refused = difference_refusal(comparisons.front()->tests.size())) {
+    return std::nullopt;
+}
+
+// --difference with other than two test videos, or a --gpu this PC does not have. A GPU the settings or VML_GPU
+// choose that it does not have is said, and the command goes on.
+std::optional<int> CompareCommand::refuse_wrong_difference_or_gpu() {
+    if (arguments_.difference) {
+        if (const std::optional<std::string> refused = difference_refusal(comparisons_.front()->tests.size())) {
             print_error(*refused);
             return exit_usage;
         }
     }
-    if (const std::optional<std::string> refused = gpu_refusal(arguments.gpu, platform::gpu_adapters())) {
+    if (const std::optional<std::string> refused = gpu_refusal(arguments_.gpu, platform::gpu_adapters())) {
         print_error(*refused);
         return exit_usage;
     }
-    if (!arguments.gpu) {
+    if (!arguments_.gpu) {
         if (const std::optional<std::string> problem =
-                chosen_gpu_problem(chosen_gpu(), gpu_from_settings, platform::gpu_adapters())) {
-            progress->problem(*problem);
+                chosen_gpu_problem(chosen_gpu(), gpu_from_settings_, platform::gpu_adapters())) {
+            progress_->problem(*problem);
         }
     }
-    const Settings& settings = chosen.settings;
-    arguments.score_summary_columns = settings.saved_details_columns;  // --score-summary' columns, as the window's
-    arguments.cvvdp_presets_json = settings.cvvdp_presets_json;
-    const SavedScoresUse saved = saved_scores_use(arguments.profile, settings);
+    return std::nullopt;
+}
+
+void CompareCommand::take_saved_scores_use() {
+    arguments_.score_summary_columns = settings_.saved_details_columns;  // --score-summary' columns, as the window's
+    arguments_.cvvdp_presets_json = settings_.cvvdp_presets_json;
+    saved_ = saved_scores_use(arguments_.profile, settings_);
     // Saved scores read unless asked to calculate again (--recalculate, or
     // the settings' "Reuse a saved result when a video is added again" off);
     // the black bars found are still read: they are not scores.
-    const bool read_scores = saved.read && !arguments.recalculate && settings.use_cache;
-    session.use_saved_scores(saved);  // the black bars found, kept with the saved scores as they are used
-    SavedScoresUse scores = saved;  // the scores': read as read_scores says
-    scores.read = read_scores;
-    const std::filesystem::path& cache_folder = saved.folder;
-    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads start;
-    // answered before anything else uses them (the GPU checks).
-    const ToolPaths tool_paths = find_tools(settings);
-    std::future<ToolsStatus> checked_tools =
-        std::async(std::launch::async, [tool_paths] { return check_found_tools(tool_paths); });
-    // A remuxed or moved reference, and a remuxed test video with
-    // --test-remuxes on (or Settings'), keep their saved scores.
-    session.recognise_test_remuxes(arguments.test_remuxes ? *arguments.test_remuxes == "on"
-                                                          : settings.recognise_test_remuxes);
-    session.use_tools(tool_paths.ffmpeg, tool_paths.ffprobe);
-    std::vector<CvvdpDisplayChoice> displays;
+    const bool read_scores = saved_.read && !arguments_.recalculate && settings_.use_cache;
+    session_.use_saved_scores(saved_);  // the black bars found, kept with the saved scores as they are used
+    scores_ = saved_;
+    scores_.read = read_scores;
+}
+
+// The rest of what makes a wrong command, said before the videos are read: CVVDP's displays, the metrics' models
+// and segments, --require, --vship, the decoders asked for, what the command line cannot do yet, and a log file
+// that cannot be written. Takes the metrics compared.
+std::optional<int> CompareCommand::refuse_wrong_arguments() {
     try {
-        displays = cvvdp_displays(arguments, settings);
+        displays_ = cvvdp_displays(arguments_, settings_);
     } catch (const std::invalid_argument& error) {
         print_error(error.what());
         return exit_usage;
     }
     // VMAF with VMAF YUV, which is made from its score.
-    const std::vector<std::string> asked =
-        with_metric_inputs(comparisons.front()->list ? listed_metrics(*comparisons.front()->list)
-                                                     : arguments.metrics.value_or(default_metric_keys(settings)));
-    if (const std::optional<std::string> wrong = model_file_wrong(arguments, asked)) {
+    asked_ =
+        with_metric_inputs(comparisons_.front()->list ? listed_metrics(*comparisons_.front()->list)
+                                                      : arguments_.metrics.value_or(default_metric_keys(settings_)));
+    if (const std::optional<std::string> wrong = model_file_wrong(arguments_, asked_)) {
         print_error(*wrong);
         return exit_usage;
     }
-    std::vector<std::string> saved_left_out;  // --segments saved's conditions on metrics not compared
-    std::optional<WeakCondition> saved_fallback;  // the one taken for a profile with none on them
-    if (arguments.segments_saved) {
+    if (arguments_.segments_saved) {
         try {
-            saved_left_out = take_saved_segments(arguments, settings, asked, &saved_fallback);
+            saved_left_out_ = take_saved_segments(arguments_, settings_, asked_, &saved_fallback_);
         } catch (const std::invalid_argument& error) {
             print_error(error.what());
             return exit_usage;
         }
     }
-    if (const std::optional<std::string> refused = segments_refusal(arguments.segments, asked)) {
+    if (const std::optional<std::string> refused = segments_refusal(arguments_.segments, asked_)) {
         print_error(*refused);
         return exit_usage;
     }
-    for (const GateRule& rule : arguments.require) {
-        if (std::find(asked.begin(), asked.end(), rule.metric) == asked.end()) {
+    for (const GateRule& rule : arguments_.require) {
+        if (std::find(asked_.begin(), asked_.end(), rule.metric) == asked_.end()) {
             print_error("--require: " + rule.metric + " is not one of the metrics compared (-m)");
             return exit_usage;
         }
     }
-    if (arguments.vship && !vship_build_bundled(vship_build_from(*arguments.vship))) {
-        print_error("--vship " + *arguments.vship + ": " +
-                    std::string(vship_build_label(vship_build_from(*arguments.vship))) +
+    if (arguments_.vship && !vship_build_bundled(vship_build_from(*arguments_.vship))) {
+        print_error("--vship " + *arguments_.vship + ": " +
+                    std::string(vship_build_label(vship_build_from(*arguments_.vship))) +
                     " is not bundled with this package.");
         return exit_usage;
     }
 #ifdef __APPLE__
-    if (const std::optional<std::string> refused = mac_gpu_decode_refusal(arguments.gpu_decode)) {
+    if (const std::optional<std::string> refused = mac_gpu_decode_refusal(arguments_.gpu_decode)) {
         print_error(*refused);
         return exit_usage;
     }
 #endif
     if (const std::optional<std::string> missing =
-            missing_gpu_maker(arguments.gpu_decode, detected_gpu_vendors(), platform::lists_gpus())) {
+            missing_gpu_maker(arguments_.gpu_decode, detected_gpu_vendors(), platform::lists_gpus())) {
         print_error(*missing);
         return exit_usage;
     }
-    if (const std::optional<std::string> missing = not_yet(arguments, settings, asked)) {
+    if (const std::optional<std::string> missing = not_yet(arguments_, settings_, asked_)) {
         print_error("The C++ command line cannot do this yet: " + *missing + ".");
         return exit_usage;
     }
-    if (arguments.log_file && !start_log_file(python_path(*arguments.log_file), arguments.command_line, *progress)) {
+    if (arguments_.log_file &&
+        !start_log_file(python_path(*arguments_.log_file), arguments_.command_line, *progress_)) {
         return exit_usage;
     }
-    ComparisonReads reads(session.videos(), comparisons, arguments, settings, tool_paths);  // started now, taken below
-    const ToolsStatus tools = checked_tools.get();
-    if (!tools.ok()) {
-        print_error(ffmpeg_problem(tools));
-        return exit_usage;
-    }
-    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
-    // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
-    // answer every video.
-    std::optional<ChildrenAhead> children_ahead;
-    children_ahead.emplace(cancel, gpu_checks.warm_up);
+    return std::nullopt;
+}
 
-    {
-        // The saved scores' lookups may read a test video's or a reference's
-        // whole stream to tell a remux of a saved one, or confirm a file
-        // moved, renamed or copied (said first): a run saved by it takes
-        // longer than the reading.
-        const StreamReads whole_streams(cancel, true, [&progress](const std::filesystem::path& file) {
-            progress->message("Checking whether " + platform::path_text(file.filename()) +
-                              " is a video already scored (moved, renamed or remuxed): reading its stream...");
-        });
-        for (std::size_t index = 0; index < comparisons.size(); ++index) {
-            if (const std::optional<int> wrong = plan_comparison(*comparisons[index], index, reads, arguments,
-                                                                 settings, tools, displays, asked, scores,
-                                                                 *progress, cancel, stage)) {
-                return *wrong;
-            }
+// Each comparison's videos read, and their jobs planned, or the videos answered by saved scores.
+std::optional<int> CompareCommand::plan_comparisons(ComparisonReads& reads) {
+    // The saved scores' lookups may read a test video's or a reference's
+    // whole stream to tell a remux of a saved one, or confirm a file
+    // moved, renamed or copied (said first): a run saved by it takes
+    // longer than the reading.
+    const StreamReads whole_streams(cancel_, true, [progress = progress_](const std::filesystem::path& file) {
+        progress->message("Checking whether " + platform::path_text(file.filename()) +
+                          " is a video already scored (moved, renamed or remuxed): reading its stream...");
+    });
+    for (std::size_t index = 0; index < comparisons_.size(); ++index) {
+        if (const std::optional<int> wrong =
+                plan_comparison(*comparisons_[index], index, reads, arguments_, settings_, tools_, displays_, asked_,
+                                scores_, *progress_, cancel_, stage_)) {
+            return *wrong;
         }
     }
-    const bool list_saved = !arguments.save_list || save_list(python_path(*arguments.save_list), *comparisons.front());
-    for (const std::string& note : unused_argument_notes(comparisons)) {
-        progress->message(note);
+    return std::nullopt;
+}
+
+void CompareCommand::say_notes() {
+    for (const std::string& note : unused_argument_notes(comparisons_)) {
+        progress_->message(note);
     }
-    for (const std::string& note : arguments.notes) {
-        progress->message(note);
+    for (const std::string& note : arguments_.notes) {
+        progress_->message(note);
     }
-    if (arguments.parallel) {
-        progress->message("note: --parallel is no longer used: the CPU's metrics are calculated one video at a time");
+    if (arguments_.parallel) {
+        progress_->message("note: --parallel is no longer used: the CPU's metrics are calculated one video at a time");
     }
-    for (const std::string& condition : saved_left_out) {
-        progress->message("note: --segments " + segments_source(arguments) + ": " + condition +
-                          " is left out: its metric is not compared (-m)");
+    for (const std::string& condition : saved_left_out_) {
+        progress_->message("note: --segments " + segments_source(arguments_) + ": " + condition +
+                           " is left out: its metric is not compared (-m)");
     }
-    if (saved_fallback) {
-        progress->message(starting_condition_note(arguments, *saved_fallback));
+    if (saved_fallback_) {
+        progress_->message(starting_condition_note(arguments_, *saved_fallback_));
     }
-    // Every comparison's jobs in one run: one start of the GPU's work for all.
-    std::vector<VmafJob> jobs;
-    std::vector<TestVideo*> targets;
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+}
+
+std::optional<std::filesystem::path> CompareCommand::saved_in() const {
+    return scores_.save ? std::optional(saved_.folder) : std::nullopt;
+}
+
+// Every comparison's jobs in one run: one start of the GPU's work for all.
+void CompareCommand::gather_jobs() {
+    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (comparison->planner) {
-            append(targets, comparison->planner->job_targets());
+            append(targets_, comparison->planner->job_targets());
             std::vector<VmafJob>& planned = comparison->planner->jobs;
-            jobs.insert(jobs.end(), std::make_move_iterator(planned.begin()), std::make_move_iterator(planned.end()));
+            jobs_.insert(jobs_.end(), std::make_move_iterator(planned.begin()), std::make_move_iterator(planned.end()));
             planned.clear();
         }
     }
-
     // A video answered by its saved scores alone had no job to count its
     // frames in (frame_pairing.h): the run counts them after its jobs, and
     // saves them with its scores (RunRequest::saved).
-    const std::optional<std::filesystem::path> saved_in = scores.save ? std::optional(cache_folder) : std::nullopt;
-    std::vector<SavedRun> saved_runs;
-    std::vector<TestVideo*> saved_targets;
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (!comparison->planner) {
             continue;
         }
@@ -1996,156 +2129,154 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
             const bool rate_to_read =
                 video.result && !video.result->scored_bit_rate && scored_test_frames(*video.result).has_value();
             if (video.from_cache && (to_count || rate_to_read)) {
-                saved_runs.push_back(
-                    {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in)});
-                saved_targets.push_back(&video);
+                saved_runs_.push_back(
+                    {std::make_shared<const ComparisonResult>(*video.result), resave_target(video, saved_in())});
+                saved_targets_.push_back(&video);
             }
         }
     }
-    if (progress->jsonl()) {
-        progress->event({{"event", "run_started"}, {"jobs", jobs.size()}});
+    if (progress_->jsonl()) {
+        progress_->event({{"event", "run_started"}, {"jobs", jobs_.size()}});
     }
+    has_jobs_ = !jobs_.empty();
+}
+
+// The jobs, and the videos answered by saved scores that have frames to count or a part's bitrate to read.
+void CompareCommand::run_jobs(const StartedGpuChecks& gpu_checks) {
+    const Clock::time_point started = Clock::now();
+    *stage_ = RunStage::running;
+    // What runs ended outright (End task, a crash) left in the temporary
+    // folder goes while this one runs; waited for as the block ends.
+    const std::future<void> leftovers = !has_jobs_ ? std::future<void>() : std::async(std::launch::async, [] {
+        std::error_code error;
+        const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
+        if (!error) {
+            remove_leftovers(folder);
+        }
+    });
+    // The run reads the GPU checks' kept answers (the GPU's kind: known_small_integrated_gpu): those still
+    // running are waited for, as the plans before waited for most of them.
+    for (const std::shared_future<void>& check : gpu_checks.checks) {
+        check.wait();
+    }
+    RunRequest request;
+    request.gpu_metrics_together = arguments_.vship_pass == "one";
+    request.more_gpu_metrics_at_once =
+        arguments_.more_gpu_at_once ? *arguments_.more_gpu_at_once == "on" : settings_.more_gpu_metrics_at_once;
     // A video with fewer frame pairs scored than its length holds has its
     // files' frames counted (frame_pairing.h); whole files read only when asked.
-    const bool read_whole_files =
-        arguments.frame_counts ? *arguments.frame_counts == "on" : settings.check_frame_counts;
-    bool cancelled = false;
-    std::vector<bool> jobs_timed_out;  // each job: whether --video-timeout stopped it
-    const bool has_jobs = !jobs.empty();
-    if (!has_jobs) {
-        // Nothing to calculate: the GPU checks started with the command
-        // would only be waited for as it ends, and no pass takes the child started ahead.
-        stop_gpu_probes();
-        children_ahead.reset();
+    request.read_whole_files =
+        arguments_.frame_counts ? *arguments_.frame_counts == "on" : settings_.check_frame_counts;
+    // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
+    // scores are (bitrate's own saved packets read where saved ones are).
+    request.saved_bitrate_folder = saved_.save ? saved_.folder : std::filesystem::path();
+    request.read_saved_bitrate = saved_.read;
+    if (arguments_.video_timeout) {
+        request.video_timeout = static_cast<double>(*arguments_.video_timeout);
     }
-    if (has_jobs || !saved_runs.empty()) {
-        const Clock::time_point started = Clock::now();
-        *stage = RunStage::running;
-        // What runs ended outright (End task, a crash) left in the temporary
-        // folder goes while this one runs; waited for as the block ends.
-        const std::future<void> leftovers = !has_jobs ? std::future<void>() : std::async(std::launch::async, [] {
-            std::error_code error;
-            const std::filesystem::path folder = std::filesystem::temp_directory_path(error);
-            if (!error) {
-                remove_leftovers(folder);
-            }
-        });
-        // The run reads the GPU checks' kept answers (the GPU's kind: known_small_integrated_gpu): those still
-        // running are waited for, as the plans before waited for most of them.
-        for (const std::shared_future<void>& check : gpu_checks.checks) {
-            check.wait();
-        }
-        RunRequest request;
-        request.gpu_metrics_together = arguments.vship_pass == "one";
-        request.more_gpu_metrics_at_once =
-            arguments.more_gpu_at_once ? *arguments.more_gpu_at_once == "on" : settings.more_gpu_metrics_at_once;
-        request.read_whole_files = read_whole_files;
-        // A part scored is rated by its own bitrate (KI-31): the test video's packets, saved as the saved
-        // scores are (bitrate's own saved packets read where saved ones are).
-        request.saved_bitrate_folder = saved.save ? cache_folder : std::filesystem::path();
-        request.read_saved_bitrate = saved.read;
-        if (arguments.video_timeout) {
-            request.video_timeout = static_cast<double>(*arguments.video_timeout);
-        }
-        for (std::size_t index = 0; index < jobs.size(); ++index) {
-            request.jobs.push_back({std::move(jobs[index]), save_target(*targets[index], saved_in)});
-        }
-        request.saved = std::move(saved_runs);
-        request.environment = run_environment(tools, request.jobs);
-        jobs_timed_out =
-            run(session, std::move(request), targets, saved_targets, *progress, cancel, arguments.video_timeout);
-        cancelled = cancel.cancelled();
-        if (has_jobs) {
-            if (arguments.video_timeout) {
-                say_timed_out_videos(targets, jobs_timed_out, *arguments.video_timeout);
-            }
-            const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
-            progress->message(std::string(cancelled ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
-        }
+    for (std::size_t index = 0; index < jobs_.size(); ++index) {
+        request.jobs.push_back({std::move(jobs_[index]), save_target(*targets_[index], saved_in())});
     }
+    request.saved = std::move(saved_runs_);
+    request.environment = run_environment(tools_, request.jobs);
+    jobs_timed_out_ = cli::run(session_, std::move(request), targets_, saved_targets_, *progress_, cancel_,
+                               arguments_.video_timeout);  // (cli::run: the class's own run() hides it)
+    cancelled_ = cancel_.cancelled();
+    if (has_jobs_) {
+        if (arguments_.video_timeout) {
+            say_timed_out_videos(targets_, jobs_timed_out_, *arguments_.video_timeout);
+        }
+        const double seconds = std::chrono::duration<double>(Clock::now() - started).count();
+        progress_->message(std::string(cancelled_ ? "Cancelled" : "Finished") + " after " + format_hms(seconds));
+    }
+}
 
-    // Until the results are given, Ctrl+C or --timeout marks the run
-    // cancelled, and the results are still given.
-    *stage = RunStage::running;
-    bool every_ok = true;
-    bool input_unread = false;  // a reference or a test video could not be read, or a pattern found nothing
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
-        every_ok = every_ok && comparison->error.empty();
+// Whether every comparison and video came out well, and whether an input could not be read; each video's notes
+// of black bars that nearly matched and of frames out of step.
+void CompareCommand::tally() {
+    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
+        every_ok_ = every_ok_ && comparison->error.empty();
         // (one whose --batch rows find only the reference is a failure: without
         // --batch, a wrong command)
-        input_unread = input_unread || comparison->error_code == codes::reference_unreadable;
+        input_unread_ = input_unread_ || comparison->error_code == codes::reference_unreadable;
         if (!comparison->planner) {
             continue;
         }
         for (TestVideo& video : comparison->planner->videos) {
-            input_unread =
-                input_unread || video.error_code == codes::no_match || video.error_code == codes::unreadable;
+            input_unread_ =
+                input_unread_ || video.error_code == codes::no_match || video.error_code == codes::unreadable;
             if (const std::optional<std::string> note = near_miss_note(video)) {
                 video.note(codes::near_miss_crop, *note);
             }
             if (video.result && video.result->frames_short && !video.result->frames_short->in_step()) {
                 video.note(codes::frame_counts, frames_short_text(*video.result->frames_short));
             }
-            every_ok = every_ok && video_status(video, false) == "ok";
+            every_ok_ = every_ok_ && video_status(video, false) == "ok";
         }
     }
+}
+
+// The results (the files' bitrate statistics first, where they are written), then the quality gates, the
+// notification and the test streams recognised.
+void CompareCommand::write_outputs(RunWatch& watch) {
     watch.run_ended();
-    cancelled = cancelled || cancel.cancelled();  // right after the run
+    cancelled_ = cancelled_ || cancel_.cancelled();  // right after the run
     // The command line cannot pause: no paused time
     RunRecord record{UserInterface::command_line,
-                     arguments.command_line,
-                     started_utc,
+                     arguments_.command_line,
+                     started_utc_,
                      utc_text(std::chrono::system_clock::now()),
-                     std::chrono::duration<double>(Clock::now() - began).count(),
+                     std::chrono::duration<double>(Clock::now() - began_).count(),
                      0.0,
                      1,
-                     this_machine(tools.ffmpeg.path, format_version(tools.ffmpeg.version), tools.ffmpeg.build)};
-    const bool timed_out = watch.timed_out() || std::ranges::count(jobs_timed_out, true) > 0;
+                     this_machine(tools_.ffmpeg.path, format_version(tools_.ffmpeg.version), tools_.ffmpeg.build)};
+    timed_out_ = watch.timed_out() || std::ranges::count(jobs_timed_out_, true) > 0;
     // The files' bitrate statistics, for the reports that write them: after the run's record, as the run's own
     // time is the scores'.
     // Ctrl+C, the input's end or --timeout stop it, the run left as it ended.
-    if (!cancelled && arguments.bitrate_stats.value_or("on") == "on" &&
-        (arguments.json_path || arguments.score_summary || arguments.run_dir)) {
+    if (!cancelled_ && arguments_.bitrate_stats.value_or("on") == "on" &&
+        (arguments_.json_path || arguments_.score_summary || arguments_.run_dir)) {
         watch.reading_bitrate();
-        read_bitrate_stats(comparisons, tools.ffprobe.path, saved, *progress, cancel);
+        read_bitrate_stats(comparisons_, tools_.ffprobe.path, saved_, *progress_, cancel_);
         watch.run_ended();
     }
-    StillsFfmpeg stills_ffmpeg(tools.ffmpeg);  // the FFmpeg this run used
-    const bool written = write_results(arguments, comparisons, cancelled,
-                                       arguments.timeout || arguments.video_timeout ? std::optional(timed_out)
-                                                                                    : std::nullopt,
-                                       record,
-                                       profile_json(chosen, scores, options_from_settings(arguments, gpu_from_settings)),
-                                       fields, stills_ffmpeg, *progress);
-    *stage = RunStage::results_given;
+    StillsFfmpeg stills_ffmpeg(tools_.ffmpeg);  // the FFmpeg this run used
+    written_ =
+        write_results(arguments_, comparisons_, cancelled_,
+                      arguments_.timeout || arguments_.video_timeout ? std::optional(timed_out_) : std::nullopt, record,
+                      profile_json(chosen_, scores_, options_from_settings(arguments_, gpu_from_settings_)), fields_,
+                      stills_ffmpeg, *progress_);
+    *stage_ = RunStage::results_given;
     // A video below a --require bar, or with a weak segment (--fail-on-segments): its checks are made as the
     // results are written.
-    bool gate_failed = false;
-    for (const std::unique_ptr<Comparison>& comparison : comparisons) {
+    for (const std::unique_ptr<Comparison>& comparison : comparisons_) {
         if (comparison->planner) {
             for (const TestVideo& video : comparison->planner->videos) {
-                gate_failed = gate_failed || !gate_passed(video.checks);
+                gate_failed_ = gate_failed_ || !gate_passed(video.checks);
             }
         }
     }
-    if (arguments.notify) {
-        notify_of_run(settings, comparisons, cancelled, every_ok, record.wall_seconds.value_or(0.0), *progress);
+    if (arguments_.notify) {
+        notify_of_run(settings_, comparisons_, cancelled_, every_ok_, record.wall_seconds.value_or(0.0), *progress_);
     }
-    if (session.recognises_test_remuxes() && scores.save && !cancelled) {
-        record_test_streams(comparisons, cache_folder, *progress, cancel);  // after the results: nothing waits
+    if (session_.recognises_test_remuxes() && scores_.save && !cancelled_) {
+        record_test_streams(comparisons_, saved_.folder, *progress_, cancel_);  // after the results: nothing waits
     }
-    const int exit_code = cancelled                              ? (watch.timed_out() ? exit_timeout : exit_cancelled)
-                          : timed_out                            ? exit_timeout
-                          : input_unread                         ? exit_input
-                          : !every_ok || !written || !list_saved ? exit_failed
-                          : gate_failed                          ? exit_gate_failed
-                                                                 : exit_ok;
-    app_log::Logger("vml.cli").info("Command line finished: exit code " + std::to_string(exit_code));
-    if (progress->jsonl()) {
-        progress->event(
-            {{"event", "run_done"}, {"exit_code", exit_code}, {"cancelled", cancelled}, {"timed_out", timed_out}});
-    }
-    return exit_code;
+}
+
+int CompareCommand::exit_code(const RunWatch& watch) const {
+    return cancelled_                                ? (watch.timed_out() ? exit_timeout : exit_cancelled)
+           : timed_out_                              ? exit_timeout
+           : input_unread_                           ? exit_input
+           : !every_ok_ || !written_ || !list_saved_ ? exit_failed
+           : gate_failed_                            ? exit_gate_failed
+                                                     : exit_ok;
+}
+
+}  // namespace
+
+int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gpu_from_settings, Session& session) {
+    return CompareCommand(given, chosen, gpu_from_settings, session).run();
 }
 
 }  // namespace vml::cli

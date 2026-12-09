@@ -587,6 +587,155 @@ std::optional<std::string> output_names_an_item(const SavedArguments& arguments)
     return output_names_an_input(outputs, inputs);
 }
 
+namespace {
+
+int saved_rebuild(const std::filesystem::path& folder) {
+    const std::optional<int> read = saved_index::rebuild(folder);
+    if (!read) {
+        print_error("The index could not be made in " + platform::path_text(folder) +
+                    "; the saved comparisons are read from their folders.");
+        return exit_failed;
+    }
+    return print_results("Read " + with_thousands(*read) + (*read == 1 ? " saved comparison" : " saved comparisons") +
+                         " into the index.\n")
+               ? exit_ok
+               : exit_failed;
+}
+
+// The saved comparisons --filter keeps (the Saved Results tab's filter), as text, or as JSON to standard output
+// (--json -) or to a file as well.
+int saved_list(const SavedArguments& arguments, const std::vector<SavedComparison>& all) {
+    std::vector<const SavedComparison*> shown;
+    const SavedFilter filter(arguments.filter.value_or(""));
+    for (const SavedComparison& comparison : all) {
+        if (filter.matches(comparison)) {
+            shown.push_back(&comparison);
+        }
+    }
+    const std::optional<std::string>& json = arguments.output.json_path;
+    if (json && *json == "-") {
+        return print_results(python_json_dumps(saved_list_json(shown)) + "\n") ? exit_ok : exit_failed;
+    }
+    if (!print_results(saved_list_text(shown))) {
+        return exit_failed;
+    }
+    if (json) {
+        if (const std::optional<std::string> failure = write_json_file(python_path(*json), saved_list_json(shown))) {
+            print_error("The JSON file could not be written: " + *failure);
+            return exit_failed;
+        }
+    }
+    return exit_ok;
+}
+
+// The comparisons saved delete or saved show names: each item's, each once, in the order named.
+struct NamedComparisons {
+    std::vector<const SavedComparison*> found;
+    bool missing = false;  // an item named none (said)
+};
+
+NamedComparisons named_comparisons(const SavedArguments& arguments, const std::vector<SavedComparison>& all,
+                                   bool deleting) {
+    NamedComparisons named;
+    for (const std::string& item : arguments.items) {
+        const std::vector<const SavedComparison*> found =
+            saved_named(all, item, deleting ? delete_prefix : show_prefix, deleting);
+        if (found.empty()) {
+            print_error(item + ": no saved comparison has it (saved list gives them)");
+            named.missing = true;
+        }
+        if (deleting && found.size() > 1) {
+            throw UsageError(item + ": more than one saved comparison's ID begins with it; give more of it");
+        }
+        for (const SavedComparison* comparison : found) {
+            if (std::find(named.found.begin(), named.found.end(), comparison) == named.found.end()) {
+                named.found.push_back(comparison);
+            }
+        }
+    }
+    return named;
+}
+
+int saved_delete(const std::filesystem::path& folder, const NamedComparisons& named) {
+    std::vector<SavedComparison> chosen;
+    for (const SavedComparison* comparison : named.found) {
+        chosen.push_back(*comparison);
+    }
+    const std::vector<bool> gone = delete_saved_comparisons(folder, chosen);
+    bool ok = true;
+    for (std::size_t i = 0; i < named.found.size(); ++i) {
+        const SavedComparison* comparison = named.found[i];
+        if (gone[i]) {
+            print_results("Deleted " + saved_id(*comparison).substr(0, 12) + ": " + name_of(comparison->distorted) +
+                          " against " + name_of(comparison->source) + "\n");
+        } else {
+            print_error(saved_id(*comparison).substr(0, 12) + ": could not be deleted (a file in use?)");
+            ok = false;
+        }
+    }
+    return named.missing ? exit_input : ok ? exit_ok : exit_failed;
+}
+
+// A saved comparison's scores as the run that saved them would report them, by the settings' rule; nothing where
+// they cannot be read.
+std::optional<TestVideo> saved_video(const SavedComparison& comparison, const Settings& settings,
+                                     VideosWouldUse& would_use, const std::filesystem::path& folder,
+                                     SavedBitrateStats& bitrates) {
+    // Which file each metric's score came from (the first usable, the
+    // rule's pick first, as load_saved_comparison takes them): its time
+    // is the score details' "saved".
+    std::map<std::string, std::chrono::system_clock::time_point> times;
+    const auto used = [&comparison, &times](const std::filesystem::path& file) {
+        for (const SavedScoreFile& saved : comparison.scores) {
+            if (saved.file == file) {
+                times.try_emplace(saved.key, saved.saved);  // the first usable is the one used
+            }
+        }
+    };
+    std::optional<std::pair<ComparisonResult, std::string>> loaded =
+        load_by_rule(comparison, settings, would_use, used);
+    if (!loaded) {
+        return std::nullopt;
+    }
+    if (!settings.show_yuv_planes) {
+        // Saved with their metrics (with_planes); reported where the window shows them. Planes asked
+        // for by name, saved alone, stay.
+        drop_planes_of_scored_metrics(loaded->first.metric_results);
+    }
+    // The files' bitrate statistics as their bitrate was saved with the scores: the files are not read.
+    loaded->first.source_bitrate = saved_bitrate_stats(folder, comparison.folder, true, &bitrates);
+    // A resolution test's test video is the reference scaled: no file of its own.
+    if (!loaded->first.resample_target) {
+        loaded->first.distorted_bitrate = saved_bitrate_stats(folder, comparison.folder, false, &bitrates);
+    }
+    TestVideo video = video_of(std::move(loaded->first));
+    video.saved_times = std::move(times);
+    return video;
+}
+
+int saved_show(const SavedArguments& arguments, const Settings& settings, const std::filesystem::path& folder,
+               const NamedComparisons& named) {
+    bool ok = true;
+    std::vector<Group> groups;
+    VideosWouldUse would_use = videos_would_use(settings);
+    SavedBitrateStats bitrates;  // each file's loaded once
+    for (const SavedComparison* comparison : named.found) {
+        std::optional<TestVideo> video = saved_video(*comparison, settings, would_use, folder, bitrates);
+        if (!video) {
+            print_error(saved_id(*comparison).substr(0, 12) + ": its saved scores could not be read");
+            ok = false;
+            continue;
+        }
+        add_to_groups(groups, std::move(*video));
+    }
+    if (!groups.empty()) {
+        ok = report_groups(arguments, settings, groups, "saved results") && ok;
+    }
+    return named.missing ? exit_input : ok ? exit_ok : exit_failed;
+}
+
+}  // namespace
+
 int saved(const SavedArguments& arguments, const Settings& settings) {
     if (const std::optional<std::string> wrong = output_names_an_item(arguments)) {
         print_error(*wrong);
@@ -595,16 +744,7 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
     // The settings' folder, or --cache-dir's (compare's own)
     const std::filesystem::path folder = saved_scores_use(arguments.profile, settings).folder;
     if (arguments.action == "rebuild") {
-        const std::optional<int> read = saved_index::rebuild(folder);
-        if (!read) {
-            print_error("The index could not be made in " + platform::path_text(folder) +
-                        "; the saved comparisons are read from their folders.");
-            return exit_failed;
-        }
-        return print_results("Read " + with_thousands(*read) + (*read == 1 ? " saved comparison" : " saved comparisons") +
-                             " into the index.\n")
-                   ? exit_ok
-                   : exit_failed;
+        return saved_rebuild(folder);
     }
     const std::vector<SavedComparison> all = list_saved_comparisons(folder);
     if (arguments.action == "relocate") {
@@ -614,108 +754,11 @@ int saved(const SavedArguments& arguments, const Settings& settings) {
         return audit(arguments, settings, all);
     }
     if (arguments.action == "list") {
-        std::vector<const SavedComparison*> shown;
-        const SavedFilter filter(arguments.filter.value_or(""));  // the Saved Results tab's
-        for (const SavedComparison& comparison : all) {
-            if (filter.matches(comparison)) {
-                shown.push_back(&comparison);
-            }
-        }
-        const std::optional<std::string>& json = arguments.output.json_path;
-        if (json && *json == "-") {
-            return print_results(python_json_dumps(saved_list_json(shown)) + "\n") ? exit_ok : exit_failed;
-        }
-        if (!print_results(saved_list_text(shown))) {
-            return exit_failed;
-        }
-        if (json) {
-            if (const std::optional<std::string> failure = write_json_file(python_path(*json), saved_list_json(shown))) {
-                print_error("The JSON file could not be written: " + *failure);
-                return exit_failed;
-            }
-        }
-        return exit_ok;
+        return saved_list(arguments, all);
     }
     const bool deleting = arguments.action == "delete";
-    // Each item's comparisons, each once, in the order named.
-    std::vector<const SavedComparison*> named;
-    bool missing = false;
-    for (const std::string& item : arguments.items) {
-        const std::vector<const SavedComparison*> found =
-            saved_named(all, item, deleting ? delete_prefix : show_prefix, deleting);
-        if (found.empty()) {
-            print_error(item + ": no saved comparison has it (saved list gives them)");
-            missing = true;
-        }
-        if (deleting && found.size() > 1) {
-            throw UsageError(item + ": more than one saved comparison's ID begins with it; give more of it");
-        }
-        for (const SavedComparison* comparison : found) {
-            if (std::find(named.begin(), named.end(), comparison) == named.end()) {
-                named.push_back(comparison);
-            }
-        }
-    }
-    bool ok = true;
-    if (deleting) {
-        std::vector<SavedComparison> chosen;
-        for (const SavedComparison* comparison : named) {
-            chosen.push_back(*comparison);
-        }
-        const std::vector<bool> gone = delete_saved_comparisons(folder, chosen);
-        for (std::size_t i = 0; i < named.size(); ++i) {
-            const SavedComparison* comparison = named[i];
-            if (gone[i]) {
-                print_results("Deleted " + saved_id(*comparison).substr(0, 12) + ": " + name_of(comparison->distorted) +
-                              " against " + name_of(comparison->source) + "\n");
-            } else {
-                print_error(saved_id(*comparison).substr(0, 12) + ": could not be deleted (a file in use?)");
-                ok = false;
-            }
-        }
-        return missing ? exit_input : ok ? exit_ok : exit_failed;
-    }
-    std::vector<Group> groups;
-    VideosWouldUse would_use = videos_would_use(settings);
-    SavedBitrateStats bitrates;  // each file's loaded once
-    for (const SavedComparison* comparison : named) {
-        // Which file each metric's score came from (the first usable, the
-        // rule's pick first, as load_saved_comparison takes them): its time
-        // is the score details' "saved".
-        std::map<std::string, std::chrono::system_clock::time_point> times;
-        const auto used = [comparison, &times](const std::filesystem::path& file) {
-            for (const SavedScoreFile& saved : comparison->scores) {
-                if (saved.file == file) {
-                    times.try_emplace(saved.key, saved.saved);  // the first usable is the one used
-                }
-            }
-        };
-        std::optional<std::pair<ComparisonResult, std::string>> loaded =
-            load_by_rule(*comparison, settings, would_use, used);
-        if (!loaded) {
-            print_error(saved_id(*comparison).substr(0, 12) + ": its saved scores could not be read");
-            ok = false;
-            continue;
-        }
-        if (!settings.show_yuv_planes) {
-            // Saved with their metrics (with_planes); reported where the window shows them. Planes asked
-            // for by name, saved alone, stay.
-            drop_planes_of_scored_metrics(loaded->first.metric_results);
-        }
-        // The files' bitrate statistics as their bitrate was saved with the scores: the files are not read.
-        loaded->first.source_bitrate = saved_bitrate_stats(folder, comparison->folder, true, &bitrates);
-        // A resolution test's test video is the reference scaled: no file of its own.
-        if (!loaded->first.resample_target) {
-            loaded->first.distorted_bitrate = saved_bitrate_stats(folder, comparison->folder, false, &bitrates);
-        }
-        TestVideo video = video_of(std::move(loaded->first));
-        video.saved_times = std::move(times);
-        add_to_groups(groups, std::move(video));
-    }
-    if (!groups.empty()) {
-        ok = report_groups(arguments, settings, groups, "saved results") && ok;
-    }
-    return missing ? exit_input : ok ? exit_ok : exit_failed;
+    const NamedComparisons named = named_comparisons(arguments, all, deleting);
+    return deleting ? saved_delete(folder, named) : saved_show(arguments, settings, folder, named);
 }
 
 int report(const SavedArguments& arguments, const Settings& settings) {
