@@ -42,9 +42,9 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | Metric requests and planning | `analysis_request.cpp`, `options.cpp`, `job_runner.cpp` (`plan_tasks`, `run_jobs`, `JobScheduler`) |
 | FFmpeg's runs | `ffmpeg_run.cpp`, `run_checks.cpp` (the pair checks, a run's range and frames, short runs), `run_status.cpp` (status texts and JSON), `ffmpeg_tools.cpp`, `hardware_decoding.cpp` |
 | What each GPU maker's decoder can do | `gpu_decoders.cpp`: one row per decoder, which features ask rather than compare a maker's name |
-| A range late in a video | `range_seek.cpp`, `plan_range_seek` in `gpu_frames.cpp`: seeks only where the file proves its frames' numbers (`VML_RANGE_SEEK=0` turns it off) |
+| A range late in a video | `range_seek.cpp`, `range_seek_proof.cpp` (`plan_range_seek`): seeks only where the file proves its frames' numbers (`VML_RANGE_SEEK=0` turns it off) |
 | Film grain | `film_grain_detect.cpp` (what a stream describes), `film_grain_scoring.cpp` (scored with or without it), `grain_feed.cpp` (a video's pictures decoded by the app and fed to FFmpeg); `native/grain/grain_decoding.h` (which decoder adds it) |
-| Metrics calculated in the app | `libvmaf.cpp` (the bundled libvmaf), `libvmaf_cpu.cpp` (PSNR, SSIM, XPSNR), `gpu_vmaf.cpp`, `vmaf_cuda.cpp`, `vmaf_vulkan.cpp`, `vmaf_v1_gpu.cpp` (VMAF on the GPU), `gpu_frames.cpp` (decoding), `isolated.cpp` (the process of its own they run in) |
+| Metrics calculated in the app | `libvmaf.cpp` (the bundled libvmaf), `libvmaf_cpu.cpp` (PSNR, SSIM, XPSNR), `gpu_vmaf.cpp`, `vmaf_cuda.cpp`, `vmaf_vulkan.cpp`, `vmaf_v1_gpu.cpp` (VMAF on the GPU), `gpu_frames.cpp` (decoding, with `decoder_library.cpp`, `packet_reader.cpp`, `keyframe_previews.cpp`, `annex_b.cpp` and `pair_pass.cpp`, the pass over a pair), `isolated.cpp` (the process of its own they run in) |
 | SSIMULACRA2, Butteraugli, CVVDP | `vship.cpp`, `vship_run.cpp` (on the GPU), `perceptual_cpu.cpp`, `cpu_pair_scorer.cpp`, `ssimulacra2.cpp`, `butteraugli.cpp` (on the CPU, the app's own engines), `perceptual.cpp`, `cvvdp.cpp` |
 | Metric registry | `metrics.cpp` |
 | Results and persistence | `results.cpp`, `metric_cache.cpp` (with `metric_cache_load.cpp`, `metric_cache_lookup.cpp`, `metric_cache_maintenance.cpp`), `run_file.cpp`, `result_json.cpp`, `export_csv.cpp`, `settings.cpp` |

@@ -14,7 +14,7 @@
 // this FFmpeg has no dav1d wrapper and FFmpeg's own AV1 decoder only drives a
 // GPU's; AV2, which FFmpeg does not decode, by splot (an AV2 decoder in
 // Rust; scripts/build_splot.ps1). The app loads them
-// (cpp/core/src/gpu_frames.cpp) and hands them over with nvf_set_libraries;
+// (cpp/core/src/decoder_library.cpp) and hands them over with nvf_set_libraries;
 // this library links none. It is compiled against FFmpeg's headers
 // (native/ffmpeg) and refuses libraries of another major version; of dav1d
 // and splot it mirrors the few structures it uses (dav1d/dav1d_api.h,

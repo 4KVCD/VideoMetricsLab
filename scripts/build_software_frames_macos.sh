@@ -5,7 +5,7 @@
 # decode in software by (native/software_frames.cpp, with the C API of
 # native/gpu_frames.h), and the only one that adds VVC's H.274 film grain as
 # the video is scored with (VVdeC, the app's FFmpeg's libvvdec). Into
-# resources/native, where the app looks for it (gpu_frames.cpp's
+# resources/native, where the app looks for it (decoder_library.cpp's
 # library_path):
 #
 #   software_frames.dylib    named @rpath/software_frames.dylib

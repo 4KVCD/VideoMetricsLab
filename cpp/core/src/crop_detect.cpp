@@ -1390,7 +1390,7 @@ std::vector<Pictures> run_fed_previews(const std::string& ffmpeg, const VideoInf
                                        const std::vector<FeedWindow>& windows, const CancelToken& cancel, Keep keep) {
     // The coded pictures, without their grain, as FFmpeg's vvc gives a video
     // deeper than 8 bits (it adds H.274's grain at 8 bits only). VVC's
-    // decoder asks ffprobe nothing (gpu_frames.cpp's configuration).
+    // decoder asks ffprobe nothing (packet_reader.cpp's configuration).
     VideoInfo coded = info;
     coded.with_film_grain = false;
     PictureFeed feed(coded, ffmpeg, "", cancel, windows);

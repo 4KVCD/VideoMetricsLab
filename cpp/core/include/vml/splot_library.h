@@ -1,7 +1,7 @@
 // splot, the AV2 decoder (native/av2/splot_api.h), loaded once for the life
 // of the process from splot_library_path(): for probing AV2 videos
 // (av2_probe.cpp) and Video Compare's playback. The GPU metrics' software
-// decoder is handed the library's handle instead (gpu_frames.cpp).
+// decoder is handed the library's handle instead (decoder_library.cpp).
 #pragma once
 
 #include <optional>

@@ -3,6 +3,7 @@
 add_library(vml_core
     src/analysis_request.cpp
     src/app_log.cpp
+    src/annex_b.cpp
     src/av2_probe.cpp
     src/av2_stream.cpp
     src/bd_rate.cpp
@@ -20,6 +21,7 @@ add_library(vml_core
     src/crop_detect.cpp
     src/csv_rows.cpp
     src/cvvdp.cpp
+    src/decoder_library.cpp
     src/decode_facts.cpp
     src/difference.cpp
     src/export_csv.cpp
@@ -51,6 +53,7 @@ add_library(vml_core
     src/hardware_decoding.cpp
     src/host_frames.cpp
     src/isolated.cpp
+    src/keyframe_previews.cpp
     src/job_runner.cpp
     src/libvmaf.cpp
     src/libvmaf_cpu.cpp
@@ -68,6 +71,8 @@ add_library(vml_core
     src/number_format.cpp
     src/options.cpp
     src/packet_listing.cpp
+    src/packet_reader.cpp
+    src/pair_pass.cpp
     src/perceptual.cpp
     src/perceptual_cpu.cpp
     src/picture_checks.cpp
@@ -76,6 +81,7 @@ add_library(vml_core
     src/python_json.cpp
     src/python_text.cpp
     src/range_seek.cpp
+    src/range_seek_proof.cpp
     src/raw_keyframes.cpp
     src/result_json.cpp
     src/results.cpp
