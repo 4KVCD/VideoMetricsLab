@@ -26,7 +26,9 @@
 #include <QVBoxLayout>
 
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "i18n.h"
 #include "app_dialog.h"
@@ -44,12 +46,107 @@ constexpr std::pair<const char*, const char*> accent_presets[] = {
     {N_("Green"), "#3fa66b"}, {N_("Amber"), "#d98a2b"}, {N_("Rose"), "#e0607e"},
 };
 
+// The page's rows, each named on the left in a column of its own.
+void lay_out_named_rows(QGridLayout* grid) {
+    grid->setHorizontalSpacing(20);
+    grid->setVerticalSpacing(14);
+    grid->setColumnMinimumWidth(0, 180);
+    grid->setColumnStretch(1, 1);
+}
+
+// A row's name, on its left.
+QLabel* row_name(const QString& name) {
+    auto* title = new QLabel(name);
+    QFont bold = title->font();
+    bold.setWeight(QFont::DemiBold);
+    title->setFont(bold);
+    return title;
+}
+
+// A note under a group's rows, in the muted text colour.
+QLabel* muted_note(const QString& text) {
+    auto* note = new QLabel(text);
+    note->setWordWrap(true);
+    theme::style(note, "color: {muted};");
+    return note;
+}
+
+// One of a segmented row's choices: its button's text, the setting's value
+// it stands for, and its tooltip.
+struct Choice {
+    QString name;
+    QString value;
+    QString tip;
+};
+
+// A row of segments, one per choice, the one `current` names ticked (else
+// the first), in `group`, made here and owned by `owner`. With `swatches`,
+// each button shows its look's swatch.
+QHBoxLayout* segments(QObject* owner, const char* object_name, QButtonGroup*& group, const std::vector<Choice>& choices,
+                      const std::string& current, bool swatches, const QString& accessible_name = {}) {
+    auto* row = new QWidget;
+    row->setObjectName(object_name);
+    row->setAccessibleName(accessible_name);  // a screen reader's name for the row: what its choice is of
+    theme::set_role(row, "segments");
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(3, 3, 3, 3);
+    layout->setSpacing(2);
+    group = new QButtonGroup(owner);
+    for (const Choice& choice : choices) {
+        auto* button = new QPushButton(choice.name);
+        button->setCheckable(true);
+        button->setProperty("value", choice.value);
+        button->setChecked(QString::fromStdString(current) == choice.value);
+        button->setToolTip(choice.tip);
+        button->setAccessibleDescription(accessible_name);  // what the choice is of, read with the button
+        if (swatches) {
+            const QPixmap swatch = theme::look_swatch(choice.value, 18);
+            button->setIcon(QIcon(swatch));
+            button->setIconSize(swatch.deviceIndependentSize().toSize());
+        }
+        group->addButton(button);
+        layout->addWidget(button);
+    }
+    if (group->checkedButton() == nullptr) {
+        group->buttons().front()->setChecked(true);  // an unknown setting: the first
+    }
+    auto* line = new QHBoxLayout;
+    line->addWidget(row);
+    line->addStretch(1);
+    return line;
+}
+
+// Each look's description, for its button's tooltip.
+QString look_tip(const QString& look) {
+    return look == "dim"     ? app::tr("Light, a step darker throughout, for less glare.")
+           : look == "paper" ? app::tr("Dim, warmed a little, like unbleached paper.")
+           : look == "desert"
+               ? app::tr("Warm cream with dark text and edges and a burnt-orange accent, after Windows' Desert "
+                         "contrast theme.")
+           : look == "mocha" ? app::tr("Dark chocolate browns with an amber accent.")
+           : look == "joker" ? app::tr("Plum purples with a vivid green accent.")
+           : look == "nitrate"
+               ? app::tr("Green-black shadows with cream text and a gold accent, like an old film print.")
+           : look == "phosphor"
+               ? app::tr("Near-black with umber edges, bright cream text and a gold accent, for the most "
+                         "contrast.")
+               : QString();
+}
+
+// The light looks' choices, or the dark ones'.
+std::vector<Choice> looks_of(bool dark) {
+    std::vector<Choice> choices;
+    for (const auto& [name, value] : theme::look_choices(dark)) {
+        choices.push_back({name, value, look_tip(value)});
+    }
+    return choices;
+}
+
 }  // namespace
 
 QWidget* SettingsPanel::build_appearance_page() {
     auto* page = new QWidget;
     auto* page_layout = new QVBoxLayout(page);
-
 
     // In a contrast theme, VML Modern takes its colors alone.
     auto* contrast_note = new QLabel(app::tr("Windows' contrast theme sets the colors while it is on. The accent, "
@@ -59,23 +156,67 @@ QWidget* SettingsPanel::build_appearance_page() {
     theme::set_role(contrast_note, "notice");
     theme::contrast_only(contrast_note);
     page_layout->addWidget(contrast_note);
+    page_layout->addWidget(build_look_box());
+    page_layout->addWidget(build_readout_box());
+    page_layout->addWidget(build_graphs_box());
+    page_layout->addStretch(1);
 
+    set_accent(QString::fromStdString(settings_.accent_colour).toLower());
+    return page;
+}
+
+QGroupBox* SettingsPanel::build_look_box() {
     // The accent, and the theme: a row each, named on the left.
     auto* look_box = new QGroupBox(app::tr("Theme and accent"));
     look_box->setObjectName("lookBox");
     auto* grid = new QGridLayout(look_box);
-    grid->setHorizontalSpacing(20);
-    grid->setVerticalSpacing(14);
-    grid->setColumnMinimumWidth(0, 180);
-    grid->setColumnStretch(1, 1);
-    const auto row_name = [](const QString& name) {
-        auto* title = new QLabel(name);
-        QFont bold = title->font();
-        bold.setWeight(QFont::DemiBold);
-        title->setFont(bold);
-        return title;
-    };
+    lay_out_named_rows(grid);
     grid->addWidget(row_name(app::tr("Accent")), 0, 0);
+    grid->addWidget(build_accent_row(), 0, 1);
+
+    // The theme: light, dark or the system's, each drawn in VML Modern in
+    // the look picked for it below.
+    grid->addWidget(row_name(app::tr("Theme")), 1, 0);
+    grid->addLayout(segments(this, "themeModes", theme_buttons,
+                             {
+#ifdef __APPLE__
+                                 {app::tr("Same as macOS"), "", QString()},
+#else
+                                 {app::tr("Same as Windows"), "", QString()},
+#endif
+                                 {app::tr("Light"), "light", QString()},
+                                 {app::tr("Dark"), "dark", QString()},
+                             },
+                             settings_.theme, false),
+                    1, 1);
+    look_controls = new QWidget;
+    auto* looks_grid = new QGridLayout(look_controls);
+    looks_grid->setContentsMargins(0, 0, 0, 0);
+    lay_out_named_rows(looks_grid);
+    looks_grid->addWidget(row_name(app::tr("Light look")), 0, 0);
+    looks_grid->addLayout(segments(this, "lightLooks", light_look_buttons, looks_of(false), settings_.light_look, true),
+                          0, 1);
+    looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
+    looks_grid->addLayout(segments(this, "darkLooks", dark_look_buttons, looks_of(true), settings_.dark_look, true), 1,
+                          1);
+    grid->addWidget(look_controls, 2, 0, 1, 2);
+    name_system_accent();
+    for (QButtonGroup* group : {theme_buttons, light_look_buttons, dark_look_buttons}) {
+        connect(group, &QButtonGroup::buttonClicked, this, [this] {
+            name_system_accent();
+            on_edited();
+        });
+    }
+
+    grid->addWidget(muted_note(app::tr("Text on an accent button is dark or light, whichever reads on it. Exported "
+                                       "graphs' background and text: Storage > Exported graphs.")),
+                    3, 1);
+    return look_box;
+}
+
+QWidget* SettingsPanel::build_accent_row() {
+    // The system's accent (or the look's), the presets' swatches, and a
+    // colour of one's own, picked or typed.
     accent_controls = new QWidget;
     auto* accent_row = new QHBoxLayout(accent_controls);
     accent_row->setContentsMargins(0, 0, 0, 0);
@@ -142,127 +283,20 @@ QWidget* SettingsPanel::build_appearance_page() {
         set_accent(button->property("hex").toString());
         on_edited();
     });
-    grid->addWidget(accent_controls, 0, 1);
+    return accent_controls;
+}
 
-    // The theme: light, dark or the system's, each drawn in VML Modern in
-    // the look picked for it below.
-    struct Choice {
-        QString name;
-        QString value;
-        QString tip;
-    };
-    // A row of segments, one per choice, the one `current` names ticked
-    // (else the first).
-    const auto segments = [this](const char* object_name, QButtonGroup*& group, const std::vector<Choice>& choices,
-                                 const std::string& current, bool swatches, const QString& accessible_name = {}) {
-        auto* row = new QWidget;
-        row->setObjectName(object_name);
-        row->setAccessibleName(accessible_name);  // a screen reader's name for the row: what its choice is of
-        theme::set_role(row, "segments");
-        auto* layout = new QHBoxLayout(row);
-        layout->setContentsMargins(3, 3, 3, 3);
-        layout->setSpacing(2);
-        group = new QButtonGroup(this);
-        for (const Choice& choice : choices) {
-            auto* button = new QPushButton(choice.name);
-            button->setCheckable(true);
-            button->setProperty("value", choice.value);
-            button->setChecked(QString::fromStdString(current) == choice.value);
-            button->setToolTip(choice.tip);
-            button->setAccessibleDescription(accessible_name);  // what the choice is of, read with the button
-            if (swatches) {
-                const QPixmap swatch = theme::look_swatch(choice.value, 18);
-                button->setIcon(QIcon(swatch));
-                button->setIconSize(swatch.deviceIndependentSize().toSize());
-            }
-            group->addButton(button);
-            layout->addWidget(button);
-        }
-        if (group->checkedButton() == nullptr) {
-            group->buttons().front()->setChecked(true);  // an unknown setting: the first
-        }
-        auto* line = new QHBoxLayout;
-        line->addWidget(row);
-        line->addStretch(1);
-        return line;
-    };
-    grid->addWidget(row_name(app::tr("Theme")), 1, 0);
-    grid->addLayout(segments("themeModes", theme_buttons,
-                             {
-#ifdef __APPLE__
-                                 {app::tr("Same as macOS"), "", QString()},
-#else
-                                 {app::tr("Same as Windows"), "", QString()},
-#endif
-                                 {app::tr("Light"), "light", QString()},
-                                 {app::tr("Dark"), "dark", QString()},
-                             },
-                             settings_.theme, false),
-                    1, 1);
-    look_controls = new QWidget;
-    auto* looks_grid = new QGridLayout(look_controls);
-    looks_grid->setContentsMargins(0, 0, 0, 0);
-    looks_grid->setHorizontalSpacing(20);
-    looks_grid->setVerticalSpacing(14);
-    looks_grid->setColumnMinimumWidth(0, 180);
-    looks_grid->setColumnStretch(1, 1);
-    looks_grid->addWidget(row_name(app::tr("Light look")), 0, 0);
-    // Each look's description, for its button's tooltip.
-    const auto look_tip = [](const QString& look) {
-        return look == "dim"     ? app::tr("Light, a step darker throughout, for less glare.")
-               : look == "paper" ? app::tr("Dim, warmed a little, like unbleached paper.")
-               : look == "desert"
-                   ? app::tr("Warm cream with dark text and edges and a burnt-orange accent, after Windows' Desert "
-                             "contrast theme.")
-               : look == "mocha" ? app::tr("Dark chocolate browns with an amber accent.")
-               : look == "joker" ? app::tr("Plum purples with a vivid green accent.")
-               : look == "nitrate"
-                   ? app::tr("Green-black shadows with cream text and a gold accent, like an old film print.")
-               : look == "phosphor"
-                   ? app::tr("Near-black with umber edges, bright cream text and a gold accent, for the most "
-                             "contrast.")
-                   : QString();
-    };
-    const auto looks_of = [&look_tip](bool dark) {
-        std::vector<Choice> choices;
-        for (const auto& [name, value] : theme::look_choices(dark)) {
-            choices.push_back({name, value, look_tip(value)});
-        }
-        return choices;
-    };
-    looks_grid->addLayout(segments("lightLooks", light_look_buttons, looks_of(false), settings_.light_look, true), 0,
-                          1);
-    looks_grid->addWidget(row_name(app::tr("Dark look")), 1, 0);
-    looks_grid->addLayout(segments("darkLooks", dark_look_buttons, looks_of(true), settings_.dark_look, true), 1, 1);
-    grid->addWidget(look_controls, 2, 0, 1, 2);
-    name_system_accent();
-    for (QButtonGroup* group : {theme_buttons, light_look_buttons, dark_look_buttons}) {
-        connect(group, &QButtonGroup::buttonClicked, this, [this] {
-            name_system_accent();
-            on_edited();
-        });
-    }
-
-    auto* footnote = new QLabel(app::tr("Text on an accent button is dark or light, whichever reads on it. Exported "
-                                        "graphs' background and text: Storage > Exported graphs."));
-    footnote->setWordWrap(true);
-    theme::style(footnote, "color: {muted};");
-    grid->addWidget(footnote, 3, 1);
-    page_layout->addWidget(look_box);
-
+QGroupBox* SettingsPanel::build_readout_box() {
     // Readout: Metric Graphs' readout, the panel over the graph that reads
     // the frame under the pointer, and the colour of every readout's text
     // (the Bitrate Viewer's too).
     auto* readout_box = new QGroupBox(app::tr("Readout"));
     readout_box->setObjectName("readoutGroup");
     auto* readout_grid = new QGridLayout(readout_box);
-    readout_grid->setHorizontalSpacing(20);
-    readout_grid->setVerticalSpacing(14);
-    readout_grid->setColumnMinimumWidth(0, 180);
-    readout_grid->setColumnStretch(1, 1);
+    lay_out_named_rows(readout_grid);
     readout_grid->addWidget(row_name(app::tr("Shows")), 0, 0);
     readout_grid->addLayout(
-        segments("readoutModes", readout_mode_buttons,
+        segments(this, "readoutModes", readout_mode_buttons,
                  {
                      {app::tr("Every metric"), "full",
                       app::tr("Each video's frame, its time, and every metric it has at that frame.")},
@@ -272,7 +306,7 @@ QWidget* SettingsPanel::build_appearance_page() {
                  settings_.graph_readout, false, app::tr("Metric Graphs' readout")),
         0, 1);
     readout_grid->addWidget(row_name(app::tr("Corner")), 1, 0);
-    readout_grid->addLayout(segments("readoutCorners", readout_corner_buttons,
+    readout_grid->addLayout(segments(this, "readoutCorners", readout_corner_buttons,
                                      {
                                          {app::tr("Upper left"), "upper_left", QString()},
                                          {app::tr("Upper right"), "upper_right", QString()},
@@ -293,7 +327,7 @@ QWidget* SettingsPanel::build_appearance_page() {
     // picked on the button beside the choices (kept while another is chosen).
     readout_grid->addWidget(row_name(app::tr("Text color")), 3, 0);
     QBoxLayout* text_line =
-        segments("readoutTextColors", readout_text_buttons,
+        segments(this, "readoutTextColors", readout_text_buttons,
                  {
                      {app::tr("Default"), "default", app::tr("The window's text color.")},
                      {app::tr("Accent"), "accent", app::tr("The accent in use, as Theme and accent sets it.")},
@@ -314,11 +348,9 @@ QWidget* SettingsPanel::build_appearance_page() {
     text_line->insertWidget(2, readout_custom_button);
     show_readout_custom();
     readout_grid->addLayout(text_line, 3, 1);
-    auto* readout_note = new QLabel(app::tr("The text color is every readout's: Metric Graphs' and the Bitrate "
-                                            "Viewer's. Windows' contrast theme keeps its own colors."));
-    readout_note->setWordWrap(true);
-    theme::style(readout_note, "color: {muted};");
-    readout_grid->addWidget(readout_note, 4, 1);
+    readout_grid->addWidget(muted_note(app::tr("The text color is every readout's: Metric Graphs' and the Bitrate "
+                                               "Viewer's. Windows' contrast theme keeps its own colors.")),
+                            4, 1);
     connect(readout_text_buttons, &QButtonGroup::buttonClicked, this, [this](QAbstractButton* button) {
         // Custom with no colour picked yet (or none that reads): one picked now.
         if (button->property("value").toString() == "custom" &&
@@ -328,21 +360,23 @@ QWidget* SettingsPanel::build_appearance_page() {
         }
         on_edited();
     });
-    page_layout->addWidget(readout_box);
+    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons}) {
+        connect(group, &QButtonGroup::buttonClicked, this, [this] { on_edited(); });
+    }
+    return readout_box;
+}
 
+QGroupBox* SettingsPanel::build_graphs_box() {
     // Graphs: the videos' lines: their colours, given in the Videos list's
     // order and dashed past the palette's, and their width. Each video's own,
     // picked on its square in Metric Graphs or the Bitrate Viewer, wins.
     auto* graphs_box = new QGroupBox(app::tr("Graphs"));
     graphs_box->setObjectName("graphsBox");
     auto* graphs_grid = new QGridLayout(graphs_box);
-    graphs_grid->setHorizontalSpacing(20);
-    graphs_grid->setVerticalSpacing(14);
-    graphs_grid->setColumnMinimumWidth(0, 180);
-    graphs_grid->setColumnStretch(1, 1);
+    lay_out_named_rows(graphs_grid);
     graphs_grid->addWidget(row_name(app::tr("Colors")), 0, 0);
     graphs_grid->addLayout(
-        segments("graphPalettes", palette_buttons,
+        segments(this, "graphPalettes", palette_buttons,
                  {
                      {app::tr("Standard"), "standard",
                       app::tr("Ten colors, in the Videos list's order; the reference is gray. From the 11th video, "
@@ -355,7 +389,7 @@ QWidget* SettingsPanel::build_appearance_page() {
                  settings_.graph_palette, false, app::tr("The videos' colors")),
         0, 1);
     graphs_grid->addWidget(row_name(app::tr("Line width")), 1, 0);
-    graphs_grid->addLayout(segments("graphLineWidths", line_width_buttons,
+    graphs_grid->addLayout(segments(this, "graphLineWidths", line_width_buttons,
                                     {
                                         {app::tr("Thin"), "thin", QString()},
                                         {app::tr("Medium"), "medium", QString()},
@@ -363,20 +397,14 @@ QWidget* SettingsPanel::build_appearance_page() {
                                     },
                                     settings_.graph_line_width, false, app::tr("The lines' width")),
                            1, 1);
-    auto* graphs_note = new QLabel(app::tr("Exported graphs draw their lines as set here; they have no readout. "
-                                           "A video's own color or line: click its square in Metric Graphs or the "
-                                           "Bitrate Viewer."));
-    graphs_note->setWordWrap(true);
-    theme::style(graphs_note, "color: {muted};");
-    graphs_grid->addWidget(graphs_note, 2, 1);
-    for (QButtonGroup* group : {readout_mode_buttons, readout_corner_buttons, palette_buttons, line_width_buttons}) {
+    graphs_grid->addWidget(muted_note(app::tr("Exported graphs draw their lines as set here; they have no readout. "
+                                              "A video's own color or line: click its square in Metric Graphs or the "
+                                              "Bitrate Viewer.")),
+                           2, 1);
+    for (QButtonGroup* group : {palette_buttons, line_width_buttons}) {
         connect(group, &QButtonGroup::buttonClicked, this, [this] { on_edited(); });
     }
-    page_layout->addWidget(graphs_box);
-    page_layout->addStretch(1);
-
-    set_accent(QString::fromStdString(settings_.accent_colour).toLower());
-    return page;
+    return graphs_box;
 }
 
 void SettingsPanel::show_readout_settings() {

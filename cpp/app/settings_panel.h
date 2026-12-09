@@ -384,6 +384,10 @@ private:
     QGroupBox* build_compare_box();
     QGroupBox* build_window_box();
     QWidget* build_appearance_page();
+    QGroupBox* build_look_box();
+    QWidget* build_accent_row();
+    QGroupBox* build_readout_box();
+    QGroupBox* build_graphs_box();
     // The accent chosen (accent_value): its choice ticked, its code shown.
     void set_accent(const QString& hex);
     // The accent's first choice named for the look shown: "Theme default"
