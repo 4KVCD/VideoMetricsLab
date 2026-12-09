@@ -82,8 +82,14 @@ VmafJob pair_job(const VideoInfo& source, const VideoInfo& test, PairSetup setup
                  const CvvdpSettings& cvvdp, std::optional<ComparisonResult> saved, MetricResultSet kept,
                  const std::filesystem::path& path) {
     const GpuAnswers gpu_answers = plan_gpu_answers(setup.options, metric_keys, backends);
-    std::vector<MetricTask> tasks =
-        plan_tasks(source, test, setup.options, metric_keys, backends, kept, setup.share_decode, gpu_answers);
+    std::vector<MetricTask> tasks = plan_tasks({.source = source,
+                                                .test = test,
+                                                .options = setup.options,
+                                                .metric_keys = metric_keys,
+                                                .perceptual_backends = backends,
+                                                .saved = kept,
+                                                .share_decode = setup.share_decode,
+                                                .gpu = gpu_answers});
     return VmafJob{source,
                    test,
                    std::move(setup.options),

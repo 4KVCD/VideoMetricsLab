@@ -146,6 +146,20 @@ bool gpu_checks_ready(const GpuChecks& checks);
 // A stale failure of VMAF's check is checked again.
 void run_gpu_checks(const GpuChecks& checks);
 
+// What plan_tasks plans a video's tasks from: its two videos, the options and metrics asked for, where SSIMULACRA2
+// and Butteraugli are set to run ("cpu" or "gpu"), the saved scores the run keeps, whether the GPU's pass may score
+// the CPU's metrics from its own decode, and the GPU checks' answers.
+struct PlanInputs {
+    const VideoInfo& source;
+    const VideoInfo& test;
+    const VmafOptions& options;
+    const std::vector<std::string>& metric_keys;
+    const PerceptualBackends& perceptual_backends;
+    const MetricResultSet& saved;
+    bool share_decode = false;
+    GpuAnswers gpu;
+};
+
 // The tasks a video's metrics (`metric_keys`) are calculated in (the Python
 // app's JobRun._by_place), each in one place: FFmpeg's metrics in one task
 // on the CPU, less VMAF, NEG and VMAF v1 where the GPU scores them
@@ -170,11 +184,7 @@ void run_gpu_checks(const GpuChecks& checks);
 // `gpu` says the GPU cannot take it) is heavy in CPU time and memory there: no task calculates two of them. The
 // CPU's task keeps the first with the CPU-only metrics (PSNR, SSIM, ...), and each other one gets a task of its
 // own; the GPU's task keeps at most one beside VMAF. Such tasks are heavy_cpu, which a video runs one at a time.
-std::vector<MetricTask> plan_tasks(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
-                                   const std::vector<std::string>& metric_keys,
-                                   const PerceptualBackends& perceptual_backends = {},
-                                   const MetricResultSet& saved = MetricResultSet(), bool share_decode = false,
-                                   const GpuAnswers& gpu = {});
+std::vector<MetricTask> plan_tasks(const PlanInputs& inputs);
 
 // A video's planned `tasks` as a run takes them: unless `together` (Settings > GPU metrics: one pass), each Vship
 // metric that fits a pass beside another of the video's GPU tasks in a task of its own, the rest of Vship's in one;

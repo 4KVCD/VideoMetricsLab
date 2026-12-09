@@ -34,6 +34,21 @@
 namespace vml {
 namespace {
 
+// plan_tasks over the inputs a test sets, the decode not shared and no GPU check answered. Every field of
+// PlanInputs is named: clang (-Wmissing-field-initializers) rejects a brace list that leaves fields out.
+std::vector<MetricTask> plan_tasks_of(const VideoInfo& source, const VideoInfo& test, const VmafOptions& options,
+                                      const std::vector<std::string>& metric_keys,
+                                      const PerceptualBackends& perceptual_backends, const MetricResultSet& saved) {
+    return plan_tasks({.source = source,
+                       .test = test,
+                       .options = options,
+                       .metric_keys = metric_keys,
+                       .perceptual_backends = perceptual_backends,
+                       .saved = saved,
+                       .share_decode = false,
+                       .gpu = {}});
+}
+
 // A result with these metrics, each scored on these frames, and this VMAF
 // model.
 ComparisonResult result_with(const std::vector<std::pair<std::string, std::vector<int>>>& metrics,
@@ -802,13 +817,59 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
     test.fps = 24.0;
     VmafOptions options;
     options.compute_vmaf = false;
-    const std::vector<MetricTask> planned = plan_tasks(source, test, options, {"ssimulacra2", "butteraugli", "cvvdp"},
-                                                       {{"ssimulacra2", "cpu"}, {"butteraugli", "gpu"}});
+    const std::vector<MetricTask> planned =
+        plan_tasks_of(source, test, options, {"ssimulacra2", "butteraugli", "cvvdp"},
+                      {{"ssimulacra2", "cpu"}, {"butteraugli", "gpu"}}, {});
     ASSERT_EQ(planned.size(), 2u);
     EXPECT_EQ(planned[0].backend, perceptual_task);
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"butteraugli", "cvvdp"}));
     EXPECT_EQ(planned[1].backend, perceptual_cpu_task);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
+}
+
+// A metric that failed in a pass of Vship's task, the task then failing too, is reported once with its pass's
+// reason: in job_partially_failed's failures in its task's place, the task's other metrics with the task's reason.
+TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
+    VmafJob job = job_of({{std::string(gpu_vmaf_task), {"vmaf"}}});
+    job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
+    job.tasks.push_back({std::string(perceptual_task), {"ssimulacra2", "butteraugli"}});
+    Reported reported;
+    RunEvents events = reported.events();
+    std::vector<RunFacts> facts;  // sent from the last task's thread
+    events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
+    run_jobs(
+        {job}, events,
+        [](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback&, const CancelToken&) {
+            return result_with({{"vmaf", {0, 1}}});
+        },
+        [](const VmafJob&, const std::vector<std::string>&, bool, const PerceptualHooks& hooks,
+           const CancelToken&) -> PerceptualTaskOutput {
+            hooks.on_pass(1, 2, {"butteraugli"});
+            PerceptualTaskOutput output = output_with({}, 2);
+            output.failures = {{"butteraugli", "out of GPU memory"}};
+            hooks.on_pass_done(output);
+            throw PerceptualRunError("Vship stopped.");
+        },
+        true, gpu_pass_capacity, CancelToken());
+
+    ASSERT_EQ(reported.partial.size(), 1u);
+    const Reported::Partial& partial = reported.partial.at(0);
+    EXPECT_TRUE(partial.result.has_metric("vmaf"));
+    EXPECT_EQ(partial.message,
+              "SSIMULACRA2, Butteraugli failed: Vship stopped.\nButteraugli failed: out of GPU memory");
+    EXPECT_EQ(partial.failures,
+              (MetricFailures{{"ssimulacra2", "Vship stopped."}, {"butteraugli", "out of GPU memory"}}));
+    ASSERT_EQ(facts.size(), 1u);
+    const auto failed_because = [&facts](const std::string& key) {
+        for (const auto& [metric, outcome] : facts[0].metrics) {
+            if (metric == key && outcome.status == metric_failed) {
+                return outcome.why;
+            }
+        }
+        return std::string("(not failed)");
+    };
+    EXPECT_EQ(failed_because("butteraugli"), "out of GPU memory");
+    EXPECT_EQ(failed_because("ssimulacra2"), "Vship stopped.");
 }
 
 // A Vship metric that failed beside other GPU metrics runs again on its own (gpu_retry_alone): while it waits for
@@ -1146,20 +1207,21 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     options.vmaf_on_gpu = false;  // VMAF with FFmpeg's other metrics
     const std::vector<std::string> asked{"vmaf", "psnr", "ssimulacra2", "butteraugli"};
 
-    std::vector<MetricTask> planned = plan_tasks(source, test, options, asked, {}, saved_scores({"vmaf", "ssimulacra2"}));
+    std::vector<MetricTask> planned =
+        plan_tasks_of(source, test, options, asked, {}, saved_scores({"vmaf", "ssimulacra2"}));
     ASSERT_EQ(planned.size(), 2u);
     EXPECT_EQ(planned[0].backend, "ffmpeg");
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"psnr"});
     EXPECT_EQ(planned[1].backend, perceptual_task);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"butteraugli"});
 
-    planned = plan_tasks(source, test, options, asked, {}, saved_scores({"vmaf", "psnr", "butteraugli"}));
+    planned = plan_tasks_of(source, test, options, asked, {}, saved_scores({"vmaf", "psnr", "butteraugli"}));
     ASSERT_EQ(planned.size(), 1u);
     EXPECT_EQ(planned[0].backend, perceptual_task);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"ssimulacra2"});
 
     const std::vector<std::string> every{"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr"};
-    planned = plan_tasks(source, test, options, every, {}, saved_scores({"vmaf", "vmaf_v1", "psnr", "ssim"}));
+    planned = plan_tasks_of(source, test, options, every, {}, saved_scores({"vmaf", "vmaf_v1", "psnr", "ssim"}));
     ASSERT_EQ(planned.size(), 1u);
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"vmaf_neg", "xpsnr"}));
 
@@ -1173,7 +1235,7 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     made_on_cpu.provenance.compute_backend = "cpu";
     cpu_vmaf = MetricResultSet();
     cpu_vmaf.add(made_on_cpu);
-    planned = plan_tasks(source, test, options, {"vmaf", "vmaf_neg"}, {}, cpu_vmaf);
+    planned = plan_tasks_of(source, test, options, {"vmaf", "vmaf_neg"}, {}, cpu_vmaf);
     ASSERT_EQ(planned.size(), 1u);
     EXPECT_EQ(planned[0].backend, "ffmpeg");
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"vmaf_neg"});
@@ -1200,9 +1262,9 @@ TEST(JobRunner, VmafYuvIsMadeFromVmafAndItsChromaPlanes) {
     for (const std::string& key : job.metric_keys) {
         job.options.set_metric_enabled(key, true);
     }
-    EXPECT_EQ(plan_tasks(source, test, job.options, job.metric_keys, {}, saved_scores({"vmaf_yuv"}))[0].metric_keys,
+    EXPECT_EQ(plan_tasks_of(source, test, job.options, job.metric_keys, {}, saved_scores({"vmaf_yuv"}))[0].metric_keys,
               (std::vector<std::string>{"vmaf", "psnr"}));
-    job.tasks = plan_tasks(source, test, job.options, job.metric_keys);
+    job.tasks = plan_tasks_of(source, test, job.options, job.metric_keys, {}, {});
     ASSERT_EQ(job.tasks.size(), 2u);
     EXPECT_EQ(job.tasks[0].metric_keys, (std::vector<std::string>{"vmaf", "psnr"}));
     EXPECT_EQ(job.tasks[1].metric_keys, (std::vector<std::string>{"vmaf_yuv_u", "vmaf_yuv_v"}));
@@ -1280,7 +1342,7 @@ TEST(JobRunner, PsnrYuvTakesASavedPsnrAndCalculatesOnlyItsChroma) {
     psnr.exact = {40.1234567891, 41.5};
     job.cached_result->metric_results.add(psnr);
     job.cached_metrics = job.cached_result->metric_results;
-    job.tasks = plan_tasks(source, test, job.options, job.metric_keys, {}, job.cached_metrics);
+    job.tasks = plan_tasks_of(source, test, job.options, job.metric_keys, {}, job.cached_metrics);
     ASSERT_EQ(job.tasks.size(), 1u);
     EXPECT_EQ(job.tasks[0].metric_keys, (std::vector<std::string>{"psnr_yuv_u", "psnr_yuv_v", "ssim_yuv", "ssim_yuv_y",
                                                                    "ssim_yuv_u", "ssim_yuv_v"}));
@@ -1344,7 +1406,7 @@ TEST(JobRunner, PlanesAreCalculatedWithTheirMetric) {
     test.path = "encode.mkv";
     const VmafOptions options;
     const std::vector<std::string> asked{"psnr_yuv", "ssim_yuv"};
-    std::vector<MetricTask> planned = plan_tasks(source, test, options, asked);
+    std::vector<MetricTask> planned = plan_tasks_of(source, test, options, asked, {}, {});
     std::vector<std::string> keys;
     for (const MetricTask& task : planned) {
         keys.insert(keys.end(), task.metric_keys.begin(), task.metric_keys.end());
@@ -1352,7 +1414,7 @@ TEST(JobRunner, PlanesAreCalculatedWithTheirMetric) {
     for (const char* plane : {"psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}) {
         EXPECT_TRUE(std::find(keys.begin(), keys.end(), plane) != keys.end()) << plane;
     }
-    planned = plan_tasks(source, test, options, asked, {}, saved_scores({"psnr_yuv"}));
+    planned = plan_tasks_of(source, test, options, asked, {}, saved_scores({"psnr_yuv"}));
     ASSERT_EQ(planned.size(), 1u);
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"ssim_yuv", "ssim_yuv_y", "ssim_yuv_u", "ssim_yuv_v"}));
 }
@@ -1386,19 +1448,20 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     VmafOptions options;
     options.vmaf_on_gpu = false;
     options.cambi_on_gpu = options.ciede2000_on_gpu = false;
-    EXPECT_EQ(shape(plan_tasks(source, test, options,
-                               {"vmaf", "psnr", "ssim", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"},
-                               {{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}})),
-              (std::vector<std::tuple<std::string, Keys, bool, bool>>{
-                  {ffmpeg, {"vmaf", "psnr", "ssim"}, true, true},
-                  {ffmpeg, {"cambi"}, true, true},
-                  {ffmpeg, {"ciede2000"}, true, true},
-                  {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
-                  {vship_cpu, {"ssimulacra2", "butteraugli"}, true, false}}));
+    EXPECT_EQ(
+        shape(plan_tasks_of(source, test, options,
+                            {"vmaf", "psnr", "ssim", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"},
+                            {{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}}, {})),
+        (std::vector<std::tuple<std::string, Keys, bool, bool>>{
+            {ffmpeg, {"vmaf", "psnr", "ssim"}, true, true},
+            {ffmpeg, {"cambi"}, true, true},
+            {ffmpeg, {"ciede2000"}, true, true},
+            {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
+            {vship_cpu, {"ssimulacra2", "butteraugli"}, true, false}}));
     // CAMBI and CIEDE2000 set to the GPU with VMAF on the CPU: the engine's pass of their own all the same.
     options.cambi_on_gpu = options.ciede2000_on_gpu = true;
     EXPECT_EQ(
-        shape(plan_tasks(source, test, options, {"vmaf", "psnr", "cambi", "ciede2000", "vmaf_yuv"})),
+        shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi", "ciede2000", "vmaf_yuv"}, {}, {})),
         (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
                                                                 {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
                                                                 {ffmpeg, {"cambi", "ciede2000"}, false, false}}));
@@ -1410,8 +1473,8 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     options.cambi_on_gpu = options.ms_ssim_on_gpu = false;
     const GpuAnswers vmaf_on_vulkan{std::nullopt, true, GpuVmafBackend{"vulkan", 0, "Vulkan (test)", false}};
     EXPECT_EQ(
-        shape(plan_tasks(source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}, {}, {}, false,
-                         vmaf_on_vulkan)),
+        shape(plan_tasks(
+            {source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}, {}, {}, false, vmaf_on_vulkan})),
         (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"psnr", "ms_ssim", "cambi"}, true, false},
                                                                 {std::string(gpu_vmaf_task), {"vmaf"}, false, false},
                                                                 {ffmpeg, {"ciede2000"}, false, false}}));
@@ -1420,15 +1483,15 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     // Set to the GPU on a PC whose checks found no Vulkan engine and no GPU for Vship.
     const Keys asked{"psnr", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"};
     const GpuAnswers no_gpu{EnginePlace{}, false, std::nullopt};
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked, {}, {}, false, no_gpu)),
-              (std::vector<std::tuple<std::string, Keys, bool, bool>>{
-                  {ffmpeg, {"psnr", "cambi"}, true, false},
-                  {ffmpeg, {"ciede2000"}, true, false},
-                  {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, false},
-                  {vship, {"ssimulacra2", "butteraugli"}, true, false}}));
+    EXPECT_EQ(
+        shape(plan_tasks({source, test, options, asked, {}, {}, false, no_gpu})),
+        (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"psnr", "cambi"}, true, false},
+                                                                {ffmpeg, {"ciede2000"}, true, false},
+                                                                {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, false},
+                                                                {vship, {"ssimulacra2", "butteraugli"}, true, false}}));
     // The GPU takes them: CAMBI and CIEDE2000 in the engine's pass of their own (EnginesMetricsAreAGpuPassOfTheirOwn),
     // after Vship's pass.
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (std::vector<std::tuple<std::string, Keys, bool, bool>>{
                   {ffmpeg, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"}, false, false},
                   {vship, {"ssimulacra2", "butteraugli"}, false, false},
@@ -1436,13 +1499,13 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     // VMAF sent to the CPU by a model file, VMAF on the GPU still set: CAMBI, set to the GPU, in the engine's pass;
     // set to the CPU, it is a task of its own.
     options.model = "model_path=C\\:/models/own.json";
-    EXPECT_EQ(shape(plan_tasks(source, test, options, {"vmaf", "psnr", "cambi"})),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
               (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
                                                                       {ffmpeg, {"cambi"}, false, false}}));
     options.cambi_on_gpu = false;
-    EXPECT_EQ(shape(plan_tasks(source, test, options, {"vmaf", "psnr", "cambi"})),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
               (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
-                                                                       {ffmpeg, {"cambi"}, true, true}}));
+                                                                      {ffmpeg, {"cambi"}, true, true}}));
 }
 
 // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV, where the Vulkan engine takes them, are a GPU pass of their own, in
@@ -1483,23 +1546,24 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     options.vmaf_on_gpu = true;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "ms_ssim", "cambi", "ciede2000"};
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (Shape{{{"psnr"}, false}, {in_registry_order({"ms_ssim", "cambi", "ciede2000"}), true}}));
-    EXPECT_EQ(shape(plan_tasks(source, test, options, {"ms_ssim"})), (Shape{{{"ms_ssim"}, true}}));
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"ms_ssim"}, {}, {})), (Shape{{{"ms_ssim"}, true}}));
     // VMAF YUV's U and V, which follow VMAF's place, the engine: planned for the GPU too.
-    const std::vector<MetricTask> chroma = plan_tasks(source, test, options, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"});
+    const std::vector<MetricTask> chroma =
+        plan_tasks_of(source, test, options, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"}, {}, {});
     ASSERT_EQ(chroma.size(), 1u);
     EXPECT_EQ(chroma[0].gpu_planned, (Keys{"vmaf_yuv_u", "vmaf_yuv_v"}));
     // No engine: on the CPU, as before (AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask).
     for (const MetricTask& task :
-         plan_tasks(source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt})) {
+         plan_tasks({source, test, options, asked, {}, {}, false, GpuAnswers{EnginePlace{}, true, std::nullopt}})) {
         EXPECT_FALSE(task.engine_lane);
     }
     // An odd size: CAMBI alone goes.
     source.width = test.width = 1919;
     const Keys odd{"psnr", "ms_ssim", "ms_ssim_yuv", "cambi", "ciede2000"};
     const Keys kept{"psnr", "ms_ssim", "ms_ssim_yuv", "ms_ssim_yuv_y", "ms_ssim_yuv_u", "ms_ssim_yuv_v", "ciede2000"};
-    EXPECT_EQ(shape(plan_tasks(source, test, options, odd)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, odd, {}, {})),
               (Shape{{in_registry_order(kept), false}, {{"cambi"}, true}}));
 }
 
@@ -1526,14 +1590,14 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
     VmafOptions options;
     options.crop_mode = CropMode::none;
     const Keys asked{"psnr", "cambi", "ciede2000"};
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (Shape{{{"psnr"}, false, false}, {{"cambi", "ciede2000"}, true, false}}));
     test.pix_fmt = "yuv420p";
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (Shape{{{"psnr", "cambi"}, false, true}, {{"ciede2000"}, true, false}}));
     source.width = test.width = 1919;
     source.pix_fmt = test.pix_fmt;
-    EXPECT_EQ(shape(plan_tasks(source, test, options, asked)),
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
               (Shape{{{"psnr", "ciede2000"}, false, true}, {{"cambi"}, true, false}}));
 }
 
