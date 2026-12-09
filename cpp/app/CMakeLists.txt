@@ -84,6 +84,7 @@ add_library(vml_app STATIC
     remembered_videos.cpp
     results_export.cpp
     row_additions.cpp
+    row_metrics.cpp
     row_state.cpp
     resolved_paths.cpp
     screen_frame_clock.cpp

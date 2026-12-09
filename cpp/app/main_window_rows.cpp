@@ -300,7 +300,8 @@ void MainWindow::set_row_metrics(int row) {
         const std::optional<double> score = run != nullptr ? score_of(*run, metric.column) : std::nullopt;
         if (score) {
             show_score_cell(*item, row_data, *run, metric, *score);
-        } else if (const std::optional<QString> unavailable = metric_unavailable_reason(row_data, metric.key)) {
+        } else if (const std::optional<QString> unavailable =
+                       metrics_.metric_unavailable_reason(row_data, metric.key)) {
             show_unavailable_cell(*item, *unavailable);
         } else if (metric_definition(metric.key).is_plane()) {
             show_plane_cell(*item, metric);
@@ -349,7 +350,7 @@ void MainWindow::show_score_cell(QTableWidgetItem& item, const RowData& row_data
         other_build ? other_vship_build_note(*other_build, vship_build_in_use(row_data.options.vship_build))
                     : QString();
     item.setToolTip(definition.kind == MetricKind::sequence
-                        ? cvvdp_note(row_data) + build_note
+                        ? metrics_.cvvdp_note(row_data) + build_note
                         : app::tr("Mean of calculated frame scores.") + identical_frames_note(run, metric.column) +
                               (other_scale ? other_scale_note() : build_note));
     QFont font;
@@ -415,22 +416,6 @@ void MainWindow::show_tick_cell(QTableWidgetItem& item, const RowData& row_data,
     item.setFont(QFont());
 }
 
-RowState MainWindow::row_state(const RowData& row_data) const {
-    // How the row's analysis stands, in one phrase. Above all what the
-    // metric cells cannot say: which stage a live job is at, and why a
-    // finished job is not shown.
-    if (row_data.analysis_status) {
-        return *row_data.analysis_status;
-    }
-    if (requested_metrics(row_data).empty()) {
-        return RowState::no_metrics;
-    }
-    if (has_requested_results(row_data)) {
-        return RowState::complete;
-    }
-    return row_data.completed_run ? RowState::partial : RowState::not_calculated;
-}
-
 void MainWindow::refresh_row_state(int row) {
     // The row's state on its file name: the full path, then the state and
     // any detail, with a colour for the two cases nothing else on the row
@@ -440,7 +425,7 @@ void MainWindow::refresh_row_state(int row) {
         return;
     }
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const RowState state = row_state(row_data);
+    const RowState state = metrics_.row_state(row_data);
     QStringList lines{text_of(row_data.path), row_state_shown(state)};
     if (!row_data.status_detail.isEmpty()) {
         lines.append(tr_message(row_data.status_detail));

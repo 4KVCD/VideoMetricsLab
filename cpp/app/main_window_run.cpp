@@ -143,7 +143,7 @@ void MainWindow::on_run_clicked(bool asked) {
     long long already_scored = 0;
     for (const int row : checked) {
         const std::shared_ptr<RowData>& row_data = rows_[static_cast<std::size_t>(row)];
-        if (!has_requested_results(*row_data)) {
+        if (!metrics_.has_requested_results(*row_data)) {
             to_run.push_back(row);
             continue;
         }
@@ -195,7 +195,7 @@ bool MainWindow::ready_to_run(const std::vector<int>& checked) {
         return false;
     }
     if (const auto unchosen = std::find_if(checked.begin(), checked.end(), [this](int row) {
-            return requested_metrics(*rows_[static_cast<std::size_t>(row)]).empty();
+            return metrics_.requested_metrics(*rows_[static_cast<std::size_t>(row)]).empty();
         });
         unchosen != checked.end()) {
         call_for_metrics(*unchosen);
@@ -274,7 +274,7 @@ bool MainWindow::settle_film_grain(const std::vector<int>& checked) {
     // it is not asked about.
     std::vector<int> to_calculate;
     for (const int row : checked) {
-        if (!has_requested_results(*rows_[static_cast<std::size_t>(row)])) {
+        if (!metrics_.has_requested_results(*rows_[static_cast<std::size_t>(row)])) {
             to_calculate.push_back(row);
         }
     }
@@ -444,7 +444,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
         return refused;
     }
     const VideoInfo& info = *row_data.video_info;
-    const std::vector<std::string> metric_keys = requested_metrics(row_data);
+    const std::vector<std::string> metric_keys = metrics_.requested_metrics(row_data);
     const PerceptualBackends& backends = automatic_perceptual_backends;
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
@@ -454,7 +454,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
         // Answered before the run (wait_for_gpu_checks): no probe waited for here.
         return pair_job(*rows_.reference(), info, std::move(setup), metric_keys, backends, row_data.cvvdp,
                         row_data.completed_run ? std::optional(row_data.completed_run->result) : std::nullopt,
-                        kept_saved_scores(row_data), row_data.path);
+                        metrics_.kept_saved_scores(row_data), row_data.path);
     } catch (const std::exception& error) {
         return QString::fromStdString(error.what());
     }
@@ -717,7 +717,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     GpuChecks checks;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        add(checks, gpu_checks_for(row_data.options, requested_metrics(row_data), backends));
+        add(checks, gpu_checks_for(row_data.options, metrics_.requested_metrics(row_data), backends));
     }
     if (gpu_checks_ready(checks)) {
         if (checks.gpu_kind) {
@@ -740,8 +740,8 @@ bool MainWindow::confirm_long_cpu_perceptual(const std::vector<std::shared_ptr<R
         if (!row_data->video_info) {
             continue;
         }
-        std::vector<std::string> calculated = requested_metrics(*row_data);
-        std::erase_if(calculated, [reusable = reusable_metric_keys(*row_data)](const std::string& key) {
+        std::vector<std::string> calculated = metrics_.requested_metrics(*row_data);
+        std::erase_if(calculated, [reusable = metrics_.reusable_metric_keys(*row_data)](const std::string& key) {
             return contains(reusable, key);
         });
         const std::optional<LongCpuRun> run =
@@ -940,7 +940,7 @@ RunTicks MainWindow::run_ticks() const {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         ticks.emplace_back(
             std::to_string(reinterpret_cast<std::uintptr_t>(&row_data)) + "|" + row_data.path.generic_string(),
-            requested_metrics(row_data));
+            metrics_.requested_metrics(row_data));
     }
     return ticks;
 }
@@ -1107,7 +1107,7 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
         // (unticked ones) stay shown, as the run's result holds only what it
         // calculated.
         const MetricResultSet& before = previous->result.metric_results;
-        const std::vector<std::string> requested = requested_metrics(row_data);
+        const std::vector<std::string> requested = metrics_.requested_metrics(row_data);
         for (const std::string& key : before.keys()) {
             if (result.has_metric(key) || contains(requested, key)) {
                 continue;
@@ -1117,18 +1117,8 @@ std::shared_ptr<CompletedRun> MainWindow::make_completed_run(const RowData& row_
     }
     // The planes calculated with their metrics are saved (save_job_result);
     // shown only where their columns are.
-    drop_hidden_planes(run->result.metric_results);
+    metrics_.drop_hidden_planes(run->result.metric_results);
     return run;
-}
-
-void MainWindow::drop_hidden_planes(MetricResultSet& scores) const {
-    std::vector<std::string> shown_planes;
-    for (const std::string& key : scores.keys()) {
-        if (const MetricDefinition* metric = find_metric(key); metric != nullptr && metric->is_plane() && metric_shown(key)) {
-            shown_planes.push_back(key);
-        }
-    }
-    drop_planes_not_in(scores, shown_planes);
 }
 
 QString MainWindow::scores_detail(const ComparisonResult& result) const {
@@ -1289,7 +1279,7 @@ void MainWindow::notify_run_end(const std::set<const RowData*>& not_started) {
     }
     const NotifiedRun run = notified_run(
         run_book_, [this](const RowData* row_data) { return row_index_of(row_data).has_value(); },
-        [this](const RowData& row_data) { return row_state(row_data); }, not_started, outcome, seconds,
+        [this](const RowData& row_data) { return metrics_.row_state(row_data); }, not_started, outcome, seconds,
         QFileInfo(shown_source_path()).fileName().toStdString(), settings_.metric_order);
     const NotificationPlan plan =
         plan_notification(settings_, run, QDateTime::currentDateTimeUtc().toString(Qt::ISODate).toStdString());

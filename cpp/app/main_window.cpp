@@ -843,7 +843,8 @@ void MainWindow::build_ui() {
         .export_button = *tab_export_button_,
         .settled =
             [this](const RowData& row_data, const std::vector<std::string>& failed) {
-                return settled_for_export(requested_metrics(row_data), reusable_metric_keys(row_data), failed);
+                return settled_for_export(metrics_.requested_metrics(row_data),
+                                          metrics_.reusable_metric_keys(row_data), failed);
             },
         .saved_facts = [this](const RowData& row_data,
                               const ComparisonResult& shown) { return saved_facts(row_data, shown); },
@@ -1475,7 +1476,8 @@ void MainWindow::build_test_table() {
     QMap<int, bool> checkable;
     for (const MetricColumn& item : metric_columns()) {
         if (!metric_definition(item.key).is_plane()) {  // a plane comes with its metric's tick
-            checkable.insert(item.column, default_metric_ticked(item.column));
+            checkable.insert(item.column,
+                             default_metric_ticked(default_options_, default_extra_metric_keys_, item.column));
         }
     }
     metric_header_ = new CheckableHeaderView(checkable, distorted_table_);

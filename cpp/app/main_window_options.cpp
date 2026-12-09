@@ -119,11 +119,13 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     };
     options_panel_->scale_algo_combo->setEnabled(any_row_can_change(PanelField::scale_algorithm));
     options_panel_->scale_direction_combo->setEnabled(any_row_can_change(PanelField::scale_direction));
-    const std::vector<std::string> requested = first != nullptr ? requested_metrics(*first) : std::vector<std::string>();
+    const std::vector<std::string> requested =
+        first != nullptr ? metrics_.requested_metrics(*first) : std::vector<std::string>();
     for (const MetricColumn& metric : metric_columns()) {
-        metric_header_->set_checked(metric.column, first != nullptr ? std::find(requested.begin(), requested.end(),
-                                                                                metric.key) != requested.end()
-                                                                    : default_metric_ticked(metric.column));
+        metric_header_->set_checked(
+            metric.column, first != nullptr
+                               ? std::find(requested.begin(), requested.end(), metric.key) != requested.end()
+                               : default_metric_ticked(default_options_, default_extra_metric_keys_, metric.column));
     }
     std::vector<CvvdpSettings> displays;
     bool automatic = !panel_target_rows_.empty();

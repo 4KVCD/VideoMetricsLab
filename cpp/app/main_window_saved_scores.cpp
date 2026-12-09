@@ -51,7 +51,7 @@ AnalysisRequest MainWindow::analysis_request_of(const RowData& row_data, bool wi
     // saves them (with_planes).
     const VideoInfo source = rows_.reference().value_or(VideoInfo{});
     const VideoInfo distorted = row_data.options.resample_test ? source : row_data.video_info.value_or(VideoInfo{});
-    const std::vector<std::string> keys = requested_metrics(row_data);
+    const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
     return analysis_request(row_data.options, with_their_planes ? with_planes(keys) : keys,
                             automatic_perceptual_backends, row_data.cvvdp, source, distorted);
 }
@@ -64,7 +64,7 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
     // by the run that made it if not before.
     auto facts = std::make_shared<RunFacts>();
     facts->settings = VideoSettings{shown.source_info,           shown.distorted_info,          row_data.options,
-                                    requested_metrics(row_data), automatic_perceptual_backends, row_data.cvvdp};
+                                    metrics_.requested_metrics(row_data), automatic_perceptual_backends, row_data.cvvdp};
     for (const std::string& key : facts->settings.metrics) {
         facts->metrics.emplace_back(key, shown.has_metric(key) ? MetricOutcome{metric_saved, ""}
                                                                : MetricOutcome{metric_not_run, "no saved score", "no_saved_score"});
@@ -302,7 +302,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // Its planes as a run's: saved with their metrics, shown only where their
     // columns are (PSNR Y and SSIM Y beside PSNR and SSIM otherwise, and a
     // VMAF Y never asked for).
-    drop_hidden_planes(run->result.metric_results);
+    metrics_.drop_hidden_planes(run->result.metric_results);
     // They answer the row's request as it is now (its token): its videos as
     // read and chosen now. Saved scores keep fewer details (the lead-in the
     // frame counts follow from, the container the export names), a result
@@ -348,7 +348,7 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     run->from_saved_scores = true;
     row_data.completed_run = std::move(run);
     refresh_length_note();  // scored already: compared
-    row_data.analysis_status = has_requested_results(row_data) ? std::optional(RowState::cached) : std::nullopt;
+    row_data.analysis_status = metrics_.has_requested_results(row_data) ? std::optional(RowState::cached) : std::nullopt;
     row_data.status_detail =
         scores_detail(row_data.completed_run->result) +
         app::tr("\nLoaded from a previous run (matching files and calculation settings) -- right-click to "
@@ -470,7 +470,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     for (const int row : rows) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.analysis_status.reset();
-        drop_metric_results(row, requested_metrics(row_data));
+        drop_metric_results(row, metrics_.requested_metrics(row_data));
         row_data.status_detail.clear();
         if (forget_saved && rows_.reference()) {
             file_writes_->submit(QStringLiteral("clear cached result for %1").arg(name_of(row_data.path)),
@@ -483,7 +483,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
             // range) would answer them again (load_result).
             const ComparisonRecipe recipe = analysis_request_of(row_data).recipe;
             if (recipe.crop_mode == CropMode::source_only || recipe.range_start > 0 || recipe.range_end > 0) {
-                const std::vector<std::string> keys = requested_metrics(row_data);
+                const std::vector<std::string> keys = metrics_.requested_metrics(row_data);
                 row_data.forgotten_metrics[recipe.identity().dump()].insert(keys.begin(), keys.end());
             }
         }

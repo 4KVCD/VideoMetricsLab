@@ -115,7 +115,7 @@ ComparisonList MainWindow::list_of_rows() const {
         // shown again: the command line would calculate it, though the
         // window does not (the Specialized metrics are ticked and hidden at
         // first).
-        std::erase_if(entry.metrics, [this](const std::string& key) { return !metric_shown(key); });
+        std::erase_if(entry.metrics, [this](const std::string& key) { return !metrics_.metric_shown(key); });
         list.entries.push_back(std::move(entry));
     }
     make_paths_absolute(list);

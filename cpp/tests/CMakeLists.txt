@@ -180,6 +180,7 @@ if(TARGET vml_app)
         app/resolved_paths_test.cpp
         app/row_additions_test.cpp
         app/rows_model_test.cpp
+        app/row_metrics_test.cpp
         app/progress_panel_test.cpp
         app/run_badge_test.cpp
         app/saved_lookups_test.cpp

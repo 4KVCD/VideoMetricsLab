@@ -47,6 +47,7 @@
 #include "saved_results_panel.h"
 #include "theme.h"
 #include "row_additions.h"
+#include "row_metrics.h"
 #include "row_state.h"
 #include "rows_model.h"
 #include "saved_lookups.h"
@@ -465,7 +466,6 @@ private:
     // A row's detail for its scores: how many frames were scored, and which
     // metrics ("{count} scored frames; metrics: VMAF, PSNR").
     QString scores_detail(const ComparisonResult& result) const;
-    RowState row_state(const RowData& row_data) const;
     void refresh_row_state(int row);
     void set_row_black_bars(int row, bool probe_failed = false);
     // The Scaling cell: its short tag, the full explanation for its
@@ -624,22 +624,8 @@ private:
     void apply_best_worst();
 
     // ----------------------------------------------------------- the metrics
-    bool default_metric_ticked(int column) const;
-    static bool metric_enabled(const VmafOptions& options, int column);
-    static void set_metric_option(VmafOptions& options, int column, bool checked);
-    static std::vector<std::string> selected_metrics(const RowData& row_data);
-    std::vector<std::string> requested_metrics(const RowData& row_data) const;
     // The facts of `row_data`'s saved scores, shown as `shown`.
     std::shared_ptr<const RunFacts> saved_facts(const RowData& row_data, const ComparisonResult& shown) const;
-    std::optional<QString> metric_unavailable_reason(const RowData& row_data, const std::string& key) const;
-    static bool row_metric_enabled(const RowData& row_data, int column);
-    // Whether `key`'s column is shown: not hidden with Add/remove metrics,
-    // and for a plane, the planes shown and its metric too.
-    bool metric_shown(std::string_view key) const;
-    // Takes out of `scores` the planes whose columns are not shown (the
-    // planes are saved with their metrics), as a row shows them: a run's
-    // result, and saved scores found for a row.
-    void drop_hidden_planes(MetricResultSet& scores) const;
     void apply_metric_visibility();
     void show_metric_route_rows();
     // Add/remove metrics' panel (MetricsPanel), its top left at `top_left`,
@@ -794,16 +780,7 @@ private:
     void restart_for_dev();
     void next_fake_state();
 
-    // ------------------------------------------------------------ the scores
-    std::vector<std::string> reusable_metric_keys(const RowData& row_data) const;
-    MetricResultSet kept_saved_scores(const RowData& row_data) const;
-    bool has_requested_results(const RowData& row_data) const;
-    static bool backend_matches(const RowData& row_data, const std::string& key, const MetricProvenance& provenance);
-    static QString other_scale_note();
-    static std::optional<VshipBuild> other_vship_build(const RowData& row_data, const MetricProvenance& provenance);
-    static std::optional<double> score_of(CompletedRun& run, int column);
-    static QString identical_frames_note(CompletedRun& run, int column);
-    QString cvvdp_note(const RowData& row_data) const;
+    // --------------------------------------------------- the black bars' cell
     static QString crop_detail(const QString& label, const VideoInfo& info, const std::optional<CropBox>& crop);
 
     // ---------------------------------------------------- the run (main_window_run.cpp)
@@ -1001,6 +978,8 @@ private:
     VmafOptions settings_options_;
     std::set<std::string> default_extra_metric_keys_;
     std::set<std::string> hidden_metrics_;
+    // The rules of the rows' metrics, over rows_, hidden_metrics_ and settings_.
+    RowMetrics metrics_{rows_, hidden_metrics_, settings_};
 
     // The Options panel, the rows it edits (the selected ones, top to
     // bottom), and the GPUs found here, which it offers.
