@@ -112,6 +112,7 @@ class GraphPanel;
 class WorstFramesTab;
 class Notifier;
 class OptionsPanel;
+enum class PanelField;  // panel_field.h
 class QuietTabWidget;
 namespace dev {
 enum class Command;  // dev_tools.h
@@ -677,7 +678,12 @@ private:
     // ------------------------------------- the Options panel (main_window_options.cpp)
     void write_panel_options(const VmafOptions& options);
     VmafOptions read_panel_options() const;
-    void on_panel_field_edited(const QString& field);
+    void on_panel_field_edited(PanelField field);
+    // on_panel_field_edited's steps.
+    void remember_panel_choice(PanelField field, const VmafOptions& panel);
+    std::vector<int> apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps);
+    std::vector<int> switch_range_unit_of_rows(bool to_frames, double reference_fps);
+    void forget_scores_decided_by(PanelField field, const std::vector<int>& changed);
     void on_model_changed(int index);
     void on_scale_direction_combo_changed(int index);
     // `row_data` as a comparison list entry, for the variant builders

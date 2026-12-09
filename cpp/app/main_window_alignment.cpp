@@ -105,7 +105,7 @@ void MainWindow::start_alignment_checks() {
         }
         // Checked around another place (a lead typed as a time, changed or cleared, or frames typed for it):
         // the range it set goes with it, and it is checked again where asked. The leads are the field's as
-        // edited (on_panel_field_edited): a new time clears them for lining up to find; frames typed stay.
+        // edited (apply_field): a new time clears them for lining up to find; frames typed stay.
         const std::optional<long long> center =
             rows_.reference() ? row_data->options.lead_center(rows_.reference()->fps) : std::nullopt;
         if (alignment && alignment->center != center) {

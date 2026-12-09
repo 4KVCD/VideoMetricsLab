@@ -959,7 +959,7 @@ void MainWindow::build_ui() {
     options_panel_ = new OptionsPanel(detected_gpu_vendors_);
     show_metric_route_rows();
     connect(options_panel_, &OptionsPanel::field_edited, this,
-            [this](const QString& field) { on_panel_field_edited(field); });
+            [this](PanelField field) { on_panel_field_edited(field); });
     connect(options_panel_, &OptionsPanel::model_chosen, this, [this](int index) { on_model_changed(index); });
     connect(options_panel_, &OptionsPanel::cvvdp_preset_chosen, this,
             [this](int index) { on_cvvdp_preset_chosen(index); });

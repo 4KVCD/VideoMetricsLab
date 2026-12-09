@@ -18,9 +18,11 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
 #include <utility>
 
 #include "options_panel.h"
+#include "panel_field.h"
 #include "widgets.h"
 #include "vml/cvvdp.h"
 #include "vml/options.h"
@@ -119,6 +121,23 @@ TEST(OptionsPanel, ARangeOfTimeIsShownAndReadToTheMillisecond) {
     EXPECT_EQ(read.compared_range(), (ComparedRange{62, 90, false}));
 }
 
+// An end typed with several videos selected is copied alone (apply_field):
+// each video keeps its own start, and one with a range of frames takes the
+// whole range shown, in time.
+TEST(OptionsPanel, ATypedRangeEndKeepsEachVideosStart) {
+    VmafOptions panel;  // the first video's start, and the end typed
+    panel.set_time_range(4000, 9500);
+    VmafOptions seconds;
+    seconds.set_time_range(2000, 8000);
+    EXPECT_TRUE(apply_field(PanelField::range_end, panel, seconds, 24.0));
+    EXPECT_EQ(seconds.compared_range(), (ComparedRange{2000, 9500, false, true}));
+    VmafOptions frames;
+    frames.set_compared_range({10, 50, true});
+    EXPECT_TRUE(apply_field(PanelField::range_end, panel, frames, 24.0));
+    EXPECT_EQ(frames.compared_range(), panel.compared_range());
+    EXPECT_FALSE(apply_field(PanelField::range_end, panel, frames, 24.0));  // nothing left to change
+}
+
 // A Lead's minutes after hours are 00 to 59, as the time is read: the box
 // took "1:75:30", which then read as no time and cleared the row's lead.
 // A time that does not read is not applied at all.
@@ -146,7 +165,7 @@ TEST(OptionsPanel, ALeadTakesOnlyATimeThatReads) {
     lead->setModified(true);
     panel.commit_typed_values();
     ASSERT_EQ(edited.count(), 1);
-    EXPECT_EQ(edited.front().front().toString(), QStringLiteral("test_lead_frames"));
+    EXPECT_EQ(edited.front().front().value<PanelField>(), PanelField::test_lead_frames);
     EXPECT_DOUBLE_EQ(panel.read_options().test_lead_near, 3930.0);
 }
 
@@ -164,15 +183,16 @@ TEST(OptionsPanel, ManualCropsAreShownAndReadBack) {
     EXPECT_EQ(read.crop_mode, CropMode::manual);
     EXPECT_EQ(read.manual_source_crop, (CropEdges{22, 22, 0, 0}));
     EXPECT_EQ(read.manual_test_crop, CropEdges{});
-    QString edited;
-    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](const QString& field) { edited = field; });
+    std::optional<PanelField> edited;
+    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited = field; });
     panel.test_crop_spins[2]->setValue(3);  // left
     read = panel.read_options();
     EXPECT_EQ(read.manual_test_crop, (CropEdges{0, 0, 4, 0}));
     // The box names itself: with several rows selected, only that edge is
     // copied to each, whatever their other crops.
-    const std::optional<ManualCropBox> box = manual_crop_box_of(edited);
-    ASSERT_TRUE(box.has_value()) << edited.toStdString();
+    ASSERT_EQ(edited, PanelField::manual_test_left);
+    const std::optional<ManualCropBox> box = manual_crop_box_of(*edited);
+    ASSERT_TRUE(box.has_value());
     VmafOptions other;
     other.manual_test_crop = {8, 8, 0, 0};
     box->in(other) = box->in(read);
@@ -197,10 +217,10 @@ TEST(OptionsPanel, EachMetricWithAGpuRouteHasItsOwnRow) {
     EXPECT_FALSE(read.cambi_on_gpu);
     EXPECT_TRUE(read.ciede2000_on_gpu);
     EXPECT_TRUE(read.ms_ssim_on_gpu);
-    QString edited;
-    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](const QString& field) { edited = field; });
+    std::optional<PanelField> edited;
+    QObject::connect(&panel, &OptionsPanel::field_edited, [&edited](PanelField field) { edited = field; });
     panel.metric_route_combos[2]->setCurrentIndex(1);  // MS-SSIM: CPU
-    EXPECT_EQ(edited, QStringLiteral("ms_ssim_on_gpu"));
+    EXPECT_EQ(edited, PanelField::ms_ssim_on_gpu);
     EXPECT_FALSE(panel.read_options().ms_ssim_on_gpu);
 
     panel.show_metric_route_rows([](std::string_view key) { return key == "ms_ssim_yuv"; });

@@ -83,32 +83,6 @@ FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos) {
 
 namespace {
 
-// Manual's crop boxes in their columns' order, as their fields name them.
-const std::array<std::pair<const char*, int CropEdges::*>, 4> crop_edges{
-    {{"top", &CropEdges::top}, {"bottom", &CropEdges::bottom}, {"left", &CropEdges::left}, {"right", &CropEdges::right}}};
-
-QString manual_crop_field(bool source, std::size_t column) {
-    return QStringLiteral("manual_crop:%1:%2").arg(source ? "source" : "test", crop_edges[column].first);
-}
-
-}  // namespace
-
-std::optional<ManualCropBox> manual_crop_box_of(const QString& field) {
-    const QStringList parts = field.split(':');
-    if (parts.size() != 3 || parts[0] != "manual_crop" || (parts[1] != "source" && parts[1] != "test")) {
-        return std::nullopt;
-    }
-    for (const auto& [name, edge] : crop_edges) {
-        if (parts[2] == name) {
-            return ManualCropBox{parts[1] == "source" ? &VmafOptions::manual_source_crop : &VmafOptions::manual_test_crop,
-                                 edge};
-        }
-    }
-    return std::nullopt;
-}
-
-namespace {
-
 // The GPU decode dropdown's entries, in its order.
 #ifdef __APPLE__
 // A Mac decodes with its own media engine, whichever maker is asked.
@@ -291,7 +265,7 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
                             Qt::ToolTipRole);
     connect(crop_combo, &QComboBox::currentIndexChanged, this, [this] {
         show_manual_crop();
-        emit field_edited("crop_mode");
+        emit field_edited(PanelField::crop_mode);
     });
     form->addRow(app::tr("Black-bar handling:"), crop_combo);
     build_manual_crop(form);
@@ -303,17 +277,17 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_unit_combo->addItem(app::tr("Frames"));
     connect(range_unit_combo, &QComboBox::currentIndexChanged, this, [this] {
         show_range_unit();
-        emit field_edited("range_in_frames");
+        emit field_edited(PanelField::range_in_frames);
     });
     range_start_edit = new_seconds_edit();
     range_end_edit = new_seconds_edit();
     connect(range_start_edit, &QTimeEdit::timeChanged, this, [this] {
         show_range_unit();
-        emit field_edited("range_start");
+        emit field_edited(PanelField::range_start);
     });
     connect(range_end_edit, &QTimeEdit::timeChanged, this, [this] {
         show_range_unit();
-        emit field_edited("range_end");
+        emit field_edited(PanelField::range_end);
     });
     range_first_spin = new QSpinBox;
     range_first_spin->setRange(0, std::numeric_limits<int>::max());
@@ -323,8 +297,8 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     range_last_spin->setRange(-1, std::numeric_limits<int>::max());
     range_last_spin->setSpecialValueText(app::tr("End"));
     range_last_spin->setKeyboardTracking(false);
-    connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("range_start"); });
-    connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("range_end"); });
+    connect(range_first_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_start); });
+    connect(range_last_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::range_end); });
     // On one line where there is room; where there isn't, "to" and the end go
     // on to a second. Its four fields on one line were the widest thing on
     // the Videos tab, and made it wider than the window at its least width.
@@ -394,7 +368,8 @@ void OptionsPanel::build_preparation(QFormLayout* form) {
     for (const std::string_view name : scalers) {
         scale_algo_combo->addItem(qt_text(name));
     }
-    connect(scale_algo_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("scale_algorithm"); });
+    connect(scale_algo_combo, &QComboBox::currentIndexChanged, this,
+            [this] { emit field_edited(PanelField::scale_algorithm); });
     form->addRow(app::tr("Scaling algorithm:"), scale_algo_combo);
 
     scale_direction_combo = new QComboBox;
@@ -466,7 +441,7 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     for (const ModelChoice& choice : v1_model_choices()) {
         model_v1_combo->addItem(app::tr(choice.name));
     }
-    connect(model_v1_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("model_v1"); });
+    connect(model_v1_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited(PanelField::model_v1); });
     model_v1_combo->setToolTip(
         app::tr("The VMAF v1 column's model (Netflix's bundled VMAF v1 models). Auto picks the 1080p model at three "
                 "screen heights, or the 4K model at one and a half for 4K comparisons, as for VMAF v0.6.1."));
@@ -475,7 +450,8 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     for (const ModelChoice& choice : hdr_model_choices()) {
         model_hdr_combo->addItem(app::tr(choice.name));
     }
-    connect(model_hdr_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("model_hdr"); });
+    connect(model_hdr_combo, &QComboBox::currentIndexChanged, this,
+            [this] { emit field_edited(PanelField::model_hdr); });
     model_hdr_combo->setToolTip(
         app::tr("The HDR VMAF column's model (Netflix's bundled HDR VMAF models). Auto picks the 1080p model at three "
                 "screen heights, or the 4K model at one and a half for 4K comparisons, as for VMAF v0.6.1. PQ (HDR10) "
@@ -486,7 +462,7 @@ void OptionsPanel::build_metric_settings(QFormLayout* form) {
     subsample_spin->setRange(subsample_range.min, subsample_range.max);
     subsample_spin->setValue(subsample_range.start);
     subsample_spin->setKeyboardTracking(false);  // as the range: not at every digit typed
-    connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("n_subsample"); });
+    connect(subsample_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_subsample); });
     form->addRow(app::tr("libvmaf frame subsample:"), subsample_spin);
     subsample_spin->setToolTip(
         app::tr("1 = every frame. Applies to VMAF, PSNR and SSIM. XPSNR is computed every frame; combined runs retain "
@@ -595,8 +571,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     }
 #endif
     connect(gpu_checkbox, &QCheckBox::toggled, gpu_vendor_combo, &QWidget::setEnabled);
-    connect(gpu_checkbox, &QCheckBox::toggled, this, [this] { emit field_edited("gpu"); });
-    connect(gpu_vendor_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("gpu"); });
+    connect(gpu_checkbox, &QCheckBox::toggled, this, [this] { emit field_edited(PanelField::gpu); });
+    connect(gpu_vendor_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited(PanelField::gpu); });
     auto* gpu_row = new QHBoxLayout;
     gpu_row->addWidget(gpu_checkbox);
     gpu_row->addWidget(gpu_vendor_combo);
@@ -629,7 +605,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
         "on the CPU instead. HDR VMAF follows this choice too: its features on the GPU, its pictures converted on the "
         "GPU where it can (else on the CPU)."));
 #endif
-    connect(vmaf_backend_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("vmaf_on_gpu"); });
+    connect(vmaf_backend_combo, &QComboBox::currentIndexChanged, this,
+            [this] { emit field_edited(PanelField::vmaf_on_gpu); });
     form->addRow(app::tr("VMAF compute:"), vmaf_backend_combo);
     build_metric_routes(form);
 
@@ -651,7 +628,8 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
         "scores differ slightly and are saved apart: switching shows those saved, or calculates them on the next run. "
         "If GPU fails, Vship Vulkan calculates them instead. Without a GPU the chosen Vship can use, or if it fails "
         "too, SSIMULACRA2 and Butteraugli are calculated on the CPU, and CVVDP is not available."));
-    connect(vship_build_combo, &QComboBox::currentIndexChanged, this, [this] { emit field_edited("vship_build"); });
+    connect(vship_build_combo, &QComboBox::currentIndexChanged, this,
+            [this] { emit field_edited(PanelField::vship_build); });
     form->addRow(app::tr("Vship compute:"), vship_build_combo);
     form->setRowVisible(vship_build_combo, vship_build_bundled(VshipBuild::stock));
     QStringList names;
@@ -675,7 +653,7 @@ void OptionsPanel::build_performance(QFormLayout* form, const std::vector<GpuVen
     threads_spin->setValue(threads_range.start);  // 0: Auto
     threads_spin->setSpecialValueText(app::tr("Auto"));
     threads_spin->setKeyboardTracking(false);
-    connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited("n_threads"); });
+    connect(threads_spin, &QSpinBox::valueChanged, this, [this] { emit field_edited(PanelField::n_threads); });
     form->addRow(app::tr("libvmaf threads:"), threads_spin);
     threads_spin->setToolTip(
         app::tr("Controls VMAF, PSNR and SSIM extraction in libvmaf, not XPSNR or video decoding.\n\nAuto uses every "
@@ -752,7 +730,7 @@ void OptionsPanel::commit_lead(QLineEdit* edit) {
         return;
     }
     edit->setModified(false);
-    emit field_edited(edit == source_lead_spin ? "source_lead_frames" : "test_lead_frames");
+    emit field_edited(edit == source_lead_spin ? PanelField::source_lead_frames : PanelField::test_lead_frames);
 }
 
 void OptionsPanel::show_options(const VmafOptions& options, const std::vector<VmafOptions>& selected) {
@@ -866,10 +844,8 @@ void OptionsPanel::build_metric_routes(QFormLayout* form) {
             combo->setEnabled(false);
             combo->setToolTip(app::tr("No GPU was found: it is calculated on the CPU."));
         }
-        const std::string_view field = metric_gpu_routes[i].field;
-        connect(combo, &QComboBox::currentIndexChanged, this, [this, field] {
-            emit field_edited(QString::fromLatin1(field.data(), static_cast<qsizetype>(field.size())));
-        });
+        connect(combo, &QComboBox::currentIndexChanged, this,
+                [this, field = metric_route_field(i)] { emit field_edited(field); });
         form->addRow(labels[i], combo);
         metric_route_combos[i] = combo;
     }

@@ -24,6 +24,7 @@
 #include "i18n.h"
 #include "main_window.h"
 #include "options_panel.h"
+#include "panel_field.h"
 #include "settings_panel.h"
 #include "widgets.h"
 #include "window_helpers.h"
@@ -45,9 +46,9 @@ namespace {
 // The Options panel's fields a row cannot change. A resolution test has its
 // own scaling algorithm and scales in no direction; a "Test both" row's
 // direction is what its name says.
-bool field_is_fixed_for(const RowData& row, const QString& field) {
-    return (field == "scale_algorithm" && row.options.resample_test) ||
-           (field == "scale_direction" && (row.options.resample_test || row.scale_direction_pinned));
+bool field_is_fixed_for(const RowData& row, PanelField field) {
+    return (field == PanelField::scale_algorithm && row.options.resample_test) ||
+           (field == PanelField::scale_direction && (row.options.resample_test || row.scale_direction_pinned));
 }
 
 }  // namespace
@@ -109,13 +110,13 @@ void MainWindow::write_panel_options(const VmafOptions& options) {
     // Each time the selection, its rows or the reference change, as each
     // of those shows the panel again.
     options_panel_->show_test_both(test_both_refusal());
-    const auto any_row_can_change = [this](const QString& field) {
+    const auto any_row_can_change = [this](PanelField field) {
         return panel_target_rows_.empty() || std::any_of(panel_target_rows_.begin(), panel_target_rows_.end(), [&](int row) {
                    return !field_is_fixed_for(*rows_[static_cast<std::size_t>(row)], field);
                });
     };
-    options_panel_->scale_algo_combo->setEnabled(any_row_can_change("scale_algorithm"));
-    options_panel_->scale_direction_combo->setEnabled(any_row_can_change("scale_direction"));
+    options_panel_->scale_algo_combo->setEnabled(any_row_can_change(PanelField::scale_algorithm));
+    options_panel_->scale_direction_combo->setEnabled(any_row_can_change(PanelField::scale_direction));
     const std::vector<std::string> requested = first != nullptr ? requested_metrics(*first) : std::vector<std::string>();
     for (const MetricColumn& metric : metric_columns()) {
         metric_header_->set_checked(metric.column, first != nullptr ? std::find(requested.begin(), requested.end(),
@@ -175,203 +176,121 @@ VmafOptions MainWindow::read_panel_options() const {
     return options;
 }
 
-void MainWindow::on_panel_field_edited(const QString& field) {
-    // Applies one edited control to the selected rows. Only that field:
-    // copying the whole panel over a mixed multi-row selection would copy the
-    // first selected row's other values over all the others. Nothing during a
-    // run, which owns these settings: a box being typed in commits its value
-    // when the panel is disabled.
+void MainWindow::on_panel_field_edited(PanelField field) {
+    // Applies one edited control to the selected rows (apply_field: only that
+    // field). Nothing during a run, which owns these settings: a box being
+    // typed in commits its value when the panel is disabled.
     if (syncing_panel_ || run_active_) {
         return;
     }
     const VmafOptions panel = read_panel_options();
     const double reference_fps = rows_.reference() ? rows_.reference()->fps : 0.0;
-    // Copies the field from the panel into `target`; whether it changed.
-    const auto apply = [&panel, &field, reference_fps](VmafOptions& target) {
-        const VmafOptions before = target;
-        if (field == "gpu") {
-            target.gpu_decode = panel.gpu_decode;
-            target.gpu_vendor = panel.gpu_vendor;
-        } else if (field == "model") {
-            target.model = panel.model;
-            target.model_choice = panel.model_choice;
-            target.custom_model_path = panel.custom_model_path;
-        } else if (field == "model_v1") {
-            target.model_v1 = panel.model_v1;
-            target.model_choice_v1 = panel.model_choice_v1;
-        } else if (field == "model_hdr") {
-            target.model_hdr = panel.model_hdr;
-            target.model_choice_hdr = panel.model_choice_hdr;
-        } else if (field == "crop_mode") {
-            target.crop_mode = panel.crop_mode;
-        } else if (const std::optional<ManualCropBox> box = manual_crop_box_of(field)) {
-            box->in(target) = box->in(panel);
-        } else if (field == "range_in_frames") {
-            // Rows: switched in the loop below (switch_range_unit), each its
-            // own range. Nothing else holds a range (new rows have none).
-        } else if (field == "range_start" || field == "range_end") {
-            if (target.range_in_frames != panel.range_in_frames) {
-                // A row of the selection in the other unit: the whole range shown.
-                target.range_in_frames = panel.range_in_frames;
-                target.range_in_milliseconds = panel.range_in_milliseconds;
-                target.range_start = panel.range_start;
-                target.range_end = panel.range_end;
-            } else if (!panel.range_in_frames) {
-                // Times: the one edited, in milliseconds, and the row's other
-                // as it was (whole seconds, or milliseconds).
-                long long start = target.range_time_ms(target.range_start);
-                long long end = target.range_time_ms(target.range_end);
-                (field == "range_start" ? start : end) =
-                    panel.range_time_ms(field == "range_start" ? panel.range_start : panel.range_end);
-                // A range in milliseconds (switched from frames) becomes whole seconds only where they hold the
-                // same frames; whole seconds typed stay whole seconds, as the command line's --range takes them.
-                if (target.range_in_milliseconds) {
-                    target.set_compared_range(time_range_at(start, end, reference_fps));
-                } else {
-                    target.set_time_range(start, end);
-                }
-            } else if (field == "range_start") {
-                target.range_start = panel.range_start;
-            } else {
-                target.range_end = panel.range_end;
-            }
-        } else if (field == "source_lead_frames" || field == "test_lead_frames") {
-            // One side's lead, in frames or as a time. A time is where the test starts, roughly: lining up
-            // finds both leads from it, so it clears the other side's; the same time typed again keeps the
-            // frames found for it.
-            const bool source = field == "source_lead_frames";
-            long long& frames = source ? target.source_lead_frames : target.test_lead_frames;
-            double& near = source ? target.source_lead_near : target.test_lead_near;
-            const long long panel_frames = source ? panel.source_lead_frames : panel.test_lead_frames;
-            const double panel_near = source ? panel.source_lead_near : panel.test_lead_near;
-            if (target.resample_test) {
-                frames = 0;
-                near = 0.0;
-            } else if (panel_near > 0) {
-                if (panel_near != near) {
-                    target.source_lead_frames = 0;
-                    target.test_lead_frames = 0;
-                }
-                (source ? target.test_lead_near : target.source_lead_near) = 0.0;
-                near = panel_near;
-            } else {
-                frames = panel_frames;
-                near = 0.0;
-            }
-        } else if (field == "scale_algorithm") {
-            target.scale_algorithm = panel.scale_algorithm;
-        } else if (field == "scale_direction") {
-            target.scale_direction = panel.scale_direction;
-        } else if (field == "n_subsample") {
-            target.n_subsample = panel.n_subsample;
-        } else if (field == "n_threads") {
-            target.n_threads = panel.n_threads;
-        } else if (field == "vmaf_on_gpu") {
-            target.vmaf_on_gpu = panel.vmaf_on_gpu;
-        } else if (field == "vship_build") {
-            target.vship_build = panel.vship_build;
-        }
-        for (const MetricGpuRoute& route : metric_gpu_routes) {
-            if (field.toStdString() == route.field) {
-                target.*route.on_gpu = panel.*route.on_gpu;
-            }
-        }
-        return !(target == before);
-    };
     // New rows start with the choices last made here, so that several similar
-    // files need not each be set up from scratch; but not black bars or the
-    // range: they describe one pair's pictures and timing, and another video
-    // added later, even for another reference, would be cut by them unseen
-    // (issue #22).
-    const bool black_bars = field == "crop_mode" || manual_crop_box_of(field).has_value();
-    const bool range = field == "range_in_frames" || field == "range_start" || field == "range_end" ||
-                       field == "source_lead_frames" || field == "test_lead_frames";
-    if (!black_bars && !range) {
-        apply(default_options_);
+    // files need not each be set up from scratch; but not what describes one
+    // pair alone.
+    if (!describes_one_pair(field)) {
+        apply_field(field, panel, default_options_, reference_fps);
     }
-    if (field == "vmaf_on_gpu") {
-        // The last choice is what the next session starts with.
-        settings_.default_vmaf_on_gpu = panel.vmaf_on_gpu;
-        settings_changed();
-    }
-    const bool metric_route = std::ranges::any_of(
-        metric_gpu_routes, [&field](const MetricGpuRoute& route) { return field.toStdString() == route.field; });
-    if (metric_route) {  // as VMAF's: the next session starts with the last choice
-        settings_.default_cambi_on_gpu = panel.cambi_on_gpu;
-        settings_.default_ciede2000_on_gpu = panel.ciede2000_on_gpu;
-        settings_.default_ms_ssim_on_gpu = panel.ms_ssim_on_gpu;
-        settings_changed();
-    }
-    if (field == "vship_build" && !vship_probe_ready(panel.vship_build)) {
+    remember_panel_choice(field, panel);
+    if (field == PanelField::vship_build && !vship_probe_ready(panel.vship_build)) {
         // Its GPU check, for the rows to say what it can calculate: a build
         // other than the default is checked only when a row chooses it.
         (void)QtConcurrent::run([build = panel.vship_build] { detect_vship_device(build, gpu_probes_token()); });
     }
-    // Which GPU and how many threads change how a comparison is made, not what
-    // it is (the recipe's identity): its scores stay.
-    const bool execution_only =
-        field == "gpu" || field == "n_threads" || field == "vmaf_on_gpu" || metric_route;
-    std::vector<int> applied;
+    const bool unit_switched = field == PanelField::range_in_frames;
+    const std::vector<int> applied = unit_switched ? switch_range_unit_of_rows(panel.range_in_frames, reference_fps)
+                                                   : apply_field_to_rows(field, panel, reference_fps);
     bool filled = false;
-    // Another unit for the range: the same part of the videos in it, at the
-    // reference's frame rate, or the range as it was typed where it is
-    // switched back with no edit; the panel then shows it.
-    const bool unit_switched = field == "range_in_frames";
-    for (const int row : panel_target_rows_) {
-        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-        if (unit_switched) {
-            const ComparedRange current = row_data.options.compared_range();
-            if (field_is_fixed_for(row_data, field) || current.in_frames == panel.range_in_frames) {
-                continue;
-            }
-            row_data.options.set_compared_range(switch_range_unit(
-                current, row_data.range_before_unit_switch, panel.range_in_frames, reference_fps));
-            row_data.range_before_unit_switch = current;
-            if (!(row_data.options.compared_range() == current)) {
-                applied.push_back(row);
-            }
-            continue;
+    if (field == PanelField::crop_mode) {
+        // Manual chosen: the boxes each row's last run cut, to start from.
+        for (const int row : applied) {
+            filled = fill_manual_crops(*rows_[static_cast<std::size_t>(row)]) || filled;
         }
-        if (!field_is_fixed_for(row_data, field) && apply(row_data.options)) {
-            applied.push_back(row);
-            if (field == "crop_mode") {
-                filled = fill_manual_crops(row_data) || filled;
-            }
-        }
-    }
-    if (field == "crop_mode") {
         detect_bars_ahead();  // Black bars turned to Auto
     }
-    // A lead as a time clears the other side's: the panel shows it.
-    const bool lead = field == "source_lead_frames" || field == "test_lead_frames";
+    // Shown again where the rows now hold more than the edit: the crops
+    // filled in, the range in its new unit, or the other side's lead cleared
+    // by a lead as a time.
+    const bool lead = field == PanelField::source_lead_frames || field == PanelField::test_lead_frames;
     if (!panel_target_rows_.empty() && (filled || unit_switched || lead)) {
         write_panel_options(rows_[static_cast<std::size_t>(panel_target_rows_.front())]->options);
     }
-    const std::vector<int> changed = execution_only ? std::vector<int>() : applied;
-    if (field == "model" || field == "model_v1" || field == "model_hdr" || field == "vship_build") {
-        // A model decides its own VMAF column's score only, and the Vship
-        // build Vship's metrics' scores: the rest stay.
-        const std::vector<std::string> decided = field == "model"       ? std::vector<std::string>{"vmaf"}
-                                                 : field == "model_v1"  ? std::vector<std::string>{"vmaf_v1"}
-                                                 : field == "model_hdr" ? std::vector<std::string>{"vmaf_hdr"}
-                                                 : std::vector<std::string>{"ssimulacra2", "butteraugli", "cvvdp"};
-        std::vector<int> without_scores;
-        for (const int row : changed) {
-            if (rows_[static_cast<std::size_t>(row)]->completed_run) {
-                drop_metric_results(row, decided);
-            } else {
-                without_scores.push_back(row);
-            }
-        }
-        invalidate_completed_results(without_scores);
-    } else {
-        invalidate_completed_results(changed);
-    }
+    const std::vector<int> changed = execution_only(field) ? std::vector<int>() : applied;
+    forget_scores_decided_by(field, changed);
     for (const int row : applied) {
         set_row_black_bars(row);
     }
     reload_saved_scores(changed);
     refresh_length_note();  // a range set or cleared
+}
+
+void MainWindow::remember_panel_choice(PanelField field, const VmafOptions& panel) {
+    // VMAF's GPU/CPU choice, and the other metrics' own: the next session
+    // starts with the last choice.
+    if (field == PanelField::vmaf_on_gpu) {
+        settings_.default_vmaf_on_gpu = panel.vmaf_on_gpu;
+        settings_changed();
+    }
+    if (metric_route_of(field) != nullptr) {
+        settings_.default_cambi_on_gpu = panel.cambi_on_gpu;
+        settings_.default_ciede2000_on_gpu = panel.ciede2000_on_gpu;
+        settings_.default_ms_ssim_on_gpu = panel.ms_ssim_on_gpu;
+        settings_changed();
+    }
+}
+
+std::vector<int> MainWindow::apply_field_to_rows(PanelField field, const VmafOptions& panel, double reference_fps) {
+    // The selected rows `field` changed, where a row can change it.
+    std::vector<int> applied;
+    for (const int row : panel_target_rows_) {
+        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        if (!field_is_fixed_for(row_data, field) && apply_field(field, panel, row_data.options, reference_fps)) {
+            applied.push_back(row);
+        }
+    }
+    return applied;
+}
+
+std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double reference_fps) {
+    // Another unit for the selected rows' ranges: the same part of the videos
+    // in it, at the reference's frame rate, or the range as it was typed
+    // where it is switched back with no edit; the panel then shows it.
+    // Returns the rows whose range changed.
+    std::vector<int> applied;
+    for (const int row : panel_target_rows_) {
+        RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        const ComparedRange current = row_data.options.compared_range();
+        if (field_is_fixed_for(row_data, PanelField::range_in_frames) || current.in_frames == to_frames) {
+            continue;
+        }
+        row_data.options.set_compared_range(
+            switch_range_unit(current, row_data.range_before_unit_switch, to_frames, reference_fps));
+        row_data.range_before_unit_switch = current;
+        if (!(row_data.options.compared_range() == current)) {
+            applied.push_back(row);
+        }
+    }
+    return applied;
+}
+
+void MainWindow::forget_scores_decided_by(PanelField field, const std::vector<int>& changed) {
+    // The `changed` rows' scores made with what `field` was. A model decides
+    // its own VMAF column's score only, and the Vship build Vship's metrics'
+    // scores: the rest stay.
+    const std::optional<std::vector<std::string>> decided = decided_metrics(field);
+    if (!decided) {
+        invalidate_completed_results(changed);
+        return;
+    }
+    std::vector<int> without_scores;
+    for (const int row : changed) {
+        if (rows_[static_cast<std::size_t>(row)]->completed_run) {
+            drop_metric_results(row, *decided);
+        } else {
+            without_scores.push_back(row);
+        }
+    }
+    invalidate_completed_results(without_scores);
 }
 
 void MainWindow::on_model_changed(int index) {
@@ -399,7 +318,7 @@ void MainWindow::on_model_changed(int index) {
         }
         options_panel_->custom_model_path = path.toStdString();
     }
-    on_panel_field_edited("model");
+    on_panel_field_edited(PanelField::model);
 }
 
 void MainWindow::on_scale_direction_combo_changed(int index) {
@@ -418,7 +337,7 @@ void MainWindow::on_scale_direction_combo_changed(int index) {
         }
         return;
     }
-    on_panel_field_edited("scale_direction");
+    on_panel_field_edited(PanelField::scale_direction);
     // The row the other way is another one now: "Test both" may add it.
     options_panel_->show_test_both(test_both_refusal());
 }

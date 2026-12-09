@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "panel_field.h"
 #include "vml/cvvdp.h"
 #include "vml/model_select.h"
 #include "vml/options.h"
@@ -54,20 +55,6 @@ struct FilmGrainControl {
     QString tooltip;
 };
 FilmGrainControl film_grain_control(const std::vector<FilmGrainVideo>& videos);
-
-// One of Manual's eight crop boxes: a video's crops and one edge of them.
-// Each box reports its own field ("manual_crop:test:left"), so that an edit
-// made with several rows selected changes that edge only, not the other
-// seven crops, which the rows may not share.
-struct ManualCropBox {
-    CropEdges VmafOptions::*video;
-    int CropEdges::*edge;
-
-    int& in(VmafOptions& options) const { return (options.*video).*edge; }
-    int in(const VmafOptions& options) const { return (options.*video).*edge; }
-};
-// The box a field_edited field names; nothing for another field.
-std::optional<ManualCropBox> manual_crop_box_of(const QString& field);
 
 class OptionsPanel : public QGroupBox {
     Q_OBJECT
@@ -171,9 +158,9 @@ public:
     QSpinBox* threads_spin = nullptr;
 
 signals:
-    // A control was edited: the name of the VmafOptions field it sets ("gpu"
-    // for the decode box and the vendor, "model_v1", "crop_mode"...).
-    void field_edited(const QString& field);
+    // A control was edited: the VmafOptions values it sets (PanelField::gpu
+    // for the decode box and the vendor, model_v1, crop_mode...).
+    void field_edited(vml::app::PanelField field);
     // The VMAF v0.6.1 model dropdown changed to this index (model_choices).
     void model_chosen(int index);
     // The CVVDP preset dropdown changed to this index.

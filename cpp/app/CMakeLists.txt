@@ -74,6 +74,7 @@ add_library(vml_app STATIC
     graph_legend.cpp
     text_panel.cpp
     options_panel.cpp
+    panel_field.cpp
     playback_worker.cpp
     quick_save.cpp
     rate_curve_chart.cpp
