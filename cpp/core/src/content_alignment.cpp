@@ -943,8 +943,9 @@ private:
     std::string describe(const WindowMatch& match) const;
     std::vector<Fingerprints> read_spans(const CancelToken& token, AlignSide side, std::vector<FrameSpan> spans,
                                          int width, int height, const std::function<bool(const Fingerprints&)>& enough);
-    Fingerprints read(const CancelToken& token, AlignSide side, long long first, long long max_frames, int width,
-                      int height, const std::function<bool(const Fingerprints&)>& enough);
+    // One span of `side` at the fingerprints' size (w_, h_).
+    Fingerprints read(const CancelToken& token, AlignSide side, long long first, long long max_frames,
+                      const std::function<bool(const Fingerprints&)>& enough = nullptr);
     WindowMatch match_in(const std::string& place, const Fingerprints& block, long long t0, long long t1,
                          const Fingerprints& reference, long long center, long long range) const;
     WindowMatch match_at(const std::string& place, const Fingerprints& block, long long t0, long long t1,
@@ -1072,9 +1073,9 @@ std::vector<Fingerprints> Aligner::read_spans(const CancelToken& token, AlignSid
     return got;
 }
 
-Fingerprints Aligner::read(const CancelToken& token, AlignSide side, long long first, long long max_frames, int width,
-                           int height, const std::function<bool(const Fingerprints&)>& enough) {
-    return read_spans(token, side, {{first, max_frames}}, width, height, enough).front();
+Fingerprints Aligner::read(const CancelToken& token, AlignSide side, long long first, long long max_frames,
+                           const std::function<bool(const Fingerprints&)>& enough) {
+    return read_spans(token, side, {{first, max_frames}}, w_, h_, enough).front();
 }
 
 // The reference's frames a test window [t0, t1) is looked for in, around `center`, `range` either way.
@@ -1093,7 +1094,7 @@ WindowMatch Aligner::match_in(const std::string& place, const Fingerprints& bloc
 WindowMatch Aligner::match_at(const std::string& place, const Fingerprints& block, long long t0, long long t1,
                               long long center, long long range) {
     const FrameSpan span = reference_span(t0, t1, center, range);
-    const Fingerprints reference = read(cancel_, AlignSide::reference, span.first, span.max_frames, w_, h_, nullptr);
+    const Fingerprints reference = read(cancel_, AlignSide::reference, span.first, span.max_frames);
     return match_in(place, block, t0, t1, reference, center, range);
 }
 
@@ -1102,7 +1103,7 @@ WindowMatch Aligner::match_at(const std::string& place, const Fingerprints& bloc
 WindowMatch Aligner::start_chain() {
     std::optional<long long> found;
     const Fingerprints block =
-        read(cancel_, AlignSide::test, test_lo_, skip_ + window_, w_, h_, [&](const Fingerprints& so_far) {
+        read(cancel_, AlignSide::test, test_lo_, skip_ + window_, [&](const Fingerprints& so_far) {
             if (so_far.count() % second_ != 0) {  // once a second of frames: each look prepares the block again
                 return false;
             }
@@ -1115,7 +1116,7 @@ WindowMatch Aligner::start_chain() {
     const long long t0 = found.value_or(test_lo_);
     const long long t1 = std::min(t0 + window_, block.end());
     const FrameSpan span = reference_span(t0, t1, center_, reach_);
-    start_reference_ = read(cancel_, AlignSide::reference, span.first, span.max_frames, w_, h_, nullptr);
+    start_reference_ = read(cancel_, AlignSide::reference, span.first, span.max_frames);
     start_test_ = block;
     return match_in("start", block, t0, t1, start_reference_, center_, reach_);
 }
@@ -1142,8 +1143,8 @@ WindowMatch Aligner::end_chain(const CancelToken& end_cancel) {
     if (blocks.front().count() < window_ && first > 0) {  // the estimate was long: from further back
         reads_.plan_more(1);
         first = std::max(0LL, first - window_ - skip_);
-        blocks.front() = read(end_cancel, AlignSide::test, first,
-                              test_frames_ > shorter_ ? shorter_ - first : end_reach, w_, h_, nullptr);
+        blocks.front() =
+            read(end_cancel, AlignSide::test, first, test_frames_ > shorter_ ? shorter_ - first : end_reach);
     }
     const Fingerprints& block = blocks.front();
     const long long t1 = content_end(block, second_, options_).value_or(block.end());
@@ -1194,7 +1195,7 @@ std::pair<WindowMatch, WindowMatch> Aligner::find_ends() {
 WindowMatch Aligner::probe(const std::string& place, double share, long long center) {
     reads_.plan_more(2);
     const long long t0 = test_lo_ + std::llround(share * static_cast<double>(shorter_now_ - test_lo_));
-    const Fingerprints block = read(cancel_, AlignSide::test, t0, window_, w_, h_, nullptr);
+    const Fingerprints block = read(cancel_, AlignSide::test, t0, window_);
     WindowMatch match = match_at(place, block, block.first, block.end(), center, reach_);
     alignment_.windows.push_back(match);
     tell(describe(match));
@@ -1277,7 +1278,7 @@ Aligner::Drift Aligner::halve_drift(const Ends& ends, const std::optional<Window
     for (int i = 0; i < options_.drift_probes && high - low > 2 * short_window; ++i) {
         reads_.plan_more(2);
         const long long middle = (low + high) / 2;
-        const Fingerprints block = read(cancel_, AlignSide::test, middle, short_window, w_, h_, nullptr);
+        const Fingerprints block = read(cancel_, AlignSide::test, middle, short_window);
         WindowMatch match =
             match_at("drift " + time_text(middle, fps_), block, block.first, block.end(), between, range);
         alignment_.windows.push_back(match);
@@ -1509,9 +1510,8 @@ void Aligner::decide_outcome(const Ends& ends, const std::optional<WindowMatch>&
 }
 
 std::pair<Fingerprints, Fingerprints> Aligner::read_pair(long long first, long long count, long long offset) {
-    Fingerprints test_part = read(cancel_, AlignSide::test, first, count, w_, h_, nullptr);
-    Fingerprints reference_part =
-        read(cancel_, AlignSide::reference, std::max(0LL, first - offset), count, w_, h_, nullptr);
+    Fingerprints test_part = read(cancel_, AlignSide::test, first, count);
+    Fingerprints reference_part = read(cancel_, AlignSide::reference, std::max(0LL, first - offset), count);
     return std::pair(std::move(test_part), std::move(reference_part));
 }
 
