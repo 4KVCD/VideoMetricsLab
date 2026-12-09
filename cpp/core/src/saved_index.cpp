@@ -543,46 +543,28 @@ void write_folder(sqlite3* db, const std::string& name, const std::optional<Read
     }
 }
 
-// Brings the index in line with the folders under `base`: reads each
-// comparison new or with a change not yet told, and drops those gone. One
-// listing of the folder of comparisons, of their names only: what changed inside a
-// comparison's folder, this app and vml-cli write to the index as they
-// change it (saved_index::changed). A folder's time cannot tell: on NTFS,
-// a folder's listing gives its subfolders' times as they were when the
-// subfolders were made, and asking each subfolder its own took 210 ms for
-// 20,000. Whether it got to the end (not stopped).
-//
-// Each folder read has its stamp (folder_state) taken just before it is
-// read: its row is written only where the stamp is the same when it is
-// written, so that a change made meanwhile, which writes its own, is never
-// overwritten by this older reading. A folder gone is dropped only where no
-// change of it is going on and it is still gone, under the write lock (a
-// change marks the folder there before it makes it again). Only the
-// folders with a change going on are loaded whole: every saved comparison
-// keeps a row, and loading 20,000 made each warm listing 11-16 ms slower.
-bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std::function<bool()>& stopped) {
-    sqlite3* db = index.db;
-    const std::filesystem::path root = base / cache_parts::format_folder;
-    // The folders with a change begun and not yet told (open).
-    const std::int64_t stale_before = us_of(std::chrono::system_clock::now() - stale_mark);
-    std::unordered_set<std::string> open_marks;
-    std::vector<std::string> stale_marks;  // begun a day ago or more (a crash's), or not read whole
-    {
-        Statement rows(db, "SELECT name, since FROM folder_state WHERE open > 0");
-        while (rows.step()) {
-            std::string name = rows.text(0);
-            if (rows.number(1) < stale_before) {
-                stale_marks.push_back(name);
-            }
-            open_marks.insert(std::move(name));
+// The folders with a change begun and not yet told to the index (open).
+struct OpenMarks {
+    std::unordered_set<std::string> all;
+    std::vector<std::string> stale;  // begun a day ago or more (a crash's), or not read whole
+};
+
+OpenMarks read_open_marks(sqlite3* db, std::int64_t stale_before) {
+    OpenMarks marks;
+    Statement rows(db, "SELECT name, since FROM folder_state WHERE open > 0");
+    while (rows.step()) {
+        std::string name = rows.text(0);
+        if (rows.number(1) < stale_before) {
+            marks.stale.push_back(name);
         }
+        marks.all.insert(std::move(name));
     }
-    Statement current(db, "SELECT stamp FROM folder_state WHERE name = ?1");
-    const auto stamp_now = [&](const std::string& name) {
-        const std::int64_t stamp = current.bind(1, name).step() ? current.number(0) : 0;
-        current.reset();
-        return stamp;
-    };
+    return marks;
+}
+
+// The names of the comparisons' folders under `root`. Nothing where it could
+// not be listed to the end.
+std::optional<std::set<std::string>> list_folder_names(const std::filesystem::path& root) {
     std::set<std::string> folders;
     std::error_code error;
     std::filesystem::directory_iterator entry(root, error);
@@ -597,19 +579,24 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
         }
     }
     if (error) {
-        // v2 not opened (access denied, a share dropping out) or its listing
-        // cut short: the index as it is. Taking every folder not listed for
-        // deleted dropped them all, to be read again at the next listing
-        // (callers find out first whether there is a v2 at all).
-        return true;
+        return std::nullopt;
     }
+    return folders;
+}
+
+// The names of the comparisons the index has a row of.
+std::set<std::string> indexed_names(sqlite3* db) {
     std::set<std::string> indexed;
-    {
-        Statement rows(db, "SELECT name FROM comparison");
-        while (rows.step()) {
-            indexed.insert(rows.text(0));
-        }
+    Statement rows(db, "SELECT name FROM comparison");
+    while (rows.step()) {
+        indexed.insert(rows.text(0));
     }
+    return indexed;
+}
+
+// The folders to drop from the index: those with a row and no folder now.
+std::vector<std::string> gone_folders(const std::set<std::string>& indexed, const std::set<std::string>& folders,
+                                      const std::vector<std::string>& stale_marks) {
     std::vector<std::string> gone;
     for (const std::string& name : indexed) {
         if (!folders.contains(name)) {
@@ -624,134 +611,255 @@ bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std
             gone.push_back(name);
         }
     }
-    // A change the index could not take (stale): every folder read. The
-    // marker is taken for this reading under its own name; it and the
-    // reading markers there now (other listings', which it reads every
-    // folder after) are removed once it has read them all, none if stopped.
-    std::error_code marked;
-    const std::vector<std::filesystem::path> noted = reading_markers(base);
-    std::filesystem::path own;
-    if (std::filesystem::exists(stale_marker(base), marked)) {
-        own = own_reading_marker(base);
-        std::filesystem::rename(stale_marker(base), own, marked);
-        if (marked) {
-            own.clear();  // left as it is: the next listing takes it
-        }
-    }
-    const bool everything = !own.empty() || !noted.empty() || std::filesystem::exists(stale_marker(base), marked);
-    std::vector<std::string> to_read;
-    for (const std::string& name : folders) {
-        if (everything || !indexed.contains(name) || open_marks.contains(name)) {
-            to_read.push_back(name);
-        }
-    }
-    if (!gone.empty()) {
-        Transaction transaction(db);
-        // A change going on: marked, and begun less than a day ago. A mark
-        // older (a crash's) or not read whole does not keep a folder gone
-        // by hand: its comparison stayed listed for good.
-        Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
-        Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
-        for (const std::string& name : gone) {
-            const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
-            changing.reset();
-            std::error_code unknown;
-            // A change of it going on, or saved again meanwhile (its own
-            // changed() writes it), or not known (a share dropping out).
-            if (going_on || std::filesystem::exists(root / platform::path_from_text(name), unknown) || unknown) {
-                continue;
+    return gone;
+}
+
+// A change the index could not take (stale): every folder read. The marker
+// is taken for this reading under its own name; it and the reading markers
+// there now (other listings', which it reads every folder after) are removed
+// by finished(), once it has read them all. Nothing is removed when it goes
+// without (a listing stopped, or an error): its markers stay, for the next
+// listing to read every folder for.
+class StaleReading {
+public:
+    explicit StaleReading(const std::filesystem::path& base) : noted_(reading_markers(base)) {
+        std::error_code marked;
+        if (std::filesystem::exists(stale_marker(base), marked)) {
+            own_ = own_reading_marker(base);
+            std::filesystem::rename(stale_marker(base), own_, marked);
+            if (marked) {
+                own_.clear();  // left as it is: the next listing takes it
             }
-            write_folder(db, name, std::nullopt);
-            forget.bind(1, name).run();
+        }
+        // Asked again where it was not taken: a marker left as it is, or
+        // made since it was looked for, is read for now too.
+        everything_ = !own_.empty() || !noted_.empty() || std::filesystem::exists(stale_marker(base), marked);
+    }
+    StaleReading(const StaleReading&) = delete;
+    StaleReading& operator=(const StaleReading&) = delete;
+
+    // Whether every folder is read.
+    bool everything() const { return everything_; }
+
+    // Every folder read: the markers it read them for removed.
+    void finished() const {
+        std::error_code ignored;
+        for (const std::filesystem::path& reading : noted_) {
+            std::filesystem::remove(reading, ignored);
+        }
+        if (!own_.empty()) {
+            std::filesystem::remove(own_, ignored);
+        }
+    }
+
+private:
+    std::vector<std::filesystem::path> noted_;  // the reading markers there before
+    std::filesystem::path own_;                 // the marker taken for this reading, if any
+    bool everything_ = false;
+};
+
+// Drops from the index the folders `gone`: only where no change of it is
+// going on and it is still gone, under the write lock (a change marks the
+// folder there before it makes it again).
+void drop_gone(sqlite3* db, const std::filesystem::path& root, const std::vector<std::string>& gone,
+               std::int64_t stale_before) {
+    if (gone.empty()) {
+        return;
+    }
+    Transaction transaction(db);
+    // A change going on: marked, and begun less than a day ago. A mark
+    // older (a crash's) or not read whole does not keep a folder gone
+    // by hand: its comparison stayed listed for good.
+    Statement changing(db, "SELECT 1 FROM folder_state WHERE name = ?1 AND open > 0 AND since >= ?2");
+    Statement forget(db, "DELETE FROM folder_state WHERE name = ?1");
+    for (const std::string& name : gone) {
+        const bool going_on = changing.bind(1, name).bind(2, stale_before).step();
+        changing.reset();
+        std::error_code unknown;
+        // A change of it going on, or saved again meanwhile (its own
+        // changed() writes it), or not known (a share dropping out).
+        if (going_on || std::filesystem::exists(root / platform::path_from_text(name), unknown) || unknown) {
+            continue;
+        }
+        write_folder(db, name, std::nullopt);
+        forget.bind(1, name).run();
+    }
+    transaction.commit();
+}
+
+// The folders a listing reads, written to the index a batch at a time: what
+// was read is kept should the listing be stopped, and other processes get
+// their turn.
+//
+// Each folder read has its stamp (folder_state) taken just before it is
+// read: its row is written only where the stamp is the same when it is
+// written, so that a change made meanwhile, which writes its own, is never
+// overwritten by this older reading.
+class FolderReads {
+public:
+    // `count`: how many folders it will read.
+    FolderReads(sqlite3* db, const std::filesystem::path& root, const std::set<std::string>& indexed,
+                const OpenMarks& marks, std::int64_t stale_before, std::size_t count)
+        : db_(db),
+          root_(root),
+          indexed_(indexed),
+          marks_(marks),
+          stale_before_(stale_before),
+          many_(count > batch),
+          current_(db, "SELECT stamp FROM folder_state WHERE name = ?1"),
+          // A crash's mark (begun a day ago or more), read now as it was
+          // left: settled, unless a change of it has begun since (`since`
+          // newer).
+          settle_(db, "UPDATE folder_state SET open = 0 WHERE name = ?1 AND open > 0 AND since < ?2"),
+          // A folder not read whole, marked as changed() marks one (`since` 0).
+          unread_(db,
+                  "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
+                  "DO UPDATE SET stamp = stamp + 1, open = max(open, 1), "
+                  "since = CASE WHEN open > 0 THEN since ELSE 0 END") {
+        // Many to read (a first reading, every folder for the marker): the
+        // stamps all taken at once, before any of them is read (one each
+        // took 10% longer at 20,000).
+        if (many_) {
+            stamps_.reserve(count);
+            Statement rows(db, "SELECT name, stamp FROM folder_state");
+            while (rows.step()) {
+                stamps_.emplace(rows.text(0), rows.number(1));
+            }
+        }
+    }
+    FolderReads(const FolderReads&) = delete;
+    FolderReads& operator=(const FolderReads&) = delete;
+
+    // Reads the folder `name`; a batch full is written.
+    void read(const std::string& name) {
+        std::int64_t stamp = 0;
+        if (!many_) {
+            stamp = stamp_now(name);
+        } else if (const auto found = stamps_.find(name); found != stamps_.end()) {
+            stamp = found->second;
+        }
+        read_.push_back({name, stamp, read_folder(root_ / platform::path_from_text(name))});
+        if (read_.size() >= batch) {
+            flush();
+        }
+    }
+
+    // Writes what was read and is not written yet.
+    void flush() {
+        if (read_.empty()) {
+            return;
+        }
+        Transaction transaction(db_);
+        for (const auto& [name, stamp, folder] : read_) {
+            write(name, stamp, folder);
         }
         transaction.commit();
+        read_.clear();
     }
+
+private:
     struct Read {
         std::string name;
         std::int64_t stamp;  // before it was read
         std::optional<ReadFolder> folder;
     };
-    std::vector<Read> read;
-    // A crash's mark (begun a day ago or more), read now as it was left:
-    // settled, unless a change of it has begun since (`since` newer).
-    Statement settle(db, "UPDATE folder_state SET open = 0 WHERE name = ?1 AND open > 0 AND since < ?2");
-    // A folder not read whole, marked as changed() marks one (`since` 0).
-    Statement unread(db,
-                     "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
-                     "DO UPDATE SET stamp = stamp + 1, open = max(open, 1), "
-                     "since = CASE WHEN open > 0 THEN since ELSE 0 END");
-    const auto write_read = [&] {
-        if (read.empty()) {
+
+    std::int64_t stamp_now(const std::string& name) {
+        const std::int64_t stamp = current_.bind(1, name).step() ? current_.number(0) : 0;
+        current_.reset();
+        return stamp;
+    }
+
+    // Writes one folder's reading, inside flush()'s transaction.
+    void write(const std::string& name, std::int64_t stamp, const std::optional<ReadFolder>& folder) {
+        if (stamp_now(name) != stamp) {
+            return;  // changed since it was read: that change writes it
+        }
+        // Deleted since it was read: where it had a row, its stamp has
+        // changed (the row forgotten); where it had none, only the
+        // folder can tell.
+        std::error_code unknown;
+        if (folder && stamp == 0 && !std::filesystem::exists(root_ / platform::path_from_text(name), unknown) &&
+            !unknown) {
             return;
         }
-        Transaction transaction(db);
-        for (const auto& [name, stamp, folder] : read) {
-            if (stamp_now(name) != stamp) {
-                continue;  // changed since it was read: that change writes it
+        const bool marked = marks_.all.contains(name);
+        if (folder && (!folder->complete || unknown)) {
+            // Not all of it read: its row (if any) as it was, read again
+            // next time. A row nothing marks (every folder read for a
+            // change the index could not take, whose marker then goes)
+            // is marked, or it would stand for good.
+            if (indexed_.contains(name) && !marked) {
+                unread_.bind(1, name).run();
             }
-            // Deleted since it was read: where it had a row, its stamp has
-            // changed (the row forgotten); where it had none, only the
-            // folder can tell.
-            std::error_code unknown;
-            if (folder && stamp == 0 && !std::filesystem::exists(root / platform::path_from_text(name), unknown) &&
-                !unknown) {
-                continue;
-            }
-            const bool marked = open_marks.contains(name);
-            if (folder && (!folder->complete || unknown)) {
-                // Not all of it read: its row (if any) as it was, read again
-                // next time. A row nothing marks (every folder read for a
-                // change the index could not take, whose marker then goes)
-                // is marked, or it would stand for good.
-                if (indexed.contains(name) && !marked) {
-                    unread.bind(1, name).run();
-                }
-                continue;
-            }
-            write_folder(db, name, folder);
-            if (marked) {
-                settle.bind(1, name).bind(2, stale_before).run();
-            }
+            return;
         }
-        transaction.commit();
-        read.clear();
-    };
-    // Many to read (a first reading, every folder for the marker): the
-    // stamps all taken at once, before any of them is read (one each took
-    // 10% longer at 20,000).
-    std::unordered_map<std::string, std::int64_t> stamps;
-    if (to_read.size() > batch) {
-        stamps.reserve(to_read.size());
-        Statement rows(db, "SELECT name, stamp FROM folder_state");
-        while (rows.step()) {
-            stamps.emplace(rows.text(0), rows.number(1));
+        write_folder(db_, name, folder);
+        if (marked) {
+            settle_.bind(1, name).bind(2, stale_before_).run();
         }
     }
+
+    sqlite3* db_;
+    std::filesystem::path root_;
+    const std::set<std::string>& indexed_;
+    const OpenMarks& marks_;
+    std::int64_t stale_before_;
+    bool many_;  // its stamps taken at once (stamps_)
+    Statement current_;
+    Statement settle_;
+    Statement unread_;
+    std::unordered_map<std::string, std::int64_t> stamps_;
+    std::vector<Read> read_;  // read, not written yet
+};
+
+// Brings the index in line with the folders under `base`: reads each
+// comparison new or with a change not yet told, and drops those gone. One
+// listing of the folder of comparisons, of their names only: what changed inside a
+// comparison's folder, this app and vml-cli write to the index as they
+// change it (saved_index::changed). A folder's time cannot tell: on NTFS,
+// a folder's listing gives its subfolders' times as they were when the
+// subfolders were made, and asking each subfolder its own took 210 ms for
+// 20,000. Whether it got to the end (not stopped).
+//
+// A folder gone is dropped only where no change of it is going on and it is
+// still gone (drop_gone); a folder read is written only where no change of
+// it was made meanwhile (FolderReads). Only the folders with a change going
+// on are loaded whole: every saved comparison keeps a row, and loading
+// 20,000 made each warm listing 11-16 ms slower.
+bool bring_up_to_date(Index& index, const std::filesystem::path& base, const std::function<bool()>& stopped) {
+    sqlite3* db = index.db;
+    const std::filesystem::path root = base / cache_parts::format_folder;
+    const std::int64_t stale_before = us_of(std::chrono::system_clock::now() - stale_mark);
+    const OpenMarks marks = read_open_marks(db, stale_before);
+    const std::optional<std::set<std::string>> folders = list_folder_names(root);
+    if (!folders) {
+        // v2 not opened (access denied, a share dropping out) or its listing
+        // cut short: the index as it is. Taking every folder not listed for
+        // deleted dropped them all, to be read again at the next listing
+        // (callers find out first whether there is a v2 at all).
+        return true;
+    }
+    const std::set<std::string> indexed = indexed_names(db);
+    const std::vector<std::string> gone = gone_folders(indexed, *folders, marks.stale);
+    const StaleReading stale_reading(base);
+    std::vector<std::string> to_read;
+    for (const std::string& name : *folders) {
+        if (stale_reading.everything() || !indexed.contains(name) || marks.all.contains(name)) {
+            to_read.push_back(name);
+        }
+    }
+    drop_gone(db, root, gone, stale_before);
+    FolderReads reads(db, root, indexed, marks, stale_before, to_read.size());
     for (const std::string& name : to_read) {
         if (stopped && stopped()) {
-            write_read();
-            return false;
+            reads.flush();
+            return false;  // the markers left for the next listing
         }
-        std::int64_t stamp = 0;
-        if (to_read.size() <= batch) {
-            stamp = stamp_now(name);
-        } else if (const auto found = stamps.find(name); found != stamps.end()) {
-            stamp = found->second;
-        }
-        read.push_back({name, stamp, read_folder(root / platform::path_from_text(name))});
-        if (read.size() >= batch) {
-            write_read();
-        }
+        reads.read(name);
     }
-    write_read();
-    if (everything) {
-        for (const std::filesystem::path& reading : noted) {
-            std::filesystem::remove(reading, marked);
-        }
-        if (!own.empty()) {
-            std::filesystem::remove(own, marked);
-        }
-    }
+    reads.flush();
+    stale_reading.finished();
     if (to_read.size() > batch) {
         app_log::write(app_log::Level::info, "vml.saved_index",
                        "Read " + std::to_string(to_read.size()) + " saved comparisons into the index");

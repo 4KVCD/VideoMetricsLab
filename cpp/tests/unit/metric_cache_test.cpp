@@ -1917,6 +1917,39 @@ TEST(MetricCache, AStoppedListingsReadingMarkerIsReadForAndRemoved) {
     EXPECT_FALSE(std::filesystem::exists(cache / "saved_results.stale.reading"));
 }
 
+// The other half: a listing stopped before it read every folder for the
+// marker keeps it (under its reading marker's name), and only a listing that
+// reads them all removes it.
+TEST(MetricCache, AStoppedListingKeepsTheMarkerItReadFor) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    const AnalysisRequest request = request_from(stored);
+    const std::filesystem::path cache = folder / "cache";
+    touch(folder / "s.mp4", "s");
+    touch(folder / "a.mp4", "a");
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mp4";
+    result.distorted = folder / "a.mp4";
+    store_result(cache, result.source, result.distorted, request.recipe, result, "a.mp4", request.metrics);
+    ASSERT_EQ(list_saved_comparisons(cache).size(), 1U);
+    const auto markers = [&cache] {
+        std::vector<std::string> names;
+        for (const auto& entry : std::filesystem::directory_iterator(cache)) {
+            if (const std::string name = entry.path().filename().string(); name.starts_with("saved_results.stale")) {
+                names.push_back(name);
+            }
+        }
+        return names;
+    };
+    touch(cache / "saved_results.stale", "");
+    EXPECT_FALSE(saved_index::comparisons(cache, [] { return true; }).has_value());
+    const std::vector<std::string> kept = markers();
+    ASSERT_EQ(kept.size(), 1U);
+    EXPECT_TRUE(kept.front().starts_with("saved_results.stale.reading."));
+    ASSERT_TRUE(saved_index::comparisons(cache).has_value());
+    EXPECT_TRUE(markers().empty());
+}
+
 #ifdef _WIN32
 // An independent pass over the fixes above: a change made while the index
 // file could not be written (read-only, held open by a backup, the disk
