@@ -1,7 +1,7 @@
 // A pass whose metrics do not fit in the GPU's memory or the PC's at once is
 // stopped, and the run scores them in two passes of half of them each, one
 // after the other, halving again a half that still does not fit
-// (ffmpeg_run.cpp's score_fitting). Each metric's scores are the same as in
+// (plan_routing.cpp's score_fitting). Each metric's scores are the same as in
 // one pass: the same frames, scored by the same code.
 //
 // Windows rarely refuses memory when it runs out: it pages the GPU's out to

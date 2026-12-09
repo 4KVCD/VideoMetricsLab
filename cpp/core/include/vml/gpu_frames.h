@@ -875,7 +875,7 @@ private:
 
 // A pass's stream of `info`'s pictures, `pool` slots: vvdec-vulkan's where `vvdec`, on Vulkan device `vvdec_device`
 // (-1: the one it picks), its refusal thrown as GpuDecodeUnavailableError with backend vvdec_decoder, which the passes'
-// fallbacks turn it off for (ffmpeg_run.cpp's score_plan); otherwise `backend`'s, on device 0.
+// fallbacks turn it off for (gpu_pass.cpp's score_plan); otherwise `backend`'s, on device 0.
 GpuFrameStream open_pass_stream(const VideoInfo& info, const DecodePlan& plan, int pool, const std::string& backend,
                                 bool vvdec, int vvdec_device, const std::string& ffmpeg, const std::string& ffprobe,
                                 bool handover = false);

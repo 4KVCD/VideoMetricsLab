@@ -40,7 +40,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | --- | --- |
 | Media metadata and geometry | `ffprobe.cpp`, `video.cpp`, `geometry.cpp`, `crop_detect.cpp` (the black bars found), `crop_boxes.cpp` (their boxes' arithmetic), `model_select.cpp` |
 | Metric requests and planning | `analysis_request.cpp`, `options.cpp`, `job_runner.cpp` (`plan_tasks`, `run_jobs`, `JobScheduler`) |
-| FFmpeg's runs | `ffmpeg_run.cpp`, `run_checks.cpp` (the pair checks, a run's range and frames, short runs), `run_status.cpp` (status texts and JSON), `ffmpeg_tools.cpp`, `hardware_decoding.cpp` |
+| FFmpeg's runs | `ffmpeg_run.cpp`, `ffmpeg_process.cpp` (FFmpeg's processes), `gpu_pass.cpp` (the GPU's pass, here or in a process of its own), `plan_routing.cpp` (which pass scores each metric), `run_checks.cpp` (the pair checks, a run's range and frames, short runs), `run_status.cpp` (status texts and JSON), `ffmpeg_tools.cpp`, `hardware_decoding.cpp` |
 | What each GPU maker's decoder can do | `gpu_decoders.cpp`: one row per decoder, which features ask rather than compare a maker's name |
 | A range late in a video | `range_seek.cpp`, `range_seek_proof.cpp` (`plan_range_seek`): seeks only where the file proves its frames' numbers (`VML_RANGE_SEEK=0` turns it off) |
 | Film grain | `film_grain_detect.cpp` (what a stream describes), `film_grain_scoring.cpp` (scored with or without it), `grain_feed.cpp` (a video's pictures decoded by the app and fed to FFmpeg); `native/grain/grain_decoding.h` (which decoder adds it) |

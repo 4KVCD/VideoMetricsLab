@@ -29,6 +29,7 @@ add_library(vml_core
     src/ffmpeg_download.cpp
     src/ffmpeg_run.cpp
     src/ffmpeg_log.cpp
+    src/ffmpeg_process.cpp
     src/ffmpeg_tools.cpp
     src/ffprobe.cpp
     src/file_fingerprint.cpp
@@ -42,6 +43,7 @@ add_library(vml_core
     src/geometry.cpp
     src/gpu_decoders.cpp
     src/gpu_frames.cpp
+    src/gpu_pass.cpp
     src/gpu_checks.cpp
     src/gpu_choice.cpp
     src/chroma_vmaf.cpp
@@ -78,6 +80,7 @@ add_library(vml_core
     src/perceptual_routing.cpp
     src/picture_checks.cpp
     src/picture_placement.cpp
+    src/plan_routing.cpp
     src/process_start.cpp
     src/python_json.cpp
     src/python_text.cpp
