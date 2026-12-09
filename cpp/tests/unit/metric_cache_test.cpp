@@ -2875,6 +2875,114 @@ TEST(MetricCache, AnIdentitySideThatIsNotAnObjectReadsAsNotRecorded) {
     EXPECT_EQ(identity["source"].value("path", std::string()), file_identity(folder / "s.mkv"));
 }
 
+// A damaged field of a saved comparison's context.json reads as what was
+// saved, or the comparison is not read at all: never as a default, which the
+// list and Saved Results (read with no recipe) would show as the truth. Its
+// lead (saved only with one) damaged: left out and not found; the list read
+// a lead_frames that was a text or null as no lead, pairing frame N with N.
+// Its own scale direction damaged: its recipe's, which every save writes too.
+// Its frame count damaged: not read, never 0.
+TEST(MetricCache, ADamagedSavedFieldReadsAsSavedOrNotAtAll) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "t.mkv", std::string(4000, 't'));
+    AnalysisRequest request = request_from(stored);
+    request.recipe.source_lead = 36;
+    request.recipe.scale_direction = ScaleDirection::distorted_to_source;
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mkv";
+    result.distorted = folder / "t.mkv";
+    result.source_lead_frames = 36;
+    result.scale_direction = ScaleDirection::distorted_to_source;
+    const std::filesystem::path cache = folder / "cache";
+    set_video_fingerprinter(nullptr);
+    const std::filesystem::path saved =
+        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    const nlohmann::json context = nlohmann::json::parse(*platform::read_file(saved / "context.json"));
+    ASSERT_TRUE(context.at("recipe").contains("lead_frames"));
+    // The comparison with its context.json changed by `damage` (told to the
+    // index), as the list (then Saved Results) and a lookup read it.
+    const auto read_with = [&](const std::function<void(nlohmann::json&)>& damage) {
+        nlohmann::json changed = context;
+        damage(changed);
+        touch(saved / "context.json", changed.dump());
+        saved_index::changed(saved);
+        const std::vector<SavedComparison> list = list_saved_comparisons(cache);
+        return std::pair{list.empty() ? std::nullopt : load_saved_comparison(list.front()),
+                         load_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, request.metrics,
+                                     request.perceptual_backends)};
+    };
+
+    const auto [listed, found] = read_with([](nlohmann::json&) {});
+    ASSERT_TRUE(listed && found);
+    EXPECT_EQ(listed->first.source_lead_frames, 36);
+    EXPECT_EQ(listed->first.scale_direction, ScaleDirection::distorted_to_source);
+
+    // (Each way a lead can be damaged: RunFile.ADamagedLeadIsRefusedNotReadAsNone, the same reader.)
+    const auto [lead_listed, lead_found] =
+        read_with([](nlohmann::json& changed) { changed["recipe"]["lead_frames"] = "36"; });
+    EXPECT_FALSE(lead_listed);
+    EXPECT_FALSE(lead_found);
+
+    const auto [own_listed, own_found] = read_with([](nlohmann::json& changed) { changed["scale_direction"] = 5; });
+    ASSERT_TRUE(own_listed && own_found);
+    EXPECT_EQ(own_listed->first.scale_direction, ScaleDirection::distorted_to_source);
+    EXPECT_EQ(own_found->first.scale_direction, ScaleDirection::distorted_to_source);
+    const auto [both_listed, both_found] = read_with([](nlohmann::json& changed) {
+        changed["scale_direction"] = 5;
+        changed["recipe"]["scale_direction"] = "sideways";
+    });
+    EXPECT_FALSE(both_listed);
+    EXPECT_FALSE(both_found);
+
+    const auto [count_listed, count_found] =
+        read_with([](nlohmann::json& changed) { changed["compared_frame_count"] = "72"; });
+    EXPECT_FALSE(count_listed);
+    EXPECT_FALSE(count_found);
+}
+
+// A file confirmed by its stream is recorded in identity.json beside a side
+// whose path is not a text (a file damaged, or edited by hand), rather than
+// the read of that path throwing out of record_saved_files: the command
+// line's video failed with it, its scores found.
+TEST(MetricCache, AConfirmedFileIsRecordedBesideAPathThatIsNotAText) {
+    const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
+    const test::Folder folder;
+    touch(folder / "s.mkv", std::string(5000, 's'));
+    touch(folder / "t.mkv", std::string(4000, 't'));
+    const AnalysisRequest request = request_from(stored);
+    ComparisonResult result = test::result_from(stored.at("result"));
+    result.source = folder / "s.mkv";
+    result.distorted = folder / "t.mkv";
+    // The remux holds the reference's pictures and stream.
+    set_video_fingerprinter([](const std::filesystem::path&, const CancelToken&) -> std::optional<std::string> {
+        return "the reference's pictures";
+    });
+    set_stream_fingerprinter([](const std::filesystem::path&, int, const CancelToken&) -> std::optional<std::string> {
+        return "the reference's stream";
+    });
+    const std::filesystem::path cache = folder / "cache";
+    const std::filesystem::path saved =
+        store_result(cache, folder / "s.mkv", folder / "t.mkv", request.recipe, result, "t", request.metrics);
+    ASSERT_TRUE(record_streams(cache, folder / "t.mkv"));
+    touch(folder / "remux.mp4", std::string(5100, 'm'));
+    {
+        const StreamReads whole(CancelToken(), true);
+        ASSERT_TRUE(load_result(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe, request.metrics,
+                                request.perceptual_backends));
+    }
+    nlohmann::json identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    identity["source"]["path"] = 5;
+    touch(saved / "identity.json", identity.dump());
+
+    EXPECT_NO_THROW(record_saved_files(cache, folder / "remux.mp4", folder / "t.mkv", request.recipe));
+    identity = nlohmann::json::parse(*platform::read_file(saved / "identity.json"));
+    EXPECT_EQ(identity["source"]["confirmed"], nlohmann::json::array({file_identity(folder / "remux.mp4")}));
+    set_stream_fingerprinter(nullptr);
+    set_video_fingerprinter(nullptr);
+}
+
 // The command line makes the reference's fingerprint as its run starts
 // (fingerprint_ahead), so that its user does not wait for it after the
 // scores: a save asking for it meanwhile waits for that one instead of

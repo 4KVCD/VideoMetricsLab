@@ -364,10 +364,7 @@ std::pair<ComparisonResult, std::string> run_from_json(const nlohmann::json& dat
             result.source_bitrate = bitrate_stats_from_json(bitrate.value("source", nlohmann::json()));
             result.distorted_bitrate = bitrate_stats_from_json(bitrate.value("distorted", nlohmann::json()));
         }
-        if (const nlohmann::json leads = data.value("lead_frames", nlohmann::json()); leads.is_object()) {
-            result.source_lead_frames = std::max(0LL, leads.value("source", 0LL));
-            result.test_lead_frames = std::max(0LL, leads.value("distorted", 0LL));
-        }
+        read_lead_frames(data, result);  // a damaged one: the file is refused (RunFileError, below)
         const nlohmann::json& choice = python_item(data, "model_choice");
         result.model_choice = choice.is_null() ? std::nullopt : std::optional(choice.get<std::string>());
         const nlohmann::json model_v1 = data.value("model_v1", nlohmann::json());

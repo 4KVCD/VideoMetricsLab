@@ -52,4 +52,12 @@ ResampleTarget resample_target_from_dict(const nlohmann::json& data);
 const char* scale_direction_value(ScaleDirection direction);
 ScaleDirection scale_direction_from(const std::string& value);
 
+// Each video's lead, as a run file and a saved comparison's recipe keep it:
+// "lead_frames": {"source": N, "distorted": M} in `parent`, written only
+// with a lead. Sets `result`'s leads from it (a negative one as 0) and
+// leaves them where `parent` has none. Throws std::invalid_argument where it
+// is there but damaged (not an object, a side missing or not a whole number):
+// read as no lead, it would pair frame N with N instead of N plus the lead.
+void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result);
+
 }  // namespace vml

@@ -526,6 +526,15 @@ std::string rate_text(double fps) {
     return text;
 }
 
+const nlohmann::json& field_of(const nlohmann::json& object, const char* name) {
+    static const nlohmann::json none;  // null
+    if (!object.is_object()) {
+        return none;
+    }
+    const auto found = object.find(name);
+    return found != object.end() ? *found : none;
+}
+
 namespace {
 
 // `field` of `side` ("source", "distorted") in identity.json `data`; null
@@ -534,12 +543,7 @@ namespace {
 // nlohmann's value() throws on a non-object: that threw out of the save
 // into the folder (record_identity), its listing and its lookups.
 nlohmann::json identity_field(const nlohmann::json& data, const char* side, const char* field) {
-    if (!data.is_object()) {
-        return nlohmann::json();
-    }
-    const auto recorded = data.find(side);
-    return recorded != data.end() && recorded->is_object() ? recorded->value(field, nlohmann::json())
-                                                           : nlohmann::json();
+    return field_of(field_of(data, side), field);
 }
 
 }  // namespace
@@ -1480,7 +1484,9 @@ std::vector<std::string> take_confirmed(const std::filesystem::path& folder, boo
 // `path` and the files that could not be read left out, the latest kept.
 // Whether it holds any.
 bool set_confirmed(nlohmann::json& side, std::vector<std::string> recorded, const std::vector<std::string>& noted) {
-    const std::string path = side.value("path", std::string());
+    // Not side.value("path", std::string()): that throws where the file has another kind of value there.
+    const nlohmann::json& saved_path = field_of(side, "path");
+    const std::string path = saved_path.is_string() ? saved_path.get<std::string>() : std::string();
     for (const std::string& identity : noted) {
         std::erase(recorded, identity);
         recorded.push_back(identity);

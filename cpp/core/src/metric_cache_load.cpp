@@ -472,22 +472,18 @@ std::optional<std::pair<ComparisonResult, std::string>> comparison_from(
         result.distorted_crop = crop_from_dict(context.value("distorted_crop", nlohmann::json()));
         result.source_info = video_info_from_dict(context.at("source_info"));
         result.distorted_info = video_info_from_dict(context.at("distorted_info"));
-        result.scale_direction = scale_direction_from(
-            context.value("scale_direction", std::string(scale_direction_value(recipe.scale_direction))));
+        result.scale_direction = saved_scale_direction(context, recipe.scale_direction);
         const nlohmann::json algorithm = context.value("scale_algorithm", nlohmann::json());
         result.scale_algorithm = algorithm.is_string() && !algorithm.get<std::string>().empty()
                                      ? algorithm.get<std::string>()
                                      : recipe.scale_algorithm;
         result.resample_target = recipe.resample_test;
         // Each video's lead: the recipe's, else as the context recorded it
-        // (a saved comparison read without one).
+        // (a saved comparison read without one). A damaged one throws: the
+        // comparison is not read, rather than read with no lead.
         result.source_lead_frames = recipe.source_lead;
         result.test_lead_frames = recipe.test_lead;
-        if (const nlohmann::json saved = context.value("recipe", nlohmann::json());
-            saved.is_object() && saved.contains("lead_frames") && saved["lead_frames"].is_object()) {
-            result.source_lead_frames = std::max(0LL, saved["lead_frames"].value("source", 0LL));
-            result.test_lead_frames = std::max(0LL, saved["lead_frames"].value("distorted", 0LL));
-        }
+        read_lead_frames(field_of(context, "recipe"), result);
         if (const nlohmann::json target = context.value("resample_target", nlohmann::json()); python_truthy(target)) {
             result.resample_target = resample_target_from_dict(target);
         }

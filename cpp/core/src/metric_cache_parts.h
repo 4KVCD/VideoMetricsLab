@@ -155,7 +155,18 @@ void write_atomically(const std::filesystem::path& path, const std::string& byte
 // metric_cache.cpp: moves a legacy comparison folder's files into
 // `directory` (a file already there wins) and deletes the folder if empty.
 void merge_legacy(const std::filesystem::path& legacy, const std::filesystem::path& directory);
+// metric_cache.cpp: the scale direction a comparison's context.json saved:
+// its own "scale_direction", else its recipe's (every save writes both, from
+// one value: a damaged one reads as the other). A context with neither
+// (saved before either was) takes `unsaved` where given. Throws
+// std::invalid_argument where none of these gives one: the comparison is
+// then not read, rather than read with a direction it was not made with.
+ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved);
 
+// metric_cache_lookup.cpp: a saved file's member `name` of `object`, or null
+// where `object` is not an object or has none (a file damaged, or edited by
+// hand), never a throw: the one guarded read of the saved files' JSON.
+const nlohmann::json& field_of(const nlohmann::json& object, const char* name);
 // metric_cache_lookup.cpp: what this process knows of the saved comparisons'
 // files (recorded_changed, recorded_forgotten, note_confirmed), a file's
 // sampled hash, whether a file's stream is one recorded (stream_is), and

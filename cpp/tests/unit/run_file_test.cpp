@@ -114,6 +114,24 @@ TEST(RunFile, KeepsTheFilesBitrateStatistics) {
     EXPECT_EQ(*loaded.distorted_bitrate, (BitrateStats{3.0, 72, 1500000, 4000.0, 2500.0, 5600.0}));
 }
 
+// A run file with a lead keeps it; one whose lead is damaged (a text, null,
+// a side missing or not a whole number) is refused, not read as no lead,
+// which would pair frame N with N instead of N plus the lead.
+TEST(RunFile, ADamagedLeadIsRefusedNotReadAsNone) {
+    const nlohmann::json reference = test::load_reference("run_files.json");
+    ComparisonResult result = test::result_from(reference.at("saved").at(0).at("result"));
+    result.source_lead_frames = 36;
+    const nlohmann::json saved = nlohmann::json::parse(run_file_text(result, ""));
+    EXPECT_EQ(run_from_json(saved).first.source_lead_frames, 36);
+    for (const nlohmann::json& damaged :
+         {nlohmann::json("36"), nlohmann::json(), nlohmann::json::object(),
+          nlohmann::json{{"source", "36"}, {"distorted", 0}}, nlohmann::json{{"source", 36}}}) {
+        nlohmann::json file = saved;
+        file["lead_frames"] = damaged;
+        EXPECT_THROW(run_from_json(file), RunFileError) << damaged.dump();
+    }
+}
+
 // The metrics are saved in the registry's order, not the order they came
 // in: a run adds its CPU metrics before its GPU ones, its saved scores come
 // in the registry's order, and the same scores must give the same file.

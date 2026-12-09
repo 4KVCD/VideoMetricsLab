@@ -1,5 +1,6 @@
 #include "vml/result_json.h"
 
+#include <algorithm>
 #include <stdexcept>
 
 #include "vml/film_grain_detect.h"
@@ -199,6 +200,22 @@ ScaleDirection scale_direction_from(const std::string& value) {
         return ScaleDirection::distorted_to_source;
     }
     throw std::invalid_argument("'" + value + "' is not a valid ScaleDirection");
+}
+
+void read_lead_frames(const nlohmann::json& parent, ComparisonResult& result) {
+    if (!parent.is_object() || !parent.contains("lead_frames")) {
+        return;  // saved with no lead
+    }
+    const nlohmann::json& leads = parent.at("lead_frames");
+    const auto lead = [&leads](const char* side) {
+        const auto found = leads.find(side);  // end() too where `leads` is not an object
+        if (found == leads.end() || !found->is_number_integer()) {
+            throw std::invalid_argument("lead_frames is not two whole numbers of frames");
+        }
+        return std::max(0LL, found->get<long long>());
+    };
+    result.source_lead_frames = lead("source");
+    result.test_lead_frames = lead("distorted");
 }
 
 }  // namespace vml

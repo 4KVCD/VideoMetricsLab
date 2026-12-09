@@ -361,6 +361,37 @@ void write_atomically(const std::filesystem::path& path, const std::string& byte
     });
 }
 
+ScaleDirection saved_scale_direction(const nlohmann::json& context, std::optional<ScaleDirection> unsaved) {
+    const nlohmann::json& recipe = field_of(context, "recipe");
+    // `object`'s direction, where it holds one of the two texts saved.
+    const auto direction_in = [](const nlohmann::json& object) -> std::optional<ScaleDirection> {
+        const nlohmann::json& saved = field_of(object, "scale_direction");
+        if (!saved.is_string()) {
+            return std::nullopt;
+        }
+        for (const ScaleDirection direction :
+             {ScaleDirection::source_to_distorted, ScaleDirection::distorted_to_source}) {
+            if (saved.get_ref<const std::string&>() == scale_direction_value(direction)) {
+                return direction;
+            }
+        }
+        return std::nullopt;
+    };
+    if (const std::optional<ScaleDirection> own = direction_in(context)) {
+        return *own;
+    }
+    if (const std::optional<ScaleDirection> recipes = direction_in(recipe)) {
+        return *recipes;
+    }
+    const auto saved_in = [](const nlohmann::json& object) {
+        return object.is_object() && object.contains("scale_direction");
+    };
+    if (unsaved && !saved_in(context) && !saved_in(recipe)) {
+        return *unsaved;
+    }
+    throw std::invalid_argument("the saved scale direction could not be read");
+}
+
 }  // namespace cache_parts
 
 namespace {
@@ -749,8 +780,7 @@ std::optional<Size> compared_size(const std::filesystem::path& directory) {
                                                 crop_from_dict(context->value("source_crop", nlohmann::json())));
         }
         const VideoInfo distorted = video_info_from_dict(context->at("distorted_info"));
-        return compared_dimensions(source, distorted,
-                                   scale_direction_from(context->at("scale_direction").get<std::string>()),
+        return compared_dimensions(source, distorted, saved_scale_direction(*context, std::nullopt),
                                    crop_from_dict(context->value("source_crop", nlohmann::json())),
                                    crop_from_dict(context->value("distorted_crop", nlohmann::json())));
     } catch (const nlohmann::json::exception&) {
