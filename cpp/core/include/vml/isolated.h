@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -98,9 +99,18 @@ private:
 const CancelToken& gpu_probes_token();
 void stop_gpu_probes();
 
+// A task a child runs: its name, and what runs it with its request and the folder of the child's files, returning
+// the result its parent gets or throwing the error it gets.
+struct IsolatedTask {
+    std::string_view name;
+    nlohmann::json (*run)(const nlohmann::json& request, const std::filesystem::path& folder);
+};
+
 // The child's side, for main(): runs task `task` with the request in
-// `request_file` and returns the process's exit code.
-int run_isolated_task(std::string_view task, const std::filesystem::path& request_file);
+// `request_file` and returns the process's exit code. `more_tasks`: a
+// program's own tasks beside the app's (the tests').
+int run_isolated_task(std::string_view task, const std::filesystem::path& request_file,
+                      std::span<const IsolatedTask> more_tasks = {});
 
 // The task of a child started ahead (ChildrenAhead). Its arguments after it: what it warms up and the pipe its
 // task comes by.
@@ -110,7 +120,8 @@ inline constexpr std::string_view waiting_task = "wait";
 // at `pipe_path` for its task's name and its folder (a line each), then runs that task with the request its parent
 // wrote into that folder, as run_isolated_task does; returns the process's exit code (0 where its parent closed
 // the pipe without a task).
-int run_waiting_task(std::string_view warm_up, const std::string& pipe_path);
+int run_waiting_task(std::string_view warm_up, const std::string& pipe_path,
+                     std::span<const IsolatedTask> more_tasks = {});
 
 // For a pass's request: whether each video's packets repeat timestamps (gpu_frames.h's
 // timestamps_repeat_early), asked here once for the life of this process, so that each pass's own process

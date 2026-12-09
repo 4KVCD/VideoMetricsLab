@@ -7,16 +7,17 @@
 
 namespace vml {
 
-std::optional<int> run_if_isolated_task(const std::vector<std::string>& words) {
+std::optional<int> run_if_isolated_task(const std::vector<std::string>& words,
+                                        std::span<const IsolatedTask> more_tasks) {
     const bool waiting = words.size() == 4 && words[1] == waiting_task;
     if ((words.size() == 3 || waiting) && words[0] == isolated_argument) {
         // FFmpeg's D3D11VA decoding on the AMD (or chosen Intel) GPU, not D3D11's default
         // adapter (another maker's on a PC with two), as in the parent.
         use_d3d11va_adapter(d3d11va_adapter());
         if (waiting) {  // started ahead of its pass (ChildrenAhead): what it warms up, its pipe
-            return run_waiting_task(words[2], words[3]);
+            return run_waiting_task(words[2], words[3], more_tasks);
         }
-        return run_isolated_task(words[1], platform::path_from_text(words[2]));
+        return run_isolated_task(words[1], platform::path_from_text(words[2]), more_tasks);
     }
     set_isolation_program(platform::executable_path());
     return std::nullopt;

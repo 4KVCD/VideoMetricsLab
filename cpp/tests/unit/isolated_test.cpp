@@ -1,24 +1,110 @@
-// Work run in a process of its own (isolated.h), through vml-cli, the
-// program the children run, with its tasks for the tests.
+// Work run in a process of its own (isolated.h): the tests' own tasks (below) in this program, the app's (the
+// probes) in vml-cli.
 #include "vml/isolated.h"
 
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
+#include "isolated_test_tasks.h"
 #include "test_videos.h"
 #include "vml/app_log.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_vmaf.h"
+#include "vml/memory_fit.h"
+#include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/size_changes.h"
 #include "vml/vmaf_v1_gpu.h"
 #include "vml/vship.h"
 
 namespace vml {
+
+namespace testing {
 namespace {
+
+constexpr IsolatedTask test_tasks[] = {
+    // Two messages, a file (the request's text, then the folder the child works in), and the request back as the
+    // result.
+    {"test-echo",
+     [](const nlohmann::json& request, const std::filesystem::path& folder) -> nlohmann::json {
+         send_isolated_message({{"progress", {1, 2, 3.5}}});
+         send_isolated_message({{"status", "on its way"}});
+         std::ofstream(folder / "echo.txt", std::ios::binary) << request.value("file", "") << "\n"
+                                                              << platform::path_text(std::filesystem::current_path());
+         return request;
+     }},
+    // A FilmGrainRefusal, which comes back as one, with whether decoding failed.
+    {"test-film-grain-refusal",
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         throw FilmGrainRefusal(request.value("message", ""), request.value("decode_failed", false));
+     }},
+    // A VideoSizeChanged with the video and the size in the request, which come back with it.
+    {"test-size-changed",
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         throw VideoSizeChanged("its size changed", platform::path_from_text(request.at("video").get<std::string>()),
+                                request.at("size").get<std::pair<int, int>>());
+     }},
+    // A MemoryShort in the PC's memory (not the GPU's: false must come back as such, not as no MemoryShort).
+    {"test-memory-short",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         throw MemoryShort({false, "the PC's memory is short"});
+     }},
+    // A real crash, which the process reports before it ends: an access violation on Windows, an abort elsewhere
+    // (AddressSanitizer keeps SIGSEGV to itself, not SIGABRT).
+    {"test-fault",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+#ifdef _WIN32
+         volatile int* nowhere = nullptr;
+         *nowhere = 1;
+#else
+         std::abort();
+#endif
+         return nullptr;
+     }},
+    // A program this one starts holds a file in this one's folder open, as FFmpeg holds its timestamps, and this
+    // waits to be cancelled.
+    {"test-hold",
+     [](const nlohmann::json&, const std::filesystem::path& folder) -> nlohmann::json {
+         const std::filesystem::path hold_request = folder / "hold.json";
+         std::ofstream(hold_request, std::ios::binary)
+             << nlohmann::json{{"file", platform::path_text(folder / "held.txt")}}.dump();
+         platform::ChildProcess holder = platform::ChildProcess::start(
+             {platform::path_text(platform::executable_path()), std::string(isolated_argument), "test-hold-file",
+              platform::path_text(hold_request)});
+         holder.read_line();  // the file is open
+         send_isolated_message({{"waiting", true}, {"folder", platform::path_text(folder)}});
+         std::this_thread::sleep_for(std::chrono::minutes(1));
+         return nullptr;
+     }},
+    // Holds the request's file open.
+    {"test-hold-file",
+     [](const nlohmann::json& request, const std::filesystem::path&) -> nlohmann::json {
+         const std::ofstream held(platform::path_from_text(request.at("file").get<std::string>()), std::ios::binary);
+         send_isolated_message({{"holding", true}});
+         std::this_thread::sleep_for(std::chrono::minutes(1));
+         return nullptr;
+     }},
+};
+
+}  // namespace
+
+std::span<const IsolatedTask> isolated_test_tasks() { return test_tasks; }
+
+}  // namespace testing
+
+namespace {
+
+// The program the tests' own tasks run in: this one (main() runs them).
+std::filesystem::path this_program() { return platform::executable_path(); }
 
 // Sets an environment variable for this process and the children it starts;
 // an empty value removes it.
@@ -108,7 +194,7 @@ TEST(Isolated, VshipsProbeChecksOnlyTheGpuChosen) {
 // A FilmGrainRefusal from the child is one here, saying whether the app's decoder began and failed
 // (FailureCause::decode_failed) or declined the video.
 TEST(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
-    set_isolation_program(std::filesystem::path(VML_CLI));
+    set_isolation_program(this_program());
     {  // false is the default, and goes the same way
         const bool decode_failed = true;
         try {
@@ -123,11 +209,40 @@ TEST(Isolated, AFilmGrainRefusalSaysWhetherDecodingFailed) {
     set_isolation_program(std::nullopt);
 }
 
+// A video's size changing in the child is one here, with the video and the new size, which the run answers by
+// making the run again.
+TEST(Isolated, AVideoSizeChangeComesBackWithTheVideoAndTheSize) {
+    set_isolation_program(this_program());
+    try {
+        run_isolated("test-size-changed", "the test", nlohmann::json{{"video", "test.mkv"}, {"size", {1280, 536}}}, {},
+                     CancelToken());
+        ADD_FAILURE() << "no size change";
+    } catch (const VideoSizeChanged& changed) {
+        EXPECT_STREQ(changed.what(), "its size changed");
+        EXPECT_EQ(changed.video(), std::optional(std::filesystem::path("test.mkv")));
+        EXPECT_EQ(changed.new_size(), std::optional(std::pair(1280, 536)));
+    }
+    set_isolation_program(std::nullopt);
+}
+
+// A pass whose metrics did not fit in the PC's memory is a MemoryShort here, of the PC's memory.
+TEST(Isolated, AMemoryShortComesBackSayingWhichMemory) {
+    set_isolation_program(this_program());
+    try {
+        run_isolated("test-memory-short", "the test", nlohmann::json::object(), {}, CancelToken());
+        ADD_FAILURE() << "no memory short";
+    } catch (const MemoryShort& short_of_memory) {
+        EXPECT_STREQ(short_of_memory.what(), "the PC's memory is short");
+        EXPECT_FALSE(short_of_memory.gpu());
+    }
+    set_isolation_program(std::nullopt);
+}
+
 // The child's messages come back in order, then its result and the file it
 // left; an error the child reports is thrown here as that error, not as a
 // crash.
 TEST(Isolated, RunsWorkInAProcessOfItsOwn) {
-    set_isolation_program(std::filesystem::path(VML_CLI));
+    set_isolation_program(this_program());
     std::vector<nlohmann::json> messages;
     std::string echoed;
     std::string working_folder;
@@ -162,7 +277,7 @@ TEST(Isolated, RunsWorkInAProcessOfItsOwn) {
 // can still have a file in the child's folder open for a moment after that
 // (FFmpeg, a file it writes): the folder goes all the same.
 TEST(Isolated, ItsFolderGoesWhenAProgramItStartedHadAFileThereOpen) {
-    set_isolation_program(std::filesystem::path(VML_CLI));
+    set_isolation_program(this_program());
     std::filesystem::path folder;
     CancelToken cancel;
     EXPECT_THROW(run_isolated(
@@ -201,7 +316,7 @@ TEST(Isolated, ACrashIsReportedInTheLogWithWhereItHappened) {
     const test::Folder folder;
     const std::filesystem::path logs = folder / "logs";
     ASSERT_TRUE(app_log::start_logging(logs).has_value());
-    set_isolation_program(std::filesystem::path(VML_CLI));
+    set_isolation_program(this_program());
     EXPECT_THROW(run_isolated("test-fault", "the test", nlohmann::json::object(), {}, CancelToken()),
                  IsolatedCrashError);
     set_isolation_program(std::nullopt);
@@ -211,7 +326,9 @@ TEST(Isolated, ACrashIsReportedInTheLogWithWhereItHappened) {
     EXPECT_NE(log.find("; its stack at the crash:"), std::string::npos) << log;
 #ifdef _WIN32
     EXPECT_NE(log.find("the test crashed (exit code 0xC0000005); its stack at the crash:"), std::string::npos) << log;
-    EXPECT_NE(log.find("Fatal exception 0xC0000005 at vml-cli.exe+0x"), std::string::npos) << log;
+    EXPECT_NE(log.find("Fatal exception 0xC0000005 at " + platform::path_text(this_program().filename()) + "+0x"),
+              std::string::npos)
+        << log;
 #else
     EXPECT_NE(log.find("Aborted\nStack:\n"), std::string::npos) << log;
 #endif

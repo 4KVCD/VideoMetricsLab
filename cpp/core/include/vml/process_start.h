@@ -12,8 +12,11 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
+
+#include "vml/isolated.h"
 
 namespace vml {
 
@@ -23,8 +26,10 @@ namespace vml {
 // parent chose (it inherits VML_GPU, gpu_choice.h) and never reads the
 // settings: a GPU chosen in Settings during a run would otherwise move the
 // run's later passes to it. Otherwise makes this program the one isolated
-// tasks run in, and returns nothing.
-std::optional<int> run_if_isolated_task(const std::vector<std::string>& words);
+// tasks run in, and returns nothing. `more_tasks`: the program's own tasks
+// beside the app's (the tests' program has some).
+std::optional<int> run_if_isolated_task(const std::vector<std::string>& words,
+                                        std::span<const IsolatedTask> more_tasks = {});
 
 // Where the GPU a process scores on was chosen.
 enum class GpuChoiceSource {

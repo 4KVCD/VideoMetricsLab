@@ -214,6 +214,55 @@ std::filesystem::path write_request(const std::filesystem::path& folder, const n
     return request_file;
 }
 
+// A child's error as its message says it (child_error_json, the child's side), and that message's error thrown in
+// the parent (throw_child_error). These keep their type, which the parent's run answers: a video's size changing
+// (VideoSizeChanged: the run is made again), with the video and the new size where they were known; a film grain
+// refusal (FilmGrainRefusal, which the parent's fallbacks pass on rather than trying another route), with whether
+// the app's decoder failed; a pass whose metrics did not fit (MemoryShort), in the GPU's memory or the PC's. Any
+// other error is a std::runtime_error with its text.
+nlohmann::json child_error_json(const std::exception& error) {
+    if (const auto* changed = dynamic_cast<const VideoSizeChanged*>(&error)) {
+        nlohmann::json message = {{"error", error.what()}, {"size_changed", true}};
+        if (changed->video()) {
+            message["changed_video"] = platform::path_text(*changed->video());
+        }
+        if (changed->new_size()) {
+            message["changed_size"] = *changed->new_size();
+        }
+        return message;
+    }
+    if (const auto* refusal = dynamic_cast<const FilmGrainRefusal*>(&error)) {
+        return {{"error", error.what()}, {"film_grain_refused", true}, {"decode_failed", refusal->decode_failed()}};
+    }
+    if (const auto* short_of_memory = dynamic_cast<const MemoryShort*>(&error)) {
+        return {{"error", error.what()}, {"memory_short", short_of_memory->gpu()}};
+    }
+    return {{"error", error.what()}};
+}
+
+[[noreturn]] void throw_child_error(const nlohmann::json& message) {
+    const nlohmann::json& error = message["error"];
+    const std::string text = error.is_string() ? error.get<std::string>() : error.dump();
+    if (message.value("size_changed", false)) {
+        std::optional<std::filesystem::path> video;
+        if (const auto found = message.find("changed_video"); found != message.end() && found->is_string()) {
+            video = platform::path_from_text(found->get<std::string>());
+        }
+        std::optional<std::pair<int, int>> size;
+        if (const auto found = message.find("changed_size"); found != message.end() && found->is_array()) {
+            size = found->get<std::pair<int, int>>();
+        }
+        throw VideoSizeChanged(text, video, size);
+    }
+    if (message.value("film_grain_refused", false)) {
+        throw FilmGrainRefusal(text, message.value("decode_failed", false));
+    }
+    if (const auto memory = message.find("memory_short"); memory != message.end() && memory->is_boolean()) {
+        throw MemoryShort({memory->get<bool>(), text});
+    }
+    throw std::runtime_error(text);
+}
+
 // The parent's side of a child's run: a thread reads the child's messages as
 // they come, and this one hands them on and watches for Cancel, which the
 // child cannot see.
@@ -234,22 +283,10 @@ public:
     // on_message throws, the child ended first.
     void run();
 
-    // Its result, or its error, once it said either, and whether the error
-    // was a video's size changing (VideoSizeChanged, which the parent's run
-    // answers by making the run again), with the video and the new size where
-    // they were known.
+    // Its result, or its error's message (child_error_json), once it said
+    // either.
     std::optional<nlohmann::json> result;
-    std::optional<std::string> failure;
-    bool size_changed = false;
-    std::optional<std::filesystem::path> changed_video;
-    std::optional<std::pair<int, int>> changed_size;
-    // Whether the error was a film grain refusal (FilmGrainRefusal), which
-    // the parent's fallbacks pass on rather than trying another route.
-    bool film_grain_refused = false;
-    bool decode_failed = false;  // ... and the app's decoder could not decode the pictures (decode_failed())
-    // Where the error was a pass whose metrics did not fit (MemoryShort):
-    // whether in the GPU's memory, else the PC's.
-    std::optional<bool> memory_short_on_gpu;
+    std::optional<nlohmann::json> error;
     // Whether Cancel ended it, and whether it was ended for not ending by
     // itself once it had answered.
     bool stopped = false;
@@ -336,19 +373,7 @@ void ChildConversation::take(const std::string& text) {
     if (message.is_object() && message.contains("result")) {
         result = message["result"];
     } else if (message.is_object() && message.contains("error")) {
-        failure = message["error"].is_string() ? message["error"].get<std::string>() : message["error"].dump();
-        size_changed = message.value("size_changed", false);
-        film_grain_refused = message.value("film_grain_refused", false);
-        decode_failed = message.value("decode_failed", false);
-        if (const auto memory = message.find("memory_short"); memory != message.end() && memory->is_boolean()) {
-            memory_short_on_gpu = memory->get<bool>();
-        }
-        if (const auto video = message.find("changed_video"); video != message.end() && video->is_string()) {
-            changed_video = platform::path_from_text(video->get<std::string>());
-        }
-        if (const auto size = message.find("changed_size"); size != message.end() && size->is_array()) {
-            changed_size = size->get<std::pair<int, int>>();
-        }
+        error = message;
     } else if (message.is_object() && message.contains("started")) {
         started = true;
     } else if (message.is_object() && message.contains("log") && message["log"].is_object()) {
@@ -364,7 +389,7 @@ void ChildConversation::take(const std::string& text) {
 
 // Ends a child that has answered and not ended within answered_wait.
 void ChildConversation::end_if_answered_long_ago() {
-    if (!(result || failure) || ended_after_answer) {
+    if (!(result || error) || ended_after_answer) {
         return;
     }
     const auto now = std::chrono::steady_clock::now();
@@ -565,17 +590,8 @@ std::optional<nlohmann::json> converse(platform::ChildProcess& child, const std:
     if (conversation.stopped || cancel.cancelled()) {
         throw Cancelled();
     }
-    if (conversation.failure) {
-        if (conversation.size_changed) {
-            throw VideoSizeChanged(*conversation.failure, conversation.changed_video, conversation.changed_size);
-        }
-        if (conversation.film_grain_refused) {
-            throw FilmGrainRefusal(*conversation.failure, conversation.decode_failed);
-        }
-        if (conversation.memory_short_on_gpu) {
-            throw MemoryShort({*conversation.memory_short_on_gpu, *conversation.failure});
-        }
-        throw std::runtime_error(*conversation.failure);
+    if (conversation.error) {
+        throw_child_error(*conversation.error);
     }
     if (!conversation.result) {
         if (ahead && !conversation.started) {
@@ -695,17 +711,20 @@ void warm_up(ChildWarmUp what) {
     warm_video_toolbox();
 }
 
-int run_task(std::string_view task, const std::filesystem::path& request_file);
+int run_task(std::string_view task, const std::filesystem::path& request_file,
+             std::span<const IsolatedTask> more_tasks);
 
 }  // namespace
 
-int run_isolated_task(std::string_view task, const std::filesystem::path& request_file) {
+int run_isolated_task(std::string_view task, const std::filesystem::path& request_file,
+                      std::span<const IsolatedTask> more_tasks) {
     become_child();
     report_crashes_into(request_file.parent_path());
-    return run_task(task, request_file);
+    return run_task(task, request_file, more_tasks);
 }
 
-int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_path) {
+int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_path,
+                     std::span<const IsolatedTask> more_tasks) {
     become_child();
     // Opened at once: its parent made the pipe before starting it, and holds its writing end.
     std::ifstream tasks(platform::path_from_text(pipe_path), std::ios::binary);
@@ -722,149 +741,121 @@ int run_waiting_task(std::string_view warm_up_argument, const std::string& pipe_
     const std::filesystem::path files = platform::path_from_text(folder);
     report_crashes_into(files);
     send_isolated_message({{"started", true}});
-    return run_task(task, files / request_name);
+    return run_task(task, files / request_name, more_tasks);
 }
 
 namespace {
 
-int run_task(std::string_view task, const std::filesystem::path& request_file) {
+// What the parent noted for its child in the request, taken as this process's own.
+void apply_parent_notes(const nlohmann::json& request) {
+    if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
+        turn_off_range_seek("its parent process turned them off");
+    }
+    // Its parent's answers to whether the videos repeat timestamps (timestamps_repeat_json): not asked again.
+    if (const auto repeats = request.find("timestamps_repeat"); repeats != request.end() && repeats->is_object() &&
+                                                                request.contains("source") &&
+                                                                request.contains("distorted")) {
+        for (const char* side : {"source", "distorted"}) {
+            if (const auto answer = repeats->find(side); answer != repeats->end() && answer->is_boolean()) {
+                note_timestamps_repeat(platform::path_from_text(request[side].value("path", "")), answer->get<bool>());
+            }
+        }
+    }
+    // Its parent's proofs of the videos' seeks (range_proofs_of): not made again.
+    if (const auto proofs = request.find("range_proofs"); proofs != request.end()) {
+        take_range_proofs(*proofs);
+    }
+    // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
+    if (request.value("app_decoding_refused", false) && request.contains("source") && request.contains("distorted")) {
+        note_app_decoding_refused(platform::path_from_text(request["source"].value("path", "")),
+                                  platform::path_from_text(request["distorted"].value("path", "")));
+    }
+}
+
+// The app's tasks: the GPU probes, the passes and the picture feed.
+constexpr IsolatedTask app_tasks[] = {
+    {"vulkan-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         const VulkanProbe probe = probe_vulkan();
+         return {{"available", probe.available},
+                 {"device", probe.device ? nlohmann::json(*probe.device) : nlohmann::json(nullptr)},
+                 {"text", probe.text},
+                 {"failed", probe.failed}};
+     }},
+    {"vmaf-v1-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         const V1Probe probe = probe_v1();
+         return {{"available", probe.available}, {"text", probe.text}, {"failed", probe.failed}};
+     }},
+    {"cuda-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         const CudaProbe probe = probe_cuda();
+         return {{"available", probe.available}, {"text", probe.text}};
+     }},
+    {"cpu-perceptual", cpu_perceptual_task},
+    {"vship-pass", vship_pass_task},
+    {"av2-probe", [](const nlohmann::json& request, const std::filesystem::path&) { return av2_probe_task(request); }},
+    {"gpu-kind",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         const std::optional<bool> small = chosen_gpu_small_integrated();
+         return {{"available", small.has_value()}, {"small_integrated", small.value_or(false)}};
+     }},
+    {"nvdec-probe",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json {
+         return {{"h264_10bit", nvidia_decodes_10bit_h264()}};
+     }},
+    {"vship-probe",
+     [](const nlohmann::json& request, const std::filesystem::path&) {
+         SkippedGpus skipped;
+         for (const nlohmann::json& skip : request.value("skip", nlohmann::json::array())) {
+             skipped.emplace_back(skip.at(0).get<int>(), skip.at(1).get<std::string>());
+         }
+         return vship_probe_result(probe_vship_device(
+             vship_build_from(request.value("vship_build", std::string())), skipped,
+             [](int gpu_id, const std::string& name) { send_isolated_message({{"checking", {gpu_id, name}}}); }));
+     }},
+    {"gpu-run", scoring_task},
+    {"cpu-metrics", scoring_task},
+    {"grain-feed",
+     [](const nlohmann::json& request, const std::filesystem::path&) {
+         return picture_feed_task(request, [](const nlohmann::json& message) { send_isolated_message(message); });
+     }},
+    // For the window's self-test: that a process of its own starts.
+    {"process-id",
+     [](const nlohmann::json&, const std::filesystem::path&) -> nlohmann::json { return platform::process_id(); }},
+};
+
+// The task named `name`: the app's, else one of `more_tasks`.
+const IsolatedTask* find_task(std::string_view name, std::span<const IsolatedTask> more_tasks) {
+    for (const std::span<const IsolatedTask> tasks : {std::span<const IsolatedTask>(app_tasks), more_tasks}) {
+        for (const IsolatedTask& task : tasks) {
+            if (task.name == name) {
+                return &task;
+            }
+        }
+    }
+    return nullptr;
+}
+
+int run_task(std::string_view task, const std::filesystem::path& request_file,
+             std::span<const IsolatedTask> more_tasks) {
     int exit_code = 0;
     try {
         std::ifstream file(request_file, std::ios::binary);
         const nlohmann::json request = nlohmann::json::parse(file);
-        if (request.value("range_seek_off", false) && !range_seek_turned_off()) {
-            turn_off_range_seek("its parent process turned them off");
-        }
-        // Its parent's answers to whether the videos repeat timestamps (timestamps_repeat_json): not asked again.
-        if (const auto repeats = request.find("timestamps_repeat");
-            repeats != request.end() && repeats->is_object() && request.contains("source") &&
-            request.contains("distorted")) {
-            for (const char* side : {"source", "distorted"}) {
-                if (const auto answer = repeats->find(side); answer != repeats->end() && answer->is_boolean()) {
-                    note_timestamps_repeat(platform::path_from_text(request[side].value("path", "")),
-                                           answer->get<bool>());
-                }
-            }
-        }
-        // Its parent's proofs of the videos' seeks (range_proofs_of): not made again.
-        if (const auto proofs = request.find("range_proofs"); proofs != request.end()) {
-            take_range_proofs(*proofs);
-        }
-        // Its parent's note that the app's decoders can't take the pair (app_decoding_refused): FFmpeg at once.
-        if (request.value("app_decoding_refused", false) && request.contains("source") &&
-            request.contains("distorted")) {
-            note_app_decoding_refused(platform::path_from_text(request["source"].value("path", "")),
-                                      platform::path_from_text(request["distorted"].value("path", "")));
-        }
-        nlohmann::json result;
-        if (task == "vulkan-probe") {
-            const VulkanProbe probe = probe_vulkan();
-            result = {{"available", probe.available},
-                      {"device", probe.device ? nlohmann::json(*probe.device) : nlohmann::json(nullptr)},
-                      {"text", probe.text},
-                      {"failed", probe.failed}};
-        } else if (task == "vmaf-v1-probe") {
-            const V1Probe probe = probe_v1();
-            result = {{"available", probe.available}, {"text", probe.text}, {"failed", probe.failed}};
-        } else if (task == "cuda-probe") {
-            const CudaProbe probe = probe_cuda();
-            result = {{"available", probe.available}, {"text", probe.text}};
-        } else if (task == "cpu-perceptual") {
-            result = cpu_perceptual_task(request, request_file.parent_path());
-        } else if (task == "vship-pass") {
-            result = vship_pass_task(request, request_file.parent_path());
-        } else if (task == "av2-probe") {
-            result = av2_probe_task(request);
-        } else if (task == "gpu-kind") {
-            const std::optional<bool> small = chosen_gpu_small_integrated();
-            result = {{"available", small.has_value()}, {"small_integrated", small.value_or(false)}};
-        } else if (task == "nvdec-probe") {
-            result = {{"h264_10bit", nvidia_decodes_10bit_h264()}};
-        } else if (task == "vship-probe") {
-            SkippedGpus skipped;
-            for (const nlohmann::json& skip : request.value("skip", nlohmann::json::array())) {
-                skipped.emplace_back(skip.at(0).get<int>(), skip.at(1).get<std::string>());
-            }
-            result = vship_probe_result(probe_vship_device(
-                vship_build_from(request.value("vship_build", std::string())), skipped,
-                [](int gpu_id, const std::string& name) { send_isolated_message({{"checking", {gpu_id, name}}}); }));
-        } else if (task == "gpu-run" || task == "cpu-metrics") {
-            result = scoring_task(request, request_file.parent_path());
-        } else if (task == "grain-feed") {
-            result = picture_feed_task(request, [](const nlohmann::json& message) { send_isolated_message(message); });
-        } else if (task == "process-id") {
-            // For the window's self-test: that a process of its own starts.
-            result = platform::process_id();
-        } else if (task == "test-echo") {
-            // For the tests of run_isolated: two messages, a file (the
-            // request's text, then the folder the child works in), and the
-            // request back as the result.
-            send_isolated_message({{"progress", {1, 2, 3.5}}});
-            send_isolated_message({{"status", "on its way"}});
-            std::ofstream(request_file.parent_path() / "echo.txt", std::ios::binary)
-                << request.value("file", "") << "\n"
-                << platform::path_text(std::filesystem::current_path());
-            result = request;
-        } else if (task == "test-film-grain-refusal") {
-            // For the tests: a FilmGrainRefusal, which comes back as one, with whether decoding failed.
-            throw FilmGrainRefusal(request.value("message", ""), request.value("decode_failed", false));
-        } else if (task == "test-fault") {
-            // For the tests: a real crash, which the process reports before
-            // it ends: an access violation on Windows, an abort elsewhere
-            // (AddressSanitizer keeps SIGSEGV to itself, not SIGABRT).
-#ifdef _WIN32
-            volatile int* nowhere = nullptr;
-            *nowhere = 1;
-#else
-            std::abort();
-#endif
-        } else if (task == "test-hold") {
-            // For the tests: a program this one starts holds a file in this
-            // one's folder open, as FFmpeg holds its timestamps, and this
-            // waits to be cancelled.
-            const std::filesystem::path folder = request_file.parent_path();
-            const std::filesystem::path hold_request = folder / "hold.json";
-            std::ofstream(hold_request, std::ios::binary)
-                << nlohmann::json{{"file", platform::path_text(folder / "held.txt")}}.dump();
-            platform::ChildProcess holder = platform::ChildProcess::start(
-                {platform::path_text(platform::executable_path()), std::string(isolated_argument), "test-hold-file",
-                 platform::path_text(hold_request)});
-            holder.read_line();  // the file is open
-            send_isolated_message({{"waiting", true}, {"folder", platform::path_text(folder)}});
-            std::this_thread::sleep_for(std::chrono::minutes(1));
-        } else if (task == "test-hold-file") {
-            // For the tests: holds the request's file open.
-            const std::ofstream held(platform::path_from_text(request.at("file").get<std::string>()),
-                                     std::ios::binary);
-            send_isolated_message({{"holding", true}});
-            std::this_thread::sleep_for(std::chrono::minutes(1));
-        } else {
+        apply_parent_notes(request);
+        const IsolatedTask* found = find_task(task, more_tasks);
+        if (found == nullptr) {
             throw std::invalid_argument("there is no task " + std::string(task));
         }
+        const nlohmann::json result = found->run(request, request_file.parent_path());
         // The seeks' proofs it made, for its parent's later passes: before its result, after which it is ended.
         if (const std::vector<std::filesystem::path> videos = request_videos(request); !videos.empty()) {
             send_isolated_message({{"range_proofs", range_proofs_json(range_proofs_of(videos))}});
         }
         send_isolated_message({{"result", result}});
-    } catch (const VideoSizeChanged& error) {
-        nlohmann::json message = {{"error", error.what()}, {"size_changed", true}};
-        if (error.video()) {
-            message["changed_video"] = platform::path_text(*error.video());
-        }
-        if (error.new_size()) {
-            message["changed_size"] = *error.new_size();
-        }
-        send_isolated_message(message);
-        exit_code = 1;
-    } catch (const FilmGrainRefusal& error) {
-        send_isolated_message(
-            {{"error", error.what()}, {"film_grain_refused", true}, {"decode_failed", error.decode_failed()}});
-        exit_code = 1;
-    } catch (const MemoryShort& error) {
-        send_isolated_message({{"error", error.what()}, {"memory_short", error.gpu()}});
-        exit_code = 1;
     } catch (const std::exception& error) {
-        send_isolated_message({{"error", error.what()}});
+        send_isolated_message(child_error_json(error));
         exit_code = 1;
     }
     if (stuck_decoders() > 0) {
