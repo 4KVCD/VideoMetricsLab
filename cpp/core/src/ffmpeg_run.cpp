@@ -263,7 +263,8 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         }
     };
     bool same_again = false;  // this attempt is the last one's plan again
-    for (std::size_t attempt = 0; attempt < ladder.size(); ++attempt) {
+    std::size_t attempt = 0;  // the plan of the ladder tried
+    while (attempt < ladder.size()) {
         // Before the FFmpeg, which it outlives.
         PairFeeds feeds(source, distorted, environment.ffmpeg, environment.ffprobe, cancel,
                         vvdec_wanted(options.gpu_decode, options.vvc_on_gpu), on_status);
@@ -287,7 +288,6 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
             report_vvdec_feed_failed(error, on_status);
             remove_logs();
             same_again = true;
-            --attempt;
             continue;
         }
         if (outcome.exit_code == 0) {
@@ -295,6 +295,7 @@ ParsedScores execute_run(const CommandBuilder& build_command, const VmafOptions&
         }
         log_failed_attempt(outcome, plan, attempt + 1 < ladder.size());
         remove_logs();
+        ++attempt;
     }
     if (outcome.exit_code != 0) {
         throw VmafRunError("FFmpeg exited with code " + platform::exit_code_text(outcome.exit_code),
