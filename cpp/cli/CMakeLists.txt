@@ -3,6 +3,8 @@
 add_library(vml_cli STATIC
     align.cpp
     stills_at.cpp
+    argument_parser.cpp
+    argument_texts.cpp
     arguments.cpp
     batch_file.cpp
     bdrate.cpp
