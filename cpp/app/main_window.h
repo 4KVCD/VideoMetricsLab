@@ -47,6 +47,7 @@
 #include "saved_results_panel.h"
 #include "theme.h"
 #include "row_additions.h"
+#include "row_cells.h"
 #include "row_metrics.h"
 #include "row_state.h"
 #include "rows_model.h"
@@ -125,71 +126,6 @@ class TitleBar;
 class TitleButtons;
 class VideoColors;
 class WindowShortcuts;
-
-// The test-video table's columns, by their stable physical index (the
-// Python app's COL_* numbers): a new column goes last, so that every other
-// keeps its index. The order they are shown in comes from metric_columns(),
-// the order every list of metrics is in (shown_metrics, metric_order.h).
-enum Column : int {
-    col_check,
-    col_path,
-    col_info,
-    col_black_bars,
-    col_scaling,
-    col_bitrate,
-    col_psnr,
-    col_ssim,
-    col_vmaf,
-    col_xpsnr,
-    col_vmaf_neg,
-    col_ssimulacra2,
-    col_butteraugli,
-    col_cvvdp,
-    col_vmaf_v1,
-    col_vmaf_hdr,
-    col_psnr_yuv,
-    col_psnr_yuv_mse,
-    col_ssim_yuv,
-    col_ms_ssim,
-    col_ms_ssim_yuv,
-    col_psnr_hvs,
-    col_cambi,
-    col_ciede2000,
-    col_vmaf_yuv,
-    // The planes of the metrics of the three planes (MetricDefinition::
-    // plane_of), shown beside their metric with Add/remove metrics' "Y, U
-    // and V of the YUV metrics".
-    col_psnr_yuv_y,
-    col_psnr_yuv_u,
-    col_psnr_yuv_v,
-    col_ssim_yuv_y,
-    col_ssim_yuv_u,
-    col_ssim_yuv_v,
-    col_ms_ssim_yuv_y,
-    col_ms_ssim_yuv_u,
-    col_ms_ssim_yuv_v,
-    col_psnr_hvs_y,
-    col_psnr_hvs_u,
-    col_psnr_hvs_v,
-    col_vmaf_yuv_y,
-    col_vmaf_yuv_u,
-    col_vmaf_yuv_v,
-    // A row's remove mark (RemoveMarkDelegate), shown first.
-    col_remove,
-    column_count,
-};
-
-// A table column bound to one metric.
-struct MetricColumn {
-    int column;
-    const char* key;
-};
-
-// The metric columns, in the order the table shows them.
-const std::vector<MetricColumn>& metric_columns();
-
-// The metric column at `column`, or nothing for another column.
-const MetricColumn* metric_column_of(int column);
 
 // Lining up by content's rules for one row (main_window_alignment.cpp),
 // against the reference chosen (none: nothing chosen).
@@ -454,28 +390,11 @@ private:
     // ----------------------------------------------------- the test videos
     int add_table_row(const std::filesystem::path& path);
     void set_row_metrics(int row);
-    // set_row_metrics's three kinds of metric cell.
-    void show_score_cell(QTableWidgetItem& item, const RowData& row_data, CompletedRun& run,
-                         const MetricColumn& metric, double score);
-    void show_unavailable_cell(QTableWidgetItem& item, const QString& reason);
-    void show_tick_cell(QTableWidgetItem& item, const RowData& row_data, const MetricColumn& metric,
-                        bool enabled);
-    // A plane's cell without a score: no tick box, as its metric's tick
-    // calculates it.
-    static void show_plane_cell(QTableWidgetItem& item, const MetricColumn& metric);
     // A row's detail for its scores: how many frames were scored, and which
     // metrics ("{count} scored frames; metrics: VMAF, PSNR").
     QString scores_detail(const ComparisonResult& result) const;
     void refresh_row_state(int row);
     void set_row_black_bars(int row, bool probe_failed = false);
-    // The Scaling cell: its short tag, the full explanation for its
-    // tooltip, and whether it warns (the app's warning glyph beside it).
-    struct ScalingNote {
-        QString tag;
-        QString explanation;
-        bool warns = false;
-    };
-    ScalingNote resize_mismatch(int row) const;
     void fit_columns(std::initializer_list<int> columns);
     void fit_pending_columns();
     void set_row_scaling(int row);
@@ -779,9 +698,6 @@ private:
     void run_dev_command(dev::Command command);
     void restart_for_dev();
     void next_fake_state();
-
-    // --------------------------------------------------- the black bars' cell
-    static QString crop_detail(const QString& label, const VideoInfo& info, const std::optional<CropBox>& crop);
 
     // ---------------------------------------------------- the run (main_window_run.cpp)
     std::vector<int> checked_rows() const;

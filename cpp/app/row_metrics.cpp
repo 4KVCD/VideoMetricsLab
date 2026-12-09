@@ -7,7 +7,7 @@
 
 #include "formatting.h"
 #include "i18n.h"
-#include "main_window.h"  // metric_column_of
+#include "row_cells.h"
 #include "vml/analysis_request.h"
 #include "vml/metric_availability.h"
 #include "vml/metric_cache.h"

@@ -16,13 +16,11 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <QCheckBox>
 #include <QDialog>
-#include <QFont>
 #include <QHeaderView>
 #include <QItemSelection>
 #include <QItemSelectionModel>
 #include <QScopedValueRollback>
 #include <QTableWidgetItem>
-#include <QTextDocument>
 #include <QTimer>
 
 #include <algorithm>
@@ -41,26 +39,18 @@
 #include "resample_target_dialog.h"
 #include "theme.h"
 #include "vml/append.h"
-#include "vml/crop_detect.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/vship.h"
-#include "vship_names.h"
 #include "window_helpers.h"
 
 namespace vml::app {
 
 namespace {
 
-// A metric cell's score, as compared by Highlight best/worst scores:
-// nothing where it shows none to compare.
-constexpr int score_role = Qt::UserRole;
-
-// "1920x1080".
-QString size_text(int width, int height) { return QStringLiteral("%1x%2").arg(width).arg(height); }
 // A file name split into its runs of digits and of other text, for sorting
 // "clip 9" before "clip 10" (the Python app's re.split(r"(\d+)", name)): the
 // text casefolded, the digits compared as numbers.
@@ -126,64 +116,6 @@ bool sort_less(const SortKey& a, const SortKey& b) {
         return QString::compare(*x, std::get<QString>(b)) < 0;
     }
     return a < b;
-}
-
-// What a row's FramesShort (frame_pairing.h) means, for its name's tooltip:
-// that it may be out of sync with the reference and how to find out, or
-// (counted) that it is. Calculate metrics leaves a finished video as it is,
-// so the note names the menu's command that calculates it again.
-QString row_frames_short_note(const FramesShort& short_of) {
-    if (short_of.undecoded()) {
-        return app::tr(
-            "Only {compared:,} frames were compared, but this video has {test:,} frames and the "
-            "reference has {source:,}. No picture could be decoded for some frames of one of them, "
-            "which may be damaged (a copy or download with errors). From the first such frame, each "
-            "frame is compared with the wrong reference frame, so every score after that point is wrong.",
-            {{"compared", short_of.scored_pairs},
-             {"source", *short_of.source_frames},
-             {"test", *short_of.test_frames}});
-    }
-    if (short_of.counted() && short_of.different_lengths()) {
-        return app::tr("This video has {test:,} frames for a length that should have {test_length:,}, and the "
-                              "reference has {source:,} for {source_length:,}. The one with fewer frames is missing "
-                              "more of its length than the other, so it lacks frames the other has. From the first "
-                              "such frame, each frame is compared with the wrong reference frame, so every score "
-                              "after that point is wrong. This usually happens when frames are duplicated or "
-                              "dropped during encoding. Encoding with a variable frame rate that matches the source "
-                              "avoids it.",
-                              {{"source", *short_of.source_frames},
-                               {"test", *short_of.test_frames},
-                               {"source_length", *short_of.source_length},
-                               {"test_length", *short_of.test_length}});
-    }
-    if (short_of.counted()) {
-        return app::tr("This video has {test:,} frames, but the reference has {source:,}, even though both are "
-                              "the same length. From the first point where they differ, each frame is compared with "
-                              "the wrong reference frame, so every score after that point is wrong. This usually "
-                              "happens when frames are duplicated or dropped during encoding. Encoding with a "
-                              "variable frame rate that matches the source avoids it.",
-                              {{"source", *short_of.source_frames}, {"test", *short_of.test_frames}});
-    }
-    if (short_of.counts_refused) {
-        return app::tr(
-            "This video may be out of sync with the reference. Only {compared:,} frames were "
-            "compared, but videos of this length should have {length:,}. If the scores drop suddenly "
-            "partway through and stay low, this is the likely cause. Their frames were counted, but a "
-            "count was far above what its video's length holds (an interlaced video's fields, say), so "
-            "the counts can't tell.",
-            {{"compared", short_of.scored_pairs}, {"length", short_of.length_frames}});
-    }
-    // The setting and the command by the names the window shows them under
-    const QString setting = app::tr("Settings") + " > " + app::tr("Storage") + " > " + app::tr("Reading videos") +
-                            " > " + app::tr("Confirm \"may be out of sync\" warnings by counting frames");
-    return app::tr("This video may be out of sync with the reference. Only {compared:,} frames were "
-                          "compared, but videos of this length should have {length:,}. If the scores drop suddenly "
-                          "partway through and stay low, this is the likely cause. To find out for sure, turn on "
-                          "{setting}, then right-click this video and choose {recalculate}.",
-                          {{"compared", short_of.scored_pairs},
-                           {"length", short_of.length_frames},
-                           {"setting", setting},
-                           {"recalculate", app::tr("Recalculate selected metrics (ignore saved scores)")}});
 }
 
 }  // namespace
@@ -278,35 +210,15 @@ void MainWindow::on_vship_checked() {
 }
 
 void MainWindow::set_row_metrics(int row) {
-    // Each metric cell shows its score, or a tick box for calculating it. A
-    // metric that has been measured shows only the number: there is no
-    // choice left to make about it, and a tick box beside a score invites
-    // unticking it as though that would undo the measurement. A metric
-    // without a score shows a tick box in the column its result will go in,
-    // so choosing what to calculate is one click on the row. Scores stay when
-    // the ticks change: ticking another metric changes what is asked for,
-    // not what was measured.
     const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    CompletedRun* run = row_data.completed_run.get();
+    const QString cvvdp_elsewhere = cvvdp_elsewhere_note(row_data);
     // setCheckState/setData below emit itemChanged, which is also how a real
     // click arrives: without this the window would read its own repaint back
     // as the user asking for a change.
     syncing_table_ = true;
     for (const MetricColumn& metric : metric_columns()) {
-        QTableWidgetItem* item = distorted_table_->item(row, metric.column);
-        if (item == nullptr) {
-            continue;
-        }
-        const std::optional<double> score = run != nullptr ? score_of(*run, metric.column) : std::nullopt;
-        if (score) {
-            show_score_cell(*item, row_data, *run, metric, *score);
-        } else if (const std::optional<QString> unavailable =
-                       metrics_.metric_unavailable_reason(row_data, metric.key)) {
-            show_unavailable_cell(*item, *unavailable);
-        } else if (metric_definition(metric.key).is_plane()) {
-            show_plane_cell(*item, metric);
-        } else {
-            show_tick_cell(*item, row_data, metric, row_metric_enabled(row_data, metric.column));
+        if (QTableWidgetItem* item = distorted_table_->item(row, metric.column)) {
+            apply(*item, metric_cell_look(row_data, metric, metrics_, cvvdp_elsewhere));
         }
     }
     syncing_table_ = false;
@@ -316,359 +228,18 @@ void MainWindow::set_row_metrics(int row) {
     set_row_scaling(row);
 }
 
-// A measured metric's cell: its score (with the other implementation's
-// name when it is on another scale), and no tick box.
-void MainWindow::show_score_cell(QTableWidgetItem& item, const RowData& row_data, CompletedRun& run,
-                                 const MetricColumn& metric, double score) {
-    // Measured: the score replaces the tick box. Taking the check
-    // state's value away is what removes the box: Qt draws one for
-    // any item that has the role set at all.
-    item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    item.setData(Qt::CheckStateRole, QVariant());
-    const MetricDefinition& definition = metric_definition(metric.key);
-    const FrameMetricResult* frame_metric = run.result.metric_results.frame(metric.key);
-    const SequenceMetricResult* sequence_metric = run.result.metric_results.sequence(metric.key);
-    QString text = qt_text(definition.format_value(score));
-    const bool other_scale =
-        frame_metric != nullptr && !backend_matches(row_data, metric.key, frame_metric->provenance);
-    const MetricProvenance* provenance = frame_metric != nullptr      ? &frame_metric->provenance
-                                         : sequence_metric != nullptr ? &sequence_metric->provenance
-                                                                      : nullptr;
-    const std::optional<VshipBuild> other_build =
-        provenance != nullptr ? other_vship_build(row_data, *provenance) : std::nullopt;
-    if (other_scale) {
-        // Visible without hovering: a score from the other
-        // implementation is on a different scale from the rest.
-        text += " (" + QString::fromStdString(frame_metric->provenance.compute_backend).toUpper() + ")";
-    } else if (other_build) {
-        text += vship_build_mark(*other_build);
-    }
-    item.setText(text);
-    // Compared with the others' unless on another scale or by another build.
-    item.setData(score_role, other_scale || other_build ? QVariant() : QVariant(score));
-    const QString build_note =
-        other_build ? other_vship_build_note(*other_build, vship_build_in_use(row_data.options.vship_build))
-                    : QString();
-    item.setToolTip(definition.kind == MetricKind::sequence
-                        ? metrics_.cvvdp_note(row_data) + build_note
-                        : app::tr("Mean of calculated frame scores.") + identical_frames_note(run, metric.column) +
-                              (other_scale ? other_scale_note() : build_note));
-    QFont font;
-    font.setBold(true);
-    item.setFont(font);
-    theme::foreground(&item, std::nullopt);
-}
-
-void MainWindow::show_plane_cell(QTableWidgetItem& item, const MetricColumn& metric) {
-    item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    item.setData(Qt::CheckStateRole, QVariant());
-    item.setText(QString());
-    const MetricDefinition& parent = metric_definition(metric_definition(metric.key).plane_of);
-    item.setToolTip(app::tr("Calculated with {metric}.", {{"metric", qt_text(parent.label)}}));
-    item.setData(score_role, QVariant());
-    item.setFont(QFont());
-}
-
-// The cell of a metric the row cannot have (`reason`): "n/a", and no tick box.
-void MainWindow::show_unavailable_cell(QTableWidgetItem& item, const QString& reason) {
-    // No tick box: there is nothing to choose. The row's own selection
-    // is left alone for when it applies again.
-    item.setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    item.setData(Qt::CheckStateRole, QVariant());
-    item.setText("n/a");
-    item.setToolTip(reason);
-    item.setForeground(theme::color("faint"));
-    item.setData(score_role, QVariant());
-    item.setFont(QFont());
-}
-
-// A metric's tick box, ticked when `enabled`, with "Failed" when it failed
-// on the last run, and why.
-void MainWindow::show_tick_cell(QTableWidgetItem& item, const RowData& row_data, const MetricColumn& metric,
-                                bool enabled) {
-    item.setFlags(Qt::ItemIsUserCheckable | Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-    item.setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
-    const bool failed = enabled && (row_data.analysis_status == RowState::failed ||
-                                     row_data.analysis_status == RowState::partly_failed);
-    item.setText(failed ? app::tr("Failed") : QString());
-    QString tooltip;
-    if (failed) {
-        QString reason = row_data.metric_failures.contains(metric.key) ? row_data.metric_failures.at(metric.key)
-                                                                       : QString();
-        if (reason.isEmpty() && row_data.analysis_status == RowState::failed) {
-            reason = row_data.status_detail.section("\n\n", 0, 0);  // the whole video failed: its reason
-        }
-        tooltip = (reason.isEmpty()
-                       ? app::tr("This metric failed on the last run.")
-                       : app::tr("Failed on the last run: {reason}", {{"reason", tr_message(reason)}})) +
-                  app::tr("\n\nLeft ticked, it is calculated again on the next run; untick to skip it.\nThe full "
-                          "details are in the log (Settings > Storage > Log files).");
-    } else {
-        tooltip = enabled ? app::tr("Ticked: calculated on the next run. Untick to skip it.")
-                          : app::tr("Not selected. Tick to calculate this metric.");
-    }
-    if (std::string_view(metric.key) == "cvvdp") {
-        tooltip += cvvdp_elsewhere_note(row_data);
-    }
-    item.setToolTip(tooltip);
-    theme::foreground(&item, failed ? std::optional(theme::color("failed")) : std::nullopt);
-    item.setData(score_role, QVariant());
-    item.setFont(QFont());
-}
-
 void MainWindow::refresh_row_state(int row) {
-    // The row's state on its file name: the full path, then the state and
-    // any detail, with a colour for the two cases nothing else on the row
-    // shows.
-    QTableWidgetItem* item = distorted_table_->item(row, col_path);
-    if (item == nullptr) {
-        return;
+    // The row's state on its file name (name_look).
+    if (QTableWidgetItem* item = distorted_table_->item(row, col_path)) {
+        const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
+        apply(*item, name_look(row_data, metrics_.row_state(row_data)));
     }
-    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const RowState state = metrics_.row_state(row_data);
-    QStringList lines{text_of(row_data.path), row_state_shown(state)};
-    if (!row_data.status_detail.isEmpty()) {
-        lines.append(tr_message(row_data.status_detail));
-    }
-    // Frames that may be compared out of step (frame_pairing.h): marked on
-    // the name, where it is seen without hovering, as every score is affected.
-    const std::optional<FramesShort>& frames_short =
-        row_data.completed_run ? row_data.completed_run->result.frames_short : std::optional<FramesShort>();
-    const bool out_of_step = frames_short && !frames_short->in_step();
-    if (out_of_step) {
-        lines.append(row_frames_short_note(*frames_short));
-    }
-    // Marked with the app's warning glyph (warning_icon), not the font's
-    // sign; a screen reader still reads the sign ("warning sign") first.
-    item->setText(name_of(row_data.path));
-    item->setIcon(out_of_step ? warning_icon() : QIcon());
-    item->setData(Qt::AccessibleTextRole, out_of_step ? QString::fromUtf8("\xE2\x9A\xA0 ") + name_of(row_data.path)
-                                                      : QVariant());
-    // As rich text with the note, which Qt wraps (a plain tooltip is one line
-    // however long: the note's would run across the screen).
-    item->setToolTip(out_of_step ? Qt::convertFromPlainText(lines.join("\n\n"), Qt::WhiteSpaceNormal)
-                                 : lines.join("\n\n"));
-    if (state == RowState::failed) {
-        item->setForeground(theme::color("failed"));
-    } else if (finished_not_shown(state)) {
-        // Done and saved, but on purpose not shown: without a mark the row
-        // would look untouched.
-        item->setForeground(theme::color("stale"));
-    } else {
-        theme::foreground(item, std::nullopt);
-    }
-}
-
-QString MainWindow::crop_detail(const QString& label, const VideoInfo& info, const std::optional<CropBox>& crop) {
-    // One video's crop, spelled out for the Black bars cell's tooltip.
-    if (!crop) {
-        return app::tr("{label}: not checked for black bars; no crop was applied.", {{"label", label}});
-    }
-    // In the pixels it was compared at: a video whose size changes is scaled
-    // to one size first (VideoInfo::scaled_to).
-    const auto [width, height] = info.frame_size();
-    if (crop->is_noop(width, height)) {
-        return app::tr("{label}: no black bars. Compared in full at {size}.",
-                       {{"label", label}, {"size", size_text(width, height)}});
-    }
-    QStringList sides;
-    for (const auto& [side, pixels] : {std::pair{N_("top {pixels} px"), std::max(0, crop->y)},
-                                       std::pair{N_("bottom {pixels} px"), std::max(0, height - crop->y - crop->h)},
-                                       std::pair{N_("left {pixels} px"), std::max(0, crop->x)},
-                                       std::pair{N_("right {pixels} px"), std::max(0, width - crop->x - crop->w)}}) {
-        if (pixels != 0) {
-            sides.append(app::tr(side, {{"pixels", pixels}}));
-        }
-    }
-    return app::tr("{label}: black bars cropped off -- {sides}.\nCompared at {cropped} instead of {full}.",
-                   {{"label", label},
-                    {"sides", sides.join(", ")},
-                    {"cropped", size_text(crop->w, crop->h)},
-                    {"full", size_text(width, height)}});
 }
 
 void MainWindow::set_row_black_bars(int row, bool probe_failed) {
-    // Whether the test video has black bars, and nothing more; the pixel
-    // counts, and what was cropped off the reference, are in the tooltip.
-    // Auto crop is worked out during a run, and can differ between rows, as
-    // each has its own range: the cell says it is pending until a result
-    // gives the crops the run used.
-    QTableWidgetItem* item = distorted_table_->item(row, col_black_bars);
-    if (item == nullptr) {
-        return;
+    if (QTableWidgetItem* item = distorted_table_->item(row, col_black_bars)) {
+        apply(*item, black_bars_look(*rows_[static_cast<std::size_t>(row)], probe_failed));
     }
-    const auto show = [item](const QString& text, const QString& tooltip, bool muted) {
-        item->setText(text);
-        item->setToolTip(tooltip);
-        theme::foreground(item, muted ? std::optional(theme::color("dimmed")) : std::nullopt);
-    };
-    if (probe_failed) {
-        show(app::tr("Unknown"), app::tr("Black bars could not be checked because the video could not be read."), true);
-        return;
-    }
-    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const bool manual = row_data.options.crop_mode == CropMode::manual;
-    if (!row_data.completed_run) {
-        if (row_data.options.crop_mode == CropMode::none) {
-            show(app::tr("Off"),
-                 app::tr("Black-bar detection is disabled for this row; the full frames will be compared."), true);
-        } else if (manual) {
-            show(app::tr("Manual"),
-                 app::tr("The crops entered are cut when this row runs (top:bottom:left:right): reference {source}, "
-                         "test video {test}.",
-                         {{"source", QString::fromStdString(crop_edges_text(row_data.options.manual_source_crop))},
-                          {"test", QString::fromStdString(crop_edges_text(row_data.options.manual_test_crop))}}),
-                 true);
-        } else {
-            show(app::tr("Pending"), app::tr("Black bars will be detected when this row is run."), true);
-        }
-        return;
-    }
-    const ComparisonResult& result = row_data.completed_run->result;
-    // A resolution test has no test video of its own: both of its videos come
-    // from the reference, so the reference's bars are the answer.
-    const bool resample = row_data.options.resample_test.has_value();
-    const std::optional<CropBox>& subject_crop = resample ? result.source_crop : result.distorted_crop;
-    const VideoInfo& subject_info = resample ? result.source_info : result.distorted_info;
-    if (!subject_crop && !result.source_crop) {
-        show(app::tr("Off"), app::tr("Black-bar detection was disabled for this run; no crop was applied."), true);
-        return;
-    }
-    if (manual) {
-        QString tooltip = crop_detail(app::tr("Reference"), result.source_info, result.source_crop);
-        if (!resample && result.distorted_crop) {
-            tooltip = crop_detail(app::tr("Test video"), result.distorted_info, result.distorted_crop) + "\n\n" + tooltip;
-        }
-        show(app::tr("Manual"), tooltip, false);
-        return;
-    }
-    if (!subject_crop) {
-        // Source only: the reference's bars cut, the test video compared at its full frame
-        show(app::tr("Source only"),
-             crop_detail(app::tr("Reference"), result.source_info, result.source_crop) + "\n\n" +
-                 app::tr("The test video is compared at its full frame."),
-             false);
-        return;
-    }
-    QString tooltip = crop_detail(app::tr("Reference"), result.source_info, result.source_crop);
-    if (!resample) {
-        tooltip = crop_detail(app::tr("Test video"), result.distorted_info, result.distorted_crop) + "\n\n" + tooltip;
-    }
-    const auto [width, height] = subject_info.frame_size();  // as compared (crop_detail)
-    show(subject_crop->is_noop(width, height) ? app::tr("No") : app::tr("Yes"), tooltip, false);
-}
-
-MainWindow::ScalingNote MainWindow::resize_mismatch(int row) const {
-    // (short tag, full explanation) saying which of the two videos is
-    // resized to match the other, when their sizes differ. The two are
-    // compared after their black bars come off, as the run compares them: a
-    // 1920x1080 letterboxed reference and a 1920x804 encode of the same film
-    // are the same picture, not a resize. After a run, it uses the crops and
-    // direction the run used, which stay right if the row's settings are
-    // edited afterwards; before one, the row's own setting.
-    const RowData& row_data = *rows_[static_cast<std::size_t>(row)];
-    const CompletedRun* run = row_data.completed_run.get();
-    if (run == nullptr && (!rows_.reference() || !row_data.video_info)) {
-        return {};
-    }
-    const VideoInfo& source = run != nullptr ? run->result.source_info : *rows_.reference();
-    const VideoInfo& distorted = run != nullptr ? run->result.distorted_info : *row_data.video_info;
-    // The crops: the run's, or before one the crops entered (Manual), known
-    // now; detected ones are known only when it runs.
-    std::optional<CropBox> source_crop = run != nullptr ? run->result.source_crop : std::nullopt;
-    std::optional<CropBox> test_crop = run != nullptr ? run->result.distorted_crop : std::nullopt;
-    const bool manual_unrun = run == nullptr && row_data.options.crop_mode == CropMode::manual;
-    bool crops_unusable = false;
-    if (manual_unrun && !row_data.options.resample_test) {
-        try {
-            source_crop = box_from_edges(row_data.options.manual_source_crop, source, "the source");
-            test_crop = box_from_edges(row_data.options.manual_test_crop, distorted, "the test video");
-        } catch (const CropEntryError&) {
-            source_crop.reset();  // the run says why the crop cannot be cut
-            test_crop.reset();
-            crops_unusable = true;
-        }
-    }
-    const Size reference = run != nullptr || source_crop ? content_size(source, source_crop)
-                                                         : Size{source.width, source.height};
-    const Size test = run != nullptr || test_crop ? content_size(distorted, test_crop)
-                                                  : Size{distorted.width, distorted.height};
-    if (reference == test) {
-        return {QString(), app::tr("Reference and test video are compared at the same {size} -- no scaling needed.",
-                              {{"size", size_text(reference.first, reference.second)}})};
-    }
-    if (run == nullptr && !row_data.options.resample_test && !crops_unusable) {
-        // Before a run, by the shapes of the pictures as displayed, as the run
-        // judges them, and how far apart they are (unrun_sizes), not by which
-        // dimensions match: a letterboxed 1920x1080 and a 1918x958 encode
-        // cropped of its bars differ both ways and are one picture once the
-        // bars are cut; an anamorphic 1440x1080 and a 1920x1080 share a
-        // height and are scaled.
-        const bool finds_bars = detects_black_bars(row_data.options.crop_mode);
-        switch (unrun_sizes(source, distorted, source_crop, test_crop, finds_bars)) {
-        case UnrunSizes::bars_decide:
-            // The cell stays empty, as for equal sizes: the run's crops decide.
-            return {QString(),
-                    app::tr("The reference is {reference} and the test video {test}: black bars on one of them or both "
-                            "may account for the difference.\n\nThe bars are detected when this row runs and "
-                            "removed before the two are compared, so normally no scaling is needed. If the sizes "
-                            "still differ then, one video is scaled to match the other.",
-                            {{"reference", size_text(source.width, source.height)},
-                             {"test", size_text(distorted.width, distorted.height)}})};
-        case UnrunSizes::refused:
-            // Said now, as the run refuses them rather than scaling one.
-            if (const std::optional<std::string> problem = shape_problem(source, distorted, source_crop, test_crop)) {
-                return {app::tr("Different shapes"), tr_message(QString::fromStdString(*problem)), true};
-            }
-            break;
-        case UnrunSizes::scaled:
-            break;
-        }
-    }
-    // A "Test both" companion row always goes its own way, set as it is
-    // made; a saved result from before results kept the direction says the
-    // default, whatever made it.
-    const ScaleDirection direction = run != nullptr && !row_data.scale_direction_pinned
-                                         ? run->result.scale_direction
-                                         : row_data.options.scale_direction;
-    const bool cropped_either =
-        reference != Size{source.width, source.height} || test != Size{distorted.width, distorted.height};
-    const QString cropped = cropped_either ? app::tr(" (after black bars)") : QString();
-    // The scaled video goes to the other's size, larger or smaller than its
-    // own (a test video may be bigger than its reference). The shapes match
-    // by now, so the areas say which.
-    const auto area = [](const Size& size) { return static_cast<long long>(size.first) * size.second; };
-    const bool test_scaled = direction == ScaleDirection::distorted_to_source;
-    const Size& from = test_scaled ? test : reference;
-    const Size& to = test_scaled ? reference : test;
-    const bool grows = area(to) > area(from);
-    const std::vector<app::NamedValue> sizes = {{"from_size", size_text(from.first, from.second)},
-                                                {"to_size", size_text(to.first, to.second)},
-                                                {"cropped", cropped}};
-    ScalingNote scaling;
-    if (test_scaled && grows) {
-        scaling = {app::tr("Test upscaled to source"),
-                   app::tr("Test video upscaled {from_size} -> {to_size}{cropped} to match the reference.", sizes)};
-    } else if (test_scaled) {
-        scaling = {app::tr("Test downscaled to source"),
-                   app::tr("Test video downscaled {from_size} -> {to_size}{cropped} to match the reference.", sizes)};
-    } else if (grows) {
-        scaling = {app::tr("\u2191 source"),
-                   app::tr("Reference upscaled {from_size} -> {to_size}{cropped} to match the test video.", sizes)};
-    } else {
-        scaling = {app::tr("\u2193 source"),
-                   app::tr("Reference downscaled {from_size} -> {to_size}{cropped} to match the test video.", sizes)};
-    }
-    if (near_miss_crop(source, distorted, source_crop, test_crop, direction)) {
-        // The same picture cropped a few lines apart (geometry.h): said, as
-        // the scaling lowers every score and crops entered by hand end it.
-        scaling.warns = true;
-        scaling.explanation += "\n\n" + app::tr("The two pictures differ by only a few lines: the same picture cropped a "
-                                           "little differently, and the scaling lowers every score. If the test video "
-                                           "was cropped otherwise than its black bars were found, set Black-bar "
-                                           "handling to \"Manual (enter the crops)\" and enter both crops.");
-    }
-    return scaling;
 }
 
 void MainWindow::fit_columns(std::initializer_list<int> columns) {
@@ -701,14 +272,7 @@ void MainWindow::set_row_scaling(int row) {
     if (item == nullptr) {
         return;
     }
-    const ScalingNote note = resize_mismatch(row);
-    item->setText(note.tag);
-    item->setToolTip(note.explanation);
-    // The app's warning glyph (warning_icon), not the font's sign; a screen
-    // reader still reads the sign ("warning sign") first.
-    item->setIcon(note.warns ? warning_icon() : QIcon());
-    item->setData(Qt::AccessibleTextRole,
-                  note.warns ? QString::fromUtf8("\xE2\x9A\xA0 ") + note.tag : QVariant());
+    apply(*item, resize_mismatch(*rows_[static_cast<std::size_t>(row)], rows_.reference()));
     fit_columns({col_scaling});
 }
 
@@ -717,25 +281,24 @@ void MainWindow::set_row_info(int row, const std::optional<VideoInfo>& info, con
     QTableWidgetItem* scaling_item = distorted_table_->item(row, col_scaling);
     if (!error.isEmpty() || !info) {
         set_row_status(row, RowState::failed, error);
-        item->setText(app::tr("Probe failed"));
-        item->setToolTip(error);
-        item->setIcon(QIcon());  // a length mark of the video as it was read before
-        item->setData(Qt::AccessibleTextRole, QVariant());
-        item->setForeground(theme::color("failed"));
+        // No length mark of the video as it was read before.
+        apply(*item, InfoLook{.text = app::tr("Probe failed"),
+                              .tooltip = error,
+                              .warns = false,
+                              .foreground = {CellForeground::Write::brush, theme::color("failed")}});
         distorted_table_->item(row, col_bitrate)->setText(QString());
-        scaling_item->setText(QString());
-        scaling_item->setToolTip(QString());
-        scaling_item->setIcon(QIcon());
-        scaling_item->setData(Qt::AccessibleTextRole, QVariant());
+        apply(*scaling_item, ScalingNote{});
         set_row_black_bars(row, true);
     } else {
         // Its length too, as the reference's line has it: a test video's was
         // nowhere on the Videos tab.
         const QString length = length_string(*info);
-        item->setText(media_info_string(*info) + (length.isEmpty() ? QString() : "  (" + length + ")"));
         // Back to normal text: the placeholder shown while probing greys the
         // cell, and leaving it grey makes a probed row look disabled.
-        theme::foreground(item, std::nullopt);
+        apply(*item, InfoLook{.text = media_info_string(*info) + (length.isEmpty() ? QString() : "  (" + length + ")"),
+                              .tooltip = std::nullopt,
+                              .warns = std::nullopt,
+                              .foreground = {CellForeground::Write::clear, QColor()}});
         set_row_bitrate(row, *info);
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         row_data.video_info = info;
@@ -1282,8 +845,9 @@ void MainWindow::mark_row_length(int row) {
     const QString text = media_info_string(*row_data.video_info) +
                          (length.isEmpty() ? QString() : "  (" + length + ")") +
                          (mark.isEmpty() ? QString() : QString::fromUtf8("  \xC2\xB7  ") + mark);
+    InfoLook look;
     if (!row_data.options.resample_test && item->text() != text) {  // a resolution test's cell says its sizes
-        item->setText(text);
+        look.text = text;
         fit_columns({col_info});
     }
     const std::optional<double> apart = aligned.isEmpty() ? length_mismatch(row_data) : std::nullopt;
@@ -1299,12 +863,9 @@ void MainWindow::mark_row_length(int row) {
                         ? app::tr("Lasts {video_length}: {difference} shorter than the reference ({length}).", values)
                         : app::tr("Lasts {video_length}: {difference} longer than the reference ({length}).", values));
     }
-    item->setToolTip(tip.join("\n\n"));
-    // The app's warning glyph (warning_icon); a screen reader still reads
-    // the sign ("warning sign") first.
-    const bool warned = apart || (!aligned.isEmpty() && !lined_up);
-    item->setIcon(warned ? warning_icon() : QIcon());
-    item->setData(Qt::AccessibleTextRole, warned ? QString::fromUtf8("\xE2\x9A\xA0 ") + item->text() : QVariant());
+    look.tooltip = tip.join("\n\n");
+    look.warns = apart || (!aligned.isEmpty() && !lined_up);
+    apply(*item, look);
 }
 
 void MainWindow::show_footer_note() {
