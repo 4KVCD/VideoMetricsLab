@@ -1,0 +1,314 @@
+// What a run says of itself (ffmpeg_run.h): its status texts, kept as JSON
+// across a child process, the notes on what fell back, and the black bars'
+// detection progress.
+#include "vml/ffmpeg_run.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <fstream>
+#include <functional>
+#include <future>
+#include <iterator>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <regex>
+#include <set>
+#include <span>
+#include <sstream>
+#include <thread>
+#include <variant>
+
+#include "ffmpeg_run_parts.h"
+#include "vml/app_log.h"
+#include "vml/chroma_vmaf.h"
+#include "vml/colour.h"
+#include "vml/crop_detect.h"
+#include "vml/ffmpeg_log.h"
+#include "vml/ffprobe.h"
+#include "vml/film_grain_scoring.h"
+#include "vml/frame_sync.h"
+#include "vml/geometry.h"
+#include "vml/gpu_checks.h"
+#include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
+#include "vml/gpu_vmaf.h"
+#include "vml/grain_feed.h"
+#include "vml/isolated.h"
+#include "vml/libvmaf_cpu.h"
+#include "vml/memory_fit.h"
+#include "vml/metrics.h"
+#include "vml/model_select.h"
+#include "vml/number_format.h"
+#include "vml/platform/process.h"
+#include "vml/platform/system.h"
+#include "vml/python_text.h"
+#include "vml/run_errors.h"
+#include "vml/run_json.h"
+#include "vml/size_changes.h"
+#include "vml/temp_files.h"
+#include "vml/time_format.h"
+#include "vml/vmaf_cuda.h"
+#include "vml/vmaf_hdr.h"
+#include "vml/vmaf_v1_gpu.h"
+#include "vml/vmaf_vulkan.h"
+
+namespace vml {
+
+namespace {
+
+// The log of the runs, as ffmpeg_run.cpp's (its name a constant: no state).
+const app_log::Logger logger("vml.vmaf_runner");
+
+}  // namespace
+
+RunStatus gpu_retry_alone_status(const std::vector<std::string>& metrics, bool waits) {
+    const bool one = metrics.size() == 1;
+    return {metric_labels(metrics, " and ") + " failed beside other GPU metrics; calculating " +
+                (one ? "it again on its own" : "them again on their own") + (waits ? " once the others finish" : "") +
+                "\xE2\x80\xA6",
+            StatusKind::gpu_retry_alone};
+}
+
+std::optional<std::string> fallback_note_code(StatusKind kind) {
+    if (is_gpu_fallback(kind)) {
+        return "gpu_fallback";
+    }
+    if (kind == StatusKind::decoder_fallback) {
+        return "decoder_fallback";
+    }
+    return std::nullopt;
+}
+
+std::string fallback_note(const std::string& status_text) {
+    constexpr std::string_view ellipsis = "\xE2\x80\xA6";
+    return status_text.ends_with(ellipsis) ? status_text.substr(0, status_text.size() - ellipsis.size())
+                                           : status_text;
+}
+
+RunStatus decoding_status(const std::string& brief, const HardwareDecoding& decoding, StatusKind kind,
+                          std::string_view ending) {
+    return {brief + " (GPU decode: " + decoding.describe() + ")" + std::string(ending), kind, brief, decoding};
+}
+
+RunStatus decoding_why_status(const HardwareDecoding& plan, const VideoInfo& source, const VideoInfo& distorted,
+                              MacGpuDecoding mac) {
+    RunStatus status{"", StatusKind::decoding_why};
+    status.decoding_why = software_decoding_why(plan, source, distorted, true, std::nullopt, mac);
+    return status;
+}
+
+void distrust_failed_decoder(const GpuDecodeFailedError& error, const StatusCallback& on_status) {
+    if (!error.gpu_decoder()) {
+        return;  // the file's reading failed, or the app's own software decoder: nothing says the GPU is wrong
+    }
+    distrust_gpu_decoding(error.what());
+    if (on_status) {
+        on_status({error.what(), StatusKind::gpu_decoder_failed});
+    }
+}
+
+void turn_off_vvdec(const std::string& reason, const StatusCallback& on_status) {
+    turn_off_vvdec_vulkan(reason);
+    if (on_status) {
+        on_status({reason, StatusKind::vvdec_off});
+    }
+}
+
+void take_child_status(const RunStatus& status, const StatusCallback& on_status, bool& vvdec_used) {
+    if (status.kind == StatusKind::gpu_decoder_failed) {
+        distrust_gpu_decoding(status.text);
+    } else if (status.kind == StatusKind::vvdec_off) {
+        turn_off_vvdec_vulkan(status.text);
+    } else if (status.kind == StatusKind::app_decoding_refused) {
+        const std::size_t line = status.text.find('\n');
+        if (line != std::string::npos) {
+            note_app_decoding_refused(platform::path_from_text(status.text.substr(0, line)),
+                                      platform::path_from_text(status.text.substr(line + 1)));
+        }
+    } else if (status.kind == StatusKind::vvdec_used) {
+        vvdec_used = true;
+    }
+    if (on_status) {
+        on_status(status);
+    }
+}
+
+VmafOptions child_options(VmafOptions options) {
+    options.vvc_on_gpu = options.vvc_on_gpu && !vvdec_turned_off();
+    return options;
+}
+
+RunStatus gpu_decoding_off_status(const std::string& reason) {
+    return {"The GPU's video decoding failed (" + std::string(without_full_stop(reason)) +
+                "); the videos were decoded on the CPU\xE2\x80\xA6",
+            StatusKind::gpu_decoding_off};
+}
+
+nlohmann::json hwaccel_json(const std::optional<std::string>& hwaccel) {
+    return hwaccel ? nlohmann::json(*hwaccel) : nlohmann::json();
+}
+
+std::optional<std::string> hwaccel_from(const nlohmann::json& text) {
+    return text.is_null() ? std::nullopt : std::optional(text.get<std::string>());
+}
+
+nlohmann::json status_json(const RunStatus& status) {
+    nlohmann::json json{{"text", status.text}, {"kind", static_cast<int>(status.kind)}, {"brief", status.brief}};
+    if (status.decoding) {
+        json["decoding"] = {{"source", hwaccel_json(status.decoding->source)},
+                            {"distorted", hwaccel_json(status.decoding->distorted)}};
+    }
+    if (const std::optional<StepProgress>& progress = status.progress) {
+        json["progress"] = {{"done", progress->done},
+                            {"total", progress->total},
+                            {"seconds_left", progress->seconds_left ? nlohmann::json(*progress->seconds_left)
+                                                                      : nlohmann::json(nullptr)}};
+    }
+    return json;
+}
+
+RunStatus status_from_json(const nlohmann::json& json) {
+    RunStatus status{json.at("text").get<std::string>(), static_cast<StatusKind>(json.at("kind").get<int>()),
+                     json.at("brief").get<std::string>()};
+    if (const auto decoding = json.find("decoding"); decoding != json.end()) {
+        status.decoding =
+            HardwareDecoding{hwaccel_from(decoding->at("source")), hwaccel_from(decoding->at("distorted"))};
+    }
+    if (const auto progress = json.find("progress"); progress != json.end()) {
+        const nlohmann::json& left = progress->at("seconds_left");
+        status.progress = StepProgress{progress->at("done").get<long long>(), progress->at("total").get<long long>(),
+                                       left.is_null() ? std::nullopt : std::optional(left.get<double>())};
+    }
+    return status;
+}
+
+std::optional<double> step_seconds_left(double elapsed, long long done, long long total) {
+    if (done <= 0 || total <= 0) {
+        return std::nullopt;
+    }
+    return elapsed * static_cast<double>(std::max(0LL, total - done)) / static_cast<double>(done);
+}
+
+struct DetectionStatus::Ticker {
+    StatusCallback on_status;
+    std::string step;
+    std::vector<std::filesystem::path> videos;
+    std::vector<std::optional<DetectionProgress>> seen;  // each video's last progress seen
+    std::optional<std::pair<long long, long long>> said;  // the previews done and whole seconds left last said
+    std::mutex mutex;
+    std::condition_variable woken;
+    bool stopping = false;
+    std::thread thread;
+
+    // Says the videos' progress where it changed since it was last said.
+    void tick() {
+        long long done = 0;
+        long long total = 0;
+        std::optional<std::chrono::steady_clock::time_point> began;
+        for (std::size_t at = 0; at < videos.size(); ++at) {
+            if (const std::optional<DetectionProgress> now = detection_progress(videos[at])) {
+                seen[at] = now;
+            } else if (seen[at]) {
+                seen[at]->done = seen[at]->total;  // seen, and over
+            }
+            if (const std::optional<DetectionProgress>& progress = seen[at]) {
+                done += progress->done;
+                total += progress->total;
+                began = began ? std::min(*began, progress->began) : progress->began;
+            }
+        }
+        if (total == 0) {
+            return;
+        }
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - *began).count();
+        const std::optional<double> left = step_seconds_left(elapsed, done, total);
+        const std::pair<long long, long long> shown{done, left ? static_cast<long long>(*left) : -1};
+        if (shown != said) {
+            said = shown;
+            RunStatus status{step};
+            status.progress = StepProgress{done, total, left};
+            on_status(status);
+        }
+    }
+
+    void run() {
+        std::unique_lock lock(mutex);
+        while (!woken.wait_for(lock, std::chrono::milliseconds(250), [this] { return stopping; })) {
+            lock.unlock();
+            try {
+                tick();
+            } catch (const std::exception& error) {  // on a thread of its own: it would end the process
+                logger.warning("Black-bar detection's progress is no longer said: " + std::string(error.what()));
+                return;
+            }
+            lock.lock();
+        }
+    }
+};
+
+DetectionStatus::DetectionStatus(const StatusCallback& on_status, std::string step,
+                                 std::vector<std::filesystem::path> videos) {
+    if (!on_status) {
+        return;
+    }
+    on_status({step});
+    ticker_ = std::make_unique<Ticker>();
+    ticker_->on_status = on_status;
+    ticker_->step = std::move(step);
+    ticker_->seen.resize(videos.size());
+    ticker_->videos = std::move(videos);
+    ticker_->thread = std::thread([ticker = ticker_.get()] {
+        app_log::set_thread_name("crop-progress");
+        ticker->run();
+    });
+}
+
+DetectionStatus::~DetectionStatus() {
+    if (!ticker_) {
+        return;
+    }
+    {
+        const std::lock_guard lock(ticker_->mutex);
+        ticker_->stopping = true;
+    }
+    ticker_->woken.notify_all();
+    ticker_->thread.join();  // its last status said before the caller's next
+}
+
+std::string metrics_on_gpu_text(const std::vector<std::string>& metrics, const std::vector<std::string>& on_gpu) {
+    const auto joined = [](const std::vector<std::string>& keys) {
+        std::string text;
+        for (const std::string& key : keys) {
+            text += (text.empty() ? "" : ",") + key;
+        }
+        return text;
+    };
+    return joined(metrics) + ";" + joined(on_gpu);
+}
+
+std::pair<std::vector<std::string>, std::vector<std::string>> metrics_on_gpu_from(std::string_view text) {
+    const auto keys = [](std::string_view list) {
+        std::vector<std::string> found;
+        while (!list.empty()) {
+            const std::size_t comma = list.find(',');
+            if (const std::string_view key = list.substr(0, comma); !key.empty()) {
+                found.emplace_back(key);
+            }
+            list = comma == std::string_view::npos ? std::string_view() : list.substr(comma + 1);
+        }
+        return found;
+    };
+    const std::size_t semicolon = text.find(';');
+    return {keys(text.substr(0, semicolon)),
+            keys(semicolon == std::string_view::npos ? std::string_view() : text.substr(semicolon + 1))};
+}
+
+}  // namespace vml

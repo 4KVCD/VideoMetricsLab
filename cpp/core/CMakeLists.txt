@@ -82,11 +82,13 @@ add_library(vml_core
     src/results_document.cpp
     src/results_summary.cpp
     src/row_pool.cpp
+    src/run_checks.cpp
     src/run_errors.cpp
     src/run_file.cpp
     src/run_json.cpp
     src/run_line.cpp
     src/run_record.cpp
+    src/run_status.cpp
     src/saved_index.cpp
     src/saved_relocation.cpp
     src/saved_results.cpp
