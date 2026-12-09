@@ -469,8 +469,6 @@ public:
     // The identities of the lines selected in the statistics table, in its
     // order (the tab bar's Export panel's "the selected videos").
     std::vector<std::string> selected_identities();
-    // The statistics' save button, the tab's own one-click save.
-    SaveButton* stats_save() const { return stats_save_; }
 
 signals:
     // The metric the user chose to look at.

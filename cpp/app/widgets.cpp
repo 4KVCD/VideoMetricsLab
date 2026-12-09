@@ -2141,21 +2141,6 @@ void set_accessible_role(QWidget* widget, QAccessible::Role role) {
     widget->setProperty("vmlAccessibleRole", static_cast<int>(role));
 }
 
-QFont symbol_font(const QFont& font) {
-#ifdef _WIN32
-    QFont symbols(QStringLiteral("Segoe UI Symbol"));
-    if (font.pointSizeF() > 0) {
-        symbols.setPointSizeF(font.pointSizeF());
-    } else {
-        symbols.setPixelSize(font.pixelSize());
-    }
-    symbols.setWeight(font.weight());
-    return symbols;
-#else
-    return font;
-#endif
-}
-
 namespace {
 
 // The play triangle or the pause bars, `size` pixels square, in `colour`, at

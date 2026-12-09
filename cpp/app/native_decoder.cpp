@@ -1354,7 +1354,7 @@ bool FfmpegNativeVideo::Session::open() {
 #else
     const bool grain_on_gpu = !grain_needs_software_decoding(info_, "videotoolbox");
 #endif
-    if (video_.gpu_decoding_ && grain_on_gpu && !info_.monochrome_h264) {
+    if (grain_on_gpu && !info_.monochrome_h264) {
         decoding_ = open_video(path_, *video_.device_, true, interrupt_, why_, grain_, vvdec_missing_, info_.fps);
     }
     if (!decoding_) {

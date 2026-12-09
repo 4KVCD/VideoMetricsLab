@@ -340,8 +340,6 @@ DisplayHdrInfo query_display_hdr(void* window) {
     return info;
 }
 
-void raise_thread_priority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
-
 bool keep_system_awake(bool awake) {
     return SetThreadExecutionState(ES_CONTINUOUS | (awake ? ES_SYSTEM_REQUIRED : 0)) != 0;
 }

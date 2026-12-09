@@ -130,10 +130,6 @@ public:
     const std::optional<std::array<float, 16>>& shading() const override { return shading_; }
     void cancel() override;
 
-    // For the tests: decodes in software from the start, as on a GPU without
-    // a decoder for the video. Before start().
-    void decode_in_software() { gpu_decoding_ = false; }
-
     // One opening of the video (native_decoder.cpp).
     struct Decoding;
 
@@ -161,7 +157,6 @@ private:
     NativeShading shaded_ = NativeShading::none;
     // The size the source is scaled down to, when it is.
     std::optional<Size> scale_to_;
-    bool gpu_decoding_ = true;
     // How far the video's frames are from the reference's (side_lead), as a
     // time: its frames' times are counted on the reference's.
     std::int64_t lead_ns_ = 0;

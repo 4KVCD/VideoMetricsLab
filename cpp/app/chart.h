@@ -92,9 +92,8 @@ public:
 
     // Adds or replaces a line.
     void set_series(int key, ChartSeries series);
-    // Draws a line in another colour, without fitting the axes again.
-    void set_series_color(int key, const QColor& color);
-    // Its colour and line style at once.
+    // Draws a line in another colour and line style, without fitting the
+    // axes again.
     void set_series_look(int key, const VideoLook& look);
     // Drawn again in the lines' width now (set_chart_line_width).
     void restyle() { invalidate(); }

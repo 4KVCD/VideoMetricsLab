@@ -169,11 +169,6 @@ QString StreamDecodeWorker::error() const {
     return error_;
 }
 
-std::vector<QString> StreamDecodeWorker::attempt_errors() const {
-    const std::lock_guard lock(mutex_);
-    return attempt_errors_;
-}
-
 FramePixels StreamDecodeWorker::buffer() {
     std::size_t bytes = 0;
     {
@@ -262,8 +257,6 @@ void StreamDecodeWorker::run() {
             const std::lock_guard lock(failed_ways().mutex);
             failed_ways().errors[key] = {errors.back(), std::chrono::steady_clock::now()};
         }
-        const std::lock_guard lock(mutex_);
-        attempt_errors_ = errors;
     }
     QString error = errors.empty() ? QStringLiteral("Decoder produced no frames.") : errors.back();
     {

@@ -84,9 +84,7 @@ public:
     QCheckBox* item_box(const std::string& key) const { return items_.at(key); }
     QCheckBox* format_box(const std::string& key) const { return formats_.at(key); }
     QComboBox* form_combo() const { return form_; }
-    QComboBox* rules_combo() const { return rules_; }
     QPushButton* export_button() const { return export_; }
-    QLabel* folder_label() const { return folder_label_; }
 
 private:
     // The ticks written to the settings (choices_changed), and what that

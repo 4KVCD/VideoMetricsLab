@@ -68,18 +68,6 @@ std::string alignment_check_note(const VideoInfo& reference, const VideoInfo& te
            format_hms(reference.length_seconds(), 3) + "): checking how they line up, by their content.";
 }
 
-std::optional<PairAlignment> saved_pair_alignment(const PairAlignmentRequest& request) {
-    if (!request.read_saved || request.saved_folder.empty()) {
-        return std::nullopt;
-    }
-    const std::string key = key_of(request);
-    const std::optional<Alignment> saved = load_saved_alignment(request.saved_folder, key);
-    if (!saved || !saved_still_answers(*saved, request)) {
-        return std::nullopt;
-    }
-    return taken(*saved, request, true);
-}
-
 PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const CancelToken& cancel,
                                    const std::function<void(const std::string&)>& say,
                                    const std::function<void(double)>& progress) {

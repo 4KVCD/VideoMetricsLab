@@ -76,7 +76,7 @@ constexpr Branches listed[] = {
     {3, "os", "app/title_bar.cpp"},
     {1, "os", "app/title_bar.h"},
     {3, "os", "app/video_compare_view.cpp"},
-    {3, "os", "app/widgets.cpp"},
+    {2, "os", "app/widgets.cpp"},
     {1, "os", "app/widgets.h"},
     {2, "os", "app/window_helpers.h"},
     {5, "os", "cli/compare.cpp"},

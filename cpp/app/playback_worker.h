@@ -86,8 +86,6 @@ public:
     bool ended() const;
     // Why it could not play, once failed().
     QString error() const;
-    // Each failed way's error, in order.
-    std::vector<QString> attempt_errors() const;
 
 protected:
     void run() override;
@@ -127,7 +125,6 @@ private:
     bool cancelled_ = false;
     bool ended_ = false;
     QString error_;
-    std::vector<QString> attempt_errors_;
 };
 
 }  // namespace vml::app

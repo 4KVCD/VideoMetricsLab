@@ -237,15 +237,6 @@ std::vector<ExportedRun> MainWindow::runs_of(const std::vector<int>& rows) const
     return runs;
 }
 
-std::optional<nlohmann::ordered_json> MainWindow::row_document(int row) const {
-    // The video's entry as Export results makes it, alone.
-    const std::vector<ExportedRun> runs = runs_of({row});
-    if (runs.empty()) {
-        return std::nullopt;
-    }
-    return export_document(rows_.reference(), runs, current_machine(), bitrate_lookup());
-}
-
 PrepareDocument MainWindow::runs_document(std::vector<ExportedRun> runs) const {
     return document_preparer(rows_.reference(), std::move(runs), [this] { return current_machine(); },
                              bitrate_lookup());

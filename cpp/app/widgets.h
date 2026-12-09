@@ -703,13 +703,6 @@ private:
 // widget is first read (as it is built).
 void set_accessible_role(QWidget* widget, QAccessible::Role role);
 
-// The font for text with a symbol the window's font lacks (Metric Graphs'
-// "✕"): on Windows Segoe UI Symbol, which has them, at `font`'s size;
-// elsewhere `font`. A character Segoe UI lacks makes Qt load its fallback
-// fonts, Chinese, Japanese and Korean ones among them: some 22 MB, for as long
-// as the app runs.
-QFont symbol_font(const QFont& font);
-
 // Video Compare's Play / Pause: "Play" or "Pause" in the button's own font,
 // beside its symbol drawn (a triangle, two bars) in the button's text colour,
 // and greyed as the text is when it is disabled. Text symbols ("▶ Play",

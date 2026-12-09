@@ -28,7 +28,6 @@ public:
 
     // The controls, for tests.
     QPlainTextEdit* times() const { return times_; }
-    QComboBox* size_choice() const { return size_; }
     QLineEdit* folder() const { return folder_; }
     QLabel* status() const { return status_; }
     QPushButton* save_button() const { return save_; }

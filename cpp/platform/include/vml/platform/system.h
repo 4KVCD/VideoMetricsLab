@@ -174,12 +174,6 @@ DisplayHdrInfo display_hdr_from_edr(double potential_headroom, std::string devic
 std::string chip_name();
 #endif
 
-// Lets the calling thread run ahead of ordinary work (Windows'
-// THREAD_PRIORITY_HIGHEST; macOS's user-interactive quality of service), for
-// a light thread whose timing matters. It does nothing on Linux, as in the
-// Python app, or if the system refuses.
-void raise_thread_priority();
-
 // Holds (`awake`) or releases Windows' "system required" request, which
 // keeps the PC from going to sleep while a run takes hours; the screen may
 // still turn off (the Python app's power.keep_system_awake). The request is

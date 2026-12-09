@@ -270,7 +270,6 @@ public:
     // Stops the stills being saved: the pair being made is dropped (neither
     // of its files written), and the pairs written before are kept.
     void stop_saving_stills();
-    bool saving_stills() const { return still_save_.has_value(); }
     // The loop's seconds before and after its frame (the saved settings).
     void set_loop_seconds(double before, double after);
     // Loop ticked or not, as last left (the saved settings).

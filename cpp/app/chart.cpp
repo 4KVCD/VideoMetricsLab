@@ -404,15 +404,6 @@ void ChartWidget::set_series_look(int key, const VideoLook& look) {
     }
 }
 
-void ChartWidget::set_series_color(int key, const QColor& color) {
-    // Drawn again, without reading the scores or resetting the zoom.
-    const auto found = series_.find(key);
-    if (found != series_.end() && found->second.color != color) {
-        found->second.color = color;
-        invalidate();
-    }
-}
-
 void ChartWidget::remove_series(const std::vector<int>& keys) {
     bool removed = false;
     for (const int key : keys) {

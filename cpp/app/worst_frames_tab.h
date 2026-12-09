@@ -82,9 +82,6 @@ public:
     // `exports`: what its exports ask of the window (panel_exports.h).
     WorstFramesTab(Dialogs dialogs, PanelExports& exports, QWidget* parent = nullptr);
 
-    // The worst frames list's save button, the tab's own one-click save.
-    SaveButton* worst_save() const { return saves_.size() > 1 ? saves_[1] : nullptr; }
-
     // The videos to choose from (the graph's lines, in their order). The
     // video chosen stays chosen while it is among them; else the first is.
     void set_videos(std::vector<WeakFramesVideo> videos);
@@ -127,7 +124,6 @@ public:
     // For the tests.
     SegmentRulesEditor* editor() const { return editor_; }
     QTableWidget* videos_table() const { return videos_table_; }
-    ElidedLabel* video_title() const { return video_title_; }
     QTableWidget* worst_table() const { return worst_table_; }
     QTableWidget* segments_table() const { return segments_table_; }
     QTabBar* metric_bar() const { return metric_bar_; }
@@ -142,8 +138,6 @@ public:
     QLabel* conditions_note() const { return conditions_note_; }
     ChartWidget* chart() const { return chart_; }
     QLabel* details() const { return details_; }
-    // Whether the two lists are side by side (else one above the other).
-    bool lists_side_by_side() const;
 
 signals:
     // A row double-clicked: that frame of that video, with Worst frames'

@@ -81,7 +81,4 @@ PairAlignment check_pair_alignment(const PairAlignmentRequest& request, const Ca
                                    const std::function<void(const std::string&)>& say = {},
                                    const std::function<void(double)>& progress = {});
 
-// The saved result alone (no check made); nothing where none is saved.
-std::optional<PairAlignment> saved_pair_alignment(const PairAlignmentRequest& request);
-
 }  // namespace vml

@@ -32,7 +32,6 @@ public:
 
     QLabel* problem_line() const { return problem_; }
     QPushButton* download_button() const { return download_; }  // none outside Windows
-    QPushButton* locate_button() const { return locate_; }
 
 signals:
     void download_requested();

@@ -850,10 +850,8 @@ private:
     // ended. Until then it waits in auto_export_waiting_, which the run's
     // end exports as they are (a display that failed or was cancelled).
     void export_when_whole(const RowData& row_data);
-    // Export results' entries of `rows` (exported_runs), and the document it
-    // makes with the video of `row` alone.
+    // Export results' entries of `rows` (exported_runs).
     std::vector<ExportedRun> runs_of(const std::vector<int>& rows) const;
-    std::optional<nlohmann::ordered_json> row_document(int row) const;
     // The results document of `runs` with the Videos tab's reference, made
     // off the window's thread (document_preparer).
     PrepareDocument runs_document(std::vector<ExportedRun> runs) const;

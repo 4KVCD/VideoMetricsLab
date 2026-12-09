@@ -348,11 +348,10 @@ public:
     // other's pictures (the `host` side's) come from the CPU. `write` writes that side's luma plane, packed, into
     // the host memory it is given (the engine copies it into the slot on the GPU); `copy` copies the GPU side's
     // plane and returns the decoder's timeline value the copy signals (0: it was waited for); with
-    // waits_on_decoder(), the engine waits for it on a thread of its own. The test video's plane is only needed,
+    // waits_on(decoder), the engine waits for it on a thread of its own. The test video's plane is only needed,
     // and only given, on the frames scored. Only where takes_host_planes().
     enum class HostSide { reference = 0, distorted = 1 };  // the engine's `which` of vv_shared_host_plane
     bool takes_host_planes() const;
-    bool waits_on_decoder() const { return waits_on_ != nullptr; }
     // Whether the engine waits for `decoder`'s copies (on its own thread), whose
     // timeline semaphore it imported (vvdec-vulkan's: the test video's where
     // it decodes it, else the source's; the other decoder's copies are waited

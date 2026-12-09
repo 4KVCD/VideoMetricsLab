@@ -1007,8 +1007,6 @@ const WeakFramesVideo* WorstFramesTab::chosen_video() const {
     return found == videos_.end() ? nullptr : &*found;
 }
 
-bool WorstFramesTab::lists_side_by_side() const { return lists_layout_->direction() == QBoxLayout::LeftToRight; }
-
 // --------------------------------------------------------------- refreshing
 
 void WorstFramesTab::refresh() {
