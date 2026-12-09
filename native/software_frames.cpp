@@ -107,6 +107,14 @@ extern "C" {
 
 namespace {
 
+// The FFmpeg program, as the reasons for leaving a video to it name it (the
+// app logs them): ffmpeg.exe on Windows, ffmpeg elsewhere.
+#ifdef _WIN32
+constexpr const char *ffmpeg_program = "ffmpeg.exe";
+#else
+constexpr const char *ffmpeg_program = "ffmpeg";
+#endif
+
 // ------------------------------------------------------------- FFmpeg's
 
 // libavutil's and libavcodec's functions, as the app's FFmpeg exports them.
@@ -1194,8 +1202,9 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, Probe probi
     }
     const AVCodecParameters *par = k.input->streams[index]->codecpar;
     if (probing == Probe::keyframes ? !keyframe_codec(par->codec_id) : !frames_codec(par->codec_id)) {
-        why = probing == Probe::keyframes ? "its codec's keyframes are decoded by ffmpeg.exe"
-                                          : "its codec's own frames are decoded by ffmpeg.exe";
+        why = std::string(probing == Probe::keyframes ? "its codec's keyframes are decoded by "
+                                                      : "its codec's own frames are decoded by ") +
+              ffmpeg_program;
         return NVF_ERROR;
     }
     if (container_crops(par)) {
@@ -1355,7 +1364,7 @@ int write_plane_luma(AVPixelFormat pixel_format, const uint8_t *plane, ptrdiff_t
                        && format->comp[0].step == (depth > 8 ? 2 : 1);
     unsigned char *luma = plain ? target(context, width, height, name) : nullptr;
     if (!luma) {
-        why = std::string("its pictures' format (") + (name ? name : "unknown") + ") is left to ffmpeg.exe";
+        why = std::string("its pictures' format (") + (name ? name : "unknown") + ") is left to " + ffmpeg_program;
         return NVF_ERROR;
     }
     const size_t row_samples = static_cast<size_t>(width);
@@ -1786,13 +1795,13 @@ int check_picture(const AVFrame *picture, std::optional<std::array<long long, 9>
                   std::string &why) {
     const std::array<long long, 9> built_for = filters_built_for(picture);
     if (filters && *filters != built_for) {
-        why = "its pictures change size or format (ffmpeg.exe builds its filters again)";
+        why = std::string("its pictures change size or format (") + ffmpeg_program + " builds its filters again)";
         return NVF_ERROR;
     }
     filters = built_for;
     if (picture->best_effort_timestamp == AV_NOPTS_VALUE) {
         if (skipped) return kDecodeInFull;
-        why = "a picture of it has no time (ffmpeg.exe makes one up)";
+        why = std::string("a picture of it has no time (") + ffmpeg_program + " makes one up)";
         return NVF_ERROR;
     }
     // The time FFmpeg picked from the packets' (guess_correct_pts) counts
@@ -1818,7 +1827,7 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
     const AVStream *stream = k.input->streams[index];
     const int format_flags = k.input->iformat->flags;
     if (format_flags & AVFMT_NOTIMESTAMPS) {
-        why = "its container has no times (ffmpeg.exe makes them up)";
+        why = std::string("its container has no times (") + ffmpeg_program + " makes them up)";
         return NVF_ERROR;
     }
     k.seeked();
@@ -1846,7 +1855,7 @@ int decode_frames(KeyframeDecode &k, const char *path, long long start_us, int c
                 if (last_dts != AV_NOPTS_VALUE &&
                     (dts < last_dts ||
                      g_demux.av_rescale_q(dts - last_dts, stream->time_base, AV_TIME_BASE_Q) > AV_TIME_BASE)) {
-                    why = "its times jump (ffmpeg.exe moves the pictures after)";
+                    why = std::string("its times jump (") + ffmpeg_program + " moves the pictures after)";
                     return NVF_ERROR;
                 }
                 last_dts = dts;
