@@ -10,6 +10,7 @@
 #include "graph_panel.h"
 #include "series_colors.h"
 #include "main_window.h"
+#include "remembered_videos.h"
 #include "window_helpers.h"
 #include "vml/crop_detect.h"
 #include "vml/options.h"
@@ -44,7 +45,7 @@ void MainWindow::sync_frame_compare() {
     frame_compare_panel_->set_runs(std::move(entries));
     sync_video_looks();
     graph_panel_->set_order(std::move(graph_order));
-    open_videos_changed();  // the rows removed, reordered or given a new reference
+    remembered_->changed();  // the rows removed, reordered or given a new reference
 }
 
 void MainWindow::sync_video_looks() {

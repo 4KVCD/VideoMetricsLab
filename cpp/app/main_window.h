@@ -28,7 +28,6 @@
 #include <future>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -111,6 +110,7 @@ class Notifier;
 class OptionsPanel;
 enum class PanelField;  // panel_field.h
 class QuietTabWidget;
+class RememberedVideos;
 namespace dev {
 enum class Command;  // dev_tools.h
 class Overlay;
@@ -354,11 +354,6 @@ private:
     void restart_if_asked();
     // Whether work the window started off its thread is still to end.
     bool working() const;
-    void store_open_videos();
-    void open_videos_changed();
-    void save_open_videos();
-    void restore_open_videos();
-    void reopen_videos(const QString& reference, const QStringList& tests);
     void show_status(const QString& text);
     // What an action did, in the tab bar's indicator (docs/ARCHITECTURE.md,
     // "Asking and telling the user"): fading, or kept in the failure colour
@@ -1071,6 +1066,9 @@ private:
     Session& session_;
     // The Videos list's rows, in the table's order, and the reference.
     RowsModel rows_;
+    // The videos remembered for the next start (Settings), made before the
+    // window is built: building it may already change the videos.
+    std::unique_ptr<RememberedVideos> remembered_;
     // The reads of videos under way (start_read), by number, each until its
     // last answer; and whether every video of it has been read (its lane
     // taken), after which it only samples rates, which nothing waits for.
@@ -1125,19 +1123,6 @@ private:
     // Whether Vship-fast's metrics were last found to run on 5.1.2 here
     // (on_vship_checked).
     bool vship51_in_use_ = false;
-    // The window, for the thread that looks for the videos open last time
-    // (restore_open_videos), which may outlive it: nullptr once it is gone.
-    struct OpenVideosLookup {
-        std::mutex mutex;
-        MainWindow* window = nullptr;
-    };
-    std::shared_ptr<OpenVideosLookup> open_videos_lookup_;
-    // From restore_open_videos until reopen_videos: the table does not hold
-    // the videos open last time yet, so they are not saved over.
-    bool open_videos_restoring_ = false;
-    // save_open_videos once the window is next idle: one write for every
-    // change to the videos that lands in one go.
-    QTimer* open_videos_timer_ = nullptr;
     bool syncing_panel_ = false;
     bool syncing_table_ = false;
     bool theme_refresh_due_ = true;  // until the window is built

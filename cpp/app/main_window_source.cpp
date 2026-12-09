@@ -2,6 +2,7 @@
 // part): choosing it, reading it with ffprobe, and what a new one changes
 // in the rows already listed.
 #include "main_window.h"
+#include "remembered_videos.h"
 
 #include <QDropEvent>
 #include <QEvent>
@@ -258,7 +259,7 @@ void MainWindow::clear_reference() {
     show_source_label();
     show_ready();
     follow_reference_cvvdp();
-    open_videos_changed();  // the reference remembered for the next start goes too
+    remembered_->changed();  // the reference remembered for the next start goes too
     on_table_selection_changed();
     sync_frame_compare();
     refresh_length_note();
@@ -409,7 +410,7 @@ void MainWindow::show_ready() {
 void MainWindow::on_source_lane_probed(int generation) {
     if (generation == source_probe_generation_) {
         source_reading_.reset();  // also when it stopped without a result
-        open_videos_changed();    // not saved while it was read (save_open_videos)
+        remembered_->changed();  // not saved while it was read (RememberedVideos)
         add_listed_variants();
         if (!run_active_) {
             show_ready();

@@ -2,6 +2,7 @@
 // sizes, scores), adding and reading them, resample tests, and the rows'
 // order, sorting, removal and best/worst highlighting.
 #include "main_window.h"
+#include "remembered_videos.h"
 #include "vml/comparison_list.h"
 #include "vml/gpu_frames.h"
 
@@ -236,7 +237,7 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     row_data->cvvdp_automatic = cvvdp_default_automatic();
     rows_.append(row_data);
     set_row_metrics(row);
-    open_videos_changed();
+    remembered_->changed();
     sync_video_looks();  // its slot now, before anything asks for its look
     return row;
 }

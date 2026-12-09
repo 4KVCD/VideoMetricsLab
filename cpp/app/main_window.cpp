@@ -2,6 +2,7 @@
 #include "main_window_hosts.h"
 
 #include "quick_save.h"
+#include "remembered_videos.h"
 
 #include <QMenu>
 #include <QAbstractItemView>
@@ -10,7 +11,6 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QEvent>
-#include <QFileInfo>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -29,7 +29,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -287,10 +286,21 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
         std::move(tools_checked));
 
     // Before the window is built: building it may already change the videos.
-    open_videos_timer_ = new QTimer(this);
-    open_videos_timer_->setSingleShot(true);
-    open_videos_timer_->setInterval(0);
-    connect(open_videos_timer_, &QTimer::timeout, this, [this] { save_open_videos(); });
+    remembered_ = std::make_unique<RememberedVideos>(RememberedVideos::Window{
+        .settings = settings_,
+        .settings_changed = [this] { settings_changed(); },
+        .rows = rows_,
+        .reference_text =
+            [this] {
+                return source_reading_ ? platform::path_text(*source_reading_) : shown_source_path().toStdString();
+            },
+        .reference_reading = [this] { return source_reading_.has_value(); },
+        .run_active = [this] { return run_active_; },
+        .closing = [this] { return closing_; },
+        .choose_reference = [this](const std::filesystem::path& path) { choose_source(path); },
+        .add_tests = [this](const std::vector<std::filesystem::path>& paths) { add_test_videos(paths); },
+        .notify_info = [this](const QString& text) { notify_info(text); },
+    });
     // Where the focus is, shown while it is moved with the keys (VML Modern's ring).
     keyboard::install();
     hosts_ = std::make_unique<PanelHosts>(*this);  // before the panels, which ask them
@@ -317,10 +327,10 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     on_vship_probe_finished([this] {
         QMetaObject::invokeMethod(this, [this] { on_vship_checked(); }, Qt::QueuedConnection);
     });
-    // The saved scores' lookups (restore_open_videos' first of them) know a
+    // The saved scores' lookups (the remembered videos' first of them) know a
     // remuxed reference from the start: the check, above, gave them the
     // tools Settings name now.
-    restore_open_videos();
+    remembered_->restore();
     on_table_selection_changed();
     if (!settings_.unopened.empty()) {
         // Read as the defaults, and not saved over (Settings::load): said, as
@@ -395,10 +405,7 @@ bool MainWindow::restore_geometry() {
 MainWindow::~MainWindow() {
     closing_ = true;  // also when destroyed without a close (closeEvent): nothing new starts from here
     on_vship_probe_finished(nullptr);  // the window is going: a check finishing now has nothing to tell
-    if (open_videos_lookup_) {
-        const std::lock_guard lock(open_videos_lookup_->mutex);
-        open_videos_lookup_->window = nullptr;  // its answer has no window to go to now
-    }
+    remembered_->forget_window();  // the look-up's answer has no window to go to now
     // Hidden first, while the window is whole: hiding moves the focus, and
     // the reference box reads what it holds when the focus leaves it.
     hide();
@@ -631,12 +638,11 @@ void MainWindow::remember_on_close() {
         settings_.window_height = normal.height();
     }
     if ((keep_window || settings_.remember_videos) && !restart_for_import_) {
-        // Not while the videos open last time are still being looked for
-        // (restore_open_videos), with none of the window's own: the list
-        // remembered stands, not an empty one.
-        const bool still_reopening = open_videos_restoring_ && rows_.empty() && !rows_.reference() && !source_reading_;
-        if (!still_reopening) {
-            store_open_videos();
+        // Not while the videos open last time are still being looked for,
+        // with none of the window's own: the list remembered stands, not an
+        // empty one.
+        if (!remembered_->still_reopening()) {
+            remembered_->store();
         }
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
@@ -689,135 +695,6 @@ void MainWindow::offer_restart(const QString& what) {
     }
     restart_note_ = what;
     export_indicator_->show_note(what, ExportIndicator::Note::kept);  // Later: kept until clicked
-}
-
-void MainWindow::store_open_videos() {
-    // The files themselves, in the table's order. The rows made from other
-    // rows are not kept: their paths are made up, no file's. Each decodes
-    // another row's file (media_path: resolution tests, film grain twins,
-    // other displays' rows), or is an opposite-direction row.
-    if (!settings_.remember_videos) {
-        return;
-    }
-    // A reference still being read is the one chosen: kept as it is.
-    settings_.remembered_reference =
-        source_reading_ ? platform::path_text(*source_reading_) : shown_source_path().toStdString();
-    settings_.remembered_tests.clear();
-    for (const std::shared_ptr<RowData>& row : rows_) {
-        const std::string path = platform::path_text(row->path);
-        if (!row->media_path && !row->scale_direction_pinned &&
-            std::find(settings_.remembered_tests.begin(), settings_.remembered_tests.end(), path) ==
-                settings_.remembered_tests.end()) {
-            settings_.remembered_tests.push_back(path);
-        }
-    }
-}
-
-void MainWindow::open_videos_changed() { open_videos_timer_->start(); }
-
-void MainWindow::save_open_videos() {
-    // The videos are saved as they change, not only as the window closes,
-    // so that they are reopened after the app was ended another way (a
-    // crash, the task manager, Windows shutting down). Not while the videos
-    // open last time are being reopened, nor while a reference is read: the
-    // reference is shown, and stored, only once it is read, and the end of
-    // the reading asks again.
-    if (!settings_.remember_videos || open_videos_restoring_ || source_reading_ || closing_) {
-        return;
-    }
-    const std::string reference = settings_.remembered_reference;
-    const std::vector<std::string> tests = settings_.remembered_tests;
-    store_open_videos();
-    if (settings_.remembered_reference != reference || settings_.remembered_tests != tests) {
-        settings_changed();
-    }
-}
-
-void MainWindow::restore_open_videos() {
-    // Looked for on a thread of its own: a path on a network drive that is
-    // not there can take many seconds to say so, and the window would not
-    // respond meanwhile. A thread let go of, not Qt's pool, which the app
-    // waits for as it ends: closed meanwhile, it would stay running until
-    // the drive had answered (the Python app's thread is a daemon too).
-    if (!settings_.remember_videos) {
-        return;
-    }
-    const QString reference = QString::fromStdString(settings_.remembered_reference);
-    QStringList tests;
-    for (const std::string& path : settings_.remembered_tests) {
-        tests.append(QString::fromStdString(path));
-    }
-    if (reference.isEmpty() && tests.isEmpty()) {
-        return;
-    }
-    open_videos_lookup_ = std::make_shared<OpenVideosLookup>();
-    open_videos_lookup_->window = this;
-    open_videos_restoring_ = true;
-    std::thread([lookup = open_videos_lookup_, reference, tests] {
-        const QString present_reference = !reference.isEmpty() && QFileInfo(reference).isFile() ? reference : QString();
-        QStringList present;
-        for (const QString& path : tests) {
-            if (QFileInfo(path).isFile()) {
-                present.append(path);
-            }
-        }
-        // Held while the call is queued, so that the window cannot go in
-        // between; one gone before the call comes takes it with it.
-        const std::lock_guard lock(lookup->mutex);
-        if (MainWindow* window = lookup->window) {
-            QMetaObject::invokeMethod(
-                window, [window, present_reference, present] { window->reopen_videos(present_reference, present); },
-                Qt::QueuedConnection);
-        }
-    }).detach();
-}
-
-void MainWindow::reopen_videos(const QString& reference, const QStringList& tests) {
-    // Nothing while closing: their reading would hold the close up, and the
-    // flag still says the remembered list was never taken, so a close held
-    // up (closeEvent's retries) keeps it rather than saving none.
-    if (closing_) {
-        return;
-    }
-    // Saved from now on, the videos added meanwhile too (save_open_videos).
-    open_videos_restoring_ = false;
-    open_videos_changed();
-    // Added unless the window has gained videos of its own since.
-    if (!rows_.empty() || rows_.reference() || source_reading_ || run_active_) {
-        return;
-    }
-    const std::size_t remembered = settings_.remembered_tests.size();
-    if (static_cast<std::size_t>(tests.size()) < remembered) {
-        logger.info("Reopening " + std::to_string(tests.size()) + " of the " + std::to_string(remembered) +
-                    " test videos open last time; the rest are no longer there");
-    }
-    // Left out, and forgotten as the videos are saved again: said in the
-    // window too, by their file names (the paths as remembered; nothing is
-    // asked of the disk here).
-    QStringList gone;
-    const auto name_of_path = [](const std::string& path) { return QFileInfo(QString::fromStdString(path)).fileName(); };
-    if (reference.isEmpty() && !settings_.remembered_reference.empty()) {
-        gone.append(name_of_path(settings_.remembered_reference));
-    }
-    for (const std::string& path : settings_.remembered_tests) {
-        if (!tests.contains(QString::fromStdString(path))) {
-            gone.append(name_of_path(path));
-        }
-    }
-    if (!reference.isEmpty()) {
-        choose_source(path_of(reference));
-    } else if (!settings_.remembered_reference.empty()) {
-        logger.info("The reference open last time is no longer there");
-    }
-    if (!gone.isEmpty()) {
-        notify_info(ntr("Not reopened: {names} is no longer there.", "Not reopened: {names} are no longer there.",
-                        gone.size(), {{"names", gone.join(QStringLiteral(", "))}}));
-    }
-    std::vector<std::filesystem::path> paths;
-    for (const QString& path : tests) {
-        paths.push_back(path_of(path));
-    }
-    add_test_videos(paths);
 }
 
 void MainWindow::show_status(const QString& text) {

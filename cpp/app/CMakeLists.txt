@@ -79,6 +79,7 @@ add_library(vml_app STATIC
     playback_worker.cpp
     quick_save.cpp
     rate_curve_chart.cpp
+    remembered_videos.cpp
     results_export.cpp
     row_additions.cpp
     row_state.cpp

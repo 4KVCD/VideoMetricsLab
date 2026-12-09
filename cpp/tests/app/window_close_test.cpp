@@ -16,6 +16,7 @@
 
 #include "i18n.h"
 #include "main_window.h"
+#include "remembered_videos.h"
 #include "settings_panel.h"
 #include "test_session.h"
 #include "vml/settings.h"
@@ -100,11 +101,11 @@ protected:
     }
     static void store_with_reference_read(const char* path) {
         window_->source_reading_ = std::filesystem::path(path);
-        window_->store_open_videos();
+        window_->remembered_->store();
         window_->source_reading_.reset();
     }
     static void close_while_looked_for() {
-        window_->open_videos_restoring_ = true;  // as restore_open_videos leaves it until its thread answers
+        window_->remembered_->restoring_ = true;  // as restore leaves it until its thread answers
         window_->close();
     }
     static Settings& settings() { return window_->settings_; }
@@ -121,7 +122,7 @@ protected:
             std::this_thread::yield();
         }
     }
-    static void look_up_answers() { window_->reopen_videos({}, {}); }  // none of them found in time
+    static void look_up_answers() { window_->remembered_->reopen({}, {}); }  // none of them found in time
     static void close_pass() { window_->close_when_idle(); }
     static bool busy() { return window_->tasks_.busy(); }
     static MainWindow* window_;
