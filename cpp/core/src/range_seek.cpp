@@ -11,6 +11,10 @@ namespace vml {
 namespace {
 
 constexpr double shortest_seek_seconds = 30;  // nearer the start, decoding the pictures costs less than the checks
+// Where a seek aims, in pictures past the range's first: under half a picture, so that a keyframe at the range is
+// reached through a container's millisecond timestamps, and the picture after it is not.
+constexpr double aim_past_picture = 0.4;
+// The second aim, where the first's landing is refused (seek_aims).
 constexpr double early_seconds = 2;
 // How far from a whole number a picture's position on the grid may be: a
 // container's millisecond timestamps are at most half a millisecond off, 0.06 of
@@ -34,8 +38,10 @@ bool seek_is_worthwhile(long long decode_start, Rational frame_rate) {
     return static_cast<double>(decode_start) >= shortest_seek_seconds * as_number(frame_rate);
 }
 
-double seek_seconds(long long decode_start, Rational frame_rate) {
-    return static_cast<double>(decode_start) / as_number(frame_rate) - early_seconds;
+std::array<double, 2> seek_aims(double start_offset, long long decode_start, Rational frame_rate) {
+    const double at_the_range =
+        start_offset + (static_cast<double>(decode_start) + aim_past_picture) / as_number(frame_rate);
+    return {at_the_range, std::max(0.0, at_the_range - early_seconds)};
 }
 
 bool counting_packets_pays(long long file_bytes, long long decode_start) {

@@ -10,6 +10,7 @@
 // anything is scored, and the pass is made again without seeking.
 #pragma once
 
+#include <array>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -27,6 +28,7 @@ struct RangeSeek {
     long long first_pts = 0;  // the first shown picture's timestamp: picture number 0
     Rational time_base;
     Rational frame_rate;
+    long long landed = 0;  // the number of the picture it lands on
 
     bool operator==(const RangeSeek&) const = default;
 };
@@ -44,9 +46,13 @@ public:
 // rate to be worth the checks a seek takes.
 bool seek_is_worthwhile(long long decode_start, Rational frame_rate);
 
-// Where to seek for that range: two seconds of pictures early, which also keeps
-// the leading pictures of an open GOP's keyframe out of the range.
-double seek_seconds(long long decode_start, Rational frame_rate);
+// Where to seek for that range, in seconds from the file's start as FFmpeg's -ss
+// counts them (`start_offset`: VideoInfo's), in the order to try: at the range's
+// first picture, as a player seeks (the demuxer lands on the keyframe at or
+// before it); then two seconds earlier, for a demuxer whose landing there is
+// refused. Where it lands is checked (landing_of), never assumed; an open GOP's
+// leading pictures come before their keyframe, so before the range.
+std::array<double, 2> seek_aims(double start_offset, long long decode_start, Rational frame_rate);
 
 // Whether a file of `file_bytes` is cheap enough to read through to count its
 // packets, against decoding the `decode_start` pictures before the range.

@@ -46,11 +46,17 @@ TEST(RangeSeek, GridNeedsEveryPicture) {
     EXPECT_FALSE(pictures_fill_grid(0, last, 0, milliseconds, film));
 }
 
-TEST(RangeSeek, SeeksOnlyLateEnoughAndEarlyOfTheRange) {
+// A seek aims at the range's first picture, counted from the file's start as -ss
+// counts (a video starting 32 ms in): past it by less than half a picture, so a
+// keyframe there is reached and the next picture is not; then two seconds early.
+TEST(RangeSeek, SeeksOnlyLateEnoughAimingAtTheRange) {
     EXPECT_FALSE(seek_is_worthwhile(719, film));
     EXPECT_TRUE(seek_is_worthwhile(14400, film));
-    const double seconds = seek_seconds(14400, film);
-    EXPECT_NEAR(seconds, 14400 * 1001.0 / 24000 - 2, 1e-9);
+    const std::array<double, 2> aims = seek_aims(0.032, 14400, film);
+    const double picture = (aims[0] - 0.032) * 24000 / 1001;
+    EXPECT_GT(picture, 14400.0);
+    EXPECT_LT(picture, 14400.5);
+    EXPECT_NEAR(aims[1], aims[0] - 2, 1e-9);
 }
 
 // FFmpeg keeps a seeked video's pictures by their timestamps: half a picture before
@@ -167,7 +173,7 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
                                  film};
     RangeProofs made;
     made.grids.push_back({as_read, false, 20000, std::pair(42LL, milliseconds)});
-    made.landings.push_back({as_read, 14400, std::nullopt});
+    made.landings.push_back({as_read, 14400, std::nullopt, 0, 600.5, 14395});
     note_range_proofs(made);
 
     const CancelToken cancel;
@@ -176,7 +182,8 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
     plan_range_seek(plan, info, 14400, "no-such-ffmpeg", "no-such-ffprobe", cancel);
     ASSERT_TRUE(plan.seek.has_value());
     EXPECT_EQ(plan.seek->first_pts, 42);
-    EXPECT_NEAR(plan.seek->start, seek_seconds(14400, film), 1e-9);
+    EXPECT_EQ(plan.seek->start, 600.5);  // where the proof's seek landed
+    EXPECT_EQ(plan.seek->landed, 14395);
 
     plan.seek.reset();
     plan_range_seek(plan, info, 21600, "no-such-ffmpeg", "no-such-ffprobe", cancel);  // past the proof

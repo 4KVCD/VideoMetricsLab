@@ -2429,6 +2429,8 @@ FileKey file_as_it_is(const VideoInfo& info, std::string_view codec) {
 struct Landing {
     std::optional<std::string> refusal;
     unsigned grain = 0;
+    double seconds = 0;    // the aim that landed (seek_aims)
+    long long landed = 0;  // the number of the picture it landed on
 };
 
 // A process's proofs: its own, and those another process of the run handed it (note_range_proofs). A pass of each
@@ -2688,7 +2690,7 @@ namespace {
 // an I picture but shown before it may refer to pictures before it, as an HEVC CRA's RASL pictures do: FFmpeg's
 // decoder and the GPU's drop them, and the checks let them (PictureChecks' optional); any that come out are
 // before the range, and passed over (skip_after_seek, FFmpeg's trim). HEVC's and VVC's random access pictures
-// need none; the leading pictures that follow them are before the range (seek_seconds) and LeadingPictures
+// need none; the leading pictures that follow them come before them, so before the range, and LeadingPictures
 // passes them over. AV1's: a shown key frame (a packet is a temporal unit, its pictures in output order).
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
     if (codec == "h264") {
@@ -2718,13 +2720,14 @@ bool opens_without_earlier_pictures(std::string_view codec, const std::vector<st
     return false;
 }
 
-// Where a seek lands, if at or before the range on a picture that needs none before it: the film grain messages
-// its access unit carries (film_grain_detect.h's kinds), which restart the grain from there (find_range_seek's
-// grain_to_restart). Nothing where it lands past the range, where the pictures would be numbered wrongly where
-// nothing checks them one by one (FFmpeg's graph), or on a picture that needs earlier ones.
-std::optional<unsigned> landing_grain(const VideoInfo& info, std::string_view codec, double seconds,
-                                      long long decode_start, const PictureGrid& grid, const std::string& ffmpeg,
-                                      const CancelToken& cancel) {
+// Where a seek aimed at `seconds` lands, if at or before the range on a picture that needs none before it: the
+// picture's number and the film grain messages its access unit carries (film_grain_detect.h's kinds), which restart
+// the grain from there (find_range_seek's grain_to_restart). Nothing where it lands past the range, where the
+// pictures would be numbered wrongly where nothing checks them one by one (FFmpeg's graph), or on a picture that
+// needs earlier ones.
+std::optional<Landing> landing_at(const VideoInfo& info, std::string_view codec, double seconds,
+                                  long long decode_start, const PictureGrid& grid, const std::string& ffmpeg,
+                                  const CancelToken& cancel) {
     PacketReader probe(ffmpeg, info.path, codec, {"-copyts", "-ss", format_fixed(seconds, 9)});
     probe.start_within(cancel);
     std::vector<std::uint8_t> data;
@@ -2737,11 +2740,13 @@ std::optional<unsigned> landing_grain(const VideoInfo& info, std::string_view co
     if (landed < 0 || landed > decode_start || !opens_without_earlier_pictures(codec, data)) {
         return std::nullopt;
     }
-    return film_grain_in_annex_b(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), codec);
+    const unsigned grain =
+        film_grain_in_annex_b(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), codec);
+    return Landing{std::nullopt, grain, seconds, landed};
 }
 
-// Where a seek for a range from `decode_start` lands (landing_grain), once a process for each file, codec, rate and
-// range. `known` as picture_grid's.
+// Where a seek for a range from `decode_start` lands: the first of seek_aims' aims whose landing is used
+// (landing_at), once a process for each file, codec, rate and range. `known` as picture_grid's.
 Landing landing_of(const VideoInfo& info, std::string_view codec, long long decode_start, const PictureGrid& grid,
                    const std::string& ffmpeg, const CancelToken& cancel, bool& known) {
     const std::pair asked{file_as_it_is(info, codec), decode_start};
@@ -2754,14 +2759,14 @@ Landing landing_of(const VideoInfo& info, std::string_view codec, long long deco
         }
     }
     known = false;
-    Landing landing;
+    Landing landing{"decoded from its start to the range (a seek there lands past it, or on a picture that needs "
+                    "earlier ones)"};
     try {
-        if (const std::optional<unsigned> grain = landing_grain(
-                info, codec, seek_seconds(decode_start, frame_rate(info)), decode_start, grid, ffmpeg, cancel)) {
-            landing.grain = *grain;
-        } else {
-            landing.refusal = "decoded from its start to the range (a seek there lands past it, or on a picture that "
-                              "needs earlier ones)";
+        for (const double seconds : seek_aims(info.start_offset, decode_start, frame_rate(info))) {
+            if (std::optional<Landing> found = landing_at(info, codec, seconds, decode_start, grid, ffmpeg, cancel)) {
+                landing = *found;
+                break;
+            }
         }
     } catch (const GpuDecodeFailedError& error) {
         landing.refusal = std::string("no seek to the range: ") + error.what();
@@ -2842,11 +2847,10 @@ std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view
                     "keyframe a seek there lands on brings no grain message of its own)");
         return std::nullopt;
     }
-    const double seconds = seek_seconds(decode_start, rate);
     logger.info(platform::path_text(info.path.filename()) + ": reading starts near the range, " +
-                format_fixed(seconds, 3) + " s in" +
+                format_fixed(landing.seconds, 3) + " s in, at picture " + std::to_string(landing.landed) +
                 (grid_known && landing_known ? " (proved earlier in the run)" : ""));
-    return RangeSeek{seconds, grid->first_pts, grid->time_base, rate};
+    return RangeSeek{landing.seconds, grid->first_pts, grid->time_base, rate, landing.landed};
 }
 
 // The proofs started ahead (prove_range_seeks_ahead), by file, until a pass waited for them.
@@ -2913,7 +2917,8 @@ RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files) {
     }
     for (const auto& [asked, landing] : kept.landings) {
         if (wanted(asked.first)) {
-            out.landings.push_back({file_of(asked.first), asked.second, landing.refusal, landing.grain});
+            out.landings.push_back(
+                {file_of(asked.first), asked.second, landing.refusal, landing.grain, landing.seconds, landing.landed});
         }
     }
     return out;
@@ -2930,7 +2935,7 @@ void note_range_proofs(const RangeProofs& proofs_made) {
     }
     for (const LandingProof& proof : proofs_made.landings) {
         kept.landings.try_emplace(std::pair{key_of(proof.file), proof.decode_start},
-                                  Landing{proof.refusal, proof.grain});
+                                  Landing{proof.refusal, proof.grain, proof.seconds, proof.landed});
     }
 }
 
@@ -3405,8 +3410,7 @@ void GpuFrameStream::release(int slot) {
 }
 
 long long GpuFrameStream::seeked_over() const {
-    const std::optional<RangeSeek>& seek = state_->seek;
-    return seek ? static_cast<long long>(seek->start * seek->frame_rate.numerator / seek->frame_rate.denominator) : 0;
+    return state_->seek ? state_->seek->landed : 0;
 }
 
 bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
@@ -3450,8 +3454,7 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
         const auto now = std::chrono::steady_clock::now();
         if (on_skipped && now - reported >= std::chrono::milliseconds(250)) {
             reported = now;
-            // The seek lands on the keyframe before where it aimed: none saved yet.
-            on_skipped(std::max(0LL, number + 1 - saved));
+            on_skipped(number + 1 - saved);  // numbered from the picture the seek landed on
         }
     }
 }

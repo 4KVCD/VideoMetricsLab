@@ -239,6 +239,8 @@ struct LandingProof {
     long long decode_start = 0;
     std::optional<std::string> refusal;
     unsigned grain = 0;
+    double seconds = 0;    // the aim that landed
+    long long landed = 0;  // the picture it landed on
 };
 // A process's range-seek proofs of some files, as they go from one of a run's processes to another, so that each
 // file is proved once a run and not again in every pass.
