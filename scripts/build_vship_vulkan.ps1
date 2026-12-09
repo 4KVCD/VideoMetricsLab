@@ -11,7 +11,7 @@
 #
 # Needs git, g++ on PATH and a Vulkan driver (vulkan-1.dll is linked by name).
 param(
-    [string]$VshipCommit = '37bc33e34004aab67455709bbc5d788473946e04',          # Vship-fast perf-metrics, 2026-12-08
+    [string]$VshipCommit = 'e6b8d22c042dc30bda09c6a7ba492173af523506',          # Vship-fast perf-metrics, 2026-12-09
     [string]$VulkanHeadersCommit = '3c65a01745e4a1134d32b9c2c456472212dba16d',  # 2026-09-25
     [string]$WorkDirectory = (Join-Path $env:TEMP 'vship-vulkan-build')
 )
