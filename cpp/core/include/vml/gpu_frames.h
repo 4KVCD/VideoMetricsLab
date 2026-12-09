@@ -556,8 +556,10 @@ class GpuFrameStream {
 public:
     // With `start` (seconds), the packets are read from there, as FFmpeg's
     // -ss reads them: from the keyframe at or before it, timestamped from it
-    // (0 at `start`, the keyframe's below). Throws GpuDecodeUnavailableError
-    // when the decoder cannot start.
+    // (0 at `start`, the keyframe's below). FFmpeg, which reads the packets,
+    // is started here, so that it reads while the decoder opens. Throws
+    // GpuDecodeUnavailableError when the decoder cannot start, and
+    // platform::ProcessError when FFmpeg cannot.
     GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, int device, int pool, std::string_view backend,
                    const std::string& ffmpeg, const std::string& ffprobe, bool handover = false,
                    std::optional<double> start = std::nullopt);
@@ -581,7 +583,8 @@ public:
     // vvdec-vulkan streams never are: each decoder keeps its own imports.
     bool shares_gpu_memory_with(const GpuFrameStream& other) const;
 
-    // Starts FFmpeg and the thread that feeds its packets to the decoder.
+    // Starts the thread that feeds the packets to the decoder (and an AV2
+    // video's reader, which runs in this process).
     void start();
 
     // A picture handed out: its slot, and its timestamp.

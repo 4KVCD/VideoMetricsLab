@@ -2728,6 +2728,7 @@ struct GpuFrameStream::State {
     // never by this state's destructor, which a feeding thread left running may reach while the decoder still holds it.
     std::uint8_t* importable = nullptr;
     std::unique_ptr<PacketSource> reader;
+    bool reader_started = false;  // FFmpeg's, as the stream is made; AV2's own as it starts
     std::atomic<bool> closing{false};
 
     // Opens the decoder as `params` say with `opening`'s library, or returns
@@ -2840,7 +2841,11 @@ GpuFrameStream::GpuFrameStream(const VideoInfo& info, const DecodePlan& plan, in
     } else {
         auto reader = std::make_unique<PacketReader>(ffmpeg, info.path, plan.codec, reader_options, plan.untimed);
         reader->decode_with_stream_parameter_sets(ffprobe);
+        // FFmpeg started now, its first packets (~50-100 ms) read while the decoder opens and the caller sets up
+        // its scorer; nothing it reads depends on either. A stream that then fails to open ends it (~PacketReader).
+        reader->start();
         state.reader = std::move(reader);
+        state.reader_started = true;
     }
     state.configuration = configuration(ffprobe, info.path, plan.codec);
     // vvdec-vulkan's decoder only hands over: on the GPU, or into host memory it imported
@@ -2900,7 +2905,10 @@ GpuFrameStream::~GpuFrameStream() {
 }
 
 void GpuFrameStream::start() {
-    state_->reader->start();
+    if (!state_->reader_started) {
+        state_->reader->start();  // AV2's, read in this process: nothing to hide by starting it early
+        state_->reader_started = true;
+    }
     state_->feeder = std::thread([state = state_] {
         state->feed();
         const std::lock_guard lock(state->feeder_mutex);
