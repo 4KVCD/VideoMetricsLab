@@ -16,6 +16,7 @@
 #include "reference.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/perceptual.h"

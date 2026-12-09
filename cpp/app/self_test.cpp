@@ -14,6 +14,7 @@
 #include "vml/cancel.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/gpu_checks.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"

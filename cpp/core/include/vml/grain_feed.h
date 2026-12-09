@@ -25,6 +25,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/video.h"

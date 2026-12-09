@@ -9,9 +9,9 @@
 #include <utility>
 #include <vector>
 
-#include "gates.h"
 #include "vml/encoding_loop.h"
 #include "vml/option_values.h"
+#include "vml/quality_gates.h"
 #include "vml/video.h"
 #include "vml/weak_frames.h"
 

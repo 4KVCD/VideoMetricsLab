@@ -27,17 +27,18 @@
 #include <QTabWidget>
 #include <QTableWidget>
 
-#include <functional>
 #include <optional>
-#include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
+// The widgets of the four files are provided by this header (for the include
+// checker, clang-tidy's misc-include-cleaner, too).
+// IWYU pragma: begin_exports
 #include "label_widgets.h"
 #include "layout_widgets.h"
 #include "tab_widgets.h"
 #include "table_widgets.h"
+// IWYU pragma: end_exports
 
 class QAction;
 class QComboBox;

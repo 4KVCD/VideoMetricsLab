@@ -13,8 +13,10 @@
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/segment_presets.h"
+#include "vml/segment_profiles.h"
 #include "vml/python_text.h"
 #include "vml/temp_files.h"
+#include "vml/text_table.h"
 #include "vml/time_format.h"
 
 namespace vml::cli {

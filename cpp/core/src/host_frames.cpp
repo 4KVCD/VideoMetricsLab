@@ -3,6 +3,7 @@
 #include <stdexcept>
 
 #include "vml/app_log.h"
+#include "vml/gpu_decoders.h"
 
 namespace vml {
 

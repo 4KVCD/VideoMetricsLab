@@ -8,7 +8,6 @@
 
 #include "arguments.h"
 #include "common.h"
-#include "vml/content_alignment.h"
 #include "vml/pair_alignment.h"
 #include "vml/video.h"
 

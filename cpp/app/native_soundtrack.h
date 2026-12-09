@@ -12,8 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
-#include <utility>
-#include <vector>
+#include <vector>  // IWYU pragma: keep (used by the macOS functions below)
 
 #include "vml/soundtrack_clock.h"
 

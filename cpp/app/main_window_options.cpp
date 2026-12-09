@@ -36,6 +36,7 @@
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
+#include "vml/model_select.h"
 #include "vml/vship.h"
 
 // The window's text is app::tr's, as in main_window.cpp.

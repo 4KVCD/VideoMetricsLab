@@ -25,12 +25,9 @@
 #include <QTabWidget>
 #include <QTableWidget>
 
-#include <functional>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <utility>
-#include <vector>
 
 class QAction;
 class QComboBox;

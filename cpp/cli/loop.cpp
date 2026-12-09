@@ -21,6 +21,7 @@
 #include "vml/python_json.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
+#include "vml/text_table.h"
 #include "vml/time_format.h"
 
 namespace vml::cli {

@@ -13,6 +13,7 @@
 #include "vml/colour.h"
 #include "vml/geometry.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/hardware_decoding.h"
 #include "vml/host_frames.h"

@@ -24,6 +24,7 @@
 #include "vml/python_text.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
+#include "vml/text_table.h"
 #include "vml/time_format.h"
 
 namespace vml::cli {

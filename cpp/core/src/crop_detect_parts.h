@@ -8,7 +8,7 @@
 #include <optional>
 #include <utility>
 
-#include "vml/crop_detect.h"
+#include "vml/video.h"
 
 namespace vml::crop_parts {
 

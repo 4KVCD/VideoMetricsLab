@@ -9,7 +9,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -18,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-#include "vml/metric_cache.h"
+#include "vml/analysis_request.h"
 #include "vml/results.h"
 
 namespace vml::cache_parts {

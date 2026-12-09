@@ -24,7 +24,6 @@
 #include "vml/run_line.h"
 #include "vml/session.h"
 #include "vml/settings.h"
-#include "vml/text_table.h"
 #include "vml/video.h"
 
 namespace vml::cli {

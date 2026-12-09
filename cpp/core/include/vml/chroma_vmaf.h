@@ -4,13 +4,13 @@
 // (6 VMAF + VMAF U + VMAF V) / 8 (JobRun combines them with the run's VMAF).
 #pragma once
 
+#include <libvmaf/picture.h>
+
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
-
-#include "vml/libvmaf.h"
 
 namespace vml {
 

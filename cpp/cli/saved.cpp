@@ -32,6 +32,7 @@
 #include "vml/segment_profiles.h"
 #include "vml/speed_history.h"
 #include "vml/settings.h"
+#include "vml/text_table.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
 

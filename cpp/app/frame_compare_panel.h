@@ -15,14 +15,13 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <compare>
+#include <compare>  // IWYU pragma: keep (the defaulted operator<=> below names nothing from it)
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>

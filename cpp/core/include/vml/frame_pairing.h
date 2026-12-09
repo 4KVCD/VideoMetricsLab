@@ -17,7 +17,6 @@
 // check_frame_counts, the command line's --frame-counts on).
 #pragma once
 
-#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>

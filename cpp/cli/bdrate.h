@@ -5,10 +5,6 @@
 // weighted sum of the metrics' BD-rates. As a markdown table or JSON.
 #pragma once
 
-#include <string>
-
-#include <nlohmann/json.hpp>
-
 #include "arguments.h"
 #include "vml/bd_rate_report.h"
 

@@ -6,6 +6,7 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/gpu_choice.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/model_select.h"
 #include "vml/platform/system.h"

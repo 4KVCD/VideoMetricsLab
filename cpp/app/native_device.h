@@ -10,7 +10,7 @@
 #include <wrl/client.h>
 #endif
 
-#include <array>
+#include <array>  // IWYU pragma: keep (used by the macOS NativeDevice)
 #include <memory>
 #include <mutex>
 #include <optional>

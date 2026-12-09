@@ -19,6 +19,7 @@
 #include <map>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 #include "ffmpeg_api.h"
 #include "native_metal.h"

@@ -30,11 +30,9 @@
 #include <span>
 #include <string>
 #include <variant>
-#include <vector>
 
 #include "vml/cancel.h"
 #include "vml/frame_range.h"
-#include "vml/libvmaf.h"
 #include "vml/pair_scorer.h"
 #include "vml/video.h"
 

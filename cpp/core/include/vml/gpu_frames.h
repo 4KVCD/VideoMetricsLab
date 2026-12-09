@@ -51,7 +51,6 @@
 #include "vml/cancel.h"
 #include "vml/frame_range.h"
 #include "vml/frame_sync.h"
-#include "vml/gpu_decoders.h"
 #include "vml/hardware_decoding.h"
 #include "vml/option_values.h"
 #include "vml/pair_scorer.h"

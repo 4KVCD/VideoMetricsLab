@@ -31,6 +31,7 @@
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
+#include "vml/gpu_decoders.h"
 #include "vml/grain_feed.h"
 #include "vml/frame_sync.h"
 #include "vml/hevc.h"

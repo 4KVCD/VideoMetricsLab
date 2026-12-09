@@ -14,14 +14,11 @@
 #include <QString>
 #include <QWidget>
 
-#include <chrono>
 #include <filesystem>
-#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <tuple>
@@ -41,8 +38,6 @@
 #include "vml/metrics.h"
 #include "vml/results.h"
 #include "vml/stats.h"
-#include "vml/segment_profiles.h"
-#include "vml/weak_frames.h"
 #include "widgets.h"
 #include "worst_frame_list.h"
 

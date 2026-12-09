@@ -15,6 +15,7 @@
 #include "vml/results_document.h"
 #include "vml/results_summary.h"
 #include "vml/run_file.h"
+#include "vml/text_table.h"
 #include "vml/time_format.h"
 
 namespace vml::cli {

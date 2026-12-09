@@ -30,6 +30,7 @@
 #include "vml/geometry.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"

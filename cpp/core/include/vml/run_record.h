@@ -15,7 +15,6 @@
 #include <utility>
 #include <vector>
 
-#include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"

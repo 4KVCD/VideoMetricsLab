@@ -23,7 +23,6 @@
 #include <QString>
 #include <QStringList>
 
-#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -56,11 +55,9 @@
 #include "saved_lookups.h"
 #include "window_run.h"
 #include "run_badge.h"
-#include "key_bindings.h"
 #include "shortcuts.h"
 #include "window_reads.h"
 #include "worst_frame_list.h"
-#include "vml/score_summary.h"
 #include "vml/analysis_request.h"
 #include "vml/comparison_list.h"
 #include "vml/comparison_run.h"

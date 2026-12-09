@@ -9,7 +9,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <windows.h>
+#include <windows.h>  // IWYU pragma: keep (the Win32 API's own header)
 
 #include <string>
 #include <string_view>

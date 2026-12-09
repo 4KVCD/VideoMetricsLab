@@ -7,6 +7,7 @@
 #include "vml/bd_rate_report.h"
 #include "vml/analysis_request.h"
 #include "vml/compared_range.h"
+#include "vml/crop_detect.h"
 #include "vml/frame_range.h"
 #include "vml/gpu_choice.h"
 #include "vml/metrics.h"

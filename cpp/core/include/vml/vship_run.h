@@ -19,7 +19,6 @@
 
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,7 +26,6 @@
 #include <vector>
 
 #include "vml/cancel.h"
-#include "vml/cvvdp.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/perceptual.h"
 #include "vml/vship.h"

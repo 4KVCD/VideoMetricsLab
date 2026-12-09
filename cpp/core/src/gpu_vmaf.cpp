@@ -14,6 +14,7 @@
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_cpu_metrics.h"
+#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/host_frames.h"
 #include "vml/isolated.h"

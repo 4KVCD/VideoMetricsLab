@@ -18,7 +18,6 @@
 #include <nlohmann/json.hpp>
 
 #include "vml/frame_extract.h"
-#include "vml/options.h"
 #include "vml/results.h"
 #include "vml/weak_frames.h"
 
