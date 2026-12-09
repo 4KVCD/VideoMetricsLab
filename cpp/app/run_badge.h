@@ -64,11 +64,12 @@ struct BadgeLook {
     Tone tone = Tone::normal;
 };
 
-// The look for `phase`: Ready; the run's progress, `paused` or not;
-// Done · 2 of 2 (the bar full), or Done · 1 failed in the error colour;
-// Cancelled · 1 of 2 (muted, the bar where it stopped). `counts` are the
-// run's, live while it runs.
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts);
+// The look for `phase`: Ready; the run's progress, `paused` or not, or
+// Canceling... once Cancel is clicked (`cancelling`: muted, the bar where it
+// was then); Done · 2 of 2 (the bar full), or Done · 1 failed in the error
+// colour; Cancelled · 1 of 2 (muted, the bar where it stopped). `counts` are
+// the run's, live while it runs.
+BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling = false);
 
 // Ready's tooltip: how many test videos are ticked, and their metrics.
 QString ready_tooltip(const RunTicks& ticks);

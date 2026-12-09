@@ -777,7 +777,7 @@ private:
     void on_cancel_clicked();
     void on_pause_clicked();
     void on_job_started(int index);
-    void mark_job_over(int index);
+    void mark_job_over(int index, bool cut = false);  // `cut` short by the run's cancel
     void on_task_progress(int index, std::vector<TaskSnapshot> tasks);
     std::optional<int> row_index_of(const RowData* row_data) const;
     void on_result_updated(int index, const ComparisonResult& result);

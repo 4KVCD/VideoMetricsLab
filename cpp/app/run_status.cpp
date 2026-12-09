@@ -264,7 +264,8 @@ void RunStatus::show_badge() {
     const BadgeLook look = badge_look(phase, hold_ == Hold::paused,
                                       running ? window_.book.counts()
                                       : ended ? badge_.ended_counts()
-                                              : RunCounts{});
+                                              : RunCounts{},
+                                      window_.book.cancel_requested());
     // Ready's details are made here only when asked for (as the button's
     // panel is about to open) or as a run ends: not as ticks change.
     QString tooltip = running ? running_tooltip()

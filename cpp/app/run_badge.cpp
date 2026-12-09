@@ -30,7 +30,7 @@ bool RunBadge::ticks_now(const RunTicks& ticks) {
     return true;
 }
 
-BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts) {
+BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts, bool cancelling) {
     const QString of = app::tr("{done} of {total}", {{"done", counts.finished}, {"total", counts.total}});
     QStringList parts;
     BadgeLook look;
@@ -39,6 +39,15 @@ BadgeLook badge_look(RunBadge::Phase phase, bool paused, const RunCounts& counts
         parts = {app::tr("Ready")};
         break;
     case RunBadge::Phase::running: {
+        if (cancelling) {
+            // As the status line says, paused or not (Cancel ends a paused
+            // run too), the bar where the run was at the click: not the
+            // progress of videos the cancel cut short.
+            look.fraction = std::clamp(counts.fraction, 0.0, 1.0);
+            parts = {app::tr("Canceling...")};
+            look.tone = BadgeLook::Tone::muted;
+            break;
+        }
         // The number of the video being worked on, "Video 1 of 1", not of
         // those finished, which reads as if nothing were under way; the range
         // of those being worked on when several run at once.

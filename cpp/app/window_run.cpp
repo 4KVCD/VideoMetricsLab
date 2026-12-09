@@ -33,6 +33,7 @@ void WindowRun::start(std::vector<std::shared_ptr<RowData>> job_rows, std::vecto
     failed_ = 0;
     partly_failed_ = 0;
     cancelled_ = false;
+    cancel_requested_ = false;
     skipped_ = skipped;
     started_at_ = now;
     paused_total_ = 0;
@@ -47,6 +48,20 @@ void WindowRun::start_count(std::vector<std::shared_ptr<RowData>> checked) {
     jobs_.clear();
     checked_ = std::move(checked);
     cancelled_ = false;
+    cancel_requested_ = false;
+}
+
+void WindowRun::request_cancel() {
+    if (!cancel_requested_) {
+        fraction_at_cancel_ = counts().fraction;  // first: counts() freezes it once asked
+        cancel_requested_ = true;
+    }
+}
+
+bool WindowRun::cut_by_cancel(int index) const {
+    const std::shared_ptr<const RunFacts>& facts = jobs_[static_cast<std::size_t>(index)].facts;
+    return facts && std::any_of(facts->metrics.begin(), facts->metrics.end(),
+                                [](const auto& metric) { return metric.second.status == metric_cancelled; });
 }
 
 std::optional<std::size_t> WindowRun::job_of(const RowData* row_data) const {
@@ -90,26 +105,32 @@ void WindowRun::job_started(int index) {
     }
 }
 
-void WindowRun::mark_over(int index) {
-    progress_.finished.insert(index);
+void WindowRun::mark_over(int index, bool cut) {
+    (cut ? progress_.cut : progress_.finished).insert(index);
     progress_.tasks.erase(index);
 }
 
 int WindowRun::videos_in_progress() const {
     return static_cast<int>(std::count_if(progress_.running.begin(), progress_.running.end(),
-                                          [this](int index) { return !progress_.finished.contains(index); }));
+                                          [this](int index) { return !over(index); }));
 }
 
 RunCounts WindowRun::counts() const {
     // How far the queue has got: each video counts alike, a video in
     // progress by its tasks' frames counted (a task done counts whole). Only
     // a rough measure, shown as a thin bar, as the status line explains.
+    // Once Cancel is clicked, where it was then (request_cancel). A video
+    // cut short by the cancel is not finished.
     RunCounts counts;
     counts.total = static_cast<int>(jobs_.size());
     counts.finished = static_cast<int>(progress_.finished.size());
     counts.failed = failed_ + partly_failed_;
     counts.in_progress = videos_in_progress();
     if (counts.total == 0) {
+        return counts;
+    }
+    if (cancel_requested_) {
+        counts.fraction = fraction_at_cancel_;
         return counts;
     }
     double counted = static_cast<double>(progress_.finished.size());
@@ -190,10 +211,12 @@ QString WindowRun::summary(int running) const {
     // start is replaced within a second.
     // A cancelled run's videos it had started and not finished were
     // cancelled, and those it had not reached were never started, rather
-    // than still queued.
+    // than still queued. A video the cancel cut short, what had finished
+    // kept, is cancelled as soon as it is over (it is not in progress).
     const int total = static_cast<int>(jobs_.size());
     const int done = static_cast<int>(progress_.finished.size());
-    const int cancelled = cancelled_ ? std::max(0, videos_in_progress() - running) : 0;
+    const int cancelled =
+        static_cast<int>(progress_.cut.size()) + (cancelled_ ? std::max(0, videos_in_progress() - running) : 0);
     const int queued = std::max(0, total - done - running - cancelled);
     // Failures as they happen: otherwise a video that failed would leave the
     // lines below and count as done until the run's end message said so.

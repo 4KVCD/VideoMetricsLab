@@ -891,9 +891,11 @@ void MainWindow::on_cancel_clicked() {
     if (run_ == nullptr) {
         return;
     }
+    run_book_.request_cancel();  // first: the progress stays where the run is now
     run_->cancel();
     if (!closing_) {
         status_->hold(app::tr("Canceling..."));
+        status_->update();  // the badge says so now, not at the next tick
     }
     show_status(app::tr("Canceling..."));
 }
@@ -923,9 +925,9 @@ void MainWindow::on_job_started(int index) {
     status_->job_started(index);
 }
 
-void MainWindow::mark_job_over(int index) {
+void MainWindow::mark_job_over(int index, bool cut) {
     // Takes a video out of the live figures and frees its line.
-    run_book_.mark_over(index);
+    run_book_.mark_over(index, cut);
     status_->job_over(index);
 }
 
@@ -989,7 +991,9 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     const WindowRun::Job& started = run_book_.jobs()[job];
     RowData& row_data = *started.row;
     if (final) {
-        mark_job_over(index);
+        // A cancelled run's result of a video it cut short (what had finished) counts as canceled, not done; one
+        // with failed metrics (on_job_partially_failed) is counted as that, as the command line has it.
+        mark_job_over(index, failures.empty() && run_book_.cut_by_cancel(index));
         row_data.metric_failures.clear();
     }
     const std::optional<int> row = row_index_of(&row_data);

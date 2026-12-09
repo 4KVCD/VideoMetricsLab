@@ -72,6 +72,42 @@ TEST(WindowRun, ACancelledRunSaysWhatItCancelled) {
     EXPECT_EQ(run.summary(0), "3 videos: 1 done, 1 canceled, 1 not started");
 }
 
+// Cancel clicked with video 1's VMAF done and its PSNR 40 % in, and video 2
+// half done: the progress stays where it was as they stop. Video 1's result
+// then comes, its facts saying PSNR was cancelled: cut short, it is canceled,
+// not done, and counted once, before the run's end says it was cancelled and
+// after.
+TEST(WindowRun, AVideoCutShortByCancelIsCanceledNotDone) {
+    WindowRun run;
+    run.start(rows(2), {}, 0, 0.0, {});
+    run.job_started(0);
+    run.set_tasks(0, {task(TaskStatus::done, 0, 0), task(TaskStatus::running, 40, 100)});
+    run.job_started(1);
+    run.set_tasks(1, {task(TaskStatus::running, 50, 100)});
+    run.request_cancel();
+    EXPECT_TRUE(run.cancel_requested());
+    run.set_tasks(1, {task(TaskStatus::cancelled, 90, 100)});  // still stopping
+    EXPECT_DOUBLE_EQ(run.counts().fraction, (0.7 + 0.5) / 2.0);
+
+    auto facts = std::make_shared<RunFacts>();
+    facts->metrics = {{"psnr", {metric_cancelled, ""}}, {"vmaf", {metric_calculated, ""}}};
+    run.set_facts(0, facts);
+    EXPECT_TRUE(run.cut_by_cancel(0));
+    EXPECT_FALSE(run.cut_by_cancel(1));  // no facts yet
+    run.mark_over(0, true);
+    EXPECT_TRUE(run.over(0));
+    const RunCounts counts = run.counts();
+    EXPECT_EQ(counts.finished, 0);
+    EXPECT_EQ(counts.in_progress, 1);
+    EXPECT_DOUBLE_EQ(counts.fraction, (0.7 + 0.5) / 2.0);
+    EXPECT_EQ(run.summary(1), "2 videos: 1 in progress, 1 canceled");
+    run.note_cancelled();
+    EXPECT_EQ(run.summary(0), "2 videos: 2 canceled");
+
+    run.start(rows(1), {}, 0, 0.0, {});  // a new run: no cancel asked
+    EXPECT_FALSE(run.cancel_requested());
+}
+
 TEST(WindowRun, SaysHowTheRunEnded) {
     WindowRun run;
     run.start(rows(3), {}, 0, 0.0, {});

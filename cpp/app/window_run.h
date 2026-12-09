@@ -51,6 +51,9 @@ public:
     struct Progress {
         std::vector<int> running;  // in the order they started
         std::set<int> finished;
+        // Over too: cut short by the run's cancel, what had finished kept
+        // (a cancelled run's result): canceled, not done.
+        std::set<int> cut;
         std::map<int, std::vector<TaskSnapshot>> tasks;  // the latest state of its tasks
         // Each video's fallbacks (a GPU route or the app's decoder that
         // failed, and where its work went instead), as the engine says them
@@ -97,6 +100,14 @@ public:
     int failed() const { return failed_; }
     int partly_failed() const { return partly_failed_; }
     bool cancelled() const { return cancelled_; }
+    // Cancel was clicked: from then on, until the next run, the progress
+    // stays where the run was at the click (counts' fraction), as the videos
+    // still under way stop. Before cancelled(), which comes as the run ends.
+    void request_cancel();
+    bool cancel_requested() const { return cancel_requested_; }
+    // Whether the video's facts (just before its result) have a metric the
+    // cancel stopped: its result is what had finished.
+    bool cut_by_cancel(int index) const;
 
     // The clock, its pauses left out of elapsed(): nothing before a run.
     void pause(double now) { paused_since_ = now; }
@@ -110,12 +121,13 @@ public:
     void complete_record(double now, std::string finished_utc, MachineFacts machine);
 
     const Progress& progress() const { return progress_; }
-    bool over(int index) const { return progress_.finished.contains(index); }
+    bool over(int index) const { return progress_.finished.contains(index) || progress_.cut.contains(index); }
     void job_started(int index);
     // A video's tasks' latest state.
     void set_tasks(int index, std::vector<TaskSnapshot> tasks) { progress_.tasks[index] = std::move(tasks); }
-    // Takes a video out of the live figures.
-    void mark_over(int index);
+    // Takes a video out of the live figures: finished, or `cut` short by the
+    // run's cancel (counted as canceled).
+    void mark_over(int index, bool cut = false);
     int videos_in_progress() const;
     RunCounts counts() const;
     void note_fallbacks(int index, const std::vector<TaskSnapshot>& tasks);
@@ -138,6 +150,8 @@ private:
     int partly_failed_ = 0;  // videos with some metrics failed, the rest scored
     int skipped_ = 0;        // ticked videos left out, as they had every score
     bool cancelled_ = false;
+    bool cancel_requested_ = false;
+    double fraction_at_cancel_ = 0.0;  // counts' fraction as Cancel was clicked
     // Started, paused in all, paused since.
     std::optional<double> started_at_;
     double paused_total_ = 0;
