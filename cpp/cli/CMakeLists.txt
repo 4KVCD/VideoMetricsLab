@@ -10,6 +10,7 @@ add_library(vml_cli STATIC
     common.cpp
     describe.cpp
     compare.cpp
+    comparison_planner.cpp
     devices.cpp
     exit_codes.cpp
     file_names.cpp
