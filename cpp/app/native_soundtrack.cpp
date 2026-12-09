@@ -819,11 +819,12 @@ void FfmpegSoundtrack::Player::play() {
         }
         if (want_playing && ready_ && !started_) {
 #ifdef _WIN32
-            if (FAILED(client_->Start())) {
+            const bool started_ok = SUCCEEDED(client_->Start());
 #else
             // The queue's buffers filled first, so that it starts with sound.
-            if (!feed_device(enabled) || AudioQueueStart(sound_queue_, nullptr) != noErr) {
+            const bool started_ok = feed_device(enabled) && AudioQueueStart(sound_queue_, nullptr) == noErr;
 #endif
+            if (!started_ok) {
                 fail(QStringLiteral("the sound device can't play"));
                 return;
             }
