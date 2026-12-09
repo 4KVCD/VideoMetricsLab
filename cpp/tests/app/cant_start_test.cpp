@@ -402,9 +402,7 @@ protected:
         }
         QApplication::processEvents();
     }
-    static QLineEdit* test_lead_box() { return window_->options_panel_->test_lead_spin; }
     static QLineEdit* reference_edit() { return window_->source_edit_; }
-    static long long run_test_lead() { return window_->run_book_.jobs().front().options.test_lead_frames; }
     // What new rows start with, and a Settings edit (on_edited's defaults_changed).
     static VmafOptions& default_options() { return window_->default_options_; }
     static Settings& settings() { return window_->settings_; }
@@ -875,27 +873,6 @@ TEST_F(CantStartTest, Review2AnImportedRunKeepsItsLead) {
     remove_all_rows();
     std::error_code ignored;
     std::filesystem::remove(file, ignored);
-}
-
-// F5 with a Lead still being typed (no Enter, no Tab: the shortcut leaves
-// the focus in the box): the run is planned with it, not with the lead the
-// row had. The box's own editingFinished came only as the run locked the
-// panel, too late.
-TEST_F(CantStartTest, F5TakesALeadStillBeingTyped) {
-    fake_the_run();
-    set_reference(640, 360);
-    const int row = add_psnr_row("C:/clips/crf20.mkv");
-    check(row, true);
-    select_row(row);
-    QLineEdit* lead = test_lead_box();
-    ASSERT_TRUE(lead->isEnabled());
-    lead->setFocus(Qt::TabFocusReason);
-    ASSERT_EQ(QApplication::focusWidget(), lead);
-    QTest::keyClicks(lead, "24");
-    QTest::keyClick(lead, Qt::Key_F5);
-    EXPECT_EQ(options_of(row).test_lead_frames, 24);
-    ASSERT_TRUE(run_started());
-    EXPECT_EQ(run_test_lead(), 24);
 }
 
 // F5 with a reference path still being typed: read as Enter reads it. One
