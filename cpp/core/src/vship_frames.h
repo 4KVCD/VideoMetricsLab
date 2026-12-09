@@ -36,6 +36,7 @@
 #include "vml/threads.h"
 #include "vml/vship.h"
 #include "vship_run_parts.h"
+#include "watched_ffmpeg.h"
 
 namespace vml::vship_parts {
 
@@ -479,20 +480,19 @@ private:
         options.output_pipe_bytes = platform::frame_pipe_bytes;
         // FFmpeg rebuilding its filters partway (the video's size changed:
         // size_changes.h) stops the reading: what it sends after is not what
-        // the pass scores.
-        const auto rebuilt = std::make_shared<FilterRebuild>();
-        options.on_error_line = rebuild_watcher(rebuilt);
-        std::optional<platform::ChildProcess> process;
+        // the pass scores. Attached to no run: close() ends it.
+        std::optional<WatchedFfmpeg> watched;
         try {
-            process.emplace(platform::ChildProcess::start(command, options));
+            watched.emplace(command, options, nullptr);
         } catch (const platform::ProcessError& error) {
             throw VshipUnavailableError("Could not start FFmpeg for Vship: " + std::string(error.what()));
         }
+        platform::ChildProcess& process = watched->process();
         {
             const std::lock_guard lock(process_mutex_);
-            process_ = &*process;
+            process_ = &process;
             if (stopping_) {
-                process->terminate();
+                process.terminate();
             }
         }
         long long frames = 0;
@@ -500,17 +500,17 @@ private:
         std::optional<std::string> cut;  // how much came of a frame FFmpeg ended partway through
         std::exception_ptr failure;
         try {
-            bool reading = !y4m || y4m_header(*process);  // no header: FFmpeg wrote nothing, its code says why
-            while (reading && !stopping_ && !*rebuilt) {
+            bool reading = !y4m || y4m_header(process);  // no header: FFmpeg wrote nothing, its code says why
+            while (reading && !stopping_ && !watched->rebuild()) {
                 const int slot = free_.get();
                 if (slot == end_of_video) {
                     break;
                 }
-                if (y4m && !y4m_frame(*process, cut)) {
+                if (y4m && !y4m_frame(process, cut)) {
                     free_.put(slot);
                     break;
                 }
-                const std::size_t received = fill(*process, slot);
+                const std::size_t received = fill(process, slot);
                 if (received == frame_bytes_) {
                     filled_.put({slot, nullptr});
                     ++frames;
@@ -524,22 +524,22 @@ private:
             }
         } catch (...) {
             failure = std::current_exception();
-            process->terminate();
+            process.terminate();
         }
-        if (*rebuilt) {
-            process->terminate();
+        if (watched->rebuild()) {
+            process.terminate();
         }
         // An FFmpeg that ended partway through a frame has closed its output.
         // It is given a while to exit by itself, so that the exit code kept
         // is its own, but not for ever: it could still be running.
         bool still_running = false;
-        if (cut && !failure && !process->wait_for(partial_frame_exit_wait)) {
+        if (cut && !failure && !process.wait_for(partial_frame_exit_wait)) {
             still_running = true;
-            process->terminate();
+            process.terminate();
         }
-        const int code = process->wait();
+        const int code = process.wait();
         // The end of FFmpeg's error output, as the Python app kept it.
-        std::string errors = error_lines_of(process->standard_error());
+        std::string errors = error_lines_of(process.standard_error());
         if (errors.size() > 2000) {
             errors.erase(0, errors.size() - 2000);
         }
@@ -547,19 +547,19 @@ private:
             const std::lock_guard lock(process_mutex_);
             process_ = nullptr;
         }
-        if (*rebuilt) {  // every line read: standard_error waited for the output's end
-            throw VideoSizeChanged(video_, rebuilt->size());
+        if (watched->rebuild()) {  // every line read: standard_error waited for the output's end
+            throw VideoSizeChanged(video_, watched->rebuild().size());
         }
         if (failure) {
             std::rethrow_exception(failure);
         }
         errors = std::string(python_strip(replace_invalid_utf8(errors)));
         if (cut) {
-            log_partial_frame(command, frames, *cut, still_running, code, process->output_error(), errors);
+            log_partial_frame(command, frames, *cut, still_running, code, process.output_error(), errors);
             throw VshipInputError("FFmpeg ended partway through a " + label_ + " frame.");
         }
         // Reading failing between two frames looks like the video's end.
-        if (const int read_error = process->output_error(); read_error != 0 && !stopping_) {
+        if (const int read_error = process.output_error(); read_error != 0 && !stopping_) {
             throw VshipInputError("Reading FFmpeg's " + label_ + " frames failed (system error " +
                                   std::to_string(read_error) + ").");
         }

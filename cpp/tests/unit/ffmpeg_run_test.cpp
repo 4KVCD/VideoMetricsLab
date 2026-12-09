@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "reference.h"
+#include "vml/cancel.h"
 #include "vml/crop_detect.h"
 #include "vml/ffprobe.h"
 #include "vml/gpu_decoders.h"
@@ -23,6 +25,7 @@
 #include "vml/platform/system.h"
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
+#include "watched_ffmpeg.h"
 
 namespace vml {
 namespace {
@@ -524,6 +527,23 @@ TEST(SizeChanges, ReadsFfmpegsLines) {
                                        "Error opening input file E:\\nonexistent.mkv.\n"
                                        "Error opening input files: No such file or directory\n"
                                        "no level\n");
+}
+
+// An FFmpeg started with the run's token is ended by its Cancel; one started
+// without (Vship's FrameStream, which ends its own) runs on. The test child
+// sleeps for a minute in place of FFmpeg.
+TEST(WatchedFfmpeg, IsEndedByTheRunsCancelOnlyWhereAttachedToIt) {
+    CancelToken cancel;
+    WatchedFfmpeg attached({VML_TEST_CHILD, "sleep"}, {}, &cancel);
+    WatchedFfmpeg apart({VML_TEST_CHILD, "sleep"}, {}, nullptr);
+    cancel.cancel();
+    // Not ended within 30 s is a failure: it is then ended here, so that the test ends.
+    const bool ended = attached.process().wait_for(std::chrono::seconds(30));
+    EXPECT_TRUE(ended);
+    if (!ended) {
+        attached.process().terminate();
+    }
+    EXPECT_FALSE(apart.process().wait_for(std::chrono::milliseconds(0)));
 }
 
 // A GPU decoder's failure trips the run without a note of its own (each

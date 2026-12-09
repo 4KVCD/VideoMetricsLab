@@ -15,7 +15,6 @@
 #include <functional>
 #include <list>
 #include <map>
-#include <memory>
 #include <mutex>
 #include <regex>
 #include <semaphore>
@@ -52,6 +51,7 @@
 #include "vml/size_changes.h"
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
+#include "watched_ffmpeg.h"
 
 namespace vml {
 
@@ -741,13 +741,14 @@ std::size_t luma_digest(const LumaPicture& picture) {
 enum class Keep { edges, luma };
 
 // What a detection command gave: its exit code, the end of its error output
-// (for a failure's message), the lines of it the detection reads (FFmpeg's
-// word that it rebuilt its filters), its pictures, and why its output could
-// not be read, if it could not.
+// (for a failure's message), whether FFmpeg rebuilt its filters and for
+// which size, where it said, its pictures, and why its output could not be
+// read, if it could not.
 struct DetectionOutput {
     int code = 0;
     std::string tail;
-    std::string lines;
+    bool rebuilt = false;
+    std::optional<std::pair<int, int>> rebuilt_for;
     Pictures pictures;
     std::string read_error;
 };
@@ -813,27 +814,15 @@ void read_pictures(platform::ChildProcess& process, Pictures& pictures, std::str
 DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const CancelToken& cancel,
                            std::chrono::seconds limit, Keep keep = Keep::edges) {
     logger.info("FFmpeg: " + python_list2cmdline(command));
-    struct Kept {
-        std::mutex mutex;
-        std::string lines;
-    };
-    const auto kept = std::make_shared<Kept>();
-    platform::ProcessOptions options;
-    options.on_error_line = [kept](std::string_view line) {
-        if (filters_rebuilt(line)) {
-            const std::lock_guard lock(kept->mutex);
-            kept->lines.append(line).push_back('\n');
-        }
-    };
     try {
         DetectionOutput output;
-        platform::ChildProcess ffmpeg_process = platform::ChildProcess::start(command, options);
+        WatchedFfmpeg watched(command, {}, &cancel);
+        platform::ChildProcess& ffmpeg_process = watched.process();
         {
             // Joined before `ffmpeg_process` goes: the program has ended or been
             // ended by then, so its output has too
             const JoiningThread reader(
                 [&] { read_pictures(ffmpeg_process, output.pictures, output.read_error, keep); });
-            const CancelToken::Attached attached = cancel.attach(ffmpeg_process);
             auto running = std::chrono::steady_clock::duration::zero();  // paused time not counted
             while (!ffmpeg_process.wait_for(200ms)) {
                 if (cancel.cancelled()) {
@@ -854,8 +843,8 @@ DetectionOutput run_ffmpeg(const std::vector<std::string>& command, const Cancel
         // Waits for the error output's end, and so its lines. As a failure
         // gives it: without what differs from run to run.
         output.tail = repeatable_ffmpeg_text(ffmpeg_process.standard_error());
-        const std::lock_guard lock(kept->mutex);
-        output.lines = std::move(kept->lines);
+        output.rebuilt = static_cast<bool>(watched.rebuild());
+        output.rebuilt_for = watched.rebuild().size();
         return output;
     } catch (const platform::ProcessError& error) {
         throw CropDetectError(std::string("Could not run crop detection: ") + error.what());
@@ -919,8 +908,8 @@ Pictures run_detection(const std::function<std::vector<std::string>(const std::o
                     failure + " decoding with " + *hwaccel + "; sampling in software from here");
         hwaccel.reset();
     }
-    if (filters_rebuilt(output.lines)) {
-        throw VideoSizeChanged(platform::path_from_text(path), rebuilt_size(output.lines));
+    if (output.rebuilt) {
+        throw VideoSizeChanged(platform::path_from_text(path), output.rebuilt_for);
     }
     if (output.code != 0 || !output.read_error.empty()) {
         throw CropDetectError("Crop detection failed for " + path + ": " + failure_of(output));

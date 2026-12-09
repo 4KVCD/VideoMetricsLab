@@ -1,6 +1,6 @@
 // FFmpeg's processes (ffmpeg_run.h): one FFmpeg run to its end, or a
 // pair of them, watched for their progress, for Cancel and Pause, and for
-// a video whose size changes.
+// a video whose size changes (WatchedFfmpeg, watched_ffmpeg.h).
 
 #include "vml/ffmpeg_run.h"
 
@@ -18,6 +18,7 @@
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
 #include "vml/size_changes.h"
+#include "watched_ffmpeg.h"
 
 namespace vml {
 
@@ -42,19 +43,31 @@ private:
     double last_fps_ = 0.0;
 };
 
-// The options of an FFmpeg run in `folder` whose error output is watched for
-// FFmpeg rebuilding its filters (a video's size changed: size_changes.h),
-// told to `rebuild`, and which inherits `inherited` (its pipes' ends).
-platform::ProcessOptions watched_options(const std::filesystem::path& folder,
-                                         const std::shared_ptr<FilterRebuild>& rebuild,
-                                         std::vector<int> inherited = {}) {
+// The options of an FFmpeg run in `folder` which inherits `inherited` (its
+// pipes' ends).
+platform::ProcessOptions run_options(const std::filesystem::path& folder, std::vector<int> inherited = {}) {
     platform::ProcessOptions options{folder};
-    options.on_error_line = rebuild_watcher(rebuild);
     options.inherited_descriptors = std::move(inherited);
     return options;
 }
 
+// `options` with FFmpeg's error lines told to `rebuild`.
+platform::ProcessOptions watched_by(const std::shared_ptr<FilterRebuild>& rebuild,
+                                    platform::ProcessOptions options) {
+    options.on_error_line = rebuild_watcher(rebuild);
+    return options;
+}
+
 }  // namespace
+
+WatchedFfmpeg::WatchedFfmpeg(const std::vector<std::string>& command, platform::ProcessOptions options,
+                             const CancelToken* cancel)
+    : rebuild_(std::make_shared<FilterRebuild>()),
+      process_(platform::ChildProcess::start(command, watched_by(rebuild_, std::move(options)))) {
+    if (cancel != nullptr) {
+        attached_.emplace(cancel->attach(process_));
+    }
+}
 
 namespace run_parts {
 
@@ -65,12 +78,11 @@ FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long tota
                          const ProgressCallback& on_progress, const CancelToken& cancel,
                          const std::filesystem::path& folder) {
     cancel.throw_if_cancelled();  // not one more FFmpeg after a Cancel
-    const auto rebuilt = std::make_shared<FilterRebuild>();
-    platform::ChildProcess ffmpeg = platform::ChildProcess::start(command, watched_options(folder, rebuilt));
-    const CancelToken::Attached attached = cancel.attach(ffmpeg);
+    WatchedFfmpeg watched(command, run_options(folder), &cancel);
+    platform::ChildProcess& ffmpeg = watched.process();
     ProgressLines progress;
     while (const std::optional<std::string> line = ffmpeg.read_line()) {
-        if (cancel.cancelled() || *rebuilt) {
+        if (cancel.cancelled() || watched.rebuild()) {
             ffmpeg.terminate();
             break;
         }
@@ -81,8 +93,8 @@ FfmpegOutcome run_ffmpeg(const std::vector<std::string>& command, long long tota
     // Waits for the error output's end, and so its lines. As a failure gives
     // it: without what differs from run to run.
     std::string errors = repeatable_ffmpeg_text(ffmpeg.standard_error());
-    if (*rebuilt) {
-        throw VideoSizeChanged(std::nullopt, rebuilt->size());
+    if (watched.rebuild()) {
+        throw VideoSizeChanged(std::nullopt, watched.rebuild().size());
     }
     return FfmpegOutcome{code, std::move(errors)};
 }
@@ -96,24 +108,19 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
                               const ProgressCallback& on_progress, const CancelToken& cancel,
                               const std::filesystem::path& folder) {
     cancel.throw_if_cancelled();
-    std::vector<std::shared_ptr<FilterRebuild>> rebuilt;
-    std::vector<platform::ChildProcess> processes;
+    // Held by pointer: a WatchedFfmpeg stays where it was made.
+    std::vector<std::unique_ptr<WatchedFfmpeg>> ffmpegs;
     for (std::size_t index = 0; index < commands.size(); ++index) {
-        rebuilt.push_back(std::make_shared<FilterRebuild>());
-        processes.push_back(platform::ChildProcess::start(
-            commands[index], watched_options(folder, rebuilt.back(), take_descriptors(index))));
+        ffmpegs.push_back(
+            std::make_unique<WatchedFfmpeg>(commands[index], run_options(folder, take_descriptors(index)), &cancel));
     }
-    const auto any_rebuilt = [&rebuilt] {
-        return std::any_of(rebuilt.begin(), rebuilt.end(), [](const auto& rebuild) { return static_cast<bool>(*rebuild); });
+    const auto any_rebuilt = [&ffmpegs] {
+        return std::any_of(ffmpegs.begin(), ffmpegs.end(),
+                           [](const auto& ffmpeg) { return static_cast<bool>(ffmpeg->rebuild()); });
     };
-    // Attached once all are in place: the vector moves them as it grows.
-    std::vector<CancelToken::Attached> attached;
-    for (platform::ChildProcess& process : processes) {
-        attached.push_back(cancel.attach(process));
-    }
-    std::vector<FfmpegOutcome> outcomes(processes.size());
-    std::vector<char> done(processes.size(), 0);
-    std::vector<char> ended_here(processes.size(), 0);  // ended because of the other, or Cancel
+    std::vector<FfmpegOutcome> outcomes(ffmpegs.size());
+    std::vector<char> done(ffmpegs.size(), 0);
+    std::vector<char> ended_here(ffmpegs.size(), 0);  // ended because of the other, or Cancel
     std::mutex mutex;
     std::condition_variable changed;
     // The FFmpegs that failed, in the order they did. The first is the
@@ -122,9 +129,9 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
     // one that stopped them has ended.
     std::vector<std::size_t> failed;
     std::vector<std::thread> readers;
-    for (std::size_t index = 0; index < processes.size(); ++index) {
+    for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
         readers.emplace_back([&, index] {
-            platform::ChildProcess& ffmpeg = processes[index];
+            platform::ChildProcess& ffmpeg = ffmpegs[index]->process();
             ProgressLines progress;
             while (const std::optional<std::string> line = ffmpeg.read_line()) {
                 if (index == 0) {
@@ -152,9 +159,9 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
         while (std::find(done.begin(), done.end(), 0) != done.end()) {
             changed.wait_for(lock, std::chrono::milliseconds(100));
             if (cancel.cancelled() || !failed.empty() || any_rebuilt()) {
-                for (std::size_t index = 0; index < processes.size(); ++index) {
+                for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
                     if (done[index] == 0 && ended_here[index] == 0) {
-                        processes[index].terminate();
+                        ffmpegs[index]->process().terminate();
                         ended_here[index] = 1;
                     }
                 }
@@ -165,9 +172,9 @@ FfmpegOutcome run_ffmpeg_pair(const std::vector<std::vector<std::string>>& comma
         reader.join();
     }
     cancel.throw_if_cancelled();
-    for (std::size_t index = 0; index < processes.size(); ++index) {
-        if (*rebuilt[index]) {
-            throw VideoSizeChanged(videos.at(index), rebuilt[index]->size());
+    for (std::size_t index = 0; index < ffmpegs.size(); ++index) {
+        if (const FilterRebuild& rebuild = ffmpegs[index]->rebuild()) {
+            throw VideoSizeChanged(videos.at(index), rebuild.size());
         }
     }
     const auto cause = std::find_if(failed.begin(), failed.end(),
