@@ -1,6 +1,7 @@
-// A pass that scores two videos decoded in the app (score_decoded_cpu, score_decoded_hdr, score_decoded_cuda):
-// what it is asked to score (PairRequest), its two decoders opened and owned in one place (PairStreams), and the
-// loop that gives each pair of their pictures to its scorers (PairStreams::run, score_frame_pairs).
+// A pass that scores two videos decoded in the app (score_decoded_cpu, score_decoded_hdr, score_decoded_cuda,
+// score_decoded, score_decoded_v1): what it is asked to score (PairRequest), its two decoders opened and owned in
+// one place (PairStreams), and the loop that gives each pair of their pictures to its scorers (PairStreams::run,
+// score_frame_pairs).
 #pragma once
 
 #include <functional>

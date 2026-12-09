@@ -442,32 +442,24 @@ private:
 };
 
 // VMAF and NEG of a plan with the Vulkan backend (PassKind::vulkan), both
-// videos decoded in this process (gpu_frames.h) instead of by FFmpeg: the
-// frames GpuAttempt's FFmpegs would give, cropped, scaled and widened by the
-// decoders, and paired frame N with frame N, those `range` decodes
-// (score_frame_pairs). `decoders` are the source's and the test video's
-// (decoders_here); `ffmpeg` copies their packets out of their containers.
-// The pictures reach the Vulkan engine as choose_transport (pair_transport.h)
-// decides: on the GPU where the decoders copy them into the memory the
-// engine reads, otherwise written by the CPU into the memory the engine
-// copies to the GPU. The metrics beside the GPU's (GpuPlan::beside) are
-// scored from the same decoded pictures. A VVC video, either one, is decoded
-// on the GPU by vvdec-vulkan where `want_vvdec` and it can (vvdec_chosen,
-// vvdec_use), `on_vvdec_opening` called before it opens. Throws
+// videos of `request` decoded in this process (PairStreams) instead of by
+// FFmpeg: the frames GpuAttempt's FFmpegs would give, cropped, scaled and
+// widened by the decoders, and paired frame N with frame N, those the
+// request's range decodes (score_frame_pairs). The request's decoders are
+// the source's and the test video's (decoders_here); its FFmpeg copies their
+// packets out of their containers. The pictures reach the Vulkan engine as
+// choose_transport (pair_transport.h) decides: on the GPU where the decoders
+// copy them into the memory the engine reads, otherwise written by the CPU
+// into the memory the engine copies to the GPU. The metrics beside the GPU's
+// (GpuPlan::beside) are scored from the same decoded pictures. A VVC video,
+// either one, is decoded on the GPU by vvdec-vulkan where the request wants
+// it and it can (vvdec_chosen, vvdec_use), its on_vvdec_opening called
+// before it opens. Throws
 // GpuDecodeUnavailableError before the first picture when the app cannot
 // decode a video (backend() vvdec_decoder where vvdec-vulkan refused),
 // GpuDecodeFailedError after it, LibvmafError (VmafVulkanError), and
 // Cancelled.
-PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
-                         const std::optional<CropBox>& source_crop,
-                         const std::optional<CropBox>& distorted_crop, const GpuPlan& plan,
-                         int n_subsample, const FrameRange& range,
-                         long long total_frames, const std::string& scale_algorithm,
-                         const std::pair<std::string, std::string>& decoders, const std::string& ffmpeg,
-                         const std::string& ffprobe, bool want_vvdec,
-                         const std::function<void()>& on_vvdec_opening,
-                         const std::function<void(long long, long long, double)>& on_progress,
-                         const CancelToken& cancel);
+PairScores score_decoded(const PairRequest& request, const GpuPlan& plan);
 
 // VMAF and NEG of a plan with libvmaf's CUDA code (PassKind::cuda), both
 // videos of `request` decoded in this process (PairStreams) as score_decoded

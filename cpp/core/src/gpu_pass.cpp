@@ -310,18 +310,13 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
         case PassKind::hdr:
             return score_decoded_hdr(request, plan);
         case PassKind::v1:
-            return score_decoded_v1(source, distorted, run.source_crop, run.distorted_crop, plan,
-                                    options.n_subsample, range, run.total_frames, options.scale_algorithm,
-                                    decoders, ffmpeg, ffprobe, want_vvdec, request.on_vvdec_opening, on_progress,
-                                    run.cancel);
+            return score_decoded_v1(request, plan);
         case PassKind::cuda:
             return score_decoded_cuda(request, plan);
         case PassKind::vulkan:
             break;
         }
-        return score_decoded(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample,
-                             range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe,
-                             want_vvdec, request.on_vvdec_opening, on_progress, run.cancel);
+        return score_decoded(request, plan);
     }();
     return gpu_scores(scored, distorted.fps, options, range);
 }
