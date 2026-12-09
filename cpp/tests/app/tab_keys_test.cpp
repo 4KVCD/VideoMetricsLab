@@ -1,5 +1,5 @@
 // Control+Tab and Control+Shift+Tab switch the window's tabs on the Mac
-// (QuietTabWidget, widgets.cpp), as Ctrl+Tab does on Windows. On the Mac's
+// (QuietTabWidget, tab_widgets.cpp), as Ctrl+Tab does on Windows. On the Mac's
 // keyboard the keys reach the window only as a ShortcutOverride (Qt's
 // MetaModifier is the Control key): the tests send it to the window as the
 // system does, and QTest's KeyPress after it.

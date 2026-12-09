@@ -1,4 +1,4 @@
-// A tab clicked focuses nothing on its page (widgets.h,
+// A tab clicked focuses nothing on its page (tab_widgets.h,
 // keep_focus_on_tab_click): with a box focused on one tab, clicking another
 // tab focused that tab's first box, so Video Compare's Zoom, Videos'
 // reference or BD-rate's Name showed focused once any box had been clicked.
@@ -50,7 +50,7 @@ TEST(TabFocus, AClickedTabFocusesNothingOnItsPage) {
     EXPECT_TRUE(third->hasFocus());
 }
 
-// A tab widget's tabs as pills that wrap onto rows (widgets.h, TabPills):
+// A tab widget's tabs as pills that wrap onto rows (tab_widgets.h, TabPills):
 // Metric Graphs' metric tabs scrolled, a name cut at one end. Every pill
 // whole and as wide checked as not, a click makes its tab current and
 // focuses nothing, and the pills follow the bar, which stays hidden.

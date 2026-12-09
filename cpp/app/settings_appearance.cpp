@@ -1,7 +1,7 @@
 // Settings > Appearance: the accent (the system's, a preset, or a colour of
 // one's own), and light or dark and their looks (theme.h); Readout: how
 // Metric Graphs' readout is shown (graph_panel.h, ReadoutStyle) and every
-// readout's text colour (widgets.h, ReadoutText); and Graphs: the videos'
+// readout's text colour (label_widgets.h, ReadoutText); and Graphs: the videos'
 // lines.
 #include <QAbstractButton>
 #include <QApplication>

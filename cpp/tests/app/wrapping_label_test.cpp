@@ -1,5 +1,5 @@
 // Lines that list every metric go on to more lines where they do not fit
-// (widgets.h, WrappingLabel): Video Compare's frame line and the Videos tab's
+// (label_widgets.h, WrappingLabel): Video Compare's frame line and the Videos tab's
 // run lines were one line, cut at the window's edge. Rows of controls do
 // the same (FlowLayout).
 #include <QApplication>

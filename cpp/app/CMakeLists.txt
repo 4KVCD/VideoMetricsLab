@@ -104,6 +104,10 @@ add_library(vml_app STATIC
     video_compare_view.cpp
     video_names.cpp
     widgets.cpp
+    label_widgets.cpp
+    layout_widgets.cpp
+    tab_widgets.cpp
+    table_widgets.cpp
     window_reads.cpp
     worst_frame_list.cpp
     worst_frames_tab.cpp

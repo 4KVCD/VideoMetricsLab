@@ -487,7 +487,7 @@ control's words, colour and question follow from which of the three it is:
 - **Takes a row out of a view** (a line from Metric Graphs, a video from
   the Videos table): nothing is lost; its scores are saved and it can be
   added again. Its control is the circled ✕ that starts the row
-  (`RemoveMarkDelegate`, `app/widgets.h`), drawn in the text's colour,
+  (`RemoveMarkDelegate`, `app/table_widgets.h`), drawn in the text's colour,
   heavier under the pointer, never in the danger colour; one click removes
   it, with no question. Remove selected, under the Videos table, is the same
   for the rows selected. In Metric Graphs' statistics only a line with no
