@@ -43,6 +43,12 @@
     { "name": "synth_sample_repeats.mkv", "from": "synth_sample.mkv", "bsf": "setts=pts=if(eq(mod(round(PTS/41.708)\\,6)\\,5)\\,round((round(PTS/41.708)-1)*41.708)\\,PTS):dts=min(DTS\\,if(eq(mod(round(PTS/41.708)\\,6)\\,5)\\,round((round(PTS/41.708)-1)*41.708)\\,PTS))",
       "what": "synth_sample.mkv with every sixth frame given the time of the one before it, as some stream copies to Matroska stamp them (two pictures on one time, the next time missing); the pictures themselves unchanged" },
     { "name": "synth_interlaced.mkv", "from": "synth_reference.mkv", "frames": [0, 1199], "encode": ["-vf", "fps=25,setfield=tff", "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "18", "-flags", "+ildct+ilme", "-x264-params", "tff=1:keyint=50"],
-      "what": "the reference's first 50 s at 25 fps, coded interlaced (MBAFF: frame pictures, fields mixed by macroblock pair): for ranges sought in interlaced video" }
+      "what": "the reference's first 50 s at 25 fps, coded interlaced (MBAFF: frame pictures, fields mixed by macroblock pair): for ranges sought in interlaced video" },
+    { "name": "synth_sample_vvc_qp24.mkv", "from": "synth_reference.mkv", "frames": [720, 959], "encode": ["-c:v", "libvvenc", "-preset", "faster", "-qp", "24", "-pix_fmt", "yuv420p10le"],
+      "what": "synth_sample.mkv's frames in VVC 10-bit (VVenC QP 24): with the next clip, two VVC videos, which vvdec-vulkan decodes on the GPU (--vvc-decoder gpu) into memory the metrics read there" },
+    { "name": "synth_sample_vvc_qp34.mkv", "from": "synth_reference.mkv", "frames": [720, 959], "encode": ["-c:v", "libvvenc", "-preset", "faster", "-qp", "34", "-pix_fmt", "yuv420p10le"],
+      "what": "the same frames in VVC 10-bit at QP 34" },
+    { "name": "synth_sample_mpeg2.mkv", "from": "synth_reference.mkv", "frames": [720, 959], "encode": ["-c:v", "mpeg2video", "-q:v", "4", "-pix_fmt", "yuv420p"],
+      "what": "synth_sample.mkv's frames in MPEG-2, which no GPU decoder of the app's takes: its software decoder decodes it, beside an H.264 video the GPU's decoder decodes" }
   ]
 }

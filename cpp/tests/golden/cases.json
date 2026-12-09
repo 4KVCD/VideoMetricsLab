@@ -42,6 +42,13 @@
       "args": ["-m", "vmaf,xpsnr", "--subsample", "2", "--duration", "1"] },
     { "name": "vmaf-gpu-beside-cpu-metrics-pattern", "reference": "honeybee_src.mkv", "tests": ["honeybee_*.mkv"],
       "args": ["-m", "vmaf,psnr,ssim", "--duration", "1"] },
+    { "name": "vmaf-hdr-gpu-beside-cpu-metrics", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
+      "args": ["-m", "vmaf_hdr,psnr,ssim", "--duration", "1"] },
+    { "name": "vmaf-gpu-beside-vmaf-yuv-chroma", "reference": "videoq_src.mp4", "tests": ["videoq_4k_h265.mkv"],
+      "args": ["-m", "vmaf,vmaf_yuv_u,vmaf_yuv_v", "--duration", "1"] },
+    { "name": "vmaf-gpu-beside-ciede2000-cambi-on-the-gpu", "reference": "videoq_src.mp4",
+      "tests": ["videoq_4k_h265.mkv"],
+      "args": ["-m", "vmaf,ciede2000,cambi", "--ciede2000-on", "gpu", "--cambi-on", "gpu", "--duration", "1"] },
     { "name": "vmaf-v1-gpu-pattern", "reference": "honeybee_src.mkv", "tests": ["honeybee_*.mkv"],
       "args": ["-m", "vmaf_v1", "--duration", "1"] },
     { "name": "vmaf-v1-gpu-scaled", "reference": "videoq_src.mp4", "tests": ["videoq_1080p_h265.mkv"],
@@ -174,6 +181,10 @@
     { "name": "synth-repeated-timestamps", "synthetic": true, "reference": "synth_sample.mkv", "tests": ["synth_sample_repeats.mkv"],
       "args": ["-m", "vmaf,psnr"] },
     { "name": "synth-interlaced-range", "synthetic": true, "reference": "synth_interlaced.mkv", "tests": ["synth_interlaced.mkv"],
-      "args": ["-m", "vmaf,psnr", "--source-lead", "1", "--frames", "600-839"] }
+      "args": ["-m", "vmaf,psnr", "--source-lead", "1", "--frames", "600-839"] },
+    { "name": "synth-vmaf-gpu-two-vvc", "synthetic": true, "reference": "synth_sample_vvc_qp24.mkv",
+      "tests": ["synth_sample_vvc_qp34.mkv"], "args": ["-m", "vmaf,vmaf_neg", "--vvc-decoder", "gpu"] },
+    { "name": "synth-vmaf-gpu-software-decoded-reference", "synthetic": true, "reference": "synth_sample_mpeg2.mkv",
+      "tests": ["synth_sample.mkv"], "args": ["-m", "vmaf,vmaf_neg"] }
   ]
 }

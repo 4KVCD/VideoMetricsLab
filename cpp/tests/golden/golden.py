@@ -25,12 +25,16 @@ Five commands:
 Each case runs with a fresh profile (no saved scores, and no settings but
 the case's own "settings"; a case with "seeds" has scores saved in it
 first) and keeps the app's exit code, its output (the tables), its --json
-results, its --csv per-frame scores and what it saved in the saved scores.
-`compare` asks for the same exit codes, the same tables, the same CSV files
-character for character, and the same JSON results and saved scores:
-exactly, or with --digits N, numbers to N significant digits (for results
-made on another PC or system), but for what differs between any two runs
-(VOLATILE: timings, when, where the files went, which build saved a score).
+results, its --csv per-frame scores, what it saved in the saved scores and
+its log (--log-file, app.log). `compare` asks for the same exit codes, the
+same tables, the same CSV files character for character, the same JSON
+results and saved scores: exactly, or with --digits N, numbers to N
+significant digits (for results made on another PC or system), but for what
+differs between any two runs (VOLATILE: timings, when, where the files
+went, which build saved a score); and the same transport lines in the logs
+(TRANSPORT_WORDS: how the pictures went from the decoders to the metrics,
+which the scores do not show), counted, without their times, threads,
+folders and numbers.
 
 `parity` holds a run made on another OS or with another GPU maker's
 decoder (B) to one made on Windows with NVIDIA's (A), where the scores may
@@ -70,6 +74,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -213,7 +218,10 @@ def run_cases(out: Path, app: Path, names: list[str], seed_app: Path | None = No
         folder = out / case["name"]
         folder.mkdir(parents=True, exist_ok=True)
         videos = [str(clips / case["reference"]), *(str(clips / name) for name in case["tests"])]
-        options = [*case["args"], "--json", str(folder / "results.json"), "--csv", str(folder / "csv"), "-q"]
+        log = folder / "app.log"
+        log.unlink(missing_ok=True)  # --log-file adds to a log that is there already
+        options = [*case["args"], "--json", str(folder / "results.json"), "--csv", str(folder / "csv"),
+                   "--log-file", str(log), "-q"]
         command = [str(app), "compare", *videos, *options]
         with tempfile.TemporaryDirectory(prefix="vml-golden-profile-") as profile:
             # A fresh home: no saved scores, no black bars kept, and no
@@ -315,13 +323,15 @@ def same_number(a: float, b: float, digits: int | None) -> bool:
 VOLATILE = re.compile(
     r"^/commit$"
     r"|^/run/(command_line|started_utc|finished_utc|wall_seconds)(\[|$)"
-    r"|^/profile/(app_data_folder|saved_scores/folder)$"
-    r"|^/videos\[\d+\]/csv$"
-    r"|^/videos\[\d+\]/timings/(started_utc|seconds|paused_seconds"
+    r"|^/profile/(app_data_folder|saved_scores/folder|settings_file)$"
+    # A video's own, and each of its extra CVVDP displays'
+    r"|^/videos\[\d+\](/cvvdp_displays\[\d+\])?/csv$"
+    r"|^/videos\[\d+\](/cvvdp_displays\[\d+\])?/timings/(started_utc|seconds|paused_seconds"
     r"|passes\[\d+\]/(seconds|paused_seconds|setup_seconds|fps))$"
     r"|/black_bars/(source|test)/(found_utc|detection_seconds|found_before_run)$"
     r"|^/black_bars\.json/boxes\[\d+\]\[\d+\]/(found_utc|seconds)$"
-    r"|/(saved_by|made_by)$")
+    r"|/(saved_by|made_by)$"
+    r"|^/log_file$")
 
 
 def json_differences(a, b, digits: int | None, where: str = "") -> list[str]:
@@ -368,6 +378,57 @@ def text_differences(a: str, b: str, what: str) -> list[str]:
     return [f"{what}: one ends sooner ({len(a)} != {len(b)} characters)"]
 
 
+#: The words of the log's transport lines: how each pass's pictures went
+#: from the decoders to the metrics (handed over or copied on the GPU, or
+#: through system memory, and into what memory; converted where; the
+#: metrics beside a pass read from its frames) and what decoded each video.
+#: A slower route gives the same scores, so only these lines show it.
+TRANSPORT_WORDS = ("VMAF with Vulkan:", "VMAF v1 with the GPU:", "Vship: the ", "decoded by", "page-locked",
+                   "imported by vvdec-vulkan", "go through system memory", "copied", "converted on the GPU",
+                   "from the same frames", "GPU decode:")
+
+#: A log record's head, "2026-10-14 10:21:36.123 INFO    [Thread-3] ": its
+#: level is kept, its time and its thread are not (threads are numbered in
+#: the order they first log, which timing decides).
+_RECORD_HEAD = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} (\S+) +\[[^\]]*\] ")
+#: A path's folders, up to its file's name: each run has its own results
+#: folder and profile, and two builds their own app folder. A folder's name
+#: may hold spaces, never : * ? " < > |
+_FOLDERS = re.compile(r'(?:[A-Za-z]:[\\/]|\\\\)(?:[^\\/:*?"<>|\r\n]*[\\/])*')
+_NUMBER = re.compile(r"\d+")
+
+
+def transport_lines(log: str) -> Counter[str]:
+    """The transport lines of a log (--log-file's), each a whole record (its
+    text may run over several lines) without what differs between two runs
+    of one build: its time and thread, its paths' folders and its numbers
+    (process ids, counts, sizes; the file names stay). Counted, in no order:
+    the scoring process's lines reach the log between the app's own, as its
+    pipe is read."""
+    records = []
+    for line in log.splitlines():
+        head = _RECORD_HEAD.match(line)
+        if head:
+            records.append(f"{head[1]} {line[head.end():]}")
+        elif records:  # the record's text goes on
+            records[-1] += "\n" + line
+    return Counter(_NUMBER.sub("#", _FOLDERS.sub("<folder>/", record)) for record in records
+                   if any(word in record for word in TRANSPORT_WORDS))
+
+
+def transport_differences(a: Path, b: Path) -> list[str]:
+    """The transport lines one log (a case's app.log) has more of than the
+    other."""
+    if not (a.exists() or b.exists()):
+        return []  # runs made before the cases kept their logs
+    if not (a.exists() and b.exists()):
+        return [f"log: only in {'the first' if a.exists() else 'the second'} run"]
+    first, second = (transport_lines(path.read_text(encoding="utf-8", errors="replace")) for path in (a, b))
+    return ([f"transport line only in the first (x{count}): {line!r}" for line, count in sorted((first - second).items())]
+            + [f"transport line only in the second (x{count}): {line!r}"
+               for line, count in sorted((second - first).items())])
+
+
 def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     """Holds each case's results in `second` to those in `first`."""
     cases = sorted({path.name for path in first.iterdir() if path.is_dir()}
@@ -382,13 +443,15 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
         lines = text_differences(_read(a / "exit_code.txt"), _read(b / "exit_code.txt"), "exit code")
         lines += text_differences(_read(a / "stdout.txt"), _read(b / "stdout.txt"), "tables")
         if (a / "results.json").exists() or (b / "results.json").exists():
-            lines += json_differences(_json(a / "results.json"), _json(b / "results.json"), digits)
+            lines += json_differences(_app_relative(_json(a / "results.json")),
+                                      _app_relative(_json(b / "results.json")), digits)
         lines += [f"saved scores: {line}"
                   for line in json_differences(_app_relative(_json(a / "saved_scores.json")),
                                                _app_relative(_json(b / "saved_scores.json")), digits)]
         csv_names = sorted({p.name for p in (a / "csv").glob("*.csv")} | {p.name for p in (b / "csv").glob("*.csv")})
         for name in csv_names:
             lines += text_differences(_read(a / "csv" / name), _read(b / "csv" / name), f"csv/{name}")
+        lines += transport_differences(a / "app.log", b / "app.log")
         if lines:
             failed += 1
             print(f"{case}: DIFFERENT")
@@ -403,10 +466,11 @@ def compare_runs(first: Path, second: Path, digits: int | None) -> int:
     return 1 if failed else 0
 
 
-#: A bundled model's path as a saved score records it, "path=" and the path
-#: to the app's models folder (resources/models): each copy of the app saves
-#: its own, and the two runs compared here may be of copies in different
-#: folders (a package and a build).
+#: A bundled model's path as a saved score and the results' settings
+#: record it, "path=" and the path to the app's models folder
+#: (resources/models): each copy of the app writes its own, and the two runs
+#: compared here may be of copies in different folders (a package and a
+#: build, or two worktrees).
 _BUNDLED_MODEL = re.compile(r"path=.*?resources[\\/]models[\\/]")
 
 
