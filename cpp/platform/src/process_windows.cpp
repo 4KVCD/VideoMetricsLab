@@ -227,8 +227,7 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     if (arguments.empty()) {
         throw ProcessError("no program to start");
     }
-    // The job first: made after the program, a job that could not be made
-    // left the program started suspended, for good.
+    // The job first: the program starts in it.
     Handle job = make_job();
     Pipe output = make_pipe(options.output_pipe_bytes);
     Pipe error = make_pipe();
@@ -239,16 +238,21 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
         fail("NUL could not be opened");
     }
 
-    // The three handles the program is given, and no others.
+    // The three handles the program is given, and no others; and its job, which Windows puts it in as it is
+    // created. (Started suspended and put in its job afterwards, a program started just as this process was ended,
+    // by end_process_now on a Ctrl+C while the videos are read, stayed outside any job, suspended for good.)
     HANDLE handed_down[3] = {input.get(), output.write.get(), error.write.get()};
+    HANDLE jobs[1] = {job.get()};
     SIZE_T list_size = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &list_size);
     std::vector<char> list_memory(list_size);
     auto* attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list_memory.data());
-    if (!InitializeProcThreadAttributeList(attributes, 1, 0, &list_size) ||
+    if (!InitializeProcThreadAttributeList(attributes, 2, 0, &list_size) ||
         !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handed_down,
-                                   sizeof handed_down, nullptr, nullptr)) {
-        fail("the program's handles could not be listed");
+                                   sizeof handed_down, nullptr, nullptr) ||
+        !UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, jobs, sizeof jobs, nullptr,
+                                   nullptr)) {
+        fail("the program's handles and job could not be listed");
     }
 
     STARTUPINFOEXW startup{};
@@ -262,10 +266,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     std::wstring line = command_line(arguments);
     const std::wstring folder = options.working_directory.empty() ? std::wstring() : options.working_directory.wstring();
     PROCESS_INFORMATION started{};
-    // Started suspended, so that it is in its job before it can start
-    // anything of its own. Without a priority class Windows starts it at
-    // this process's if that is Idle or Below normal, else at Normal.
-    DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
+    // Without a priority class Windows starts it at this process's if that
+    // is Idle or Below normal, else at Normal.
+    DWORD flags = CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT;
     if (options.at_least_normal_priority) {
         const DWORD own = GetPriorityClass(GetCurrentProcess());
         if (own == IDLE_PRIORITY_CLASS || own == BELOW_NORMAL_PRIORITY_CLASS) {
@@ -292,14 +295,9 @@ ChildProcess ChildProcess::start(const std::vector<std::string>& arguments, cons
     }
     auto state = std::make_unique<State>();
     state->process = Handle(started.hProcess);
-    Handle thread(started.hThread);
+    CloseHandle(started.hThread);
     state->id = started.dwProcessId;
     state->job = std::move(job);
-    if (!AssignProcessToJobObject(state->job.get(), state->process.get())) {
-        TerminateProcess(state->process.get(), 1);
-        fail("could not put " + arguments.front() + " in a job object");
-    }
-    ResumeThread(thread.get());
 
     // The program has its copies; ours must close, or the pipes never end.
     output.write.reset();
