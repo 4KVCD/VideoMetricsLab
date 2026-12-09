@@ -240,9 +240,8 @@ std::optional<ReadFolder> read_folder(const std::filesystem::path& folder) {
         if (dates_saved_comparison(name)) {
             comparison.saved = std::max(comparison.saved, when);
         }
-        const std::size_t hash = name.rfind('_');
-        if (name.ends_with(".npz") && hash != std::string::npos && hash > 0) {
-            comparison.scores.push_back({name, name.substr(0, hash), when, bytes});
+        if (std::optional<std::string> key = cache_parts::score_file_key(name)) {
+            comparison.scores.push_back({name, std::move(*key), when, bytes});
         }
     }
     unread = unread || error;  // its files not listed to the end
@@ -818,6 +817,30 @@ bool deleted_as_damaged(const std::exception& failed, const std::filesystem::pat
     return true;
 }
 
+// Tells the index of the comparison folders `folders` (all under one base)
+// of a change of them: `work` (given the Index) writes it. Where there is no
+// index, or one that cannot be used or written, the change is left for the
+// next listing (stale); a damaged one is deleted, to be made again by it.
+template <typename Work>
+void change_index(const std::vector<std::filesystem::path>& folders, Work work) {
+    if (folders.empty()) {
+        return;
+    }
+    const std::filesystem::path base = folders.front().parent_path().parent_path();
+    std::unique_ptr<Index> index = index_of(base, false);
+    if (!index) {
+        stale(base);  // none yet (nothing to do: the first listing reads every folder), or not usable
+        return;
+    }
+    try {
+        work(*index);
+    } catch (const std::exception& failed) {
+        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
+            stale(base);
+        }
+    }
+}
+
 }  // namespace
 
 namespace saved_index {
@@ -874,18 +897,9 @@ std::optional<std::vector<IndexedComparison>> comparisons(const std::filesystem:
 void changing(const std::filesystem::path& folder) { changing(std::vector<std::filesystem::path>{folder}); }
 
 void changing(const std::vector<std::filesystem::path>& folders) {
-    if (folders.empty()) {
-        return;
-    }
-    const std::filesystem::path base = folders.front().parent_path().parent_path();
-    std::unique_ptr<Index> index = index_of(base, false);
-    if (!index) {
-        stale(base);  // none yet (nothing to do: the first listing reads every folder), or not usable
-        return;
-    }
-    try {
-        Transaction transaction(index->db);
-        Statement mark(index->db,
+    change_index(folders, [&folders](Index& index) {
+        Transaction transaction(index.db);
+        Statement mark(index.db,
                        "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, ?2) ON CONFLICT(name) "
                        "DO UPDATE SET stamp = stamp + 1, open = open + 1, since = ?2");
         const std::int64_t now = us_of(std::chrono::system_clock::now());
@@ -893,42 +907,29 @@ void changing(const std::vector<std::filesystem::path>& folders) {
             mark.bind(1, platform::path_text(folder.filename())).bind(2, now).run();
         }
         transaction.commit();
-    } catch (const std::exception& failed) {
-        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
-            stale(base);
-        }
-    }
+    });
 }
 
 void changed(const std::filesystem::path& folder) { changed(std::vector<std::filesystem::path>{folder}); }
 
 void changed(const std::vector<std::filesystem::path>& folders) {
-    if (folders.empty()) {
-        return;
-    }
-    const std::filesystem::path base = folders.front().parent_path().parent_path();
-    std::unique_ptr<Index> index = index_of(base, false);
-    if (!index) {
-        stale(base);
-        return;
-    }
-    try {
+    change_index(folders, [&folders](Index& index) {
         // Read under the write lock (folder_state above): another change of
         // the same folder, told before or after, then never leaves an older
         // reading in its place.
-        Transaction transaction(index->db);
-        Statement told(index->db,
+        Transaction transaction(index.db);
+        Statement told(index.db,
                        "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 0, 0) ON CONFLICT(name) "
                        "DO UPDATE SET stamp = stamp + 1, open = max(open - 1, 0)");
         // Not all read (a file held open by another program): the row as it
         // was, and the folder left marked, to be read by the next listing
         // (`since` 0: settled as soon as it is read whole, unless another
         // change of it is still going on, whose own changed() reads it).
-        Statement unread(index->db,
+        Statement unread(index.db,
                          "INSERT INTO folder_state(name, stamp, open, since) VALUES (?1, 1, 1, 0) ON CONFLICT(name) "
                          "DO UPDATE SET stamp = stamp + 1, open = CASE WHEN open > 1 THEN open - 1 ELSE 1 END, "
                          "since = CASE WHEN open > 1 THEN since ELSE 0 END");
-        Statement forget(index->db, "DELETE FROM folder_state WHERE name = ?1 AND open = 0");
+        Statement forget(index.db, "DELETE FROM folder_state WHERE name = ?1 AND open = 0");
         for (const std::filesystem::path& folder : folders) {
             const std::string name = platform::path_text(folder.filename());
             const std::optional<ReadFolder> read = read_folder(folder);
@@ -936,7 +937,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
                 unread.bind(1, name).run();
                 continue;
             }
-            write_folder(index->db, name, read);
+            write_folder(index.db, name, read);
             told.bind(1, name).run();
             // Gone (a Delete): nothing more of it is kept, unless another
             // change of it is still going on. A listing that read it before
@@ -948,11 +949,7 @@ void changed(const std::vector<std::filesystem::path>& folders) {
             }
         }
         transaction.commit();
-    } catch (const std::exception& failed) {
-        if (!deleted_as_damaged(failed, base, index)) {  // deleted: the next listing reads every folder
-            stale(base);
-        }
-    }
+    });
 }
 
 std::optional<std::vector<IndexedRecord>> records(const std::filesystem::path& base,

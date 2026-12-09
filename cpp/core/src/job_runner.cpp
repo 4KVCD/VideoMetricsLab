@@ -172,24 +172,6 @@ void make_611(MetricResultSet& results, const std::vector<std::string>& asked) {
     }
 }
 
-// `result` with only every `step`-th frame (0, step, 2*step...): the frames
-// a subsampled request covers, as libvmaf's n_subsample scores them.
-FrameMetricResult sampled_every(const FrameMetricResult& result, int step) {
-    FrameMetricResult kept{result.key, {}, {}, {}, result.provenance, result.av1_grain_dav1d};
-    const bool exact = result.exact.size() == result.frame.size();
-    for (std::size_t i = 0; i < result.frame.size(); ++i) {
-        if (result.frame[i] % step == 0) {
-            kept.frame.push_back(result.frame[i]);
-            kept.time.push_back(result.time[i]);
-            kept.values.push_back(result.values[i]);
-            if (exact) {
-                kept.exact.push_back(result.exact[i]);
-            }
-        }
-    }
-    return kept;
-}
-
 // A task's result with each metric on the frames the video's request covers
 // (the Python app's as_requested). FFmpeg's metrics cover every
 // n_subsample-th frame when libvmaf calculates any of them, and XPSNR alone

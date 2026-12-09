@@ -587,27 +587,6 @@ nlohmann::json without(nlohmann::json object, std::initializer_list<const char*>
     return object;
 }
 
-// A frame metric with only every `step`-th frame (sampled_every): the
-// frames a subsampled request covers.
-FrameMetricResult sampled_every(FrameMetricResult result, int step) {
-    if (step <= 1 || std::none_of(result.frame.begin(), result.frame.end(), [step](int f) { return f % step != 0; })) {
-        return result;
-    }
-    FrameMetricResult kept{result.key, {}, {}, {}, result.provenance, result.av1_grain_dav1d};
-    const bool exact = result.exact.size() == result.frame.size();
-    for (std::size_t i = 0; i < result.frame.size(); ++i) {
-        if (result.frame[i] % step == 0) {
-            kept.frame.push_back(result.frame[i]);
-            kept.time.push_back(result.time[i]);
-            kept.values.push_back(result.values[i]);
-            if (exact) {
-                kept.exact.push_back(result.exact[i]);
-            }
-        }
-    }
-    return kept;
-}
-
 // A saved timeline's arrays, or nothing if one is missing or their lengths
 // differ.
 std::optional<std::tuple<std::vector<int>, std::vector<double>, std::vector<float>>> timeline(

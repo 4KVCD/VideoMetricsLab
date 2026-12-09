@@ -26,6 +26,17 @@ namespace vml::cache_parts {
 // The folder of this format's comparisons under the cache's base.
 inline constexpr const char* format_folder = "v2";
 
+// The metric key of a comparison folder's score file, named
+// "<key>_<hash>.npz"; none for any other file. As the listings read a
+// folder (saved_index's read_folder, list_saved_comparisons' walk).
+inline std::optional<std::string> score_file_key(std::string_view name) {
+    const std::size_t hash = name.rfind('_');
+    if (!name.ends_with(".npz") || hash == std::string_view::npos || hash == 0) {
+        return std::nullopt;
+    }
+    return std::string(name.substr(0, hash));
+}
+
 // A comparison's folder name: the hash of its two files' identities
 // (file_identity) and its recipe's identity.
 std::string hash_of(const std::string& source_identity, const std::string& distorted_identity,

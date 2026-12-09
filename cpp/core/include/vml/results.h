@@ -76,6 +76,12 @@ struct FrameMetricResult {
     std::optional<double> aggregate() const;
 };
 
+// `result` with only every `step`-th frame (0, step, 2*step...): the frames
+// a subsampled request covers, as libvmaf's n_subsample scores them. Its
+// scores as calculated (`exact`) are kept where it has one for each frame.
+// `result` itself where `step` is 1 or less, or every frame is on the step.
+FrameMetricResult sampled_every(FrameMetricResult result, int step);
+
 // One score for the whole video (CVVDP), with a timeline where it has one.
 struct SequenceMetricResult {
     std::string key;

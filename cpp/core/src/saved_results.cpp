@@ -8,6 +8,7 @@
 #include <tuple>
 #include <variant>
 
+#include "metric_cache_parts.h"
 #include "vml/joining_thread.h"
 #include "vml/analysis_request.h"
 #include "vml/cvvdp.h"
@@ -115,7 +116,7 @@ std::vector<SavedComparison> from_index(const std::filesystem::path& base, std::
                                         UnreadableSaves unreadable) {
     std::vector<SavedComparison> list;
     list.reserve(indexed.size());
-    const std::filesystem::path root = base / "v2";
+    const std::filesystem::path root = base / cache_parts::format_folder;
     for (IndexedComparison& comparison : indexed) {
         if (!comparison.readable && unreadable == UnreadableSaves::left_out) {
             continue;  // as the folders' listing leaves it out
@@ -221,7 +222,7 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
     // Without an index: every folder read.
     std::vector<SavedComparison> list;
     std::error_code error;
-    std::filesystem::directory_iterator folder(base / "v2", error);
+    std::filesystem::directory_iterator folder(base / cache_parts::format_folder, error);
     for (; !error && folder != std::filesystem::directory_iterator(); folder.increment(error)) {
         if (stopped && stopped()) {
             break;
@@ -254,9 +255,8 @@ std::vector<SavedComparison> list_saved_comparisons(const std::filesystem::path&
             if (dates_saved_comparison(name)) {
                 saved.saved = std::max(saved.saved, when);
             }
-            const std::size_t hash = name.rfind('_');
-            if (name.ends_with(".npz") && hash != std::string::npos && hash > 0) {
-                saved.scores.push_back({file->path(), name.substr(0, hash), when, bytes});
+            if (std::optional<std::string> key = cache_parts::score_file_key(name)) {
+                saved.scores.push_back({file->path(), std::move(*key), when, bytes});
             }
         }
         list_luma_planes(saved.scores);
@@ -490,7 +490,7 @@ namespace {
 std::optional<std::filesystem::path> delete_one(const std::filesystem::path& base, const SavedComparison& comparison) {
     // Only a comparison's own folder, directly under v2: never more.
     std::error_code error;
-    const std::filesystem::path v2 = std::filesystem::weakly_canonical(base / "v2", error);
+    const std::filesystem::path v2 = std::filesystem::weakly_canonical(base / cache_parts::format_folder, error);
     const std::filesystem::path folder = std::filesystem::weakly_canonical(comparison.folder, error);
     if (error || folder.parent_path() != v2 || !std::filesystem::exists(folder / "context.json", error)) {
         return std::nullopt;
@@ -554,7 +554,7 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
     std::vector<std::filesystem::path> folders;
     for (const SavedComparison& comparison : comparisons) {
         std::error_code error;
-        const std::filesystem::path folder = base / "v2" / comparison.folder.filename();
+        const std::filesystem::path folder = base / cache_parts::format_folder / comparison.folder.filename();
         if (!comparison.folder.filename().empty() && std::filesystem::is_directory(folder, error)) {
             folders.push_back(folder);
         }

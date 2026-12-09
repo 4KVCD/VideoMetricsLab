@@ -1258,6 +1258,32 @@ std::vector<StreamsWanted> streams_wanted_for(const std::filesystem::path& base,
     return {};
 }
 
+// Records `stream` as the stream of identity.json's `side`, in the form
+// stream_fingerprint makes now, and a test video's first packets (`head`)
+// where given.
+void set_stream(nlohmann::json& side, const std::string& stream, const std::string* head = nullptr) {
+    if (head) {
+        side["stream_head"] = *head;
+    }
+    side["stream"] = stream;
+    side["stream_format"] = stream_fingerprint_format;
+}
+
+// Whether identity.json `before` recorded the stream of its `side` for this
+// same file (`identity`), in the form stream_fingerprint makes now.
+bool stream_recorded_for(const std::optional<nlohmann::json>& before, const char* side, const std::string& identity) {
+    return before && text_at(*before, side, "path") == identity && !text_at(*before, side, "stream").empty() &&
+           stream_of_this_format(*before, side);
+}
+
+// Writes `identity` as the identity.json of the comparison in `folder`, to
+// be read again by the next lookup (recorded_changed). Throws as
+// write_atomically does.
+void write_identity(const std::filesystem::path& folder, const nlohmann::json& identity) {
+    write_atomically(folder / "identity.json", python_json_compact(identity));
+    recorded_changed(folder);
+}
+
 }  // namespace
 
 void saved_comparison_deleted(const std::filesystem::path& folder) {
@@ -1345,11 +1371,9 @@ bool record_streams(const std::filesystem::path& base, const std::filesystem::pa
         }
         bool changed = false;
         if (folder.test && head && stream) {
-            (*identity)["distorted"]["stream_head"] = *head;
-            (*identity)["distorted"]["stream"] = *stream;
+            set_stream((*identity)["distorted"], *stream, &*head);
             // Confirmed against no stream: not vouched for by this one.
             (*identity)["distorted"].erase("confirmed");
-            (*identity)["distorted"]["stream_format"] = stream_fingerprint_format;
             changed = true;
         }
         // A reference with no coded stream to read (raw pictures) is recorded
@@ -1357,9 +1381,8 @@ bool record_streams(const std::filesystem::path& base, const std::filesystem::pa
         const auto read = references.find(folder.reference);
         if (!folder.reference.empty() && read != references.end() && read->second &&
             reference_identities[folder.reference] == text_at(*identity, "source", "path")) {
-            (*identity)["source"]["stream"] = *read->second;
+            set_stream((*identity)["source"], *read->second);
             (*identity)["source"].erase("confirmed");  // confirmed against no stream
-            (*identity)["source"]["stream_format"] = stream_fingerprint_format;
             changed = true;
         }
         if (!changed) {
@@ -1367,8 +1390,7 @@ bool record_streams(const std::filesystem::path& base, const std::filesystem::pa
         }
         saved_index::changing(folder.folder);
         try {
-            write_atomically(folder.folder / "identity.json", python_json_compact(*identity));
-            recorded_changed(folder.folder);
+            write_identity(folder.folder, *identity);
             recorded_any = true;
         } catch (const std::exception&) {
             // a record only: the scores stay found by the files' paths and sampled hashes
@@ -1447,8 +1469,7 @@ bool cache_parts::record_confirmed(const std::filesystem::path& directory) {
     }
     const saved_index::Change change(directory);
     try {
-        write_atomically(directory / "identity.json", python_json_compact(*identity));
-        recorded_changed(directory);
+        write_identity(directory, *identity);
         return true;
     } catch (const std::exception&) {
         return false;  // a record only: the file is read again by the next process
@@ -1479,16 +1500,14 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
     // where it has been read, else as recorded before for this same file:
     // record_streams reads it apart from the saving.
     std::optional<std::string> source_stream = stream_of(source, 0, false);
-    if (!source_stream && before && before->is_object() && text_at(*before, "source", "path") == source_identity &&
-        !text_at(*before, "source", "stream").empty() && stream_of_this_format(*before, "source")) {
+    if (!source_stream && stream_recorded_for(before, "source", source_identity)) {
         source_stream = text_at(*before, "source", "stream");
     }
     if (source_stream) {
-        source_side["stream"] = *source_stream;
-        source_side["stream_format"] = stream_fingerprint_format;
+        set_stream(source_side, *source_stream);
     }
-    nlohmann::json distorted_side = {{"path", file_identity(distorted)},
-                                     {"sampled", sampled_of(distorted).value_or("")}};
+    const std::string distorted_identity = file_identity(distorted);
+    nlohmann::json distorted_side = {{"path", distorted_identity}, {"sampled", sampled_of(distorted).value_or("")}};
     if (const std::string rate = rate_text(recipe.test_rate); !rate.empty()) {
         distorted_side["rate"] = rate;
     }
@@ -1499,16 +1518,13 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
     std::optional<std::string> stream = stream_of(distorted, 0, false);
     if (!head || !stream) {
         // Or as recorded before for this same file (a metric added since).
-        if (before && before->is_object() && text_at(*before, "distorted", "path") == file_identity(distorted) &&
-            !text_at(*before, "distorted", "stream").empty() && stream_of_this_format(*before)) {
+        if (stream_recorded_for(before, "distorted", distorted_identity)) {
             head = text_at(*before, "distorted", "stream_head");
             stream = text_at(*before, "distorted", "stream");
         }
     }
     if (head && stream) {
-        distorted_side["stream_head"] = *head;
-        distorted_side["stream"] = *stream;
-        distorted_side["stream_format"] = stream_fingerprint_format;
+        set_stream(distorted_side, *stream, &*head);
     }
     // The files confirmed by their streams to be these (note_confirmed), as
     // recorded before and noted since: confirmed against the stream recorded
@@ -1535,8 +1551,7 @@ void cache_parts::record_identity(const std::filesystem::path& directory, const 
     const nlohmann::json identity = {
         {"format", 1}, {"source", std::move(source_side)}, {"distorted", std::move(distorted_side)}};
     try {
-        write_atomically(directory / "identity.json", python_json_compact(identity));
-        recorded_changed(directory);
+        write_identity(directory, identity);
     } catch (const std::exception&) {
         return;  // a record only: the scores are saved without it
     }
