@@ -1385,8 +1385,14 @@ TaskSnapshot JobRun::snapshot_of(std::size_t task, TaskKind kind, Device lane,
         snapshot.total = std::max(state.progress->total, state.progress->current);
         snapshot.fps = state.progress->fps;
     }
+    // A task the run's cancel stopped, or kept from finishing, is cancelled; one
+    // stopped alone (JobScheduler::cancel_job: --video-timeout) failed, as its
+    // video is reported (report_no_result).
+    const bool run_cancelled = scheduler_.cancel.cancelled();
+    const bool failed = state.error && !(run_cancelled && is_cancel(state.error));
     snapshot.state = state.finished()    ? TaskStatus::done
-                     : state.error       ? TaskStatus::failed
+                     : failed            ? TaskStatus::failed
+                     : run_cancelled     ? TaskStatus::cancelled
                      : state.waiting_for ? TaskStatus::waiting
                      : state.progress    ? TaskStatus::running
                                          : TaskStatus::starting;

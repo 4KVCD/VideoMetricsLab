@@ -33,7 +33,7 @@ RunStatus status_from(const Json& item) {
 // A task's state as the fixture writes it (task_status_text's words).
 TaskStatus status_named(const std::string& text) {
     for (const TaskStatus status : {TaskStatus::starting, TaskStatus::waiting, TaskStatus::running, TaskStatus::done,
-                                    TaskStatus::failed, TaskStatus::queued}) {
+                                    TaskStatus::failed, TaskStatus::cancelled, TaskStatus::queued}) {
         if (text == task_status_text(status)) {
             return status;
         }

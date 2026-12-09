@@ -90,19 +90,21 @@ std::string filled(std::string_view english, const WordingValues& values) {
 }
 
 // Adds the units for `task`'s finished metrics among `keys`, calculated in
-// `place`: those done, and those that failed.
+// `place`: those done, and the others, failed or, the task cancelled,
+// cancelled.
 void add_finished(std::vector<MetricUnit>& units, const TaskSnapshot& task, const std::vector<std::string>& keys,
                   const std::string& place) {
     std::vector<std::string> kept;
-    std::vector<std::string> failed;
+    std::vector<std::string> unmade;
     for (const std::string& key : keys) {
-        (contains(task.done_keys, key) ? kept : failed).push_back(key);
+        (contains(task.done_keys, key) ? kept : unmade).push_back(key);
     }
     if (!kept.empty()) {
         units.push_back({place, kept, TaskStatus::done, &task});
     }
-    if (!failed.empty()) {
-        units.push_back({place, failed, TaskStatus::failed, &task});
+    if (!unmade.empty()) {
+        const TaskStatus ended = task.state == TaskStatus::cancelled ? TaskStatus::cancelled : TaskStatus::failed;
+        units.push_back({place, unmade, ended, &task});
     }
 }
 
@@ -117,7 +119,7 @@ void add_under_way(std::vector<MetricUnit>& units, const TaskSnapshot& task, con
 // on the GPU before (finished), then one pass of its metrics on the CPU, less
 // those the GPU calculates in it.
 void add_cpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
-    const bool ended = task.state == TaskStatus::done || task.state == TaskStatus::failed;
+    const bool ended = task_ended(task.state);
     if (!task.cpu_keys.empty()) {
         for (const std::vector<std::string>& group : task.passes) {
             std::vector<std::string> on_gpu;
@@ -161,7 +163,7 @@ void add_gpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
     if (passes.empty()) {
         passes.push_back(task.metric_keys);
     }
-    if (task.state == TaskStatus::done || task.state == TaskStatus::failed) {
+    if (task_ended(task.state)) {
         for (const std::vector<std::string>& group : passes) {
             add_finished(units, task, group, "GPU");
         }
@@ -433,6 +435,9 @@ std::string unit_text(const std::string& head, const MetricUnit& unit, bool paus
     if (unit.state == TaskStatus::failed) {  // the reason is in the video's tooltip once the run is over
         return say("{kind} failed", {{"kind", head}});
     }
+    if (unit.state == TaskStatus::cancelled) {
+        return say("{kind} canceled", {{"kind", head}});
+    }
     std::vector<std::string> details;
     if (paused) {
         // The last speed and time left would read as if it were still running.
@@ -492,6 +497,9 @@ std::string unit_tooltip(const std::string& line, const MetricUnit& unit, bool p
     }
     if (unit.state == TaskStatus::failed) {
         return say("{label} (failed)", {{"label", line}});
+    }
+    if (unit.state == TaskStatus::cancelled) {
+        return say("{label} (canceled)", {{"label", line}});
     }
     if (unit.state == TaskStatus::running) {
         const std::string text = line + " " + percent(unit);
@@ -611,7 +619,7 @@ private:
 };
 
 // The units of `place` the line shows: those under way; else the first that
-// waits; else the first queued; else those that failed.
+// waits; else the first queued; else those that failed or were cancelled.
 std::vector<const MetricUnit*> shown_units(const std::vector<MetricUnit>& units, const std::string& place) {
     const auto in_place = [&units, &place](const std::function<bool(const MetricUnit&)>& wanted) {
         std::vector<const MetricUnit*> found;
@@ -633,7 +641,9 @@ std::vector<const MetricUnit*> shown_units(const std::vector<MetricUnit>& units,
         shown.resize(std::min<std::size_t>(shown.size(), 1));
     }
     if (shown.empty()) {
-        shown = in_place([](const MetricUnit& unit) { return unit.state == TaskStatus::failed; });
+        shown = in_place([](const MetricUnit& unit) {
+            return unit.state == TaskStatus::failed || unit.state == TaskStatus::cancelled;
+        });
     }
     return shown;
 }
@@ -774,7 +784,7 @@ std::vector<std::pair<std::string, HardwareDecoding>> decoding_plans(const std::
                                                                      const Wording& wording) {
     std::vector<const TaskSnapshot*> decoding;
     for (const TaskSnapshot& task : tasks) {
-        if (task.decode && task.state != TaskStatus::done && task.state != TaskStatus::failed) {
+        if (task.decode && !task_ended(task.state)) {
             decoding.push_back(&task);
         }
     }

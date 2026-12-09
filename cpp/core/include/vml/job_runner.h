@@ -272,7 +272,7 @@ struct TaskSnapshot {
     long long current = 0;
     long long total = 0;
     double fps = 0.0;
-    TaskStatus state = TaskStatus::starting;  // done, failed, waiting, running or starting; never queued
+    TaskStatus state = TaskStatus::starting;  // any but queued
     std::optional<Device> waiting_for;        // what a waiting task waits for
     RunStatus step;                           // its latest status
     // The last decode plan its statuses named: where it decodes each video,

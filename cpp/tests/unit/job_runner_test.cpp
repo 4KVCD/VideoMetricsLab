@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <future>
@@ -172,6 +173,7 @@ TEST(JobRunner, TaskKindsAndStatesKeepTheirWrittenWords) {
     EXPECT_EQ(task_status_text(TaskStatus::running), "running");
     EXPECT_EQ(task_status_text(TaskStatus::done), "done");
     EXPECT_EQ(task_status_text(TaskStatus::failed), "failed");
+    EXPECT_EQ(task_status_text(TaskStatus::cancelled), "cancelled");
     EXPECT_EQ(task_status_text(TaskStatus::queued), "queued");
 }
 
@@ -445,6 +447,53 @@ TEST(JobRunner, ACancelledRunKeepsWhatHadFinished) {
                             {"psnr", {metric_cancelled, ""}},
                             {"xpsnr", {metric_cancelled, ""}},
                             {"vmaf", {metric_calculated, ""}}}));
+}
+
+// A task the run's cancel stopped is cancelled, not failed: its last
+// snapshot, and its part of the video's line and tooltip.
+TEST(JobRunner, ACancelledTaskIsShownCancelled) {
+    const std::vector<VmafJob> jobs{cpu_and_gpu()};
+    CancelToken cancel;
+    Reported reported;
+    RunEvents events = reported.events();
+    // Cancelled once the GPU's VMAF is in, while the CPU's PSNR runs.
+    events.result_updated = [&cancel](std::size_t, const ComparisonResult&) { cancel.cancel(); };
+    std::mutex mutex;
+    std::vector<TaskSnapshot> last;
+    events.task_progress = [&](std::size_t, const std::vector<TaskSnapshot>& tasks) {
+        const std::lock_guard lock(mutex);
+        last = tasks;
+    };
+    std::atomic<bool> cpu_started = false;
+    run_jobs(
+        jobs, events,
+        [&cpu_started](const VmafJob&, const VmafOptions& options, const ProgressCallback& on_progress,
+                       const StatusCallback&, const CancelToken& token) {
+            if (options.switches.on("vmaf")) {
+                while (!cpu_started) {  // the cancel finds the CPU's task under way
+                    std::this_thread::yield();
+                }
+                return result_with({{"vmaf", {0, 1}}});
+            }
+            on_progress(5, 10, 30.0);
+            cpu_started = true;
+            for (int waited = 0; !token.cancelled() && waited < 60000; ++waited) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            throw Cancelled();
+        },
+        cancel);
+
+    ASSERT_EQ(last.size(), 2u);
+    const auto psnr = std::find_if(last.begin(), last.end(),
+                                   [](const TaskSnapshot& task) { return task.lane == Device::cpu; });
+    ASSERT_NE(psnr, last.end());
+    EXPECT_EQ(psnr->state, TaskStatus::cancelled);
+    const MetricLine line = metric_line(last, false);
+    EXPECT_EQ(line.parts, (std::vector<std::string>{"CPU metrics 1\xE2\x80\x93" "2 of 2: PSNR, XPSNR canceled",
+                                                    "GPU metrics done"}));
+    EXPECT_EQ(line.tooltip, "CPU metrics 1 of 2: PSNR (canceled)\nCPU metrics 2 of 2: XPSNR (canceled)\n"
+                            "GPU metrics 1 of 1: VMAF v0.6.1 (done)");
 }
 
 // A cancelled run checks no frame pairing, and the video's result, kept and
