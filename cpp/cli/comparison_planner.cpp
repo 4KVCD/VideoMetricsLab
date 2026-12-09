@@ -143,13 +143,13 @@ std::string different_durations_hint(const VideoInfo& source, const VideoInfo& t
         return " Here: --duration SECONDS, --range START-END or --frames FIRST-LAST.";
     }
     const long long shorter_frames = std::min(source.estimated_frame_count(), test.estimated_frame_count());
-    if (range.in_frames) {
+    if (range.in_frames()) {
         return " Here: --frames " + std::to_string(range.start) + "-" + std::to_string(shorter_frames - 1) +
                " compares to the shorter video's last frame.";
     }
     // The range's start as --range reads it: whole seconds, or seconds to the millisecond (11.5).
     std::string start = std::to_string(range.start);
-    if (range.in_milliseconds) {
+    if (range.in_milliseconds()) {
         std::string decimals = std::to_string(1000 + range.start % 1000).substr(1);
         decimals.erase(decimals.find_last_not_of('0') + 1);
         start = std::to_string(range.start / 1000) + (decimals.empty() ? "" : "." + decimals);

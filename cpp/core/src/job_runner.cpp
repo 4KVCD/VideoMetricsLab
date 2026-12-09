@@ -673,16 +673,16 @@ std::string JobRun::describe() const {
     const VmafOptions& options = job_.options;
     // Frames as the window shows them: the first and the last compared.
     const std::string range =
-        options.range_in_frames
-            ? (options.range_end > 0 ? "frames " + std::to_string(options.range_start) + "-" +
-                                           std::to_string(options.range_end - 1)
+        options.range_unit == RangeUnit::frames
+            ? (options.range_end > 0
+                   ? "frames " + std::to_string(options.range_start) + "-" + std::to_string(options.range_end - 1)
                : options.range_start > 0 ? "from frame " + std::to_string(options.range_start)
                                          : "whole videos")
-        : options.compared_range().in_milliseconds
+        : options.range_unit == RangeUnit::milliseconds
             ? (options.range_end > 0 ? range_time_text(options.range_start) + "-" + range_time_text(options.range_end)
                : options.range_start > 0 ? "from " + range_time_text(options.range_start)
                                          : "whole videos")
-        : options.range_end > 0 ? std::to_string(options.range_start) + "-" + std::to_string(options.range_end) + " s"
+        : options.range_end > 0   ? std::to_string(options.range_start) + "-" + std::to_string(options.range_end) + " s"
         : options.range_start > 0 ? "from " + std::to_string(options.range_start) + " s"
                                   : "whole videos";
     const std::string black_bars = options.crop_mode == CropMode::manual

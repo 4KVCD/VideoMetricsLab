@@ -347,7 +347,7 @@ std::optional<ComparedRange> common_length_range(const Alignment& alignment, con
     if (end <= 0) {
         return std::nullopt;
     }
-    return ComparedRange{0, end, true};
+    return ComparedRange{0, end, RangeUnit::frames};
 }
 
 std::optional<AlignmentLeads> alignment_leads(const Alignment& alignment) {
@@ -381,7 +381,7 @@ std::optional<ComparedRange> aligned_range(const Alignment& alignment, const Vid
     if (common <= 0) {
         return std::nullopt;
     }
-    return ComparedRange{reference_first, reference_first + common, true};
+    return ComparedRange{reference_first, reference_first + common, RangeUnit::frames};
 }
 
 bool part_of_reference(const Alignment& alignment) {

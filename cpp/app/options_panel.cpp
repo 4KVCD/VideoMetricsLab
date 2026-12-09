@@ -773,9 +773,10 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
     scale_direction_combo->setCurrentIndex(
         static_cast<int>(choice_of(scale_direction_choices, options.scale_direction) - scale_direction_choices.data()));
 
-    range_unit_combo->setCurrentIndex(options.range_in_frames ? 1 : 0);
-    const long long time_start = options.range_in_frames ? 0 : options.range_time_ms(options.range_start);
-    const long long time_end = options.range_in_frames ? 0 : options.range_time_ms(options.range_end);
+    const bool in_frames = options.range_unit == RangeUnit::frames;
+    range_unit_combo->setCurrentIndex(in_frames ? 1 : 0);
+    const long long time_start = in_frames ? 0 : options.range_time_ms(options.range_start);
+    const long long time_end = in_frames ? 0 : options.range_time_ms(options.range_end);
     if (can_show(range_start_edit)) {
         range_start_edit->setTime(QTime(0, 0).addMSecs(static_cast<int>(time_start)));
     }
@@ -783,10 +784,10 @@ void OptionsPanel::show_options(const VmafOptions& options, const std::vector<Vm
         range_end_edit->setTime(QTime(0, 0).addMSecs(static_cast<int>(time_end)));
     }
     if (can_show(range_first_spin)) {
-        range_first_spin->setValue(options.range_in_frames ? static_cast<int>(options.range_start) : 0);
+        range_first_spin->setValue(in_frames ? static_cast<int>(options.range_start) : 0);
     }
     if (can_show(range_last_spin)) {
-        range_last_spin->setValue(options.range_in_frames ? static_cast<int>(options.range_end) - 1 : -1);
+        range_last_spin->setValue(in_frames ? static_cast<int>(options.range_end) - 1 : -1);
     }
     show_range_unit();  // the note, for times shown that are not whole seconds
     // A lead given as a time shows the time typed; otherwise its frames (set by hand, or found).
@@ -955,8 +956,7 @@ VmafOptions OptionsPanel::read_options() const {
     const auto direction = static_cast<std::size_t>(scale_direction_combo->currentIndex());
     options.scale_direction = scale_direction_choices[direction < scale_direction_choices.size() ? direction : 0].value;
     if (range_unit_combo->currentIndex() == 1) {
-        options.range_in_frames = true;
-        options.range_in_milliseconds = false;
+        options.range_unit = RangeUnit::frames;
         options.range_start = range_first_spin->value();
         options.range_end = range_last_spin->value() + 1;  // the frame past the last; End (-1): 0, to the end
     } else {

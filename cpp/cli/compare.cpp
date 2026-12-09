@@ -262,7 +262,7 @@ bool route_on_gpu(const std::optional<std::string>& own, const CompareArguments&
 // the window's range (time_range_of); both 0: the whole videos.
 ComparedRange range_of(const CompareArguments& arguments) {
     if (arguments.frames) {
-        return {arguments.frames->first, arguments.frames->second, true};
+        return {arguments.frames->first, arguments.frames->second, RangeUnit::frames};
     }
     if (arguments.range_ms) {
         return time_range_of(arguments.range_ms->first, arguments.range_ms->second);

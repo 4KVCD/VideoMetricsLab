@@ -29,12 +29,6 @@ using Json = nlohmann::ordered_json;
 constexpr std::string_view format_kind = "comparison-list-";
 constexpr std::string_view format_name = "comparison-list-1";
 
-// The units a range is counted in (ComparedRange): whole seconds, frames,
-// or milliseconds.
-constexpr std::string_view seconds_unit = "seconds";
-constexpr std::string_view frames_unit = "frames";
-constexpr std::string_view milliseconds_unit = "milliseconds";
-
 [[noreturn]] void refuse(const std::string& why) { throw ComparisonListError(why); }
 
 template <class Value, std::size_t count>
@@ -94,11 +88,7 @@ void write_measure(Json& json, const ComparisonEntry& entry) {
     json["scaler"] = options.scale_algorithm;
     json["scale_to"] = word_of(scale_direction_choices, options.scale_direction);
     const ComparedRange range = options.compared_range();
-    json["range"] = {{"start", range.start},
-                     {"end", range.end},
-                     {"unit", range.in_frames         ? frames_unit
-                              : range.in_milliseconds ? milliseconds_unit
-                                                      : seconds_unit}};
+    json["range"] = {{"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (options.has_lead() && !options.resample_test) {
         // Only with a lead (a pair lined up at an offset, or a lead given), so that every other list stays as
         // it was: without it the entry would be scored out of step.
@@ -479,14 +469,14 @@ private:
         range.start = number(*found, "start", where + ": range");
         range.end = number(*found, "end", where + ": range");
         const std::string unit = text(*found, "unit", where + ": range");
-        if (unit != seconds_unit && unit != frames_unit && unit != milliseconds_unit) {
+        const std::optional<RangeUnit> named = range_unit_named(unit);
+        if (!named) {
             refuse(where + ": range: \"" + unit + "\" is not a unit (seconds, frames, milliseconds)");
         }
         if (range.start < 0 || range.end < 0 || (range.end != 0 && range.end <= range.start)) {
             refuse(where + ": range: it ends before it starts");
         }
-        range.in_frames = unit == frames_unit;
-        range.in_milliseconds = unit == milliseconds_unit;
+        range.unit = *named;
         options.set_compared_range(range);
     }
 

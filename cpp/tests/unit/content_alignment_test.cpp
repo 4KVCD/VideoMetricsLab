@@ -164,9 +164,10 @@ TEST(ContentAlignment, ASampleFromFarIntoTheReferenceIsFoundAndScored) {
     ASSERT_TRUE(by_hand);
     EXPECT_EQ(by_hand->start, 1800);
     EXPECT_EQ(by_hand->end, 2100);
-    EXPECT_TRUE(by_hand->in_frames);
+    EXPECT_TRUE(by_hand->in_frames());
     EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{}, 0, 0));  // no lead
-    EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{1800, 2000, true}, 1800, 0));
+    EXPECT_FALSE(
+        lead_common_range(video_of(300.0), video_of(30.0), ComparedRange{1800, 2000, RangeUnit::frames}, 1800, 0));
     EXPECT_FALSE(lead_common_range(video_of(300.0), video_of(120.0), ComparedRange{}, 1800, 0));  // as long
 }
 
@@ -194,7 +195,7 @@ TEST(ContentAlignment, ALongerReferenceIsAlignedAtZeroAndItsCommonLengthScored) 
     ASSERT_TRUE(range);
     EXPECT_EQ(range->start, 0);
     EXPECT_EQ(range->end, 390);
-    EXPECT_TRUE(range->in_frames);
+    EXPECT_TRUE(range->in_frames());
     // A length that holds fewer frames than were counted: the range stays within it, as pair_problem asks.
     EXPECT_EQ(common_length_range(alignment, video_of(40.0), video_of(38.9))->end, 389);
 }
@@ -208,7 +209,7 @@ TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetScoredWithALead) {
     EXPECT_EQ(delayed.common_frames, 400);
     EXPECT_FALSE(common_length_range(delayed, video_of(40.0), video_of(40.7)));  // not from the start
     EXPECT_EQ(alignment_leads(delayed), (AlignmentLeads{0, 7}));
-    EXPECT_EQ(aligned_range(delayed, video_of(40.0), video_of(40.7)), (ComparedRange{0, 400, true}));
+    EXPECT_EQ(aligned_range(delayed, video_of(40.0), video_of(40.7)), (ComparedRange{0, 400, RangeUnit::frames}));
     EXPECT_EQ(alignment_message(delayed),
               "Starts 0.700 s later than the reference: its first frames are passed over, and the rest lines up. "
               "The common length is scored: 0:00:40.000.");
@@ -218,7 +219,7 @@ TEST(ContentAlignment, FramesAddedOrCutAtTheStartAreAnOffsetScoredWithALead) {
     EXPECT_EQ(trimmed.offset, -12);
     EXPECT_EQ(alignment_leads(trimmed), (AlignmentLeads{12, 0}));
     // The reference's frames: from its lead, as many as both have.
-    EXPECT_EQ(aligned_range(trimmed, video_of(40.0), video_of(38.8)), (ComparedRange{12, 400, true}));
+    EXPECT_EQ(aligned_range(trimmed, video_of(40.0), video_of(38.8)), (ComparedRange{12, 400, RangeUnit::frames}));
     EXPECT_EQ(alignment_message(trimmed),
               "Starts 1.2 s earlier than the reference: the reference's first frames are passed over, and the rest "
               "lines up. The common length is scored: 0:00:38.800.");
@@ -410,7 +411,7 @@ TEST(ContentAlignment, OnlyPairsWhoseLengthsAloneDifferAreChecked) {
     VideoInfo unknown = video_of(0.0);
     EXPECT_FALSE(lengths_alone_differ(reference, unknown));
     // A range of the user's own, or a resolution test, is not checked.
-    EXPECT_FALSE(needs_alignment_check(reference, video_of(39.0), ComparedRange{0, 20, false}, false));
+    EXPECT_FALSE(needs_alignment_check(reference, video_of(39.0), ComparedRange{0, 20, RangeUnit::seconds}, false));
     EXPECT_FALSE(needs_alignment_check(reference, video_of(39.0), ComparedRange{}, true));
     EXPECT_EQ(alignment_check_note(reference, video_of(39.0)),
               "Its length (0:00:39.000) differs from the reference's (0:00:40.000): checking how they line up, by "
@@ -664,7 +665,7 @@ TEST(ContentAlignment, OtherPicturesBeforeTheFilmAreLeftOutAtTheOffset) {
     ASSERT_EQ(alignment.outcome, Alignment::Outcome::offset) << alignment_message(alignment);
     EXPECT_EQ(alignment.offset, -12);
     EXPECT_EQ(alignment.head_frames, 6);
-    EXPECT_EQ(aligned_range(alignment, video_of(40.0), video_of(38.8)), (ComparedRange{18, 400, true}));
+    EXPECT_EQ(aligned_range(alignment, video_of(40.0), video_of(38.8)), (ComparedRange{18, 400, RangeUnit::frames}));
     EXPECT_TRUE(alignment_message(alignment).starts_with("Its opening, up to ")) << alignment_message(alignment);
 }
 

@@ -1611,14 +1611,15 @@ TEST(Align, APairOfOneLengthWithItsEndingLeftOutIsSaidAsComparedUnchecked) {
     alignment.outcome = Alignment::Outcome::aligned;
     alignment.fps = 24.0;
     alignment.tail_frames = 200;
-    PairAlignment found{alignment, false, ComparedRange{0, 800, true}, alignment_message(alignment), AlignmentLeads{}};
+    PairAlignment found{alignment, false, ComparedRange{0, 800, RangeUnit::frames}, alignment_message(alignment),
+                        AlignmentLeads{}};
     EXPECT_EQ(unchecked_options(found), "--frames 0-799 scores only the part that lines up");
     EXPECT_FALSE(found.common);
     const std::string text = alignment_text(found, std::string("--frames 0-799 scores only the part that lines up"));
     EXPECT_NE(text.find("unchecked: --frames 0-799 scores only the part that lines up."), std::string::npos);
     EXPECT_EQ(text.find("compare --align on compares the reference's frames"), std::string::npos);
 
-    PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, true}, "", AlignmentLeads{}};
+    PairAlignment whole{Alignment{}, false, ComparedRange{0, 1000, RangeUnit::frames}, "", AlignmentLeads{}};
     whole.alignment.outcome = Alignment::Outcome::aligned;
     EXPECT_EQ(unchecked_options(whole), "");
     EXPECT_TRUE(whole.common);

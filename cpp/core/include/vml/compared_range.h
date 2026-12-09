@@ -5,29 +5,59 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace vml {
 
+// What a range's start and end count:
+// - seconds as CVVDP counts them (frame_range.h), each scored as in a run
+//   over the whole video (CVVDP's too);
+// - frames numbered from each video's first (frame_sync.h);
+// - milliseconds, a time that is not whole seconds: the frames whose times
+//   (frame i's: i / fps), to the nearest millisecond as Metric Graphs shows
+//   them, are in the range. Never used for whole seconds, which keep the
+//   identity they have always had.
+// Frames and milliseconds are scored as frames, CVVDP's rounded to whole
+// seconds.
+enum class RangeUnit { seconds, frames, milliseconds };
+
+// The unit as it is written to files: a saved comparison's identity (where it
+// is not seconds), the run record and the comparison list file.
+constexpr std::string_view range_unit_text(RangeUnit unit) {
+    switch (unit) {
+    case RangeUnit::frames:
+        return "frames";
+    case RangeUnit::milliseconds:
+        return "milliseconds";
+    case RangeUnit::seconds:
+        break;
+    }
+    return "seconds";
+}
+
+// The unit range_unit_text() writes as `text`; nothing for other text.
+constexpr std::optional<RangeUnit> range_unit_named(std::string_view text) {
+    for (const RangeUnit unit : {RangeUnit::seconds, RangeUnit::frames, RangeUnit::milliseconds}) {
+        if (text == range_unit_text(unit)) {
+            return unit;
+        }
+    }
+    return std::nullopt;
+}
+
 struct ComparedRange {
-    // Seconds as CVVDP counts them (frame_range.h), frames numbered from
-    // each video's first (frame_sync.h), or milliseconds (a time that is not
-    // whole seconds): from `start` to `end`, the first second, frame or
-    // millisecond past the range; an end of 0 compares to the videos' end.
-    // Both 0: the whole videos.
+    // From `start` to `end` in `unit`, the first second, frame or millisecond
+    // past the range; an end of 0 compares to the videos' end. Both 0: the
+    // whole videos.
     long long start = 0;
     long long end = 0;
-    bool in_frames = false;
-    // Milliseconds: the frames whose times (frame i's: i / fps), to the
-    // nearest millisecond as Metric Graphs shows them, are in [start, end).
-    // Never set for whole seconds, which keep the identity they have always
-    // had.
-    bool in_milliseconds = false;
+    RangeUnit unit = RangeUnit::seconds;
 
     bool whole() const { return start <= 0 && end <= 0; }
-    // Whole seconds, each scored as in a run over the whole video (CVVDP's
-    // too); the other units are frames, CVVDP's rounded to whole seconds.
-    bool in_seconds() const { return !in_frames && !in_milliseconds; }
+    bool in_seconds() const { return unit == RangeUnit::seconds; }
+    bool in_frames() const { return unit == RangeUnit::frames; }
+    bool in_milliseconds() const { return unit == RangeUnit::milliseconds; }
     bool operator==(const ComparedRange&) const = default;
 };
 

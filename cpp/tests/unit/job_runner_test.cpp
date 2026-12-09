@@ -594,7 +594,7 @@ TEST(JobRunner, TheComparedFramesStartAtTheLead) {
     options.n_subsample = 1;
     options.range_start = 10;
     options.range_end = 72;
-    options.range_in_frames = true;
+    options.range_unit = RangeUnit::frames;
     ComparisonResult whole_score;
     SequenceMetricResult cvvdp;
     cvvdp.key = "cvvdp";

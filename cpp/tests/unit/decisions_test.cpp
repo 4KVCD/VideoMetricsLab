@@ -490,14 +490,16 @@ TEST(Decisions, ARangeOfFramesIsRefusedWhereItCannotBeCompared) {
     source.duration = 10.0;  // 500 frames
     VideoInfo shorter = source;
     shorter.duration = 4.0;  // 200 frames
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 50, true}), "The range ends before it starts.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{200, 0, true}),
+    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 50, RangeUnit::frames}),
+              "The range ends before it starts.");
+    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{200, 0, RangeUnit::frames}),
               "The range starts after the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 201, true}),
+    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 201, RangeUnit::frames}),
               "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 200, true}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{0, 1, true}), std::nullopt);
-    EXPECT_TRUE(pair_problem(source, shorter, ComparedRange{100, 0, true})->starts_with("Durations do not match"));
+    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{100, 200, RangeUnit::frames}), std::nullopt);
+    EXPECT_EQ(pair_problem(source, shorter, ComparedRange{0, 1, RangeUnit::frames}), std::nullopt);
+    EXPECT_TRUE(
+        pair_problem(source, shorter, ComparedRange{100, 0, RangeUnit::frames})->starts_with("Durations do not match"));
 }
 
 // Video Compare places a raw stream's frames by its rate: it refuses one
@@ -545,13 +547,13 @@ TEST(Decisions, ARangeEndingInAVideosLastPartialSecondComparesToItsEnd) {
     EXPECT_EQ(pair_problem(slides, slides, 1, 3), std::nullopt);
     // Milliseconds, as the frames in them: between two frames, none; past
     // the shorter video's frames, beyond its end (288 frames end at 12.012 s).
-    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 1500, false, true}),
+    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 1500, RangeUnit::milliseconds}),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 2500, false, true}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12011, false, true}), std::nullopt);
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12013, false, true}),
+    EXPECT_EQ(pair_problem(slides, slides, ComparedRange{500, 2500, RangeUnit::milliseconds}), std::nullopt);
+    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12011, RangeUnit::milliseconds}), std::nullopt);
+    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{11500, 12013, RangeUnit::milliseconds}),
               "The range extends beyond the end of one of the videos.");
-    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{2500, 1500, false, true}),
+    EXPECT_EQ(pair_problem(source, whole_seconds, ComparedRange{2500, 1500, RangeUnit::milliseconds}),
               "The range ends before it starts.");
 }
 

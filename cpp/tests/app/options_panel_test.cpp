@@ -72,7 +72,7 @@ TEST(OptionsPanel, TheGpuDecoderChoiceIsTheSystemsOwn) {
 TEST(OptionsPanel, ARangeOfFramesIsShownAndReadInFrames) {
     OptionsPanel panel({});
     VmafOptions frames;
-    frames.range_in_frames = true;
+    frames.range_unit = RangeUnit::frames;
     frames.range_start = 100;
     frames.range_end = 220;  // frames 100 to 219
     panel.show_options(frames, {frames});
@@ -85,7 +85,7 @@ TEST(OptionsPanel, ARangeOfFramesIsShownAndReadInFrames) {
     EXPECT_EQ(read.compared_range(), frames.compared_range());
     panel.range_last_spin->setValue(-1);  // End
     read = panel.read_options();
-    EXPECT_EQ(read.compared_range(), (ComparedRange{100, 0, true}));
+    EXPECT_EQ(read.compared_range(), (ComparedRange{100, 0, RangeUnit::frames}));
 
     VmafOptions seconds;
     seconds.range_start = 2;
@@ -111,14 +111,14 @@ TEST(OptionsPanel, ARangeOfTimeIsShownAndReadToTheMillisecond) {
     EXPECT_EQ(panel.range_end_edit->time(), QTime(1, 32, 56, 279));
     EXPECT_TRUE(panel.range_frames_note->isVisibleTo(&panel));
     VmafOptions read = panel.read_options();
-    EXPECT_EQ(read.compared_range(), (ComparedRange{62500, 5576279, false, true}));
+    EXPECT_EQ(read.compared_range(), (ComparedRange{62500, 5576279, RangeUnit::milliseconds}));
 
     // Typed back to whole seconds: a range of seconds again, without the note.
     panel.range_start_edit->setTime(QTime(0, 1, 2));
     panel.range_end_edit->setTime(QTime(0, 1, 30));
     EXPECT_FALSE(panel.range_frames_note->isVisibleTo(&panel));
     read = panel.read_options();
-    EXPECT_EQ(read.compared_range(), (ComparedRange{62, 90, false}));
+    EXPECT_EQ(read.compared_range(), (ComparedRange{62, 90, RangeUnit::seconds}));
 }
 
 // An end typed with several videos selected is copied alone (apply_field):
@@ -130,9 +130,9 @@ TEST(OptionsPanel, ATypedRangeEndKeepsEachVideosStart) {
     VmafOptions seconds;
     seconds.set_time_range(2000, 8000);
     EXPECT_TRUE(apply_field(PanelField::range_end, panel, seconds, 24.0));
-    EXPECT_EQ(seconds.compared_range(), (ComparedRange{2000, 9500, false, true}));
+    EXPECT_EQ(seconds.compared_range(), (ComparedRange{2000, 9500, RangeUnit::milliseconds}));
     VmafOptions frames;
-    frames.set_compared_range({10, 50, true});
+    frames.set_compared_range({10, 50, RangeUnit::frames});
     EXPECT_TRUE(apply_field(PanelField::range_end, panel, frames, 24.0));
     EXPECT_EQ(frames.compared_range(), panel.compared_range());
     EXPECT_FALSE(apply_field(PanelField::range_end, panel, frames, 24.0));  // nothing left to change

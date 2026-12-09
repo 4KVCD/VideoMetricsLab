@@ -305,7 +305,7 @@ protected:
         pair.alignment = alignment;
         pair.message = alignment_message(alignment);
         if (const std::optional<AlignmentLeads> leads = alignment_leads(alignment)) {
-            pair.common = ComparedRange{0, alignment.common_frames, true};
+            pair.common = ComparedRange{0, alignment.common_frames, RangeUnit::frames};
             pair.leads = *leads;
         }
         return pair;
@@ -636,7 +636,7 @@ TEST_F(CantStartTest, AClickWhileAVideoIsLinedUpWaitsAndScoresItsCommonLength) {
     end_alignment(row, found(Alignment::Outcome::aligned));
     settle();
     EXPECT_TRUE(run_started());
-    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, RangeUnit::frames}));
     EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
     EXPECT_TRUE(length_note().startsWith("short.mkv: Lines up with the reference from the start"))
         << length_note().toStdString();
@@ -664,7 +664,7 @@ TEST_F(CantStartTest, ARunWaitingForACheckNoLongerAskedStarts) {
     const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
     run_button()->click();
     ASSERT_FALSE(run_started());
-    set_range(row, ComparedRange{0, 20, false});
+    set_range(row, ComparedRange{0, 20, RangeUnit::seconds});
     refresh_length_note();
     settle();
     EXPECT_FALSE(review_has_alignment(row));
@@ -676,7 +676,7 @@ TEST_F(CantStartTest, ARunWaitingForACheckNoLongerAskedStarts) {
 TEST_F(CantStartTest, ACheckPutOffForARunNoLongerAskedIsDropped) {
     const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::stopped);
     alignment_of(row).waiting_for_run = true;
-    set_range(row, ComparedRange{0, 20, false});
+    set_range(row, ComparedRange{0, 20, RangeUnit::seconds});
     review_start_alignment_checks();
     EXPECT_FALSE(review_has_alignment(row));
 }
@@ -709,7 +709,7 @@ TEST_F(CantStartTest, AnUncertainAlignmentIsAskedAboutOverCalculate) {
     ASSERT_EQ(callout->outlines().size(), 2U);
     callout->action_button()->click();
     settle();
-    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 390, RangeUnit::frames}));
     EXPECT_EQ(length_note(),
               "unsure.mkv: not sure it lines up with the reference; its common length is scored anyway.");
 
@@ -730,7 +730,7 @@ TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
     Alignment offset = found(Alignment::Outcome::offset);
     offset.common_frames = 254;
     end_alignment(row, offset);
-    EXPECT_EQ(range_of(row), (ComparedRange{0, 254, true}));
+    EXPECT_EQ(range_of(row), (ComparedRange{0, 254, RangeUnit::frames}));
     const VmafOptions& options = options_of(row);
     EXPECT_EQ(options.source_lead_frames, 0);
     EXPECT_EQ(options.test_lead_frames, 136);
@@ -747,7 +747,7 @@ TEST_F(CantStartTest, AnOffsetIsScoredWithItsLeadAndSaidSo) {
 TEST_F(CantStartTest, AnotherReferenceTakesBackTheCommonLengthItsCheckSet) {
     const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
     end_alignment(row, found(Alignment::Outcome::aligned));
-    ASSERT_EQ(range_of(row), (ComparedRange{0, 390, true}));
+    ASSERT_EQ(range_of(row), (ComparedRange{0, 390, RangeUnit::frames}));
     another_reference();
     EXPECT_TRUE(range_of(row).whole());
 }
@@ -760,7 +760,7 @@ TEST_F(CantStartTest, ALinedUpPairIsSaidPlainlyAndKeepsItsMarkInTime) {
     const int row = add_shorter_row("C:/clips/short.mkv", 39, RowAlignment::State::checking);
     end_alignment(row, found(Alignment::Outcome::aligned));
     EXPECT_TRUE(length_note_plain());
-    set_range(row, ComparedRange{0, 39, false});  // the same 390 frames, in seconds
+    set_range(row, ComparedRange{0, 39, RangeUnit::seconds});  // the same 390 frames, in seconds
     refresh_length_note();
     EXPECT_TRUE(media_info(row).endsWith("lined up: common length")) << media_info(row).toStdString();
     another_reference();
@@ -816,7 +816,7 @@ TEST_F(CantStartTest, Review2VideoCompareReachesTheLastFrameWithAReferenceLead) 
     const int row = add_shorter_row("C:/clips/early.mkv", 39, RowAlignment::State::done,
                                     found(Alignment::Outcome::aligned));
     review_options(row).source_lead_frames = 10;
-    review_options(row).set_compared_range(ComparedRange{10, 400, true});
+    review_options(row).set_compared_range(ComparedRange{10, 400, RangeUnit::frames});
     const std::optional<FrameComparisonEntry> entry = review_frame_entry(row);
     ASSERT_TRUE(entry.has_value());
     EXPECT_EQ(entry->comparison.source_lead, 10);
@@ -990,7 +990,7 @@ TEST(SettleAlignment, AnotherReferenceClearsTheRangeItsCheckSet) {
     RowData row;
     row.path = "C:/clips/longer.mkv";
     row.video_info = alignment_video("C:/clips/longer.mkv", 12);
-    const ComparedRange range{.start = 0, .end = 240, .in_frames = true};
+    const ComparedRange range{.start = 0, .end = 240, .unit = RangeUnit::frames};
     row.options.set_compared_range(range);
     row.options.test_lead_frames = 48;
     row.alignment.emplace();

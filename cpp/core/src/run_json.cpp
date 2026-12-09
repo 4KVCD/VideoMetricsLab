@@ -269,8 +269,8 @@ nlohmann::json options_json(const VmafOptions& options) {
         {"model_hdr", options.model_hdr},
         {"range_start", options.range_start},
         {"range_end", options.range_end},
-        {"range_in_frames", options.range_in_frames},
-        {"range_in_milliseconds", options.range_in_milliseconds},
+        {"range_in_frames", options.range_unit == RangeUnit::frames},
+        {"range_in_milliseconds", options.range_unit == RangeUnit::milliseconds},
         {"gpu_decode", options.gpu_decode},
         {"vvc_on_gpu", options.vvc_on_gpu},
         {"gpu_vendor", static_cast<int>(options.gpu_vendor)},
@@ -336,8 +336,10 @@ VmafOptions options_from(const nlohmann::json& text) {
     options.model_hdr = text.value("model_hdr", std::string());
     text.at("range_start").get_to(options.range_start);
     text.at("range_end").get_to(options.range_end);
-    options.range_in_frames = text.value("range_in_frames", false);
-    options.range_in_milliseconds = text.value("range_in_milliseconds", false);
+    // Frames where both are set, as ever.
+    options.range_unit = text.value("range_in_frames", false)         ? RangeUnit::frames
+                         : text.value("range_in_milliseconds", false) ? RangeUnit::milliseconds
+                                                                      : RangeUnit::seconds;
     text.at("gpu_decode").get_to(options.gpu_decode);
     text.at("vvc_on_gpu").get_to(options.vvc_on_gpu);
     options.gpu_vendor = static_cast<GpuVendor>(text.at("gpu_vendor").get<int>());

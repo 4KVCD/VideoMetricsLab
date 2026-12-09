@@ -36,7 +36,7 @@ ComparisonEntry entry_for(const VideoInfo& info, const VmafOptions& run) {
     entry.options.n_subsample = 2;
     entry.options.crop_mode = CropMode::manual;
     entry.options.manual_test_crop = CropEdges{0, 0, 8, 8};
-    entry.options.set_compared_range(ComparedRange{24, 120, true});
+    entry.options.set_compared_range(ComparedRange{24, 120, RangeUnit::frames});
     entry.options = options_for_metrics(entry.options, entry.metrics);
     return entry;
 }
@@ -153,12 +153,12 @@ TEST(ComparisonListFile, Review2AnEntrysLeadReadsBackAsWritten) {
     const VideoInfo test = video(folder / "late.mkv", 1920, 1080);
     ComparisonList list{reference.path, std::nullopt, false, {}};
     ComparisonEntry own = entry_for(test, run);
-    own.options.set_compared_range(ComparedRange{0, 2160, true});
+    own.options.set_compared_range(ComparedRange{0, 2160, RangeUnit::frames});
     own.options.test_lead_frames = 36;
     list.entries.push_back(own);
     const ComparisonList read = round_trip(list, run);
     ASSERT_EQ(read.entries.size(), 1U);
-    EXPECT_EQ(read.entries[0].options.compared_range(), (ComparedRange{0, 2160, true}));
+    EXPECT_EQ(read.entries[0].options.compared_range(), (ComparedRange{0, 2160, RangeUnit::frames}));
     EXPECT_EQ(read.entries[0].options.test_lead_frames, 36) << "the lead is not in the list";
 }
 
@@ -185,7 +185,7 @@ TEST(ComparisonListFile, ALeadGivenAsATimeReadsBackAsWritten) {
     // Lined up (the window's row once its frames are found, with the range lining up set): the frames, as before
     ComparisonEntry found = asked;
     found.options.test_lead_frames = 960;
-    found.options.set_compared_range(ComparedRange{0, 1200, true});
+    found.options.set_compared_range(ComparedRange{0, 1200, RangeUnit::frames});
     list.entries = {found};
     EXPECT_FALSE(comparison_list_json(list)["entries"][0].contains("lead_seconds"));
 

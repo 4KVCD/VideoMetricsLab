@@ -12,6 +12,7 @@
 #include "vml/analysis_request.h"
 #include "vml/geometry.h"
 #include "vml/options.h"
+#include "vml/run_json.h"
 
 namespace vml {
 namespace {
@@ -87,27 +88,37 @@ TEST(FrameRange, DecodesTheFramesItsMetricsLookAt) {
 // for the metrics that look back; CVVDP, which scores whole seconds, takes
 // the nearest ones: at least one, and none past the shorter video's end.
 TEST(FrameRange, ARangeOfFramesIsExactAndCvvdpsTheNearestSeconds) {
-    const ComparedRange frames{100, 220, true};  // frames 100 to 219
+    const ComparedRange frames{100, 220, RangeUnit::frames};  // frames 100 to 219
     EXPECT_EQ(compared_frames(frames, 50.0), std::pair(100LL, std::optional(220LL)));
-    EXPECT_EQ(compared_frames(ComparedRange{100, 0, true}, 50.0), std::pair(100LL, std::optional<long long>()));
-    EXPECT_EQ(compared_frames(ComparedRange{2, 4, false}, 50.0), std::pair(100LL, std::optional(200LL)));
+    EXPECT_EQ(compared_frames(ComparedRange{100, 0, RangeUnit::frames}, 50.0),
+              std::pair(100LL, std::optional<long long>()));
+    EXPECT_EQ(compared_frames(ComparedRange{2, 4, RangeUnit::seconds}, 50.0), std::pair(100LL, std::optional(200LL)));
     EXPECT_EQ(frame_range(frames, 50.0, 1, true), (FrameRange{100, 220, 50, 221}));
     EXPECT_EQ(frame_range(frames, 50.0, 1, false), (FrameRange{100, 220, 100, 220}));
 
-    EXPECT_EQ(cvvdp_seconds(frames, 50.0, 500), (ComparedRange{2, 4, false}));  // 2.0 to 4.4 s
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{100, 110, true}, 50.0, 500), (ComparedRange{2, 3, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 10, true}, 50.0, 500), (ComparedRange{0, 1, false}));
+    EXPECT_EQ(cvvdp_seconds(frames, 50.0, 500), (ComparedRange{2, 4, RangeUnit::seconds}));  // 2.0 to 4.4 s
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{100, 110, RangeUnit::frames}, 50.0, 500),
+              (ComparedRange{2, 3, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 10, RangeUnit::frames}, 50.0, 500),
+              (ComparedRange{0, 1, RangeUnit::seconds}));
     // Under a second, rounded to no second: the second with its middle frame.
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{12, 24, true}, 24.0, 480), (ComparedRange{0, 1, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 0, true}, 50.0, 500), (ComparedRange{8, 0, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 500, true}, 50.0, 450), (ComparedRange{8, 9, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{490, 500, true}, 50.0, 450), (ComparedRange{8, 9, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 0, true}, 50.0, 500), ComparedRange{});
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{3, 7, false}, 50.0, 500), (ComparedRange{3, 7, false}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{12, 24, RangeUnit::frames}, 24.0, 480),
+              (ComparedRange{0, 1, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 0, RangeUnit::frames}, 50.0, 500),
+              (ComparedRange{8, 0, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{400, 500, RangeUnit::frames}, 50.0, 450),
+              (ComparedRange{8, 9, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{490, 500, RangeUnit::frames}, 50.0, 450),
+              (ComparedRange{8, 9, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{0, 0, RangeUnit::frames}, 50.0, 500), ComparedRange{});
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{3, 7, RangeUnit::seconds}, 50.0, 500),
+              (ComparedRange{3, 7, RangeUnit::seconds}));
     // At 30000/1001, frame 45 is 1.5015 s in and frame 44 1.468 s.
     const double ntsc = 30000.0 / 1001.0;
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{45, 300, true}, ntsc, 900), (ComparedRange{2, 10, false}));
-    EXPECT_EQ(cvvdp_seconds(ComparedRange{44, 300, true}, ntsc, 900), (ComparedRange{1, 10, false}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{45, 300, RangeUnit::frames}, ntsc, 900),
+              (ComparedRange{2, 10, RangeUnit::seconds}));
+    EXPECT_EQ(cvvdp_seconds(ComparedRange{44, 300, RangeUnit::frames}, ntsc, 900),
+              (ComparedRange{1, 10, RangeUnit::seconds}));
 }
 
 // A frame whose time is a whole millisecond is the frame at that time, at
@@ -115,14 +126,16 @@ TEST(FrameRange, ARangeOfFramesIsExactAndCvvdpsTheNearestSeconds) {
 // 1001k ms), which doubles once put a hair before it, on frame 121.
 TEST(FrameRange, AFrameAtAWholeMillisecondIsTheFrameAtThatTime) {
     const double film = 24000.0 / 1001.0;
-    EXPECT_EQ(in_frames_at(ComparedRange{5005, 0, false, true}, film), (ComparedRange{120, 0, true}));
+    EXPECT_EQ(in_frames_at(ComparedRange{5005, 0, RangeUnit::milliseconds}, film),
+              (ComparedRange{120, 0, RangeUnit::frames}));
     for (long long k = 1; k < 200000 / 24; ++k) {
-        ASSERT_EQ(in_frames_at(ComparedRange{1001 * k, 0, false, true}, film).start, 24 * k) << k;
+        ASSERT_EQ(in_frames_at(ComparedRange{1001 * k, 0, RangeUnit::milliseconds}, film).start, 24 * k) << k;
     }
     for (const double fps : {30000.0 / 1001.0, 60000.0 / 1001.0}) {  // frames 30k, 60k at 1001k ms
         const long long per = std::llround(fps * 1001.0 / 1000.0);
         for (long long k = 1; k < 20000; ++k) {
-            ASSERT_EQ(in_frames_at(ComparedRange{1001 * k, 0, false, true}, fps).start, per * k) << fps << " " << k;
+            ASSERT_EQ(in_frames_at(ComparedRange{1001 * k, 0, RangeUnit::milliseconds}, fps).start, per * k)
+                << fps << " " << k;
         }
     }
 }
@@ -131,39 +144,52 @@ TEST(FrameRange, AFrameAtAWholeMillisecondIsTheFrameAtThatTime) {
 // the frames whose times are in it, as a range of whole seconds does; CVVDP
 // scores the nearest whole seconds, as of a range of frames.
 TEST(FrameRange, ARangeOfMillisecondsIsTheFramesInIt) {
-    const ComparedRange ms{2500, 4250, false, true};
+    const ComparedRange ms{2500, 4250, RangeUnit::milliseconds};
     // At 24 fps: frame 60 is at 2.5 s, frame 102 at 4.25 s (past the range).
-    EXPECT_EQ(in_frames_at(ms, 24.0), (ComparedRange{60, 102, true}));
+    EXPECT_EQ(in_frames_at(ms, 24.0), (ComparedRange{60, 102, RangeUnit::frames}));
     EXPECT_EQ(compared_frames(ms, 24.0), std::pair(60LL, std::optional(102LL)));
     // Between frames: from the first after it (2.51 s: frame 61, at 2.5417 s).
-    EXPECT_EQ(compared_frames(ComparedRange{2510, 0, false, true}, 24.0),
+    EXPECT_EQ(compared_frames(ComparedRange{2510, 0, RangeUnit::milliseconds}, 24.0),
               std::pair(61LL, std::optional<long long>()));
     // At 24000/1001 fps, frame 1438 is at 59.9766 s, 1439 at 60.0183 s and
     // 1440 at 60.06 s, shown as 59.977, 60.018 and 60.060 s (Metric Graphs):
     // a time names the frame within half a millisecond of it, so 59.977 is
     // frame 1438 and 60.018 frame 1439, and 59.978 to 60.018 s has no frame.
     const double film = 24000.0 / 1001.0;
-    EXPECT_EQ(compared_frames(ComparedRange{60000, 60020, false, true}, film), std::pair(1439LL, std::optional(1440LL)));
-    EXPECT_EQ(compared_frames(ComparedRange{59976, 60019, false, true}, film), std::pair(1438LL, std::optional(1440LL)));
-    EXPECT_EQ(compared_frames(ComparedRange{59977, 60018, false, true}, film), std::pair(1438LL, std::optional(1439LL)));
-    EXPECT_EQ(compared_frames(ComparedRange{59978, 60018, false, true}, film), std::pair(1439LL, std::optional(1439LL)));
+    EXPECT_EQ(compared_frames(ComparedRange{60000, 60020, RangeUnit::milliseconds}, film),
+              std::pair(1439LL, std::optional(1440LL)));
+    EXPECT_EQ(compared_frames(ComparedRange{59976, 60019, RangeUnit::milliseconds}, film),
+              std::pair(1438LL, std::optional(1440LL)));
+    EXPECT_EQ(compared_frames(ComparedRange{59977, 60018, RangeUnit::milliseconds}, film),
+              std::pair(1438LL, std::optional(1439LL)));
+    EXPECT_EQ(compared_frames(ComparedRange{59978, 60018, RangeUnit::milliseconds}, film),
+              std::pair(1439LL, std::optional(1439LL)));
     // At 24 fps frame 100 is at 4.1667 s, shown as 4.167: typed, it is frame 100.
-    EXPECT_EQ(compared_frames(ComparedRange{4167, 0, false, true}, 24.0), std::pair(100LL, std::optional<long long>()));
+    EXPECT_EQ(compared_frames(ComparedRange{4167, 0, RangeUnit::milliseconds}, 24.0),
+              std::pair(100LL, std::optional<long long>()));
     // Whole seconds in milliseconds are the seconds' frames.
     for (const double fps : {24.0, film, 25.0, 30000.0 / 1001.0, 50.0, 60000.0 / 1001.0}) {
-        EXPECT_EQ(compared_frames(ComparedRange{7000, 93000, false, true}, fps),
-                  compared_frames(ComparedRange{7, 93, false}, fps))
+        EXPECT_EQ(compared_frames(ComparedRange{7000, 93000, RangeUnit::milliseconds}, fps),
+                  compared_frames(ComparedRange{7, 93, RangeUnit::seconds}, fps))
             << fps;
     }
     // An end under a frame in is frame 1, never "to the end".
-    EXPECT_EQ(in_frames_at(ComparedRange{0, 1, false, true}, 24.0), (ComparedRange{0, 1, true}));
+    EXPECT_EQ(in_frames_at(ComparedRange{0, 1, RangeUnit::milliseconds}, 24.0),
+              (ComparedRange{0, 1, RangeUnit::frames}));
     // Decoded and scored as the frames they are; CVVDP the nearest seconds.
-    EXPECT_EQ(frame_range(ms, 24.0, 1, true), frame_range(ComparedRange{60, 102, true}, 24.0, 1, true));
-    EXPECT_EQ(cvvdp_seconds(ms, 24.0, 480), (ComparedRange{3, 4, false}));  // 2.5 to 4.25 s
+    EXPECT_EQ(frame_range(ms, 24.0, 1, true), frame_range(ComparedRange{60, 102, RangeUnit::frames}, 24.0, 1, true));
+    EXPECT_EQ(cvvdp_seconds(ms, 24.0, 480), (ComparedRange{3, 4, RangeUnit::seconds}));  // 2.5 to 4.25 s
     EXPECT_FALSE(ms.in_seconds());
-    EXPECT_TRUE((ComparedRange{2, 4, false}).in_seconds());
-    // Frames win over milliseconds, should both be set.
-    EXPECT_EQ(in_frames_at(ComparedRange{100, 200, true, true}, 24.0), (ComparedRange{100, 200, true, true}));
+    EXPECT_TRUE((ComparedRange{2, 4, RangeUnit::seconds}).in_seconds());
+    // A child process is told the unit in two words, as ever; frames win where both are set.
+    VmafOptions in_ms;
+    in_ms.set_compared_range(ComparedRange{2500, 4000, RangeUnit::milliseconds});
+    nlohmann::json request = options_json(in_ms);
+    EXPECT_EQ(request["range_in_frames"], false);
+    EXPECT_EQ(request["range_in_milliseconds"], true);
+    EXPECT_EQ(options_from(request).compared_range(), in_ms.compared_range());
+    request["range_in_frames"] = true;
+    EXPECT_EQ(options_from(request).range_unit, RangeUnit::frames);
 
     EXPECT_EQ(range_time_text(62500), "0:01:02.500");
     EXPECT_EQ(range_time_text(3723004), "1:02:03.004");
@@ -176,13 +202,13 @@ TEST(FrameRange, ARangeOfMillisecondsIsTheFramesInIt) {
 TEST(FrameRange, ATimeRangeIsWholeSecondsWhereItCanBe) {
     VmafOptions options;
     options.set_time_range(10000, 20000);
-    EXPECT_EQ(options.compared_range(), (ComparedRange{10, 20, false}));
+    EXPECT_EQ(options.compared_range(), (ComparedRange{10, 20, RangeUnit::seconds}));
     options.set_time_range(10500, 20000);
-    EXPECT_EQ(options.compared_range(), (ComparedRange{10500, 20000, false, true}));
+    EXPECT_EQ(options.compared_range(), (ComparedRange{10500, 20000, RangeUnit::milliseconds}));
     EXPECT_EQ(options.range_time_ms(options.range_end), 20000);
     options.set_time_range(0, 0);
     EXPECT_TRUE(options.compared_range().whole());
-    EXPECT_FALSE(options.range_in_milliseconds);
+    EXPECT_EQ(options.range_unit, RangeUnit::seconds);
 
     const VideoInfo video = [] {
         VideoInfo info;
@@ -208,16 +234,46 @@ TEST(FrameRange, ATimeRangeIsWholeSecondsWhereItCanBe) {
     EXPECT_FALSE(identity(10000, 20000).contains("range_unit"));
 }
 
+// A saved comparison is found by its recipe's identity: each unit's text in
+// it, byte for byte, is the one its scores were saved under (a range of
+// seconds and the whole videos have none).
+TEST(FrameRange, EachUnitKeepsItsSavedIdentity) {
+    VideoInfo video;
+    video.fps = 24.0;
+    video.duration = 60.0;
+    video.width = 1920;
+    video.height = 1080;
+    const auto identity = [&video](const ComparedRange& range) {
+        VmafOptions options;
+        options.set_compared_range(range);
+        return analysis_request(options, {"psnr"}, {}, CvvdpSettings{}, video, video).recipe.identity().dump();
+    };
+    // The keys in their saved (sorted) order: the range's end, then its start and unit after the crops.
+    const auto saved = [](const std::string& end, const std::string& start_and_unit) {
+        return R"({"crop_mode":"auto","duration_limit":)" + end +
+               R"(,"manual_distorted_crop":null,"manual_source_crop":null,)" + start_and_unit +
+               R"("resample_test":null,"scale_direction":"source_to_distorted"})";
+    };
+    EXPECT_EQ(identity(ComparedRange{}), saved("0.0", ""));
+    EXPECT_EQ(identity(ComparedRange{10, 20, RangeUnit::seconds}), saved("20.0", R"("range_start":10.0,)"));
+    EXPECT_EQ(identity(ComparedRange{240, 480, RangeUnit::frames}),
+              saved("480.0", R"("range_start":240.0,"range_unit":"frames",)"));
+    EXPECT_EQ(identity(ComparedRange{10500, 20000, RangeUnit::milliseconds}),
+              saved("20000.0", R"("range_start":10500.0,"range_unit":"milliseconds",)"));
+    EXPECT_EQ(identity(ComparedRange{0, 0, RangeUnit::frames}), saved("0.0", ""));
+}
+
 // A range a subsampled run scores nothing of (every 50th frame, frames
 // 101-110) is refused before the run; one that holds a multiple of the step,
 // or a run of every frame, is not. A lead moves where the range starts.
 TEST(FrameRange, ARangeWithNoSubsampledFrameIsRefused) {
-    EXPECT_TRUE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 50, false), 50));
-    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{100, 111, true}, 24.0, 50, false), 50));
-    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 111, true}, 24.0, 1, false), 1));
-    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 0, true}, 24.0, 50, false), 50));
+    EXPECT_TRUE(subsampled_range_problem(frame_range(ComparedRange{101, 111, RangeUnit::frames}, 24.0, 50, false), 50));
+    EXPECT_FALSE(
+        subsampled_range_problem(frame_range(ComparedRange{100, 111, RangeUnit::frames}, 24.0, 50, false), 50));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 111, RangeUnit::frames}, 24.0, 1, false), 1));
+    EXPECT_FALSE(subsampled_range_problem(frame_range(ComparedRange{101, 0, RangeUnit::frames}, 24.0, 50, false), 50));
     EXPECT_TRUE(subsampled_range_problem(
-        with_leads(frame_range(ComparedRange{0, 140, true}, 24.0, 50, false), 101, 0, 50), 50));
+        with_leads(frame_range(ComparedRange{0, 140, RangeUnit::frames}, 24.0, 50, false), 101, 0, 50), 50));
 }
 
 // The Range unit switched (Options > Range, Time or Frames): the same frames
@@ -226,60 +282,65 @@ TEST(FrameRange, ARangeWithNoSubsampledFrameIsRefused) {
 TEST(FrameRange, SwitchingTheRangeUnitKeepsTheRange) {
     const double film = 24000.0 / 1001.0;
     // Time to frames and back: whole seconds at 24 fps are whole seconds again.
-    EXPECT_EQ(range_in_unit(ComparedRange{10, 20, false}, true, 24.0), (ComparedRange{240, 480, true}));
-    EXPECT_EQ(range_in_unit(ComparedRange{240, 480, true}, false, 24.0), (ComparedRange{10, 20, false}));
+    EXPECT_EQ(range_in_unit(ComparedRange{10, 20, RangeUnit::seconds}, true, 24.0),
+              (ComparedRange{240, 480, RangeUnit::frames}));
+    EXPECT_EQ(range_in_unit(ComparedRange{240, 480, RangeUnit::frames}, false, 24.0),
+              (ComparedRange{10, 20, RangeUnit::seconds}));
     // At 24000/1001 a second's first frame is past its start: 30 s is frame
     // 720, at 30.030 s.
-    const ComparedRange seconds{30, 60, false};
+    const ComparedRange seconds{30, 60, RangeUnit::seconds};
     const std::optional<ComparedRange> frames = range_in_unit(seconds, true, film);
     ASSERT_TRUE(frames);
-    EXPECT_EQ(*frames, (ComparedRange{720, 1439, true}));
+    EXPECT_EQ(*frames, (ComparedRange{720, 1439, RangeUnit::frames}));
     const std::optional<ComparedRange> times = range_in_unit(*frames, false, film);
     ASSERT_TRUE(times);
-    EXPECT_EQ(*times, (ComparedRange{30030, 60018, false, true}));
+    EXPECT_EQ(*times, (ComparedRange{30030, 60018, RangeUnit::milliseconds}));
     EXPECT_EQ(range_in_unit(*times, true, film), frames);  // the same frames
     // Every frame's time reads back as that frame, at the usual rates.
     for (const double fps : {film, 24.0, 25.0, 30000.0 / 1001.0, 50.0, 60000.0 / 1001.0, 120.0}) {
         for (long long frame = 1; frame < 20000; frame += 7) {
-            const std::optional<ComparedRange> time = range_in_unit(ComparedRange{frame, frame + 5, true}, false, fps);
+            const std::optional<ComparedRange> time =
+                range_in_unit(ComparedRange{frame, frame + 5, RangeUnit::frames}, false, fps);
             ASSERT_TRUE(time) << fps;
-            EXPECT_EQ(range_in_unit(*time, true, fps), (ComparedRange{frame, frame + 5, true})) << fps << " " << frame;
+            EXPECT_EQ(range_in_unit(*time, true, fps), (ComparedRange{frame, frame + 5, RangeUnit::frames}))
+                << fps << " " << frame;
         }
     }
     // Frame 16999 at 24000/1001 is at 708.99996 s, shown as 709.000, but
     // second 709 starts at frame 17000: kept in milliseconds, not one frame
     // lost to whole seconds.
-    const std::optional<ComparedRange> edge = range_in_unit(ComparedRange{16999, 0, true}, false, film);
+    const std::optional<ComparedRange> edge = range_in_unit(ComparedRange{16999, 0, RangeUnit::frames}, false, film);
     ASSERT_TRUE(edge);
-    EXPECT_EQ(*edge, (ComparedRange{709000, 0, false, true}));
-    EXPECT_EQ(range_in_unit(*edge, true, film), (ComparedRange{16999, 0, true}));
+    EXPECT_EQ(*edge, (ComparedRange{709000, 0, RangeUnit::milliseconds}));
+    EXPECT_EQ(range_in_unit(*edge, true, film), (ComparedRange{16999, 0, RangeUnit::frames}));
     // Its end then set to 0:12:00: still from frame 16999, not second 709's.
-    EXPECT_EQ(time_range_at(709000, 720000, film), (ComparedRange{709000, 720000, false, true}));
-    EXPECT_EQ(time_range_at(10000, 20000, 24.0), (ComparedRange{10, 20, false}));
-    EXPECT_EQ(time_range_at(709000, 720000, 0.0), (ComparedRange{709, 720, false}));  // no rate: as typed
+    EXPECT_EQ(time_range_at(709000, 720000, film), (ComparedRange{709000, 720000, RangeUnit::milliseconds}));
+    EXPECT_EQ(time_range_at(10000, 20000, 24.0), (ComparedRange{10, 20, RangeUnit::seconds}));
+    EXPECT_EQ(time_range_at(709000, 720000, 0.0), (ComparedRange{709, 720, RangeUnit::seconds}));  // no rate: as typed
     // To the end stays to the end; the whole videos stay whole; a unit's own range is itself.
-    EXPECT_EQ(range_in_unit(ComparedRange{100, 0, true}, false, 24.0), (ComparedRange{4167, 0, false, true}));
-    EXPECT_EQ(range_in_unit(ComparedRange{}, true, film), (ComparedRange{0, 0, true}));
-    EXPECT_EQ(range_in_unit(ComparedRange{0, 0, true}, false, film), ComparedRange{});
-    EXPECT_EQ(range_in_unit(ComparedRange{2500, 4000, false, true}, false, 0.0),
-              (ComparedRange{2500, 4000, false, true}));
+    EXPECT_EQ(range_in_unit(ComparedRange{100, 0, RangeUnit::frames}, false, 24.0),
+              (ComparedRange{4167, 0, RangeUnit::milliseconds}));
+    EXPECT_EQ(range_in_unit(ComparedRange{}, true, film), (ComparedRange{0, 0, RangeUnit::frames}));
+    EXPECT_EQ(range_in_unit(ComparedRange{0, 0, RangeUnit::frames}, false, film), ComparedRange{});
+    EXPECT_EQ(range_in_unit(ComparedRange{2500, 4000, RangeUnit::milliseconds}, false, 0.0),
+              (ComparedRange{2500, 4000, RangeUnit::milliseconds}));
     // No frame rate (no reference yet): no other unit.
     EXPECT_FALSE(range_in_unit(seconds, true, 0.0));
 
     // Switched to frames and back with no edit: the range as typed.
     const ComparedRange to_frames = switch_range_unit(seconds, std::nullopt, true, film);
-    EXPECT_EQ(to_frames, (ComparedRange{720, 1439, true}));
+    EXPECT_EQ(to_frames, (ComparedRange{720, 1439, RangeUnit::frames}));
     EXPECT_EQ(switch_range_unit(to_frames, seconds, false, film), seconds);
-    const ComparedRange typed_frames{100, 220, true};
+    const ComparedRange typed_frames{100, 220, RangeUnit::frames};
     const ComparedRange to_time = switch_range_unit(typed_frames, std::nullopt, false, film);
     EXPECT_EQ(switch_range_unit(to_time, typed_frames, true, film), typed_frames);
     // Edited in between: the edited range in the other unit, not the old one.
-    EXPECT_EQ(switch_range_unit(ComparedRange{720, 1500, true}, seconds, false, film),
-              range_in_unit(ComparedRange{720, 1500, true}, false, film).value());
+    EXPECT_EQ(switch_range_unit(ComparedRange{720, 1500, RangeUnit::frames}, seconds, false, film),
+              range_in_unit(ComparedRange{720, 1500, RangeUnit::frames}, false, film).value());
     // Without a frame rate: the whole videos, and the range typed again on the way back.
-    EXPECT_EQ(switch_range_unit(seconds, std::nullopt, true, 0.0), (ComparedRange{0, 0, true}));
-    EXPECT_EQ(switch_range_unit(ComparedRange{0, 0, true}, seconds, false, 0.0), seconds);
-    EXPECT_EQ(switch_range_unit(ComparedRange{5, 9, true}, seconds, false, 0.0), ComparedRange{});
+    EXPECT_EQ(switch_range_unit(seconds, std::nullopt, true, 0.0), (ComparedRange{0, 0, RangeUnit::frames}));
+    EXPECT_EQ(switch_range_unit(ComparedRange{0, 0, RangeUnit::frames}, seconds, false, 0.0), seconds);
+    EXPECT_EQ(switch_range_unit(ComparedRange{5, 9, RangeUnit::frames}, seconds, false, 0.0), ComparedRange{});
 }
 
 // Scores loaded from a file tell their range by their frames: on whole
@@ -287,12 +348,12 @@ TEST(FrameRange, SwitchingTheRangeUnitKeepsTheRange) {
 TEST(FrameRange, AScoresFramesSayWhetherItWasARangeOfFrames) {
     MetricProvenance provenance;
     EXPECT_EQ(scored_frames(provenance, 50.0), std::nullopt);
-    mark_range(provenance, frame_range(ComparedRange{100, 220, true}, 50.0, 1, true));
-    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{100, 220, true}));
-    mark_range(provenance, frame_range(ComparedRange{101, 0, true}, 50.0, 1, true));
-    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{101, 0, true}));
+    mark_range(provenance, frame_range(ComparedRange{100, 220, RangeUnit::frames}, 50.0, 1, true));
+    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{100, 220, RangeUnit::frames}));
+    mark_range(provenance, frame_range(ComparedRange{101, 0, RangeUnit::frames}, 50.0, 1, true));
+    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{101, 0, RangeUnit::frames}));
     mark_range(provenance, frame_range(2, 4, 50.0, 1, true));
-    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{2, 4, false}));
+    EXPECT_EQ(scored_frames(provenance, 50.0), (ComparedRange{2, 4, RangeUnit::seconds}));
 }
 
 // Each video's lead (KI-28 step 2): frames stay the reference's; the test
@@ -312,7 +373,8 @@ TEST(FrameRange, LeadsKeepTheReferencesNumbers) {
     EXPECT_EQ(test_frames(earlier).start, 0);
     // A range of the reference's frames with VMAF's look back, every 5th frame: decoded from the test
     // video's first at the earliest, on a multiple of the step.
-    const FrameRange ranged = with_leads(frame_range(ComparedRange{60, 100, true}, 24.0, 5, true), 48, 0, 5);
+    const FrameRange ranged =
+        with_leads(frame_range(ComparedRange{60, 100, RangeUnit::frames}, 24.0, 5, true), 48, 0, 5);
     EXPECT_EQ(ranged.start, 60);
     EXPECT_EQ(ranged.decode_start, 50);
     EXPECT_EQ(*ranged.end, 100);
@@ -343,11 +405,12 @@ TEST(FrameRange, Review2ARangeBeforeTheLeadHasNoFrame) {
     reference.duration = 78;
     VideoInfo test = reference;
     test.duration = 76;
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, true}, 48, 0),
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 40, RangeUnit::frames}, 48, 0),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, false}, 48, 0),
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{0, 1, RangeUnit::seconds}, 48, 0),
               "The range contains no frame of the videos.");
-    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, true}, 48, 0), std::nullopt);  // frames 48-59
+    EXPECT_EQ(pair_problem(reference, test, ComparedRange{10, 60, RangeUnit::frames}, 48, 0),
+              std::nullopt);  // frames 48-59
 }
 
 }  // namespace

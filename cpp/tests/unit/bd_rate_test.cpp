@@ -497,7 +497,7 @@ TEST(BdRate, AnAlignedPairWithCvvdpIsStillTheWholeTestVideo) {
     result.distorted_info.duration = 1930.0 / 24;
     result.distorted_info.nb_frames = 1930;
     result.distorted_info.bit_rate = 2000000;
-    const ComparedRange common{0, 1930, true};  // the alignment's range
+    const ComparedRange common{0, 1930, RangeUnit::frames};  // the alignment's range
     FrameMetricResult psnr{"psnr", {0, 1}, {0.0, 0.1}, {40.0F, 41.0F}, {}};
     psnr.provenance.parameters["range_frames"] = "[0,1930]";
     result.metric_results.add(psnr);

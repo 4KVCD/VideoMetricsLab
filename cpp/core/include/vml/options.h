@@ -173,16 +173,12 @@ struct VmafOptions {
     bool compute_vmaf_hdr = false;
     std::string model_choice_hdr = std::string(auto_model_choice);
     std::string model_hdr;
-    // The range compared, in whole seconds of the reference counted as CVVDP
-    // counts them (frame_range.h), in frames (range_in_frames), or in
-    // milliseconds (range_in_milliseconds, a time that is not whole
-    // seconds): from range_start to range_end, the first second, frame or
-    // millisecond past it; range_end 0 compares to the videos' end. Both 0:
-    // the whole videos.
+    // The range compared, in range_unit (RangeUnit): from range_start to
+    // range_end, the first second, frame or millisecond past it; range_end 0
+    // compares to the videos' end. Both 0: the whole videos.
     long long range_start = 0;
     long long range_end = 0;
-    bool range_in_frames = false;
-    bool range_in_milliseconds = false;
+    RangeUnit range_unit = RangeUnit::seconds;
     // Both videos are decoded on the GPU where they can be (each falls back
     // to software on its own).
     bool gpu_decode = true;
@@ -227,9 +223,7 @@ struct VmafOptions {
     double source_lead_near = 0.0;
     double test_lead_near = 0.0;
 
-    ComparedRange compared_range() const {
-        return {range_start, range_end, range_in_frames, range_in_milliseconds && !range_in_frames};
-    }
+    ComparedRange compared_range() const { return {range_start, range_end, range_unit}; }
     // A range of time, from `start` to `end` in milliseconds (time_range_of).
     void set_time_range(long long start_ms, long long end_ms) {
         set_compared_range(time_range_of(start_ms, end_ms));
@@ -238,11 +232,12 @@ struct VmafOptions {
     void set_compared_range(const ComparedRange& range) {
         range_start = range.start;
         range_end = range.end;
-        range_in_frames = range.in_frames;
-        range_in_milliseconds = range.in_milliseconds && !range.in_frames;
+        range_unit = range.unit;
     }
     // A time of this range (range_start or range_end, not of frames) in milliseconds.
-    long long range_time_ms(long long value) const { return range_in_milliseconds ? value : value * 1000; }
+    long long range_time_ms(long long value) const {
+        return range_unit == RangeUnit::milliseconds ? value : value * 1000;
+    }
     CropChoice crop_choice() const { return CropChoice(crop_mode, manual_source_crop, manual_test_crop); }
     bool has_lead() const { return source_lead_frames != 0 || test_lead_frames != 0; }
     // The offset (test minus reference) a lead given as a time centres lining up on, at `fps`; nothing without.

@@ -101,14 +101,14 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
         if (frame != nullptr) {
             range = range ? range : scored_frames(provenance, result.source_info.fps);
         } else if (const auto seconds = scored_seconds(provenance, result.source_info.fps)) {
-            cvvdp_range = ComparedRange{seconds->first, seconds->second, false};
+            cvvdp_range = ComparedRange{seconds->first, seconds->second, RangeUnit::seconds};
         }
     }
     const ComparedRange scored = range.value_or(cvvdp_range.value_or(ComparedRange{}));
     options.range_start = scored.start;
     options.range_end = scored.end;
-    options.range_in_frames = scored.in_frames;
-    options.range_in_milliseconds = false;  // a saved run's range: its frames, or whole seconds
+    // A saved run's range: its frames, or whole seconds.
+    options.range_unit = scored.in_frames() ? RangeUnit::frames : RangeUnit::seconds;
     // And the leads its scores were made with, for the same reason.
     options.source_lead_frames = result.resample_target ? 0 : result.source_lead_frames;
     options.test_lead_frames = result.resample_target ? 0 : result.test_lead_frames;

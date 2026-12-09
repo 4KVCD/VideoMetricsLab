@@ -64,11 +64,9 @@ nlohmann::json ComparisonRecipe::identity() const {
     if (range_start > 0) {
         identity["range_start"] = static_cast<double>(range_start);
     }
-    if (range_in_frames) {
+    if (range_unit != RangeUnit::seconds) {
         // Only here: every range of seconds keeps the identity it had.
-        identity["range_unit"] = "frames";
-    } else if (range_in_milliseconds) {
-        identity["range_unit"] = "milliseconds";
+        identity["range_unit"] = range_unit_text(range_unit);
     }
     if (!resample_test && scale_algorithm != VmafOptions{}.scale_algorithm) {
         identity["scale_algorithm"] = scale_algorithm;
@@ -132,8 +130,7 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     request.recipe.range_end = used.range_end;
     request.recipe.resample_test = options.resample_test;
     // The whole videos are one comparison however a range would be counted.
-    request.recipe.range_in_frames = used.range_in_frames && !used.compared_range().whole();
-    request.recipe.range_in_milliseconds = used.compared_range().in_milliseconds && !used.compared_range().whole();
+    request.recipe.range_unit = used.compared_range().whole() ? RangeUnit::seconds : used.range_unit;
     if (!options.resample_test) {
         request.recipe.source_lead = std::max(0LL, options.source_lead_frames);
         request.recipe.test_lead = std::max(0LL, options.test_lead_frames);

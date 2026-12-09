@@ -35,13 +35,11 @@ std::optional<std::size_t> index_in(const std::array<PanelField, N>& fields, Pan
 // A range's start or end typed (`field`) over `target`'s range.
 void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& target, double reference_fps) {
     const bool start_edited = field == PanelField::range_start;
-    if (target.range_in_frames != panel.range_in_frames) {
-        // A row of the selection in the other unit: the whole range shown.
-        target.range_in_frames = panel.range_in_frames;
-        target.range_in_milliseconds = panel.range_in_milliseconds;
-        target.range_start = panel.range_start;
-        target.range_end = panel.range_end;
-    } else if (!panel.range_in_frames) {
+    const bool panel_in_frames = panel.range_unit == RangeUnit::frames;
+    if ((target.range_unit == RangeUnit::frames) != panel_in_frames) {
+        // A row of the selection in the other unit (frames or a time): the whole range shown.
+        target.set_compared_range(panel.compared_range());
+    } else if (!panel_in_frames) {
         // Times: the one edited, in milliseconds, and the row's other as it
         // was (whole seconds, or milliseconds).
         long long start = target.range_time_ms(target.range_start);
@@ -49,7 +47,7 @@ void apply_range_edge(PanelField field, const VmafOptions& panel, VmafOptions& t
         (start_edited ? start : end) = panel.range_time_ms(start_edited ? panel.range_start : panel.range_end);
         // A range in milliseconds (switched from frames) becomes whole seconds only where they hold the same
         // frames; whole seconds typed stay whole seconds, as the command line's --range takes them.
-        if (target.range_in_milliseconds) {
+        if (target.range_unit == RangeUnit::milliseconds) {
             target.set_compared_range(time_range_at(start, end, reference_fps));
         } else {
             target.set_time_range(start, end);

@@ -46,9 +46,9 @@ TEST(PairJob, ARangeWithNoSubsampledFrameIsRefusedBeforeTheRun) {
         ranged.set_compared_range(range);
         return pair_setup(video, video, ranged, "ffmpeg");
     };
-    EXPECT_THROW(setup(ComparedRange{101, 111, true}), std::exception);
-    EXPECT_THROW(setup(ComparedRange{201, 0, true}), std::exception);
-    EXPECT_NO_THROW(setup(ComparedRange{100, 111, true}));
+    EXPECT_THROW(setup(ComparedRange{101, 111, RangeUnit::frames}), std::exception);
+    EXPECT_THROW(setup(ComparedRange{201, 0, RangeUnit::frames}), std::exception);
+    EXPECT_NO_THROW(setup(ComparedRange{100, 111, RangeUnit::frames}));
     EXPECT_NO_THROW(setup(ComparedRange{}));
 }
 

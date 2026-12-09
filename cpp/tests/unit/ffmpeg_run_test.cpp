@@ -392,9 +392,9 @@ TEST(FfmpegRun, AVideoThatRunsToItsEndIsNotCutShort) {
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));
     options.source_lead_frames = 20;
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));
-    options.set_compared_range(ComparedRange{20, 236, true});
+    options.set_compared_range(ComparedRange{20, 236, RangeUnit::frames});
     EXPECT_TRUE(compares_to_the_end(options, reference, cut));
-    options.set_compared_range(ComparedRange{20, 200, true});
+    options.set_compared_range(ComparedRange{20, 200, RangeUnit::frames});
     EXPECT_FALSE(compares_to_the_end(options, reference, cut));
 }
 

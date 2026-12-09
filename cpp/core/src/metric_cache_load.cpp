@@ -89,7 +89,7 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
     if (recipe.range_start <= 0 && recipe.range_end <= 0) {
         return !marked;
     }
-    if (recipe.range_in_frames || recipe.range_in_milliseconds) {
+    if (recipe.range_unit != RangeUnit::seconds) {
         return marked;  // no score saved before ranges is of a range of frames or milliseconds
     }
     if (recipe.range_end <= 0 || marked) {
@@ -344,8 +344,7 @@ bool same_crops(const nlohmann::json& context, const nlohmann::json& other) {
 ComparisonRecipe whole_video_recipe(ComparisonRecipe recipe) {
     recipe.range_start = 0;
     recipe.range_end = 0;
-    recipe.range_in_frames = false;
-    recipe.range_in_milliseconds = false;
+    recipe.range_unit = RangeUnit::seconds;
     return recipe;
 }
 

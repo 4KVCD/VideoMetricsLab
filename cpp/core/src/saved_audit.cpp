@@ -79,10 +79,11 @@ std::string range_text(const nlohmann::json& recipe) {
     if (start <= 0 && end <= 0) {
         return {};
     }
+    // No unit saved: seconds (RangeUnit); any saved unit but frames shows as milliseconds.
     const nlohmann::json unit_value = recipe.value("range_unit", nlohmann::json());
-    const std::string unit = !unit_value.is_string()                ? "s"
-                             : unit_value.get<std::string>() == "frames" ? "frames"
-                                                                         : "ms";
+    const std::string unit = !unit_value.is_string()                                                ? "s"
+                             : range_unit_named(unit_value.get<std::string>()) == RangeUnit::frames ? "frames"
+                                                                                                    : "ms";
     const auto number = [](double value) { return format_general(value); };
     if (end <= 0) {
         return "from " + number(start) + " " + unit;

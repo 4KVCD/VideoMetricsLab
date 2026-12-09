@@ -50,8 +50,9 @@ struct ComparisonRecipe {
     // the same stream was saved at (metric_cache.h's recipe_directory).
     double test_rate = 0;
     bool test_raw = false;
-    bool range_in_frames = false;        // range_start and range_end are frames
-    bool range_in_milliseconds = false;  // or milliseconds
+    // What range_start and range_end count; seconds for the whole videos. In
+    // identity() only where not seconds.
+    RangeUnit range_unit = RangeUnit::seconds;
     // The crops entered by hand (CropMode::manual only; VmafOptions').
     CropEdges manual_source_crop;
     CropEdges manual_test_crop;
@@ -61,9 +62,7 @@ struct ComparisonRecipe {
     long long source_lead = 0;
     long long test_lead = 0;
 
-    ComparedRange compared_range() const {
-        return {range_start, range_end, range_in_frames, range_in_milliseconds && !range_in_frames};
-    }
+    ComparedRange compared_range() const { return {range_start, range_end, range_unit}; }
 
     // The settings that decide what the comparison is (identity_dict). The
     // scaling algorithm is one, as whether a comparison scales can depend on

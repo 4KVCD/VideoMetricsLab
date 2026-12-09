@@ -199,8 +199,9 @@ void MainWindow::on_panel_field_edited(PanelField field) {
         (void)QtConcurrent::run([build = panel.vship_build] { detect_vship_device(build, gpu_probes_token()); });
     }
     const bool unit_switched = field == PanelField::range_in_frames;
-    const std::vector<int> applied = unit_switched ? switch_range_unit_of_rows(panel.range_in_frames, reference_fps)
-                                                   : apply_field_to_rows(field, panel, reference_fps);
+    const std::vector<int> applied =
+        unit_switched ? switch_range_unit_of_rows(panel.range_unit == RangeUnit::frames, reference_fps)
+                      : apply_field_to_rows(field, panel, reference_fps);
     bool filled = false;
     if (field == PanelField::crop_mode) {
         // Manual chosen: the boxes each row's last run cut, to start from.
@@ -261,7 +262,7 @@ std::vector<int> MainWindow::switch_range_unit_of_rows(bool to_frames, double re
     for (const int row : panel_target_rows_) {
         RowData& row_data = *rows_[static_cast<std::size_t>(row)];
         const ComparedRange current = row_data.options.compared_range();
-        if (field_is_fixed_for(row_data, PanelField::range_in_frames) || current.in_frames == to_frames) {
+        if (field_is_fixed_for(row_data, PanelField::range_in_frames) || current.in_frames() == to_frames) {
             continue;
         }
         row_data.options.set_compared_range(

@@ -30,8 +30,7 @@ std::string_view trimmed(std::string_view text) {
 long long whole_video_frames(const FrameComparison& comparison, VmafOptions options) {
     options.range_start = 0;
     options.range_end = 0;
-    options.range_in_frames = false;
-    options.range_in_milliseconds = false;
+    options.range_unit = RangeUnit::seconds;
     const bool resample = comparison.resample_target.has_value();
     // The reference first: each video's lead is taken from its own frames. Frames are the reference's
     // (frame_range.h): the pairs start at its lead, so the last is that many past their count.

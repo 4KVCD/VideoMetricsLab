@@ -262,10 +262,8 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     }
     json["frame_subsample"] = Json{{"asked", options.n_subsample}, {"every_nth_frame", std::move(every)}};
     const ComparedRange range = options.compared_range();
-    json["range"] = Json{{"whole", range.whole()},
-                         {"start", range.start},
-                         {"end", range.end},
-                         {"unit", range.in_frames ? "frames" : range.in_milliseconds ? "milliseconds" : "seconds"}};
+    json["range"] = Json{
+        {"whole", range.whole()}, {"start", range.start}, {"end", range.end}, {"unit", range_unit_text(range.unit)}};
     if (asks_cvvdp && !range.in_seconds() && !range.whole()) {
         // CVVDP scores whole seconds: those nearest the frames, as the run
         // scored them (an end of 0: to the videos' end)

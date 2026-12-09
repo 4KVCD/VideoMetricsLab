@@ -77,17 +77,17 @@ long long first_frame_at(long long milliseconds, double fps) {
 
 ComparedRange time_range_of(long long start_ms, long long end_ms) {
     if (start_ms % 1000 != 0 || end_ms % 1000 != 0) {
-        return {start_ms, end_ms, false, true};
+        return {start_ms, end_ms, RangeUnit::milliseconds};
     }
     return {start_ms / 1000, end_ms / 1000};
 }
 
 ComparedRange in_frames_at(const ComparedRange& range, double fps) {
-    if (!range.in_milliseconds || range.in_frames) {
+    if (!range.in_milliseconds()) {
         return range;
     }
     // An end above 0 is a frame above 0 (frame 0 is at 0 ms), never "to the end".
-    return {first_frame_at(range.start, fps), range.end > 0 ? first_frame_at(range.end, fps) : 0, true};
+    return {first_frame_at(range.start, fps), range.end > 0 ? first_frame_at(range.end, fps) : 0, RangeUnit::frames};
 }
 
 std::string range_time_text(long long milliseconds) {
@@ -100,7 +100,7 @@ std::string range_time_text(long long milliseconds) {
 
 std::pair<long long, std::optional<long long>> compared_frames(const ComparedRange& given, double fps) {
     const ComparedRange range = in_frames_at(given, fps);
-    if (range.in_frames) {
+    if (range.in_frames()) {
         return {std::max(0LL, range.start), range.end > 0 ? std::optional(range.end) : std::nullopt};
     }
     return {first_frame_of_second(range.start, fps),
@@ -109,7 +109,7 @@ std::pair<long long, std::optional<long long>> compared_frames(const ComparedRan
 
 ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long video_frames) {
     const ComparedRange range = fps > 0 ? in_frames_at(given, fps) : given;
-    if (!range.in_frames || range.whole() || fps <= 0) {
+    if (!range.in_frames() || range.whole() || fps <= 0) {
         return range.in_seconds() ? range : ComparedRange{};
     }
     const auto nearest = [fps](long long frame) { return std::llround(static_cast<double>(frame) / fps); };
@@ -132,7 +132,7 @@ ComparedRange cvvdp_seconds(const ComparedRange& given, double fps, long long vi
         }
         start = std::min(start, last_end - 1);
     }
-    return {start, end, false};
+    return {start, end, RangeUnit::seconds};
 }
 
 std::optional<std::string> subsampled_range_problem(const FrameRange& range, int step) {
@@ -156,9 +156,8 @@ FrameRange frame_range(const ComparedRange& given, double fps, int step, bool lo
     if (looks_around && range.start > 0) {
         // A second before (as much as CVVDP's look back needs), and at
         // least VMAF's frames.
-        const long long second_before =
-            compared.in_frames ? range.start - static_cast<long long>(std::ceil(fps))
-                               : first_frame_of_second(compared.start - 1, fps);
+        const long long second_before = compared.in_frames() ? range.start - static_cast<long long>(std::ceil(fps))
+                                                             : first_frame_of_second(compared.start - 1, fps);
         decode_start = std::max(0LL, std::min(second_before, range.start - most_frames_back));
     }
     const long long every = std::max(1, step);
@@ -167,7 +166,7 @@ FrameRange frame_range(const ComparedRange& given, double fps, int step, bool lo
 }
 
 FrameRange frame_range(long long first_second, long long end_second, double fps, int step, bool looks_around) {
-    return frame_range(ComparedRange{first_second, end_second, false}, fps, step, looks_around);
+    return frame_range(ComparedRange{first_second, end_second, RangeUnit::seconds}, fps, step, looks_around);
 }
 
 FrameRange with_leads(FrameRange range, long long source_lead, long long test_lead, int step) {
@@ -273,17 +272,20 @@ long long millisecond_of_frame(long long frame, double fps) {
 
 // A range of time in milliseconds, either way it is held.
 std::pair<long long, long long> milliseconds_of(const ComparedRange& range) {
-    const long long scale = range.in_milliseconds ? 1 : 1000;
+    const long long scale = range.in_milliseconds() ? 1 : 1000;
     return {range.start * scale, range.end * scale};
 }
+
+// Frames, or a time: whole seconds where nothing says otherwise (the whole videos, a range not yet known).
+RangeUnit frames_or_seconds(bool frames) { return frames ? RangeUnit::frames : RangeUnit::seconds; }
 
 // Whether two ranges in the same unit are the same part of the videos.
 bool same_range(const ComparedRange& one, const ComparedRange& other) {
     if (one.whole() || other.whole()) {
         return one.whole() && other.whole();
     }
-    if (one.in_frames || other.in_frames) {
-        return one.in_frames && other.in_frames && one.start == other.start && one.end == other.end;
+    if (one.in_frames() || other.in_frames()) {
+        return one.in_frames() && other.in_frames() && one.start == other.start && one.end == other.end;
     }
     return milliseconds_of(one) == milliseconds_of(other);
 }
@@ -292,7 +294,7 @@ bool same_range(const ComparedRange& one, const ComparedRange& other) {
 
 ComparedRange time_range_at(long long start_ms, long long end_ms, double fps) {
     const ComparedRange range = time_range_of(start_ms, end_ms);
-    const ComparedRange milliseconds{start_ms, end_ms, false, true};
+    const ComparedRange milliseconds{start_ms, end_ms, RangeUnit::milliseconds};
     if (range.in_seconds() && !range.whole() && fps > 0 &&
         compared_frames(range, fps) != compared_frames(milliseconds, fps)) {
         return milliseconds;
@@ -302,9 +304,9 @@ ComparedRange time_range_at(long long start_ms, long long end_ms, double fps) {
 
 std::optional<ComparedRange> range_in_unit(const ComparedRange& range, bool frames, double fps) {
     if (range.whole()) {
-        return ComparedRange{0, 0, frames};
+        return ComparedRange{0, 0, frames_or_seconds(frames)};
     }
-    if (range.in_frames == frames) {
+    if (range.in_frames() == frames) {
         return range;  // time is time, in seconds or milliseconds
     }
     if (!(fps > 0)) {
@@ -312,7 +314,7 @@ std::optional<ComparedRange> range_in_unit(const ComparedRange& range, bool fram
     }
     if (frames) {
         const auto [first, end] = compared_frames(range, fps);
-        return ComparedRange{first, end.value_or(0), true};
+        return ComparedRange{first, end.value_or(0), RangeUnit::frames};
     }
     const long long start = millisecond_of_frame(range.start, fps);
     const long long end = range.end > 0 ? millisecond_of_frame(range.end, fps) : 0;
@@ -321,13 +323,13 @@ std::optional<ComparedRange> range_in_unit(const ComparedRange& range, bool fram
 
 ComparedRange switch_range_unit(const ComparedRange& current, const std::optional<ComparedRange>& before, bool frames,
                                 double fps) {
-    if (before && before->in_frames == frames) {
-        const std::optional<ComparedRange> before_now = range_in_unit(*before, current.in_frames, fps);
+    if (before && before->in_frames() == frames) {
+        const std::optional<ComparedRange> before_now = range_in_unit(*before, current.in_frames(), fps);
         if (before_now ? same_range(*before_now, current) : current.whole()) {
             return *before;
         }
     }
-    return range_in_unit(current, frames, fps).value_or(ComparedRange{0, 0, frames});
+    return range_in_unit(current, frames, fps).value_or(ComparedRange{0, 0, frames_or_seconds(frames)});
 }
 
 std::optional<ComparedRange> scored_frames(const MetricProvenance& provenance, double fps) {
@@ -340,9 +342,9 @@ std::optional<ComparedRange> scored_frames(const MetricProvenance& provenance, d
     const long long end = frames[1].is_number_integer() ? frames[1].get<long long>() : 0;
     if (first_frame_of_second(seconds->first, fps) == start &&
         (end == 0 || first_frame_of_second(seconds->second, fps) == end)) {
-        return ComparedRange{seconds->first, seconds->second, false};
+        return ComparedRange{seconds->first, seconds->second, RangeUnit::seconds};
     }
-    return ComparedRange{start, end, true};
+    return ComparedRange{start, end, RangeUnit::frames};
 }
 
 void mark_range(MetricProvenance& provenance, const FrameRange& range, std::optional<long long> reached) {

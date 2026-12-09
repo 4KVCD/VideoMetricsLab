@@ -500,8 +500,8 @@ bool metric_covers_whole_test(const ComparisonResult& result, const std::string&
     const long long frames = test.estimated_frame_count();
     long long end = frames;
     if (key == "cvvdp") {
-        const auto [first, seconds_end] = compared_frames(cvvdp_seconds(ComparedRange{0, frames, true}, fps, frames),
-                                                          fps);
+        const auto [first, seconds_end] =
+            compared_frames(cvvdp_seconds(ComparedRange{0, frames, RangeUnit::frames}, fps, frames), fps);
         end = std::min(frames, seconds_end.value_or(frames));
     }
     const long long tolerance = std::max(2LL, std::llround(0.1 * fps));

@@ -54,10 +54,10 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
     const ComparedRange range = in_frames_at(given, source.fps);
     const long long range_start = range.start;
     const long long range_end = range.end;
-    if (given.in_milliseconds && range_end > 0 && range_end <= range_start) {
+    if (given.in_milliseconds() && range_end > 0 && range_end <= range_start) {
         return "The range contains no frame of the videos.";  // shorter than a frame
     }
-    if (!range.in_frames && range_end > 0 &&
+    if (!range.in_frames() && range_end > 0 &&
         first_frame_of_second(range_start, source.fps) >= first_frame_of_second(range_end, source.fps)) {
         return "The range contains no frame of the videos.";  // below 1 fps, a second may have none
     }
@@ -82,11 +82,11 @@ std::optional<std::string> timeline_problem(const VideoInfo& source, const Video
         const long long shorter_frames = source_lead + std::min(source_frames, test_frames);
         // The pairs start at the reference's lead: a range that ends there or before has none.
         if (leads && range_end > 0 &&
-            (range.in_frames ? range_end : first_frame_of_second(range_end, source.fps)) <= source_lead) {
+            (range.in_frames() ? range_end : first_frame_of_second(range_end, source.fps)) <= source_lead) {
             return "The range contains no frame of the videos.";
         }
         // Where a range may end: a frame, or a second, past the last.
-        const long long last_end = range.in_frames ? shorter_frames : end_second_of(shorter_frames, source.fps);
+        const long long last_end = range.in_frames() ? shorter_frames : end_second_of(shorter_frames, source.fps);
         if (range_start > 0 && range_start >= last_end) {
             return "The range starts after the end of one of the videos.";
         }
@@ -129,7 +129,7 @@ std::optional<ComparedRange> lead_common_range(const VideoInfo& source, const Vi
         return std::nullopt;
     }
     const long long first = std::max(0LL, source_lead);
-    return ComparedRange{first, first + std::min(source_frames, test_frames), true};
+    return ComparedRange{first, first + std::min(source_frames, test_frames), RangeUnit::frames};
 }
 
 bool compares_to_the_end(const VideoInfo& source, const VideoInfo& distorted, const ComparedRange& range,
@@ -333,7 +333,7 @@ std::optional<std::string> untimed_pair_problem(const VideoInfo& source, const V
 
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted, long long range_start,
                                         long long range_end) {
-    return pair_problem(source, distorted, ComparedRange{range_start, range_end, false});
+    return pair_problem(source, distorted, ComparedRange{range_start, range_end, RangeUnit::seconds});
 }
 
 std::optional<std::string> pair_problem(const VideoInfo& source, const VideoInfo& distorted,
