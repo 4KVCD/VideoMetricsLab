@@ -17,14 +17,15 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
-#include <QPixmap>
 #include <QStringList>
 
 #include <algorithm>
 
+#include "drawn_icon.h"
+
 namespace {
 
-class ChevronIconEngine : public QIconEngine {
+class ChevronIconEngine : public vml::app::DrawnIconEngine {
 public:
     explicit ChevronIconEngine(const QString& name) {
         // chevron-<up|down>-<rrggbb>
@@ -56,20 +57,6 @@ public:
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(chevron);
         painter->restore();
-    }
-
-    // As a picture (QIcon::pixmap): the chevron on a clear background, at
-    // the screen's scale. Qt's own would leave the background unset.
-    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
-        QPixmap pixmap(size * scale);
-        pixmap.setDevicePixelRatio(scale);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        paint(&painter, QRect(QPoint(), size), mode, state);
-        return pixmap;
-    }
-    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        return scaledPixmap(size, mode, state, 1.0);
     }
 
     QIconEngine* clone() const override { return new ChevronIconEngine(*this); }

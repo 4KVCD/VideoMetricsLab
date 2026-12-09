@@ -60,6 +60,22 @@ QString error_text(int code) {
     return QString::fromUtf8(text.data());
 }
 
+// Whether FFmpeg decodes `codec` on the GPU with `device`'s video decoding,
+// giving its pictures as `pictures`, on a device the app hands it. Each
+// platform's decodes_on_gpu below names its own device and pictures.
+bool decodes_with(const AVCodec* codec, AVHWDeviceType device, AVPixelFormat pictures) {
+    for (int index = 0;; ++index) {
+        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
+        if (config == nullptr) {
+            return false;
+        }
+        if (config->device_type == device && config->pix_fmt == pictures &&
+            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
+            return true;
+        }
+    }
+}
+
 #ifdef _WIN32
 // The most pictures an HEVC stream's decoder keeps at once (its decoded
 // picture buffer, MaxDpbSize), from its level and picture size as H.265's
@@ -150,18 +166,7 @@ AVPixelFormat direct3d_format(AVCodecContext* context, const AVPixelFormat* form
 }
 
 // Whether FFmpeg decodes `codec` with Direct3D 11's video decoding.
-bool decodes_on_gpu(const AVCodec* codec) {
-    for (int index = 0;; ++index) {
-        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
-        if (config == nullptr) {
-            return false;
-        }
-        if (config->device_type == AV_HWDEVICE_TYPE_D3D11VA && config->pix_fmt == AV_PIX_FMT_D3D11 &&
-            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
-            return true;
-        }
-    }
-}
+bool decodes_on_gpu(const AVCodec* codec) { return decodes_with(codec, AV_HWDEVICE_TYPE_D3D11VA, AV_PIX_FMT_D3D11); }
 
 // Textures for frames (a picture decoded in software, a picture scaled
 // down), each reused once let go. All those made are kept until the size or
@@ -376,16 +381,7 @@ AVPixelFormat videotoolbox_format(AVCodecContext* context, const AVPixelFormat* 
 
 // Whether FFmpeg decodes `codec` with VideoToolbox.
 bool decodes_on_gpu(const AVCodec* codec) {
-    for (int index = 0;; ++index) {
-        const AVCodecHWConfig* config = avcodec_get_hw_config(codec, index);
-        if (config == nullptr) {
-            return false;
-        }
-        if (config->device_type == AV_HWDEVICE_TYPE_VIDEOTOOLBOX && config->pix_fmt == AV_PIX_FMT_VIDEOTOOLBOX &&
-            (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
-            return true;
-        }
-    }
+    return decodes_with(codec, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, AV_PIX_FMT_VIDEOTOOLBOX);
 }
 #endif
 

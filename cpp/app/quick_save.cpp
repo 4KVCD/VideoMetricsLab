@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <memory>
 
+#include "drawn_icon.h"
 #include "file_writes.h"
 #include "i18n.h"
 #include "vml/export_csv.h"
@@ -154,21 +155,30 @@ ExportOutcome save_quick(const QString& folder, const std::vector<QuickFile>& fi
 
 namespace {
 
-class ExportIconEngine : public QIconEngine {
+// Sets `painter` up for a glyph drawn on `button` (the Export and save
+// buttons' icons): antialiased round-ended lines in the button's text color,
+// greyed when disabled, thickening with `rect`'s height, and no fill.
+// Returns that color, for the parts filled in it.
+QColor use_button_ink(QPainter* painter, const QWidget* button, QIcon::Mode mode, const QRect& rect) {
+    const QPalette colors = button != nullptr ? button->palette() : QPalette();
+    const QColor ink =
+        colors.color(mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active, QPalette::ButtonText);
+    painter->setRenderHint(QPainter::Antialiasing);
+    QPen pen(ink, std::max<qreal>(1.3, rect.height() / 11.0));
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter->setPen(pen);
+    painter->setBrush(Qt::NoBrush);
+    return ink;
+}
+
+class ExportIconEngine : public DrawnIconEngine {
 public:
     explicit ExportIconEngine(QWidget* button) : button_(button) {}
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
-        const QPalette colors = button_ != nullptr ? button_->palette() : QPalette();
-        const QColor ink =
-            colors.color(mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active, QPalette::ButtonText);
         painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        QPen pen(ink, std::max<qreal>(1.3, rect.height() / 11.0));
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        painter->setPen(pen);
-        painter->setBrush(Qt::NoBrush);
+        use_button_ink(painter, button_, mode, rect);
         // A square at the left of `rect`: the rest is room before the text.
         const QRectF box = QRectF(rect.left(), rect.top(), rect.height(), rect.height()).adjusted(1.5, 1.0, -1.5, -1.5);
         // The tray: open at the top, its sides a third of the height.
@@ -191,20 +201,6 @@ public:
         painter->restore();
     }
 
-    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        return scaledPixmap(size, mode, state, 1.0);
-    }
-
-    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
-        // Drawn at the screen's own pixels, sharp at any scaling.
-        QPixmap drawn(size * scale);
-        drawn.setDevicePixelRatio(scale);
-        drawn.fill(Qt::transparent);
-        QPainter painter(&drawn);
-        paint(&painter, QRect(QPoint(0, 0), size), mode, state);
-        return drawn;
-    }
-
     QIconEngine* clone() const override { return new ExportIconEngine(button_); }
 
 private:
@@ -223,21 +219,13 @@ namespace {
 // the button's text color, greyed when disabled, a square at the left of
 // the icon's size. A picture: a frame with hills and a sun. Data: a small
 // table, its heading row and a column line.
-class SaveGlyphEngine : public QIconEngine {
+class SaveGlyphEngine : public DrawnIconEngine {
 public:
     SaveGlyphEngine(QWidget* button, SaveKind kind) : button_(button), kind_(kind) {}
 
     void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override {
-        const QPalette colors = button_ != nullptr ? button_->palette() : QPalette();
-        const QColor ink =
-            colors.color(mode == QIcon::Disabled ? QPalette::Disabled : QPalette::Active, QPalette::ButtonText);
         painter->save();
-        painter->setRenderHint(QPainter::Antialiasing);
-        QPen pen(ink, std::max<qreal>(1.3, rect.height() / 11.0));
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        painter->setPen(pen);
-        painter->setBrush(Qt::NoBrush);
+        const QColor ink = use_button_ink(painter, button_, mode, rect);
         const QRectF box = QRectF(rect.left(), rect.top(), rect.height(), rect.height()).adjusted(1.5, 2.0, -1.5, -2.0);
         painter->drawRoundedRect(box, 1.5, 1.5);
         if (kind_ == SaveKind::picture) {
@@ -266,19 +254,6 @@ public:
             painter->drawLine(QPointF(column, heading), QPointF(column, box.bottom()));
         }
         painter->restore();
-    }
-
-    QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override {
-        return scaledPixmap(size, mode, state, 1.0);
-    }
-
-    QPixmap scaledPixmap(const QSize& size, QIcon::Mode mode, QIcon::State state, qreal scale) override {
-        QPixmap drawn(size * scale);
-        drawn.setDevicePixelRatio(scale);
-        drawn.fill(Qt::transparent);
-        QPainter painter(&drawn);
-        paint(&painter, QRect(QPoint(0, 0), size), mode, state);
-        return drawn;
     }
 
     QIconEngine* clone() const override { return new SaveGlyphEngine(button_, kind_); }
