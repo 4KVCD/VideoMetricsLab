@@ -56,6 +56,8 @@ add_library(vml_core
     src/memory_fit.cpp
     src/metric_cache.cpp
     src/metric_cache_load.cpp
+    src/metric_cache_lookup.cpp
+    src/metric_cache_maintenance.cpp
     src/metrics.cpp
     src/notifications.cpp
     src/model_select.cpp

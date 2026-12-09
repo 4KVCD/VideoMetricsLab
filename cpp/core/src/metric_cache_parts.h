@@ -1,7 +1,10 @@
-// What metric_cache.cpp, which keeps the saved scores' files, shares with
-// metric_cache_load.cpp, which loads a request's saved scores back. Private
-// to vml_core: in a namespace of its own, so that no name here meets another
-// file's own helper of the same name.
+// What the files of metric_cache (metric_cache.h) share: metric_cache.cpp,
+// which keeps the saved scores' files; metric_cache_load.cpp, which loads a
+// request's saved scores back; metric_cache_lookup.cpp, which finds the
+// saved comparisons of files renamed, moved or remuxed; and
+// metric_cache_maintenance.cpp, the saved scores' size, clearing and paths.
+// Private to vml_core: in a namespace of its own, so that no name here meets
+// another file's own helper of the same name.
 #pragma once
 
 #include <nlohmann/json.hpp>
@@ -133,5 +136,30 @@ std::optional<FramesShort> frames_short_from_json(const nlohmann::json& saved, c
 // and only where it has no decoding time either, and a count of 0 not
 // taken as one.
 inline constexpr int frame_counts_rule_version = 3;
+
+// ---------------------------------------------- shared by metric_cache's files
+
+// metric_cache.cpp: writes `bytes` to `path` through a temporary file renamed
+// over it, so that a crash never leaves half a file.
+void write_atomically(const std::filesystem::path& path, const std::string& bytes);
+// metric_cache.cpp: moves a legacy comparison folder's files into
+// `directory` (a file already there wins) and deletes the folder if empty.
+void merge_legacy(const std::filesystem::path& legacy, const std::filesystem::path& directory);
+
+// metric_cache_lookup.cpp: what this process knows of the saved comparisons'
+// files (recorded_changed, recorded_forgotten, note_confirmed), a file's
+// sampled hash, whether a file's stream is one recorded (stream_is), and
+// identity.json's fields.
+void recorded_changed(const std::filesystem::path& folder);
+void recorded_forgotten(const std::filesystem::path& base);
+std::optional<std::string> sampled_of(const std::filesystem::path& file);
+std::optional<bool> stream_is(const std::filesystem::path& file, const std::string& recorded,
+                              const std::string& head, const std::string& what);
+void note_confirmed(const std::filesystem::path& folder, bool reference, const std::string& identity);
+bool known_as(const std::string& identity, const std::string& path, const std::vector<std::string>& confirmed);
+std::string rate_text(double fps);
+std::string text_at(const nlohmann::json& data, const char* side, const char* field);
+std::vector<std::string> texts_at(const nlohmann::json& data, const char* side, const char* field);
+bool stream_of_this_format(const nlohmann::json& data, const char* side);
 
 }  // namespace vml::cache_parts

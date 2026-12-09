@@ -44,7 +44,7 @@ std::vector<std::string> numbering_filters(Rational rate);
 
 // How many frames, numbered at `rate`, a duration limit keeps: those whose
 // time is below it. Nothing when there is no limit. For scores saved before
-// ranges, whose runs cut the videos so (metric_cache.cpp's fit_seconds).
+// ranges, whose runs cut the videos so (metric_cache_load.cpp's fit_seconds).
 std::optional<long long> frames_within(const std::optional<std::string>& duration_limit, Rational rate);
 
 // A duration as -t takes it ("30.042") in whole microseconds, read as FFmpeg

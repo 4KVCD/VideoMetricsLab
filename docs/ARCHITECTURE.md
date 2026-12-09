@@ -47,7 +47,7 @@ libvmaf, Vship and FFmpeg's libraries are loaded the same way, from
 | Metrics calculated in the app | `libvmaf.cpp` (the bundled libvmaf), `libvmaf_cpu.cpp` (PSNR, SSIM, XPSNR), `gpu_vmaf.cpp`, `vmaf_cuda.cpp`, `vmaf_vulkan.cpp`, `vmaf_v1_gpu.cpp` (VMAF on the GPU), `gpu_frames.cpp` (decoding), `isolated.cpp` (the process of its own they run in) |
 | SSIMULACRA2, Butteraugli, CVVDP | `vship.cpp`, `vship_run.cpp` (on the GPU), `perceptual_cpu.cpp`, `cpu_pair_scorer.cpp`, `ssimulacra2.cpp`, `butteraugli.cpp` (on the CPU, the app's own engines), `perceptual.cpp`, `cvvdp.cpp` |
 | Metric registry | `metrics.cpp` |
-| Results and persistence | `results.cpp`, `metric_cache.cpp`, `run_file.cpp`, `result_json.cpp`, `export_csv.cpp`, `settings.cpp` |
+| Results and persistence | `results.cpp`, `metric_cache.cpp` (with `metric_cache_load.cpp`, `metric_cache_lookup.cpp`, `metric_cache_maintenance.cpp`), `run_file.cpp`, `result_json.cpp`, `export_csv.cpp`, `settings.cpp` |
 | Statistics and graphs | `stats.cpp`; `app/graph_panel.cpp`, `app/chart.cpp`, `app/export_image.cpp` (Graph as PNG) |
 | The window's runs | `comparison_run.cpp` (the run, as the command line's), `app/window_run.cpp` (its bookkeeping: jobs, counts, clock, progress), `app/main_window_run.cpp` (its events on the rows, graph and status line), `run_line.cpp` |
 | Still comparison | `frame_extract.cpp`, `app/frame_compare_panel.cpp` |
