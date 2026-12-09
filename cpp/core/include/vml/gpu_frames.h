@@ -376,8 +376,10 @@ bool app_decoding_refused(const std::filesystem::path& source, const std::filesy
 // Whether a video's first packets repeat a timestamp (ffprobe, once per file in this process): the usual
 // mark of such a cut, seen before a decoder of the app's is opened on it (and before the other video is
 // decoded up to the range). Nothing where ffprobe can't say.
-// `ffprobe` may be FFmpeg instead (its framecrc of a stream copy), where only it is at hand.
-bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file);
+// `ffprobe` may be FFmpeg instead (its framecrc of a stream copy), where only it is at hand. `stop`: where
+// given, asked as it reads; true ends the read, with no answer (asked again next time).
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
+                             const std::function<bool()>& stop = nullptr);
 // Its answer where it was given already, without asking (the window's thread): nothing where it wasn't.
 std::optional<bool> timestamps_repeat_known(const std::filesystem::path& file);
 // Notes the answer for `file`, given by the process that started this one (a pass's request), so that

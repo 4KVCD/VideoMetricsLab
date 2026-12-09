@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <optional>
 #include <set>
@@ -41,6 +42,7 @@
 #include "theme.h"
 #include "widgets.h"
 #include "vml/app_log.h"
+#include "vml/ffmpeg_tools.h"
 #include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"  // the GPU probes' cancel
@@ -229,6 +231,13 @@ int main(int argc, char** argv) {
     // environment names one), the self-test's and the window's.
     Settings settings = Settings::load();
     choose_process_gpu(std::nullopt, settings.gpu);
+    // The window's first check of ffmpeg and ffprobe (each run with -version,
+    // ~0.1 s), begun now, beside Qt's start and the window's building, rather
+    // than in the window as it is built.
+    std::future<ToolsStatus> tools_checked;
+    if (!self_test) {
+        tools_checked = std::async(std::launch::async, [checked = settings] { return check_tools(checked); });
+    }
 #ifdef _WIN32
     auto direct3d_warmup = std::make_unique<Direct3DWarmup>();
 #endif
@@ -306,7 +315,7 @@ int main(int argc, char** argv) {
     }
 
     Session session;
-    app::MainWindow window(std::move(settings), session);
+    app::MainWindow window(std::move(settings), session, std::move(tools_checked));
     sheet_held.reset();
     window.fit_to_style();
     window.show();

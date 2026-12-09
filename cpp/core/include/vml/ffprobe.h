@@ -2,6 +2,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -95,10 +96,18 @@ struct ProbeForRateSample {
     std::string probe;
     std::optional<std::string> writer;
 };
+// Work a caller does on a video once its format and streams are known
+// (probe_video's `alongside`), given the video as they say it is and a token
+// that ends it with the probe.
+using AlongsideProbe = std::function<void(const VideoInfo& probed, const CancelToken& cancel)>;
 // `for_sample`: where given, filled for sampled_video_rate when the video
-// needs_rate_sample (RateSample::later).
+// needs_rate_sample (RateSample::later). `alongside`: each run beside the
+// reads of the video's first packets that follow the format's, not for a
+// raw stream (which its caller times first) or AV2; probe_video returns or
+// throws once they have ended.
 VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffprobe, const CancelToken& cancel,
-                      RateSample sample = RateSample::now, ProbeForRateSample* for_sample = nullptr);
+                      RateSample sample = RateSample::now, ProbeForRateSample* for_sample = nullptr,
+                      const std::vector<AlongsideProbe>& alongside = {});
 
 // Whether a video read with RateSample::later has a better rate to be had
 // from sampled_video_rate: its own rate is not stated, and it is not a raw

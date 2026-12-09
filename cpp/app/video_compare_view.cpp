@@ -207,7 +207,9 @@ VideoCompareView::VideoCompareView(std::function<std::string()> ffmpeg, Zoom& zo
                           const PreviewColorSettings& colors, std::optional<Size> maximum, QObject* owner) {
         return new StreamDecodeWorker(ffmpeg_(), comparison, side, start_frame, colors, std::nullopt, maximum, owner);
     };
-    ask_repeats = timestamps_repeat_early;
+    ask_repeats = [](const std::string& ffprobe, const std::filesystem::path& file) {
+        return timestamps_repeat_early(ffprobe, file);
+    };
     clock = seconds_now;
 #ifdef VML_NATIVE_PLAYBACK
     native_parts = [](const PreviewColorSettings& colors, QString& why) -> std::optional<NativePool::Parts> {

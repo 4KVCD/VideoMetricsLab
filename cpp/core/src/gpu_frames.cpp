@@ -1737,7 +1737,8 @@ void note_timestamps_repeat(const std::filesystem::path& file, bool repeats) {
     repeats_known()[file] = repeats;
 }
 
-bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file) {
+bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::path& file,
+                             const std::function<bool()>& stop) {
     std::mutex& mutex = repeats_mutex;
     std::map<std::filesystem::path, bool>& known = repeats_known();
     {
@@ -1778,7 +1779,15 @@ bool timestamps_repeat_early(const std::string& ffprobe, const std::filesystem::
               : std::vector<std::string>{tool, "-v", "error", "-nostdin", "-i", input_path(file), "-map",
                                          "0:" + std::string(video_stream), "-c", "copy", "-frames:v", "240", "-f",
                                          "framecrc", "-"};
-    const std::optional<platform::ProcessOutput> output = platform::finished_program(command, std::chrono::seconds(20));
+    std::optional<platform::ProcessOutput> output;
+    try {
+        platform::ProcessOutput read = platform::run_program(command, std::chrono::seconds(20), {}, stop);
+        if (!read.timed_out && !read.stopped) {
+            output = std::move(read);
+        }
+    } catch (const platform::ProcessError&) {
+        // not started: no answer
+    }
     if (!output || output->exit_code != 0) {
         return false;  // no answer: asked again next time, not remembered as one
     }

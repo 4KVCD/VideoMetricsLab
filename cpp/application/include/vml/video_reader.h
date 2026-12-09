@@ -44,6 +44,10 @@ struct ReadRules {
     std::optional<double> fps;
     std::optional<std::string> size;
     std::optional<std::string> pix_fmt;
+    // Whether its first packets repeat a timestamp (timestamps_repeat_early),
+    // asked beside its other reads, where a run will ask it next (the command
+    // line's; the window asks as it adds a row).
+    bool timestamps_repeat = false;
 };
 
 // A raw YUV file (.yuv) read without its picture size, pixel format and frame

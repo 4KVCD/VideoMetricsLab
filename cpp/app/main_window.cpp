@@ -246,8 +246,9 @@ const MetricColumn* metric_column_of(int column) {
 
 // ======================================================================= window
 
-MainWindow::MainWindow(Settings settings, Session& session)
-    : settings_(std::move(settings)), saved_settings_(settings_), session_(session) {
+MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked)
+    : settings_(std::move(settings)), saved_settings_(settings_), session_(session),
+      tools_checked_(std::move(tools_checked)) {
     setWindowTitle(QStringLiteral("VideoMetricsLab %1").arg(VML_VERSION));
     // Settings first: the ffmpeg location and what new rows default to both
     // come from them, so they must be applied before the tool check or any
@@ -2123,7 +2124,7 @@ bool MainWindow::check_ffmpeg(bool prompt) {
     // Both tools must run, and ffmpeg be new enough. At the start (prompt),
     // a file picker to point at ffmpeg.exe is offered rather than only a
     // banner.
-    const ToolsStatus status = check_tools(settings_);
+    const ToolsStatus status = tools_checked_.valid() ? tools_checked_.get() : check_tools(settings_);
     use_tools(status);
     if (prompt) {
         log_tools(status, detected_gpu_vendors_);

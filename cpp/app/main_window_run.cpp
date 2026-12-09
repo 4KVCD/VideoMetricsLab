@@ -45,6 +45,7 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_range.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/isolated.h"
 #include "vml/metric_cache.h"
@@ -835,6 +836,10 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
         add(checks, gpu_checks_for(row_data.options, requested_metrics(row_data), backends));
     }
     if (gpu_checks_ready(checks)) {
+        if (checks.gpu_kind) {
+            // Beside the run's planning: what its first GPU task would wait for (prepare_gpu_memory_reads).
+            (void)QtConcurrent::run([] { prepare_gpu_memory_reads(); });
+        }
         return false;
     }
     if (gpu_check_watcher_ == nullptr) {

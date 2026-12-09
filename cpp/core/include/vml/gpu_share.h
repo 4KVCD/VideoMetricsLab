@@ -159,6 +159,12 @@ private:
 // The process's ledger: free memory read from the Vulkan engine's GPU (VK_EXT_memory_budget).
 GpuLedger& gpu_ledger();
 
+// Loads what the ledger's first free-memory read loads (the Vulkan engine and its driver, ~0.3 s), on the caller's
+// thread, ahead of a run's first GPU task, which would wait for it there: once the GPU checks are done, and only
+// where the read will be made (Vulkan proven here or in a check's process; the GPU not a small integrated one,
+// whose passes run alone and read nothing). Each task still reads the memory free as it starts.
+void prepare_gpu_memory_reads();
+
 // For a GPU task's failure path, on the task's own thread (GpuShare::Bound): when other tasks ran beside it, stops
 // new tasks starting, waits until it is the only one, and returns true, once, so that it runs again on the GPU before
 // any fallback (the CPU, stock Vship), whose scores differ: running side by side never changes a score. False when it

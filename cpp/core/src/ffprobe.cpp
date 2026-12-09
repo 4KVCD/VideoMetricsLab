@@ -4,10 +4,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <functional>
+#include <future>
 #include <limits>
 #include <map>
 #include <optional>
@@ -711,13 +714,13 @@ bool av1_coded_at_another_size(const VideoInfo& info, const std::string& ffprobe
     return listed_sizes_differ(listed, info.width, info.height);
 }
 
-// Reads a video with soft pulldown at the rate of its pictures (VideoInfo::
+// The rate of a video's pictures where it has soft pulldown (VideoInfo::
 // soft_pulldown): 24000/1001 where the stream is timed at NTSC's rates, 24
 // where at whole ones. ffprobe decodes its first 12 packets' pictures (65 ms
-// for a 1080 MPEG-2 video); where it cannot, the video stays as read.
-void read_soft_pulldown(VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
+// for a 1080 MPEG-2 video); nothing where it has none or they cannot be read.
+std::optional<double> soft_pulldown_rate(const VideoInfo& info, const std::string& ffprobe, const CancelToken& cancel) {
     if (!may_have_soft_pulldown(info, info.field_order)) {
-        return;
+        return std::nullopt;
     }
     std::string listed;
     try {
@@ -725,13 +728,13 @@ void read_soft_pulldown(VideoInfo& info, const std::string& ffprobe, const Cance
                               "-show_entries", "frame=repeat_pict", "-of", "csv=p=0", text(info.path)},
                              info.path, std::chrono::seconds(30), cancel);
     } catch (const ProbeError&) {
-        return;
+        return std::nullopt;
     }
-    if (lists_soft_pulldown(listed)) {
-        const auto whole = [](double rate) { return rate <= 0 || std::abs(rate - std::round(rate)) < 0.001; };
-        info.fps = whole(info.nominal_fps) && whole(info.average_fps) ? 24.0 : 24000.0 / 1001;
-        info.soft_pulldown = true;
+    if (!lists_soft_pulldown(listed)) {
+        return std::nullopt;
     }
+    const auto whole = [](double rate) { return rate <= 0 || std::abs(rate - std::round(rate)) < 0.001; };
+    return whole(info.nominal_fps) && whole(info.average_fps) ? 24.0 : 24000.0 / 1001;
 }
 
 // The packets and pictures read to judge a file's timestamps: enough to pass
@@ -837,6 +840,108 @@ double first_shown_lead_in(const VideoInfo& info, const std::string& ffprobe, co
     return earliest ? std::clamp(*earliest, 0.0, info.lead_in) : info.lead_in;
 }
 
+// The reads of a video's first packets that follow its format's (probe_video), and their answers. Each needs only
+// what the format said (`probed`), and none reads another's answer. Each is a short ffprobe run, mostly the
+// program's own start (~50 ms), so side by side they take about the longest one's time, not their sum.
+class HeadReads {
+public:
+    // `sample_rate`: the packet sample for the video's rate is read too (RateSample::now).
+    HeadReads(const VideoInfo& probed, std::string_view probe, const std::string& ffprobe, bool sample_rate)
+        : lead_in(probed.lead_in), probed_(probed), probe_(probe), ffprobe_(ffprobe), sample_rate_(sample_rate) {}
+
+    // One after another, as far as the stamps allow (decoding order ends the reading).
+    void read_one_by_one(const CancelToken& cancel) {
+        for (const Read& read : reads()) {
+            read(cancel);
+            if (decoding_order) {
+                return;
+            }
+        }
+    }
+
+    // All at once, with the caller's `alongside`, each on a thread of its own but the last, which runs on this
+    // one; where the stamps say decoding order, the rest are ended at once (probe_video throws for it). Returns
+    // once all have ended; then throws Cancelled where `cancel` was, else the first exception one of them threw.
+    void read_at_once(const CancelToken& cancel, const std::vector<AlongsideProbe>& alongside) {
+        CancelToken reading = cancel.child();
+        std::vector<Read> work = reads();
+        for (const AlongsideProbe& also : alongside) {
+            work.emplace_back([this, &also](const CancelToken& token) { also(probed_, token); });
+        }
+        std::vector<std::exception_ptr> failures(work.size());
+        const auto run = [&](std::size_t index) {
+            try {
+                work[index](reading);
+                if (decoding_order) {
+                    reading.cancel();
+                }
+            } catch (...) {
+                failures[index] = std::current_exception();
+            }
+        };
+        std::vector<std::future<void>> others;
+        for (std::size_t index = 0; index + 1 < work.size(); ++index) {
+            others.push_back(std::async(std::launch::async, run, index));
+        }
+        if (!work.empty()) {
+            run(work.size() - 1);
+        }
+        for (const std::future<void>& other : others) {
+            other.wait();
+        }
+        cancel.throw_if_cancelled();
+        if (decoding_order) {
+            return;  // the others were ended for it: what they threw says nothing
+        }
+        for (const std::exception_ptr& failure : failures) {
+            if (failure) {
+                std::rethrow_exception(failure);
+            }
+        }
+    }
+
+    // The answers, as probe_video takes them.
+    std::atomic<bool> decoding_order = false;
+    std::optional<PacketSample> sample;
+    double lead_in;
+    bool coded_at_another_size = false;
+    std::optional<double> soft_pulldown_fps;
+
+private:
+    using Read = std::function<void(const CancelToken&)>;
+
+    // The reads this video needs, in the order they were made one by one.
+    std::vector<Read> reads() {
+        std::vector<Read> needed;
+        if (sample_rate_) {
+            needed.emplace_back([this](const CancelToken& cancel) {
+                sample = sampled_packets(probed_.path, probed_.bit_rate, ffprobe_, cancel);
+            });
+        }
+        needed.emplace_back([this](const CancelToken& cancel) {
+            decoding_order = stamped_in_decoding_order(probed_, probe_, ffprobe_, cancel);
+        });
+        if (probed_.lead_in > 0.0) {
+            needed.emplace_back([this](const CancelToken& cancel) { lead_in = first_shown_lead_in(probed_, ffprobe_, cancel); });
+        }
+        if (ascii_lower(probed_.codec_name) == "av1") {
+            needed.emplace_back([this](const CancelToken& cancel) {
+                coded_at_another_size = av1_coded_at_another_size(probed_, ffprobe_, cancel);
+            });
+        }
+        if (may_have_soft_pulldown(probed_, probed_.field_order)) {
+            needed.emplace_back(
+                [this](const CancelToken& cancel) { soft_pulldown_fps = soft_pulldown_rate(probed_, ffprobe_, cancel); });
+        }
+        return needed;
+    }
+
+    const VideoInfo& probed_;
+    std::string_view probe_;
+    const std::string& ffprobe_;
+    bool sample_rate_;
+};
+
 }  // namespace
 
 std::optional<double> earliest_listed_time(std::string_view listed) {
@@ -871,36 +976,42 @@ std::optional<VideoInfo> sampled_video_rate(const std::filesystem::path& path, c
 }
 
 VideoInfo probe_video(const std::filesystem::path& path, const std::string& ffprobe, const CancelToken& cancel,
-                      RateSample rate_sample, ProbeForRateSample* for_sample) {
+                      RateSample rate_sample, ProbeForRateSample* for_sample,
+                      const std::vector<AlongsideProbe>& alongside) {
     if (is_av2_file(path)) {
         return probe_av2(path, cancel);  // ffprobe cannot read AV2
     }
     const std::string probe = format_and_streams(path, ffprobe, cancel);
     const std::optional<std::string> writer = matroska_writing_app(path);
-    VideoInfo info = video_info_from_probe(path, probe, std::nullopt, writer);
-    if (rate_sample == RateSample::now && needs_rate_sample(info)) {
-        // The video states no rate of its own: a short stretch of the
-        // file's packets gives the other streams' and the container's share.
-        // The rate found so far (the file's, or the file's less the stated
-        // audio) is near enough to size the stretch.
-        if (const std::optional<PacketSample> sample = sampled_packets(path, info.bit_rate, ffprobe, cancel)) {
-            info = video_info_from_probe(path, probe, sample, writer);
-        }
-    } else if (for_sample != nullptr && needs_rate_sample(info)) {
+    const VideoInfo probed = video_info_from_probe(path, probe, std::nullopt, writer);
+    const bool sampled_now = rate_sample == RateSample::now && needs_rate_sample(probed);
+    if (!sampled_now && for_sample != nullptr && needs_rate_sample(probed)) {
         *for_sample = {probe, writer};
     }
-    if (stamped_in_decoding_order(info, probe, ffprobe, cancel)) {
+    HeadReads reads(probed, probe, ffprobe, sampled_now);
+    // A raw stream is read one step after another, as its caller times it after (its soft pulldown's rate
+    // first, which the caller's --fps then overrides); its stamps are not judged, so nothing is lost.
+    if (probed.is_raw_stream()) {
+        reads.read_one_by_one(cancel);
+    } else {
+        reads.read_at_once(cancel, alongside);
+    }
+    if (reads.decoding_order) {
         throw ProbeError(text(path) +
                          " has its timestamps in decoding order, not in the order its pictures are shown (a raw "
                          "stream copied into a container with no timestamps of its own), so its pictures cannot be "
                          "placed. Add the raw stream instead, or mux it with a tool that writes the pictures' "
                          "display times.");
     }
-    if (info.lead_in > 0.0) {
-        info.lead_in = first_shown_lead_in(info, ffprobe, cancel);
+    // The video states no rate of its own: a short stretch of the file's packets gave the other streams' and the
+    // container's share (only the rates differ from `probed`).
+    VideoInfo info = reads.sample ? video_info_from_probe(path, probe, reads.sample, writer) : probed;
+    info.lead_in = reads.lead_in;
+    info.coded_at_another_size = reads.coded_at_another_size;
+    if (reads.soft_pulldown_fps) {
+        info.fps = *reads.soft_pulldown_fps;
+        info.soft_pulldown = true;
     }
-    info.coded_at_another_size = ascii_lower(info.codec_name) == "av1" && av1_coded_at_another_size(info, ffprobe, cancel);
-    read_soft_pulldown(info, ffprobe, cancel);
     return info;
 }
 

@@ -74,7 +74,11 @@ std::optional<std::uint64_t> vulkan_free_memory() {
     if (isolation_program() && !vulkan_proven()) {
         return std::nullopt;
     }
+    // One read at a time: prepare_gpu_memory_reads' may still be loading the engine as a task reads.
+    static std::mutex reading;
+    std::unique_lock lock(reading);
     const std::optional<GpuMemory> memory = vulkan_memory(-1);
+    lock.unlock();
     if (!memory || memory->budget == 0) {
         return std::nullopt;
     }
@@ -248,6 +252,12 @@ bool GpuLedger::retry_alone(const CancelToken& cancel, const std::function<void(
 GpuLedger& gpu_ledger() {
     static GpuLedger ledger(&vulkan_free_memory);
     return ledger;
+}
+
+void prepare_gpu_memory_reads() {
+    if (!known_small_integrated_gpu()) {
+        (void)vulkan_free_memory();  // gated as the ledger's reads are
+    }
 }
 
 bool gpu_retry_alone(const CancelToken& cancel, const std::function<void(bool waits)>& on_retry) {

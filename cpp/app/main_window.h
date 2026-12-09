@@ -26,6 +26,7 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -210,8 +211,9 @@ class MainWindow : public QMainWindow {
 public:
     // With the settings the program read as it started (main.cpp), so that
     // they are read once, and the process's Session (session.h), which must
-    // outlive the window.
-    MainWindow(Settings settings, Session& session);
+    // outlive the window. `tools_checked`: check_tools of those settings,
+    // begun as the program started, the start's check (check_ffmpeg).
+    MainWindow(Settings settings, Session& session, std::future<ToolsStatus> tools_checked = {});
     // Stops the videos still being read, whose answers are then dropped
     // (tasks_), and ends a run, waiting for it: a thread must not outlive
     // its window.
@@ -1254,6 +1256,9 @@ private:
     SettingsPanel* settings_panel_ = nullptr;
     ScrollingPage* settings_page_ = nullptr;
     ToolsStatus tools_status_;
+    // The start's check of the tools, begun before the window (main.cpp);
+    // taken by the first check_ffmpeg, which then asks afresh.
+    std::future<ToolsStatus> tools_checked_;
     // The test videos' card's save button (issue #224).
     SaveButton* videos_save_ = nullptr;
     // The tab bar's right end (build_tab_corner).

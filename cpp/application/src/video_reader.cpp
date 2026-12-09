@@ -5,10 +5,12 @@
 #include <system_error>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "vml/app_log.h"
 #include "vml/ffprobe.h"
 #include "vml/film_grain_detect.h"
+#include "vml/gpu_frames.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -29,10 +31,11 @@ FileStamp file_stamp(const std::filesystem::path& file) {
 // size, pixel format and rate they give; any other video as ffprobe reads it
 // (its rate, where it states none, left for sampled_video_rate: `for_sample`),
 // a raw stream timed at the rules' rate, else at the one it stores, else at
-// none (VideoInfo::frame_rate_unknown); then its first frames read, as the
-// rules' scan says, for its film grain and whether it is monochrome H.264
-// (scan_stream_start reads a timed stream, so after the timing). Whether it is
-// scored with its film grain is its caller's choice, made after.
+// none (VideoInfo::frame_rate_unknown); its first frames read, as the rules'
+// scan says, for its film grain and whether it is monochrome H.264
+// (scan_stream_start reads a timed stream: a raw stream's after its timing,
+// any other's beside probe_video's reads). Whether it is scored with its film
+// grain is its caller's choice, made after.
 VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, const CancelToken& cancel,
                      ProbeForRateSample* for_sample) {
     if (is_raw_yuv(path)) {
@@ -43,16 +46,35 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
         info.film_grain = 0u;  // raw pictures carry no film grain message
         return info;
     }
-    VideoInfo info = probe_video(path, rules.ffprobe, cancel, RateSample::later, for_sample);
+    const auto scans = [&rules](const VideoInfo& video) {
+        return !rules.ffmpeg.empty() &&
+               (rules.scan == StreamScan::every_codec || ascii_lower(video.codec_name) == "h264");
+    };
+    // Beside the reads that follow the format's (probe_video), each a short program run: the scan, and the
+    // timestamps' question. Not for a raw stream, timed first (below), nor AV2, read by the app.
+    std::optional<StreamStart> start;
+    std::vector<AlongsideProbe> alongside;
+    alongside.emplace_back([&](const VideoInfo& probed, const CancelToken& token) {
+        if (scans(probed)) {
+            start = scan_stream_start(probed, rules.ffmpeg, token);
+        }
+    });
+    if (rules.timestamps_repeat) {
+        alongside.emplace_back([&rules, &path](const VideoInfo&, const CancelToken& token) {
+            timestamps_repeat_early(rules.ffprobe, path, [&token] { return token.cancelled(); });
+        });
+    }
+    VideoInfo info = probe_video(path, rules.ffprobe, cancel, RateSample::later, for_sample, alongside);
     if (info.is_raw_stream()) {
         info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel)
                          : raw_stream_as_found(std::move(info), rules.ffprobe, cancel);
     }
-    if (!rules.ffmpeg.empty() &&
-        (rules.scan == StreamScan::every_codec || ascii_lower(info.codec_name) == "h264")) {
-        const StreamStart start = scan_stream_start(info, rules.ffmpeg, cancel);
-        info.film_grain = start.film_grain;
-        info.monochrome_h264 = start.monochrome_h264;
+    if (scans(info)) {
+        if (!start) {
+            start = scan_stream_start(info, rules.ffmpeg, cancel);
+        }
+        info.film_grain = start->film_grain;
+        info.monochrome_h264 = start->monochrome_h264;
     }
     return info;
 }

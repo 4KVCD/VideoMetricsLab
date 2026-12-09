@@ -61,6 +61,7 @@
 #include "vml/geometry.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_frames.h"
+#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
@@ -486,20 +487,38 @@ PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
 // decoders `ffmpeg` and the GPUs have. Their answers are kept, and a caller
 // that asks while one runs waits for it. The checks still running when the
 // futures go are waited for.
-std::vector<std::future<void>> start_gpu_checks(const CompareArguments& arguments, const Settings& settings,
-                                                const std::vector<std::string>& metrics, const std::string& ffmpeg) {
+struct StartedGpuChecks {
+    std::vector<std::shared_future<void>> checks;  // what the run waits for before it starts
+    // Then, for a GPU metric, the GPU's free memory read once ahead of the first GPU task, which would wait ~0.3 s
+    // for that first read (prepare_gpu_memory_reads): beside the run's start, not waited for by it.
+    std::future<void> memory_reads;
+};
+
+StartedGpuChecks start_gpu_checks(const CompareArguments& arguments, const Settings& settings,
+                                  const std::vector<std::string>& metrics, const std::string& ffmpeg) {
     const VmafOptions options = row_options(arguments, settings, metrics);
-    std::vector<std::future<void>> checks;
+    StartedGpuChecks started;
     const GpuChecks gpu = gpu_checks_for(options, metrics, perceptual_backends(arguments));
+    std::shared_future<void> checked;
     if (!gpu_checks_ready(gpu)) {
-        checks.push_back(std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }));
+        checked = std::async(std::launch::async, [gpu] { run_gpu_checks(gpu); }).share();
+        started.checks.push_back(checked);
+    }
+    if (gpu.gpu_kind) {
+        started.memory_reads = std::async(std::launch::async, [checked] {
+            if (checked.valid()) {
+                checked.wait();
+            }
+            prepare_gpu_memory_reads();
+        });
     }
     if (options.gpu_decode) {
         // The GPUs' decoders and FFmpeg's (0.05 to 0.25 s), asked while the
         // videos are read, not as the first video is planned
-        checks.push_back(std::async(std::launch::async, [ffmpeg] { DecodingCapabilities::remembered(ffmpeg); }));
+        started.checks.push_back(
+            std::async(std::launch::async, [ffmpeg] { DecodingCapabilities::remembered(ffmpeg); }).share());
     }
-    return checks;
+    return started;
 }
 
 // A preset's display, the compared frames scaled up to fill it with `fill`
@@ -2390,6 +2409,7 @@ public:
         rules.fps = arguments.fps;
         rules.size = arguments.size;
         rules.pix_fmt = arguments.pix_fmt;
+        rules.timestamps_repeat = true;  // asked again as each video's run starts: answered by then
         reads_ = reader.read(std::move(paths), std::move(rules));
     }
     // A command that ends early waits only for the reads under way, ended.
@@ -3320,7 +3340,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         return exit_usage;
     }
     ComparisonReads reads(session.videos(), comparisons, arguments, settings, tools);  // started now, taken in order below
-    const std::vector<std::future<void>> gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
+    const StartedGpuChecks gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
 
     {
         // The saved scores' lookups may read a test video's or a reference's
@@ -3419,7 +3439,7 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
         });
         // The run reads the GPU checks' kept answers (the GPU's kind: known_small_integrated_gpu): those still
         // running are waited for, as the plans before waited for most of them.
-        for (const std::future<void>& check : gpu_checks) {
+        for (const std::shared_future<void>& check : gpu_checks.checks) {
             check.wait();
         }
         RunRequest request;
