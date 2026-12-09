@@ -244,6 +244,7 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
     // the tab open while the reference was read, they stayed missing.
     sync_frame_compare();
     bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
+    detect_bars_ahead();
 }
 
 void MainWindow::clear_reference() {

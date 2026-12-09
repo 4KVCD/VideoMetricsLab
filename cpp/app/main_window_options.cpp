@@ -339,6 +339,9 @@ void MainWindow::on_panel_field_edited(const QString& field) {
             }
         }
     }
+    if (field == "crop_mode") {
+        detect_bars_ahead();  // Black bars turned to Auto
+    }
     // A lead as a time clears the other side's: the panel shows it.
     const bool lead = field == "source_lead_frames" || field == "test_lead_frames";
     if (!panel_target_rows_.empty() && (filled || unit_switched || lead)) {

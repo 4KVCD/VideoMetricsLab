@@ -496,6 +496,9 @@ private:
     // A read has read every video's details (its rates may still be
     // coming), or a lookup has ended.
     void on_lane_probed();
+    // Starts the black-bar detection a run would wait for, of each video read whose
+    // Black bars detect them, in the background (main_window_rows.cpp).
+    void detect_bars_ahead();
     void on_rate_estimated(const RateEstimated& estimated);
     void on_source_lane_probed(int generation);
     // The current rate of `info`'s file, as the reference or a row has it
@@ -1276,6 +1279,10 @@ private:
     // its checks, so a check still queued never runs and one under way ends
     // its FFmpeg, rather than the pool running them to the end as it goes.
     TaskPool alignment_pool_{1};
+    // The black-bar detections started ahead (detect_bars_ahead), one video at a time
+    // (each decodes several previews at once), and the files they were started for.
+    TaskPool bars_pool_{1};
+    std::set<std::filesystem::path> bars_asked_;
     // Last, so that it goes first: no read's or lookup's answer reaches a
     // window being destroyed.
     BackgroundTasks tasks_;

@@ -1078,12 +1078,50 @@ void MainWindow::on_lane_probed() {
         return;  // another read is still reading videos
     }
     add_listed_variants();
+    detect_bars_ahead();
     if (!run_active_) {
         show_ready();
     }
     on_table_selection_changed();
     // Not from inside this slot: a dialog's own event loop could end up back here.
     QTimer::singleShot(0, this, [this] { ask_new_frame_rates(); });
+}
+
+void MainWindow::detect_bars_ahead() {
+    // The videos a run would detect black bars in: each test video whose
+    // Black bars are Auto, and the reference where any video's (or the
+    // Options' default) detect them. Black bars Off or set by hand detect
+    // nothing. A run finds the answer kept (detect_crop), or waits for the
+    // detection under way rather than making its own.
+    if (tools_status_.ffmpeg.path.empty()) {
+        return;  // no FFmpeg found: a run cannot start either
+    }
+    std::vector<VideoInfo> wanted;
+    bool reference_wanted = detects_black_bars(default_options_.crop_mode);
+    for (const std::shared_ptr<RowData>& row_data : rows_) {
+        reference_wanted = reference_wanted || detects_black_bars(row_data->options.crop_mode);
+        if (row_data->video_info && !row_data->options.resample_test &&
+            row_data->options.crop_mode == CropMode::automatic) {
+            wanted.push_back(*row_data->video_info);
+        }
+    }
+    if (reference_wanted && rows_.reference()) {
+        wanted.insert(wanted.begin(), *rows_.reference());
+    }
+    for (const VideoInfo& info : wanted) {
+        if (info.scaled_to || kept_crop_answer(info) || !bars_asked_.insert(info.path).second) {
+            continue;  // (a video whose size changes keeps no answer: detected by its run)
+        }
+        tasks_.run(bars_pool_, TaskPool::When::later,
+                   [ffmpeg = tools_status_.ffmpeg.path, info, scale = default_options_.scale_algorithm](
+                       const BackgroundTasks::Post&, const CancelToken& cancel) {
+                       try {
+                           detect_crop(ffmpeg, info, cancel, std::nullopt, scale);  // kept for the run
+                       } catch (const std::exception&) {
+                           // (logged by detect_crop; the run detects it again and says why it failed)
+                       }
+                   });
+    }
 }
 
 void MainWindow::on_rate_estimated(const RateEstimated& estimated) {
