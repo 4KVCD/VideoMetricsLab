@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -29,12 +30,28 @@ RunStatus status_from(const Json& item) {
             item["brief"].get<std::string>()};
 }
 
+// A task's state as the fixture writes it (task_status_text's words).
+TaskStatus status_named(const std::string& text) {
+    for (const TaskStatus status : {TaskStatus::starting, TaskStatus::waiting, TaskStatus::running, TaskStatus::done,
+                                    TaskStatus::failed, TaskStatus::queued}) {
+        if (text == task_status_text(status)) {
+            return status;
+        }
+    }
+    throw std::invalid_argument("not a task state: " + text);
+}
+
+// The fixture's "GPU" or "CPU", or nothing ("").
+std::optional<Place> place_named(const std::string& text) {
+    return text.empty() ? std::nullopt : std::optional(text == "GPU" ? Place::gpu : Place::cpu);
+}
+
+// A task as the Python app's fixture gives it. Its "backend" is not read: the line does not show a task's kind.
 TaskSnapshot snapshot_from(const Json& item) {
     TaskSnapshot snapshot;
-    snapshot.backend = item["backend"].get<std::string>();
     snapshot.metric_keys = item["metric_keys"].get<std::vector<std::string>>();
-    snapshot.lane = item["lane"].get<std::string>();
-    snapshot.gpu_queue = snapshot.lane == "gpu";  // the Python app's GPU queue held only these
+    snapshot.lane = item["lane"].get<std::string>() == "gpu" ? Place::gpu : Place::cpu;
+    snapshot.gpu_queue = snapshot.lane == Place::gpu;  // the Python app's GPU queue held only these
     snapshot.cpu_keys = item["cpu_keys"].get<std::vector<std::string>>();
     snapshot.done_keys = item["done_keys"].get<std::vector<std::string>>();
     snapshot.passes = item["passes"].get<std::vector<std::vector<std::string>>>();
@@ -44,8 +61,8 @@ TaskSnapshot snapshot_from(const Json& item) {
     snapshot.current = item["current"].get<long long>();
     snapshot.total = item["total"].get<long long>();
     snapshot.fps = test::reference_number(item["fps"]).value();
-    snapshot.state = item["state"].get<std::string>();
-    snapshot.waiting_for = item["waiting_for"].get<std::string>();
+    snapshot.state = status_named(item["state"].get<std::string>());
+    snapshot.waiting_for = place_named(item["waiting_for"].get<std::string>());
     snapshot.step = status_from(item["step"]);
     if (const Json& decode = item["decode"]; !decode.is_null()) {
         const auto hwaccel = [](const Json& value) {
@@ -87,11 +104,11 @@ TEST(RunLine, IsThePythonAppsLine) {
 // as the results do, with the pass's figures; the rest stay CPU metrics.
 TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
     TaskSnapshot task;
-    task.backend = "cpu";
-    task.lane = "cpu";
+    task.kind = TaskKind::ffmpeg;
+    task.lane = Place::cpu;
     task.metric_keys = {"psnr", "cambi", "ciede2000"};
     task.passes = {task.metric_keys};
-    task.state = "running";
+    task.state = TaskStatus::running;
     task.current = 300;
     task.total = 1000;
     task.fps = 30.0;
@@ -104,7 +121,7 @@ TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
                   "CPU metrics 1 of 1: PSNR 30.0% (30.0 fps, 0:00:23 remaining)",
                   "GPU metrics 1–2 of 2: CAMBI, CIEDE2000 (ΔE) 30.0% (30.0 fps, 0:00:23 remaining)"}));
     // Done: each where it was calculated.
-    task.state = "done";
+    task.state = TaskStatus::done;
     task.done_keys = task.metric_keys;
     const std::string tooltip = metric_line({task}, false).tooltip;
     EXPECT_NE(tooltip.find("GPU metrics"), std::string::npos) << tooltip;
@@ -116,18 +133,18 @@ TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
 // that pass, are on the line in the same part as VMAF.
 TEST(RunLine, MetricsTheGpuScoresBesideAPassAreInThatPassesPart) {
     TaskSnapshot beside;
-    beside.backend = "ffmpeg";
-    beside.lane = "cpu";
+    beside.kind = TaskKind::ffmpeg;
+    beside.lane = Place::cpu;
     beside.beside = true;
     beside.metric_keys = {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"};
     beside.gpu_keys = {"vmaf_yuv_u", "vmaf_yuv_v"};
     TaskSnapshot own;
-    own.backend = "gpu_vmaf";
-    own.lane = "gpu";
+    own.kind = TaskKind::gpu_vmaf;
+    own.lane = Place::gpu;
     own.metric_keys = {"vmaf", "vmaf_neg"};
     for (TaskSnapshot* task : {&beside, &own}) {
         task->passes = {task->metric_keys};
-        task->state = "running";
+        task->state = TaskStatus::running;
         task->current = 300;
         task->total = 1000;
         task->fps = 30.0;
@@ -143,18 +160,18 @@ TEST(RunLine, MetricsTheGpuScoresBesideAPassAreInThatPassesPart) {
 // failed while the rest were done.
 TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
     TaskSnapshot task;
-    task.backend = "ffmpeg";
-    task.lane = "cpu";
+    task.kind = TaskKind::ffmpeg;
+    task.lane = Place::cpu;
     task.metric_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim"};
     task.passes = {task.metric_keys};
-    task.state = "running";
+    task.state = TaskStatus::running;
     task.current = 300;
     task.total = 1000;
     task.fps = 30.0;
     EXPECT_EQ(metric_line({task}, false).parts,
               (std::vector<std::string>{"CPU metrics 1–2 of 2: PSNR YUV avg. dB (6:1:1), SSIM 30.0% (30.0 fps, "
                                         "0:00:23 remaining)"}));
-    task.state = "done";
+    task.state = TaskStatus::done;
     task.done_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_v", "ssim"};
     const MetricLine line = metric_line({task}, false);
     EXPECT_EQ(line.parts, (std::vector<std::string>{"CPU metrics 3 of 3: PSNR U failed"}));
@@ -165,32 +182,32 @@ TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
 // over. A task of the CPU's queue is not named.
 TEST(RunLine, AWaitingGpuTaskNamesEveryTaskHoldingTheGpu) {
     TaskSnapshot cpu;
-    cpu.backend = "ffmpeg";
-    cpu.lane = "cpu";
+    cpu.kind = TaskKind::ffmpeg;
+    cpu.lane = Place::cpu;
     cpu.metric_keys = {"psnr"};
     TaskSnapshot engine;
-    engine.backend = "ffmpeg";
-    engine.lane = "cpu";
+    engine.kind = TaskKind::ffmpeg;
+    engine.lane = Place::cpu;
     engine.gpu_queue = true;
     engine.metric_keys = {"ms_ssim"};
     TaskSnapshot taken_over;
-    taken_over.backend = "gpu_vmaf";
-    taken_over.lane = "gpu";
+    taken_over.kind = TaskKind::gpu_vmaf;
+    taken_over.lane = Place::gpu;
     taken_over.gpu_queue = true;
     taken_over.metric_keys = {"vmaf"};
     taken_over.cpu_keys = {"vmaf"};
     TaskSnapshot waiting;
-    waiting.backend = "perceptual";
-    waiting.lane = "gpu";
+    waiting.kind = TaskKind::perceptual;
+    waiting.lane = Place::gpu;
     waiting.gpu_queue = true;
     waiting.metric_keys = {"butteraugli"};
-    waiting.state = "waiting";
-    waiting.waiting_for = "GPU";
+    waiting.state = TaskStatus::waiting;
+    waiting.waiting_for = Place::gpu;
     for (TaskSnapshot* task : {&cpu, &engine, &taken_over, &waiting}) {
         task->passes = {task->metric_keys};
     }
     for (TaskSnapshot* task : {&cpu, &engine, &taken_over}) {
-        task->state = "running";
+        task->state = TaskStatus::running;
         task->current = 50;
         task->total = 100;
     }
@@ -213,16 +230,16 @@ TEST(RunLine, AWaitingGpuTaskNamesEveryTaskHoldingTheGpu) {
 // slowest has left, with its speed, once both have one.
 TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
     TaskSnapshot vmaf;
-    vmaf.backend = "gpu_vmaf";
+    vmaf.kind = TaskKind::gpu_vmaf;
     vmaf.metric_keys = {"vmaf", "vmaf_neg"};
     TaskSnapshot vship;
-    vship.backend = "vship";
+    vship.kind = TaskKind::perceptual;
     vship.metric_keys = {"ssimulacra2", "butteraugli"};
     for (TaskSnapshot* task : {&vmaf, &vship}) {
-        task->lane = "gpu";
+        task->lane = Place::gpu;
         task->gpu_queue = true;
         task->passes = {task->metric_keys};
-        task->state = "running";
+        task->state = TaskStatus::running;
         task->total = 242;
     }
     vmaf.current = 158;
@@ -233,7 +250,7 @@ TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
               (std::vector<std::string>{"GPU metrics 1–4 of 4: VMAF v0.6.1, VMAF NEG, SSIMULACRA2, Butteraugli 24.3% "
                                         "(119.0 fps, 0:00:01 remaining)"}));
     // One still starting: none done, and no time left to tell yet.
-    vship.state = "starting";
+    vship.state = TaskStatus::starting;
     EXPECT_EQ(metric_line({vmaf, vship}, false).parts,
               (std::vector<std::string>{"GPU metrics 1–4 of 4: VMAF v0.6.1, VMAF NEG, SSIMULACRA2, Butteraugli 0.0%"}));
 }
@@ -243,16 +260,16 @@ TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
 // starts on it (the furthest of them).
 TEST(RunLine, AStepsProgressIsShown) {
     TaskSnapshot cpu;
-    cpu.backend = "ffmpeg";
-    cpu.lane = "cpu";
+    cpu.kind = TaskKind::ffmpeg;
+    cpu.lane = Place::cpu;
     cpu.metric_keys = {"psnr"};
     TaskSnapshot gpu;
-    gpu.backend = "gpu_vmaf";
-    gpu.lane = "gpu";
+    gpu.kind = TaskKind::gpu_vmaf;
+    gpu.lane = Place::gpu;
     gpu.metric_keys = {"vmaf"};
     for (TaskSnapshot* task : {&cpu, &gpu}) {
         task->passes = {task->metric_keys};
-        task->state = "starting";
+        task->state = TaskStatus::starting;
         task->step = RunStatus{"Detecting black bars in source and distorted..."};
     }
     cpu.step.progress = StepProgress{4, 20, std::nullopt};

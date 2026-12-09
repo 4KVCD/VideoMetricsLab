@@ -306,7 +306,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
 }
 
 Json pass_json(const PassTiming& pass) {
-    return Json{{"task", pass.task},
+    return Json{{"task", task_kind_text(pass.task)},
                 {"metrics", pass.metric_keys},
                 {"together", pass.metric_keys.size() > 1},
                 {"on", pass.on},

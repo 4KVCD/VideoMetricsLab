@@ -38,6 +38,7 @@
 #include "vml/results.h"
 #include "vml/run_errors.h"
 #include "vml/run_record.h"
+#include "vml/task_kinds.h"
 #include "vml/video.h"
 #include "vml/vship_run.h"
 
@@ -51,14 +52,9 @@ namespace vml {
 // in order.
 inline constexpr std::size_t max_videos_in_flight = 3;
 
-// The task of VMAF, NEG and VMAF v1 calculated on the GPU (plan_tasks); the
-// other one is FFmpeg's, "ffmpeg".
-inline constexpr std::string_view gpu_vmaf_task = "vmaf_gpu";
-
 // The part of a video's metrics that one program calculates in one place.
 struct MetricTask {
-    // "ffmpeg", gpu_vmaf_task, perceptual_task or perceptual_cpu_task
-    std::string backend;
+    TaskKind kind = TaskKind::ffmpeg;
     std::vector<std::string> metric_keys;  // in the registry's order
     // Why metrics of the GPU's are here, on the CPU: a check of the GPU
     // failed (scores_on_gpu). Said as the task starts, as a GPU failure is.
@@ -87,10 +83,10 @@ struct MetricTask {
     std::vector<std::string> gpu_planned{};
 
     // Whether it waits in the GPU's queue rather than the CPU's (engine_lane's too).
-    bool on_gpu() const { return backend == gpu_vmaf_task || backend == perceptual_task; }
+    bool on_gpu() const { return kind == TaskKind::gpu_vmaf || kind == TaskKind::perceptual; }
 
     // Whether it calculates SSIMULACRA2, Butteraugli or CVVDP.
-    bool perceptual() const { return backend == perceptual_task || backend == perceptual_cpu_task; }
+    bool perceptual() const { return kind == TaskKind::perceptual || kind == TaskKind::perceptual_cpu; }
 };
 
 // Where SSIMULACRA2 and Butteraugli are each set to run, "gpu" or "cpu"
@@ -256,11 +252,11 @@ CropPair job_crops(const VmafJob& job, const std::string& ffmpeg, const CancelTo
 
 // The state of one of a video's tasks, for its run line (run_line.h).
 struct TaskSnapshot {
-    std::string backend;
+    TaskKind kind = TaskKind::ffmpeg;
     std::vector<std::string> metric_keys;
-    // "cpu" or "gpu": the queue it waits in; "cpu" for MetricTask::engine_lane's, a CPU-route task in the GPU's
-    // queue whose metrics are shown as the GPU's once its scorer says so (gpu_keys).
-    std::string lane;
+    // Where it is shown: the queue it waits in, but the CPU for MetricTask::engine_lane's, a CPU-route task in the
+    // GPU's queue whose metrics are shown as the GPU's once its scorer says so (gpu_keys). gpu_queue is the queue.
+    Place lane = Place::cpu;
     // The metrics the CPU is calculating since VMAF on the GPU failed; the
     // progress figures are then theirs.
     std::vector<std::string> cpu_keys;
@@ -279,9 +275,9 @@ struct TaskSnapshot {
     long long current = 0;
     long long total = 0;
     double fps = 0.0;
-    std::string state;        // "done", "failed", "waiting", "running" or "starting"
-    std::string waiting_for;  // what a waiting task waits for: "GPU" or "CPU"
-    RunStatus step;           // its latest status
+    TaskStatus state = TaskStatus::starting;  // done, failed, waiting, running or starting; never queued
+    std::optional<Place> waiting_for;         // what a waiting task waits for
+    RunStatus step;                           // its latest status
     // The last decode plan its statuses named: where it decodes each video,
     // for the window's "Decoder: ...". A video vvdec-vulkan decodes has
     // vvdec_decoder here, which is not one of FFmpeg's decoders: this copy is

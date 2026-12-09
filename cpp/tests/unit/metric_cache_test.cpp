@@ -4753,9 +4753,17 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     RunFacts facts;
     facts.settings.source.width = 1920;
     facts.settings.source.height = 1080;
-    PassTiming done{
-        "libvmaf", {"vmaf", "psnr_yuv", "psnr_yuv_y"}, "gpu", 12.0, 2.0, std::nullopt, 250, 25.0, "done", std::nullopt,
-        {}};
+    PassTiming done{TaskKind::gpu_vmaf,
+                    {"vmaf", "psnr_yuv", "psnr_yuv_y"},
+                    "gpu",
+                    12.0,
+                    2.0,
+                    std::nullopt,
+                    250,
+                    25.0,
+                    "done",
+                    std::nullopt,
+                    {}};
     PassTiming failed = done;
     failed.end = "failed";
     PassTiming empty = done;

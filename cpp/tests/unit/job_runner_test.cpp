@@ -83,7 +83,7 @@ VmafJob job_of(const std::vector<MetricTask>& tasks, int subsample = 1) {
 
 // A video's PSNR and XPSNR on the CPU, and its VMAF on the GPU.
 VmafJob cpu_and_gpu(int subsample = 1) {
-    return job_of({{"ffmpeg", {"psnr", "xpsnr"}}, {std::string(gpu_vmaf_task), {"vmaf"}}}, subsample);
+    return job_of({{TaskKind::ffmpeg, {"psnr", "xpsnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}}, subsample);
 }
 
 // Lets `count` callers go on once all of them have arrived. Waiting longer
@@ -158,6 +158,21 @@ struct Reported {
     }
 };
 
+// A task's kind and state are written in the words they always were: the run
+// record's "task" and the command line's progress "state" (task_kinds.h).
+TEST(JobRunner, TaskKindsAndStatesKeepTheirWrittenWords) {
+    EXPECT_EQ(task_kind_text(TaskKind::ffmpeg), "ffmpeg");
+    EXPECT_EQ(task_kind_text(TaskKind::gpu_vmaf), "vmaf_gpu");
+    EXPECT_EQ(task_kind_text(TaskKind::perceptual), "perceptual");
+    EXPECT_EQ(task_kind_text(TaskKind::perceptual_cpu), "perceptual_cpu");
+    EXPECT_EQ(task_status_text(TaskStatus::starting), "starting");
+    EXPECT_EQ(task_status_text(TaskStatus::waiting), "waiting");
+    EXPECT_EQ(task_status_text(TaskStatus::running), "running");
+    EXPECT_EQ(task_status_text(TaskStatus::done), "done");
+    EXPECT_EQ(task_status_text(TaskStatus::failed), "failed");
+    EXPECT_EQ(task_status_text(TaskStatus::queued), "queued");
+}
+
 TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
     const std::vector<VmafJob> jobs{cpu_and_gpu(2)};
     Meeting both(2);
@@ -206,7 +221,7 @@ TEST(JobRunner, AVideosTasksRunAtOnceAndMakeOneResult) {
 // share_decode) are one run of all three, and are shown as the CPU's task
 // they were, with the GPU's progress.
 TEST(JobRunner, AVvcVideoOnVvdecVulkanShowsAsDecodedOnTheGpu) {
-    std::vector<VmafJob> jobs{job_of({{"ffmpeg", {"psnr"}}})};
+    std::vector<VmafJob> jobs{job_of({{TaskKind::ffmpeg, {"psnr"}}})};
     jobs[0].source_info.codec_name = "vvc";
     jobs[0].distorted_info.codec_name = "h264";
     Reported reported;
@@ -237,7 +252,7 @@ TEST(JobRunner, AVvcVideoOnVvdecVulkanShowsAsDecodedOnTheGpu) {
 }
 
 TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
-    MetricTask shared{std::string(gpu_vmaf_task), {"vmaf", "psnr", "xpsnr"}};
+    MetricTask shared{TaskKind::gpu_vmaf, {"vmaf", "psnr", "xpsnr"}};
     shared.cpu_beside = {"psnr", "xpsnr"};
     const std::vector<VmafJob> jobs{job_of({shared})};
     std::vector<std::vector<std::string>> asked;
@@ -245,7 +260,7 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
     Reported reported;
     RunEvents events = reported.events();
     events.task_progress = [&running](std::size_t, const std::vector<TaskSnapshot>& tasks) {
-        if (!tasks.empty() && tasks.front().state == "running") {
+        if (!tasks.empty() && tasks.front().state == TaskStatus::running) {
             running = tasks;
         }
     };
@@ -261,11 +276,11 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
 
     EXPECT_EQ(asked, (std::vector<std::vector<std::string>>{{"vmaf", "psnr", "xpsnr"}}));
     ASSERT_EQ(running.size(), 2u);
-    EXPECT_EQ(running[0].backend, "ffmpeg");
-    EXPECT_EQ(running[0].lane, "cpu");
+    EXPECT_EQ(running[0].kind, TaskKind::ffmpeg);
+    EXPECT_EQ(running[0].lane, Place::cpu);
     EXPECT_EQ(running[0].metric_keys, (std::vector<std::string>{"psnr", "xpsnr"}));
-    EXPECT_EQ(running[1].backend, gpu_vmaf_task);
-    EXPECT_EQ(running[1].lane, "gpu");
+    EXPECT_EQ(running[1].kind, TaskKind::gpu_vmaf);
+    EXPECT_EQ(running[1].lane, Place::gpu);
     EXPECT_EQ(running[1].metric_keys, std::vector<std::string>{"vmaf"});
     for (const TaskSnapshot& task : running) {
         EXPECT_EQ(task.current, 5);
@@ -280,12 +295,12 @@ TEST(JobRunner, CpuMetricsBesideTheGpusAreOneRunShownAsTheirOwnTask) {
 // The total is the videos' estimated length: a test video longer than it counts on past it (the Mac's JSONL
 // ended at "done 249 of 246", 2026-12-07). The total shown is never below the frames done.
 TEST(JobRunner, FramesDonePastTheEstimateRaiseTheTotal) {
-    const std::vector<VmafJob> jobs{job_of({MetricTask{"ffmpeg", {"psnr"}}})};
+    const std::vector<VmafJob> jobs{job_of({MetricTask{TaskKind::ffmpeg, {"psnr"}}})};
     std::vector<TaskSnapshot> running;
     Reported reported;
     RunEvents events = reported.events();
     events.task_progress = [&running](std::size_t, const std::vector<TaskSnapshot>& tasks) {
-        if (!tasks.empty() && tasks.front().state == "running") {
+        if (!tasks.empty() && tasks.front().state == TaskStatus::running) {
             running = tasks;
         }
     };
@@ -521,15 +536,16 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
                                  {"ssim", {metric_saved, ""}}}));
     ASSERT_EQ(video.passes.size(), 2u);
     const auto cpu = std::find_if(video.passes.begin(), video.passes.end(),
-                                  [](const PassTiming& pass) { return pass.task == "ffmpeg"; });
+                                  [](const PassTiming& pass) { return pass.task == TaskKind::ffmpeg; });
     ASSERT_NE(cpu, video.passes.end());
     // A second to its first report, of 24 frames, then the other 24 in three seconds less the pause's two: 24 fps,
     // not the 48 frames over that one second. The test video, decoded
     // in software, says why, in the results JSON too: as the run said when it made its plan (it knew of the size
     // change), not as its file's details alone would (4:4:4)
     const std::string why = "its picture size changes partway through";
-    EXPECT_EQ(*cpu, (PassTiming{"ffmpeg", {"psnr", "xpsnr"}, "cpu", 4.0, 2.0, 1.0, 48, 24.0, "done", decode,
-                                {"", why}}));
+    EXPECT_EQ(
+        *cpu,
+        (PassTiming{TaskKind::ffmpeg, {"psnr", "xpsnr"}, "cpu", 4.0, 2.0, 1.0, 48, 24.0, "done", decode, {"", why}}));
     nlohmann::ordered_json entry;
     add_video_record(entry, &video, nullptr, "");
     const auto planned = std::find_if(entry["decode_plan"].begin(), entry["decode_plan"].end(),
@@ -538,7 +554,7 @@ TEST(JobRunner, AVideosFactsSayHowItsMetricsCameOutAndHowLongItsPassesTook) {
     EXPECT_EQ((*planned)["decoders"],
               (nlohmann::ordered_json{{"source", "cuda"}, {"test", "software"}, {"test_why", why}}));
     const auto gpu = std::find_if(video.passes.begin(), video.passes.end(),
-                                  [](const PassTiming& pass) { return pass.task != "ffmpeg"; });
+                                  [](const PassTiming& pass) { return pass.task != TaskKind::ffmpeg; });
     EXPECT_EQ(gpu->on, "gpu");
     EXPECT_EQ(gpu->end, "failed");
 }
@@ -621,7 +637,7 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
         events.job_facts = [&facts](std::size_t, const RunFacts& sent) { facts.push_back(sent); };
         CancelToken cancel;
         run_jobs(
-            {job_of({{"ffmpeg", keys}})}, events,
+            {job_of({{TaskKind::ffmpeg, keys}})}, events,
             [&keys](const VmafJob&, const VmafOptions&, const ProgressCallback&, const StatusCallback& status,
                     const CancelToken&) {
                 status({metrics_on_gpu_text(keys, {"ms_ssim"}), StatusKind::metrics_on_gpu});
@@ -642,11 +658,11 @@ TEST(JobRunner, AnFfmpegPassIsOnTheGpuWhereTheGpuCalculatedAllItsMetrics) {
 // run line's snapshots name them VMAF YUV, on the GPU (as planned, then as
 // the scorer says), and done once its U and V are.
 TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
-    MetricTask gpu{std::string(gpu_vmaf_task), {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}};
+    MetricTask gpu{TaskKind::gpu_vmaf, {"vmaf", "vmaf_yuv_u", "vmaf_yuv_v"}};
     gpu.cpu_beside = {"vmaf_yuv_u", "vmaf_yuv_v"};
     gpu.gpu_planned = gpu.cpu_beside;
     // PSNR on the CPU, finishing after VMAF's pass, so that the line shows that pass done.
-    VmafJob job = job_of({gpu, {"ffmpeg", {"psnr"}}});
+    VmafJob job = job_of({gpu, {TaskKind::ffmpeg, {"psnr"}}});
     job.metric_keys = {"vmaf", "psnr", "vmaf_yuv"};
     std::mutex mutex;
     std::vector<TaskSnapshot> beside;  // each snapshot of U and V sent
@@ -680,9 +696,9 @@ TEST(JobRunner, AYuvMetricsPlanesAreShownAsIt) {
     ASSERT_GE(beside.size(), 2u);
     for (const TaskSnapshot& task : beside) {
         EXPECT_EQ(task.metric_keys, std::vector<std::string>{"vmaf_yuv"});
-        EXPECT_EQ(task.gpu_keys, std::vector<std::string>{"vmaf_yuv"}) << task.state;
+        EXPECT_EQ(task.gpu_keys, std::vector<std::string>{"vmaf_yuv"}) << task_status_text(task.state);
     }
-    EXPECT_EQ(beside.back().state, "done");
+    EXPECT_EQ(beside.back().state, TaskStatus::done);
     EXPECT_EQ(beside.back().done_keys, std::vector<std::string>{"vmaf_yuv"});
 }
 
@@ -691,10 +707,10 @@ TEST(JobRunner, VideosTakeTheCpusLaneAndTheGpusOneAtATime) {
     // GPU only.
     std::vector<VmafJob> jobs;
     for (int i = 0; i < 3; ++i) {
-        jobs.push_back(job_of({{"ffmpeg", {"psnr"}}}));
+        jobs.push_back(job_of({{TaskKind::ffmpeg, {"psnr"}}}));
     }
     for (int i = 0; i < 2; ++i) {
-        jobs.push_back(job_of({{std::string(gpu_vmaf_task), {"vmaf"}}}));
+        jobs.push_back(job_of({{TaskKind::gpu_vmaf, {"vmaf"}}}));
     }
     jobs[2].options.n_threads = 5;  // a thread count the user chose is kept
     Meeting first_two(2);
@@ -756,9 +772,9 @@ PerceptualTaskOutput output_with(const std::vector<std::pair<std::string, std::v
 // SSIMULACRA2 and Butteraugli chosen for the CPU are a task of their own;
 // CVVDP stays on the GPU.
 TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
-    VmafJob job = job_of({{std::string(gpu_vmaf_task), {"vmaf"}}});
+    VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({std::string(perceptual_task), {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     std::mutex mutex;
@@ -821,18 +837,18 @@ TEST(JobRunner, VshipsPassesAreKeptAsTheyFinish) {
         plan_tasks_of(source, test, options, {"ssimulacra2", "butteraugli", "cvvdp"},
                       {{"ssimulacra2", "cpu"}, {"butteraugli", "gpu"}}, {});
     ASSERT_EQ(planned.size(), 2u);
-    EXPECT_EQ(planned[0].backend, perceptual_task);
+    EXPECT_EQ(planned[0].kind, TaskKind::perceptual);
     EXPECT_EQ(planned[0].metric_keys, (std::vector<std::string>{"butteraugli", "cvvdp"}));
-    EXPECT_EQ(planned[1].backend, perceptual_cpu_task);
+    EXPECT_EQ(planned[1].kind, TaskKind::perceptual_cpu);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"ssimulacra2"});
 }
 
 // A metric that failed in a pass of Vship's task, the task then failing too, is reported once with its pass's
 // reason: in job_partially_failed's failures in its task's place, the task's other metrics with the task's reason.
 TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
-    VmafJob job = job_of({{std::string(gpu_vmaf_task), {"vmaf"}}});
+    VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({std::string(perceptual_task), {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
     Reported reported;
     RunEvents events = reported.events();
     std::vector<RunFacts> facts;  // sent from the last task's thread
@@ -878,7 +894,7 @@ TEST(JobRunner, AMetricFailedInAPassOfAFailedTaskKeepsThePassesReason) {
 TEST(JobRunner, ARetryAloneIsShownFromTheStart) {
     VmafJob job = job_of({});
     job.metric_keys = {"ssimulacra2", "butteraugli"};
-    job.tasks = {{std::string(perceptual_task), {"ssimulacra2", "butteraugli"}}};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2", "butteraugli"}}};
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     std::mutex mutex;
@@ -927,9 +943,9 @@ TEST(JobRunner, ARetryAloneIsShownFromTheStart) {
 // and the video's scores so far add up every task's: those finished, and the
 // passes of one still running.
 TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
-    VmafJob job = job_of({{std::string(gpu_vmaf_task), {"vmaf"}}});
+    VmafJob job = job_of({{TaskKind::gpu_vmaf, {"vmaf"}}});
     job.metric_keys = {"vmaf", "ssimulacra2", "butteraugli"};
-    job.tasks.push_back({std::string(perceptual_task), {"ssimulacra2", "butteraugli"}});
+    job.tasks.push_back({TaskKind::perceptual, {"ssimulacra2", "butteraugli"}});
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     RunEvents events = reported.events();
@@ -979,7 +995,7 @@ TEST(JobRunner, VshipsMetricsAreTasksWhoseScoresAddUp) {
 // last reaches the end. The counts come from the run's videos, by path.
 TEST(JobRunner, AResultShortOfTheVideosLengthsSaysTheirFramesMayBeOutOfStep) {
     const auto job_scoring = [](std::vector<int> frames, long long range_end = 0) {
-        VmafJob job = job_of({{"ffmpeg", {"psnr"}}});
+        VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
         job.source_info.path = "reference.mkv";
         job.distorted_info.path = "encode.mkv";
         for (VideoInfo* video : {&job.source_info, &job.distorted_info}) {
@@ -1074,7 +1090,7 @@ TEST(JobRunner, PerceptualMetricsAloneMakeAResult) {
     job.distorted_info.path = "encode.mkv";
     job.result_distorted_path = "named encode.mkv";
     job.metric_keys = {"ssimulacra2"};
-    job.tasks = {{std::string(perceptual_task), {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
@@ -1106,7 +1122,7 @@ TEST(JobRunner, AResolutionTestsRunIsNamedByItsJob) {
     job.options.resample_test = resample_target_of_width(1280);
     job.result_distorted_path = "reference [downscale-720p-upscale] [CVVDP on TV].mkv";
     job.metric_keys = {"cvvdp"};
-    job.tasks = {{std::string(perceptual_task), {"cvvdp"}}};
+    job.tasks = {{TaskKind::perceptual, {"cvvdp"}}};
     const std::vector<VmafJob> jobs{job};
     Reported reported;
     run_jobs(
@@ -1133,7 +1149,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
     job.distorted_info.film_grain = film_grain_h274;
     job.distorted_info.with_film_grain = false;
     job.metric_keys = {"vmaf", "ssimulacra2"};
-    job.tasks = {{std::string(perceptual_task), {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
     job.cached_result = result_with({{"vmaf", {0, 3, 6}}}, "version=vmaf_v0.6.1");  // no film grain read
     job.cached_result->source_crop = CropBox{3840, 1608, 0, 276};  // the box output_with's task finds
     job.cached_metrics = job.cached_result->metric_results;
@@ -1161,7 +1177,7 @@ TEST(JobRunner, AResultBuiltOnSavedScoresHasTheVideosFilmGrainAsScored) {
 TEST(JobRunner, SavedScoresOfOtherBlackBarsAreNotKeptBesideNewOnes) {
     VmafJob job = job_of({});
     job.metric_keys = {"vmaf", "ssimulacra2"};
-    job.tasks = {{std::string(perceptual_task), {"ssimulacra2"}}};
+    job.tasks = {{TaskKind::perceptual, {"ssimulacra2"}}};
     job.cached_result = result_with({{"vmaf", {0, 3, 6}}}, "version=vmaf_v0.6.1");
     job.cached_result->source_crop = CropBox{3840, 1600, 0, 280};
     job.cached_metrics = job.cached_result->metric_results;
@@ -1210,14 +1226,14 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     std::vector<MetricTask> planned =
         plan_tasks_of(source, test, options, asked, {}, saved_scores({"vmaf", "ssimulacra2"}));
     ASSERT_EQ(planned.size(), 2u);
-    EXPECT_EQ(planned[0].backend, "ffmpeg");
+    EXPECT_EQ(planned[0].kind, TaskKind::ffmpeg);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"psnr"});
-    EXPECT_EQ(planned[1].backend, perceptual_task);
+    EXPECT_EQ(planned[1].kind, TaskKind::perceptual);
     EXPECT_EQ(planned[1].metric_keys, std::vector<std::string>{"butteraugli"});
 
     planned = plan_tasks_of(source, test, options, asked, {}, saved_scores({"vmaf", "psnr", "butteraugli"}));
     ASSERT_EQ(planned.size(), 1u);
-    EXPECT_EQ(planned[0].backend, perceptual_task);
+    EXPECT_EQ(planned[0].kind, TaskKind::perceptual);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"ssimulacra2"});
 
     const std::vector<std::string> every{"vmaf", "vmaf_neg", "vmaf_v1", "psnr", "ssim", "xpsnr"};
@@ -1237,7 +1253,7 @@ TEST(JobRunner, SavedScoresAreNotCalculatedAgain) {
     cpu_vmaf.add(made_on_cpu);
     planned = plan_tasks_of(source, test, options, {"vmaf", "vmaf_neg"}, {}, cpu_vmaf);
     ASSERT_EQ(planned.size(), 1u);
-    EXPECT_EQ(planned[0].backend, "ffmpeg");
+    EXPECT_EQ(planned[0].kind, TaskKind::ffmpeg);
     EXPECT_EQ(planned[0].metric_keys, std::vector<std::string>{"vmaf_neg"});
 }
 
@@ -1434,15 +1450,15 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     test.path = "encode.mkv";
     using Keys = std::vector<std::string>;
     const auto shape = [](const std::vector<MetricTask>& tasks) {
-        std::vector<std::tuple<std::string, Keys, bool, bool>> made;
+        std::vector<std::tuple<TaskKind, Keys, bool, bool>> made;
         for (const MetricTask& task : tasks) {
-            made.emplace_back(task.backend, task.metric_keys, task.heavy_cpu, task.vmaf_on_cpu);
+            made.emplace_back(task.kind, task.metric_keys, task.heavy_cpu, task.vmaf_on_cpu);
         }
         return made;
     };
-    const std::string ffmpeg = "ffmpeg";
-    const std::string vship(perceptual_task);
-    const std::string vship_cpu(perceptual_cpu_task);
+    const TaskKind ffmpeg = TaskKind::ffmpeg;
+    const TaskKind vship = TaskKind::perceptual;
+    const TaskKind vship_cpu = TaskKind::perceptual_cpu;
 
     // Set to the CPU: VMAF takes VMAF YUV's U and V there with it, and CAMBI and CIEDE2000 set to the CPU too.
     VmafOptions options;
@@ -1452,7 +1468,7 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
         shape(plan_tasks_of(source, test, options,
                             {"vmaf", "psnr", "ssim", "cambi", "ciede2000", "vmaf_yuv", "ssimulacra2", "butteraugli"},
                             {{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}}, {})),
-        (std::vector<std::tuple<std::string, Keys, bool, bool>>{
+        (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{
             {ffmpeg, {"vmaf", "psnr", "ssim"}, true, true},
             {ffmpeg, {"cambi"}, true, true},
             {ffmpeg, {"ciede2000"}, true, true},
@@ -1460,11 +1476,10 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
             {vship_cpu, {"ssimulacra2", "butteraugli"}, true, false}}));
     // CAMBI and CIEDE2000 set to the GPU with VMAF on the CPU: the engine's pass of their own all the same.
     options.cambi_on_gpu = options.ciede2000_on_gpu = true;
-    EXPECT_EQ(
-        shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi", "ciede2000", "vmaf_yuv"}, {}, {})),
-        (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
-                                                                {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
-                                                                {ffmpeg, {"cambi", "ciede2000"}, false, false}}));
+    EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi", "ciede2000", "vmaf_yuv"}, {}, {})),
+              (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
+                                                                   {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, true},
+                                                                   {ffmpeg, {"cambi", "ciede2000"}, false, false}}));
 
     // VMAF on the GPU, CAMBI and MS-SSIM set to the CPU: CAMBI, the first heavy one, keeps the CPU's metrics in a
     // task beside VMAF's, MS-SSIM (never a task of its own) with it; CIEDE2000, set to the GPU, in the engine's pass.
@@ -1475,9 +1490,9 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     EXPECT_EQ(
         shape(plan_tasks(
             {source, test, options, {"vmaf", "psnr", "ms_ssim", "cambi", "ciede2000"}, {}, {}, false, vmaf_on_vulkan})),
-        (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"psnr", "ms_ssim", "cambi"}, true, false},
-                                                                {std::string(gpu_vmaf_task), {"vmaf"}, false, false},
-                                                                {ffmpeg, {"ciede2000"}, false, false}}));
+        (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"psnr", "ms_ssim", "cambi"}, true, false},
+                                                             {TaskKind::gpu_vmaf, {"vmaf"}, false, false},
+                                                             {ffmpeg, {"ciede2000"}, false, false}}));
     options.cambi_on_gpu = options.ms_ssim_on_gpu = true;
 
     // Set to the GPU on a PC whose checks found no Vulkan engine and no GPU for Vship.
@@ -1485,14 +1500,14 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     const GpuAnswers no_gpu{EnginePlace{}, false, std::nullopt};
     EXPECT_EQ(
         shape(plan_tasks({source, test, options, asked, {}, {}, false, no_gpu})),
-        (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"psnr", "cambi"}, true, false},
-                                                                {ffmpeg, {"ciede2000"}, true, false},
-                                                                {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, false},
-                                                                {vship, {"ssimulacra2", "butteraugli"}, true, false}}));
+        (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"psnr", "cambi"}, true, false},
+                                                             {ffmpeg, {"ciede2000"}, true, false},
+                                                             {ffmpeg, {"vmaf_yuv_u", "vmaf_yuv_v"}, true, false},
+                                                             {vship, {"ssimulacra2", "butteraugli"}, true, false}}));
     // The GPU takes them: CAMBI and CIEDE2000 in the engine's pass of their own (EnginesMetricsAreAGpuPassOfTheirOwn),
     // after Vship's pass.
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, asked, {}, {})),
-              (std::vector<std::tuple<std::string, Keys, bool, bool>>{
+              (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{
                   {ffmpeg, {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"}, false, false},
                   {vship, {"ssimulacra2", "butteraugli"}, false, false},
                   {ffmpeg, {"cambi", "ciede2000"}, false, false}}));
@@ -1500,12 +1515,12 @@ TEST(JobRunner, AMetricWithAGpuRouteOnTheCpuIsAloneInItsTask) {
     // set to the CPU, it is a task of its own.
     options.model = "model_path=C\\:/models/own.json";
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
-              (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
-                                                                      {ffmpeg, {"cambi"}, false, false}}));
+              (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
+                                                                   {ffmpeg, {"cambi"}, false, false}}));
     options.cambi_on_gpu = false;
     EXPECT_EQ(shape(plan_tasks_of(source, test, options, {"vmaf", "psnr", "cambi"}, {}, {})),
-              (std::vector<std::tuple<std::string, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
-                                                                      {ffmpeg, {"cambi"}, true, true}}));
+              (std::vector<std::tuple<TaskKind, Keys, bool, bool>>{{ffmpeg, {"vmaf", "psnr"}, true, true},
+                                                                   {ffmpeg, {"cambi"}, true, true}}));
 }
 
 // CIEDE2000, CAMBI, MS-SSIM and MS-SSIM YUV, where the Vulkan engine takes them, are a GPU pass of their own, in
@@ -1525,7 +1540,7 @@ TEST(JobRunner, EnginesMetricsAreAGpuPassOfTheirOwn) {
     const auto shape = [](const std::vector<MetricTask>& tasks) {
         Shape made;
         for (const MetricTask& task : tasks) {
-            EXPECT_EQ(task.backend, "ffmpeg");
+            EXPECT_EQ(task.kind, TaskKind::ffmpeg);
             EXPECT_FALSE(task.engine_lane && task.heavy_cpu);
             // The run line counts the engine lane's metrics as the GPU's before its scorer says so.
             EXPECT_EQ(task.gpu_planned, task.engine_lane ? task.metric_keys : Keys{});
@@ -1605,7 +1620,7 @@ TEST(JobRunner, AMetricTheEngineRefusesIsAHeavyCpuMetric) {
 // the CPU's task on a lane of its own.
 TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
     std::vector<MetricTask> tasks{
-        {"ffmpeg", {"psnr"}}, {std::string(gpu_vmaf_task), {"vmaf"}}, {"ffmpeg", {"ms_ssim"}}};
+        {TaskKind::ffmpeg, {"psnr"}}, {TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"ms_ssim"}}};
     tasks[2].engine_lane = true;
     std::mutex mutex;
     std::map<std::string, std::thread::id> lane_of;
@@ -1638,7 +1653,7 @@ TEST(JobRunner, TheEnginesPassRunsOnTheGpusLane) {
 // GPU's waits for it and then meets the light one).
 TEST(JobRunner, AVideosHeavyTasksRunOneAtATime) {
     std::vector<MetricTask> tasks{
-        {std::string(gpu_vmaf_task), {"vmaf"}}, {"ffmpeg", {"cambi"}}, {"ffmpeg", {"psnr"}}};
+        {TaskKind::gpu_vmaf, {"vmaf"}}, {TaskKind::ffmpeg, {"cambi"}}, {TaskKind::ffmpeg, {"psnr"}}};
     tasks[0].heavy_cpu = true;
     tasks[1].heavy_cpu = true;
     const VmafJob job = job_of(tasks);
@@ -1694,13 +1709,13 @@ TEST(JobRunner, AFallbackNoteNamesOnlyTheMetricsCalculated) {
 // neither (its result names no VMAF model), and PSNR on the frames XPSNR,
 // scored on every frame, is cut back to with subsampling.
 TEST(JobRunner, AMetricCalculatedAloneJoinsTheSavedScores) {
-    VmafJob neg = job_of({{"ffmpeg", {"vmaf_neg"}}});
+    VmafJob neg = job_of({{TaskKind::ffmpeg, {"vmaf_neg"}}});
     neg.metric_keys = {"vmaf", "vmaf_neg", "vmaf_v1"};
     neg.cached_result = result_with({{"vmaf", {0, 1}}, {"vmaf_v1", {0, 1}}}, "version=vmaf_4k_v0.6.1");
     neg.cached_result->model_v1 = "vmaf_v1_4k";
     neg.cached_result->model_choice_v1 = "4k";
     neg.cached_metrics = neg.cached_result->metric_results;
-    VmafJob xpsnr = job_of({{"ffmpeg", {"xpsnr"}}}, 2);
+    VmafJob xpsnr = job_of({{TaskKind::ffmpeg, {"xpsnr"}}}, 2);
     xpsnr.metric_keys = {"psnr", "xpsnr"};
     xpsnr.cached_result = result_with({{"psnr", {0, 2, 4}}});
     xpsnr.cached_metrics = xpsnr.cached_result->metric_results;
@@ -1734,7 +1749,7 @@ TEST(JobRunner, SavedScoresFillInWhatTheRunDoesNotCalculate) {
     // The first video's VMAF is saved and not calculated; the second's is
     // calculated again with its PSNR (VMAF on the CPU), as a run planned
     // otherwise would.
-    std::vector<VmafJob> jobs{job_of({{"ffmpeg", {"psnr"}}}), job_of({{"ffmpeg", {"vmaf", "psnr"}}})};
+    std::vector<VmafJob> jobs{job_of({{TaskKind::ffmpeg, {"psnr"}}}), job_of({{TaskKind::ffmpeg, {"vmaf", "psnr"}}})};
     for (VmafJob& job : jobs) {
         job.metric_keys = {"vmaf", "psnr", "ssimulacra2"};
         job.cached_result = result_with({{"vmaf", {0, 1}}, {"ssimulacra2", {0, 1}}}, "version=vmaf_4k_v0.6.1");
@@ -1771,7 +1786,7 @@ TEST(JobRunner, SavedScoresFillInWhatTheRunDoesNotCalculate) {
 // Cancelled before it calculated anything, a video is cancelled, whatever of
 // it is saved.
 TEST(JobRunner, AVideoCancelledBeforeAnyScoreIsCancelledWhateverIsSaved) {
-    VmafJob job = job_of({{"ffmpeg", {"psnr"}}});
+    VmafJob job = job_of({{TaskKind::ffmpeg, {"psnr"}}});
     job.metric_keys = {"vmaf", "psnr"};
     job.cached_result = result_with({{"vmaf", {0, 1}}}, "version=vmaf_v0.6.1");
     job.cached_metrics = job.cached_result->metric_results;

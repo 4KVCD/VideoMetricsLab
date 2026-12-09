@@ -510,7 +510,8 @@ std::optional<std::string> not_yet(const CompareArguments& arguments, const Sett
 std::optional<std::string> gpu_not_yet(const std::vector<MetricTask>& tasks) {
     // VMAF's task alone: Vship's, in the GPU's queue too, pairs its frames
     // itself whatever VML_VMAF_PIPES says.
-    if (std::none_of(tasks.begin(), tasks.end(), [](const MetricTask& task) { return task.backend == gpu_vmaf_task; })) {
+    if (std::none_of(tasks.begin(), tasks.end(),
+                     [](const MetricTask& task) { return task.kind == TaskKind::gpu_vmaf; })) {
         return std::nullopt;
     }
     if (ascii_lower(platform::environment_variable("VML_VMAF_PIPES").value_or("")) == "canvas") {
@@ -715,7 +716,7 @@ public:
             nlohmann::ordered_json listed = nlohmann::ordered_json::array();
             for (const TaskSnapshot& task : event.tasks) {
                 listed.push_back({{"metrics", task.metric_keys},
-                                  {"state", task.state},
+                                  {"state", task_status_text(task.state)},
                                   {"done", task.current},
                                   {"total", task.total},
                                   {"fps", task.fps}});

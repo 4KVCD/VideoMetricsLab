@@ -19,6 +19,7 @@
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
 #include "vml/results.h"
+#include "vml/task_kinds.h"
 #include "vml/video.h"
 #include "vml/vship.h"
 
@@ -27,7 +28,7 @@ namespace vml {
 // One pass of a video's task as it ran: a task's metrics, or one of Vship's
 // passes.
 struct PassTiming {
-    std::string task;  // the task's backend (MetricTask::backend)
+    TaskKind task = TaskKind::ffmpeg;  // its task's (MetricTask::kind)
     std::vector<std::string> metric_keys;
     // "gpu" or "cpu": the task's, the CPU when the GPU's VMAF fell back to it, the GPU when it calculated all
     // the pass's metrics

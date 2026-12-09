@@ -119,7 +119,7 @@ RunCounts WindowRun::counts() const {
         }
         double sum = 0.0;
         for (const TaskSnapshot& task : tasks) {
-            sum += task.state == "done" ? 1.0
+            sum += task.state == TaskStatus::done ? 1.0
                    : task.total > 0
                        ? std::clamp(static_cast<double>(task.current) / static_cast<double>(task.total), 0.0, 1.0)
                        : 0.0;
@@ -164,7 +164,7 @@ void WindowRun::pause_free_rates(int index, std::vector<TaskSnapshot>& tasks, do
     // Keyed by the snapshot's place: a video's snapshots are listed in its plan's order (JobRun::snapshots).
     for (std::size_t place = 0; place < tasks.size(); ++place) {
         TaskSnapshot& task = tasks[place];
-        if (task.state != "running") {
+        if (task.state != TaskStatus::running) {
             continue;
         }
         auto& samples = progress_.rate_samples[{index, place, task.phase ? (*task.phase)[0] : 0}];

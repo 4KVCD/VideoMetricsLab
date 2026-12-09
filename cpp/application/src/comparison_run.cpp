@@ -76,8 +76,8 @@ void fake_jobs(std::vector<RunJob>& jobs) {
         job.cached_result.reset();
         job.cached_metrics = MetricResultSet();
         if (job.tasks.empty()) {
-            job.tasks.push_back(
-                MetricTask{"ffmpeg", job.metric_keys.empty() ? std::vector<std::string>{"psnr"} : job.metric_keys});
+            job.tasks.push_back(MetricTask{
+                TaskKind::ffmpeg, job.metric_keys.empty() ? std::vector<std::string>{"psnr"} : job.metric_keys});
         }
         run_job.save.reset();  // nothing to save
     }

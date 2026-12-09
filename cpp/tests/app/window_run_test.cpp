@@ -18,7 +18,7 @@ std::vector<std::shared_ptr<RowData>> rows(int count) {
     return made;
 }
 
-TaskSnapshot task(const char* state, long long current, long long total) {
+TaskSnapshot task(TaskStatus state, long long current, long long total) {
     TaskSnapshot snapshot;
     snapshot.state = state;
     snapshot.current = current;
@@ -46,7 +46,7 @@ TEST(WindowRun, CountsAVideoInProgressByItsTasks) {
     WindowRun run;
     run.start(rows(2), {}, 0, 0.0, {});
     run.job_started(0);
-    run.set_tasks(0, {task("done", 0, 0), task("running", 50, 100)});
+    run.set_tasks(0, {task(TaskStatus::done, 0, 0), task(TaskStatus::running, 50, 100)});
     run.job_started(1);
     run.job_failed();  // counted before it is marked over, as the window does
     run.mark_over(1);
@@ -92,9 +92,9 @@ TEST(WindowRun, SaysHowTheRunEnded) {
 TEST(WindowRun, TasksOfTheSameKindEachGetTheirOwnSpeed) {
     WindowRun run;
     run.start(rows(1), {}, 0, 0.0, {});
-    std::vector<TaskSnapshot> first{task("running", 0, 1000), task("running", 100, 1000)};
+    std::vector<TaskSnapshot> first{task(TaskStatus::running, 0, 1000), task(TaskStatus::running, 100, 1000)};
     for (TaskSnapshot& snapshot : first) {
-        snapshot.backend = "perceptual";
+        snapshot.kind = TaskKind::perceptual;
     }
     run.pause_free_rates(0, first, 1.0);
     std::vector<TaskSnapshot> later = first;

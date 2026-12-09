@@ -24,9 +24,7 @@ constexpr std::string_view ellipsis = "…";
 struct MetricUnit {
     std::string place;  // "CPU" or "GPU": where the metrics are calculated now
     std::vector<std::string> keys;
-    // "running", "starting", "waiting", "queued" (a later pass of a task),
-    // "done" or "failed"
-    std::string state;
+    TaskStatus state = TaskStatus::starting;  // queued: a later pass of a task
     const TaskSnapshot* task = nullptr;
     long long done = 0;  // progress is done / whole; the line rounds it down
     long long whole = 0;
@@ -47,7 +45,7 @@ std::string_view place_name(std::string_view place) { return place == "CPU" ? N_
 // queue, and for a task in the GPU's queue whose metrics the CPU has taken
 // over; "GPU" otherwise.
 std::string place_of(const TaskSnapshot& task) {
-    return task.lane == "cpu" || !task.cpu_keys.empty() ? "CPU" : "GPU";
+    return task.lane == Place::cpu || !task.cpu_keys.empty() ? "CPU" : "GPU";
 }
 
 // `english` with its {fields} filled from `values`, as Python's str.format
@@ -101,10 +99,10 @@ void add_finished(std::vector<MetricUnit>& units, const TaskSnapshot& task, cons
         (contains(task.done_keys, key) ? kept : failed).push_back(key);
     }
     if (!kept.empty()) {
-        units.push_back({place, kept, "done", &task});
+        units.push_back({place, kept, TaskStatus::done, &task});
     }
     if (!failed.empty()) {
-        units.push_back({place, failed, "failed", &task});
+        units.push_back({place, failed, TaskStatus::failed, &task});
     }
 }
 
@@ -119,7 +117,7 @@ void add_under_way(std::vector<MetricUnit>& units, const TaskSnapshot& task, con
 // on the GPU before (finished), then one pass of its metrics on the CPU, less
 // those the GPU calculates in it.
 void add_cpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
-    const bool ended = task.state == "done" || task.state == "failed";
+    const bool ended = task.state == TaskStatus::done || task.state == TaskStatus::failed;
     if (!task.cpu_keys.empty()) {
         for (const std::vector<std::string>& group : task.passes) {
             std::vector<std::string> on_gpu;
@@ -163,13 +161,13 @@ void add_gpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
     if (passes.empty()) {
         passes.push_back(task.metric_keys);
     }
-    if (task.state == "done" || task.state == "failed") {
+    if (task.state == TaskStatus::done || task.state == TaskStatus::failed) {
         for (const std::vector<std::string>& group : passes) {
             add_finished(units, task, group, "GPU");
         }
         return;
     }
-    if (task.state != "running" || !task.phase) {
+    if (task.state != TaskStatus::running || !task.phase) {
         // Its passes with scores for all their metrics are done (before a retry of the others, gpu_retry_alone),
         // the first of the rest is under way, those after it queued. All scored (a retry of them all): from the first.
         const auto scored = [&task](const std::vector<std::string>& group) {
@@ -185,7 +183,7 @@ void add_gpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
             } else if (position == first) {
                 add_under_way(units, task, passes[position], "GPU");
             } else {
-                units.push_back({"GPU", passes[position], "queued", &task});
+                units.push_back({"GPU", passes[position], TaskStatus::queued, &task});
             }
         }
         return;
@@ -200,10 +198,10 @@ void add_gpu_units(std::vector<MetricUnit>& units, const TaskSnapshot& task) {
             // task). This pass counts from `start`, out of `left` passes of
             // the same length.
             const long long left = std::max(1LL, count - number + 1);
-            units.push_back({"GPU", passes[position - 1], "running", &task, (task.current - start) * left,
+            units.push_back({"GPU", passes[position - 1], TaskStatus::running, &task, (task.current - start) * left,
                              task.total - start, left, task.fps});
         } else {
-            units.push_back({"GPU", passes[position - 1], "queued", &task});
+            units.push_back({"GPU", passes[position - 1], TaskStatus::queued, &task});
         }
     }
 }
@@ -231,7 +229,7 @@ std::vector<MetricUnit> last_unit_of_each_metric(const std::vector<MetricUnit>& 
 // The units of one of a video's task snapshots.
 std::vector<MetricUnit> task_units(const TaskSnapshot& task) {
     std::vector<MetricUnit> units;
-    if (task.lane == "cpu" || !task.cpu_keys.empty()) {
+    if (task.lane == Place::cpu || !task.cpu_keys.empty()) {
         add_cpu_units(units, task);
     } else {
         add_gpu_units(units, task);
@@ -412,8 +410,8 @@ std::optional<StepProgress> furthest_step(const std::vector<const MetricUnit*>& 
 std::string unit_text(const std::string& head, const MetricUnit& unit, bool paused, const std::string& holder,
                       const std::optional<StepProgress>& step_progress, const Wording& wording) {
     const auto& say = wording.text;
-    if (unit.state == "waiting") {
-        if (unit.task->waiting_for == "CPU") {
+    if (unit.state == TaskStatus::waiting) {
+        if (unit.task->waiting_for == Place::cpu) {
             return say("{kind} queued (waiting for a free CPU slot)", {{"kind", head}});
         }
         if (!holder.empty()) {
@@ -422,17 +420,17 @@ std::string unit_text(const std::string& head, const MetricUnit& unit, bool paus
         }
         return say("{kind} queued (another video is using the GPU)", {{"kind", head}});
     }
-    if (unit.state == "starting" || unit.state == "queued") {
-        const std::string step = unit.state == "starting" ? step_text(unit.task->step, wording) : "";
+    if (unit.state == TaskStatus::starting || unit.state == TaskStatus::queued) {
+        const std::string step = unit.state == TaskStatus::starting ? step_text(unit.task->step, wording) : "";
         return step.empty() ? say("{kind} starting", {{"kind", head}})
                             : say("{kind} ({step})",
                                   {{"kind", head},
                                    {"step", step_with_progress(step, step_progress, paused, true, wording)}});
     }
-    if (unit.state == "done") {
+    if (unit.state == TaskStatus::done) {
         return say("{kind} done", {{"kind", head}});
     }
-    if (unit.state == "failed") {  // the reason is in the video's tooltip once the run is over
+    if (unit.state == TaskStatus::failed) {  // the reason is in the video's tooltip once the run is over
         return say("{kind} failed", {{"kind", head}});
     }
     std::vector<std::string> details;
@@ -456,7 +454,7 @@ std::string merged_text(const std::string& head, const std::vector<const MetricU
                         const Wording& wording) {
     const auto& say = wording.text;
     if (std::none_of(members.begin(), members.end(),
-                     [](const MetricUnit* member) { return member->state == "running"; })) {
+                     [](const MetricUnit* member) { return member->state == TaskStatus::running; })) {
         return say("{kind} starting", {{"kind", head}});
     }
     long long tenths = 1000;
@@ -464,7 +462,7 @@ std::string merged_text(const std::string& head, const std::vector<const MetricU
     bool all_timed = true;
     for (const MetricUnit* member : members) {
         const TaskSnapshot& task = *member->task;
-        const bool counting = member->state == "running" && task.total > 0;
+        const bool counting = member->state == TaskStatus::running && task.total > 0;
         tenths = std::min(tenths, counting ? tenths_done(task.current, task.total) : 0);
         if (!counting || task.fps <= 0) {
             all_timed = false;
@@ -489,13 +487,13 @@ std::string merged_text(const std::string& head, const std::vector<const MetricU
 // 5: SSIMULACRA2 40.0% (0:00:15 remaining)" or "... (done)".
 std::string unit_tooltip(const std::string& line, const MetricUnit& unit, bool paused, const Wording& wording) {
     const auto& say = wording.text;
-    if (unit.state == "done") {
+    if (unit.state == TaskStatus::done) {
         return say("{label} (done)", {{"label", line}});
     }
-    if (unit.state == "failed") {
+    if (unit.state == TaskStatus::failed) {
         return say("{label} (failed)", {{"label", line}});
     }
-    if (unit.state == "running") {
+    if (unit.state == TaskStatus::running) {
         const std::string text = line + " " + percent(unit);
         if (paused) {
             return text + " (" + say("paused", {}) + ")";
@@ -505,7 +503,7 @@ std::string unit_tooltip(const std::string& line, const MetricUnit& unit, bool p
         }
         return text;
     }
-    if (unit.state == "starting") {
+    if (unit.state == TaskStatus::starting) {
         return say("{kind} starting", {{"kind", line}});
     }
     return say("{label} (queued)", {{"label", line}});
@@ -624,18 +622,18 @@ std::vector<const MetricUnit*> shown_units(const std::vector<MetricUnit>& units,
         }
         return found;
     };
-    std::vector<const MetricUnit*> shown =
-        in_place([](const MetricUnit& unit) { return unit.state == "running" || unit.state == "starting"; });
+    std::vector<const MetricUnit*> shown = in_place(
+        [](const MetricUnit& unit) { return unit.state == TaskStatus::running || unit.state == TaskStatus::starting; });
     if (shown.empty()) {
-        shown = in_place([](const MetricUnit& unit) { return unit.state == "waiting"; });
+        shown = in_place([](const MetricUnit& unit) { return unit.state == TaskStatus::waiting; });
         shown.resize(std::min<std::size_t>(shown.size(), 1));
     }
     if (shown.empty()) {
-        shown = in_place([](const MetricUnit& unit) { return unit.state == "queued"; });
+        shown = in_place([](const MetricUnit& unit) { return unit.state == TaskStatus::queued; });
         shown.resize(std::min<std::size_t>(shown.size(), 1));
     }
     if (shown.empty()) {
-        shown = in_place([](const MetricUnit& unit) { return unit.state == "failed"; });
+        shown = in_place([](const MetricUnit& unit) { return unit.state == TaskStatus::failed; });
     }
     return shown;
 }
@@ -647,7 +645,7 @@ std::vector<const MetricUnit*> shown_units(const std::vector<MetricUnit>& units,
 std::string turn_holder(const std::vector<MetricUnit>& units, const MetricUnit& unit) {
     std::vector<std::string> holding;
     for (const MetricUnit& other : units) {
-        if (other.task != unit.task && (other.state == "running" || other.state == "starting") &&
+        if (other.task != unit.task && (other.state == TaskStatus::running || other.state == TaskStatus::starting) &&
             other.task->gpu_queue) {
             for (const std::string& key : other.keys) {
                 if (!contains(holding, key)) {
@@ -670,8 +668,9 @@ std::vector<std::vector<const MetricUnit*>> part_groups(const std::vector<const 
     // Each group's key: "" for those under way, else the step; none for one alone
     std::vector<std::optional<std::string>> group_of;
     for (const MetricUnit* unit : shown) {
-        const std::string step = unit->state == "starting" ? step_text(unit->task->step, wording) : "";
-        const bool under_way = unit->state == "running" || (unit->state == "starting" && step.empty());
+        const std::string step = unit->state == TaskStatus::starting ? step_text(unit->task->step, wording) : "";
+        const bool under_way =
+            unit->state == TaskStatus::running || (unit->state == TaskStatus::starting && step.empty());
         const std::optional<std::string> key =
             under_way ? std::optional<std::string>("") : step.empty() ? std::nullopt : std::optional(step);
         const auto found = key ? std::find(group_of.begin(), group_of.end(), key) : group_of.end();
@@ -718,7 +717,7 @@ std::vector<std::string> line_parts(const std::vector<MetricUnit>& units, const 
                 }
             }
             const std::string head = numbering.head(all);
-            const std::string step = first.state == "starting" ? step_text(first.task->step, wording) : "";
+            const std::string step = first.state == TaskStatus::starting ? step_text(first.task->step, wording) : "";
             // Several units on one step are said as the first, with the furthest progress of it
             parts.push_back(members.size() > 1 && step.empty()
                                 ? merged_text(head, members, paused, wording)
@@ -775,7 +774,7 @@ std::vector<std::pair<std::string, HardwareDecoding>> decoding_plans(const std::
                                                                      const Wording& wording) {
     std::vector<const TaskSnapshot*> decoding;
     for (const TaskSnapshot& task : tasks) {
-        if (task.decode && task.state != "done" && task.state != "failed") {
+        if (task.decode && task.state != TaskStatus::done && task.state != TaskStatus::failed) {
             decoding.push_back(&task);
         }
     }

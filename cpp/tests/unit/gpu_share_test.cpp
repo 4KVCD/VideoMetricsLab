@@ -200,11 +200,11 @@ TEST(GpuShare, TwoFailuresRetryInTurn) {
 // Unless Vship's metrics run in one pass, one that fits beside another GPU task is a task of its own, the others
 // one task; those that run alone go last, where the others share a pass first.
 TEST(GpuShare, TasksAreArrangedForSharedPasses) {
-    MetricTask engine{"ffmpeg", {"ms_ssim"}};
+    MetricTask engine{TaskKind::ffmpeg, {"ms_ssim"}};
     engine.engine_lane = true;
-    const std::vector<MetricTask> planned{{"ffmpeg", {"psnr"}},
-                                          {std::string(gpu_vmaf_task), {"vmaf"}},
-                                          {std::string(perceptual_task), {"ssimulacra2", "butteraugli", "cvvdp"}},
+    const std::vector<MetricTask> planned{{TaskKind::ffmpeg, {"psnr"}},
+                                          {TaskKind::gpu_vmaf, {"vmaf"}},
+                                          {TaskKind::perceptual, {"ssimulacra2", "butteraugli", "cvvdp"}},
                                           engine};
     const auto shape = [](const std::vector<MetricTask>& tasks) {
         std::vector<std::pair<Keys, int>> made;
@@ -239,7 +239,7 @@ TEST(GpuShare, TasksAreArrangedForSharedPasses) {
                                                  {{"ssimulacra2", "butteraugli", "cvvdp"}, 340},
                                                  {{"ms_ssim"}, 20}}));
     // With nothing to share a pass with, Vship's metrics stay one task (one process's start).
-    const std::vector<MetricTask> vship_only{{std::string(perceptual_task), {"ssimulacra2", "butteraugli"}}};
+    const std::vector<MetricTask> vship_only{{TaskKind::perceptual, {"ssimulacra2", "butteraugli"}}};
     EXPECT_EQ(shape(arrange_gpu_tasks(vship_only, false, gpu_pass_capacity, 3840, 2160)),
               (std::vector<std::pair<Keys, int>>{{{"ssimulacra2", "butteraugli"}, 210}}));
 }

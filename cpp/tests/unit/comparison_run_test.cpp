@@ -31,7 +31,7 @@ RunJob missing_video(const std::filesystem::path& saved_in) {
     job.options.compute_vmaf = false;
     job.options.set_metric_enabled("psnr", true);
     job.metric_keys = {"psnr"};
-    job.tasks = {{"ffmpeg", {"psnr"}}};
+    job.tasks = {{TaskKind::ffmpeg, {"psnr"}}};
     job.source_info.path = "C:/no such folder/reference.mkv";
     job.distorted_info.path = "C:/no such folder/test.mkv";
     return {job, SaveTarget{saved_in, job.distorted_info.path, {}, "test", {}}};
@@ -142,7 +142,7 @@ RunJob job_with_saved_scores() {
     job.options.compute_vmaf = false;
     job.options.set_metric_enabled("psnr", true);
     job.metric_keys = {"psnr", "ssim"};
-    job.tasks = {{"ffmpeg", {"psnr"}}};
+    job.tasks = {{TaskKind::ffmpeg, {"psnr"}}};
     job.distorted_info.nb_frames = 240;
     ComparisonResult saved;
     FrameMetricResult ssim{"ssim", {0, 1}, {0.0, 1.0 / 24.0}, {0.9F, 0.95F}, {}};

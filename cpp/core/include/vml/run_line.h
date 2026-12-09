@@ -73,9 +73,9 @@ MetricLine metric_line(const std::vector<TaskSnapshot>& tasks, bool paused, cons
 // fast, the time left): its state, its pass, what it waits for, and its
 // metrics moved to the CPU or done.
 struct TaskShape {
-    std::string state;
+    TaskStatus state = TaskStatus::starting;
     std::optional<std::array<long long, 3>> phase;
-    std::string waiting_for;
+    std::optional<Place> waiting_for;
     std::vector<std::string> cpu_keys;
     std::vector<std::string> done_keys;
     bool operator==(const TaskShape&) const = default;

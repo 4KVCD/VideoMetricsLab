@@ -32,11 +32,6 @@
 
 namespace vml {
 
-// The tasks of the perceptual metrics, as the job runner names them:
-// Vship's on the GPU, and SSIMULACRA2 and Butteraugli chosen for the CPU.
-inline constexpr std::string_view perceptual_task = "perceptual";
-inline constexpr std::string_view perceptual_cpu_task = "perceptual_cpu";
-
 // Whether `key` is one of the perceptual metrics: SSIMULACRA2, Butteraugli
 // and CVVDP.
 bool is_perceptual_metric(std::string_view key);
