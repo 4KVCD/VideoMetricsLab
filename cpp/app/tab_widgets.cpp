@@ -38,6 +38,7 @@
 #include <QResizeEvent>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QStyle>
 #include <QStandardItemModel>
@@ -262,7 +263,10 @@ void TabPills::rebuild() {
         pill->setCheckable(true);
         pill->setFocusPolicy(Qt::NoFocus);
         pill->setProperty("vmlRole", "pill");
-        connect(pill, &QToolButton::clicked, this, [this, pill] {
+        // Toggled, not clicked: a screen reader presses a pill through its
+        // toggle action (VoiceOver's AXPress, Narrator's Toggle), which emits
+        // no clicked. check_current's own ticks are made with it blocked.
+        connect(pill, &QToolButton::toggled, this, [this, pill] {
             const auto at = std::find(pills_.begin(), pills_.end(), pill);
             if (at == pills_.end()) {
                 return;
@@ -291,6 +295,7 @@ void TabPills::rebuild() {
 void TabPills::check_current() {
     const int current = bar_->currentIndex();
     for (std::size_t index = 0; index < pills_.size(); ++index) {
+        const QSignalBlocker quiet(pills_[index]);  // not a choice: no tabBarClicked
         pills_[index]->setChecked(static_cast<int>(index) == current);
     }
     update();  // the focus frame follows the current pill

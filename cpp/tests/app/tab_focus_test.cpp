@@ -2,8 +2,10 @@
 // keep_focus_on_tab_click): with a box focused on one tab, clicking another
 // tab focused that tab's first box, so Video Compare's Zoom, Videos'
 // reference or BD-rate's Name showed focused once any box had been clicked.
+#include <QAccessible>
 #include <QApplication>
 #include <QLineEdit>
+#include <QSignalSpy>
 #include <QTabBar>
 #include <QTest>
 #include <QToolButton>
@@ -103,6 +105,42 @@ TEST(TabPills, TabsWrapWholeOntoRowsAndFollowTheBar) {
     ASSERT_EQ(pills->pills().size(), 11U);
     EXPECT_EQ(pills->pills()[0]->text(), QStringLiteral("Metric 1"));
     EXPECT_FALSE(tabs->tabBar()->isVisible());
+}
+
+// A pill pressed as a screen reader presses it, through its accessible
+// toggle action (VoiceOver's AXPress, Narrator's Toggle), which emits no
+// clicked, makes its tab current, as a click does; pressed again it stays
+// current. A tab made current by the code is no tab click.
+TEST(TabPills, APillPressedByAScreenReaderMakesItsTabCurrent) {
+    QWidget window;
+    auto* layout = new QVBoxLayout(&window);
+    auto* tabs = new QuietTabWidget;
+    auto* pills = new TabPills(tabs->tabBar());
+    layout->addWidget(pills);
+    layout->addWidget(tabs);
+    for (int tab = 0; tab < 3; ++tab) {
+        tabs->addTab(new QWidget, QStringLiteral("Metric %1").arg(tab));
+    }
+    QApplication::processEvents();  // the rebuild for the tabs added
+    ASSERT_EQ(pills->pills().size(), 3U);
+    QSignalSpy tab_clicks(tabs->tabBar(), &QTabBar::tabBarClicked);
+    const auto press = [](QToolButton* pill) {
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(pill);
+        ASSERT_NE(accessible, nullptr);
+        ASSERT_NE(accessible->actionInterface(), nullptr);
+        accessible->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+    };
+    press(pills->pills()[2]);
+    EXPECT_EQ(tabs->currentIndex(), 2);
+    EXPECT_TRUE(pills->pills()[2]->isChecked());
+    EXPECT_FALSE(pills->pills()[0]->isChecked());
+    press(pills->pills()[2]);  // the current one: it stays so, ticked
+    EXPECT_EQ(tabs->currentIndex(), 2);
+    EXPECT_TRUE(pills->pills()[2]->isChecked());
+    EXPECT_EQ(tab_clicks.count(), 2);
+    tabs->setCurrentIndex(0);
+    EXPECT_TRUE(pills->pills()[0]->isChecked());
+    EXPECT_EQ(tab_clicks.count(), 2);
 }
 
 }  // namespace

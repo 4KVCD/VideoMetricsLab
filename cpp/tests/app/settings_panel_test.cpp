@@ -1,6 +1,7 @@
 // The Settings tab while metrics are calculated: it stays open, with only
 // what a running calculation uses locked, and a note saying so.
 #include <QAbstractSpinBox>
+#include <QAccessible>
 #include <QApplication>
 #include <QEvent>
 #include <QButtonGroup>
@@ -496,6 +497,40 @@ TEST(SettingsPanel, AppearanceSavesEachChoice) {
     EXPECT_TRUE(dark_looks[2]->isChecked());
     panel.choose_look(false, "dim");
     EXPECT_EQ(settings.light_look, "dim");
+}
+
+// Settings > Appearance's choices pressed as a screen reader presses them,
+// through a button's accessible toggle action (VoiceOver's AXPress on a check
+// box or radio button, Narrator's UI Automation Toggle), which emits no
+// clicked: each is saved, once; and ticks the panel makes itself (the
+// settings read in again) save nothing.
+TEST(SettingsPanel, AppearanceChoicesPressedByAScreenReaderAreSavedOnce) {
+    Settings settings;
+    FileWrites writes(test_session().writes());
+    const Dialogs dialogs = standard_dialogs(nullptr);
+    FakeSettingsHost host;
+    SettingsPanel panel(settings, writes, dialogs, host);
+    const auto press = [](QAbstractButton* button) {
+        QAccessibleInterface* accessible = QAccessible::queryAccessibleInterface(button);
+        ASSERT_NE(accessible, nullptr);
+        ASSERT_NE(accessible->actionInterface(), nullptr);
+        accessible->actionInterface()->doAction(QAccessibleActionInterface::toggleAction());
+    };
+    const int saves = host.saves;
+    press(panel.theme_buttons->buttons()[2]);
+    EXPECT_EQ(settings.theme, "dark");
+    EXPECT_EQ(host.saves, saves + 1);
+    QAbstractButton* swatch = panel.accent_buttons->buttons()[1];  // a preset's disc
+    press(swatch);
+    EXPECT_EQ(settings.accent_colour, swatch->property("hex").toString().toStdString());
+    EXPECT_EQ(host.saves, saves + 2);  // not again as the disc is ticked (set_accent)
+    press(panel.palette_buttons->buttons()[1]);
+    EXPECT_EQ(settings.graph_palette, "colorblind");
+    EXPECT_EQ(host.saves, saves + 3);
+    settings.graph_palette = "standard";  // as a settings file read in
+    panel.show_readout_settings();
+    EXPECT_TRUE(panel.palette_buttons->buttons()[0]->isChecked());
+    EXPECT_EQ(host.saves, saves + 3);
 }
 
 // Settings > Appearance > Readout: Metric Graphs' readout, each choice saved

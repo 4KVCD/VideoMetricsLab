@@ -317,6 +317,9 @@ private:
     std::optional<CancelToken> scan_;  // the scan running, if any
     bool stopping_ = false;
     bool populating_ = false;
+    // Whether the plot view pressed last was ticked already: a click on it
+    // then shows all of it again, as a click on another view does.
+    bool view_ticked_when_pressed_ = false;
     int next_series_ = 0;
     // The lines drawn, in the table's order: each file's name and graph.
     // The lines drawn; frame_types only for a frame graph's.

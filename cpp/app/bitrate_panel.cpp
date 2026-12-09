@@ -371,10 +371,27 @@ void BitratePanel::add_plot_controls(QBoxLayout* root) {
         view_choice->addWidget(button);
     }
     choices->addLayout(view_choice);
-    // Another graph, or times shifted: all of it shown again
-    connect(views, &QButtonGroup::idClicked, this, [this](int /*id*/) {
+    // Another graph, or times shifted: all of it shown again. Chosen however
+    // it is chosen (toggled): a click, the arrows, or a screen reader's
+    // toggle action (VoiceOver's AXPress, Narrator's Toggle), which emits no
+    // clicked. A click on the view already shown changes nothing, and shows
+    // all of it again too: told apart by whether it was ticked as it was
+    // pressed (every click, the arrows' too, is pressed first).
+    const auto show_view_again = [this] {
         refresh_plot();
         chart->reset_view();
+    };
+    connect(views, &QButtonGroup::idPressed, this,
+            [this, views](int id) { view_ticked_when_pressed_ = views->button(id)->isChecked(); });
+    connect(views, &QButtonGroup::idToggled, this, [show_view_again](int /*id*/, bool ticked) {
+        if (ticked) {
+            show_view_again();
+        }
+    });
+    connect(views, &QButtonGroup::idClicked, this, [this, show_view_again](int /*id*/) {
+        if (view_ticked_when_pressed_) {
+            show_view_again();
+        }
     });
     adjust_start_checkbox = new QCheckBox(app::tr("Adjust stream start time to zero"));
     adjust_start_checkbox->setChecked(true);
