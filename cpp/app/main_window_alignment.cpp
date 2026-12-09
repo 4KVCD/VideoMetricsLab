@@ -38,10 +38,10 @@ double seconds_apart(const VideoInfo& reference, const VideoInfo& video) {
 
 }  // namespace
 
-bool MainWindow::alignment_due(const RowData& row_data) const {
+bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& reference_info, bool align_by_content) {
     // As length_mismatch: not a row compared already, a stand-in, or one with
     // a range of its own; and only where the lengths alone differ.
-    const VideoInfo* reference = rows_.reference() ? &*rows_.reference() : nullptr;
+    const VideoInfo* reference = reference_info ? &*reference_info : nullptr;
     // A lead set by hand in frames says how the two line up already (one the check set comes with a range);
     // a lead typed as a time asks for a check around it, whatever the lengths, as long as no range is set.
     if (reference == nullptr || !row_data.video_info || row_data.media_path || row_data.completed_run ||
@@ -49,9 +49,9 @@ bool MainWindow::alignment_due(const RowData& row_data) const {
         return false;
     }
     if (row_data.options.lead_center(reference->fps)) {
-        return row_data.options.compared_range().whole() || alignment_range_kept(row_data);
+        return row_data.options.compared_range().whole() || alignment_range_kept(row_data, reference->fps);
     }
-    return settings_.align_by_content && !row_data.options.has_lead() &&
+    return align_by_content && !row_data.options.has_lead() &&
            needs_alignment_check(*reference, *row_data.video_info, row_data.options.compared_range(),
                                  row_data.options.resample_test.has_value());
 }
@@ -69,6 +69,91 @@ bool same_crops(const CropChoice& one, const CropChoice& other) {
 
 }  // namespace
 
+AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>& reference,
+                               AlignmentSettings settings, bool run_active) {
+    AlignmentStep step;
+    const double fps = reference ? reference->fps : 0.0;
+    std::optional<RowAlignment>& alignment = row_data.alignment;
+    const bool of_this_reference = alignment && reference && alignment->reference == reference->path;
+    if (alignment && !of_this_reference) {
+        // Of another reference, or none: a check under way is stopped, and the range it set, as it
+        // set it, is that pair's, not this one's.
+        if (alignment_range_kept(row_data, fps)) {
+            row_data.options.set_compared_range(ComparedRange{});
+            row_data.options.source_lead_frames = 0;
+            row_data.options.test_lead_frames = 0;
+            step.cleared = true;
+        }
+        alignment.reset();
+    }
+    if (alignment && !alignment->applied && !same_crops(alignment->crops, row_data.options.crop_choice())) {
+        alignment.reset();  // its black bars changed: checked again as they are cut now
+    }
+    // Checked around another place (a lead typed as a time, changed or cleared, or frames typed for it):
+    // the range it set goes with it, and it is checked again where asked. The leads are the field's as
+    // edited (apply_field): a new time clears them for lining up to find; frames typed stay.
+    const std::optional<long long> center = reference ? row_data.options.lead_center(reference->fps) : std::nullopt;
+    if (alignment && alignment->center != center) {
+        if (alignment_range_set(row_data, fps)) {
+            row_data.options.set_compared_range(ComparedRange{});
+            step.cleared = true;
+        }
+        alignment.reset();
+    }
+    // Checked, or being, with whole reads as they were: checked again as they are now (a pair that
+    // needed them lined up once they are on; a check under way that may read whole videos stopped).
+    // So is one not searched for in the whole reference for want of them (whole_search_off), once they
+    // are on.
+    if (alignment && alignment->whole_reads != settings.whole_video &&
+        (alignment->state == RowAlignment::State::needs_whole_read ||
+         alignment->state == RowAlignment::State::checking ||
+         (alignment->state == RowAlignment::State::done && alignment->found &&
+          alignment->found->whole_search_off))) {
+        alignment.reset();
+    }
+    if (!alignment_due(row_data, reference, settings.by_content)) {
+        // Its range set by hand, the setting turned off...: no longer asked. One put off for a run too,
+        // else it says "checking" for good.
+        if (alignment && (alignment->state == RowAlignment::State::checking ||
+                          alignment->state == RowAlignment::State::needs_whole_read ||
+                          (alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run))) {
+            alignment.reset();
+        }
+        return step;
+    }
+    if (run_active) {
+        // Nothing starts or changes a row during a run, nor takes the CPU from it: a check under way
+        // waits for the run's end, and what one found is applied then.
+        if (alignment && alignment->state == RowAlignment::State::checking) {
+            alignment->state = RowAlignment::State::stopped;
+            alignment->waiting_for_run = true;
+            alignment->stopper.reset();  // cancels it
+        }
+        return step;
+    }
+    if (alignment && alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run) {
+        alignment.reset();
+    }
+    if (!alignment) {
+        step.start = true;
+    } else if (alignment->state == RowAlignment::State::done && alignment->found->common && !alignment->applied) {
+        step.apply = true;
+    }
+    return step;
+}
+
+bool MainWindow::alignment_due(const RowData& row_data) const {
+    return app::alignment_due(row_data, rows_.reference(), settings_.align_by_content);
+}
+
+bool MainWindow::alignment_range_set(const RowData& row_data) const {
+    return app::alignment_range_set(row_data, rows_.reference() ? rows_.reference()->fps : 0.0);
+}
+
+bool MainWindow::alignment_range_kept(const RowData& row_data) const {
+    return app::alignment_range_kept(row_data, rows_.reference() ? rows_.reference()->fps : 0.0);
+}
+
 void MainWindow::start_alignment_checks() {
     if (closing_) {
         // The window is going (closeEvent, ~MainWindow): no check starts, nor one put off for a run
@@ -84,80 +169,21 @@ void MainWindow::start_alignment_checks() {
     };
     const auto under_way_before = checks_under_way();
     for (const std::shared_ptr<RowData>& row_data : rows_) {
-        std::optional<RowAlignment>& alignment = row_data->alignment;
-        const bool of_this_reference =
-            alignment && rows_.reference() && alignment->reference == rows_.reference()->path;
-        if (alignment && !of_this_reference) {
-            // Of another reference, or none: a check under way is stopped, and the range it set, as it
-            // set it, is that pair's, not this one's.
-            if (alignment_range_kept(*row_data)) {
-                row_data->options.set_compared_range(ComparedRange{});
-                row_data->options.source_lead_frames = 0;
-                row_data->options.test_lead_frames = 0;
-                if (const std::optional<int> at = row_index_of(row_data.get())) {
-                    cleared.push_back(*at);
-                }
-            }
-            alignment.reset();
-        }
-        if (alignment && !alignment->applied && !same_crops(alignment->crops, row_data->options.crop_choice())) {
-            alignment.reset();  // its black bars changed: checked again as they are cut now
-        }
-        // Checked around another place (a lead typed as a time, changed or cleared, or frames typed for it):
-        // the range it set goes with it, and it is checked again where asked. The leads are the field's as
-        // edited (apply_field): a new time clears them for lining up to find; frames typed stay.
-        const std::optional<long long> center =
-            rows_.reference() ? row_data->options.lead_center(rows_.reference()->fps) : std::nullopt;
-        if (alignment && alignment->center != center) {
-            if (alignment_range_set(*row_data)) {
-                row_data->options.set_compared_range(ComparedRange{});
-                if (const std::optional<int> at = row_index_of(row_data.get())) {
-                    cleared.push_back(*at);
-                }
-            }
-            alignment.reset();
-        }
-        // Checked, or being, with whole reads as they were: checked again as they are now (a pair that
-        // needed them lined up once they are on; a check under way that may read whole videos stopped).
-        // So is one not searched for in the whole reference for want of them (whole_search_off), once they
-        // are on.
-        if (alignment && alignment->whole_reads != settings_.align_whole_video &&
-            (alignment->state == RowAlignment::State::needs_whole_read ||
-             alignment->state == RowAlignment::State::checking ||
-             (alignment->state == RowAlignment::State::done && alignment->found &&
-              alignment->found->whole_search_off))) {
-            alignment.reset();
-        }
-        if (!alignment_due(*row_data)) {
-            // Its range set by hand, the setting turned off...: no longer asked. One put off for a run too,
-            // else it says "checking" for good.
-            if (alignment && (alignment->state == RowAlignment::State::checking ||
-                              alignment->state == RowAlignment::State::needs_whole_read ||
-                              (alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run))) {
-                alignment.reset();
-            }
-            continue;
-        }
-        if (run_active_) {
-            // Nothing starts or changes a row during a run, nor takes the CPU from it: a check under way
-            // waits for the run's end, and what one found is applied then.
-            if (alignment && alignment->state == RowAlignment::State::checking) {
-                alignment->state = RowAlignment::State::stopped;
-                alignment->waiting_for_run = true;
-                alignment->stopper.reset();  // cancels it
-            }
-            continue;
-        }
-        if (alignment && alignment->state == RowAlignment::State::stopped && alignment->waiting_for_run) {
-            alignment.reset();
-        }
-        if (!alignment) {
-            start_alignment_check(row_data);
-        } else if (alignment->state == RowAlignment::State::done && alignment->found->common && !alignment->applied) {
+        const AlignmentStep step = settle_alignment(
+            *row_data, rows_.reference(), {settings_.align_by_content, settings_.align_whole_video}, run_active_);
+        if (step.cleared) {
             if (const std::optional<int> at = row_index_of(row_data.get())) {
-                alignment->applied = alignment->found->common;
-                alignment->applied_leads = alignment->found->leads;
-                to_apply.emplace_back(*at, *alignment->found->common, alignment->found->leads);
+                cleared.push_back(*at);
+            }
+        }
+        if (step.start) {
+            start_alignment_check(row_data);
+        } else if (step.apply) {
+            if (const std::optional<int> at = row_index_of(row_data.get())) {
+                RowAlignment& alignment = *row_data->alignment;
+                alignment.applied = alignment.found->common;
+                alignment.applied_leads = alignment.found->leads;
+                to_apply.emplace_back(*at, *alignment.found->common, alignment.found->leads);
             }
         }
     }
@@ -282,25 +308,23 @@ void MainWindow::apply_common_length(int row, const ComparedRange& range, const 
     refresh_length_note();
 }
 
-bool MainWindow::alignment_range_set(const RowData& row_data) const {
+bool alignment_range_set(const RowData& row_data, double fps) {
     // The range alone, whatever the leads now say: in either unit, the one the check set.
     const std::optional<ComparedRange>& applied = row_data.alignment ? row_data.alignment->applied : std::nullopt;
     if (!applied) {
         return false;
     }
-    const double fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     const std::optional<ComparedRange> now = range_in_unit(row_data.options.compared_range(), true, fps);
     const std::optional<ComparedRange> set = range_in_unit(*applied, true, fps);
     return now && set && *now == *set;
 }
 
-bool MainWindow::alignment_range_kept(const RowData& row_data) const {
+bool alignment_range_kept(const RowData& row_data, double fps) {
     // The same frames in either unit: switched to Time, the range is still the one the check set.
     const std::optional<ComparedRange>& applied = row_data.alignment ? row_data.alignment->applied : std::nullopt;
     if (!applied) {
         return false;
     }
-    const double fps = rows_.reference() ? rows_.reference()->fps : 0.0;
     const std::optional<ComparedRange> now = range_in_unit(row_data.options.compared_range(), true, fps);
     const std::optional<ComparedRange> set = range_in_unit(*applied, true, fps);
     const AlignmentLeads& leads = row_data.alignment->applied_leads;

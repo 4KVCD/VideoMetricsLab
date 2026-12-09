@@ -187,6 +187,41 @@ const std::vector<MetricColumn>& metric_columns();
 // The metric column at `column`, or nothing for another column.
 const MetricColumn* metric_column_of(int column);
 
+// Lining up by content's rules for one row (main_window_alignment.cpp),
+// against the reference chosen (none: nothing chosen).
+// Whether `row_data`'s range is still the one its alignment check set, in
+// either unit (frames at `fps`, the reference's): alignment_range_set the
+// range alone, alignment_range_kept its leads too.
+bool alignment_range_set(const RowData& row_data, double fps);
+bool alignment_range_kept(const RowData& row_data, double fps);
+// Whether the row's pair is to be checked: its length alone differs from the
+// reference's (with Settings' align_by_content), or a lead typed as a time
+// asks for a check around it.
+bool alignment_due(const RowData& row_data, const std::optional<VideoInfo>& reference, bool align_by_content);
+// Settings' align_by_content and align_whole_video.
+struct AlignmentSettings {
+    bool by_content = true;
+    bool whole_video = true;
+};
+// What start_alignment_checks does for one row, as settle_alignment says.
+struct AlignmentStep {
+    bool cleared = false;  // the range a check set taken away: of another reference, or around another place
+    bool start = false;    // a check to start
+    bool apply = false;    // the common length found, to apply as the row's range
+};
+// The row's check brought in line with the reference and settings now: one
+// of another reference, other black bars, another place or other whole reads
+// forgotten; one no longer due dropped; during a run (`run_active`), one
+// under way put off until its end. Says what is left to do.
+AlignmentStep settle_alignment(RowData& row_data, const std::optional<VideoInfo>& reference,
+                               AlignmentSettings settings, bool run_active);
+
+// The rows in the order `list` lists them (`row_of`: a path's row, as the
+// window finds it), each once, then the rows it does not list in their order.
+std::vector<int> listed_order(const ComparisonList& list,
+                              const std::function<std::optional<int>(const std::filesystem::path&)>& row_of,
+                              int row_count);
+
 // The window's tabs.
 enum Tab : int {
     tab_videos,
@@ -263,6 +298,24 @@ private:
 
     // ------------------------------------------------------------ the window
     void build_ui();
+    // build_ui's parts, in the order it calls them: the FFmpeg banner's row
+    // and the status line, laid out in `root`, then each tab's page.
+    void build_banner_row(QVBoxLayout* root);
+    void build_status_row(QVBoxLayout* root);
+    void build_videos_tab();
+    void build_graph_tab();
+    void build_worst_frames_tab();
+    void build_video_compare_tab();
+    void build_bitrate_tab();
+    void build_bd_rate_tab();
+    void build_saved_results_tab();
+    void build_settings_tab();
+    // Settings' Export folder, read at each export: every save dialog starts there.
+    std::function<std::string()> export_dir_setting() const;
+    // The constructor's parts: the settings that decide the session, in the
+    // log; and the window's place and size as Settings remember them.
+    void log_settings() const;
+    bool restore_geometry();
     QWidget* build_files_panel();
     // The Videos table's columns at least as wide as their headings.
     void fit_table_columns();
@@ -287,6 +340,17 @@ private:
     void theme_changed();
     void apply_theme_colours();
     void close_when_idle();
+    // closeEvent's steps. Whether the close goes on: false where a run was
+    // to be stopped and the user kept it running.
+    bool ask_close_during_run(QCloseEvent* event);
+    // The first close: the window's work told to stop.
+    void start_closing();
+    // Whether the close is held (the event ignored) for work, a write or a
+    // notification still to end; the window closes itself once they have.
+    bool hold_close(QCloseEvent* event);
+    // The window's place and size and the videos, kept where Settings ask.
+    void remember_on_close();
+    void restart_if_asked();
     // Whether work the window started off its thread is still to end.
     bool working() const;
     void store_open_videos();
@@ -747,6 +811,9 @@ private:
 
     // ------------------------ comparison files (main_window_comparison_file.cpp)
     void on_save_comparison();
+    // The rows as a comparison list, with the metrics shown ticked, its
+    // paths absolute: what Save comparison writes.
+    ComparisonList list_of_rows() const;
     void on_open_comparison();
     void open_comparison(const std::filesystem::path& file);
     // Shows the metrics `list` asks for that Add/remove metrics hides, and
@@ -760,6 +827,9 @@ private:
     // -------------------------------------- saved runs (main_window_run_files.cpp)
     void on_load_saved_run();
     void load_saved_run(const std::filesystem::path& path);
+    // The row of `path` that an imported run replaces removed, and its line
+    // from Metric Graphs.
+    void remove_replaced_row(const std::filesystem::path& path);
     void adopt_source_from_run(const ComparisonResult& result);
     void read_details_of_loaded_run(const ComparisonResult& result);
     void take_read_details_of_file(const Probed& probed);

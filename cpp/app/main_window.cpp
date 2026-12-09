@@ -252,63 +252,8 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     // come from them, so they must be applied before the tool check or any
     // row is added.
     set_metric_order(settings_.metric_order);  // before any list of metrics is made
-    logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
-                ", VVC decoded on the " +
-                (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + ", VMAF v0.6.1 and NEG on " +
-                (settings_.default_vmaf_on_gpu ? "GPU" : "CPU") + ", CAMBI on " +
-                (settings_.default_cambi_on_gpu ? "GPU" : "CPU") + ", CIEDE2000 on " +
-                (settings_.default_ciede2000_on_gpu ? "GPU" : "CPU") + ", MS-SSIM on " +
-                (settings_.default_ms_ssim_on_gpu ? "GPU" : "CPU") + ", GPU metrics " +
-                (settings_.more_gpu_metrics_at_once ? "twice as many at once" : "as many at once as fit a typical GPU") +
-                " with " +
-                std::string(vship_build_label(default_vship_build(settings_.default_vship_build))) +
-                ", saved results " + (settings_.use_cache ? "reused" : "not reused") + " (" +
-                (settings_.cache_dir.empty() ? std::string("default folder") : settings_.cache_dir) + ")");
-    // Where it was closed, maximized if it was (shown so by main's show());
-    // Qt moves it onto a screen still there. The place (its screen and where
-    // on it) and the size (width and height, or maximized) each only if
-    // remembered: `restored` is both, as closed.
-    const bool position = settings_.remember_window_position;
-    const bool size = settings_.remember_window_size;
-    const bool read = (position || size) && !settings_.window_geometry.empty() &&
-                      restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
-    [[maybe_unused]] const bool restored = read && position && size;  // used on Windows only
-    if (read && position && !size) {
-        // Where it was, at the default size for that screen: not maximized,
-        // its corner kept.
-        setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
-        resize(default_window_size(screen()));
-        fit_on_its_screen(*this);  // the default size kept a corner near an edge past it
-        fit_frame_due_ = true;
-    } else if (read && size && !position) {
-        // At its size (maximized if it was), centred in the main screen's room.
-        const Qt::WindowStates state = windowState();
-        setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
-        if (QScreen* room = QGuiApplication::primaryScreen(); room != nullptr) {
-            setScreen(room);
-            move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
-        }
-        fit_on_its_screen(*this);  // a size from a larger screen: its title bar above the top
-        fit_frame_due_ = true;
-        setWindowState(state);
-    }
-    if (!read) {
-        // Before a place was first saved, or if it cannot be read, at the
-        // size it was closed at; where none was ever saved (the settings'
-        // default size), or none is remembered, at the default for the
-        // screen.
-        const Settings defaults;
-        const bool saved_size = size &&
-                                (settings_.window_width != defaults.window_width ||
-                                 settings_.window_height != defaults.window_height);
-        resize(saved_size ? QSize(settings_.window_width, settings_.window_height) : default_window_size(screen()));
-        // Centred in the screen's room. Qt placed the window for its size
-        // before this resize: on a 4K screen at 175 % a 1440x900 window then
-        // ran 312 px past its right edge and 245 px past its bottom (#173).
-        if (const QScreen* room = screen(); room != nullptr) {
-            move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
-        }
-    }
+    log_settings();
+    [[maybe_unused]] const bool restored = restore_geometry();  // used on Windows only
     // Each video's own settings; the Options panel shows and edits the
     // selected rows' settings, and there is no one global setting.
     default_options_ = options_from_settings();
@@ -404,6 +349,69 @@ MainWindow::MainWindow(Settings settings, Session& session, std::future<ToolsSta
     }
 }
 
+void MainWindow::log_settings() const {
+    logger.info(std::string("Settings: GPU decode ") + (settings_.default_gpu_decode ? "on" : "off") +
+                ", VVC decoded on the " +
+                (settings_.vvc_decode_on_gpu ? "GPU" : "CPU") + ", VMAF v0.6.1 and NEG on " +
+                (settings_.default_vmaf_on_gpu ? "GPU" : "CPU") + ", CAMBI on " +
+                (settings_.default_cambi_on_gpu ? "GPU" : "CPU") + ", CIEDE2000 on " +
+                (settings_.default_ciede2000_on_gpu ? "GPU" : "CPU") + ", MS-SSIM on " +
+                (settings_.default_ms_ssim_on_gpu ? "GPU" : "CPU") + ", GPU metrics " +
+                (settings_.more_gpu_metrics_at_once ? "twice as many at once" : "as many at once as fit a typical GPU") +
+                " with " +
+                std::string(vship_build_label(default_vship_build(settings_.default_vship_build))) +
+                ", saved results " + (settings_.use_cache ? "reused" : "not reused") + " (" +
+                (settings_.cache_dir.empty() ? std::string("default folder") : settings_.cache_dir) + ")");
+}
+
+bool MainWindow::restore_geometry() {
+    // Where it was closed, maximized if it was (shown so by main's show());
+    // Qt moves it onto a screen still there. The place (its screen and where
+    // on it) and the size (width and height, or maximized) each only if
+    // remembered. Returns whether both were restored, as closed.
+    const bool position = settings_.remember_window_position;
+    const bool size = settings_.remember_window_size;
+    const bool read = (position || size) && !settings_.window_geometry.empty() &&
+                      restoreGeometry(QByteArray::fromBase64(QByteArray::fromStdString(settings_.window_geometry)));
+    if (read && position && !size) {
+        // Where it was, at the default size for that screen: not maximized,
+        // its corner kept.
+        setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        resize(default_window_size(screen()));
+        fit_on_its_screen(*this);  // the default size kept a corner near an edge past it
+        fit_frame_due_ = true;
+    } else if (read && size && !position) {
+        // At its size (maximized if it was), centred in the main screen's room.
+        const Qt::WindowStates state = windowState();
+        setWindowState(state & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        if (QScreen* room = QGuiApplication::primaryScreen(); room != nullptr) {
+            setScreen(room);
+            move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
+        }
+        fit_on_its_screen(*this);  // a size from a larger screen: its title bar above the top
+        fit_frame_due_ = true;
+        setWindowState(state);
+    }
+    if (!read) {
+        // Before a place was first saved, or if it cannot be read, at the
+        // size it was closed at; where none was ever saved (the settings'
+        // default size), or none is remembered, at the default for the
+        // screen.
+        const Settings defaults;
+        const bool saved_size = size &&
+                                (settings_.window_width != defaults.window_width ||
+                                 settings_.window_height != defaults.window_height);
+        resize(saved_size ? QSize(settings_.window_width, settings_.window_height) : default_window_size(screen()));
+        // Centred in the screen's room. Qt placed the window for its size
+        // before this resize: on a 4K screen at 175 % a 1440x900 window then
+        // ran 312 px past its right edge and 245 px past its bottom (#173).
+        if (const QScreen* room = screen(); room != nullptr) {
+            move(room->availableGeometry().center() - QPoint(width() / 2, height() / 2));
+        }
+    }
+    return read && position && size;
+}
+
 MainWindow::~MainWindow() {
     closing_ = true;  // also when destroyed without a close (closeEvent): nothing new starts from here
     on_vship_probe_finished(nullptr);  // the window is going: a check finishing now has nothing to tell
@@ -497,6 +505,25 @@ bool MainWindow::working() const {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!ask_close_during_run(event)) {
+        return;
+    }
+    // Don't close while background work still writes into the widgets: it
+    // would crash the app and leave the process running. The work is told
+    // to stop (a run ends the programs it started), and the window closes
+    // itself once it has.
+    if (!closing_) {
+        start_closing();
+    }
+    if (hold_close(event)) {
+        return;
+    }
+    remember_on_close();
+    restart_if_asked();
+    QMainWindow::closeEvent(event);
+}
+
+bool MainWindow::ask_close_during_run(QCloseEvent* event) {
     // A run in progress, paused or not, stops when the window closes: asked
     // first, unless told not to. Not while Windows ends the session, which
     // a question would hold up.
@@ -504,62 +531,63 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         const std::optional<CloseAnswer> answer = dialogs_.ask_close_during_run();
         if (!answer) {
             event->ignore();  // Keep running
-            return;
+            return false;
         }
         if (answer->dont_ask_again) {
             settings_.confirm_close_during_run = false;
             settings_changed();
         }
     }
-    // Don't close while background work still writes into the widgets: it
-    // would crash the app and leave the process running. The work is told
-    // to stop (a run ends the programs it started), and the window closes
-    // itself once it has.
-    if (!closing_) {
-        closing_ = true;
-        close_clock_.start();
-        // With no run to stop, what is left is the app's own work winding
-        // down (Video Compare's decoders ending, reads stopping), which has
-        // nothing to show: Video Compare's picture went black below, then
-        // "Finishing up" held the window a moment, on every close with a
-        // video shown there. Invisible at once instead, before the picture
-        // is cleared; seen again only for a hold the user is told about.
-        closing_unseen_ = run_ == nullptr;
-        closing_since_ = clock_();
-        if (closing_unseen_) {
-            setWindowOpacity(0.0);
-        }
-        // Before the cancels below: saving it can start a saved-score lookup
-        // (on_default_settings_changed), which stop_background_reads ends.
-        // Settings is built only when its tab is first opened: with it never
-        // opened there is no edit to save.
-        if (settings_panel_ != nullptr) {
-            settings_panel_->save_pending_edit();
-        }
-        if (gpu_check_watcher_ != nullptr) {
-            stop_waiting_for_gpu_checks();  // a run asked for is not started now
-        }
-        if (run_waits_for_saved_scores_) {
-            stop_waiting_for_saved_scores();
-        }
-        if (run_waits_for_reads_) {
-            stop_waiting_for_reads();
-        }
-        frame_compare_panel_->cancel();
-        bitrate_panel_->cancel();
-        // An export waiting for the bitrate the Bitrate tab was reading is
-        // written now, without the bitrate not read, rather than lost: the
-        // user was told it would be written (ExportQueue::queue), and the
-        // writes are waited for below.
-        export_queue_->write_ready(true);
-        stream_records_->set_reporting({}, {});  // nothing more for the window
-        stream_records_->stop();                 // a test stream being read is recorded at its next save
-        cancel_stream_check();
-        stop_background_reads();
-        if (run_ != nullptr) {
-            run_->cancel();
-        }
+    return true;
+}
+
+void MainWindow::start_closing() {
+    closing_ = true;
+    close_clock_.start();
+    // With no run to stop, what is left is the app's own work winding
+    // down (Video Compare's decoders ending, reads stopping), which has
+    // nothing to show: Video Compare's picture went black below, then
+    // "Finishing up" held the window a moment, on every close with a
+    // video shown there. Invisible at once instead, before the picture
+    // is cleared; seen again only for a hold the user is told about.
+    closing_unseen_ = run_ == nullptr;
+    closing_since_ = clock_();
+    if (closing_unseen_) {
+        setWindowOpacity(0.0);
     }
+    // Before the cancels below: saving it can start a saved-score lookup
+    // (on_default_settings_changed), which stop_background_reads ends.
+    // Settings is built only when its tab is first opened: with it never
+    // opened there is no edit to save.
+    if (settings_panel_ != nullptr) {
+        settings_panel_->save_pending_edit();
+    }
+    if (gpu_check_watcher_ != nullptr) {
+        stop_waiting_for_gpu_checks();  // a run asked for is not started now
+    }
+    if (run_waits_for_saved_scores_) {
+        stop_waiting_for_saved_scores();
+    }
+    if (run_waits_for_reads_) {
+        stop_waiting_for_reads();
+    }
+    frame_compare_panel_->cancel();
+    bitrate_panel_->cancel();
+    // An export waiting for the bitrate the Bitrate tab was reading is
+    // written now, without the bitrate not read, rather than lost: the
+    // user was told it would be written (ExportQueue::queue), and the
+    // writes are waited for below.
+    export_queue_->write_ready(true);
+    stream_records_->set_reporting({}, {});  // nothing more for the window
+    stream_records_->stop();                 // a test stream being read is recorded at its next save
+    cancel_stream_check();
+    stop_background_reads();
+    if (run_ != nullptr) {
+        run_->cancel();
+    }
+}
+
+bool MainWindow::hold_close(QCloseEvent* event) {
     // Nor during a write of saved scores or a saved run, which closing would
     // lose, or of a graph's export, which it would cut short: every one of
     // them is on the Session's queue.
@@ -589,7 +617,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (closing_unseen_ && busy) {
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
         event->ignore();
-        return;
+        return true;
     }
     if (busy || notifying) {
         // Held on the status line, where the run would put its counts.
@@ -599,8 +627,12 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         show_status(run_hold_message_);
         QTimer::singleShot(200, this, [this] { close_when_idle(); });
         event->ignore();
-        return;
+        return true;
     }
+    return false;
+}
+
+void MainWindow::remember_on_close() {
     // Remember the window's place and size and the videos, if asked to. The
     // size kept beside the place is the window's when not maximized, which an
     // older version reopens at. Both are kept where either is remembered: the
@@ -625,13 +657,15 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
         save_settings_file();  // a failure goes unsaid: the window is closing
     }
+}
+
+void MainWindow::restart_if_asked() {
     if (restart_on_close_) {
         // Restart now, asked for (offer_restart): the app again, as it was
         // started (the portable launcher's profile is in the environment it
         // inherits), now that this one has saved everything.
         QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
     }
-    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::offer_restart(const QString& what) {
@@ -889,6 +923,37 @@ void MainWindow::build_ui() {
     setCentralWidget(central);
     auto* root = new QVBoxLayout(central);
 
+    build_banner_row(root);
+
+    // Tabs, not separate windows. Each tab but Video Compare scrolls when the
+    // window is too small for it (ScrollingPage).
+    tabs_ = new QuietTabWidget;
+    root->addWidget(tabs_, 1);
+
+    build_status_row(root);
+    build_videos_tab();
+    build_graph_tab();
+    build_worst_frames_tab();
+    build_video_compare_tab();
+    build_bitrate_tab();
+    build_bd_rate_tab();
+    build_saved_results_tab();
+    build_settings_tab();
+    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
+    build_tab_corner();
+    make_title_buttons();
+    put_tab_order_ends();
+    // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
+    // once. Left to Qt, the window's first control took it, VML Modern's
+    // title bar progress button, outside the tabs: Ctrl+Tab did nothing
+    // until a Tab or a click moved it. Taken when the window is first shown.
+    tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
+    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
+    add_shortcuts();
+    add_dev_tools();
+}
+
+void MainWindow::build_banner_row(QVBoxLayout* root) {
     // The FFmpeg warning and its button, in one row.
     auto* banner_row = new QHBoxLayout;
     // The banner a box with the app's warning glyph and the text in it (the
@@ -920,12 +985,9 @@ void MainWindow::build_ui() {
 #endif
     banner_row->addWidget(locate_ffmpeg_button_);
     root->addLayout(banner_row);
+}
 
-    // Tabs, not separate windows. Each tab but Video Compare scrolls when the
-    // window is too small for it (ScrollingPage).
-    tabs_ = new QuietTabWidget;
-    root->addWidget(tabs_, 1);
-
+void MainWindow::build_status_row(QVBoxLayout* root) {
     // The window's one status line, under the tabs and seen from every one
     // (issue #262): what is going on at the left (show_status), what an
     // action did at the right (the indicator). A line too long for it is cut
@@ -945,7 +1007,13 @@ void MainWindow::build_ui() {
     tabs_->tabBar()->setMouseTracking(true);
     tabs_->tabBar()->installEventFilter(this);
 #endif
+}
 
+std::function<std::string()> MainWindow::export_dir_setting() const {
+    return [this] { return settings_.export_dir; };
+}
+
+void MainWindow::build_videos_tab() {
     auto* videos_page = new QWidget;
     auto* videos_layout = new QVBoxLayout(videos_page);
     videos_layout->setContentsMargins(0, 0, 0, 0);
@@ -974,9 +1042,7 @@ void MainWindow::build_ui() {
             [this](int index) { on_scale_direction_combo_changed(index); });
     connect(options_panel_, &OptionsPanel::film_grain_chosen, this, [this](bool with) { on_film_grain_chosen(with); });
     run_cvvdp_dialog_ = [](CvvdpDisplayDialog& dialog) { return dialog.exec(); };
-    // Settings' Export folder, read at each export: every save dialog starts there.
-    const auto export_dir = [this] { return settings_.export_dir; };
-    dialogs_ = standard_dialogs(this, export_dir);
+    dialogs_ = standard_dialogs(this, export_dir_setting());
     videos_layout->addWidget(options_panel_, 0);
     // Calculate metrics, Pause, Cancel and the run's lines below the page
     // that scrolls, not in it: at the window's least height the page
@@ -987,7 +1053,9 @@ void MainWindow::build_ui() {
     videos_tab_layout->addWidget(new ScrollingPage(videos_page), 1);
     videos_tab_layout->addWidget(build_run_panel(), 0);
     tabs_->addTab(videos_tab, app::tr("Videos"));
+}
 
+void MainWindow::build_graph_tab() {
     video_colors_ = new VideoColors(this);
     // The graphs' lines as Settings > Appearance > Graphs has them, and the
     // looks picked by hand before; picks saved as they are made.
@@ -1006,7 +1074,7 @@ void MainWindow::build_ui() {
         }
     });
     graph_panel_ = new GraphPanel(video_colors_, session_.writes(), hosts_->chart_exports, hosts_->graph);
-    graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir);
+    graph_panel_->dialogs = standard_dialogs(graph_panel_, export_dir_setting());
     graph_panel_->set_preferred_metric(settings_.graph_metric);
     graph_panel_->set_video_name_rule(video_name_rule(settings_));
     graph_panel_->set_readout_style(
@@ -1025,6 +1093,9 @@ void MainWindow::build_ui() {
         }
     });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
+}
+
+void MainWindow::build_worst_frames_tab() {
     // Worst Frames: a video's worst frames and weak segments (issue #24).
     worst_tab_ = new WorstFramesTab(dialogs_, hosts_->chart_exports);
     worst_tab_->set_worst_count(settings_.graph_worst_frames);
@@ -1061,6 +1132,9 @@ void MainWindow::build_ui() {
                 show_in_video_compare(identity, frame, list);
             });
     tabs_->addTab(new ScrollingPage(worst_tab_), app::tr("Worst Frames"));
+}
+
+void MainWindow::build_video_compare_tab() {
     frame_compare_panel_ =
         new FrameComparePanel(preview_color_mode_from(settings_.frame_preview_color_mode),
                               settings_.compare_decoded_videos, session_.work(), hosts_->frame_compare);
@@ -1105,9 +1179,12 @@ void MainWindow::build_ui() {
     connect(frame_compare_panel_, &FrameComparePanel::still_failed, this,
             [this](const QString& error) { exports_->report({{}, tr_message(error), tr_message(error)}); });
     tabs_->addTab(frame_compare_panel_, app::tr("Video Compare"));
+}
+
+void MainWindow::build_bitrate_tab() {
     // Its own list of videos: a finished run adds its own (on_job_finished).
     bitrate_panel_ = new BitratePanel(video_colors_, session_.work(), hosts_->chart_exports, hosts_->bitrate);
-    bitrate_panel_->dialogs = standard_dialogs(bitrate_panel_, export_dir);
+    bitrate_panel_->dialogs = standard_dialogs(bitrate_panel_, export_dir_setting());
     // The graphs' colours as Settings' Exported graphs say at each write.
     export_queue_ = new ExportQueue({
         .parent = this,
@@ -1128,6 +1205,9 @@ void MainWindow::build_ui() {
     connect(graph_panel_, &GraphPanel::video_compare_requested, this,
             [this](const std::string& identity, int frame) { show_in_video_compare(identity, frame, {}); });
     tabs_->addTab(new ScrollingPage(bitrate_panel_), app::tr("Bitrate Viewer"));
+}
+
+void MainWindow::build_bd_rate_tab() {
     // Its encodes from the runs Metric Graphs lists, brought up to date first.
     bd_rate_panel_ = new BdRatePanel(
         [this] {
@@ -1135,10 +1215,13 @@ void MainWindow::build_ui() {
             return graph_panel_->runs();
         },
         hosts_->chart_exports);
-    bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir);
+    bd_rate_panel_->dialogs = standard_dialogs(bd_rate_panel_, export_dir_setting());
     // Its Add videos greyed or not as runs finish or go, the tab open.
     connect(graph_panel_, &GraphPanel::lines_changed, bd_rate_panel_, &BdRatePanel::scored_videos_changed);
     tabs_->addTab(new ScrollingPage(bd_rate_panel_), app::tr("BD-rate"));
+}
+
+void MainWindow::build_saved_results_tab() {
     saved_results_panel_ = new SavedResultsPanel(settings_, dialogs_, *file_writes_, hosts_->saved_results);
     connect(saved_results_panel_, &SavedResultsPanel::listed, this, [this] { hosts_->saved_results.forget_videos(); });
     connect(saved_results_panel_, &SavedResultsPanel::open_requested, this,
@@ -1168,24 +1251,15 @@ void MainWindow::build_ui() {
         settings_changed();
     });
     tabs_->addTab(new ScrollingPage(saved_results_panel_), app::tr("Saved Results"));
+}
+
+void MainWindow::build_settings_tab() {
     settings_page_ = new ScrollingPage(new QWidget);  // the panel put in when first wanted (settings_panel())
     tabs_->addTab(settings_page_, app::tr("Settings"));
     connect(saved_results_panel_, &SavedResultsPanel::scores_settings_requested, this, [this] {
         settings_panel().show_saved_results_section();
         tabs_->setCurrentWidget(settings_page_);
     });
-    connect(tabs_, &QTabWidget::currentChanged, this, [this](int index) { on_tab_changed(index); });
-    build_tab_corner();
-    make_title_buttons();
-    put_tab_order_ends();
-    // The focus starts on the tabs, so Ctrl+Tab and the arrows switch them at
-    // once. Left to Qt, the window's first control took it, VML Modern's
-    // title bar progress button, outside the tabs: Ctrl+Tab did nothing
-    // until a Tab or a click moved it. Taken when the window is first shown.
-    tabs_->tabBar()->setFocus(Qt::OtherFocusReason);
-    name_tabs_by(tabs_);  // Go to a tab's actions, named as the tabs are
-    add_shortcuts();
-    add_dev_tools();
 }
 
 void MainWindow::add_shortcuts() {

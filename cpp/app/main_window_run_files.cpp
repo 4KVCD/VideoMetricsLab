@@ -122,7 +122,41 @@ void take_run_options(VmafOptions& options, const ComparisonResult& result) {
     }
 }
 
+// The kind of row a run was made for, taken by the row it is imported
+// into: a resolution test's, another display's (of the row it scored the
+// display for) or a film grain twin's.
+void take_run_kind(RowData& row_data, const ComparisonResult& result) {
+    if (result.resample_target) {
+        row_data.media_path = result.source_info.path;  // what the test decodes
+        // Another display's run of a resolution test: again of its test's row.
+        row_data.cvvdp_display_of = cvvdp_display_variant_parent(result.distorted);
+    } else if (const std::optional<std::filesystem::path> parent = cvvdp_display_variant_parent(result.distorted)) {
+        // Another display's run: again of the row it scored the display for,
+        // a film grain twin's with the twin's choice held.
+        row_data.media_path = result.distorted_info.path;
+        row_data.cvvdp_display_of = *parent;
+        if (film_grain_variant_choice(*parent, result.distorted_info.path)) {
+            row_data.film_grain_twin_of = result.distorted_info.path;
+        }
+    } else if (film_grain_variant_choice(result.distorted, result.distorted_info.path)) {
+        // A film grain twin's run: a twin again, of the video's own row.
+        row_data.media_path = result.distorted_info.path;
+        row_data.film_grain_twin_of = result.distorted_info.path;
+    }
+}
+
 }  // namespace
+
+void MainWindow::remove_replaced_row(const std::filesystem::path& path) {
+    if (const std::optional<int> existing = row_index_of_path(path)) {
+        const RowData& replaced = *rows_[static_cast<std::size_t>(*existing)];
+        if (replaced.completed_run && !graph_panel_->remove_by_identity(replaced.completed_run->graph_identity)) {
+            graph_panel_->remove_by_path(replaced.path);
+        }
+        distorted_table_->removeRow(*existing);
+        rows_.remove(static_cast<std::size_t>(*existing));
+    }
+}
 
 void MainWindow::on_load_saved_run() {
     // Asks for a saved run and loads it into the table.
@@ -164,14 +198,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
                                                                   : !offer_to_take_reference_film_grain(result)) {
         return;
     }
-    if (const std::optional<int> existing = row_index_of_path(result.distorted)) {
-        const RowData& replaced = *rows_[static_cast<std::size_t>(*existing)];
-        if (replaced.completed_run && !graph_panel_->remove_by_identity(replaced.completed_run->graph_identity)) {
-            graph_panel_->remove_by_path(replaced.path);
-        }
-        distorted_table_->removeRow(*existing);
-        rows_.remove(static_cast<std::size_t>(*existing));
-    }
+    remove_replaced_row(result.distorted);
 
     run->label = QString::fromStdString(loaded.second);
     // Metric Graphs' line of the same file, if it is there: replaced, not
@@ -193,23 +220,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
             row_data.cvvdp_automatic = false;  // the run's display, whatever the reference
         }
     }
-    if (result.resample_target) {
-        row_data.media_path = result.source_info.path;  // what the test decodes
-        // Another display's run of a resolution test: again of its test's row.
-        row_data.cvvdp_display_of = cvvdp_display_variant_parent(result.distorted);
-    } else if (const std::optional<std::filesystem::path> parent = cvvdp_display_variant_parent(result.distorted)) {
-        // Another display's run: again of the row it scored the display for,
-        // a film grain twin's with the twin's choice held.
-        row_data.media_path = result.distorted_info.path;
-        row_data.cvvdp_display_of = *parent;
-        if (film_grain_variant_choice(*parent, result.distorted_info.path)) {
-            row_data.film_grain_twin_of = result.distorted_info.path;
-        }
-    } else if (film_grain_variant_choice(result.distorted, result.distorted_info.path)) {
-        // A film grain twin's run: a twin again, of the video's own row.
-        row_data.media_path = result.distorted_info.path;
-        row_data.film_grain_twin_of = result.distorted_info.path;
-    }
+    take_run_kind(row_data, result);
     distorted_table_->item(row, col_check)->setCheckState(Qt::Unchecked);
     if (result.resample_target) {
         // As one added or found in the saved scores: what the test scales the

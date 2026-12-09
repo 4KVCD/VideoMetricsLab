@@ -68,7 +68,59 @@ QString replace_question(bool has_reference, long long videos) {
     return {};
 }
 
+// The metrics `list` asks for that `hidden` hides: a plane asks for its
+// metric.
+std::set<std::string> asked_hidden(const ComparisonList& list, const std::set<std::string>& hidden) {
+    std::set<std::string> asked;
+    for (const ComparisonEntry& entry : list.entries) {
+        for (const std::string& key : entry.metrics) {
+            const MetricDefinition& metric = metric_definition(key);
+            if (std::string metric_key = metric.is_plane() ? std::string(metric.plane_of) : key;
+                hidden.contains(metric_key)) {
+                asked.insert(std::move(metric_key));
+            }
+        }
+    }
+    return asked;
+}
+
 }  // namespace
+
+std::vector<int> listed_order(const ComparisonList& list,
+                              const std::function<std::optional<int>(const std::filesystem::path&)>& row_of,
+                              int row_count) {
+    std::vector<int> order;
+    std::vector<bool> placed(static_cast<std::size_t>(row_count), false);
+    for (const ComparisonEntry& entry : list.entries) {
+        if (const std::optional<int> row = row_of(entry.path); row && !placed[static_cast<std::size_t>(*row)]) {
+            order.push_back(*row);
+            placed[static_cast<std::size_t>(*row)] = true;
+        }
+    }
+    for (int row = 0; row < row_count; ++row) {
+        if (!placed[static_cast<std::size_t>(row)]) {
+            order.push_back(row);
+        }
+    }
+    return order;
+}
+
+ComparisonList MainWindow::list_of_rows() const {
+    ComparisonList list;
+    list.reference = rows_.reference()->path;
+    list.reference_film_grain = rows_.reference()->with_film_grain;
+    for (const std::shared_ptr<RowData>& row_data : rows_) {
+        ComparisonEntry entry = entry_of(*row_data);
+        // Not a hidden metric's tick, which the row keeps for when it is
+        // shown again: the command line would calculate it, though the
+        // window does not (the Specialized metrics are ticked and hidden at
+        // first).
+        std::erase_if(entry.metrics, [this](const std::string& key) { return !metric_shown(key); });
+        list.entries.push_back(std::move(entry));
+    }
+    make_paths_absolute(list);
+    return list;
+}
 
 void MainWindow::on_save_comparison() {
     if (!rows_.reference() || rows_.empty()) {
@@ -84,19 +136,7 @@ void MainWindow::on_save_comparison() {
                                 "with it."));
         return;
     }
-    ComparisonList list;
-    list.reference = rows_.reference()->path;
-    list.reference_film_grain = rows_.reference()->with_film_grain;
-    for (const std::shared_ptr<RowData>& row_data : rows_) {
-        ComparisonEntry entry = entry_of(*row_data);
-        // Not a hidden metric's tick, which the row keeps for when it is
-        // shown again: the command line would calculate it, though the
-        // window does not (the Specialized metrics are ticked and hidden at
-        // first).
-        std::erase_if(entry.metrics, [this](const std::string& key) { return !metric_shown(key); });
-        list.entries.push_back(std::move(entry));
-    }
-    make_paths_absolute(list);
+    ComparisonList list = list_of_rows();
     LeftOutOfList left_out;
     try {
         left_out = prepare_list_for_saving(list);
@@ -215,13 +255,7 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
     // window would quietly not calculate it, where `vml-cli compare --list`
     // does. Planes follow their metric and Settings' Y, U and V choice; a
     // plane the file asks for asks for its metric.
-    std::set<std::string> asked;
-    for (const ComparisonEntry& entry : list.entries) {
-        for (const std::string& key : entry.metrics) {
-            const MetricDefinition& metric = metric_definition(key);
-            asked.insert(metric.is_plane() ? std::string(metric.plane_of) : key);
-        }
-    }
+    const std::set<std::string> asked = asked_hidden(list, hidden_metrics_);
     std::set<std::string> shown;
     for (const MetricColumn& item : metric_columns()) {
         if (!metric_definition(item.key).is_plane() && !hidden_metrics_.contains(item.key)) {
@@ -230,7 +264,7 @@ void MainWindow::show_metrics_of(const ComparisonList& list) {
     }
     QStringList names;
     for (const MetricColumn& item : metric_columns()) {  // named in the window's order
-        if (asked.contains(item.key) && hidden_metrics_.contains(item.key)) {
+        if (asked.contains(item.key)) {
             shown.insert(item.key);
             names << qt_text(metric_definition(item.key).label);
         }
@@ -278,21 +312,9 @@ void MainWindow::add_listed_variants() {
         }
         add_companion_row(*row, entry);
     }
-    std::vector<int> order;
-    std::vector<bool> placed(rows_.size(), false);
-    for (const ComparisonEntry& entry : opening.list.entries) {
-        if (const std::optional<int> row = row_index_of_path(entry.path);
-            row && !placed[static_cast<std::size_t>(*row)]) {
-            order.push_back(*row);
-            placed[static_cast<std::size_t>(*row)] = true;
-        }
-    }
-    for (int row = 0; row < static_cast<int>(rows_.size()); ++row) {
-        if (!placed[static_cast<std::size_t>(row)]) {
-            order.push_back(row);
-        }
-    }
-    apply_row_order(order);
+    apply_row_order(listed_order(
+        opening.list, [this](const std::filesystem::path& path) { return row_index_of_path(path); },
+        static_cast<int>(rows_.size())));
     if (!opening.not_added.empty()) {
         dialogs_.inform(app::tr("Opened without some videos"),
                         app::tr("Not added, as their video could not be read or is listed twice:") + "\n" +

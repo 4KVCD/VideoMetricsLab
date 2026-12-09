@@ -944,4 +944,82 @@ TEST_F(CantStartTest, ASettingsEditKeepsTheOptionsChosenForNewRows) {
     default_options() = defaults;
 }
 
+
+// lining up by content's rule for one row (settle_alignment), without a
+// window: a pair whose lengths alone differ, and its reference.
+namespace {
+
+VideoInfo alignment_video(const char* path, double seconds) {
+    VideoInfo info;
+    info.path = path;
+    info.width = 640;
+    info.height = 360;
+    info.fps = info.nominal_fps = info.average_fps = 24;
+    info.duration = seconds;
+    info.codec_name = "h264";
+    info.format_name = "matroska,webm";
+    return info;
+}
+
+}  // namespace
+
+// A check under way when a run starts waits for the run's end, and starts
+// again once it has ended.
+TEST(SettleAlignment, ACheckUnderWayWaitsForARun) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/reference.mkv", 10);
+    RowData row;
+    row.path = "C:/clips/longer.mkv";
+    row.video_info = alignment_video("C:/clips/longer.mkv", 12);
+    row.alignment.emplace();
+    row.alignment->reference = reference->path;
+    row.alignment->crops = row.options.crop_choice();
+    const AlignmentStep during = settle_alignment(row, reference, {}, true);
+    EXPECT_FALSE(during.start || during.apply || during.cleared);
+    ASSERT_TRUE(row.alignment.has_value());
+    EXPECT_EQ(row.alignment->state, RowAlignment::State::stopped);
+    EXPECT_TRUE(row.alignment->waiting_for_run);
+    const AlignmentStep after = settle_alignment(row, reference, {}, false);
+    EXPECT_TRUE(after.start) << "the check put off for the run starts again once it ends";
+    EXPECT_FALSE(row.alignment.has_value());
+}
+
+// Another reference chosen: the range and leads the check set for the old
+// one are taken away, and the pair is checked against the new one.
+TEST(SettleAlignment, AnotherReferenceClearsTheRangeItsCheckSet) {
+    const std::optional<VideoInfo> reference = alignment_video("C:/clips/new.mkv", 10);
+    RowData row;
+    row.path = "C:/clips/longer.mkv";
+    row.video_info = alignment_video("C:/clips/longer.mkv", 12);
+    const ComparedRange range{.start = 0, .end = 240, .in_frames = true};
+    row.options.set_compared_range(range);
+    row.options.test_lead_frames = 48;
+    row.alignment.emplace();
+    row.alignment->state = RowAlignment::State::done;
+    row.alignment->reference = "C:/clips/old.mkv";
+    row.alignment->applied = range;
+    row.alignment->applied_leads = {.source = 0, .test = 48};
+    const AlignmentStep step = settle_alignment(row, reference, {}, false);
+    EXPECT_TRUE(step.cleared);
+    EXPECT_TRUE(row.options.compared_range().whole());
+    EXPECT_EQ(row.options.test_lead_frames, 0);
+    EXPECT_TRUE(step.start) << "checked again against the new reference";
+}
+
+// A comparison file's order: its rows as it lists them, a row listed twice
+// once, then the rows it does not list.
+TEST(ListedOrder, TheListsOrderThenTheRest) {
+    ComparisonList list;
+    for (const char* path : {"c", "a", "c", "gone"}) {
+        ComparisonEntry entry;
+        entry.path = path;
+        list.entries.push_back(entry);
+    }
+    const std::vector<std::string> rows{"a", "b", "c", "d"};
+    const auto row_of = [&rows](const std::filesystem::path& path) -> std::optional<int> {
+        const auto found = std::ranges::find(rows, path.string());
+        return found == rows.end() ? std::nullopt : std::optional<int>(static_cast<int>(found - rows.begin()));
+    };
+    EXPECT_EQ(listed_order(list, row_of, 4), (std::vector<int>{2, 0, 1, 3}));
+}
+
 }  // namespace vml::app
