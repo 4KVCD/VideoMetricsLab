@@ -2387,7 +2387,7 @@ using Comparisons = std::vector<std::unique_ptr<Comparison>>;
 class ComparisonReads {
 public:
     ComparisonReads(VideoReader& reader, const Comparisons& comparisons, const CompareArguments& arguments,
-                    const Settings& settings, const ToolsStatus& tools)
+                    const Settings& settings, const ToolPaths& tools)
         // --list: each entry holds its own choice (and the list the reference's)
         : grain_(arguments.list ? std::nullopt : film_grain_choice(arguments, settings)) {
         std::vector<std::filesystem::path> paths;
@@ -2407,8 +2407,11 @@ public:
             }
         }
         ReadRules rules;
-        rules.ffprobe = tools.ffprobe.path;
-        rules.ffmpeg = tools.ffmpeg.path;
+        rules.ffprobe = tools.ffprobe;
+        rules.ffmpeg = tools.ffmpeg;
+        // The command waits for every video's facts before its run: a rate's sample read with the rest is one wave
+        // of ffprobes, not two.
+        rules.rate_sample_now = true;
         rules.fps = arguments.fps;
         rules.size = arguments.size;
         rules.pix_fmt = arguments.pix_fmt;
@@ -3273,16 +3276,16 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     SavedScoresUse scores = saved;  // the scores': read as read_scores says
     scores.read = read_scores;
     const std::filesystem::path& cache_folder = saved.folder;
-    const ToolsStatus tools = check_tools(settings);
-    if (!tools.ok()) {
-        print_error(ffmpeg_problem(tools));
-        return exit_usage;
-    }
+    // FFmpeg's and ffprobe's -version, the only way to know they run, are asked while the videos' reads start;
+    // answered before anything else uses them (the GPU checks).
+    const ToolPaths tool_paths = find_tools(settings);
+    std::future<ToolsStatus> checked_tools =
+        std::async(std::launch::async, [tool_paths] { return check_found_tools(tool_paths); });
     // A remuxed or moved reference, and a remuxed test video with
     // --test-remuxes on (or Settings'), keep their saved scores.
     session.recognise_test_remuxes(arguments.test_remuxes ? *arguments.test_remuxes == "on"
                                                           : settings.recognise_test_remuxes);
-    session.use_tools(tools.ffmpeg.path, tools.ffprobe.path);
+    session.use_tools(tool_paths.ffmpeg, tool_paths.ffprobe);
     std::vector<CvvdpDisplayChoice> displays;
     try {
         displays = cvvdp_displays(arguments, settings);
@@ -3342,7 +3345,12 @@ int compare(const CompareArguments& given, const ChosenSettings& chosen, bool gp
     if (arguments.log_file && !start_log_file(python_path(*arguments.log_file), arguments.command_line, *progress)) {
         return exit_usage;
     }
-    ComparisonReads reads(session.videos(), comparisons, arguments, settings, tools);  // started now, taken in order below
+    ComparisonReads reads(session.videos(), comparisons, arguments, settings, tool_paths);  // started now, taken below
+    const ToolsStatus tools = checked_tools.get();
+    if (!tools.ok()) {
+        print_error(ffmpeg_problem(tools));
+        return exit_usage;
+    }
     const StartedGpuChecks gpu_checks = start_gpu_checks(arguments, settings, asked, tools.ffmpeg.path);
     // The first pass's process starts and loads its GPU drivers while the videos are read; ended where saved scores
     // answer every video.

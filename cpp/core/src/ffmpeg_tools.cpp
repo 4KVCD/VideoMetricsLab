@@ -245,10 +245,13 @@ std::vector<std::string> ToolsStatus::problems() const {
 // window as it opens) no longer than the two checked in turn at 15 s did.
 constexpr std::chrono::seconds tool_check_timeout{30};
 
-ToolStatus check_tool(std::string_view name, const Settings& settings) {
+namespace {
+
+// Runs `<path> -version`, the tool `name` found there.
+ToolStatus check_tool_at(std::string_view name, std::string path) {
     ToolStatus status;
     status.name = name;
-    status.path = find_tool(name, settings);
+    status.path = std::move(path);
     platform::ProcessOutput output;
     try {
         output = platform::run_program({status.path, "-version"}, tool_check_timeout);
@@ -274,7 +277,13 @@ ToolStatus check_tool(std::string_view name, const Settings& settings) {
     return status;
 }
 
-ToolsStatus check_tools(const Settings& settings) {
+}  // namespace
+
+ToolStatus check_tool(std::string_view name, const Settings& settings) {
+    return check_tool_at(name, find_tool(name, settings));
+}
+
+ToolPaths find_tools(const Settings& settings) {
     // Looked for afresh: a check follows a change of the tools (Settings'
     // folder, a tool installed or pointed at).
     {
@@ -282,13 +291,19 @@ ToolsStatus check_tools(const Settings& settings) {
         const std::scoped_lock lock(found.mutex);
         found.paths.clear();
     }
+    return {find_tool("ffmpeg", settings), find_tool("ffprobe", settings)};
+}
+
+ToolsStatus check_found_tools(const ToolPaths& paths) {
     // Both at once: the window waits for them as it opens, and each may take
     // up to tool_check_timeout.
     std::future<ToolStatus> ffprobe =
-        std::async(std::launch::async, [&settings] { return check_tool("ffprobe", settings); });
-    ToolStatus ffmpeg = check_tool("ffmpeg", settings);
+        std::async(std::launch::async, [&paths] { return check_tool_at("ffprobe", paths.ffprobe); });
+    ToolStatus ffmpeg = check_tool_at("ffmpeg", paths.ffmpeg);
     return ToolsStatus{std::move(ffmpeg), ffprobe.get()};
 }
+
+ToolsStatus check_tools(const Settings& settings) { return check_found_tools(find_tools(settings)); }
 
 std::vector<std::string> ffmpeg_command_start(const std::string& ffmpeg, std::initializer_list<std::string> flags) {
     std::vector<std::string> command{ffmpeg, "-nostdin", "-hide_banner"};

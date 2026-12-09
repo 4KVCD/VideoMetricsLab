@@ -64,7 +64,8 @@ VideoInfo read_video(const std::filesystem::path& path, const ReadRules& rules, 
             timestamps_repeat_early(rules.ffprobe, path, [&token] { return token.cancelled(); });
         });
     }
-    VideoInfo info = probe_video(path, rules.ffprobe, cancel, RateSample::later, for_sample, alongside);
+    VideoInfo info = probe_video(path, rules.ffprobe, cancel,
+                                 rules.rate_sample_now ? RateSample::now : RateSample::later, for_sample, alongside);
     if (info.is_raw_stream()) {
         info = rules.fps ? timed_raw_stream(std::move(info), *rules.fps, rules.ffprobe, cancel)
                          : raw_stream_as_found(std::move(info), rules.ffprobe, cancel);
@@ -284,7 +285,9 @@ std::shared_ptr<VideoReads> VideoReader::read(std::vector<std::filesystem::path>
         const std::filesystem::path& path = (*shared_paths)[index];
         slot.stamp = file_stamp(path);
         VideoInfo info = read_video(path, *shared_rules, cancel, &slot.for_sample);
-        slot.wants_sample = shared_rules->scan == StreamScan::every_codec && needs_rate_sample(info);
+        // A sample read with the rest (rate_sample_now) still leaves its rate an estimate: none is asked again.
+        slot.wants_sample = !shared_rules->rate_sample_now && shared_rules->scan == StreamScan::every_codec &&
+                            needs_rate_sample(info);
         return info;
     };
     VideoReads::Sample sample = [slots, shared_rules, shared_paths](

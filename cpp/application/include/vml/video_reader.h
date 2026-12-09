@@ -48,6 +48,10 @@ struct ReadRules {
     // asked beside its other reads, where a run will ask it next (the command
     // line's; the window asks as it adds a row).
     bool timestamps_repeat = false;
+    // Whether a video that states no rate of its own has its rate's packet sample read with its other reads
+    // (RateSample::now), not after them: for a caller that waits for the sample anyway (the command line), which
+    // then waits for one wave of ffprobes instead of two. The same videos are sampled, read alike.
+    bool rate_sample_now = false;
 };
 
 // A raw YUV file (.yuv) read without its picture size, pixel format and frame

@@ -5,11 +5,15 @@
 #include <chrono>
 #include <condition_variable>
 #include <exception>
+#include <future>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <utility>
 
+#include "vml/analysis_request.h"
 #include "vml/app_log.h"
 #include "vml/bd_rate_report.h"
 #include "vml/bitrate_store.h"
@@ -419,18 +423,14 @@ private:
     // (BitrateError: the file away, a share dropped) is tried again.
     std::optional<long long> part_rate(const VideoInfo& test, long long first, long long end,
                                        const CancelToken& cancel) const {
-        const std::string content = test.is_raw_stream() ? std::string() : sampled_file_hash(test.path).value_or("");
-        if (!bitrate_folder_.empty() && read_saved_bitrate_ && !content.empty()) {
-            if (std::optional<SavedBitrate> kept =
-                    load_saved_bitrate(bitrate_folder_, content, test.path, {file_identity(test.path)})) {
-                return part_bit_rate(kept->data, first, end, test.fps).value_or(0);
-            }
+        const std::shared_ptr<const PartStart> start = part_start(test, cancel);
+        if (start->saved) {
+            return part_bit_rate(start->saved->data, first, end, test.fps).value_or(0);
         }
         // Only the part's packets, with a margin, after the first ones (where the first frame is): a run of ten
-        // seconds of a film does not read the whole film. A raw stream, timed by counting its packets, and AV2,
-        // read by the app, are read whole.
-        if (test.fps > 0 && !test.is_raw_stream() && test.codec_name != "av2") {
-            const BitrateData head = analyze_video_bitrate(environment_.ffprobe, test, cancel, {}, "%+#32");
+        // seconds of a film does not read the whole film.
+        if (start->head) {
+            const BitrateData& head = *start->head;
             const double base = first_frame_time(head);
             const std::string to =
                 format_fixed(base + static_cast<double>(end) / test.fps + 2.0, 3);
@@ -456,6 +456,75 @@ private:
         }
         const BitrateData data = analyze_video_bitrate(environment_.ffprobe, test, cancel);
         return part_bit_rate(data, first, end, test.fps).value_or(0);
+    }
+
+    // What part_rate starts from: the test video's packets as the Bitrate Viewer saved them where they are; else,
+    // where it reads only the part's packets, the video's head, its first packets, by which it places the part's
+    // frames (where the first is). A raw stream, timed by counting its packets, and AV2, read by the app, are read
+    // whole: neither.
+    struct PartStart {
+        std::optional<SavedBitrate> saved;
+        std::optional<BitrateData> head;
+    };
+
+    PartStart read_part_start(const VideoInfo& test, const CancelToken& cancel) const {
+        PartStart start;
+        if (!bitrate_folder_.empty() && read_saved_bitrate_ && !test.is_raw_stream()) {
+            if (const std::optional<std::string> content = sampled_file_hash(test.path); content && !content->empty()) {
+                start.saved = load_saved_bitrate(bitrate_folder_, *content, test.path, {file_identity(test.path)});
+            }
+        }
+        if (!start.saved && test.fps > 0 && !test.is_raw_stream() && test.codec_name != "av2") {
+            start.head = analyze_video_bitrate(environment_.ffprobe, test, cancel, {}, "%+#32");
+        }
+        return start;
+    }
+
+    // The test video's PartStart, read as its job started (read_part_start_ahead) where it was and the file has not
+    // changed since, else now.
+    std::shared_ptr<const PartStart> part_start(const VideoInfo& test, const CancelToken& cancel) const {
+        std::shared_future<std::shared_ptr<const PartStart>> ahead;
+        {
+            const std::lock_guard lock(starts_mutex_);
+            if (const auto found = starts_ahead_.find(test.path);
+                found != starts_ahead_.end() && found->second.identity == file_identity(test.path)) {
+                ahead = found->second.start;
+            }
+        }
+        if (ahead.valid()) {
+            if (std::shared_ptr<const PartStart> read = ahead.get()) {
+                return read;
+            }
+        }
+        return std::make_shared<const PartStart>(read_part_start(test, cancel));
+    }
+
+    // Starts reading job `job`'s PartStart as the job starts, beside its scoring, so that its part's rate after it
+    // waits for the part's own read alone: for a job with a range (a run of the whole videos scores no part) whose
+    // part's rate is not saved already. Once a file: the run's other jobs of the same test video share it. What
+    // fails is not kept: part_rate reads it again, and meets the failure itself.
+    void read_part_start_ahead(std::size_t job) {
+        const VmafJob& starting = scheduler_.jobs()[job];
+        if (fake_ != FakeRun::none || (starting.options.range_start == 0 && starting.options.range_end == 0) ||
+            (starting.cached_result && starting.cached_result->scored_bit_rate)) {
+            return;
+        }
+        const VideoInfo& test = starting.distorted_info;
+        std::string identity = file_identity(test.path);
+        const std::lock_guard lock(starts_mutex_);
+        if (const auto found = starts_ahead_.find(test.path);
+            found != starts_ahead_.end() && found->second.identity == identity) {
+            return;
+        }
+        starts_ahead_[test.path] = {
+            std::move(identity),
+            std::async(std::launch::async, [this, test]() -> std::shared_ptr<const PartStart> {
+                try {
+                    return std::make_shared<const PartStart>(read_part_start(test, cancel_));
+                } catch (const std::exception&) {  // Cancelled too
+                    return nullptr;
+                }
+            }).share()};
     }
 
     // The counts files state, always (they cost nothing); whole files read
@@ -544,6 +613,7 @@ private:
                 const std::lock_guard lock(mutex_);
                 deadlines_.started(job, running_seconds());
             }
+            read_part_start_ahead(job);
             on_event_(JobStarted{job});
         };
         events.task_progress = [this](std::size_t job, const std::vector<TaskSnapshot>& tasks) {
@@ -670,6 +740,15 @@ private:
     // The GPU passes' (gpu_run_capacity), from the kept answer of the run's GPU checks: a run that asked none (the
     // unit tests) never lists the GPUs.
     const int gpu_capacity_;
+    // Each test video's PartStart read ahead (read_part_start_ahead), with the file as it was then (file_identity).
+    // Before the scheduler, whose jobs read them; their end waits for the reads still under way, which use only what
+    // is above.
+    struct PartStartAhead {
+        std::string identity;
+        std::shared_future<std::shared_ptr<const PartStart>> start;
+    };
+    mutable std::mutex starts_mutex_;
+    std::map<std::filesystem::path, PartStartAhead> starts_ahead_;
     JobScheduler scheduler_;  // after what its events use
     std::thread watch_;       // last: started once the rest is made
 };

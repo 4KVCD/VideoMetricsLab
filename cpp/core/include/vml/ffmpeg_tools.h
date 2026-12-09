@@ -115,4 +115,14 @@ struct ToolsStatus {
 ToolStatus check_tool(std::string_view name, const Settings& settings);
 ToolsStatus check_tools(const Settings& settings);
 
+// check_tools in its two steps, for a caller that uses the tools while they are checked (the command line reads the
+// videos meanwhile): the paths, looked for afresh (quick), then `-version` of both at once at those paths, which
+// the caller waits for before it trusts what the tools said.
+struct ToolPaths {
+    std::string ffmpeg;
+    std::string ffprobe;
+};
+ToolPaths find_tools(const Settings& settings);
+ToolsStatus check_found_tools(const ToolPaths& paths);
+
 }  // namespace vml
