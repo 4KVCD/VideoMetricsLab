@@ -42,6 +42,14 @@ unsigned film_grain_in_annex_b(std::string_view stream, std::string_view codec);
 // its fields do (damaged, or not read as written).
 std::optional<unsigned> film_grain_in_av1(std::string_view obus);
 
+// Whether an AV1 temporal unit (one MKV or MP4 packet) has a sequence header,
+// then a shown key frame as its first frame: decoding can start there, and
+// gives the pictures a decode from the start gives, film grain included (a
+// shown key frame resets every reference and sends its own grain). A key
+// frame kept hidden for later (a forward key frame) or a frame shown again
+// does not.
+bool av1_opens_with_shown_key_frame(std::string_view temporal_unit);
+
 // The FFmpeg command that copies the first frames of `info`'s video out of
 // its file as the stream itself, for the functions above: without FFmpeg's
 // stream analysis (no_stream_analysis), or with it (`analysed`) for a file

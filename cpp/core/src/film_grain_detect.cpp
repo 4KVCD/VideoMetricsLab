@@ -365,8 +365,16 @@ bool h264_monochrome_in_annex_b(std::string_view stream) {
     return chroma_format_idc == 0u;
 }
 
-std::optional<unsigned> film_grain_in_av1(std::string_view obus) {
-    constexpr unsigned obu_sequence_header = 1;
+namespace {
+
+constexpr unsigned obu_sequence_header = 1;
+
+// Each OBU of `obus` (the low-overhead format, as MKV and MP4 hold it: an OBU
+// without a size field runs to the end) in order: its type and payload, given
+// to `visit` until it returns false. Stops at an OBU whose header or size runs
+// past the end, without giving it.
+template <typename Visit>
+void for_each_av1_obu(std::string_view obus, Visit visit) {
     std::size_t at = 0;
     while (at < obus.size()) {
         const auto header = static_cast<unsigned char>(obus[at++]);
@@ -381,7 +389,7 @@ std::optional<unsigned> film_grain_in_av1(std::string_view obus) {
             std::uint64_t coded = 0;  // leb128()
             for (int i = 0; i < 8; ++i) {
                 if (at >= obus.size()) {
-                    return std::nullopt;
+                    return;
                 }
                 const auto byte = static_cast<unsigned char>(obus[at++]);
                 coded |= static_cast<std::uint64_t>(byte & 0x7F) << (7 * i);
@@ -391,19 +399,56 @@ std::optional<unsigned> film_grain_in_av1(std::string_view obus) {
             }
             size = static_cast<std::size_t>(coded);
         }
-        if (at > obus.size() || size > obus.size() - at) {
-            return std::nullopt;
-        }
-        if (type == obu_sequence_header) {
-            const std::optional<bool> grain = av1_film_grain_params_present(obus.substr(at, size));
-            if (!grain) {
-                return std::nullopt;
-            }
-            return *grain ? film_grain_av1 : 0u;
+        if (at > obus.size() || size > obus.size() - at || !visit(type, obus.substr(at, size))) {
+            return;
         }
         at += size;
     }
-    return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<unsigned> film_grain_in_av1(std::string_view obus) {
+    std::optional<unsigned> grain;
+    for_each_av1_obu(obus, [&grain](unsigned type, std::string_view payload) {
+        if (type != obu_sequence_header) {
+            return true;
+        }
+        if (const std::optional<bool> present = av1_film_grain_params_present(payload)) {
+            grain = *present ? film_grain_av1 : 0u;
+        }
+        return false;  // the first sequence header's answer, or none
+    });
+    return grain;
+}
+
+bool av1_opens_with_shown_key_frame(std::string_view temporal_unit) {
+    constexpr unsigned obu_frame_header = 3, obu_frame = 6, key_frame = 0;
+    std::optional<bool> reduced_still_picture_header;  // once the sequence header is read
+    bool opens = false;
+    for_each_av1_obu(temporal_unit, [&](unsigned type, std::string_view payload) {
+        if (payload.empty()) {
+            return type != obu_frame_header && type != obu_frame;
+        }
+        const auto first = static_cast<unsigned char>(payload[0]);
+        if (type == obu_sequence_header) {
+            reduced_still_picture_header = ((first >> 3) & 1) != 0;  // after seq_profile (3 bits), still_picture
+            return true;
+        }
+        if (type != obu_frame_header && type != obu_frame) {
+            return true;  // a temporal delimiter, metadata, padding
+        }
+        // uncompressed_header() (AV1 spec 5.9.2): a reduced still picture header's frame is a shown key frame;
+        // otherwise show_existing_frame, frame_type (2 bits), show_frame lead it.
+        if (reduced_still_picture_header) {
+            const bool shows_existing = (first >> 7) != 0;
+            const unsigned frame_type = (first >> 5) & 3;
+            const bool shown = ((first >> 4) & 1) != 0;
+            opens = *reduced_still_picture_header || (!shows_existing && frame_type == key_frame && shown);
+        }
+        return false;  // the first frame decides
+    });
+    return opens;
 }
 
 std::vector<std::string> film_grain_scan_command(const std::string& ffmpeg, const VideoInfo& info, bool analysed) {

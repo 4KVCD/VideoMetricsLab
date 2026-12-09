@@ -2543,10 +2543,14 @@ namespace {
 // decoder and the GPU's drop them, and the checks let them (PictureChecks' optional); any that come out are
 // before the range, and passed over (skip_after_seek, FFmpeg's trim). HEVC's and VVC's random access pictures
 // need none; the leading pictures that follow them are before the range (seek_seconds) and LeadingPictures
-// passes them over.
+// passes them over. AV1's: a shown key frame (a packet is a temporal unit, its pictures in output order).
 bool opens_without_earlier_pictures(std::string_view codec, const std::vector<std::uint8_t>& packet) {
     if (codec == "h264") {
         return h264_opens_cleanly(packet);
+    }
+    if (codec == "av1") {
+        return av1_opens_with_shown_key_frame(
+            std::string_view(reinterpret_cast<const char*>(packet.data()), packet.size()));
     }
     constexpr int vvc_first_idr = 7;
     if (codec == "vvc") {
@@ -2589,7 +2593,7 @@ bool seek_lands_before_range(const VideoInfo& info, std::string_view codec, doub
 std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view codec, long long decode_start,
                                          GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
                                          const CancelToken& cancel) {
-    const bool codec_seeks = codec == "hevc" || codec == "vvc" || codec == "h264";
+    const bool codec_seeks = codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1";
     const Rational rate = frame_rate(info);
     if (!codec_seeks || !range_may_seek(decode_start, rate)) {
         return std::nullopt;
@@ -2623,6 +2627,13 @@ std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view
     return RangeSeek{seconds, grid->first_pts, grid->time_base, rate};
 }
 
+// Whether a video's grain as it is scored could differ after a seek from a decode from its start: an H.274 or
+// AFGS1 message's is seeded by the picture's order count, which a seek can change (a CRA's). AV1's own grain is
+// sent anew by the shown key frame a seek lands on and seeded per frame (av1_opens_with_shown_key_frame).
+bool grain_carries_over(bool grain_applied, unsigned kinds) {
+    return grain_applied && (kinds & ~static_cast<unsigned>(film_grain_av1)) != 0;
+}
+
 }  // namespace
 
 bool range_may_seek(long long decode_start, Rational frame_rate) {
@@ -2631,8 +2642,7 @@ bool range_may_seek(long long decode_start, Rational frame_rate) {
 
 void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                      const std::string& ffprobe, const CancelToken& cancel) {
-    const bool grain_carries_over = plan.film_grain != 0 && plan.film_grain_kinds != 0;
-    if (!plan.untimed && !plan.software_only && !grain_carries_over) {
+    if (!plan.untimed && !plan.software_only && !grain_carries_over(plan.film_grain != 0, plan.film_grain_kinds)) {
         plan.seek = find_range_seek(info, plan.codec, decode_start, GridReach::to_the_range, ffmpeg, ffprobe, cancel);
     }
 }
@@ -2640,8 +2650,8 @@ void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_s
 std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                                            const std::string& ffprobe, const CancelToken& cancel) {
     const FilmGrainScoring grain = effective_film_grain(info);
-    const bool grain_carries_over = grain.scoring != GrainScoring::without && grain.kinds != 0;
-    if (info.is_raw_stream() || decoded_by_the_app(info) || fed_to_ffmpeg(info) || grain_carries_over) {
+    if (info.is_raw_stream() || decoded_by_the_app(info) || fed_to_ffmpeg(info) ||
+        grain_carries_over(grain.scoring != GrainScoring::without, grain.kinds)) {
         return std::nullopt;
     }
     return find_range_seek(info, ascii_lower(info.codec_name), decode_start, GridReach::whole_file, ffmpeg, ffprobe,

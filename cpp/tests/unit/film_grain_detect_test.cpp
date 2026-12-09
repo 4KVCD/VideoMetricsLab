@@ -150,6 +150,24 @@ TEST(FilmGrainDetect, Av1ClipsSequenceHeadersHaveGrain) {
     }
 }
 
+// A seek in an AV1 file may land on a temporal unit only where it has a
+// sequence header, then a shown key frame as its first frame (the clip's 0x10:
+// show_existing_frame 0, KEY_FRAME, show_frame 1), as a frame OBU or a frame
+// header OBU. An inter frame, a key frame kept hidden, a frame shown again or
+// a unit without a sequence header does not open it.
+TEST(FilmGrainDetect, Av1OpensOnlyAtAShownKeyFrameAfterASequenceHeader) {
+    const std::string sequence = bytes("1200") + sequence_header_obu(bytes("02000042955dfe1b895f2818"));
+    EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence + bytes("32021000")));
+    EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence + bytes("1a021000") + bytes("22020000")));
+    EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("32023000")));  // inter frame
+    EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("32020000")));  // key frame, not shown
+    EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("1a0180")));    // show_existing_frame
+    EXPECT_FALSE(av1_opens_with_shown_key_frame(bytes("1200") + bytes("32021000")));
+    EXPECT_FALSE(av1_opens_with_shown_key_frame(sequence + bytes("3205100000")));  // size past the end
+    // A reduced still picture header (still_picture and reduced_still_picture_header set): its frame is shown.
+    EXPECT_TRUE(av1_opens_with_shown_key_frame(sequence_header_obu(bytes("1800")) + bytes("32020000")));
+}
+
 // Headers made to take the branches the clips do not: a reduced still
 // picture header; timing, decoder model and display delay info with two
 // operating points (12-bit 4:2:0 with a chroma position); monochrome; sRGB.
