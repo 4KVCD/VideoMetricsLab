@@ -24,7 +24,6 @@
 #include <limits>
 #include <optional>
 #include <set>
-#include <stdexcept>
 
 #include "click_twice.h"
 #include "formatting.h"

@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -25,7 +24,6 @@
 #include "vml/build_info.h"
 #include "vml/butteraugli.h"
 #include "vml/colour.h"
-#include "vml/film_grain_scoring.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_sync.h"
 #include "vml/geometry.h"
@@ -34,8 +32,6 @@
 #include "vml/grain_feed.h"
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
-#include "vml/model_select.h"
-#include "vml/number_format.h"
 #include "vml/cpu_pair_scorer.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"

@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "vml/job_runner.h"
-#include "vml/run_errors.h"
 #include "vml/vmaf_vulkan.h"
 
 namespace vml {

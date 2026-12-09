@@ -20,12 +20,11 @@
 #include <utility>
 
 #include "callout.h"
+#include "table_widgets.h"
 #include "vml/frame_range.h"
 #include "formatting.h"
 #include "i18n.h"
 #include "main_window.h"
-#include "options_panel.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

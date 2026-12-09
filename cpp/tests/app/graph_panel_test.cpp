@@ -69,7 +69,6 @@
 #include "test_videos.h"
 #include "vml/platform/system.h"
 #include "window_helpers.h"
-#include "vml/segment_profiles.h"
 #include "test_session.h"
 
 namespace vml::app {

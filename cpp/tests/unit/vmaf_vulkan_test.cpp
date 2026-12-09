@@ -7,7 +7,6 @@
 
 #include <cstdlib>
 #include <string>
-#include <system_error>
 
 #include "reference.h"
 #include "vml/gpu_choice.h"

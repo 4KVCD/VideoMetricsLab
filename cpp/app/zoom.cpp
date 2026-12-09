@@ -1,11 +1,8 @@
 #include "zoom.h"
 
 #include <algorithm>
-#include <cmath>
-#include <string>
 
 #include "vml/number_format.h"
-#include "vml/python_text.h"
 
 namespace vml::app {
 

@@ -3,7 +3,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -25,12 +24,9 @@
 #include "ffmpeg_run_parts.h"
 #include "vml/app_log.h"
 #include "vml/chroma_vmaf.h"
-#include "vml/colour.h"
 #include "vml/crop_detect.h"
 #include "vml/ffmpeg_log.h"
-#include "vml/ffprobe.h"
 #include "vml/film_grain_scoring.h"
-#include "vml/frame_sync.h"
 #include "vml/geometry.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -43,7 +39,6 @@
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
-#include "vml/number_format.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -51,7 +46,6 @@
 #include "vml/run_json.h"
 #include "vml/size_changes.h"
 #include "vml/temp_files.h"
-#include "vml/time_format.h"
 #include "vml/vmaf_cuda.h"
 #include "vml/vmaf_hdr.h"
 #include "vml/vmaf_v1_gpu.h"

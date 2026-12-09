@@ -11,7 +11,6 @@
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
-#include "vml/python_text.h"
 
 namespace vml::cli {
 

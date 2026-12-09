@@ -17,7 +17,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <numeric>
 #include <regex>
 #include <semaphore>
 #include <set>
@@ -39,14 +38,12 @@
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
-#include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
 #include "vml/grain_feed.h"
 #include "vml/hardware_decoding.h"
 #include "vml/hevc.h"
 #include "vml/joining_thread.h"
 #include "vml/number_format.h"
-#include "vml/option_values.h"
 #include "vml/picture_placement.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"

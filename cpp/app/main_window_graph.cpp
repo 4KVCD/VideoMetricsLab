@@ -16,7 +16,6 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "settings_panel.h"
-#include "widgets.h"
 
 namespace vml::app {
 

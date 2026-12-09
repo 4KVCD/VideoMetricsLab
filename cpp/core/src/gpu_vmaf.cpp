@@ -11,7 +11,6 @@
 #include <thread>
 
 #include "vml/app_log.h"
-#include "vml/frame_sync.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_cpu_metrics.h"
@@ -21,7 +20,6 @@
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
 #include "vml/geometry.h"
-#include "vml/number_format.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
 #include "vml/run_errors.h"

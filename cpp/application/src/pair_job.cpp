@@ -1,6 +1,5 @@
 #include "vml/pair_job.h"
 
-#include <algorithm>
 #include <utility>
 
 #include "vml/ffmpeg_run.h"

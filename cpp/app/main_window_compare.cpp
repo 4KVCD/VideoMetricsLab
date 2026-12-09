@@ -12,8 +12,6 @@
 #include "main_window.h"
 #include "window_helpers.h"
 #include "vml/crop_detect.h"
-#include "vml/ffmpeg_run.h"
-#include "vml/metric_cache.h"
 #include "vml/options.h"
 #include "vml/still_pairs.h"
 

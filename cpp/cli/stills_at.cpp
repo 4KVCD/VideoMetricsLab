@@ -9,7 +9,6 @@
 #include <string>
 #include <vector>
 
-#include "codes.h"
 #include "compare.h"
 #include "vml/cancel.h"
 #include "vml/content_alignment.h"

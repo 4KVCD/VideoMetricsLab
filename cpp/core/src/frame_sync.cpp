@@ -2,7 +2,6 @@
 
 #include <cctype>
 #include <cmath>
-#include <numeric>
 #include <stdexcept>
 
 namespace vml {

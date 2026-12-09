@@ -52,12 +52,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
-#include <cmath>
-#include <numeric>
-#include <utility>
 
-#include "app_dialog.h"
-#include "i18n.h"
 #include "theme.h"
 #include "widgets.h"  // set_accessible_role
 

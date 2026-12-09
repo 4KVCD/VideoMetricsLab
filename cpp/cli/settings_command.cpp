@@ -8,9 +8,7 @@
 
 #include "common.h"
 #include "compare.h"
-#include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/settings_transfer.h"
 
 namespace vml::cli {

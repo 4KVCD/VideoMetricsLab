@@ -8,7 +8,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -17,11 +16,8 @@
 #include <utility>
 
 #include "reference.h"
-#include "test_videos.h"
 #include "vml/butteraugli.h"
-#include "vml/colour.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_frames.h"
 #include "vml/platform/process.h"

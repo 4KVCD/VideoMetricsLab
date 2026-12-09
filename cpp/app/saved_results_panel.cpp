@@ -56,7 +56,6 @@
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
-#include "vml/number_format.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/results_summary.h"
 #include "vml/segment_presets.h"

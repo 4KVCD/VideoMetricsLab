@@ -8,7 +8,6 @@
 
 #include "vml/comparison_list.h"
 #include "vml/film_grain_detect.h"
-#include "vml/film_grain_scoring.h"
 
 namespace vml {
 namespace {

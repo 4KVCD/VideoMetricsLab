@@ -11,7 +11,6 @@
 
 #include <exception>
 #include <optional>
-#include <stdexcept>
 #include <string>
 
 #include "app_dialog.h"

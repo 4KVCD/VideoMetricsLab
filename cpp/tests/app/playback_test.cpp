@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <chrono>
 #include <climits>
-#include <cmath>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
@@ -27,7 +26,6 @@
 #include <vector>
 
 #include "test_videos.h"
-#include "vml/ffprobe.h"
 #include "vml/platform/blocking_calls.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"

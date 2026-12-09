@@ -3,9 +3,9 @@
 #include <cmath>
 #include <optional>
 
-#include "common.h"
 #include "test_video.h"
 #include "vml/number_format.h"
+#include "vml/text_table.h"
 
 namespace vml::cli {
 

@@ -12,7 +12,6 @@
 #include "vml/app_log.h"
 #include "vml/gpu_frames.h"
 #include "vml/gpu_vmaf.h"
-#include "vml/model_select.h"
 #include "vml/pair_scorer.h"
 #include "vml/vmaf_vulkan.h"
 

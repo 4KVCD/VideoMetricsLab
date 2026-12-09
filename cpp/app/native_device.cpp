@@ -2,8 +2,6 @@
 
 #include "native_common.h"
 
-#include <dxgi1_2.h>
-
 #include <algorithm>
 #include <array>
 #include <stdexcept>

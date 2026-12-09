@@ -1,7 +1,6 @@
 #include "inspect.h"
 
 #include <algorithm>
-#include <cmath>
 #include <exception>
 
 #include "codes.h"

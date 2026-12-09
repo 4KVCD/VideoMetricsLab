@@ -14,11 +14,9 @@
 #include <string_view>
 
 #include "exports.h"
-#include "file_writes.h"
 #include "formatting.h"
 #include "graph_panel.h"
 #include "i18n.h"
-#include "vml/export_csv.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/hardware_decoding.h"
 #include "vml/model_select.h"
@@ -27,7 +25,6 @@
 #include "vml/score_identity.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 // The window's text is app::tr's (i18n.h), always written so: see

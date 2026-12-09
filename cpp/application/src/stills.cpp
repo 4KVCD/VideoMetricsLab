@@ -1,7 +1,6 @@
 #include "vml/stills.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <map>
 #include <stdexcept>

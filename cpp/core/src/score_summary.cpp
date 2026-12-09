@@ -5,7 +5,6 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
-#include <variant>
 
 #include "vml/build_info.h"
 #include "vml/cvvdp.h"

@@ -5,52 +5,19 @@
 #include "vml/gpu_frames.h"
 
 #include <algorithm>
-#include <array>
-#include <atomic>
-#include <charconv>
-#include <chrono>
-#include <climits>
-#include <condition_variable>
 #include <cstdint>
 #include <cstring>
-#include <deque>
-#include <exception>
-#include <future>
-#include <limits>
-#include <map>
-#include <sstream>
 #include <mutex>
-#include <new>
-#include <numeric>
 #include <regex>
 #include <set>
-#include <system_error>
-#include <thread>
-#include <tuple>
 
 #include <miniz.h>
 
-#include "vml/app_log.h"
-#include "vml/append.h"
-#include "vml/av2_stream.h"
-#include "vml/ffmpeg_log.h"
-#include "vml/ffmpeg_tools.h"
-#include "vml/ffprobe.h"
-#include "vml/film_grain_detect.h"
-#include "vml/film_grain_scoring.h"
-#include "vml/grain_feed.h"
-#include "vml/frame_sync.h"
 #include "vml/hevc.h"
-#include "vml/model_select.h"
-#include "vml/number_format.h"
-#include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
-#include "vml/python_text.h"
-#include "vml/size_changes.h"
-#include "vml/vmaf_cuda.h"
 #include "vml/vvc.h"
 #include "scale_filter.h"
 

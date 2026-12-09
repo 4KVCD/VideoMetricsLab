@@ -2,22 +2,12 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cmath>
 #include <functional>
-#include <limits>
 #include <map>
-#include <regex>
 #include <set>
 
-#include "exit_codes.h"
-#include "file_names.h"
 #include "rules.h"
-#include "vml/append.h"
-#include "vml/gpu_decoders.h"
-#include "vml/metrics.h"
-#include "vml/model_select.h"
 #include "vml/python_text.h"
-#include "vml/results_summary.h"
 
 namespace vml::cli::argparse {
 

@@ -30,9 +30,9 @@
 
 #include "i18n.h"
 #include "app_dialog.h"
+#include "label_widgets.h"
 #include "settings_panel.h"
 #include "theme.h"
-#include "widgets.h"
 
 namespace vml::app {
 

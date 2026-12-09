@@ -46,7 +46,6 @@
 #include <cmath>
 #include <exception>
 #include <initializer_list>
-#include <iterator>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -76,7 +75,6 @@
 #include "vml/metric_cache.h"
 #include "vml/option_values.h"
 #include "vml/platform/system.h"
-#include "vml/python_text.h"
 #include "vml/saved_index.h"
 #include "vml/saved_results.h"
 #include "vml/segment_presets.h"

@@ -3,18 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
-#include <set>
 #include <utility>
 #include <variant>
 
 #include "metric_cache_parts.h"
-#include "vml/analysis_request.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/result_json.h"
 #include "vml/results_summary.h"

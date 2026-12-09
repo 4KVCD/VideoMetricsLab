@@ -28,7 +28,6 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <fstream>
 #include <map>
 #include <string>
@@ -47,7 +46,6 @@
 #include "vml/metric_cache.h"
 #include "vml/segment_presets.h"
 #include "vml/segment_profiles.h"
-#include "vml/ffmpeg_tools.h"
 #include "vml/notifications.h"
 #include "vml/settings.h"
 #include "widgets.h"

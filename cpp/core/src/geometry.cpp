@@ -1,7 +1,6 @@
 #include "vml/geometry.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 
 #include "vml/frame_range.h"

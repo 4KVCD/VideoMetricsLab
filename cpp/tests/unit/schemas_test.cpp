@@ -18,7 +18,6 @@
 #include <nlohmann/json.hpp>
 
 #include "align.h"
-#include "bdrate.h"
 #include "bitrate.h"
 #include "describe.h"
 #include "devices.h"
@@ -26,7 +25,6 @@
 #include "loop.h"
 #include "report.h"
 #include "saved.h"
-#include "stills.h"
 #include "weak_report.h"
 #include "vml/bd_rate_report.h"
 #include "vml/comparison_list.h"

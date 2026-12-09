@@ -13,7 +13,6 @@
 #include <regex>
 
 #include "vml/ffmpeg_run.h"
-#include "vml/metrics.h"
 #include "vml/python_text.h"
 
 namespace vml {

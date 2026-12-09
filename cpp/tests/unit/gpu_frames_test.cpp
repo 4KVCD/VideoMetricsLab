@@ -22,15 +22,12 @@
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_detect.h"
-#include "vml/ffprobe.h"
 #include "vml/gpu_choice.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/keyframe_listing.h"
-#include "vml/model_select.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
-#include "vml/vmaf_v1_gpu.h"
 
 namespace vml {
 namespace {

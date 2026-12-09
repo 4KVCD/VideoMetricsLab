@@ -2,14 +2,11 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <filesystem>
 #include <sstream>
 #include <string>
-#include <thread>
 
 #include "reference.h"
-#include "test_videos.h"
 #include "vml/geometry.h"
 #include "vml/matroska.h"
 #include "vml/platform/system.h"

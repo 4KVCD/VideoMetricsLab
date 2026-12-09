@@ -7,7 +7,6 @@
 
 #include "i18n.h"
 #include "theme.h"
-#include "window_helpers.h"
 
 namespace vml::app {
 

@@ -40,7 +40,6 @@
 #include "widgets.h"
 #include "window_helpers.h"
 #include "vml/python_json.h"
-#include "vml/python_text.h"
 #include "vml/time_format.h"
 
 namespace vml::app {

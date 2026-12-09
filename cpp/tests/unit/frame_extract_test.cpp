@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "reference.h"
-#include "test_videos.h"
 #include "vml/platform/system.h"
 #include "vml/video_playback.h"
 

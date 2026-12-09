@@ -7,7 +7,6 @@
 
 #include <QFileInfo>
 #include <QStringList>
-#include <algorithm>
 #include <set>
 #include <string>
 

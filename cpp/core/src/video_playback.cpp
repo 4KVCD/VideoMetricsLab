@@ -1,9 +1,7 @@
 #include "vml/video_playback.h"
 
 #include <algorithm>
-#include <set>
 #include <stdexcept>
-#include <string_view>
 
 #include "vml/append.h"
 #include "vml/colour.h"

@@ -3,6 +3,7 @@
 // the notes its cells carry.
 #include "main_window.h"
 
+#include <QLabel>
 #include <QPushButton>
 #include <QTableWidgetItem>
 
@@ -16,6 +17,7 @@
 #include "metric_order.h"
 #include "options_panel.h"
 #include "settings_panel.h"
+#include "table_widgets.h"
 #include "vml/metric_availability.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
@@ -23,7 +25,6 @@
 #include "vml/score_identity.h"
 #include "vml/vship.h"
 #include "vship_names.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

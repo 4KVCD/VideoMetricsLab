@@ -5,7 +5,6 @@
 
 #include "arguments.h"
 #include "common.h"
-#include "stills.h"
 #include "vml/score_summary.h"
 #include "vml/difference.h"
 #include "vml/export_csv.h"

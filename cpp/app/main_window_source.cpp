@@ -18,11 +18,8 @@
 #include "native_pool.h"
 #endif
 #include "vml/app_log.h"
-#include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
-#include "vml/python_text.h"
 #include "vml/platform/system.h"
-#include "widgets.h"
 #include "window_helpers.h"
 
 namespace vml::app {

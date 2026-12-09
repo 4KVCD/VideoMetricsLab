@@ -14,8 +14,6 @@
 #include <vector>
 
 #include "reference.h"
-#include "test_videos.h"
-#include "vml/ffprobe.h"
 #include "vml/platform/system.h"
 
 namespace vml {

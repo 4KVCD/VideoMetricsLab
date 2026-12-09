@@ -4,12 +4,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cerrno>
 #include <chrono>
 #include <ctime>
 #include <condition_variable>
 #include <cstdio>
-#include <fstream>
 #include <functional>
 #include <future>
 #include <iterator>
@@ -18,7 +16,6 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <span>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -28,9 +25,9 @@
 #include "codes.h"
 #include "common.h"
 #include "file_names.h"
-#include "notify.h"
 #include "report.h"
 #include "stills.h"
+#include "vml/gpu_decoders.h"
 #include "watch.h"
 #include "weak_report.h"
 #include "vml/app_log.h"
@@ -44,26 +41,15 @@
 #include "vml/comparison_run.h"
 #include "vml/run_errors.h"
 #include "vml/deadlines.h"
-#include "vml/metric_availability.h"
 #include "vml/colour.h"
-#include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
-#include "vml/pair_alignment.h"
-#include "vml/vmaf_hdr.h"
-#include "vml/file_fingerprint.h"
-#include "vml/film_grain_detect.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_pairing.h"
-#include "vml/frame_range.h"
-#include "vml/frame_sync.h"
-#include "vml/geometry.h"
 #include "vml/gpu_choice.h"
-#include "vml/gpu_frames.h"
 #include "vml/gpu_share.h"
-#include "vml/gpu_vmaf.h"
 #include "vml/hardware_decoding.h"
 #include "vml/isolated.h"
 #include "vml/job_runner.h"
@@ -75,15 +61,12 @@
 #include "vml/perceptual.h"
 #include "vml/platform/console.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
 #include "vml/run_line.h"
 #include "vml/settings.h"
 #include "vml/temp_files.h"
 #include "vml/time_format.h"
 #include "vml/vship.h"
-#include "vml/vmaf_v1_gpu.h"
-#include "vml/vship_run.h"
 
 namespace vml::cli {
 

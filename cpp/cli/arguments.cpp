@@ -1,13 +1,10 @@
 #include "arguments.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <functional>
 #include <limits>
-#include <map>
 #include <regex>
-#include <set>
 
 #include "argument_parser.h"
 #include "argument_texts.h"

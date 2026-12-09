@@ -1,6 +1,6 @@
 #include "job_lines.h"
 
-#include "widgets.h"
+#include "label_widgets.h"
 
 namespace vml::app {
 

@@ -24,7 +24,6 @@
 #include "widgets.h"
 #include "window_helpers.h"
 #include "vml/append.h"
-#include "vml/file_fingerprint.h"
 #include "vml/metric_cache.h"
 
 // The window's text is app::tr's, as in main_window.cpp.

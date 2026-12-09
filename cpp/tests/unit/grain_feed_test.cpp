@@ -9,13 +9,11 @@
 #include <future>
 #include <iterator>
 #include <string>
-#include <thread>
 #include <tuple>
 #include <vector>
 
 #include "vml/ffmpeg_run.h"
 #include "vml/ffmpeg_tools.h"
-#include "vml/perceptual_cpu.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/system.h"
 

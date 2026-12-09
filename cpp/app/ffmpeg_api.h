@@ -6,6 +6,10 @@
 // same headers), VideoToolbox's and CoreAudio.
 #pragma once
 
+// The app's files include FFmpeg through this header, never its own headers
+// directly: for the include checker (clang-tidy's misc-include-cleaner), what
+// it includes is provided by this header.
+// IWYU pragma: begin_exports
 #ifdef _WIN32
 // Direct3D 11's C++ header first: FFmpeg's D3D11VA header includes it, and
 // inside extern "C" its operators could not be declared.
@@ -24,3 +28,4 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
+// IWYU pragma: end_exports

@@ -1,6 +1,5 @@
 #include "vml/cancel.h"
 
-#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>

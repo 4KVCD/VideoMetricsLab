@@ -10,7 +10,6 @@
 #include <set>
 #include <tuple>
 
-#include "dialogs.h"
 #include "i18n.h"
 #include "window_helpers.h"
 #include "vml/app_log.h"

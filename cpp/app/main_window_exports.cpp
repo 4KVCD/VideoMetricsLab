@@ -12,11 +12,9 @@
 #include <QMenu>
 #include <QPushButton>
 
-#include <algorithm>
 #include <set>
 #include <utility>
 
-#include "export_indicator.h"
 #include "exports.h"
 #include "graph_panel.h"
 #include "i18n.h"

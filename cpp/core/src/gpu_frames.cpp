@@ -14,7 +14,6 @@
 #include <future>
 #include <limits>
 #include <map>
-#include <sstream>
 #include <mutex>
 #include <new>
 #include <numeric>
@@ -23,8 +22,6 @@
 #include <system_error>
 #include <thread>
 #include <tuple>
-
-#include <miniz.h>
 
 #include "vml/app_log.h"
 #include "vml/append.h"
@@ -39,7 +36,6 @@
 #include "vml/hevc.h"
 #include "vml/model_select.h"
 #include "vml/number_format.h"
-#include "vml/packet_listing.h"
 #include "vml/platform/library.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/process.h"

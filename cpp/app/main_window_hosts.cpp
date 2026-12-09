@@ -1,8 +1,6 @@
 // The window's answers to its panels' questions (main_window_hosts.h).
 #include "main_window_hosts.h"
 
-#include <algorithm>
-
 #include "export_indicator.h"
 #include "exports.h"
 #include "i18n.h"

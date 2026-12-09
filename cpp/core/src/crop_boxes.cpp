@@ -2,61 +2,19 @@
 // one grid, a crop box from its edges and back, and the edges as text.
 #include "vml/crop_detect.h"
 
-#include <nlohmann/json.hpp>
-
 #include <algorithm>
-#include <atomic>
-#include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <cstdint>
-#include <deque>
-#include <exception>
-#include <filesystem>
-#include <fstream>
-#include <functional>
-#include <list>
-#include <map>
-#include <memory>
-#include <mutex>
 #include <numeric>
-#include <regex>
-#include <semaphore>
-#include <set>
-#include <sstream>
 #include <string_view>
-#include <system_error>
-#include <thread>
 #include <tuple>
 #include <vector>
 
 #include "crop_detect_parts.h"
-#include "vml/app_decoders.h"
-#include "vml/app_log.h"
-#include "vml/append.h"
-#include "vml/av2_stream.h"
-#include "vml/black_bars_rule.h"
-#include "vml/colour.h"
-#include "vml/ffmpeg_log.h"
-#include "vml/ffmpeg_tools.h"
-#include "vml/film_grain_scoring.h"
-#include "vml/geometry.h"
-#include "vml/gpu_decoders.h"
-#include "vml/gpu_frames.h"
-#include "vml/grain_feed.h"
-#include "vml/hardware_decoding.h"
-#include "vml/hevc.h"
-#include "vml/joining_thread.h"
-#include "vml/number_format.h"
 #include "vml/option_values.h"
 #include "vml/picture_placement.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
-#include "vml/python_json.h"
 #include "vml/python_text.h"
-#include "vml/size_changes.h"
-#include "vml/temp_files.h"
-#include "vml/time_format.h"
 
 namespace vml {
 

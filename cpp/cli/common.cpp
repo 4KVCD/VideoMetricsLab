@@ -1,6 +1,5 @@
 #include "common.h"
 
-#include <algorithm>
 #include <cerrno>
 #include <fstream>
 #include <iterator>

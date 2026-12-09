@@ -15,7 +15,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 #include <set>
 #include <tuple>
@@ -36,26 +35,19 @@
 #include "settings_panel.h"
 #include "stream_records.h"
 #include "theme.h"
-#include "widgets.h"
 #include "window_helpers.h"
 #include "vml/bd_rate_report.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
-#include "vml/crop_detect.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/film_grain_scoring.h"
-#include "vml/frame_range.h"
 #include "vml/gpu_share.h"
-#include "vml/gpu_vmaf.h"
-#include "vml/isolated.h"
 #include "vml/metric_cache.h"
 #include "vml/metrics.h"
 #include "vml/pair_job.h"
 #include "vml/perceptual.h"
 #include "vml/run_line.h"
 #include "vml/time_format.h"
-#include "vml/vmaf_v1_gpu.h"
-#include "vml/vship.h"
 
 // The window's text is app::tr's, as in main_window.cpp.
 namespace vml::app {

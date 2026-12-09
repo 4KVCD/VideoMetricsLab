@@ -15,7 +15,6 @@
 #include "panel_exports.h"
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
-#include "vml/python_text.h"
 #include "vml/write_queue.h"
 #include "window_helpers.h"
 

@@ -6,7 +6,6 @@
 // files, and the VMAF model a loaded result has.
 #include "vml/metric_cache.h"
 #include "vml/colour.h"
-#include "vml/crop_detect.h"
 #include "vml/cvvdp.h"
 #include "vml/film_grain_detect.h"
 #include "vml/metrics.h"
@@ -28,7 +27,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <functional>
 #include <map>
 #include <mutex>

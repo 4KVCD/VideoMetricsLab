@@ -41,11 +41,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -63,7 +61,6 @@
 #include "test_videos.h"
 #include "text_panel.h"
 #include "video_compare_view.h"
-#include "vml/ffprobe.h"
 #include "vml/platform/system.h"
 #include "vml/settings.h"
 #include "widgets.h"

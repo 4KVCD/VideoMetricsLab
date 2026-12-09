@@ -1,6 +1,5 @@
 #include "vml/result_json.h"
 
-#include <algorithm>
 #include <stdexcept>
 
 #include "vml/film_grain_detect.h"

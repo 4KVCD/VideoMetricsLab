@@ -7,52 +7,21 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
-#include <cstdio>
-#include <fstream>
 #include <functional>
-#include <future>
 #include <utility>
-#include <iterator>
 #include <map>
-#include <memory>
-#include <mutex>
-#include <regex>
 #include <set>
 #include <stdexcept>
-#include <string_view>
 #include <system_error>
 #include <tuple>
-#include <variant>
 
 #include "metric_cache_parts.h"
-#include "vml/app_log.h"
-#include "vml/append.h"
 #include "vml/bitrate_store.h"
-#include "vml/build_info.h"
 #include "vml/cancel.h"
-#include "vml/colour.h"
-#include "vml/cpu_pair_scorer.h"
-#include "vml/crop_detect.h"
-#include "vml/file_fingerprint.h"
-#include "vml/film_grain_detect.h"
-#include "vml/film_grain_scoring.h"
-#include "vml/geometry.h"
-#include "vml/hardware_decoding.h"
-#include "vml/metrics.h"
-#include "vml/model_select.h"
-#include "vml/npz.h"
-#include "vml/number_format.h"
 #include "vml/platform/system.h"
-#include "vml/temp_files.h"
 #include "vml/python_json.h"
-#include "vml/python_text.h"
 #include "vml/result_json.h"
 #include "vml/saved_index.h"
-#include "vml/score_identity.h"
-#include "vml/settings.h"
-#include "vml/sha256.h"
-#include "vml/vship.h"
 namespace vml {
 
 using namespace cache_parts;

@@ -19,7 +19,6 @@
 #include "vml/metrics.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
-#include "vml/python_text.h"
 #include "vml/results_summary.h"
 #include "vml/settings.h"
 #include "vml/time_format.h"
