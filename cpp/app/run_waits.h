@@ -53,7 +53,6 @@ public:
     // run off the window's thread, the run started again once they are done
     // (unless they already run).
     void wait_for_gpu_checks(std::function<void()> run_checks);
-    bool waiting_for_gpu_checks() const { return gpu_check_watcher_ != nullptr; }
     void stop_waiting_for_gpu_checks();
     // Cancel while the GPU checks or the saved scores are waited for: that
     // wait dropped. False when the run waited for neither.
