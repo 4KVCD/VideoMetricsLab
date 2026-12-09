@@ -19,6 +19,7 @@
 #include "vml/host_frames.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
+#include "vml/pair_pass.h"
 #include "vml/python_text.h"
 
 namespace vml {
@@ -1027,66 +1028,44 @@ void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sa
     }
 }
 
-PairScores score_decoded_cpu(const VideoInfo& source, const VideoInfo& distorted,
-                             const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-                             int width, int height, int bit_depth, const std::vector<std::string>& metrics,
-                             int n_subsample, const FrameRange& range, long long total_frames,
-                             const std::pair<std::string, std::string>& decoders, int threads, int frame_rate,
-                             const CambiInput& cambi, std::optional<int> gpu,
+PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::string>& metrics, int threads,
+                             int frame_rate, const CambiInput& cambi, std::optional<int> gpu,
                              const std::vector<std::string>& kept_on_cpu, const std::string& vmaf_model,
                              const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                             bool vmaf_on_vulkan, const std::string& scale_algorithm, const std::string& ffmpeg,
-                             const std::string& ffprobe, bool want_vvdec,
-                             const std::function<void()>& on_vvdec_opening,
-                             const GpuMetricsReport& on_gpu_metrics,
-                             const std::function<void(long long, long long, double)>& on_progress,
-                             const CancelToken& cancel) {
-    const auto& [source_backend, test_backend] = decoders;
-    require_same_range(source, distorted);
-    const std::pair size(width, height);
-    std::vector<DecodePlan> plans = plan_pair(source, distorted, source_crop, distorted_crop, size, bit_depth,
-                                              !cpu_metrics_read_chroma(metrics), scale_algorithm, decoders);
-    require_frames_of_size(plans, size, bit_depth);
+                             bool vmaf_on_vulkan, const GpuMetricsReport& on_gpu_metrics) {
+    std::vector<DecodePlan> plans = pair_plans(request, !cpu_metrics_read_chroma(metrics));
+    require_frames_of_size(plans, request.size, request.bit_depth);
     // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own)
-    const bool test_vvdec = vvdec_chosen(plans[0], want_vvdec);
-    const bool reference_vvdec = vvdec_chosen(plans[1], want_vvdec);
-    if ((test_vvdec || reference_vvdec) && on_vvdec_opening) {
-        on_vvdec_opening();
-    }
-    plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
-    GpuFrameStream test = open_pass_stream(distorted, plans[0], 4, test_backend, test_vvdec, -1, ffmpeg, ffprobe);
-    GpuFrameStream reference =
-        open_pass_stream(source, plans[1], 4, source_backend, reference_vvdec, -1, ffmpeg, ffprobe);
+    const StreamChoice choice = plain_streams(plans, request.want_vvdec, false);
+    PairStreams streams(request, std::move(plans), choice);
+    GpuFrameStream& test = streams.test();
+    GpuFrameStream& reference = streams.reference();
     // Where the two decoders share GPU memory, the GPU's metrics may take their pictures on the GPU (CpuScorer's
     // `shared_decoder`): vmaf_v1_gpu.cpp's may_share, whose backend term always holds here, as the GPU's metrics
-    // are the Vulkan engine's. Only NVIDIA's decoders hand their pictures over in this pass (open_pass_stream
-    // asks no other to), so AMD's and Intel's pairs go through system memory, as do vvdec-vulkan's (HostPairs).
-    const bool may_share = gpu && !test_vvdec && !reference_vvdec && test.shares_gpu_memory_with(reference);
+    // are the Vulkan engine's. Only NVIDIA's decoders hand their pictures over in this pass (plain_streams asks no
+    // other to), so AMD's and Intel's pairs go through system memory, as do vvdec-vulkan's (HostPairs).
+    const bool may_share = gpu && !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
     // Declared after the streams so that it goes first: it gives back the
     // memory their decoders page-locked, and the GPU memory they imported.
-    CpuScorer scorer(width, height, bit_depth, metrics, n_subsample, threads, frame_rate, cambi, gpu, vmaf_model,
-                     vmaf_on_vulkan, std::nullopt, may_share ? &test : nullptr, vmaf_models, kept_on_cpu);
+    CpuScorer scorer(request.size.first, request.size.second, request.bit_depth, metrics, request.n_subsample,
+                     threads, frame_rate, cambi, gpu, vmaf_model, vmaf_on_vulkan, std::nullopt,
+                     may_share ? &test : nullptr, vmaf_models, kept_on_cpu);
     if (on_gpu_metrics) {
         on_gpu_metrics(scorer.metric_keys(), scorer.gpu_metrics());
     }
     // vvdec-vulkan's GPU copies its pictures only into a buffer of its stream's, from which they are copied into the
     // scorer's pictures. Last, so that it goes first: its side thread's jobs use the scorer.
     std::optional<HostPairs> pairs;
-    if (test_vvdec || reference_vvdec) {
-        pairs.emplace(reference, plans[1], test, plans[0]);
+    if (choice.vvdec.any()) {
+        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
     }
-    test.start();
-    reference.start();
-    score_frame_pairs(
-        test, reference, range, total_frames,
-        [&](int test_slot, int reference_slot) {
-            if (pairs) {
-                pairs->score(reference_slot, test_slot, scorer, nullptr);
-            } else {
-                scorer.add_decoded(reference, reference_slot, test, test_slot);
-            }
-        },
-        on_progress, cancel);
+    streams.run([&](int test_slot, int reference_slot) {
+        if (pairs) {
+            pairs->score(reference_slot, test_slot, scorer, nullptr);
+        } else {
+            scorer.add_decoded(reference, reference_slot, test, test_slot);
+        }
+    });
     return scorer.finish();
 }
 

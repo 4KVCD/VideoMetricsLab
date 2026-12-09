@@ -31,6 +31,7 @@ namespace vml {
 
 class GpuFrameStream;    // gpu_frames.h
 class GpuMetricsScorer;  // gpu_cpu_metrics.h
+struct PairRequest;      // pair_pass.h
 
 // The libvmaf CPU extractor of each metric the app scores this way: the
 // extractor, the feature that is the metric's score, and the decimals kept.
@@ -343,34 +344,24 @@ CpuThreads cpu_threads(int width, int height, int bit_depth, int threads, const 
 void fill_picture(VmafPicture& picture, const FramePlanes& frame, std::size_t sample,
                   std::initializer_list<int> planes);
 
-// The CPU metrics (CpuScorer) with both videos decoded in this process,
-// luma only unless a metric reads the chroma, as score_decoded (gpu_vmaf.h) does for VMAF: by `decoders`
-// (the source's and the test video's), cropped as FFmpeg's crop filter
-// crops and widened as FFmpeg converts, paired frame N with frame N, those
-// `range` decodes (score_frame_pairs). A video compared at another
-// size is scaled by its decoder as FFmpeg's scale filter scales it (where
-// the FFmpeg the app runs scales otherwise, the video is refused,
-// GpuDecodeUnavailableError from scaling_refusal, and FFmpeg scales it). A
-// VVC video is decoded on the GPU by vvdec-vulkan where
-// `want_vvdec` and it can (vvdec_chosen), on the GPU it picks,
-// `on_vvdec_opening` called before it opens, its pictures copied by the GPU
-// into host memory. Throws GpuDecodeUnavailableError before the first
-// picture (backend() vvdec_decoder where vvdec-vulkan refused),
-// GpuDecodeFailedError when decoding fails after it started, LibvmafError
-// and Cancelled.
-PairScores score_decoded_cpu(const VideoInfo& source, const VideoInfo& distorted,
-                             const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-                             int width, int height, int bit_depth, const std::vector<std::string>& metrics,
-                             int n_subsample, const FrameRange& range, long long total_frames,
-                             const std::pair<std::string, std::string>& decoders, int threads, int frame_rate,
-                             const CambiInput& cambi, std::optional<int> gpu,
+// The CPU metrics (CpuScorer, made with the arguments after `request`) with
+// both videos of `request` decoded in this process (PairStreams), luma only
+// unless a metric reads the chroma, as score_decoded (gpu_vmaf.h) does for
+// VMAF: cropped as FFmpeg's crop filter crops and widened as FFmpeg
+// converts, paired frame N with frame N, those the request's range decodes
+// (score_frame_pairs). A video compared at another size is scaled by its
+// decoder as FFmpeg's scale filter scales it (where the FFmpeg the app runs
+// scales otherwise, the video is refused, GpuDecodeUnavailableError from
+// scaling_refusal, and FFmpeg scales it). A VVC video is decoded on the GPU
+// by vvdec-vulkan where the request wants it and it can (vvdec_chosen), on
+// the GPU it picks, its pictures copied by the GPU into host memory. Throws
+// GpuDecodeUnavailableError before the first picture (backend()
+// vvdec_decoder where vvdec-vulkan refused), GpuDecodeFailedError when
+// decoding fails after it started, LibvmafError and Cancelled.
+PairScores score_decoded_cpu(const PairRequest& request, const std::vector<std::string>& metrics, int threads,
+                             int frame_rate, const CambiInput& cambi, std::optional<int> gpu,
                              const std::vector<std::string>& kept_on_cpu, const std::string& vmaf_model,
                              const std::vector<std::pair<std::string, std::string>>& vmaf_models,
-                             bool vmaf_on_vulkan, const std::string& scale_algorithm, const std::string& ffmpeg,
-                             const std::string& ffprobe, bool want_vvdec,
-                             const std::function<void()>& on_vvdec_opening,
-                             const GpuMetricsReport& on_gpu_metrics,
-                             const std::function<void(long long, long long, double)>& on_progress,
-                             const CancelToken& cancel);
+                             bool vmaf_on_vulkan, const GpuMetricsReport& on_gpu_metrics);
 
 }  // namespace vml

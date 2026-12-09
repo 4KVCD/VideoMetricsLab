@@ -20,6 +20,7 @@
 #include "vml/isolated.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/metrics.h"
+#include "vml/pair_pass.h"
 #include "vml/pair_transport.h"
 #include "vml/geometry.h"
 #include "vml/platform/pipe.h"
@@ -442,6 +443,20 @@ bool pass_may_hand_over_beside(const GpuPlan& plan) {
     return std::ranges::all_of(plan.beside, takes_decoded);
 }
 
+PassKind pass_kind(const GpuPlan& plan) {
+    if (plan.backend == PlanRoute::cpu) {
+        return PassKind::cpu;
+    }
+    if (plan.backend == PlanRoute::hdr) {
+        return PassKind::hdr;
+    }
+    if (std::any_of(plan.models.begin(), plan.models.end(),
+                    [](const auto& model) { return model.first == "vmaf_v1"; })) {
+        return PassKind::v1;  // with the Vulkan engine's VMAF or libvmaf's CUDA code (MultiScorer)
+    }
+    return plan.backend == PlanRoute::cuda ? PassKind::cuda : PassKind::vulkan;
+}
+
 void add_beside(PairScores& scores, std::optional<BesideScorer>& beside) {
     if (beside) {
         append_scores(scores, beside->finish(), "The metrics beside them");
@@ -678,7 +693,8 @@ GpuAttempt::GpuAttempt(const GpuPlan& plan, int n_subsample) : state_(std::make_
 
 void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
     State& s = *state_;
-    if (plan.backend == PlanRoute::cpu) {
+    switch (pass_kind(plan)) {
+    case PassKind::cpu: {
         std::vector<std::string> metrics;
         for (const auto& [key, same] : plan.models) {
             metrics.push_back(key);
@@ -691,18 +707,23 @@ void GpuAttempt::start_scorer(const GpuPlan& plan, int n_subsample) {
             plan.on_gpu_metrics(cpu->metric_keys(), cpu->gpu_metrics());
         }
         s.scorer = std::move(cpu);
-    } else if (plan.backend == PlanRoute::hdr) {
+        break;
+    }
+    case PassKind::hdr:
         s.scorer = make_hdr_scorer(plan, n_subsample);
-    } else if (std::any_of(plan.models.begin(), plan.models.end(),
-                           [](const auto& model) { return model.first == "vmaf_v1"; })) {
+        break;
+    case PassKind::v1:
         s.scorer = std::make_unique<MultiScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
                                                  plan.backend,
                                                  plan.device >= 0 ? std::optional(plan.device) : std::nullopt);
-    } else if (plan.backend == PlanRoute::cuda) {
+        break;
+    case PassKind::cuda:
         s.scorer = std::make_unique<CudaScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample);
-    } else {
+        break;
+    case PassKind::vulkan:
         s.scorer = std::make_unique<VulkanScorer>(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
                                                   plan.device);
+        break;
     }
     start_beside(s.beside, plan, n_subsample);
     // Both read the frames FFmpeg writes: whole frames, luma first.
@@ -834,28 +855,34 @@ bool both_copy_on_gpu(const GpuFrameStream& test, const GpuFrameStream& referenc
            (test.backend() == vvdec_decoder || reference.backend() == vvdec_decoder);
 }
 
-namespace {
-
-// score_decoded with libvmaf's CUDA code (the Python app's
-// vmaf_gpu.score_decoded), for the decoders' `plans` (the test video's
-// first): NVIDIA's pictures are copied on the GPU into libvmaf's, and the
-// software decoder's are written into the memory they are uploaded from.
-PairScores score_decoded_cuda(const VideoInfo& source, const VideoInfo& distorted,
-                              const std::vector<DecodePlan>& plans, const GpuPlan& plan, int n_subsample,
-                              const FrameRange& range, long long total_frames,
-                              const std::pair<std::string, std::string>& decoders, const std::string& ffmpeg,
-                              const std::string& ffprobe,
-                              const std::function<void(long long, long long, double)>& on_progress,
-                              const CancelToken& cancel) {
-    const auto& [source_backend, test_backend] = decoders;
+PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan) {
+    const auto& [source_backend, test_backend] = request.decoders;
+    if (!plan.beside.empty()) {
+        throw std::invalid_argument("libvmaf's CUDA code is not given CPU metrics to score beside it");
+    }
+    // libvmaf's CUDA code takes NVIDIA's pictures on the GPU and uploads
+    // the software decoder's.
+    for (const std::string& library : {source_backend, test_backend}) {
+        if (!libvmaf_cuda_takes(library)) {
+            throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's and the software decoder's");
+        }
+    }
+    for (const std::string& library : {source_backend, test_backend}) {
+        if (library.empty() || !decoder_available(library)) {
+            throw GpuDecodeUnavailableError("no decoder library for NVIDIA's GPU");
+        }
+    }
+    std::vector<DecodePlan> plans = pair_plans(request, true);
+    require_frames_of_size(plans, request.size, request.bit_depth);
     // Declared before the decoders, so that they close first and their
     // threads stop before libvmaf closes; made after them. Both are the
     // Python app's order: NVIDIA's decoder sets the GPU's CUDA context, in
     // which libvmaf works too, to sleep while it waits rather than spin.
     std::optional<CudaScorer> scorer;
-    GpuFrameStream test(distorted, plans[0], 0, 4, test_backend, ffmpeg, ffprobe);
-    GpuFrameStream reference(source, plans[1], 0, 4, source_backend, ffmpeg, ffprobe);
-    scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, n_subsample,
+    // Four slots each, no vvdec-vulkan (libvmaf's CUDA code takes none of its pictures), no hand-over asked.
+    const StreamChoice choice = plain_streams(plans, false, false);
+    PairStreams streams(request, std::move(plans), choice);
+    scorer.emplace(plan.width, plan.height, plan.bit_depth, plan.models, request.n_subsample,
                    gpu_decoder(source_backend).cuda_copies && gpu_decoder(test_backend).cuda_copies);
     // A decoded picture as the scorer takes it.
     const auto side = [](GpuFrameStream& stream, int slot) {
@@ -869,18 +896,13 @@ PairScores score_decoded_cuda(const VideoInfo& source, const VideoInfo& distorte
         }
         return decoded;
     };
-    test.start();
-    reference.start();
-    score_frame_pairs(
-        test, reference, range, total_frames,
-        [&](int test_slot, int reference_slot) {
-            scorer->add_decoded(side(reference, reference_slot), side(test, test_slot));
-        },
-        on_progress, cancel);
+    GpuFrameStream& test = streams.test();
+    GpuFrameStream& reference = streams.reference();
+    streams.run([&](int test_slot, int reference_slot) {
+        scorer->add_decoded(side(reference, reference_slot), side(test, test_slot));
+    });
     return scorer->finish();
 }
-
-}  // namespace
 
 std::optional<VulkanScorer::HostSide> gpu_beside_cpu(const DecodePlan& test, std::string_view test_library,
                                                      const DecodePlan& source, std::string_view source_library) {
@@ -907,10 +929,6 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                          const std::function<void(long long, long long, double)>& on_progress,
                          const CancelToken& cancel) {
     const auto& [source_backend, test_backend] = decoders;
-    const bool cuda = plan.backend == PlanRoute::cuda;
-    if (cuda && !plan.beside.empty()) {
-        throw std::invalid_argument("libvmaf's CUDA code is not given CPU metrics to score beside it");
-    }
     // HDR VMAF beside reads whole frames (its colour conversion takes the chroma too).
     const bool hdr_beside = std::ranges::find(plan.beside, "vmaf_hdr") != plan.beside.end();
     // The 6:1:1 metrics beside read the chroma too: the decoders decode whole
@@ -927,19 +945,9 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
         }
         return chosen->name;
     };
-    if (cuda) {
-        // libvmaf's CUDA code takes NVIDIA's pictures on the GPU and uploads
-        // the software decoder's.
-        for (const std::string& library : {source_backend, test_backend}) {
-            if (!libvmaf_cuda_takes(library)) {
-                throw GpuDecodeUnavailableError("libvmaf's CUDA code takes NVIDIA's and the software decoder's");
-            }
-        }
-    }
     for (const std::string& library : {source_backend, test_backend}) {
         if (library.empty() || !decoder_available(library)) {
-            const std::string gpu = cuda ? std::string("NVIDIA's GPU") : vulkan_gpu();
-            throw GpuDecodeUnavailableError("no decoder library for " + gpu);
+            throw GpuDecodeUnavailableError("no decoder library for " + vulkan_gpu());
         }
     }
     require_same_range(source, distorted);
@@ -948,11 +956,6 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                                               !hdr_beside && !chroma_beside, scale_algorithm, decoders);
     if (!hdr_beside) {
         require_frames_of_size(plans, size, plan.bit_depth);
-    }
-    if (cuda) {
-        plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
-        return score_decoded_cuda(source, distorted, plans, plan, n_subsample, range, total_frames,
-                                  decoders, ffmpeg, ffprobe, on_progress, cancel);
     }
     // How the pictures reach the engine (choose_streams, choose_transport: pair_transport.h)
     const StreamFacts asked{.engine = PairEngine::vulkan,

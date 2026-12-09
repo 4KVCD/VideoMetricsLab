@@ -32,6 +32,7 @@
 namespace vml {
 
 struct DecodePlan;
+struct PairRequest;  // pair_pass.h
 
 // The models a run scores on the GPU: each metric's key ("vmaf",
 // "vmaf_neg") with the libvmaf model it is scored with ("vmaf_v0.6.1"), and
@@ -274,6 +275,12 @@ private:
 // over whatever they are asked (GpuFrameStream).
 inline bool pass_may_hand_over(const GpuPlan& plan) { return plan.beside.empty(); }
 
+// The scorer of a plan's pass, the same whether FFmpeg decodes its videos (GpuAttempt) or the app does
+// (score_decoded_cpu, score_decoded_hdr, score_decoded_v1, score_decoded_cuda, score_decoded): the CPU metrics,
+// HDR VMAF, VMAF v1 (with either backend's VMAF), or VMAF with libvmaf's CUDA code or the Vulkan engine.
+enum class PassKind { cpu, hdr, v1, cuda, vulkan };
+PassKind pass_kind(const GpuPlan& plan);
+
 // The same for the VMAF passes (score_decoded, score_decoded_v1), which may also hand over beside metrics that take
 // the decoders' pictures on the GPU themselves: VMAF YUV's U and V (ChromaVmaf copies them from the decoders' memory,
 // ChromaFromDecoders) and HDR VMAF (HdrScorer converts them there, `shared`). Where those cannot, they download
@@ -434,21 +441,19 @@ private:
     std::unique_ptr<State> state_;
 };
 
-// VMAF and NEG with both videos decoded in this process (gpu_frames.h)
-// instead of by FFmpeg: the frames GpuAttempt's FFmpegs would give, cropped,
-// scaled and widened by the decoders, and paired frame N with frame N, those
-// `range` decodes (score_frame_pairs). `decoders` are the source's and the
-// test video's (decoders_here); `ffmpeg` copies
-// their packets out of their containers. The plan's backend scores them:
-// the Vulkan engine, or libvmaf's CUDA code, which takes only NVIDIA's
-// decoder's pictures and the software decoder's. NVIDIA's pictures stay on
-// the GPU, each luma plane copied into the memory the scorer reads it from
-// (for the Vulkan engine, with NVIDIA's decoder for both videos);
-// otherwise the decoder writes it into the memory the scorer copies to the
-// GPU. The metrics beside the GPU's (GpuPlan::beside; not with libvmaf's
-// CUDA code) are scored from the same decoded pictures. A VVC video, either
-// one, is decoded on the GPU by vvdec-vulkan where `want_vvdec` and it can
-// (vvdec_chosen, vvdec_use), `on_vvdec_opening` called before it opens. Throws
+// VMAF and NEG of a plan with the Vulkan backend (PassKind::vulkan), both
+// videos decoded in this process (gpu_frames.h) instead of by FFmpeg: the
+// frames GpuAttempt's FFmpegs would give, cropped, scaled and widened by the
+// decoders, and paired frame N with frame N, those `range` decodes
+// (score_frame_pairs). `decoders` are the source's and the test video's
+// (decoders_here); `ffmpeg` copies their packets out of their containers.
+// The pictures reach the Vulkan engine as choose_transport (pair_transport.h)
+// decides: on the GPU where the decoders copy them into the memory the
+// engine reads, otherwise written by the CPU into the memory the engine
+// copies to the GPU. The metrics beside the GPU's (GpuPlan::beside) are
+// scored from the same decoded pictures. A VVC video, either one, is decoded
+// on the GPU by vvdec-vulkan where `want_vvdec` and it can (vvdec_chosen,
+// vvdec_use), `on_vvdec_opening` called before it opens. Throws
 // GpuDecodeUnavailableError before the first picture when the app cannot
 // decode a video (backend() vvdec_decoder where vvdec-vulkan refused),
 // GpuDecodeFailedError after it, LibvmafError (VmafVulkanError), and
@@ -463,5 +468,14 @@ PairScores score_decoded(const VideoInfo& source, const VideoInfo& distorted,
                          const std::function<void()>& on_vvdec_opening,
                          const std::function<void(long long, long long, double)>& on_progress,
                          const CancelToken& cancel);
+
+// VMAF and NEG of a plan with libvmaf's CUDA code (PassKind::cuda), both
+// videos of `request` decoded in this process (PairStreams) as score_decoded
+// decodes them, luma only, by NVIDIA's decoder or the software decoder alone
+// (libvmaf's CUDA code takes no other's pictures, and no metrics beside):
+// NVIDIA's pictures are copied on the GPU into libvmaf's, the software
+// decoder's written into the memory they are uploaded from. Throws as
+// score_decoded does (std::invalid_argument for a plan with metrics beside).
+PairScores score_decoded_cuda(const PairRequest& request, const GpuPlan& plan);
 
 }  // namespace vml

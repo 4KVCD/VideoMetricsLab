@@ -15,6 +15,7 @@
 #include "vml/gpu_vmaf.h"
 #include "vml/host_frames.h"
 #include "vml/libvmaf_cpu.h"
+#include "vml/pair_pass.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/threads.h"
@@ -769,46 +770,29 @@ PairScores HdrScorer::finish() {
 
 // ------------------------------------------------------- decoded in the app
 
-PairScores score_decoded_hdr(const VideoInfo& source, const VideoInfo& distorted,
-                             const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-                             const GpuPlan& plan, int n_subsample, const FrameRange& range, long long total_frames,
-                             const std::string& scale_algorithm, const std::pair<std::string, std::string>& decoders,
-                             const std::string& ffmpeg, const std::string& ffprobe, bool want_vvdec,
-                             const std::function<void()>& on_vvdec_opening,
-                             const std::function<void(long long, long long, double)>& on_progress,
-                             const CancelToken& cancel) {
-    const auto& [source_backend, test_backend] = decoders;
-    for (const std::string& library : {source_backend, test_backend}) {
+PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan) {
+    for (const std::string& library : {request.decoders.first, request.decoders.second}) {
         if (library.empty() || !decoder_available(library)) {
             throw GpuDecodeUnavailableError("the " + library + " decoder library is not bundled");
         }
     }
-    require_same_range(source, distorted);
-    std::vector<DecodePlan> plans = plan_pair(source, distorted, source_crop, distorted_crop,
-                                              std::pair(plan.width, plan.height), plan.bit_depth, false,
-                                              scale_algorithm, decoders);
-    // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own)
-    const bool test_vvdec = vvdec_chosen(plans[0], want_vvdec);
-    const bool reference_vvdec = vvdec_chosen(plans[1], want_vvdec);
-    if ((test_vvdec || reference_vvdec) && on_vvdec_opening) {
-        on_vvdec_opening();
-    }
-    plan_pair_seek(plans, distorted, source, range, ffmpeg, ffprobe, cancel);
-    // AMD's decoder hands its pictures over on the GPU where nothing beside
-    // reads them in system memory (pass_may_hand_over); NVIDIA's always does.
-    const bool hand_over = pass_may_hand_over(plan);
-    GpuFrameStream test =
-        open_pass_stream(distorted, plans[0], 4, test_backend, test_vvdec, -1, ffmpeg, ffprobe, hand_over);
-    GpuFrameStream reference =
-        open_pass_stream(source, plans[1], 4, source_backend, reference_vvdec, -1, ffmpeg, ffprobe, hand_over);
+    std::vector<DecodePlan> plans = pair_plans(request, false);
+    // A VVC video decoded by vvdec-vulkan where wanted, on the GPU it picks (this pass has none of its own). AMD's
+    // decoder hands its pictures over on the GPU where nothing beside reads them in system memory
+    // (pass_may_hand_over); NVIDIA's always does.
+    const StreamChoice choice = plain_streams(plans, request.want_vvdec, pass_may_hand_over(plan));
+    PairStreams streams(request, std::move(plans), choice);
+    GpuFrameStream& test = streams.test();
+    GpuFrameStream& reference = streams.reference();
     // Declared after the streams so that they go first. The decoders copy
     // the pictures into the GPU's memory where they share it with Vulkan
     // (HdrScorer's `shared`); vvdec-vulkan's do not (it shares none).
-    const bool may_share = !test_vvdec && !reference_vvdec && test.shares_gpu_memory_with(reference);
-    const std::unique_ptr<HdrScorer> scorer = make_hdr_scorer(plan, n_subsample, may_share ? &test : nullptr);
+    const bool may_share = !choice.vvdec.any() && test.shares_gpu_memory_with(reference);
+    const std::unique_ptr<HdrScorer> scorer =
+        make_hdr_scorer(plan, request.n_subsample, may_share ? &test : nullptr);
     std::optional<BesideScorer> beside;  // the CPU's metrics, from the same frames
-    start_beside(beside, plan, n_subsample);
-    if (std::any_of(plans.begin(), plans.end(),
+    start_beside(beside, plan, request.n_subsample);
+    if (std::any_of(streams.plans().begin(), streams.plans().end(),
                     [&](const DecodePlan& decoded) { return decoded.frame_bytes() != scorer->frame_bytes(); })) {
         throw LibvmafError("the decoders' frames are not the size HDR VMAF's scorer takes");
     }
@@ -821,26 +805,21 @@ PairScores score_decoded_hdr(const VideoInfo& source, const VideoInfo& distorted
     // scorers.
     std::optional<HostPairs> pairs;
     if (!scorer->takes_decoded()) {
-        pairs.emplace(reference, plans[1], test, plans[0]);
+        pairs.emplace(reference, streams.reference_plan(), test, streams.test_plan());
     }
-    test.start();
-    reference.start();
-    score_frame_pairs(
-        test, reference, range, total_frames,
-        [&](int test_slot, int reference_slot) {
-            if (pairs) {
-                pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr);
-                return;
-            }
-            // The CPU's metrics read a download of the planes they need.
-            const auto add_to_scorer = [&] { scorer->add_decoded(reference, reference_slot, test, test_slot); };
-            if (beside) {
-                beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
-            } else {
-                add_to_scorer();
-            }
-        },
-        on_progress, cancel);
+    streams.run([&](int test_slot, int reference_slot) {
+        if (pairs) {
+            pairs->score(reference_slot, test_slot, *scorer, beside ? &*beside : nullptr);
+            return;
+        }
+        // The CPU's metrics read a download of the planes they need.
+        const auto add_to_scorer = [&] { scorer->add_decoded(reference, reference_slot, test, test_slot); };
+        if (beside) {
+            beside->add_decoded_alongside(reference, reference_slot, test, test_slot, add_to_scorer);
+        } else {
+            add_to_scorer();
+        }
+    });
     PairScores scores = scorer->finish();
     add_beside(scores, beside);
     return scores;

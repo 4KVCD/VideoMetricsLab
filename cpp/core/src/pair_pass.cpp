@@ -1,8 +1,8 @@
-// A pass over two videos' pictures, each decoded by the app (gpu_frames.h):
-// the pair's decode plans and checks, and the loop that hands each pair of
-// pictures to the scorer.
+// A pass over two videos' pictures, each decoded by the app (gpu_frames.h,
+// pair_pass.h): the pair's decode plans and checks, its two decoders, and the
+// loop that hands each pair of pictures to the scorer.
 
-#include "vml/gpu_frames.h"
+#include "vml/pair_pass.h"
 
 #include <algorithm>
 #include <atomic>
@@ -277,6 +277,55 @@ void score_frame_pairs(GpuFrameStream& test, GpuFrameStream& reference, const Fr
     if (on_progress && count > 0 && reported_count != skipped + count) {
         on_progress(skipped + count, whole, rate.fps(std::chrono::steady_clock::now(), skipped + count));
     }
+}
+
+std::vector<DecodePlan> pair_plans(const PairRequest& request, bool luma_only) {
+    require_same_range(request.source, request.distorted);
+    return plan_pair(request.source, request.distorted, request.source_crop, request.distorted_crop, request.size,
+                     request.bit_depth, luma_only, request.scale_algorithm, request.decoders);
+}
+
+StreamChoice plain_streams(const std::vector<DecodePlan>& plans, bool want_vvdec, bool hand_over) {
+    return {.pool = 4,
+            .vvdec = {.test = vvdec_chosen(plans[0], want_vvdec),
+                      .reference = vvdec_chosen(plans[1], want_vvdec),
+                      .mixed = false},
+            .vvdec_device = -1,
+            .test_hands_over = hand_over,
+            .reference_hands_over = hand_over,
+            .cpu_side = std::nullopt};
+}
+
+namespace {
+
+// The plans of a pass about to open its decoders, sought (plan_pair_seek) once on_vvdec_opening is called where
+// vvdec-vulkan decodes a video: PairStreams' first step, before either decoder opens.
+std::vector<DecodePlan> sought_plans(const PairRequest& request, std::vector<DecodePlan> plans,
+                                     const StreamChoice& choice) {
+    if (choice.vvdec.any() && request.on_vvdec_opening) {
+        request.on_vvdec_opening();
+    }
+    plan_pair_seek(plans, request.distorted, request.source, request.range, request.ffmpeg, request.ffprobe,
+                   request.cancel);
+    return plans;
+}
+
+}  // namespace
+
+PairStreams::PairStreams(const PairRequest& request, std::vector<DecodePlan> plans, const StreamChoice& choice)
+    : request_(request),
+      plans_(sought_plans(request, std::move(plans), choice)),
+      test_(open_pass_stream(request.distorted, plans_[0], choice.pool, request.decoders.second, choice.vvdec.test,
+                             choice.vvdec_device, request.ffmpeg, request.ffprobe, choice.test_hands_over)),
+      reference_(open_pass_stream(request.source, plans_[1], choice.pool, request.decoders.first,
+                                  choice.vvdec.reference, choice.vvdec_device, request.ffmpeg, request.ffprobe,
+                                  choice.reference_hands_over)) {}
+
+void PairStreams::run(const std::function<void(int, int)>& score, const SlotReleases& releases) {
+    test_.start();
+    reference_.start();
+    score_frame_pairs(test_, reference_, request_.range, request_.total_frames, score, request_.on_progress,
+                      request_.cancel, releases);
 }
 
 }  // namespace vml

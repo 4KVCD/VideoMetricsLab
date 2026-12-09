@@ -40,6 +40,7 @@ namespace vml {
 
 class GpuFrameStream;  // gpu_frames.h
 struct GpuPlan;        // gpu_vmaf.h
+struct PairRequest;    // pair_pass.h
 
 // What an HDR VMAF model asks its pictures to be converted to (its JSON's
 // "conversion_target"): the colours, pixel format and bit depth, and the
@@ -151,18 +152,11 @@ private:
 };
 
 // HDR VMAF of a plan with backend "hdr" (GpuPlan::hdr_colours; its model the
-// file named by its one model), both videos decoded in this process as
-// whole frames, as score_decoded_v1 (vmaf_v1_gpu.h) decodes them. Where the
-// decoders and Vulkan share GPU memory and the GPU converts the pictures,
-// the decoders copy them there; otherwise they are read in system memory.
-// Throws as score_decoded_v1 does.
-PairScores score_decoded_hdr(const VideoInfo& source, const VideoInfo& distorted,
-                             const std::optional<CropBox>& source_crop, const std::optional<CropBox>& distorted_crop,
-                             const GpuPlan& plan, int n_subsample, const FrameRange& range, long long total_frames,
-                             const std::string& scale_algorithm, const std::pair<std::string, std::string>& decoders,
-                             const std::string& ffmpeg, const std::string& ffprobe, bool want_vvdec,
-                             const std::function<void()>& on_vvdec_opening,
-                             const std::function<void(long long, long long, double)>& on_progress,
-                             const CancelToken& cancel);
+// file named by its one model), both videos of `request` decoded in this
+// process as whole frames (PairStreams), as score_decoded_v1 (vmaf_v1_gpu.h)
+// decodes them. Where the decoders and Vulkan share GPU memory and the GPU
+// converts the pictures, the decoders copy them there; otherwise they are
+// read in system memory. Throws as score_decoded_v1 does.
+PairScores score_decoded_hdr(const PairRequest& request, const GpuPlan& plan);
 
 }  // namespace vml

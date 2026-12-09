@@ -27,6 +27,7 @@
 #include "vml/memory_fit.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
+#include "vml/pair_pass.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -264,10 +265,12 @@ std::function<void()> on_vvdec_opening(const StatusCallback& on_status) {
 }
 
 // The plan's metrics with both videos decoded in this process (the Python
-// app's _score_decoded_on_gpu): VMAF and NEG on the GPU (score_decoded),
-// with VMAF v1 from whole frames (score_decoded_v1), or PSNR, SSIM and XPSNR
-// (with VMAF on the CPU) in the app (score_decoded_cpu), over the same frames execute_gpu_run's
-// FFmpegs would give the scorer.
+// app's _score_decoded_on_gpu), by the pass of its kind (pass_kind): VMAF
+// and NEG on the GPU (score_decoded, or score_decoded_cuda with libvmaf's
+// CUDA code), with VMAF v1 from whole frames (score_decoded_v1), HDR VMAF
+// (score_decoded_hdr), or PSNR, SSIM and XPSNR (with VMAF on the CPU) in the
+// app (score_decoded_cpu), over the same frames execute_gpu_run's FFmpegs
+// would give the scorer.
 ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options, const GpuPlan& planned,
                                 const std::pair<std::string, std::string>& decoders,
                                 const ProgressCallback& on_progress, const StatusCallback& on_status) {
@@ -280,27 +283,46 @@ ParsedScores score_decoded_here(const RunFrames& run, const VmafOptions& options
     if (on_status) {
         on_status(decoding_status("Running " + doing(plan), run.decoding));
     }
-    const std::vector<std::string> keys = plan_keys(plan);
     const bool want_vvdec = vvdec_wanted(options.gpu_decode, options.vvc_on_gpu);
-    const PairScores scored =
-        plan.backend == PlanRoute::cpu
-            ? score_decoded_cpu(source, distorted, run.source_crop, run.distorted_crop, plan.width, plan.height,
-                                plan.bit_depth, keys, options.n_subsample, range, run.total_frames, decoders,
-                                plan.threads, plan.frame_rate, plan.cambi, plan.extra_gpu, plan.kept_on_cpu,
-                                plan.vmaf_model, plan.models, plan.vmaf_on_vulkan, options.scale_algorithm, ffmpeg,
-                                ffprobe, want_vvdec, on_vvdec_opening(on_status), plan.on_gpu_metrics, on_progress,
-                                run.cancel)
-        : plan.backend == PlanRoute::hdr
-            ? score_decoded_hdr(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample,
-                                range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
-                                on_vvdec_opening(on_status), on_progress, run.cancel)
-        : std::find(keys.begin(), keys.end(), "vmaf_v1") != keys.end()
-            ? score_decoded_v1(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample, range,
-                               run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
-                               on_vvdec_opening(on_status), on_progress, run.cancel)
-            : score_decoded(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample, range,
-                            run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe, want_vvdec,
-                            on_vvdec_opening(on_status), on_progress, run.cancel);
+    const PairRequest request{.source = source,
+                              .distorted = distorted,
+                              .source_crop = run.source_crop,
+                              .distorted_crop = run.distorted_crop,
+                              .size = {plan.width, plan.height},
+                              .bit_depth = plan.bit_depth,
+                              .n_subsample = options.n_subsample,
+                              .range = range,
+                              .total_frames = run.total_frames,
+                              .scale_algorithm = options.scale_algorithm,
+                              .decoders = decoders,
+                              .ffmpeg = ffmpeg,
+                              .ffprobe = ffprobe,
+                              .want_vvdec = want_vvdec,
+                              .on_vvdec_opening = on_vvdec_opening(on_status),
+                              .on_progress = on_progress,
+                              .cancel = run.cancel};
+    const PairScores scored = [&] {
+        switch (pass_kind(plan)) {
+        case PassKind::cpu:
+            return score_decoded_cpu(request, plan_keys(plan), plan.threads, plan.frame_rate, plan.cambi,
+                                     plan.extra_gpu, plan.kept_on_cpu, plan.vmaf_model, plan.models,
+                                     plan.vmaf_on_vulkan, plan.on_gpu_metrics);
+        case PassKind::hdr:
+            return score_decoded_hdr(request, plan);
+        case PassKind::v1:
+            return score_decoded_v1(source, distorted, run.source_crop, run.distorted_crop, plan,
+                                    options.n_subsample, range, run.total_frames, options.scale_algorithm,
+                                    decoders, ffmpeg, ffprobe, want_vvdec, request.on_vvdec_opening, on_progress,
+                                    run.cancel);
+        case PassKind::cuda:
+            return score_decoded_cuda(request, plan);
+        case PassKind::vulkan:
+            break;
+        }
+        return score_decoded(source, distorted, run.source_crop, run.distorted_crop, plan, options.n_subsample,
+                             range, run.total_frames, options.scale_algorithm, decoders, ffmpeg, ffprobe,
+                             want_vvdec, request.on_vvdec_opening, on_progress, run.cancel);
+    }();
     return gpu_scores(scored, distorted.fps, options, range);
 }
 
