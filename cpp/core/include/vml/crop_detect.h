@@ -2,12 +2,14 @@
 // (libhb/scan.c, black_bars_rule.h): ten previews across the video, each
 // judged on one picture, line by line: a line is a bar's when it is dark and
 // even (not a bright detail in black, as a packed alpha matte is), and the
-// median of each edge's bars wins. A video's previews run one after another;
-// the two videos of a comparison are detected at the same time. The answer
-// for a file is kept, in this process and between sessions (black_bars.json
-// beside the saved scores, the Python app's file).
-// A video of a codec the app's own decoder decodes (app_decoders.h: VVC, by
-// VVdeC) is sampled from that decoder's pictures (samples_through_the_app).
+// median of each edge's bars wins. A video's previews are the keyframes
+// before them, several decoded at once in this process whatever the codec,
+// each by the decoder the app scores it with (VVC by VVdeC); the two videos
+// of a comparison are detected at the same time. The answer for a file is
+// kept, in this process and between sessions (black_bars.json beside the
+// saved scores, the Python app's file). A video only the app reads (AV2) is
+// sampled from its decoder's pictures, as are the previews of a VVC video
+// that its keyframes cannot give (samples_through_the_app).
 #pragma once
 
 #include <chrono>
@@ -77,12 +79,12 @@ CropBox detect_crop(const std::string& ffmpeg, const VideoInfo& info, const Canc
                     const std::optional<std::string>& hwaccel, const std::string& scale_algorithm);
 
 // Whether a video's black bars are sampled from the pictures the app's own
-// decoder makes, fed to FFmpeg (grain_feed.h), rather than from
-// FFmpeg decoding the file: a codec app_decoders.h lists (FFmpeg's vvc fails
-// on VVenC's --fga 3 encodes at 10 bits, so their bars were not found). Not a
-// raw stream (sampled from bytes, not seeked to). A preview the app cannot
-// feed is sampled by FFmpeg where FFmpeg decodes the codec, and fails where
-// it does not.
+// decoder makes (its keyframes decoded in this process, else its frames fed
+// to FFmpeg: grain_feed.h), never from FFmpeg's decoder of its codec: a codec
+// app_decoders.h lists (FFmpeg's vvc fails on VVenC's --fga 3 encodes at 10
+// bits, so their bars were not found). Not a raw stream (sampled from bytes,
+// not seeked to). A preview the app cannot feed is sampled by FFmpeg where
+// FFmpeg decodes the codec, and fails where it does not.
 bool samples_through_the_app(const VideoInfo& info);
 
 // How far a black-bar detection of a file in this process has got: its

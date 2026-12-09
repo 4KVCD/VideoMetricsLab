@@ -723,7 +723,7 @@ struct Pictures {
 
 // A digest of a picture's luma, from every eighth row of it: one picture
 // decoded twice has one digest (two keyframe previews that landed on one
-// keyframe, run_keyframe_preview).
+// keyframe, take_keyframe).
 std::size_t luma_digest(const LumaPicture& picture) {
     const auto width = static_cast<std::size_t>(std::max(1, picture.width));
     const std::string_view luma(reinterpret_cast<const char*>(picture.luma.data()), picture.luma.size());
@@ -939,11 +939,10 @@ Pictures run_preview(const std::string& ffmpeg, const VideoInfo& info, double st
         path, cancel, hwaccel, 60s, keep);
 }
 
-// How a video's keyframe previews went (run_keyframe_preview).
+// How a video's keyframe previews went (take_keyframe).
 struct KeyframeSampling {
     std::set<std::size_t> judged;  // the digests of the keyframes taken so far
     bool keyframes = true;         // false once a keyframe preview failed or found no picture
-    bool gpu_pictures = false;     // whether a preview's pictures came from the GPU's decoder
 };
 
 // How many of a video's keyframe previews are decoded at once: a keyframe's
@@ -957,9 +956,24 @@ unsigned keyframe_preview_jobs() {
     return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 5U);
 }
 
+// As many for `info`, fewer where its decoder takes much memory: VVdeC keeps
+// about 45 bytes a pixel and 40 MB besides (on this route 145 MB at
+// 1920x1080 and 420 MB at 3840x2160, against 60 MB for FFmpeg's HEVC at
+// 3840x2160), so its keyframes take at most the 1.7 GB a video that one
+// VVdeC feeding all its previews took at 3840x2160: five at 1920x1080, four
+// at 3840x2160, one at 7680x4320.
+unsigned keyframe_preview_jobs(const VideoInfo& info) {
+    if (!samples_through_the_app(info)) {
+        return keyframe_preview_jobs();
+    }
+    constexpr double budget = 1.7 * 1024 * 1024 * 1024;
+    const double each = 40.0 * 1024 * 1024 + 45.0 * std::max(1, info.width) * std::max(1, info.height);
+    return std::clamp(static_cast<unsigned>(budget / each), 1U, keyframe_preview_jobs());
+}
+
 // A video's keyframe previews (keyframe_preview_command, in software),
-// decoded ahead on threads of their own, keyframe_preview_jobs() at a time
-// and in order, for run_keyframe_preview to take one by one. Each answers
+// decoded ahead on threads of their own, keyframe_preview_jobs(info) at a time
+// and in order, for take_keyframe to take one by one. Each answers
 // as it would in turn: a preview that ran out of time (which the others
 // running beside it can cause) is run again when taken, on the taking
 // thread, with the others mostly done. Once stopped after a preview
@@ -973,6 +987,7 @@ public:
           file_(info.path),
           // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream)
           here_(info.input_options().empty() && before.luma({}) == "extractplanes=y"),
+          ffmpeg_decodes_(!samples_through_the_app(info)),
           slots_(times.size()) {
         for (std::size_t at = 0; at < times.size(); ++at) {
             slots_[at].command = keyframe_preview_command(ffmpeg, path_, info.input_options(), times[at], before);
@@ -980,7 +995,7 @@ public:
             slots_[at].cancel = cancel.child();
         }
         end_ = slots_.size();
-        const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(), slots_.size());
+        const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(info), slots_.size());
         for (std::size_t job = 0; job < jobs; ++job) {
             workers_.emplace_back([this] { work(); });
         }
@@ -1032,12 +1047,17 @@ private:
     // need more than a keyframe's decode takes.
     static constexpr std::chrono::seconds limit = 10s;
 
-    // Decoded in this process where it can be, else by ffmpeg.exe.
+    // Decoded in this process where it can be, else by ffmpeg.exe; a
+    // video whose codec the app decodes itself (VVC: VVdeC) only here, its
+    // previews then their own frames (keyframe_previews).
     Pictures decode(const Slot& slot) {
         if (here_.load()) {
             if (std::optional<Pictures> pictures = decode_here(slot)) {
                 return std::move(*pictures);
             }
+        }
+        if (!ffmpeg_decodes_) {
+            throw CropDetectError("its keyframes are not decoded by the app's decoder here");
         }
         std::optional<std::string> software;
         return run_detection([&](const std::optional<std::string>&) { return slot.command; }, path_, slot.cancel,
@@ -1089,7 +1109,7 @@ private:
             break;
         }
         if (here_.exchange(false)) {
-            logger.info(about + "keyframe previews decoded by FFmpeg from here: " + why);
+            logger.info(about + "keyframes not decoded in this process from here: " + why);
         }
         return std::nullopt;
     }
@@ -1122,6 +1142,7 @@ private:
     std::string path_;
     std::filesystem::path file_;
     std::atomic<bool> here_;  // previews still decoded in this process (decode_here)
+    bool ffmpeg_decodes_;     // whether ffmpeg.exe may decode them where this process does not
     std::mutex mutex_;
     std::condition_variable decoded_;
     std::vector<Slot> slots_;
@@ -1129,47 +1150,6 @@ private:
     std::size_t end_ = 0;   // the previews from here are not wanted
     std::vector<JoiningThread> workers_;
 };
-
-// One preview of a video FFmpeg reads and seeks itself: the keyframe at or
-// before `start` (keyframe_preview_command, decoded ahead by `prefetch` as
-// its preview `index`), else the frame at `start` itself (run_preview, the
-// GPU's decoder first): where that keyframe is an earlier preview's too (a
-// video with few keyframes: its previews stay ten pictures), and for the
-// rest of the video's previews once a keyframe preview failed or found no
-// picture (a seek that lands off a keyframe; a stream with none after its
-// first, as x264's intra refresh, would be read to its end each time).
-Pictures run_keyframe_preview(const std::string& ffmpeg, const VideoInfo& info, double start, std::size_t index,
-                              KeyframePrefetch& prefetch, const CancelToken& cancel,
-                              std::optional<std::string>& hwaccel, const BeforeSampling& before,
-                              KeyframeSampling& sampling) {
-    const std::string about = "Black bars in " + platform::path_text(info.path.filename()) + ": ";
-    const std::string at = format_fixed(start, 3) + " s";
-    if (sampling.keyframes) {
-        try {
-            Pictures keyframe = prefetch.take(index);
-            if (keyframe.digests.empty()) {
-                sampling.keyframes = false;
-                logger.info(about + "no keyframe from " + at + "; each preview's own frame from here");
-            } else if (sampling.judged.insert(keyframe.digests.front()).second) {
-                return keyframe;
-            } else {
-                logger.info(about + "the keyframe before " + at +
-                            " is an earlier preview's; this preview's own frame instead");
-            }
-        } catch (const CropDetectError& error) {
-            sampling.keyframes = false;
-            logger.info(about + error.what() + " for the keyframe before " + at +
-                        "; each preview's own frame from here");
-        }
-        if (!sampling.keyframes) {
-            prefetch.stop_after(index);
-        }
-    }
-    const bool on_gpu = hwaccel.has_value();
-    Pictures exact = run_preview(ffmpeg, info, start, 2, cancel, hwaccel, before);
-    sampling.gpu_pictures = sampling.gpu_pictures || (on_gpu && hwaccel.has_value());  // none if it fell back
-    return exact;
-}
 
 // `pictures` cut into previews of `counts` pictures each, in order. Throws
 // CropDetectError where the counts are not all of them.
@@ -1289,6 +1269,53 @@ Pictures run_preview_through_the_app(const std::string& ffmpeg, const VideoInfo&
                     "as the app's decoder could not feed it (" + refusal.what() + ")");
     }
     return run_preview(ffmpeg, info, start, frames, cancel, hwaccel, before, keep);
+}
+
+// The pictures from `start` themselves: from the app's decoder of the
+// video's codec where it has one (samples_through_the_app), else FFmpeg's
+// (run_preview, the GPU's decoder first).
+Pictures exact_preview(const std::string& ffmpeg, const VideoInfo& info, double start, int frames,
+                       const CancelToken& cancel, std::optional<std::string>& hwaccel, const BeforeSampling& before,
+                       Keep keep = Keep::edges) {
+    return samples_through_the_app(info)
+               ? run_preview_through_the_app(ffmpeg, info, start, frames, cancel, hwaccel, before, keep)
+               : run_preview(ffmpeg, info, start, frames, cancel, hwaccel, before, keep);
+}
+
+// The keyframe at or before `start` of a video FFmpeg's libraries read
+// (decoded ahead by `prefetch` as its preview `index`); nothing where the
+// preview takes the frames at `start` themselves instead: where that keyframe
+// is an earlier preview's too (a video with few keyframes, or a file that
+// marks only its first: its previews stay ten pictures), and for the rest of
+// the video's previews once a keyframe preview failed or found no picture (a
+// seek that lands off a keyframe; a stream with none after its first, as
+// x264's intra refresh, would be read to its end each time).
+std::optional<Pictures> take_keyframe(const VideoInfo& info, double start, std::size_t index,
+                                      KeyframePrefetch& prefetch, KeyframeSampling& sampling) {
+    if (!sampling.keyframes) {
+        return std::nullopt;
+    }
+    const std::string about = "Black bars in " + platform::path_text(info.path.filename()) + ": ";
+    const std::string at = format_fixed(start, 3) + " s";
+    try {
+        Pictures keyframe = prefetch.take(index);
+        if (keyframe.digests.empty()) {
+            sampling.keyframes = false;
+            logger.info(about + "no keyframe from " + at + "; each preview's own frame from here");
+        } else if (sampling.judged.insert(keyframe.digests.front()).second) {
+            return keyframe;
+        } else {
+            logger.info(about + "the keyframe before " + at +
+                        " is an earlier preview's; this preview's own frame instead");
+        }
+    } catch (const CropDetectError& error) {
+        sampling.keyframes = false;
+        logger.info(about + error.what() + " for the keyframe before " + at + "; each preview's own frame from here");
+    }
+    if (!sampling.keyframes) {
+        prefetch.stop_after(index);
+    }
+    return std::nullopt;
 }
 
 // The previews of a raw stream, each started from a byte partway through,
@@ -1452,6 +1479,96 @@ std::pair<std::vector<Pictures>, std::vector<std::string>> sample_raw_stream(
     return {previews, failures};
 }
 
+// Whether only the app reads the video (AV2: splot and its own reader), so
+// that no preview of it can be decoded by FFmpeg's libraries.
+bool reads_only_through_the_app(const VideoInfo& info) {
+    const AppDecodedCodec* codec = app_decoded_codec(ascii_lower(info.codec_name));
+    return codec != nullptr && !codec->ffmpeg_decodes;
+}
+
+// The previews of the frames at `times` themselves, of a video whose codec
+// the app decodes (samples_through_the_app): its decoder's pictures, all fed
+// at once, else one by one.
+std::vector<Pictures> app_decoder_previews(const std::string& ffmpeg, const VideoInfo& info,
+                                           const std::vector<double>& times, const CancelToken& cancel,
+                                           std::optional<std::string>& hwaccel, const BeforeSampling& before,
+                                           Underway::Entry& progress, std::vector<std::string>& failures) {
+    if (std::optional<std::vector<Pictures>> fed = fed_previews_at(ffmpeg, info, times, 2, cancel, Keep::edges)) {
+        for (std::size_t preview = 0; preview < fed->size(); ++preview) {
+            progress.advance();
+        }
+        return std::move(*fed);
+    }
+    std::vector<Pictures> previews;
+    for (const double time : times) {
+        try {
+            previews.push_back(exact_preview(ffmpeg, info, time, 2, cancel, hwaccel, before));
+        } catch (const CropDetectError& error) {
+            failures.emplace_back(error.what());
+        }
+        progress.advance();
+    }
+    return previews;
+}
+
+// The previews at `times` of a video FFmpeg's libraries read: the keyframe
+// before each, several decoded at once (take_keyframe), whatever its codec;
+// else the frames at the time themselves, those of a codec the app decodes
+// fed to its decoder together after the keyframes (app_decoder_previews: one
+// reading, not one each). `gpu_pictures` as detect_uncached's.
+std::vector<Pictures> keyframe_previews(const std::string& ffmpeg, const VideoInfo& info,
+                                        const std::vector<double>& times, const CancelToken& cancel,
+                                        std::optional<std::string>& hwaccel, const BeforeSampling& before,
+                                        Underway::Entry& progress, std::vector<std::string>& failures,
+                                        bool& gpu_pictures) {
+    const bool app_decodes = samples_through_the_app(info);
+    gpu_pictures = false;
+    std::vector<Pictures> previews;
+    std::vector<double> for_the_app;  // the times whose own frames the app's decoder gives
+    KeyframeSampling sampling;
+    try {
+        KeyframePrefetch prefetch(ffmpeg, info, times, cancel, before);  // ended before a pass from the start
+        for (std::size_t at = 0; at < times.size(); ++at) {
+            try {
+                if (std::optional<Pictures> keyframe = take_keyframe(info, times[at], at, prefetch, sampling)) {
+                    previews.push_back(std::move(*keyframe));
+                } else if (app_decodes) {
+                    for_the_app.push_back(times[at]);
+                    continue;  // counted when fed
+                } else {
+                    const bool on_gpu = hwaccel.has_value();
+                    previews.push_back(run_preview(ffmpeg, info, times[at], 2, cancel, hwaccel, before));
+                    gpu_pictures = gpu_pictures || (on_gpu && hwaccel.has_value());  // none if it fell back
+                }
+            } catch (const CropDetectError& error) {
+                failures.emplace_back(error.what());
+            }
+            progress.advance();
+            // A frame of its own that found no picture, too few found before
+            // it: the video cannot be seeked to a picture (each such preview
+            // reads it to its end), so it is sampled from its start instead
+            // (sample_from_the_start_if_too_few)
+            if (!sampling.keyframes && !previews.empty() && previews.back().edges.empty() &&
+                decoded_previews(previews) < fewest_judged) {
+                break;
+            }
+        }
+    } catch (const CropDetectError& error) {
+        failures.emplace_back(error.what());
+    }
+    if (!for_the_app.empty()) {  // after the keyframes: the order is not judged (handbrake_box)
+        append(previews, app_decoder_previews(ffmpeg, info, for_the_app, cancel, hwaccel, before, progress, failures));
+    }
+    // A video FFmpeg cannot seek to a picture in (an MPEG-TS whose only
+    // keyframe is its first), where FFmpeg decodes its codec
+    const bool on_gpu = hwaccel.has_value();
+    if (!app_decodes &&
+        sample_from_the_start_if_too_few(ffmpeg, info, times, cancel, hwaccel, before, previews, failures)) {
+        gpu_pictures = on_gpu && hwaccel.has_value();  // none if it fell back
+    }
+    return previews;
+}
+
 // detect_crop's work, without the kept answers: HandBrake's previews
 // (black_bars_rule.h), each a decoder's run of its own, one after another.
 // `gpu_pictures` says whether any of the pictures judged came from the GPU's
@@ -1474,73 +1591,23 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     std::vector<Pictures> previews;
     std::vector<std::string> failures;
     // A raw YUV file's pictures are all one size, so FFmpeg's -ss finds a
-    // preview's first frame in it exactly, as in a container. A raw stream
-    // the app reads itself (AV2) has its previews from the app's decoder.
-    const bool through_the_app = samples_through_the_app(info);
-    if (info.timed_raw && info.format_name != "rawvideo" && !through_the_app) {
+    // preview's first frame in it exactly, as in a container.
+    const bool only_the_app_reads = reads_only_through_the_app(info);
+    if (info.timed_raw && info.format_name != "rawvideo" && !only_the_app_reads) {
         std::tie(previews, failures) = sample_raw_stream(ffmpeg, info, times, cancel, hwaccel, before);
-    } else {
-        if (through_the_app) {
-            logger.info("Black bars in " + platform::path_text(info.path.filename()) + ": sampled with " +
-                        std::string(app_decoded_codec(ascii_lower(info.codec_name))->decoder) +
-                        ", the app's decoder of its codec");
-        }
-        const auto preview = [&](double start, int frames) {
-            return through_the_app
-                       ? run_preview_through_the_app(ffmpeg, info, start, frames, cancel, hwaccel, before)
-                       : run_preview(ffmpeg, info, start, frames, cancel, hwaccel, before);
-        };
-        // A file FFmpeg seeks itself, of a known length, has its keyframes
-        // judged (run_keyframe_preview)
-        KeyframeSampling sampling;
+    } else if (times.empty()) {
         try {
-            if (times.empty()) {
-                previews = as_previews(preview(0, unknown_duration_pictures));
-            }
-            // The app's decoder feeds them all at once where it can
-            std::optional<std::vector<Pictures>> fed;
-            if (through_the_app && !times.empty()) {
-                fed = fed_previews_at(ffmpeg, info, times, 2, cancel, Keep::edges);
-            }
-            if (fed) {
-                previews = std::move(*fed);
-            }
-            // The keyframes decoded ahead, several at once; ended with this scope
-            std::optional<KeyframePrefetch> prefetch;
-            if (!through_the_app && !times.empty()) {
-                prefetch.emplace(ffmpeg, info, times, cancel, before);
-            }
-            for (std::size_t at = 0; at < (fed ? 0 : times.size()); ++at) {
-                try {
-                    previews.push_back(through_the_app ? preview(times[at], 2)
-                                                       : run_keyframe_preview(ffmpeg, info, times[at], at, *prefetch,
-                                                                              cancel, hwaccel, before, sampling));
-                } catch (const CropDetectError& error) {
-                    failures.emplace_back(error.what());
-                }
-                progress.advance();
-                // A frame of its own that found no picture, too few found
-                // before it: the video cannot be seeked to a picture (each
-                // such preview reads it to its end), so it is sampled from
-                // its start instead (sample_from_the_start_if_too_few)
-                if (!through_the_app && !sampling.keyframes && !previews.empty() && previews.back().edges.empty() &&
-                    decoded_previews(previews) < fewest_judged) {
-                    break;
-                }
-            }
+            previews = as_previews(exact_preview(ffmpeg, info, 0, unknown_duration_pictures, cancel, hwaccel, before));
         } catch (const CropDetectError& error) {
             failures.emplace_back(error.what());
         }
-        if (!through_the_app && !times.empty()) {
-            gpu_pictures = sampling.gpu_pictures;
-            // A video FFmpeg cannot seek to a picture in (an MPEG-TS whose
-            // only keyframe is its first)
-            const bool on_gpu = hwaccel.has_value();
-            if (sample_from_the_start_if_too_few(ffmpeg, info, times, cancel, hwaccel, before, previews,
-                                                 failures)) {
-                gpu_pictures = on_gpu && hwaccel.has_value();  // none if it fell back
-            }
-        }
+    } else if (only_the_app_reads) {
+        logger.info("Black bars in " + platform::path_text(info.path.filename()) + ": sampled with " +
+                    std::string(app_decoded_codec(ascii_lower(info.codec_name))->decoder) +
+                    ", the app's decoder of its codec");
+        previews = app_decoder_previews(ffmpeg, info, times, cancel, hwaccel, before, progress, failures);
+    } else {
+        previews = keyframe_previews(ffmpeg, info, times, cancel, hwaccel, before, progress, failures, gpu_pictures);
     }
     cancel.throw_if_cancelled();  // a partial sampling is not an answer
     // Every preview's picture judged, at one size
@@ -1859,20 +1926,16 @@ std::vector<LumaPicture> content_pictures(const std::string& ffmpeg, const Video
     const BeforeSampling before{hw_native_format(info.pix_fmt), size_change_scale(info, scale_algorithm),
                                 is_rgb_format(info.pix_fmt), luma_in_its_own_depth(info.pix_fmt)};
     std::optional<std::string> hwaccel = seek_safe_decoder(gpu_decoder, info);
-    const bool through_the_app = samples_through_the_app(info);
     const DecoderSlot slot(cancel);
     // The app's decoder feeds them all at once where it can
     std::optional<std::vector<Pictures>> fed;
-    if (through_the_app && !times.empty()) {
+    if (samples_through_the_app(info) && !times.empty()) {
         fed = fed_previews_at(ffmpeg, info, times, 2, cancel, Keep::luma);
     }
     std::vector<LumaPicture> pictures;
     for (std::size_t at = 0; at < times.size(); ++at) {
-        Pictures preview =
-            fed ? std::move((*fed)[at])
-            : through_the_app
-                ? run_preview_through_the_app(ffmpeg, info, times[at], 2, cancel, hwaccel, before, Keep::luma)
-                : run_preview(ffmpeg, info, times[at], 2, cancel, hwaccel, before, Keep::luma);
+        Pictures preview = fed ? std::move((*fed)[at])
+                               : exact_preview(ffmpeg, info, times[at], 2, cancel, hwaccel, before, Keep::luma);
         if (preview.lumas.empty()) {
             return {};
         }

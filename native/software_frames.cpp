@@ -1021,14 +1021,15 @@ std::string g_demux_error = "the demuxer was not loaded";
 using StopCall = int (*)(void *);
 using LumaTarget = unsigned char *(*)(void *, int width, int height, const char *pix_fmt);
 
-// The codecs whose keyframes are decoded here: those whose decoder here is
-// the one ffmpeg.exe picks (avcodec_find_decoder), and whose previews were
-// checked against ffmpeg.exe's; and AV1, by dav1d where it is loaded, as
-// ffmpeg.exe's libdav1d decodes it (this FFmpeg's own AV1 decoder only
-// drives a GPU's).
+// The codecs whose keyframes are decoded here, each by the app's decoder of
+// it: FFmpeg's own for those whose previews were checked against
+// ffmpeg.exe's; AV1 by dav1d where it is loaded, as ffmpeg.exe's libdav1d
+// decodes it (this FFmpeg's own AV1 decoder only drives a GPU's); VVC by
+// VVdeC (grain_decoding's decoder), as the app decodes every VVC video.
 bool keyframe_codec(AVCodecID id) {
     return id == AV_CODEC_ID_H264 || id == AV_CODEC_ID_HEVC || id == AV_CODEC_ID_VP9 || id == AV_CODEC_ID_MPEG2VIDEO ||
-           (id == AV_CODEC_ID_AV1 && g_dav1d_ready);
+           (id == AV_CODEC_ID_AV1 && g_dav1d_ready) ||
+           (id == AV_CODEC_ID_VVC && g_av.avcodec_find_decoder_by_name(grain_decoding(true, 0).decoder));
 }
 
 // Whether the container crops the stream's pictures (Matroska's or MP4's
@@ -1084,6 +1085,7 @@ struct KeyframeDecode {
     // whose headers came before it, as ffmpeg.exe's does.
     StreamErrors errors;
     bool at_keyframe = false;  // the first packet flagged as a keyframe has been sent
+    bool vvdec = false;        // decoded by VVdeC (open_keyframe_decoder)
 
     KeyframeDecode() { t_preview_errors = &probe_errors; }
     ~KeyframeDecode() {
@@ -1204,7 +1206,13 @@ int open_at(KeyframeDecode &k, const char *path, long long start_us, StopCall st
 // nokey` opens it (ffmpeg_dec.c's dec_open): keyframes alone, on slice
 // threads; its pictures' cropping applied by the caller.
 bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::string &why) {
-    const AVCodec *codec = g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
+    // VVdeC's pictures without their grain, as the app's feed gave VVC's
+    // previews before; it decodes every picture (no skip_frame), so only
+    // its key frames are taken (decode_keyframe).
+    const GrainDecoding vvc = grain_decoding(true, 0);
+    k.vvdec = stream->codecpar->codec_id == AV_CODEC_ID_VVC;
+    const AVCodec *codec = k.vvdec ? g_av.avcodec_find_decoder_by_name(vvc.decoder)
+                                   : g_demux.avcodec_find_decoder(stream->codecpar->codec_id);
     k.decoder = codec ? g_av.avcodec_alloc_context3(codec) : nullptr;
     k.packet = g_av.av_packet_alloc();
     k.frame = g_av.av_frame_alloc();
@@ -1221,6 +1229,15 @@ bool open_keyframe_decoder(KeyframeDecode &k, const AVStream *stream, std::strin
         g_av.av_dict_set(&options, "thread_type", "slice", 0);
         g_av.av_dict_set(&options, "skip_frame", "nokey", 0);
         g_av.av_dict_set(&options, "apply_cropping", "0", 0);
+        if (k.vvdec) {
+            // Several previews decode at once (keyframe_preview_jobs, as many
+            // as VVdeC's memory allows): two threads each (one took as much
+            // memory and was slower), nothing parsed ahead of the keyframe.
+            k.decoder->export_side_data |= AV_CODEC_EXPORT_DATA_FILM_GRAIN;
+            g_av.av_dict_set(&options, "vvdec_threads", "2", 0);
+            g_av.av_dict_set(&options, "parse_delay", "0", 0);
+            g_av.av_dict_set(&options, "afgs1_threads", "0", 0);
+        }
         result = g_av.avcodec_open2(k.decoder, codec, &options);
         g_av.av_dict_free(&options);
     }
@@ -1502,6 +1519,11 @@ int decode_keyframe(KeyframeDecode &k, const char *path, long long start_us, Sto
             return NVF_ERROR;
         }
         result = g_av.avcodec_receive_frame(k.decoder, k.frame);
+        // VVdeC's leading pictures come out before their key frame: passed over
+        while (result >= 0 && k.vvdec && !(k.frame->flags & AV_FRAME_FLAG_KEY)) {
+            g_av.av_frame_unref(k.frame);
+            result = g_av.avcodec_receive_frame(k.decoder, k.frame);
+        }
         if (result >= 0) return write_luma(k, k.frame, target, context, why);
         if (result == AVERROR_EOF || (end && result == AVERROR(EAGAIN))) {
             const std::optional<std::string> failed = k.failure();  // another FFmpeg may have given a picture
