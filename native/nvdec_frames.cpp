@@ -41,6 +41,7 @@
 #include <deque>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -656,139 +657,167 @@ struct ContextScope {
     }
 };
 
-int CUDAAPI on_sequence(void *user, CUVIDEOFORMAT *format) {
-    Decoder *d = static_cast<Decoder *>(user);
-    const Driver &cu = g_driver;
-    int depth = format->bit_depth_luma_minus8 + 8;
-    if (d->decoder) {
-        // A new sequence header: the same format carries on; any change of
-        // size or depth mid-stream is the FFmpeg path's to handle. The size
-        // shown counts too: a new crop with the same coded size changes the
-        // pictures FFmpeg gives, though not the decoder's; and what the first
-        // sequence was checked for below (progressive, chroma as deep as luma).
-        //
-        // A new size shown is said as such: the video is then decoded in
-        // software and each frame scaled (size_changes.h). FFmpeg's own GPU
-        // decoding of AV1 keeps the first size's pictures after it, and gives
-        // the new size's laid out wrong in them, without a word.
-        const int shown_width = format->display_area.right - format->display_area.left;
-        const int shown_height = format->display_area.bottom - format->display_area.top;
-        const int first_width = d->info.display_right - d->info.display_left;
-        const int first_height = d->info.display_bottom - d->info.display_top;
-        if (shown_width != first_width || shown_height != first_height) {
-            char text[160];
-            snprintf(text, sizeof text, "the video's picture size changes partway through (%dx%d -> %dx%d)",
-                     first_width, first_height, shown_width, shown_height);
-            d->fail(text);
-            return 0;
-        }
-        if (static_cast<int>(format->coded_width) != d->info.coded_width
-            || static_cast<int>(format->coded_height) != d->info.coded_height
-            || depth != d->info.bit_depth || format->chroma_format != d->info.chroma_format
-            || format->bit_depth_chroma_minus8 != format->bit_depth_luma_minus8
-            || static_cast<int>(format->progressive_sequence) != static_cast<int>(d->info.progressive)
-            || format->display_area.left != d->info.display_left || format->display_area.top != d->info.display_top
-            || format->display_area.right != d->info.display_right
-            || format->display_area.bottom != d->info.display_bottom) {
-            d->fail("the video's format changes partway through");
-            return 0;
-        }
-        return d->info.decode_surfaces;
+// What is wrong with a new sequence header once the decoder is made: the
+// same format carries on; any change of size or depth mid-stream is the
+// FFmpeg path's to handle. The size shown counts too: a new crop with the
+// same coded size changes the pictures FFmpeg gives, though not the
+// decoder's; and what the first sequence was checked for (unsupported:
+// progressive, chroma as deep as luma).
+//
+// A new size shown is said as such: the video is then decoded in software
+// and each frame scaled (size_changes.h). FFmpeg's own GPU decoding of AV1
+// keeps the first size's pictures after it, and gives the new size's laid
+// out wrong in them, without a word. Nothing where the format is the
+// first's. On the parser's thread, which alone writes the format's facts
+// in d->info (record_format).
+std::optional<std::string> sequence_change(const Decoder &d, const CUVIDEOFORMAT &format, int depth) {
+    const int shown_width = format.display_area.right - format.display_area.left;
+    const int shown_height = format.display_area.bottom - format.display_area.top;
+    const int first_width = d.info.display_right - d.info.display_left;
+    const int first_height = d.info.display_bottom - d.info.display_top;
+    if (shown_width != first_width || shown_height != first_height) {
+        char text[160];
+        snprintf(text, sizeof text, "the video's picture size changes partway through (%dx%d -> %dx%d)",
+                 first_width, first_height, shown_width, shown_height);
+        return std::string(text);
     }
-    {
-        std::lock_guard<std::mutex> guard(d->mutex);
-        d->info.coded_width = format->coded_width;
-        d->info.coded_height = format->coded_height;
-        d->info.display_left = format->display_area.left;
-        d->info.display_top = format->display_area.top;
-        d->info.display_right = format->display_area.right;
-        d->info.display_bottom = format->display_area.bottom;
-        d->info.bit_depth = depth;
-        d->info.chroma_format = format->chroma_format;
-        d->info.progressive = format->progressive_sequence;
+    if (static_cast<int>(format.coded_width) != d.info.coded_width
+        || static_cast<int>(format.coded_height) != d.info.coded_height
+        || depth != d.info.bit_depth || format.chroma_format != d.info.chroma_format
+        || format.bit_depth_chroma_minus8 != format.bit_depth_luma_minus8
+        || static_cast<int>(format.progressive_sequence) != static_cast<int>(d.info.progressive)
+        || format.display_area.left != d.info.display_left || format.display_area.top != d.info.display_top
+        || format.display_area.right != d.info.display_right
+        || format.display_area.bottom != d.info.display_bottom) {
+        return std::string("the video's format changes partway through");
     }
+    return std::nullopt;
+}
 
+// The first sequence's format into d->info, for nvf_info.
+void record_format(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
+    std::lock_guard<std::mutex> guard(d->mutex);
+    d->info.coded_width = format.coded_width;
+    d->info.coded_height = format.coded_height;
+    d->info.display_left = format.display_area.left;
+    d->info.display_top = format.display_area.top;
+    d->info.display_right = format.display_area.right;
+    d->info.display_bottom = format.display_area.bottom;
+    d->info.bit_depth = depth;
+    d->info.chroma_format = format.chroma_format;
+    d->info.progressive = format.progressive_sequence;
+}
+
+// Why a video of `format` is not decoded here for `params`, or nothing.
+std::optional<std::string> unsupported(const CUVIDEOFORMAT &format, int depth, const Params &params) {
     char text[256];
-    if (format->chroma_format != cudaVideoChromaFormat_420) {
-        d->fail("the video is not 4:2:0");
-        return 0;
+    if (format.chroma_format != cudaVideoChromaFormat_420) return std::string("the video is not 4:2:0");
+    if (depth != params.bit_depth || format.bit_depth_chroma_minus8 != format.bit_depth_luma_minus8) {
+        snprintf(text, sizeof text, "the video decodes at %d bits, not %d", depth, params.bit_depth);
+        return std::string(text);
     }
-    if (depth != d->params.bit_depth || format->bit_depth_chroma_minus8 != format->bit_depth_luma_minus8) {
-        snprintf(text, sizeof text, "the video decodes at %d bits, not %d", depth, d->params.bit_depth);
-        d->fail(text);
-        return 0;
-    }
-    if (!format->progressive_sequence) {
-        d->fail("the video is interlaced");
-        return 0;
-    }
+    if (!format.progressive_sequence) return std::string("the video is interlaced");
     // The pictures FFmpeg hands on are the display area. Only its right and
     // bottom edges are cut here; a display area offset from the top left is
     // left to the FFmpeg path, as are odd coded sizes (NVDEC scales to an
     // even target size).
-    if (format->display_area.left != 0 || format->display_area.top != 0
-        || format->display_area.right != d->params.width || format->display_area.bottom != d->params.height
-        || (format->coded_width & 1) || (format->coded_height & 1)) {
+    if (format.display_area.left != 0 || format.display_area.top != 0
+        || format.display_area.right != params.width || format.display_area.bottom != params.height
+        || (format.coded_width & 1) || (format.coded_height & 1)) {
         snprintf(text, sizeof text, "the decoder's picture (%ux%u, showing %d,%d-%d,%d) is not the %dx%d video",
-                 format->coded_width, format->coded_height, format->display_area.left, format->display_area.top,
-                 format->display_area.right, format->display_area.bottom, d->params.width, d->params.height);
-        d->fail(text);
-        return 0;
+                 format.coded_width, format.coded_height, format.display_area.left, format.display_area.top,
+                 format.display_area.right, format.display_area.bottom, params.width, params.height);
+        return std::string(text);
     }
-    if (d->params.crop_x + d->params.crop_w > d->params.width || d->params.crop_y + d->params.crop_h > d->params.height) {
-        d->fail("the crop is outside the picture");
-        return 0;
+    if (params.crop_x + params.crop_w > params.width || params.crop_y + params.crop_h > params.height) {
+        return std::string("the crop is outside the picture");
     }
+    return std::nullopt;
+}
 
+// The decoder's pictures: 16-bit samples for a video deeper than 8 bits.
+cudaVideoSurfaceFormat surface_format(int depth) {
+    return depth > 8 ? cudaVideoSurfaceFormat_P016 : cudaVideoSurfaceFormat_NV12;
+}
+
+// Whether this GPU's decoder takes the video, as it says it does. False
+// where d failed (why).
+bool fits_decoder_caps(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
     CUVIDDECODECAPS caps{};
-    caps.eCodecType = format->codec;
-    caps.eChromaFormat = format->chroma_format;
-    caps.nBitDepthMinus8 = format->bit_depth_luma_minus8;
-    if (!d->check(cu.cuvidGetDecoderCaps(&caps), "Asking the GPU's decoder what it supports")) return 0;
-    cudaVideoSurfaceFormat surface = depth > 8 ? cudaVideoSurfaceFormat_P016 : cudaVideoSurfaceFormat_NV12;
-    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface))
-        || format->coded_width > caps.nMaxWidth || format->coded_height > caps.nMaxHeight
-        || (format->coded_width >> 4) * (format->coded_height >> 4) > caps.nMaxMBCount
-        || format->coded_width < caps.nMinWidth || format->coded_height < caps.nMinHeight) {
+    caps.eCodecType = format.codec;
+    caps.eChromaFormat = format.chroma_format;
+    caps.nBitDepthMinus8 = format.bit_depth_luma_minus8;
+    if (!d->check(g_driver.cuvidGetDecoderCaps(&caps), "Asking the GPU's decoder what it supports")) return false;
+    if (!caps.bIsSupported || !(caps.nOutputFormatMask & (1 << surface_format(depth)))
+        || format.coded_width > caps.nMaxWidth || format.coded_height > caps.nMaxHeight
+        || (format.coded_width >> 4) * (format.coded_height >> 4) > caps.nMaxMBCount
+        || format.coded_width < caps.nMinWidth || format.coded_height < caps.nMinHeight) {
+        char text[256];
         snprintf(text, sizeof text, "this GPU's decoder cannot decode this video (%ux%u, %d-bit)",
-                 format->coded_width, format->coded_height, depth);
+                 format.coded_width, format.coded_height, depth);
         d->fail(text);
-        return 0;
+        return false;
     }
+    return true;
+}
 
-    // Enough surfaces for the stream's references, the parser's display
-    // delay and the picture being converted.
-    int surfaces = format->min_num_decode_surfaces + 4 + 1;
+// Makes the decoder of the whole coded picture, at its own size (no
+// scaling), with enough surfaces for the stream's references, the parser's
+// display delay and the picture being converted. Their number, or 0 where
+// d failed (why).
+int create_decoder(Decoder *d, const CUVIDEOFORMAT &format, int depth) {
+    int surfaces = format.min_num_decode_surfaces + 4 + 1;
     if (surfaces < 8) surfaces = 8;
     CUVIDDECODECREATEINFO create{};
-    create.ulWidth = format->coded_width;
-    create.ulHeight = format->coded_height;
+    create.ulWidth = format.coded_width;
+    create.ulHeight = format.coded_height;
     create.ulNumDecodeSurfaces = surfaces;
-    create.CodecType = format->codec;
-    create.ChromaFormat = format->chroma_format;
+    create.CodecType = format.codec;
+    create.ChromaFormat = format.chroma_format;
     create.ulCreationFlags = cudaVideoCreate_PreferCUVID;
-    create.bitDepthMinus8 = format->bit_depth_luma_minus8;
-    create.ulMaxWidth = format->coded_width;
-    create.ulMaxHeight = format->coded_height;
-    // The whole coded picture, at its own size: no scaling.
+    create.bitDepthMinus8 = format.bit_depth_luma_minus8;
+    create.ulMaxWidth = format.coded_width;
+    create.ulMaxHeight = format.coded_height;
     create.display_area.left = 0;
     create.display_area.top = 0;
-    create.display_area.right = static_cast<short>(format->coded_width);
-    create.display_area.bottom = static_cast<short>(format->coded_height);
-    create.OutputFormat = surface;
+    create.display_area.right = static_cast<short>(format.coded_width);
+    create.display_area.bottom = static_cast<short>(format.coded_height);
+    create.OutputFormat = surface_format(depth);
     create.DeinterlaceMode = cudaVideoDeinterlaceMode_Weave;
-    create.ulTargetWidth = format->coded_width;
-    create.ulTargetHeight = format->coded_height;
+    create.ulTargetWidth = format.coded_width;
+    create.ulTargetHeight = format.coded_height;
     create.ulNumOutputSurfaces = 2;
     create.vidLock = d->lock;
-    if (!d->check(cu.cuvidCreateDecoder(&d->decoder, &create), "Starting the GPU's decoder")) {
+    if (!d->check(g_driver.cuvidCreateDecoder(&d->decoder, &create), "Starting the GPU's decoder")) {
         d->decoder = nullptr;
         return 0;
     }
-    d->surface_height = (static_cast<int>(format->coded_height) + 1) & ~1;
+    d->surface_height = (static_cast<int>(format.coded_height) + 1) & ~1;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->info.decode_surfaces = surfaces;
     return surfaces;
+}
+
+// The parser's sequence callback: the decoder made at the first sequence
+// header, a later one checked against it. The number of decode surfaces,
+// or 0 where d failed (why).
+int CUDAAPI on_sequence(void *user, CUVIDEOFORMAT *format) {
+    Decoder *d = static_cast<Decoder *>(user);
+    const int depth = format->bit_depth_luma_minus8 + 8;
+    if (d->decoder) {
+        if (const std::optional<std::string> change = sequence_change(*d, *format, depth)) {
+            d->fail(*change);
+            return 0;
+        }
+        return d->info.decode_surfaces;
+    }
+    record_format(d, *format, depth);  // also for a video then refused
+    if (const std::optional<std::string> why = unsupported(*format, depth, d->params)) {
+        d->fail(*why);
+        return 0;
+    }
+    if (!fits_decoder_caps(d, *format, depth)) return 0;
+    return create_decoder(d, *format, depth);
 }
 
 int CUDAAPI on_decode(void *user, CUVIDPICPARAMS *picture) {
@@ -1049,23 +1078,12 @@ void destroy(Decoder *d) {
     delete d;
 }
 
-}  // namespace
+// ------------------------------------------------- nvf_open, step by step
 
-// --------------------------------------------------------------------- API
-
-// A decoder for one video, or null with the reason in `error`.
-NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
-    if (!load_driver()) {
-        copy_text(error, error_size, g_driver_error);
-        return nullptr;
-    }
-    const Driver &cu = g_driver;
-    Params p = *params;
-    if (!params_valid(p, true)) {
-        copy_text(error, error_size, "invalid decoder parameters");
-        return nullptr;
-    }
-    Decoder *d = new Decoder();
+// The decoder's parameters `p` (its sequence header kept apart), and the
+// pictures it hands back: their size and bytes, and whether they are
+// scaled.
+void describe_output(Decoder *d, const Params &p) {
     d->params = p;
     if (p.extradata && p.extradata_size > 0) d->extradata.assign(p.extradata, p.extradata + p.extradata_size);
     d->params.extradata = nullptr;
@@ -1078,105 +1096,168 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     d->frame_bytes = d->luma_bytes + 2 * d->chroma_bytes;
     d->info.frame_bytes = static_cast<long long>(d->frame_bytes);
     d->info.scaled_on_gpu = is_scaled(d->params);
+}
 
-    auto give_up = [&](const std::string &text) {
-        copy_text(error, error_size, text);
-        d->failed = true;  // lets the kept context go (destroy): a CUDA step may have failed
-        destroy(d);
-        return nullptr;
-    };
-    // Each step's sizes, from the crop to the output (through via_w x via_h
-    // in two steps), and its scaling filters: luma along and down, then
-    // chroma. The rows between a step's passes are its output width by its
-    // input height; the scratch holds the largest step's.
+// A scaled video's steps (one, or two through via_w x via_h), from the
+// crop to the output, and each step's filters: luma along and down, then
+// chroma. The rows between a step's passes are its output width by its
+// input height; `scratch_samples`: the largest step's. Nothing for a video
+// not scaled; false (why) where a downscale is too large for one step's
+// filters.
+bool scaling_filters(const Params &p, std::vector<std::vector<Filter>> &filters, size_t &scratch_samples,
+                     std::string &why) {
+    if (!is_scaled(p)) return true;
     std::vector<std::pair<int, int>> sizes{{p.crop_w, p.crop_h}};
     if (two_steps(p)) sizes.emplace_back(p.via_w, p.via_h);
-    sizes.emplace_back(d->out_w, d->out_h);
-    std::vector<std::vector<Filter>> filters;
-    size_t scratch_samples = 0;
-    if (is_scaled(p)) {
-        for (size_t i = 0; i + 1 < sizes.size(); i++) {
-            const auto [w, h] = sizes[i];
-            const auto [ow, oh] = sizes[i + 1];
-            filters.push_back({plane_filter(w, ow, p.scaler, false), plane_filter(h, oh, p.scaler, true),
-                               plane_filter((w + 1) / 2, (ow + 1) / 2, p.scaler, false),
-                               plane_filter((h + 1) / 2, (oh + 1) / 2, p.scaler, true)});
-            for (const Filter &f : filters.back()) {
-                if (!f.taps) return give_up("so large a downscale is left to FFmpeg, which makes it in two steps");
+    sizes.emplace_back(out_width(p), out_height(p));
+    for (size_t i = 0; i + 1 < sizes.size(); i++) {
+        const auto [w, h] = sizes[i];
+        const auto [ow, oh] = sizes[i + 1];
+        filters.push_back({plane_filter(w, ow, p.scaler, false), plane_filter(h, oh, p.scaler, true),
+                           plane_filter((w + 1) / 2, (ow + 1) / 2, p.scaler, false),
+                           plane_filter((h + 1) / 2, (oh + 1) / 2, p.scaler, true)});
+        for (const Filter &f : filters.back()) {
+            if (!f.taps) {
+                why = "so large a downscale is left to FFmpeg, which makes it in two steps";
+                return false;
             }
-            scratch_samples = std::max(scratch_samples, static_cast<size_t>(ow) * h);
         }
+        scratch_samples = std::max(scratch_samples, static_cast<size_t>(ow) * h);
     }
-    CUresult result = cu.cuDeviceGet(&d->device, p.device);
-    if (result != CUDA_SUCCESS) return give_up("no CUDA device " + std::to_string(p.device) + ": " + cuda_error(result));
+    return true;
+}
+
+// The GPU's primary context, kept (retained) for the decoder. False (why)
+// where there is no such GPU or CUDA cannot start on it.
+bool start_cuda(Decoder *d, std::string &why) {
+    const Driver &cu = g_driver;
+    CUresult result = cu.cuDeviceGet(&d->device, d->params.device);
+    if (result != CUDA_SUCCESS) {
+        why = "no CUDA device " + std::to_string(d->params.device) + ": " + cuda_error(result);
+        return false;
+    }
     // Waits for the GPU then sleep instead of spinning a CPU core, the
     // driver's own waits inside the decoder calls too. This is refused once
     // the context is running with other flags (Vship may have started it),
     // but the events below are blocking-sync either way.
     cu.cuDevicePrimaryCtxSetFlags(d->device, CU_CTX_SCHED_BLOCKING_SYNC);
     result = cu.cuDevicePrimaryCtxRetain(&d->context, d->device);
-    if (result != CUDA_SUCCESS) return give_up("CUDA could not start on the GPU: " + cuda_error(result));
+    if (result != CUDA_SUCCESS) {
+        why = "CUDA could not start on the GPU: " + cuda_error(result);
+        return false;
+    }
     d->retained = true;
+    return true;
+}
+
+// The decoder's streams (decoding, the copies on the GPU, the copies into
+// system memory), its decode event and a first event for the copies. The
+// decoder's context is current.
+CUresult create_streams(Decoder *d) {
+    const Driver &cu = g_driver;
+    CUresult result = cu.cuStreamCreate(&d->decode_stream, CU_STREAM_NON_BLOCKING);
+    if (result == CUDA_SUCCESS) result = cu.cuStreamCreate(&d->output_stream, CU_STREAM_NON_BLOCKING);
+    if (result == CUDA_SUCCESS) result = cu.cuStreamCreate(&d->download_stream, CU_STREAM_NON_BLOCKING);
+    if (result == CUDA_SUCCESS) result = cu.cuEventCreate(&d->decode_event, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING);
+    CUevent output_event = nullptr;
+    if (result == CUDA_SUCCESS) result = cu.cuEventCreate(&output_event, kOutputEventFlags);
+    if (result == CUDA_SUCCESS) d->spare_events.push_back(output_event);
+    return result;
+}
+
+// The conversion and scaling kernels (kKernels). The decoder's context is
+// current.
+CUresult load_kernels(Decoder *d) {
+    const Driver &cu = g_driver;
+    CUresult result = cu.cuModuleLoadData(&d->module, kKernels);
+    if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->plane8, d->module, "plane8");
+    if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->plane16, d->module, "plane16");
+    if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->hpass, d->module, "hpass");
+    if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->vpass, d->module, "vpass");
+    if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->widen8, d->module, "widen8");
+    return result;
+}
+
+// scaling_filters' tables in GPU memory, the rows between the passes
+// (swscale's 15-bit intermediate) and, in two steps, the picture between
+// them. The decoder's context is current.
+CUresult upload_filters(Decoder *d, const std::vector<std::vector<Filter>> &filters, size_t scratch_samples) {
+    const Driver &cu = g_driver;
+    const Params &p = d->params;
+    CUresult result = CUDA_SUCCESS;
+    for (size_t s = 0; s < filters.size() && result == CUDA_SUCCESS; s++) {
+        Decoder::StepFilters &on_gpu = d->steps[s];
+        Decoder::DeviceFilter *targets[4] = {&on_gpu.luma_h, &on_gpu.luma_v, &on_gpu.chroma_h, &on_gpu.chroma_v};
+        for (int i = 0; i < 4 && result == CUDA_SUCCESS; i++) {
+            const Filter &f = filters[s][i];
+            Decoder::DeviceFilter &t = *targets[i];
+            t.taps = static_cast<unsigned>(f.taps);
+            result = cu.cuMemAlloc(&t.starts, f.starts.size() * sizeof(int32_t));
+            if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&t.weights, f.weights.size() * sizeof(int16_t));
+            if (result == CUDA_SUCCESS)
+                result = cu.cuMemcpyHtoD(t.starts, f.starts.data(), f.starts.size() * sizeof(int32_t));
+            if (result == CUDA_SUCCESS)
+                result = cu.cuMemcpyHtoD(t.weights, f.weights.data(), f.weights.size() * sizeof(int16_t));
+        }
+    }
+    if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&d->scratch, scratch_samples * sizeof(int16_t));
+    if (result == CUDA_SUCCESS && two_steps(p)) {
+        const size_t vw = p.via_w, vh = p.via_h;
+        const size_t chroma = p.luma_only ? 0 : 2 * ((vw + 1) / 2) * ((vh + 1) / 2);
+        const size_t out_sample = wide_out(p) ? 2 : 1;  // laid out as the pictures handed back
+        result = cu.cuMemAlloc(&d->via, (vw * vh + chroma) * out_sample);
+    }
+    return result;
+}
+
+// The pool of pictures handed back, all its slots free. The decoder's
+// context is current.
+CUresult allocate_pool(Decoder *d) {
+    const CUresult result = g_driver.cuMemAlloc(&d->pool, d->frame_bytes * d->params.pool);
+    if (result == CUDA_SUCCESS) {
+        for (int slot = 0; slot < d->params.pool; slot++) d->free_slots.push_back(slot);
+    }
+    return result;
+}
+
+// Everything the decoder needs on the GPU, in its context, each step named
+// in the failure's text. False (why) where a step failed.
+bool prepare_on_gpu(Decoder *d, const std::vector<std::vector<Filter>> &filters, size_t scratch_samples,
+                    std::string &why) {
     const char *step = "Starting CUDA";
+    CUresult result;
     {
         ContextScope scope(d);
-        result = scope.pushed ? cu.cuStreamCreate(&d->decode_stream, CU_STREAM_NON_BLOCKING) : static_cast<CUresult>(201);  // CUDA_ERROR_INVALID_CONTEXT
-        if (result == CUDA_SUCCESS) result = cu.cuStreamCreate(&d->output_stream, CU_STREAM_NON_BLOCKING);
-        if (result == CUDA_SUCCESS) result = cu.cuStreamCreate(&d->download_stream, CU_STREAM_NON_BLOCKING);
-        if (result == CUDA_SUCCESS) result = cu.cuEventCreate(&d->decode_event, CU_EVENT_BLOCKING_SYNC | CU_EVENT_DISABLE_TIMING);
-        CUevent output_event = nullptr;
-        if (result == CUDA_SUCCESS) result = cu.cuEventCreate(&output_event, kOutputEventFlags);
-        if (result == CUDA_SUCCESS) d->spare_events.push_back(output_event);
+        result = scope.pushed ? create_streams(d) : static_cast<CUresult>(201);  // CUDA_ERROR_INVALID_CONTEXT
         if (result == CUDA_SUCCESS) {
             step = "Loading the GPU conversion kernels";
-            result = cu.cuModuleLoadData(&d->module, kKernels);
+            result = load_kernels(d);
         }
-        if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->plane8, d->module, "plane8");
-        if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->plane16, d->module, "plane16");
-        if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->hpass, d->module, "hpass");
-        if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->vpass, d->module, "vpass");
-        if (result == CUDA_SUCCESS) result = cu.cuModuleGetFunction(&d->widen8, d->module, "widen8");
-        if (result == CUDA_SUCCESS && is_scaled(p)) {
+        if (result == CUDA_SUCCESS && is_scaled(d->params)) {
             step = "Preparing the scaling filters";
-            for (size_t s = 0; s < filters.size() && result == CUDA_SUCCESS; s++) {
-                Decoder::StepFilters &on_gpu = d->steps[s];
-                Decoder::DeviceFilter *targets[4] = {&on_gpu.luma_h, &on_gpu.luma_v, &on_gpu.chroma_h,
-                                                     &on_gpu.chroma_v};
-                for (int i = 0; i < 4 && result == CUDA_SUCCESS; i++) {
-                    const Filter &f = filters[s][i];
-                    Decoder::DeviceFilter &t = *targets[i];
-                    t.taps = static_cast<unsigned>(f.taps);
-                    result = cu.cuMemAlloc(&t.starts, f.starts.size() * sizeof(int32_t));
-                    if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&t.weights, f.weights.size() * sizeof(int16_t));
-                    if (result == CUDA_SUCCESS)
-                        result = cu.cuMemcpyHtoD(t.starts, f.starts.data(), f.starts.size() * sizeof(int32_t));
-                    if (result == CUDA_SUCCESS)
-                        result = cu.cuMemcpyHtoD(t.weights, f.weights.data(), f.weights.size() * sizeof(int16_t));
-                }
-            }
-            // The rows between the passes, swscale's 15-bit intermediate.
-            if (result == CUDA_SUCCESS) result = cu.cuMemAlloc(&d->scratch, scratch_samples * sizeof(int16_t));
-            if (result == CUDA_SUCCESS && two_steps(p)) {
-                const size_t vw = p.via_w, vh = p.via_h;
-                const size_t chroma = p.luma_only ? 0 : 2 * ((vw + 1) / 2) * ((vh + 1) / 2);
-                result = cu.cuMemAlloc(&d->via, (vw * vh + chroma) * out_sample);
-            }
+            result = upload_filters(d, filters, scratch_samples);
         }
         if (result == CUDA_SUCCESS) {
             step = "Allocating GPU memory for the decoded pictures";
-            result = cu.cuMemAlloc(&d->pool, d->frame_bytes * p.pool);
+            result = allocate_pool(d);
         }
         if (result == CUDA_SUCCESS) {
             step = "Starting the GPU's decoder";
-            result = cu.cuvidCtxLockCreate(&d->lock, d->context);
+            result = g_driver.cuvidCtxLockCreate(&d->lock, d->context);
         }
     }
-    if (result != CUDA_SUCCESS) return give_up(std::string(step) + " failed: " + cuda_error(result));
-    for (int slot = 0; slot < p.pool; slot++) d->free_slots.push_back(slot);
+    if (result == CUDA_SUCCESS) return true;
+    why = std::string(step) + " failed: " + cuda_error(result);
+    return false;
+}
 
+// The video parser, which calls on_sequence, on_decode and on_display as it
+// reads the packets, given the video's sequence header first. False (why)
+// where it cannot start.
+bool start_parser(Decoder *d, std::string &why) {
     CUVIDEOFORMATEX extension{};
     CUVIDPARSERPARAMS parser{};
-    parser.CodecType = static_cast<cudaVideoCodec>(p.codec);
+    parser.CodecType = static_cast<cudaVideoCodec>(d->params.codec);
     parser.ulMaxNumDecodeSurfaces = 1;  // the sequence callback sets the real number
     parser.ulClockRate = 0;
     parser.ulMaxDisplayDelay = 4;       // decode ahead of display, as FFmpeg's cuvid decoder does
@@ -1186,16 +1267,51 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
     parser.pfnDisplayPicture = on_display;
     parser.pfnGetOperatingPoint = on_operating_point;
     if (!d->extradata.empty()) {
-        if (d->extradata.size() > sizeof extension.raw_seqhdr_data) return give_up("the video's sequence header is too long");
+        if (d->extradata.size() > sizeof extension.raw_seqhdr_data) {
+            why = "the video's sequence header is too long";
+            return false;
+        }
         memcpy(extension.raw_seqhdr_data, d->extradata.data(), d->extradata.size());
         extension.format.seqhdr_data_length = static_cast<unsigned>(d->extradata.size());
         parser.pExtVideoInfo = &extension;
     }
+    CUresult result;
     {
         ContextScope scope(d);
-        result = cu.cuvidCreateVideoParser(&d->parser, &parser);
+        result = g_driver.cuvidCreateVideoParser(&d->parser, &parser);
     }
-    if (result != CUDA_SUCCESS) return give_up("Starting the GPU's video parser failed: " + cuda_error(result));
+    if (result == CUDA_SUCCESS) return true;
+    why = "Starting the GPU's video parser failed: " + cuda_error(result);
+    return false;
+}
+
+}  // namespace
+
+// --------------------------------------------------------------------- API
+
+// A decoder for one video, or null with the reason in `error`.
+NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
+    if (!load_driver()) {
+        copy_text(error, error_size, g_driver_error);
+        return nullptr;
+    }
+    const Params &p = *params;
+    if (!params_valid(p, true)) {
+        copy_text(error, error_size, "invalid decoder parameters");
+        return nullptr;
+    }
+    Decoder *d = new Decoder();
+    describe_output(d, p);
+    std::vector<std::vector<Filter>> filters;
+    size_t scratch_samples = 0;
+    std::string why;
+    if (!(scaling_filters(p, filters, scratch_samples, why) && start_cuda(d, why) &&
+          prepare_on_gpu(d, filters, scratch_samples, why) && start_parser(d, why))) {
+        copy_text(error, error_size, why);
+        d->failed = true;  // lets the kept context go (destroy): a CUDA step may have failed
+        destroy(d);
+        return nullptr;
+    }
     return d;
 }
 
