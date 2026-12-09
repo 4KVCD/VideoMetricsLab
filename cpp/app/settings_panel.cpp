@@ -434,8 +434,8 @@ QGroupBox* SettingsPanel::build_reading_videos_box() {
                 "remux: about 8 minutes).\n\nA pair aligned before is read back from the saved results either way, "
                 "which reads none of its videos."),
         app::tr("Lets a pair be aligned even when its videos can't be read from the middle, and a clip cut from "
-                "further into the reference be found in it. Only H.264, HEVC and VVC video in an MKV or MP4 file "
-                "can be read from the middle. Any other video (MPEG-2, VC-1, AV1 or VP9) is decoded from its start "
+                "further into the reference be found in it. Only H.264, HEVC, VVC and AV1 video in an MKV or MP4 "
+                "file can be read from the middle. Any other video (MPEG-2, VC-1 or VP9) is decoded from its start "
                 "to each point checked: for a 2-hour film, about 2 to 10 minutes at 1080p and 10 to 40 minutes at "
                 "2160p, depending on the PC, more on a network share. Finding a clip reads the whole reference, "
                 "which takes as long. Stores no more than the box above. Off: such a pair isn't aligned, and its "

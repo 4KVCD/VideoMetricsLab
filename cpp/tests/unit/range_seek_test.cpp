@@ -9,6 +9,7 @@
 #include <random>
 #include <string>
 
+#include "vml/film_grain_detect.h"
 #include "vml/frame_range.h"
 #include "vml/gpu_frames.h"
 
@@ -180,6 +181,45 @@ TEST(RangeSeek, UsesAHandedOverProofUpToThePictureItReached) {
     plan.seek.reset();
     plan_range_seek(plan, info, 21600, "no-such-ffmpeg", "no-such-ffprobe", cancel);  // past the proof
     EXPECT_FALSE(plan.seek.has_value());
+    std::filesystem::remove(file);
+}
+
+// One landing proof answers every grain setting: H.274 grain added when scored needs the keyframe the seek lands on
+// to bring a grain message of its own (its grain would carry over from earlier pictures otherwise); without grain
+// added, or with AV1's own, any landing does.
+TEST(RangeSeek, GrainScoredNeedsAGrainMessageWhereTheSeekLands) {
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / ("vml_range_grain_" + std::to_string(std::random_device{}()) + ".mkv");
+    std::ofstream(file) << "a stand-in for a video";
+    VideoInfo info;
+    info.path = file;
+    info.codec_name = "VVC";
+    info.fps = 24000.0 / 1001;
+    std::error_code ignored;
+    const RangeProofFile as_read{file, std::filesystem::file_size(file, ignored),
+                                 static_cast<long long>(
+                                     std::filesystem::last_write_time(file, ignored).time_since_epoch().count()),
+                                 "vvc",
+                                 film};
+    RangeProofs made;
+    made.grids.push_back({as_read, false, 20000, std::pair(0LL, milliseconds)});
+    made.landings.push_back({as_read, 14400, std::nullopt, film_grain_h274});  // a keyframe with its own message
+    made.landings.push_back({as_read, 19200, std::nullopt, 0});                // one without
+    note_range_proofs(made);
+
+    const CancelToken cancel;
+    const auto seeks = [&](long long decode_start, int film_grain, unsigned kinds) {
+        DecodePlan plan;
+        plan.codec = "vvc";
+        plan.film_grain = film_grain;
+        plan.film_grain_kinds = kinds;
+        plan_range_seek(plan, info, decode_start, "no-such-ffmpeg", "no-such-ffprobe", cancel);
+        return plan.seek.has_value();
+    };
+    EXPECT_TRUE(seeks(14400, 1, film_grain_h274));
+    EXPECT_FALSE(seeks(19200, 1, film_grain_h274));
+    EXPECT_TRUE(seeks(19200, 0, film_grain_h274));  // scored without the grain
+    EXPECT_TRUE(seeks(19200, 1, film_grain_av1));
     std::filesystem::remove(file);
 }
 

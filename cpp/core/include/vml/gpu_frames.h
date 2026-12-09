@@ -185,7 +185,9 @@ struct DecodePlan {
 // late enough and the file proves its pictures can be numbered from their
 // timestamps (range_seek.h): HEVC, VVC or H.264 opening at a picture that needs
 // none before it, or AV1 at a shown key frame (VP9's container keyframes may be
-// hidden ones), with no film grain to carry over (AV1's own does not). A file
+// hidden ones). Where the grain scored is H.274's or AFGS1's, the picture the
+// seek lands on must bring a message of its own, which starts the grain anew
+// as a decode from the start has it there (AV1's own grain always does). A file
 // that states no count of pictures is read from its start to the range for
 // that (PicturesBeforeRange), not through. The file's checks are done once a
 // process. Throws Cancelled. VML_RANGE_SEEK=0 turns seeking off.
@@ -196,9 +198,9 @@ void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_s
 // seeking is on, and the range is late enough.
 bool range_may_seek(long long decode_start, Rational frame_rate);
 
-// The seek for FFmpeg's decoding of `info`, under plan_range_seek's conditions: not
-// a raw stream, a video whose pictures the app feeds FFmpeg (grain_feed.h), or
-// film grain to carry over. FFmpeg's graph cannot check each picture as a seeked
+// The seek for FFmpeg's decoding of `info`, under plan_range_seek's conditions, and
+// not for a video whose pictures the app feeds FFmpeg from its start (grain_feed.h).
+// FFmpeg's graph cannot check each picture as a seeked
 // stream does (SeekRefused), so the file's proof and a run's count of pictures are
 // the guards: a run that comes up short calls turn_off_range_seek and starts again.
 std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
@@ -230,11 +232,13 @@ struct GridProof {
     std::optional<std::pair<long long, Rational>> grid;
 };
 // Whether a seek for a range from picture `decode_start` lands where it may: none where it does, else why not, as
-// the log says it.
+// the log says it; and where it does, the film grain messages its access unit carries (film_grain_detect.h's
+// kinds), which each pass checks against the grain it scores with.
 struct LandingProof {
     RangeProofFile file;
     long long decode_start = 0;
     std::optional<std::string> refusal;
+    unsigned grain = 0;
 };
 // A process's range-seek proofs of some files, as they go from one of a run's processes to another, so that each
 // file is proved once a run and not again in every pass.

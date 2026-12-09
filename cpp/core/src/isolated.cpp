@@ -68,7 +68,8 @@ nlohmann::json range_proofs_json(const RangeProofs& proofs) {
     for (const LandingProof& proof : proofs.landings) {
         landings.push_back({{"file", proof_file_json(proof.file)},
                             {"decode_start", proof.decode_start},
-                            {"refusal", proof.refusal ? nlohmann::json(*proof.refusal) : nlohmann::json(nullptr)}});
+                            {"refusal", proof.refusal ? nlohmann::json(*proof.refusal) : nlohmann::json(nullptr)},
+                            {"grain", proof.grain}});
     }
     return {{"grids", std::move(grids)}, {"landings", std::move(landings)}};
 }
@@ -87,7 +88,8 @@ RangeProofs range_proofs_from(const nlohmann::json& text) {
     for (const nlohmann::json& proof : text.at("landings")) {
         const nlohmann::json& refusal = proof.at("refusal");
         proofs.landings.push_back({proof_file_from(proof.at("file")), proof.at("decode_start").get<long long>(),
-                                   refusal.is_null() ? std::nullopt : std::optional(refusal.get<std::string>())});
+                                   refusal.is_null() ? std::nullopt : std::optional(refusal.get<std::string>()),
+                                   proof.at("grain").get<unsigned>()});
     }
     return proofs;
 }

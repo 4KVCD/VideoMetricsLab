@@ -69,6 +69,8 @@ TEST(FilmGrainDetect, OnlyGrainThatIsNotCancelledInPrefixMessagesOfTheFirstLayer
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b913018080"}), "vvc"), 0u);      // cancelled
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"00c11302008680"}), "vvc"), 0u);    // a suffix SEI
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"01b91302008680"}), "vvc"), 0u);    // layer 1
+    // Inside a scalable nesting message (payload 133): for the layers or sub-pictures it names, not the picture.
+    EXPECT_EQ(film_grain_in_annex_b(annex_b({"00b98505801302008680"}), "vvc"), 0u);
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"4e011302008680"}), "hevc"), film_grain_h274);
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"4e091302008680"}), "hevc"), 0u);   // layer 1
     EXPECT_EQ(film_grain_in_annex_b(annex_b({"50011302008680"}), "hevc"), 0u);   // a suffix SEI

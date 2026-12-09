@@ -2424,6 +2424,13 @@ FileKey file_as_it_is(const VideoInfo& info, std::string_view codec) {
     return {info.path, bytes, time, std::string(codec), rate.numerator, rate.denominator};
 }
 
+// Where a seek lands (landing_of): why it is not used, as the log says it, or the film grain messages (kinds) of
+// the access unit it lands on.
+struct Landing {
+    std::optional<std::string> refusal;
+    unsigned grain = 0;
+};
+
 // A process's proofs: its own, and those another process of the run handed it (note_range_proofs). A pass of each
 // metric's task asks for the same files. The whole-file proofs are kept apart by whether counting the packets pays,
 // which depends on the range: a range near the start gets none for a file without a stated count, and a range
@@ -2432,7 +2439,7 @@ struct Proofs {
     using GridAsked = std::tuple<FileKey, GridReach, long long>;  // the file, the reach, proof_of
     std::mutex mutex;
     std::map<GridAsked, std::optional<PictureGrid>> grids;
-    std::map<std::pair<FileKey, long long>, std::optional<std::string>> landings;  // by decode start: why not
+    std::map<std::pair<FileKey, long long>, Landing> landings;  // by decode start
 };
 
 Proofs& proofs() {
@@ -2711,28 +2718,32 @@ bool opens_without_earlier_pictures(std::string_view codec, const std::vector<st
     return false;
 }
 
-// Whether a seek lands at or before the range on a picture that needs none before
-// it. Past the range the pictures would be numbered wrongly where nothing checks
-// them one by one (FFmpeg's graph).
-bool seek_lands_before_range(const VideoInfo& info, std::string_view codec, double seconds, long long decode_start,
-                             const PictureGrid& grid, const std::string& ffmpeg, const CancelToken& cancel) {
+// Where a seek lands, if at or before the range on a picture that needs none before it: the film grain messages
+// its access unit carries (film_grain_detect.h's kinds), which restart the grain from there (find_range_seek's
+// grain_to_restart). Nothing where it lands past the range, where the pictures would be numbered wrongly where
+// nothing checks them one by one (FFmpeg's graph), or on a picture that needs earlier ones.
+std::optional<unsigned> landing_grain(const VideoInfo& info, std::string_view codec, double seconds,
+                                      long long decode_start, const PictureGrid& grid, const std::string& ffmpeg,
+                                      const CancelToken& cancel) {
     PacketReader probe(ffmpeg, info.path, codec, {"-copyts", "-ss", format_fixed(seconds, 9)});
     probe.start_within(cancel);
     std::vector<std::uint8_t> data;
     long long pts = 0;
     int flags = 0;
     if (!probe.next(data, pts, flags)) {
-        return false;
+        return std::nullopt;
     }
     const long long landed = picture_number_at(pts, grid.first_pts, grid.time_base, frame_rate(info));
-    return landed >= 0 && landed <= decode_start && opens_without_earlier_pictures(codec, data);
+    if (landed < 0 || landed > decode_start || !opens_without_earlier_pictures(codec, data)) {
+        return std::nullopt;
+    }
+    return film_grain_in_annex_b(std::string_view(reinterpret_cast<const char*>(data.data()), data.size()), codec);
 }
 
-// Why a seek for a range from `decode_start` is not used, as the log says it (seek_lands_before_range), once a
-// process for each file, codec, rate and range; none where it lands well. `known` as picture_grid's.
-std::optional<std::string> landing_refusal(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                           const PictureGrid& grid, const std::string& ffmpeg,
-                                           const CancelToken& cancel, bool& known) {
+// Where a seek for a range from `decode_start` lands (landing_grain), once a process for each file, codec, rate and
+// range. `known` as picture_grid's.
+Landing landing_of(const VideoInfo& info, std::string_view codec, long long decode_start, const PictureGrid& grid,
+                   const std::string& ffmpeg, const CancelToken& cancel, bool& known) {
     const std::pair asked{file_as_it_is(info, codec), decode_start};
     Proofs& kept = proofs();
     {
@@ -2743,19 +2754,21 @@ std::optional<std::string> landing_refusal(const VideoInfo& info, std::string_vi
         }
     }
     known = false;
-    std::optional<std::string> refusal;
+    Landing landing;
     try {
-        if (!seek_lands_before_range(info, codec, seek_seconds(decode_start, frame_rate(info)), decode_start, grid,
-                                     ffmpeg, cancel)) {
-            refusal = "decoded from its start to the range (a seek there lands past it, or on a picture that needs "
-                      "earlier ones)";
+        if (const std::optional<unsigned> grain = landing_grain(
+                info, codec, seek_seconds(decode_start, frame_rate(info)), decode_start, grid, ffmpeg, cancel)) {
+            landing.grain = *grain;
+        } else {
+            landing.refusal = "decoded from its start to the range (a seek there lands past it, or on a picture that "
+                              "needs earlier ones)";
         }
     } catch (const GpuDecodeFailedError& error) {
-        refusal = std::string("no seek to the range: ") + error.what();
+        landing.refusal = std::string("no seek to the range: ") + error.what();
     }
     cancel.throw_if_cancelled();  // a read Cancel ended says nothing about the file: not kept
     const std::lock_guard lock(kept.mutex);
-    return kept.landings.try_emplace(asked, refusal).first->second;
+    return kept.landings.try_emplace(asked, landing).first->second;
 }
 
 // The codecs whose seeks are checked (opens_without_earlier_pictures).
@@ -2763,12 +2776,46 @@ bool codec_seeks(std::string_view codec) {
     return codec == "hevc" || codec == "vvc" || codec == "h264" || codec == "av1";
 }
 
-// The seek for a range starting at `decode_start`, where the codec and the file allow one.
+// What decodes a seeked video: the app's decoders (GpuFrameStream), or FFmpeg (ffmpeg_range_seek).
+enum class SeekReader { app, ffmpeg };
+
+// Why `info`'s video is decoded from its start to any range whatever its file holds, as the log says it; nothing
+// where a seek may be proved (picture_grid, landing_of). One rule for every pass and the proofs made ahead.
+std::optional<std::string> seek_refusal(const VideoInfo& info, std::string_view codec, SeekReader reader) {
+    if (info.is_raw_stream()) {
+        return "a raw stream's pictures have no timestamps to number them by";
+    }
+    if (!codec_seeks(codec)) {
+        return "where a seek lands is not checked in " + std::string(codec);
+    }
+    if (reader == SeekReader::ffmpeg && (decoded_by_the_app(info) || fed_to_ffmpeg(info))) {
+        return "the app's decoder feeds FFmpeg its pictures";
+    }
+    return std::nullopt;
+}
+
+// The film grain kinds a seek must land on a message of, so that the grain from there is a decode from the start's
+// (none where the grain is not applied). An H.274 or AFGS1 message's grain carries over to the pictures after it
+// until another replaces it; a message in the access unit a seek lands on replaces it there, in the decode from the
+// start too, and each picture's seed is its own (order count, slice data). AV1's own grain is sent anew by the shown
+// key frame a seek lands on and seeded per frame (av1_opens_with_shown_key_frame).
+unsigned grain_a_landing_must_restart(bool grain_applied, unsigned kinds) {
+    return grain_applied ? kinds & ~static_cast<unsigned>(film_grain_av1) : 0;
+}
+
+// The seek for a range starting at `decode_start`, where the codec and the file allow one. `grain_to_restart`:
+// grain_a_landing_must_restart's.
 std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view codec, long long decode_start,
-                                         GridReach reach, const std::string& ffmpeg, const std::string& ffprobe,
+                                         GridReach reach, unsigned grain_to_restart, SeekReader reader,
+                                         const std::string& ffmpeg, const std::string& ffprobe,
                                          const CancelToken& cancel) {
     const Rational rate = frame_rate(info);
-    if (!codec_seeks(codec) || !range_may_seek(decode_start, rate)) {
+    if (!range_may_seek(decode_start, rate)) {
+        return std::nullopt;
+    }
+    if (const std::optional<std::string> refusal = seek_refusal(info, codec, reader)) {
+        logger.info(platform::path_text(info.path.filename()) + ": decoded from its start to the range (" +
+                    *refusal + ")");
         return std::nullopt;
     }
     bool grid_known = false;
@@ -2784,9 +2831,15 @@ std::optional<RangeSeek> find_range_seek(const VideoInfo& info, std::string_view
         return std::nullopt;
     }
     bool landing_known = false;
-    if (const std::optional<std::string> refusal =
-            landing_refusal(info, codec, decode_start, *grid, ffmpeg, cancel, landing_known)) {
-        logger.info(platform::path_text(info.path.filename()) + ": " + *refusal);
+    const Landing landing = landing_of(info, codec, decode_start, *grid, ffmpeg, cancel, landing_known);
+    if (landing.refusal) {
+        logger.info(platform::path_text(info.path.filename()) + ": " + *landing.refusal);
+        return std::nullopt;
+    }
+    if ((grain_to_restart & ~landing.grain) != 0) {
+        logger.info(platform::path_text(info.path.filename()) +
+                    ": decoded from its start to the range (its film grain carries over from earlier pictures: the "
+                    "keyframe a seek there lands on brings no grain message of its own)");
         return std::nullopt;
     }
     const double seconds = seek_seconds(decode_start, rate);
@@ -2811,13 +2864,6 @@ bool done(const std::shared_future<void>& proving) {
     return proving.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
 }
 
-// Whether a video's grain as it is scored could differ after a seek from a decode from its start: an H.274 or
-// AFGS1 message's is seeded by the picture's order count, which a seek can change (a CRA's). AV1's own grain is
-// sent anew by the shown key frame a seek lands on and seeded per frame (av1_opens_with_shown_key_frame).
-bool grain_carries_over(bool grain_applied, unsigned kinds) {
-    return grain_applied && (kinds & ~static_cast<unsigned>(film_grain_av1)) != 0;
-}
-
 }  // namespace
 
 bool range_may_seek(long long decode_start, Rational frame_rate) {
@@ -2826,20 +2872,17 @@ bool range_may_seek(long long decode_start, Rational frame_rate) {
 
 void plan_range_seek(DecodePlan& plan, const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                      const std::string& ffprobe, const CancelToken& cancel) {
-    if (!plan.untimed && !plan.software_only && !grain_carries_over(plan.film_grain != 0, plan.film_grain_kinds)) {
-        plan.seek = find_range_seek(info, plan.codec, decode_start, GridReach::to_the_range, ffmpeg, ffprobe, cancel);
-    }
+    plan.seek = find_range_seek(info, plan.codec, decode_start, GridReach::to_the_range,
+                                grain_a_landing_must_restart(plan.film_grain != 0, plan.film_grain_kinds),
+                                SeekReader::app, ffmpeg, ffprobe, cancel);
 }
 
 std::optional<RangeSeek> ffmpeg_range_seek(const VideoInfo& info, long long decode_start, const std::string& ffmpeg,
                                            const std::string& ffprobe, const CancelToken& cancel) {
     const FilmGrainScoring grain = effective_film_grain(info);
-    if (info.is_raw_stream() || decoded_by_the_app(info) || fed_to_ffmpeg(info) ||
-        grain_carries_over(grain.scoring != GrainScoring::without, grain.kinds)) {
-        return std::nullopt;
-    }
-    return find_range_seek(info, ascii_lower(info.codec_name), decode_start, GridReach::whole_file, ffmpeg, ffprobe,
-                           cancel);
+    return find_range_seek(info, ascii_lower(info.codec_name), decode_start, GridReach::whole_file,
+                           grain_a_landing_must_restart(grain.scoring != GrainScoring::without, grain.kinds),
+                           SeekReader::ffmpeg, ffmpeg, ffprobe, cancel);
 }
 
 void plan_pair_seek(std::vector<DecodePlan>& plans, const VideoInfo& test, const VideoInfo& source,
@@ -2868,9 +2911,9 @@ RangeProofs range_proofs_of(const std::vector<std::filesystem::path>& files) {
                                  grid ? std::optional(std::pair(grid->first_pts, grid->time_base)) : std::nullopt});
         }
     }
-    for (const auto& [asked, refusal] : kept.landings) {
+    for (const auto& [asked, landing] : kept.landings) {
         if (wanted(asked.first)) {
-            out.landings.push_back({file_of(asked.first), asked.second, refusal});
+            out.landings.push_back({file_of(asked.first), asked.second, landing.refusal, landing.grain});
         }
     }
     return out;
@@ -2886,7 +2929,8 @@ void note_range_proofs(const RangeProofs& proofs_made) {
                                           : std::nullopt);
     }
     for (const LandingProof& proof : proofs_made.landings) {
-        kept.landings.try_emplace(std::pair{key_of(proof.file), proof.decode_start}, proof.refusal);
+        kept.landings.try_emplace(std::pair{key_of(proof.file), proof.decode_start},
+                                  Landing{proof.refusal, proof.grain});
     }
 }
 
@@ -2904,9 +2948,7 @@ void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted
                 starts.insert(own.decode_start);
             }
         }
-        const FilmGrainScoring grain = effective_film_grain(*info);
-        if (starts.empty() || !codec_seeks(codec) || info->is_raw_stream() ||
-            grain_carries_over(grain.scoring != GrainScoring::without, grain.kinds)) {
+        if (starts.empty() || seek_refusal(*info, codec, SeekReader::app)) {
             continue;
         }
         ProvingAhead& ahead = proving_ahead();
@@ -2924,7 +2966,7 @@ void prove_range_seeks_ahead(const VideoInfo& source, const VideoInfo& distorted
                     return;
                 }
                 for (const long long start : starts) {
-                    static_cast<void>(landing_refusal(video, codec, start, *grid, ffmpeg, token, known));
+                    static_cast<void>(landing_of(video, codec, start, *grid, ffmpeg, token, known));
                 }
             } catch (const std::exception&) {  // Cancelled too: a pass then proves it itself
             }
@@ -3376,7 +3418,7 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
     while (true) {
         std::optional<Picture> picture;
         try {
-            picture = next(cancel);
+            picture = next_picture(cancel);  // not next(): a failure here is the seek's (SeekRefused), not final
         } catch (const GpuDecodeFailedError& error) {
             // A decoder that refuses the file itself (an interlaced video, its chroma or bit depth) would refuse
             // it from its start too: that is no fault of the seek, which stays on for the run, and the pass goes
@@ -3385,6 +3427,7 @@ bool GpuFrameStream::skip_after_seek(long long count, const CancelToken& cancel,
             // decoded the video from its start to the range (an interlaced H.264 Blu-ray: 408 s for 240 frames at
             // frame 60,000).
             if (says_the_file_is_unsuited(error.what())) {
+                throw_final_if_software_only(error);
                 throw;
             }
             throw SeekRefused(error.what());
