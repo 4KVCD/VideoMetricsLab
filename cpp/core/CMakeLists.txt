@@ -19,6 +19,7 @@ add_library(vml_core
     src/crop_detect.cpp
     src/csv_rows.cpp
     src/cvvdp.cpp
+    src/decode_facts.cpp
     src/difference.cpp
     src/export_csv.cpp
     src/ffmpeg_commands.cpp
@@ -68,6 +69,7 @@ add_library(vml_core
     src/packet_listing.cpp
     src/perceptual.cpp
     src/perceptual_cpu.cpp
+    src/picture_checks.cpp
     src/picture_placement.cpp
     src/process_start.cpp
     src/python_json.cpp
