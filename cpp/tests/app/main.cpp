@@ -14,6 +14,7 @@
 
 #include "main_window.h"
 #include "private_home.h"
+#include "test_session.h"
 #include "vml/isolated.h"
 #include "vml/platform/system.h"
 
@@ -30,6 +31,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
     std::setlocale(LC_NUMERIC, "C");  // as the app does (app/main.cpp)
 #endif
+    const vml::app::MainTestSession session;  // after the QApplication and ended before it, as in the app
     ::testing::InitGoogleTest(&argc, argv);
     QTimer dialogs;
     QObject::connect(&dialogs, &QTimer::timeout, [] {
