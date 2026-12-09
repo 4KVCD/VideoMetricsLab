@@ -20,6 +20,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "result_tabs.h"
 #include "stream_records.h"
 #include "widgets.h"
 #include "window_helpers.h"
@@ -383,9 +384,8 @@ void MainWindow::on_saved_found(const SavedScoresFound& found) {
     // The graph kept in step as scores arrive, so that the tab shows them all
     // when opened.
     const std::shared_ptr<CompletedRun>& shown = row_data.completed_run;
-    graph_panel_->add_run(
-        {std::shared_ptr<const ComparisonResult>(shown, &shown->result), shown->label, shown->graph_identity});
-    sync_frame_compare_soon();
+    graph_panel_->add_run(graph_run_of(shown));
+    result_tabs_->sync_frame_compare_soon();
 }
 
 void MainWindow::on_other_displays_found(const OtherDisplaysFound& found) {
@@ -497,7 +497,7 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
     notify_done(ntr("Cleared {count} result -- make sure it is checked, then click Calculate metrics to recompute.",
                     "Cleared {count} results -- make sure they're checked, then click Calculate metrics to recompute.",
                     static_cast<long long>(rows.size())));
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     std::vector<std::filesystem::path> others;
     for (const std::filesystem::path& path : interrupted) {
         if (std::none_of(rows.begin(), rows.end(),
@@ -582,7 +582,7 @@ void MainWindow::drop_metric_results(int row, const std::vector<std::string>& ke
         row_data.completed_run = std::move(rest);
     }
     set_row_metrics(row);
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
 }
 
 QString MainWindow::cvvdp_elsewhere_note(const RowData& row_data) const {

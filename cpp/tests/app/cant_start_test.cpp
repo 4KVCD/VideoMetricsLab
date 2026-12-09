@@ -20,6 +20,7 @@
 #include "frame_compare_panel.h"
 #include "vml/content_alignment.h"
 #include "main_window.h"
+#include "result_tabs.h"
 #include "options_panel.h"
 #include "test_session.h"
 #include "vml/metrics.h"
@@ -368,7 +369,7 @@ protected:
     }
     // Review (step 2): what Video Compare is given for a row, and a run file imported.
     static std::optional<FrameComparisonEntry> review_frame_entry(int row) {
-        return window_->frame_comparison_entry(*window_->rows_[static_cast<std::size_t>(row)]);
+        return frame_comparison_entry(*window_->rows_[static_cast<std::size_t>(row)], window_->rows_.reference());
     }
     static VmafOptions& review_options(int row) { return window_->rows_[static_cast<std::size_t>(row)]->options; }
     static void review_start_alignment_checks() { window_->start_alignment_checks(); }

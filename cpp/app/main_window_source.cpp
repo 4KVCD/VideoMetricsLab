@@ -2,6 +2,7 @@
 // part): choosing it, reading it with ffprobe, and what a new one changes
 // in the rows already listed.
 #include "main_window.h"
+#include "result_tabs.h"
 #include "remembered_videos.h"
 
 #include <QDropEvent>
@@ -240,7 +241,7 @@ void MainWindow::apply_source_info(const std::filesystem::path& path, const Vide
     check_rows_against_new_source(path);
     // Video Compare lists unscored rows only once there is a reference: with
     // the tab open while the reference was read, they stayed missing.
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     bitrate_viewer_follows_videos();  // the reference before, with no scores of it listed, goes
     detect_bars_ahead();
 }
@@ -261,7 +262,7 @@ void MainWindow::clear_reference() {
     follow_reference_cvvdp();
     remembered_->changed();  // the reference remembered for the next start goes too
     on_table_selection_changed();
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     refresh_length_note();
     bitrate_viewer_follows_videos();
 }
@@ -358,7 +359,7 @@ std::vector<QString> MainWindow::remove_rows_owned_by_the_previous_source() {
     graph_panel_->remove_by_identities(lines);
     if (!removed.empty()) {
         on_table_selection_changed();
-        sync_frame_compare();
+        result_tabs_->sync_frame_compare();
     }
     return removed;
 }
@@ -387,7 +388,7 @@ void MainWindow::invalidate_completed_results(const std::vector<int>& rows) {
     }
     if (!lines.empty()) {
         graph_panel_->remove_by_identities(lines, paths);
-        sync_frame_compare();
+        result_tabs_->sync_frame_compare();
     }
     refresh_length_note();  // a row without scores is compared with the reference's length again
 }

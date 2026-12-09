@@ -2,6 +2,7 @@
 // saved run loaded into the table (the Python app's _on_save_selected and
 // _on_load_saved_run); and Export results, the scores of every run shown.
 #include "main_window.h"
+#include "result_tabs.h"
 
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -232,7 +233,7 @@ void MainWindow::load_saved_run(const std::filesystem::path& path) {
     set_row_metrics(row);
     row_data.status_detail = app::tr("Loaded from saved run");
     refresh_row_state(row);
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     on_table_selection_changed();  // the row removed moved the rows after it
     read_details_of_loaded_run(result);
 }
@@ -277,7 +278,7 @@ void MainWindow::read_details_of_loaded_run(const ComparisonResult& result) {
 void MainWindow::take_read_details_of_file(const Probed& probed) {
     // A file's details, just read, for every copy the window holds.
     if (probed.info && rows_.take_read_details(*probed.info)) {
-        sync_frame_compare();  // Video Compare's copies of the details
+        result_tabs_->sync_frame_compare();  // Video Compare's copies of the details
     }
 }
 

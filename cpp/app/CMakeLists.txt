@@ -45,7 +45,6 @@ add_library(vml_app STATIC
     job_lines.cpp
     main_window.cpp
     main_window_alignment.cpp
-    main_window_compare.cpp
     main_window_exports.cpp
     main_window_graph.cpp
     main_window_hosts.cpp
@@ -79,6 +78,7 @@ add_library(vml_app STATIC
     playback_worker.cpp
     quick_save.cpp
     rate_curve_chart.cpp
+    result_tabs.cpp
     remembered_videos.cpp
     results_export.cpp
     row_additions.cpp

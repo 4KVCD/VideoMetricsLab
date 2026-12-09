@@ -23,6 +23,7 @@
 #include "formatting.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "result_tabs.h"
 #include "options_panel.h"
 #include "panel_field.h"
 #include "settings_panel.h"
@@ -846,7 +847,7 @@ std::vector<std::filesystem::path> MainWindow::choose_film_grain(const std::vect
         }
     }
     invalidate_completed_results(changed);
-    sync_frame_compare();  // the viewers show the videos as they are scored
+    result_tabs_->sync_frame_compare();  // the viewers show the videos as they are scored
     return paths;
 }
 

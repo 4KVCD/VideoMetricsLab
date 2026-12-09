@@ -3,6 +3,7 @@
 
 #include "quick_save.h"
 #include "remembered_videos.h"
+#include "result_tabs.h"
 
 #include <QMenu>
 #include <QAbstractItemView>
@@ -730,7 +731,7 @@ std::optional<std::string> MainWindow::settings_changed(SettingsEditedIn where) 
         graph_panel_->set_video_name_rule(video_name_rule(settings_));
         frame_compare_panel_->set_video_name_rule(video_name_rule(settings_));
         if (tabs_->currentWidget() == worst_tab_) {
-            sync_worst_frames();  // else when it is next opened
+            result_tabs_->sync_worst_frames();  // else when it is next opened
         }
     }
     if (changed.contains("graph_video_looks") && settings_.graph_video_looks != video_colors_->picked_json()) {
@@ -795,6 +796,19 @@ void MainWindow::build_ui() {
     build_graph_tab();
     build_worst_frames_tab();
     build_video_compare_tab();
+    // Once the three result tabs are: their lines and pairs, and their metric.
+    result_tabs_ = std::make_unique<ResultTabs>(ResultTabs::Window{
+        .rows = rows_,
+        .settings = settings_,
+        .settings_changed = [this] { settings_changed(); },
+        .tabs = *tabs_,
+        .graph = *graph_panel_,
+        .worst = *worst_tab_,
+        .compare = *frame_compare_panel_,
+        .colors = *video_colors_,
+        .notify_info = [this](const QString& text) { notify_info(text); },
+        .rows_shown = [this] { remembered_->changed(); },
+    });
     build_bitrate_tab();
     build_bd_rate_tab();
     build_saved_results_tab();
@@ -915,7 +929,7 @@ void MainWindow::build_graph_tab() {
     // next opened (sync_worst_frames).
     connect(video_colors_, &VideoColors::looks_changed, this, [this] {
         if (worst_tab_ != nullptr && tabs_->currentWidget() == worst_tab_) {
-            sync_worst_frames();
+            result_tabs_->sync_worst_frames();
         }
     });
     graph_panel_ = new GraphPanel(video_colors_, session_.writes(), hosts_->chart_exports, hosts_->graph);
@@ -925,18 +939,6 @@ void MainWindow::build_graph_tab() {
     graph_panel_->set_readout_style(
         readout_style(settings_.graph_readout, settings_.graph_readout_corner, settings_.graph_readout_flip));
     set_readout_text(readout_text_of(settings_.readout_text, settings_.readout_text_custom));
-    connect(graph_panel_, &GraphPanel::metric_changed, this, [this](const QString& key) {
-        settings_.graph_metric = key.toStdString();  // the metric chosen, shown again next time
-        settings_changed();
-        if (settings_.sync_metric_across_tabs) {
-            if (worst_tab_ != nullptr) {
-                worst_tab_->prefer_metric(settings_.graph_metric);
-            }
-            if (frame_compare_panel_ != nullptr) {
-                frame_compare_panel_->prefer_metric(settings_.graph_metric);
-            }
-        }
-    });
     tabs_->addTab(new ScrollingPage(graph_panel_), app::tr("Metric Graphs"));
 }
 
@@ -947,19 +949,6 @@ void MainWindow::build_worst_frames_tab() {
     if (settings_.sync_metric_across_tabs) {
         worst_tab_->prefer_metric(settings_.graph_metric);
     }
-    // A metric chosen on Worst Frames, with Synchronize metric focus across
-    // tabs: Metric Graphs' and Video Compare's too (shown there where a line
-    // or the pair has it), and the one shown next time.
-    connect(worst_tab_, &WorstFramesTab::metric_chosen, this, [this](const std::string& key) {
-        if (settings_.sync_metric_across_tabs) {
-            settings_.graph_metric = key;
-            settings_changed();
-            graph_panel_->set_preferred_metric(key);
-            if (frame_compare_panel_ != nullptr) {
-                frame_compare_panel_->prefer_metric(key);
-            }
-        }
-    });
     worst_tab_->set_segment_profiles(segment_profiles(settings_), segment_profile_in_use(settings_).name);
     connect(worst_tab_, &WorstFramesTab::rules_saved, this, [this](const std::string& profile, const SegmentRules& rules) {
         store_segment_profile(settings_, profile, rules);
@@ -974,7 +963,7 @@ void MainWindow::build_worst_frames_tab() {
     });
     connect(worst_tab_, &WorstFramesTab::open_requested, this,
             [this](const std::string& identity, int frame, const WorstFrameList& list) {
-                show_in_video_compare(identity, frame, list);
+                result_tabs_->show_in_video_compare(identity, frame, list);
             });
     tabs_->addTab(new ScrollingPage(worst_tab_), app::tr("Worst Frames"));
 }
@@ -984,22 +973,14 @@ void MainWindow::build_video_compare_tab() {
         new FrameComparePanel(preview_color_mode_from(settings_.frame_preview_color_mode),
                               settings_.compare_decoded_videos, session_.work(), hosts_->frame_compare);
     connect(frame_compare_panel_, &FrameComparePanel::worst_stop_shown, worst_tab_, &WorstFramesTab::keep_worst_frame);
-    // Video Compare's metric: Worst Frames' count of dips, the metric shown on
-    // the other tabs where they are kept in step, and one chosen there shown
-    // on them too (Synchronize metric focus across tabs).
+    // Video Compare's metric: Worst Frames' count of dips, and the metric
+    // shown on the other tabs where they are kept in step (ResultTabs keeps
+    // one chosen there in step too).
     frame_compare_panel_->set_worst_count(settings_.graph_worst_frames);
     frame_compare_panel_->set_segment_rules(segment_profile_in_use(settings_).rules);  // Weak segments' own
     if (settings_.sync_metric_across_tabs) {
         frame_compare_panel_->prefer_metric(settings_.graph_metric);
     }
-    connect(frame_compare_panel_, &FrameComparePanel::metric_chosen, this, [this](const std::string& key) {
-        if (settings_.sync_metric_across_tabs) {
-            settings_.graph_metric = key;
-            settings_changed();
-            graph_panel_->set_preferred_metric(key);
-            worst_tab_->prefer_metric(key);
-        }
-    });
     connect(frame_compare_panel_, &FrameComparePanel::color_mode_changed, this, [this](const QString& mode) {
         settings_.frame_preview_color_mode = mode.toStdString();  // the colour mode chosen, next time too
         settings_changed();
@@ -1048,7 +1029,7 @@ void MainWindow::build_bitrate_tab() {
         }
     });
     connect(graph_panel_, &GraphPanel::video_compare_requested, this,
-            [this](const std::string& identity, int frame) { show_in_video_compare(identity, frame, {}); });
+            [this](const std::string& identity, int frame) { result_tabs_->show_in_video_compare(identity, frame, {}); });
     tabs_->addTab(new ScrollingPage(bitrate_panel_), app::tr("Bitrate Viewer"));
 }
 
@@ -1056,7 +1037,7 @@ void MainWindow::build_bd_rate_tab() {
     // Its encodes from the runs Metric Graphs lists, brought up to date first.
     bd_rate_panel_ = new BdRatePanel(
         [this] {
-            sync_graph();
+            result_tabs_->sync_graph();
             return graph_panel_->runs();
         },
         hosts_->chart_exports);
@@ -1133,10 +1114,8 @@ SettingsPanel& MainWindow::settings_panel() {
     shortcuts_->use_settings();  // its Keyboard shortcuts button's tooltip names F1
     // Turned on: Worst Frames and Video Compare take Metric Graphs' metric
     // (the one remembered).
-    connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, this, [this] {
-        worst_tab_->prefer_metric(settings_.graph_metric);
-        frame_compare_panel_->prefer_metric(settings_.graph_metric);
-    });
+    connect(settings_panel_, &SettingsPanel::metric_sync_turned_on, result_tabs_.get(),
+            [this] { result_tabs_->metric_sync_turned_on(); });
     connect(settings_panel_, &SettingsPanel::saved_results_cleared, this, [this] { on_saved_results_cleared(); });
     // Built from the settings as they are now; a run under way locks what it
     // uses, as set_run_ui_active does for a panel built already.

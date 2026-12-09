@@ -12,8 +12,8 @@
 // shown in the table (main_window_run.cpp); the saved scores, looked up for
 // each row, saved as a run goes and forgotten by Recalculate
 // (main_window_saved_scores.cpp); run files imported and exported
-// (main_window_run_files.cpp); and the Metric Graphs and Video Compare tabs'
-// glue (main_window_graph.cpp, main_window_compare.cpp).
+// (main_window_run_files.cpp); and the tab change (main_window_graph.cpp),
+// the result tabs kept in step by ResultTabs (result_tabs.h).
 #pragma once
 
 #include <QElapsedTimer>
@@ -111,6 +111,7 @@ class OptionsPanel;
 enum class PanelField;  // panel_field.h
 class QuietTabWidget;
 class RememberedVideos;
+class ResultTabs;
 namespace dev {
 enum class Command;  // dev_tools.h
 class Overlay;
@@ -417,17 +418,6 @@ private:
     // order, and the status line's indicator after every tab's own controls.
     void put_tab_order_ends();
 
-    // ------------------------------------------------------- Video Compare
-    // Makes Video Compare list every row it can show, scored or not.
-    void sync_frame_compare();
-    // The same, once the events already queued have been handled: saved
-    // scores arrive a row at a time, and each sync goes over every row.
-    void sync_frame_compare_soon();
-    // The Videos list handed to the videos' looks (VideoColors::set_list), as soon as
-    // rows change: their slots, the reference gray.
-    void sync_video_looks();
-    // A row's entry in Video Compare; nothing while it cannot be shown.
-    std::optional<FrameComparisonEntry> frame_comparison_entry(const RowData& row_data) const;
     // Sets up the saved scores' services as settings_ say now (session_).
     void use_saved_scores_settings();
 
@@ -780,17 +770,9 @@ private:
     // and its film grain in the tooltip.
     void show_source_label();
 
-    // ------------------------------------------------------- Metric Graphs
+    // ---------------------------------------- the tab change (main_window_graph.cpp)
+    // The tab opened brought up to date (the result tabs by ResultTabs).
     void on_tab_changed(int index);
-    void sync_graph();
-    // The Worst Frames tab given the graph's lines and its highlighted
-    // frames, as they are now.
-    void sync_worst_frames();
-    void add_to_graph(const std::vector<std::shared_ptr<CompletedRun>>& runs);
-    // Video Compare at `frame` of the pair `identity` (a graph line's), or
-    // why it cannot show it; with Worst frames' `list` to step through, if
-    // opened from it.
-    void show_in_video_compare(const std::string& identity, int frame, const WorstFrameList& list);
 
     // ------------------------ comparison files (main_window_comparison_file.cpp)
     void on_save_comparison();
@@ -1113,7 +1095,6 @@ private:
     // the window is shown again and says it is finishing up.
     double closing_since_ = 0.0;
     static constexpr double unseen_close_limit_s = 1.0;
-    bool frame_compare_sync_due_ = false;  // sync_frame_compare_soon asked, not yet done
     // Since the window was first asked to close: a notification still being
     // sent holds the close this long at most (notification_close_wait_ms).
     QElapsedTimer close_clock_;
@@ -1248,6 +1229,9 @@ private:
     // The window's keyboard shortcuts and the list of its keys (F1), made by
     // build_ui once their buttons are.
     std::unique_ptr<WindowShortcuts> shortcuts_;
+    // The result tabs kept in step with the Videos list, made by build_ui
+    // once Metric Graphs, Worst Frames and Video Compare are.
+    std::unique_ptr<ResultTabs> result_tabs_;
     // The panels' answers (PanelHosts), made before the panels.
     std::unique_ptr<PanelHosts> hosts_;
     // The videos' colours, shared by the graphs, and Metric Graphs.

@@ -30,6 +30,7 @@
 #include "graph_panel.h"
 #include "i18n.h"
 #include "main_window.h"
+#include "result_tabs.h"
 #include "metric_order.h"
 #include "notifier.h"
 #include "options_panel.h"
@@ -483,7 +484,7 @@ void MainWindow::show_already_scored(const std::vector<int>& checked, long long 
         }
     }
     if (!done.empty()) {
-        add_to_graph(done);
+        result_tabs_->add_to_graph(done);
     }
 }
 
@@ -761,9 +762,8 @@ void MainWindow::on_saved_counted(const run_events::SavedCounted& counted) {
     }
     saved.row->completed_run = run;
     set_row_metrics(*row);
-    graph_panel_->add_run(
-        {std::shared_ptr<const ComparisonResult>(run, &run->result), run->label, run->graph_identity});
-    sync_frame_compare_soon();
+    graph_panel_->add_run(graph_run_of(run));
+    result_tabs_->sync_frame_compare_soon();
 }
 
 void MainWindow::on_scores_saved(std::size_t job, const std::filesystem::path& folder) {
@@ -1438,10 +1438,10 @@ std::optional<int> MainWindow::on_job_finished(int index, const ComparisonResult
     set_row_metrics(*row);
     // Straight onto the graph: a finished video is a line, and waiting for a
     // button to see it serves nobody.
-    graph_panel_->add_run({std::shared_ptr<const ComparisonResult>(run, &run->result), run->label, run->graph_identity});
-    sync_frame_compare();
+    graph_panel_->add_run(graph_run_of(run));
+    result_tabs_->sync_frame_compare();
     if (tabs_->currentIndex() == tab_worst_frames) {
-        sync_worst_frames();  // shown: its videos as they are scored (else as it opens)
+        result_tabs_->sync_worst_frames();  // shown: its videos as they are scored (else as it opens)
     }
     if (final) {
         export_when_whole(row_data);  // Settings' export, when on: once its bitrate is read
@@ -1605,7 +1605,7 @@ void MainWindow::on_all_finished() {
         // On the graph, the tab open left as it is: switching to Metric
         // Graphs as a run ended took the window from under whoever was
         // working in another tab (KI-42).
-        add_to_graph(finished);
+        result_tabs_->add_to_graph(finished);
     }
     if (defaults_changed_in_run_) {
         on_default_settings_changed();  // what Settings' defaults changed to during the run

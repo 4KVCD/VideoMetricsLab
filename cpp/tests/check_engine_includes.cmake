@@ -17,9 +17,9 @@ set(engine_headers ffprobe crop_detect metric_cache saved_index job_runner film_
 set(allowed
     "crop_detect app/black_bars_ahead.cpp"
     "crop_detect app/frame_compare_panel.cpp"
-    "crop_detect app/main_window_compare.cpp"
     "crop_detect app/main_window_options.cpp"
     "crop_detect app/main_window_rows.cpp"
+    "crop_detect app/result_tabs.cpp"
     "crop_detect app/settings_panel.cpp"
     "crop_detect cli/arguments.cpp"
     "crop_detect cli/comparison_planner.cpp"

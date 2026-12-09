@@ -1,12 +1,24 @@
 #include "rows_model.h"
 
 #include <algorithm>
+#include <atomic>
 #include <numeric>
+#include <string>
 
 #include "vml/hardware_decoding.h"
 #include "window_helpers.h"
 
 namespace vml::app {
+
+std::string new_graph_identity() {
+    static std::atomic<long long> next{0};
+    return "run:" + std::to_string(++next);
+}
+
+std::string new_frame_identity() {
+    static std::atomic<long long> next{0};
+    return "row:" + std::to_string(++next);
+}
 
 bool RowsModel::reorder(const std::vector<int>& order) {
     std::vector<int> sorted_order = order;

@@ -2,6 +2,7 @@
 // sizes, scores), adding and reading them, resample tests, and the rows'
 // order, sorting, removal and best/worst highlighting.
 #include "main_window.h"
+#include "result_tabs.h"
 #include "remembered_videos.h"
 #include "vml/comparison_list.h"
 #include "vml/gpu_frames.h"
@@ -238,7 +239,7 @@ int MainWindow::add_table_row(const std::filesystem::path& path) {
     rows_.append(row_data);
     set_row_metrics(row);
     remembered_->changed();
-    sync_video_looks();  // its slot now, before anything asks for its look
+    result_tabs_->sync_video_looks();  // its slot now, before anything asks for its look
     return row;
 }
 
@@ -1059,7 +1060,7 @@ void MainWindow::on_probed(const Probed& probed) {
     // being read, it missed the rest. Only while it is open, as each update
     // rebuilds its whole list.
     if (tabs_->currentIndex() == tab_frame_compare) {
-        sync_frame_compare();
+        result_tabs_->sync_frame_compare();
     }
     if (asked && token() != *asked) {
         invalidate_completed_results({*row});
@@ -1412,7 +1413,7 @@ void MainWindow::enter_frame_rate(const std::filesystem::path& path, double fps)
         set_row_metrics(row);
         timed.push_back(row_data.path);
     }
-    sync_frame_compare();  // Video Compare's copy of its details
+    result_tabs_->sync_frame_compare();  // Video Compare's copy of its details
     // A raw test stream's saved scores are known by the rate it was given:
     // looked up now (before a run, which waits for them).
     start_cache_lookup(timed);
@@ -1431,7 +1432,7 @@ void MainWindow::enter_reference_frame_rate(const std::filesystem::path& path, d
         }
     }
     show_source_label();
-    sync_frame_compare();  // Video Compare's copy of its details
+    result_tabs_->sync_frame_compare();  // Video Compare's copy of its details
 }
 
 void MainWindow::apply_row_order(const std::vector<int>& order) {
@@ -1486,7 +1487,7 @@ void MainWindow::apply_row_order(const std::vector<int>& order) {
     table->blockSignals(false);
     table->viewport()->update();
     on_table_selection_changed();
-    sync_frame_compare();  // Video Compare and Metric Graphs list the videos in the table's order
+    result_tabs_->sync_frame_compare();  // Video Compare and Metric Graphs list the videos in the table's order
 }
 
 void MainWindow::on_rows_dragged(const QList<int>& rows, int target) {
@@ -1640,7 +1641,7 @@ void MainWindow::remove_distorted_rows(std::set<int, std::greater<>> rows) {
         rows_.remove(static_cast<std::size_t>(row));
     }
     on_table_selection_changed();
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     refresh_length_note();
     bitrate_viewer_follows_videos();
 }
@@ -1701,7 +1702,7 @@ void MainWindow::remove_all_rows() {
     rows_.clear();
     opening_list_.reset();  // a comparison being opened goes with its rows
     on_table_selection_changed();
-    sync_frame_compare();
+    result_tabs_->sync_frame_compare();
     refresh_length_note();
     bitrate_viewer_follows_videos();
 }
