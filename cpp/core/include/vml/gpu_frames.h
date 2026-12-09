@@ -306,6 +306,16 @@ KeyframeLuma software_keyframe_luma(const std::filesystem::path& path, long long
                                     const std::function<unsigned char*(int, int, std::string_view)>& target,
                                     std::string& why);
 
+// The same for an AV2 video, which no ffmpeg.exe reads: the luma of its last
+// closed-loop keyframe at or before `start` seconds, that keyframe's unit
+// alone read by the app's AV2 reader and decoded by the software decoder's
+// splot, without film grain (as the scorer decodes it, without the grain);
+// `target` is given "yuv420p" or "yuv420p10le". Refused (why says why) where
+// the software decoder cannot decode the video.
+KeyframeLuma av2_keyframe_luma(const VideoInfo& info, double start, const std::function<bool()>& stop,
+                               const std::function<unsigned char*(int, int, std::string_view)>& target,
+                               std::string& why);
+
 // One packet as software_list_packets gives it, as `ffprobe -show_packets`
 // lists it: its times in its stream's time base (no_timestamp where it has
 // none), its place in the file (-1 where unknown), its size, its flags

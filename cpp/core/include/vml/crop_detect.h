@@ -4,12 +4,12 @@
 // even (not a bright detail in black, as a packed alpha matte is), and the
 // median of each edge's bars wins. A video's previews are the keyframes
 // before them, several decoded at once in this process whatever the codec,
-// each by the decoder the app scores it with (VVC by VVdeC); the two videos
-// of a comparison are detected at the same time. The answer for a file is
-// kept, in this process and between sessions (black_bars.json beside the
-// saved scores, the Python app's file). A video only the app reads (AV2) is
-// sampled from its decoder's pictures, as are the previews of a VVC video
-// that its keyframes cannot give (samples_through_the_app).
+// each by the decoder the app scores it with (VVC by VVdeC, AV2 by splot);
+// the two videos of a comparison are detected at the same time. The answer
+// for a file is kept, in this process and between sessions (black_bars.json
+// beside the saved scores, the Python app's file). The previews of a VVC or
+// AV2 video that its keyframes cannot give are sampled from its decoder's
+// pictures (samples_through_the_app).
 #pragma once
 
 #include <chrono>

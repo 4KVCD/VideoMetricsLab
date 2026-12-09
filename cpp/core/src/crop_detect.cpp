@@ -30,6 +30,7 @@
 #include "vml/app_decoders.h"
 #include "vml/app_log.h"
 #include "vml/append.h"
+#include "vml/av2_stream.h"
 #include "vml/black_bars_rule.h"
 #include "vml/colour.h"
 #include "vml/ffmpeg_log.h"
@@ -956,19 +957,27 @@ unsigned keyframe_preview_jobs() {
     return std::clamp(std::thread::hardware_concurrency() / 2, 1U, 5U);
 }
 
+// Whether `info` is an AV2 video's, which only the app reads (av2_stream.h)
+// and splot decodes.
+bool is_av2(const VideoInfo& info) { return ascii_lower(info.codec_name) == "av2"; }
+
 // As many for `info`, fewer where its decoder takes much memory: VVdeC keeps
 // about 45 bytes a pixel and 40 MB besides (on this route 145 MB at
 // 1920x1080 and 420 MB at 3840x2160, against 60 MB for FFmpeg's HEVC at
 // 3840x2160), so its keyframes take at most the 1.7 GB a video that one
 // VVdeC feeding all its previews took at 3840x2160: five at 1920x1080, four
-// at 3840x2160, one at 7680x4320.
+// at 3840x2160, one at 7680x4320. AV2's splot decodes each picture on all
+// the CPU's threads, which one keyframe leaves partly idle: two at most, a
+// second filling them, more crowding an 8 to 16 thread PC (and splot's
+// memory is taken as VVdeC's).
 unsigned keyframe_preview_jobs(const VideoInfo& info) {
     if (!samples_through_the_app(info)) {
         return keyframe_preview_jobs();
     }
     constexpr double budget = 1.7 * 1024 * 1024 * 1024;
     const double each = 40.0 * 1024 * 1024 + 45.0 * std::max(1, info.width) * std::max(1, info.height);
-    return std::clamp(static_cast<unsigned>(budget / each), 1U, keyframe_preview_jobs());
+    const unsigned most = is_av2(info) ? std::min(2U, keyframe_preview_jobs()) : keyframe_preview_jobs();
+    return std::clamp(static_cast<unsigned>(budget / each), 1U, most);
 }
 
 // A video's keyframe previews (keyframe_preview_command, in software),
@@ -985,16 +994,28 @@ public:
                      const CancelToken& cancel, const BeforeSampling& before)
         : path_(platform::path_text(info.path)),
           file_(info.path),
-          // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream)
-          here_(info.input_options().empty() && before.luma({}) == "extractplanes=y"),
+          av2_(is_av2(info) ? std::optional(info) : std::nullopt),
+          // Where ffmpeg.exe would take the luma plane as it is (from a file, not a raw stream); an AV2 video's
+          // is read by the app itself, from a raw stream too
+          here_((av2_ || info.input_options().empty()) && before.luma({}) == "extractplanes=y"),
           ffmpeg_decodes_(!samples_through_the_app(info)),
           slots_(times.size()) {
         for (std::size_t at = 0; at < times.size(); ++at) {
-            slots_[at].command = keyframe_preview_command(ffmpeg, path_, info.input_options(), times[at], before);
+            if (!av2_) {
+                slots_[at].command = keyframe_preview_command(ffmpeg, path_, info.input_options(), times[at], before);
+            }
             slots_[at].start = format_fixed(times[at], 3);
             slots_[at].cancel = cancel.child();
         }
         end_ = slots_.size();
+        if (av2_ && here_) {
+            // Its keyframes found once, here: each worker would scan the whole file for them at once
+            try {
+                av2::closed_keyframes(info.path);
+            } catch (const av2::Av2StreamError&) {
+                // each preview says so (av2_keyframe_luma)
+            }
+        }
         const std::size_t jobs = std::min<std::size_t>(keyframe_preview_jobs(info), slots_.size());
         for (std::size_t job = 0; job < jobs; ++job) {
             workers_.emplace_back([this] { work(); });
@@ -1092,7 +1113,11 @@ private:
         };
         const std::string about = "Black bars in " + platform::path_text(file_.filename()) + ": ";
         std::string why;
-        switch (software_keyframe_luma(file_, ffmpeg_microseconds(slot.start), stop, target, why)) {
+        const long long start_us = ffmpeg_microseconds(slot.start);
+        const KeyframeLuma decoded =
+            av2_ ? av2_keyframe_luma(*av2_, static_cast<double>(start_us) / 1e6, stop, target, why)
+                 : software_keyframe_luma(file_, start_us, stop, target, why);
+        switch (decoded) {
         case KeyframeLuma::picture: {
             logger.info(about + "the keyframe before " + slot.start + " s decoded in this process");
             Pictures pictures;
@@ -1141,8 +1166,9 @@ private:
 
     std::string path_;
     std::filesystem::path file_;
-    std::atomic<bool> here_;  // previews still decoded in this process (decode_here)
-    bool ffmpeg_decodes_;     // whether ffmpeg.exe may decode them where this process does not
+    std::optional<VideoInfo> av2_;  // an AV2 video's: its keyframes by av2_keyframe_luma
+    std::atomic<bool> here_;        // previews still decoded in this process (decode_here)
+    bool ffmpeg_decodes_;           // whether ffmpeg.exe may decode them where this process does not
     std::mutex mutex_;
     std::condition_variable decoded_;
     std::vector<Slot> slots_;
@@ -1282,8 +1308,8 @@ Pictures exact_preview(const std::string& ffmpeg, const VideoInfo& info, double 
                : run_preview(ffmpeg, info, start, frames, cancel, hwaccel, before, keep);
 }
 
-// The keyframe at or before `start` of a video FFmpeg's libraries read
-// (decoded ahead by `prefetch` as its preview `index`); nothing where the
+// The keyframe at or before `start` of a video (decoded ahead by `prefetch`
+// as its preview `index`); nothing where the
 // preview takes the frames at `start` themselves instead: where that keyframe
 // is an earlier preview's too (a video with few keyframes, or a file that
 // marks only its first: its previews stay ten pictures), and for the rest of
@@ -1511,8 +1537,8 @@ std::vector<Pictures> app_decoder_previews(const std::string& ffmpeg, const Vide
     return previews;
 }
 
-// The previews at `times` of a video FFmpeg's libraries read: the keyframe
-// before each, several decoded at once (take_keyframe), whatever its codec;
+// The previews at `times` of a video: the keyframe before each, several
+// decoded at once (take_keyframe), whatever its codec;
 // else the frames at the time themselves, those of a codec the app decodes
 // fed to its decoder together after the keyframes (app_decoder_previews: one
 // reading, not one each). `gpu_pictures` as detect_uncached's.
@@ -1591,9 +1617,10 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
     std::vector<Pictures> previews;
     std::vector<std::string> failures;
     // A raw YUV file's pictures are all one size, so FFmpeg's -ss finds a
-    // preview's first frame in it exactly, as in a container.
-    const bool only_the_app_reads = reads_only_through_the_app(info);
-    if (info.timed_raw && info.format_name != "rawvideo" && !only_the_app_reads) {
+    // preview's first frame in it exactly, as in a container. (A raw stream
+    // only the app reads, AV2's, is not sampled by FFmpeg: it is the app's
+    // to seek in, as any file of its codec.)
+    if (info.timed_raw && info.format_name != "rawvideo" && !reads_only_through_the_app(info)) {
         std::tie(previews, failures) = sample_raw_stream(ffmpeg, info, times, cancel, hwaccel, before);
     } else if (times.empty()) {
         try {
@@ -1601,11 +1628,6 @@ CropBox detect_uncached(BarFindings& findings, bool& gpu_pictures, const std::st
         } catch (const CropDetectError& error) {
             failures.emplace_back(error.what());
         }
-    } else if (only_the_app_reads) {
-        logger.info("Black bars in " + platform::path_text(info.path.filename()) + ": sampled with " +
-                    std::string(app_decoded_codec(ascii_lower(info.codec_name))->decoder) +
-                    ", the app's decoder of its codec");
-        previews = app_decoder_previews(ffmpeg, info, times, cancel, hwaccel, before, progress, failures);
     } else {
         previews = keyframe_previews(ffmpeg, info, times, cancel, hwaccel, before, progress, failures, gpu_pictures);
     }
