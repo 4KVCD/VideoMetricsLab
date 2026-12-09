@@ -99,7 +99,12 @@ bool frames_to_count(const RowData& row_data) {
 void set_keep_awake(std::function<bool(bool awake)> keep) { keep_awake() = std::move(keep); }
 
 void MainWindow::on_run_clicked(bool asked) {
-    if (run_ != nullptr) {
+    // Nor once the window is closing: the close cancels only the run there
+    // is as it begins, and waits for any later one to end by itself (a
+    // Calculate click or F5 that reached the window while its close was held
+    // started a whole run, and the window stayed until it ended). Checked
+    // first, before the path typed is taken, which can start a read.
+    if (run_ != nullptr || closing_) {
         return;
     }
     // What is still being typed (F5 leaves the focus where it is) is taken
@@ -153,6 +158,12 @@ void MainWindow::on_run_clicked(bool asked) {
         if (!jobs || jobs->empty() || !confirm_long_cpu_perceptual(job_rows)) {
             return;
         }
+    }
+    // Asked again: the checks above can wait in a dialog of their own (a
+    // video's frame rate, a long CPU run), during which the window may have
+    // begun to close.
+    if (closing_) {
+        return;
     }
     std::vector<WindowRun::SavedRow> saved;
     for (const std::shared_ptr<RowData>& row_data : to_count) {

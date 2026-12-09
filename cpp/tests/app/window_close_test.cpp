@@ -18,8 +18,12 @@
 #include "label_widgets.h"
 #include "main_window.h"
 #include "remembered_videos.h"
+#include "row_cells.h"
 #include "settings_panel.h"
+#include "table_widgets.h"
 #include "test_session.h"
+#include "vml/comparison_run.h"
+#include "vml/metrics.h"
 #include "vml/settings.h"
 #include "window_helpers.h"
 
@@ -61,6 +65,35 @@ protected:
     static void close_pass() { window_->close_when_idle(); }
     static QString held() { return window_->status_label_->full_text(); }  // what the status line says
     static bool busy() { return window_->tasks_.busy(); }
+    // A reference and a ticked test video, both read, asking for PSNR alone
+    // (no GPU check to wait for), and the next run faked (nothing scored).
+    static void ready_to_run() {
+        VideoInfo reference;
+        reference.path = "C:/clips/reference.mkv";
+        reference.width = 640;
+        reference.height = 360;
+        reference.fps = 30;
+        reference.codec_name = "h264";
+        window_->rows_.set_reference(reference);
+        const int row = window_->add_table_row("C:/clips/crf20.mkv");
+        VideoInfo test = reference;
+        test.path = "C:/clips/crf20.mkv";
+        window_->set_row_info(row, test);
+        RowData& data = *window_->rows_[static_cast<std::size_t>(row)];
+        for (const MetricDefinition& metric : metrics()) {
+            if (metric.ffmpeg_binding) {
+                data.options.set_metric_enabled(metric.key, metric.key == "psnr");
+            }
+        }
+        data.extra_metric_keys.clear();
+        data.options.vmaf_on_gpu = false;
+        data.options.gpu_decode = false;
+        window_->videos_->set_checked(row, true);
+        window_->fake_run_ = FakeRun::endless;
+        window_->settings_.use_cache = false;
+    }
+    static void click_run() { window_->run_button_->click(); }
+    static bool run_started() { return window_->run_ != nullptr; }
     static MainWindow* window_;
     static double now_;
     static std::atomic<bool> started_;
@@ -228,6 +261,28 @@ TEST_F(WindowCloseUnseen, ShownAgainWhenSlowWorkOutlastsTheLimit) {
     released_ = true;
     QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);  // the task's end, handed to this thread
     close_pass();  // the next pass, without waiting for its timer
+    EXPECT_FALSE(window_->isVisible());
+}
+
+// With a window of its own: Calculate metrics (or F5) reaching the window
+// while its close is held starts no run. The close cancels only the run
+// there is as it begins: a run started later was waited for to its end.
+class WindowCloseUnseenAskedToRun : public WindowCloseUnseen {};
+
+TEST_F(WindowCloseUnseenAskedToRun, NoRunStartsWhileTheWindowCloses) {
+    ready_to_run();
+    started_ = false;
+    released_ = false;  // the suite before ended its task
+    start_slow_work();
+    window_->close();
+    ASSERT_TRUE(window_->isVisible());  // held
+
+    click_run();
+    EXPECT_FALSE(run_started());
+
+    released_ = true;
+    QTRY_VERIFY_WITH_TIMEOUT(!busy(), 10000);
+    close_pass();
     EXPECT_FALSE(window_->isVisible());
 }
 
