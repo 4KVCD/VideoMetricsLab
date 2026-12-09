@@ -20,6 +20,7 @@ add_executable(vml_tests
     unit/cpu_pair_scorer_test.cpp
     unit/cvvdp_test.cpp
     unit/decisions_test.cpp
+    unit/decode_fallback_test.cpp
     unit/describe_test.cpp
     unit/dialog_rules_test.cpp
     unit/difference_test.cpp

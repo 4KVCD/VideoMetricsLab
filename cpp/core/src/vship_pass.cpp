@@ -24,6 +24,7 @@
 #include "vml/append.h"
 #include "vml/build_info.h"
 #include "vml/colour.h"
+#include "vml/decode_fallback.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/frame_sync.h"
@@ -1003,25 +1004,21 @@ PerceptualTaskOutput run_vship_pass(const PerceptualRequest& request, const Pass
     std::optional<std::string> cut_short;
     // A pass that opened vvdec-vulkan and then failed or crashed, where it did not turn vvdec-vulkan off itself, is
     // made once more with it off (the app's VVdeC on the CPU)
-    for (bool retried = false;; retried = true) {
-        bool vvdec_used = false;
-        try {
-            run_vship_child(request, plan, on_progress, on_status, cancel, vvdec_used, output, cut_short);
-            break;
-        } catch (const std::runtime_error& error) {
-            if (ends_the_run(error)) {
-                throw;  // the child's, kept by run_isolated
-            }
-            if (!retried && vvdec_used && !vvdec_turned_off()) {
-                turn_off_vvdec(std::string("its pass failed: ") + error.what(), on_status);
-                continue;
-            }
-            if (dynamic_cast<const IsolatedCrashError*>(&error) != nullptr) {
-                logger.error("Vship pass (" + metric_labels(plan.keys, ", ") + ") failed: " + error.what());
-                throw VshipUnavailableError("Vship GPU calculation failed: " + std::string(error.what()));
-            }
-            throw VshipUnavailableError(error.what());  // the child's own error, as its message
+    try {
+        again_without_vvdec(
+            [&](bool& vvdec_used) {
+                run_vship_child(request, plan, on_progress, on_status, cancel, vvdec_used, output, cut_short);
+            },
+            on_status);
+    } catch (const std::runtime_error& error) {
+        if (ends_the_run(error)) {
+            throw;  // the child's, kept by run_isolated
         }
+        if (dynamic_cast<const IsolatedCrashError*>(&error) != nullptr) {
+            logger.error("Vship pass (" + metric_labels(plan.keys, ", ") + ") failed: " + error.what());
+            throw VshipUnavailableError("Vship GPU calculation failed: " + std::string(error.what()));
+        }
+        throw VshipUnavailableError(error.what());  // the child's own error, as its message
     }
     if (cut_short) {
         // A video cut short keeps its kind, so that it is not retried on the

@@ -17,11 +17,11 @@
 #include "vml/app_log.h"
 #include "vml/append.h"
 #include "vml/crop_detect.h"
+#include "vml/decode_fallback.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
-#include "vml/gpu_share.h"
 #include "vml/hardware_decoding.h"
 #include "vml/metrics.h"
 #include "vml/python_text.h"
@@ -100,15 +100,6 @@ public:
     }
 
 private:
-    // What tells the run line that `metrics` run again on the GPU on their own (gpu_retry_alone's `on_retry`).
-    std::function<void(bool waits)> say_retry(const std::vector<std::string>& metrics) const {
-        return [this, metrics](bool waits) {
-            if (hooks_.on_status) {
-                hooks_.on_status(gpu_retry_alone_status(metrics, waits));
-            }
-        };
-    }
-
     // Vship-fast's run of the GPU's metrics. What fails while other GPU tasks run beside it (gpu_share.h) runs
     // once more on the GPU alone (gpu_retry_alone) before stock Vship or the CPU, whose scores differ: running side
     // by side must never change a score.
@@ -130,7 +121,7 @@ private:
         } catch (const ComparisonCutShortError&) {
             throw;
         } catch (const std::exception& error) {
-            if (ends_the_run(error) || cancel_.cancelled() || !gpu_retry_alone(cancel_, say_retry(gpu_))) {
+            if (ends_the_run(error) || cancel_.cancelled() || !retry_alone_on_gpu(cancel_, gpu_, hooks_.on_status)) {
                 throw;
             }
             logger.warning("Vship's metrics failed on the GPU beside other GPU tasks; running them again alone: " +
@@ -140,7 +131,7 @@ private:
         std::vector<std::string> failed;
         std::copy_if(gpu_.begin(), gpu_.end(), std::back_inserter(failed),
                      [&output](const std::string& key) { return failure_of(output.failures, key) != nullptr; });
-        if (failed.empty() || !gpu_retry_alone(cancel_, say_retry(failed))) {
+        if (failed.empty() || !retry_alone_on_gpu(cancel_, failed, hooks_.on_status)) {
             return output;
         }
         logger.warning("Vship's " + metric_labels(failed, " and ") +
@@ -654,21 +645,14 @@ PerceptualTaskOutput remade_vship_pass(const std::function<PerceptualTaskOutput(
             if (error.backend() == vvdec_decoder) {
                 // vvdec-vulkan failed: off for the run, and the pass made again with VVC decoded by the app's VVdeC
                 // on the CPU and the other video by the decoder it had (the other GPU decoders stay trusted)
-                logger.warning("vvdec-vulkan failed in the Vship pass; decoding with VVdeC on the CPU instead: " +
-                               std::string(error.what()));
-                if (on_status) {
-                    on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
-                }
-                turn_off_vvdec(error.what(), on_status);
+                fall_back_to_vvdec_cpu(error, "vvdec-vulkan failed in the Vship pass", logger, on_status);
                 vvdec_retried = true;
                 continue;
             }
-            // The pass made again decodes the videos through FFmpeg (VVC with the app's VVdeC, open_stream)
-            logger.warning("Decoding in the Vship pass failed; decoding through FFmpeg instead: " +
-                           std::string(error.what()));
-            if (on_status) {
-                on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
-            }
+            // The pass made again decodes the videos through FFmpeg (VVC with the app's VVdeC, open_stream). Unlike
+            // the other passes, a decoder saying the packets repeat timestamps does not send the pair's later
+            // passes to FFmpeg here (a later Vship pass still checks timestamps_repeat_early before it opens).
+            fall_back_to_ffmpeg(error, "Decoding in the Vship pass failed", logger, on_status);
             distrust_failed_decoder(error, on_status);
             native = false;
         }

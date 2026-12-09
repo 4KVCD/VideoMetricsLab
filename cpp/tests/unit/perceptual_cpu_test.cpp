@@ -23,6 +23,7 @@
 #include "vml/gpu_frames.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
+#include "vml/range_seek.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"
 #include "vml/ssimulacra2.h"
@@ -716,6 +717,83 @@ TEST(PerceptualRouting, APassWhoseVvdecVulkanFailedIsMadeAgainWithVvdecOnTheCpu)
     natives.clear();
     EXPECT_THROW(remade_vship_pass(pass(2), nullptr, CancelToken()), VshipUnavailableError);
     EXPECT_EQ(natives.size(), 2u);
+}
+
+// Each decoding failure of a Vship pass, faked: its log-free side effects (each status's text and kind, the
+// run's switches) and how the pass is made again. A seek refused: range seeks off, the same decoders from the
+// start. vvdec-vulkan failed: VVdeC on the CPU, vvdec-vulkan off. A GPU decoder failed: FFmpeg decodes, the GPU's
+// decoding distrusted; the app's own decoder failed: FFmpeg decodes, the GPU still trusted. A decoder that says
+// its packets repeat timestamps does not refuse the pair here, unlike in the other passes. A failure where FFmpeg
+// decoded already is the pass's own.
+TEST(PerceptualRouting, EachDecodingFailureOfAVshipPassHasItsStatusesAndSwitches) {
+    trust_gpu_decoding();
+    struct TrustedAgain {  // the process-wide latches left as they were, however the test ends
+        ~TrustedAgain() { trust_gpu_decoding(); }
+    } trusted_again;
+    std::vector<std::pair<std::string, StatusKind>> statuses;
+    const StatusCallback on_status = [&statuses](const RunStatus& status) {
+        statuses.emplace_back(status.text, status.kind);
+    };
+    std::vector<bool> natives;
+    // A pass that fails once with `error`, then gives its score.
+    const auto failing_once = [&natives](const std::exception_ptr& error) {
+        return [&natives, error](bool native) {
+            natives.push_back(native);
+            if (natives.size() == 1) {
+                std::rethrow_exception(error);
+            }
+            return scored("cvvdp", 9.5f, "gpu");
+        };
+    };
+    const auto run = [&](const std::exception_ptr& error, bool native_first = true) {
+        statuses.clear();
+        natives.clear();
+        trust_gpu_decoding();
+        return remade_vship_pass(failing_once(error), on_status, CancelToken(), native_first);
+    };
+
+    EXPECT_TRUE(run(std::make_exception_ptr(SeekRefused("the seek landed late"))).metrics.has("cvvdp"));
+    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
+    EXPECT_TRUE(statuses.empty());
+    EXPECT_TRUE(range_seek_turned_off());
+    EXPECT_FALSE(gpu_decoding_distrusted());
+
+    static_cast<void>(run(std::make_exception_ptr(
+        GpuDecodeFailedError("vvdec-vulkan lost its device.", std::string(vvdec_decoder), true))));
+    EXPECT_EQ(natives, (std::vector<bool>{true, true}));
+    EXPECT_EQ(statuses,
+              (std::vector<std::pair<std::string, StatusKind>>{
+                  {"GPU decoding failed (vvdec-vulkan lost its device); decoding with VVdeC on the CPU instead\xE2\x80\xA6",
+                   StatusKind::decoder_fallback},
+                  {"vvdec-vulkan lost its device.", StatusKind::vvdec_off}}));
+    EXPECT_TRUE(vvdec_turned_off());
+    EXPECT_FALSE(range_seek_turned_off());
+    EXPECT_FALSE(gpu_decoding_distrusted());
+
+    static_cast<void>(run(std::make_exception_ptr(
+        GpuDecodeFailedError("frame 12 did not decode", std::string(nvidia_decoder), true))));
+    EXPECT_EQ(natives, (std::vector<bool>{true, false}));
+    EXPECT_EQ(statuses, (std::vector<std::pair<std::string, StatusKind>>{
+                            {"GPU decoding failed (frame 12 did not decode); decoding through FFmpeg instead\xE2\x80\xA6",
+                             StatusKind::decoder_fallback},
+                            {"frame 12 did not decode", StatusKind::gpu_decoder_failed}}));
+    EXPECT_TRUE(gpu_decoding_distrusted());
+    EXPECT_FALSE(vvdec_turned_off());
+
+    static_cast<void>(run(std::make_exception_ptr(GpuDecodeFailedError(
+        "the video's packets repeat timestamps", std::string(software_decoder), false))));
+    EXPECT_EQ(natives, (std::vector<bool>{true, false}));
+    EXPECT_EQ(statuses,
+              (std::vector<std::pair<std::string, StatusKind>>{
+                  {"Decoding in VideoMetricsLab failed (the video's packets repeat timestamps); decoding through FFmpeg "
+                   "instead\xE2\x80\xA6",
+                   StatusKind::decoder_fallback}}));
+    EXPECT_FALSE(gpu_decoding_distrusted());
+
+    EXPECT_THROW(run(std::make_exception_ptr(GpuDecodeFailedError("frame 3 did not decode")), false),
+                 VshipUnavailableError);
+    EXPECT_EQ(natives, (std::vector<bool>{false}));
+    EXPECT_TRUE(statuses.empty());
 }
 
 // A task that FFmpeg's rebuilt filters stop (a video's picture size changes

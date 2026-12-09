@@ -23,6 +23,7 @@ add_library(vml_core
     src/cvvdp.cpp
     src/decoder_library.cpp
     src/decode_facts.cpp
+    src/decode_fallback.cpp
     src/difference.cpp
     src/export_csv.cpp
     src/ffmpeg_commands.cpp

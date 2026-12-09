@@ -15,11 +15,11 @@
 
 #include "ffmpeg_run_parts.h"
 #include "vml/app_log.h"
+#include "vml/decode_fallback.h"
 #include "vml/geometry.h"
 #include "vml/gpu_checks.h"
 #include "vml/gpu_cpu_metrics.h"
 #include "vml/gpu_frames.h"
-#include "vml/gpu_share.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/grain_feed.h"
 #include "vml/isolated.h"
@@ -332,11 +332,7 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
     if (decoders && (timestamps_repeat_early(run.environment.ffprobe, run.source.path) ||
                      timestamps_repeat_early(run.environment.ffprobe, run.distorted.path))) {
         logger.info(doing(plan) + ": the videos are decoded by FFmpeg (a video's packets repeat timestamps)");
-        note_app_decoding_refused(run.source.path, run.distorted.path);
-        if (on_status) {
-            on_status({platform::path_text(run.source.path) + "\n" + platform::path_text(run.distorted.path),
-                       StatusKind::app_decoding_refused});
-        }
+        refuse_app_decoding(run.source.path, run.distorted.path, on_status);
         decoders.reset();
     }
     const std::vector<std::string> keys = plan_keys(plan);
@@ -360,28 +356,16 @@ ParsedScores score_plan_as_planned(const RunFrames& run, const VmafOptions& opti
         } catch (const GpuDecodeFailedError& error) {
             if (error.backend() == vvdec_decoder) {
                 // vvdec-vulkan failed partway: the pass again from its first frame with the app's VVdeC, not FFmpeg's
-                // slower route; the other GPU decoders stay trusted
-                logger.warning("vvdec-vulkan failed for " + doing(plan) +
-                               "; decoding with VVdeC on the CPU instead: " + std::string(error.what()));
-                if (on_status) {
-                    on_status({decoding_failed_status(error, "with VVdeC on the CPU"), StatusKind::decoder_fallback});
-                }
-                turn_off_vvdec(error.what(), on_status);
+                // slower route
+                fall_back_to_vvdec_cpu(error, "vvdec-vulkan failed for " + doing(plan), logger, on_status);
                 return score_plan_unwatched(run, options, plan, on_progress, on_status);
             }
-            logger.warning("Decoding for " + (plan.backend == PlanRoute::cpu ? metric_names(plan) : "VMAF on the GPU") +
-                           " failed; decoding through FFmpeg instead: " + error.what());
-            if (says_timestamps_repeat(error.what())) {
-                // The pair's later passes too, in this process and (told) in the run's
-                note_app_decoding_refused(run.source.path, run.distorted.path);
-                if (on_status) {
-                    on_status({platform::path_text(run.source.path) + "\n" + platform::path_text(run.distorted.path),
-                               StatusKind::app_decoding_refused});
-                }
-            }
-            if (on_status) {
-                on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
-            }
+            // FFmpeg decodes the videos; one whose packets repeat timestamps, in the pair's later passes too
+            const std::pair videos(run.source.path, run.distorted.path);
+            fall_back_to_ffmpeg(error,
+                                "Decoding for " +
+                                    (plan.backend == PlanRoute::cpu ? metric_names(plan) : "VMAF on the GPU") + " failed",
+                                logger, on_status, &videos);
             distrust_failed_decoder(error, on_status);
         }
     }
@@ -799,17 +783,9 @@ ParsedScores run_plan_child(std::string_view task, const RunFrames& run, const V
 ParsedScores score_plan_apart(std::string_view task, const RunFrames& run, const VmafOptions& options,
                               const GpuPlan& plan, const ProgressCallback& on_progress,
                               const StatusCallback& on_status) {
-    for (bool retried = false;; retried = true) {
-        bool vvdec_used = false;
-        try {
-            return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used);
-        } catch (const std::runtime_error& error) {
-            if (ends_the_run(error) || retried || !vvdec_used || vvdec_turned_off()) {
-                throw;
-            }
-            turn_off_vvdec(std::string("its pass failed: ") + error.what(), on_status);
-        }
-    }
+    return again_without_vvdec(
+        [&](bool& vvdec_used) { return run_plan_child(task, run, options, plan, on_progress, on_status, vvdec_used); },
+        on_status);
 }
 
 }  // namespace
@@ -893,16 +869,11 @@ std::optional<ParsedScores> run_on_gpu(const RunFrames& run, const VmafOptions& 
         if (ends_the_run(error)) {
             throw;
         }
-        const auto say_retry = [&](bool waits) {
-            if (on_status) {
-                std::vector<std::string> metrics;
-                for (const auto& [key, model] : plan.models) {
-                    metrics.push_back(key);
-                }
-                on_status(gpu_retry_alone_status(metrics, waits));
-            }
-        };
-        if (gpu_retry_alone(run.cancel, say_retry)) {
+        std::vector<std::string> metrics;
+        for (const auto& [key, model] : plan.models) {
+            metrics.push_back(key);
+        }
+        if (retry_alone_on_gpu(run.cancel, metrics, on_status)) {
             // Other tasks were on the GPU beside it (gpu_share.h): it runs again on the GPU alone, as it would have
             // without them, before the CPU, whose scores differ.
             logger.warning(std::string("VMAF on the GPU failed beside other GPU tasks; running it again alone: ") +

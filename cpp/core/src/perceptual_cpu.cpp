@@ -33,6 +33,7 @@
 #include "vml/isolated.h"
 #include "vml/memory_fit.h"
 #include "vml/cpu_pair_scorer.h"
+#include "vml/decode_fallback.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
@@ -862,12 +863,7 @@ namespace {
 void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source, const VideoInfo& distorted,
                             const HardwareDecoding& fed, const StatusCallback& on_status) {
     if (says_timestamps_repeat(error.what())) {
-        // The pair's later passes too, in this process and (told) in the run's
-        note_app_decoding_refused(source.path, distorted.path);
-        if (on_status) {
-            on_status({platform::path_text(source.path) + "\n" + platform::path_text(distorted.path),
-                       StatusKind::app_decoding_refused});
-        }
+        refuse_app_decoding(source.path, distorted.path, on_status);  // the pair's later passes too
     }
     if (!error.gpu_decoder()) {
         // It did not start, or the file's reading failed: one line for each video it was to decode
@@ -879,11 +875,7 @@ void report_gpu_feed_failed(const GpuFeedFailed& error, const VideoInfo& source,
         }
         return;
     }
-    logger.warning("The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU; decoding through FFmpeg "
-                   "instead: " + std::string(error.what()));
-    if (on_status) {
-        on_status({decoding_failed_status(error, "through FFmpeg"), StatusKind::decoder_fallback});
-    }
+    fall_back_to_ffmpeg(error, "The GPU's decoder failed for SSIMULACRA2/Butteraugli on the CPU", logger, on_status);
     if (!gpu_decoding_distrusted()) {
         distrust_failed_decoder(error, on_status);  // a crash: the feeding process said nothing itself
     }
@@ -1052,11 +1044,7 @@ HardwareDecoding gpu_feeds(const PerceptualRequest& request, const StatusCallbac
         (timestamps_repeat_early(ffprobe, source.path) || timestamps_repeat_early(ffprobe, distorted.path))) {
         logger.info("SSIMULACRA2/Butteraugli on the CPU: the videos are decoded by FFmpeg (a video's packets "
                     "repeat timestamps)");
-        note_app_decoding_refused(source.path, distorted.path);
-        if (on_status) {
-            on_status({platform::path_text(source.path) + "\n" + platform::path_text(distorted.path),
-                       StatusKind::app_decoding_refused});
-        }
+        refuse_app_decoding(source.path, distorted.path, on_status);
         return {};
     }
     return feeds;
