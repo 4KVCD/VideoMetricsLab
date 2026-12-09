@@ -125,7 +125,7 @@ bool fit_to_range(LoadedMetric& metric, const ComparisonRecipe& recipe, const nl
 
 // load_metric, the score fitted to the recipe's range (fit_to_range).
 std::optional<LoadedMetric> load_in_range(const std::filesystem::path& directory, const MetricRequestSpec& spec,
-                                          const std::string& backend, const nlohmann::json& context,
+                                          Device backend, const nlohmann::json& context,
                                           const ComparisonRecipe& recipe) {
     std::optional<LoadedMetric> metric = load_metric(directory, spec, backend, context);
     if (metric && !fit_to_range(*metric, recipe, context)) {
@@ -440,8 +440,8 @@ bool made_by_vship(const LoadedMetric& metric) { return is_vship_id(provenance_o
 // (auto_perceptual_candidates), and so do several.
 std::optional<LoadedMetric> better_of(std::optional<LoadedMetric> own,
                                       const std::function<std::optional<LoadedMetric>()>& load_other,
-                                      const MetricRequestSpec& spec, const std::string& backend) {
-    const bool ranked = is_auto_perceptual(spec) && backend == "gpu";
+                                      const MetricRequestSpec& spec, Device backend) {
+    const bool ranked = is_auto_perceptual(spec) && backend == Device::gpu;
     if (own && (!ranked || made_by_vship(*own))) {
         return own;
     }
@@ -587,9 +587,9 @@ namespace {
 // load_result, before the files' current paths are given to the result.
 std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs,
-    const std::map<std::string, std::string>& backends, const std::vector<MetricRequestSpec>& supplemental,
-    const std::set<std::string>& not_from_other_recipes, const std::filesystem::path& directory) {
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes,
+    const std::filesystem::path& directory) {
     // None: its scores are not read
     const std::optional<nlohmann::json> context = current_context(directory, recipe);
     const std::optional<OtherRecipeFolder> automatic =
@@ -620,7 +620,7 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
     MetricResultSet results;
     const auto load = [&](const MetricRequestSpec& spec) {
         const auto chosen = backends.find(spec.key);
-        const std::string backend = chosen == backends.end() ? "gpu" : chosen->second;
+        const Device backend = chosen == backends.end() ? Device::gpu : chosen->second;
         std::optional<LoadedMetric> metric;
         if (context) {
             metric = load_in_range(directory, spec, backend, *context, recipe);
@@ -710,9 +710,8 @@ std::optional<std::pair<ComparisonResult, std::string>> load_saved_result(
 
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs,
-    const std::map<std::string, std::string>& backends, const std::vector<MetricRequestSpec>& supplemental,
-    const std::set<std::string>& not_from_other_recipes) {
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const std::vector<MetricRequestSpec>& supplemental, const std::set<std::string>& not_from_other_recipes) {
     const std::filesystem::path directory = recipe_directory(base, source, distorted, recipe);
     auto found = load_saved_result(base, source, distorted, recipe, specs, backends, supplemental,
                                    not_from_other_recipes, directory);

@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "vml/cancel.h"
+#include "vml/device.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/frame_pairing.h"
 #include "vml/gpu_share.h"
@@ -89,10 +90,6 @@ struct MetricTask {
     bool perceptual() const { return kind == TaskKind::perceptual || kind == TaskKind::perceptual_cpu; }
 };
 
-// Where SSIMULACRA2 and Butteraugli are each set to run, "gpu" or "cpu"
-// ("gpu" where not given).
-using PerceptualBackends = std::map<std::string, std::string, std::less<>>;
-
 // What this PC's GPU checks answered, for the plan of a video's tasks and for its runs, which score where the plan
 // counted: where the metrics that follow VMAF's place run when VMAF is set to the GPU (engine_place, ffmpeg_run.h),
 // and whether the video's Vship build has a GPU (detect_vship_device), without which SSIMULACRA2 and Butteraugli set
@@ -143,7 +140,7 @@ bool gpu_checks_ready(const GpuChecks& checks);
 void run_gpu_checks(const GpuChecks& checks);
 
 // What plan_tasks plans a video's tasks from: its two videos, the options and metrics asked for, where SSIMULACRA2
-// and Butteraugli are set to run ("cpu" or "gpu"), the saved scores the run keeps, whether the GPU's pass may score
+// and Butteraugli are set to run (the CPU or the GPU), the saved scores the run keeps, whether the GPU's pass may score
 // the CPU's metrics from its own decode, and the GPU checks' answers.
 struct PlanInputs {
     const VideoInfo& source;
@@ -256,7 +253,7 @@ struct TaskSnapshot {
     std::vector<std::string> metric_keys;
     // Where it is shown: the queue it waits in, but the CPU for MetricTask::engine_lane's, a CPU-route task in the
     // GPU's queue whose metrics are shown as the GPU's once its scorer says so (gpu_keys). gpu_queue is the queue.
-    Place lane = Place::cpu;
+    Device lane = Device::cpu;
     // The metrics the CPU is calculating since VMAF on the GPU failed; the
     // progress figures are then theirs.
     std::vector<std::string> cpu_keys;
@@ -276,7 +273,7 @@ struct TaskSnapshot {
     long long total = 0;
     double fps = 0.0;
     TaskStatus state = TaskStatus::starting;  // done, failed, waiting, running or starting; never queued
-    std::optional<Place> waiting_for;         // what a waiting task waits for
+    std::optional<Device> waiting_for;        // what a waiting task waits for
     RunStatus step;                           // its latest status
     // The last decode plan its statuses named: where it decodes each video,
     // for the window's "Decoder: ...". A video vvdec-vulkan decodes has

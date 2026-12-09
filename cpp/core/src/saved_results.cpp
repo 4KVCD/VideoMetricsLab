@@ -352,8 +352,14 @@ std::vector<int> app_version_of(const std::string& made_by) {
 
 }  // namespace
 
+DeviceRule device_rule_named(std::string_view text) {
+    return text == device_text(Device::gpu)   ? DeviceRule::gpu
+           : text == device_text(Device::cpu) ? DeviceRule::cpu
+                                              : DeviceRule::any;
+}
+
 SavedScoreRule saved_score_rule(const Settings& settings) {
-    return {settings.saved_score_pick, settings.saved_score_device, settings.saved_score_engine};
+    return {settings.saved_score_pick, device_rule_named(settings.saved_score_device), settings.saved_score_engine};
 }
 
 std::optional<std::filesystem::path> pick_saved_score(const std::vector<SavedScoreChoice>& choices,
@@ -380,7 +386,10 @@ std::optional<std::filesystem::path> pick_saved_score(const std::vector<SavedSco
         // None the Videos tab would take: the newest.
     }
     const auto device_rank = [&rule](const MetricProvenance& made) {
-        return rule.device == "any" || made.compute_backend == rule.device ? 0 : 1;
+        // A score made on neither device ("unknown") is first only for any.
+        const bool first =
+            rule.device == DeviceRule::any || (rule.device == DeviceRule::gpu ? made_on_gpu(made) : made_on_cpu(made));
+        return first ? 0 : 1;
     };
     const auto engine_rank = [&rule](const MetricProvenance& made) {
         if (rule.engine == "any") {
@@ -466,11 +475,11 @@ bool VideosWouldUse::operator()(const SavedComparison& saved, const std::string&
             if (spec.key != key) {
                 continue;
             }
-            const auto backend = automatic_perceptual_backends.find(key);
+            const auto device = automatic_perceptual_backends.find(key);
             const VshipBuild build = options.vship_build;
             return run_takes(
                 saved.folder, spec, choice.file, *choice.provenance,
-                backend == automatic_perceptual_backends.end() ? std::nullopt : std::optional(backend->second),
+                device == automatic_perceptual_backends.end() ? std::nullopt : std::optional(device->second),
                 [this, build](const std::string&) { return gpu_can_score_(build); }, colour_tags(source, distorted),
                 found->second->resolution_test);
         }

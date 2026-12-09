@@ -61,12 +61,8 @@ std::shared_ptr<const RunFacts> MainWindow::saved_facts(const RowData& row_data,
     // kept under those (kept_crop_answer). A score the row shows was saved,
     // by the run that made it if not before.
     auto facts = std::make_shared<RunFacts>();
-    facts->settings = VideoSettings{shown.source_info,
-                                    shown.distorted_info,
-                                    row_data.options,
-                                    requested_metrics(row_data),
-                                    {automatic_perceptual_backends.begin(), automatic_perceptual_backends.end()},
-                                    row_data.cvvdp};
+    facts->settings = VideoSettings{shown.source_info,           shown.distorted_info,          row_data.options,
+                                    requested_metrics(row_data), automatic_perceptual_backends, row_data.cvvdp};
     for (const std::string& key : facts->settings.metrics) {
         facts->metrics.emplace_back(key, shown.has_metric(key) ? MetricOutcome{metric_saved, ""}
                                                                : MetricOutcome{metric_not_run, "no saved score", "no_saved_score"});

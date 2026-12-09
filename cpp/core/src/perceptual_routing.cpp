@@ -46,7 +46,7 @@ public:
                   const PerceptualHooks& hooks, const CancelToken& cancel, const PerceptualRoutes& routes)
         : request_(request), keys_(keys), together_(together), hooks_(hooks), cancel_(cancel), routes_(routes) {
         for (const std::string& key : keys) {
-            (request.backend_of(key) == "gpu" ? gpu_ : cpu_).push_back(key);
+            (request.device_of(key) == Device::gpu ? gpu_ : cpu_).push_back(key);
             if (key == "cvvdp") {
                 gpu_only_.push_back(key);
             } else {

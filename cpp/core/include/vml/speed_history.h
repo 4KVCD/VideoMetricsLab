@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "vml/device.h"
 #include "vml/run_record.h"
 
 namespace vml {
@@ -30,18 +31,18 @@ struct Settings;
 
 // One pass's speed of one metric.
 struct SpeedSample {
-    std::string on;                 // "gpu" or "cpu"
+    Device on = Device::cpu;        // written as its file's "gpu" or "cpu" key
     long long pixels = 0;           // the reference's width x height
     double seconds_per_frame = 0;   // the pass's seconds, pauses left out, over its frames and metrics
     std::string machine{};          // speed_machine's, for `on`
 };
 
-// What a speed on `on` ("gpu" or "cpu") is told apart by: "cpu:<CPU model>",
+// What a speed on `on` is told apart by: "cpu:<CPU model>",
 // or "gpu:<CPU model> + <GPU>" (MachineFacts::scoring_gpu: the GPU chosen, or
 // the GPUs listed, as the run picks its GPU, known without a GPU check);
 // empty where a model is not known (no GPU can be named): a sample of none is
 // not kept, and an estimate of none is unknown.
-std::string speed_machine(const MachineFacts& machine, const std::string& on);
+std::string speed_machine(const MachineFacts& machine, Device on);
 
 class SpeedHistory {
 public:
@@ -57,10 +58,10 @@ public:
 
     // The seconds a frame `key` would take for a reference of `pixels` on
     // `machine` as it is now: the median of its samples made there on `on`
-    // ("gpu" or "cpu"; those of the other device there where it has none) at
+    // (those of the other device there where it has none) at
     // the pixel count nearest `pixels`, scaled by the ratio of the two
     // counts. None where `key` has no sample on this machine.
-    std::optional<double> seconds_per_frame(const std::string& key, const std::string& on, long long pixels,
+    std::optional<double> seconds_per_frame(const std::string& key, Device on, long long pixels,
                                             const MachineFacts& machine) const;
     bool empty() const { return samples_.empty(); }
 
@@ -71,7 +72,7 @@ public:
 
 private:
     // By metric, device and machine, oldest first.
-    std::map<std::tuple<std::string, std::string, std::string>, std::vector<SpeedSample>> samples_;
+    std::map<std::tuple<std::string, Device, std::string>, std::vector<SpeedSample>> samples_;
 };
 
 // Where the history is kept: speeds.json in app_data_folder().
@@ -83,12 +84,12 @@ SpeedHistory load_speed_history(const std::filesystem::path& file);
 // written where the run adds no sample.
 bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const std::filesystem::path& file);
 
-// Where `settings` have a new video calculate `key`: "gpu" or "cpu", as a
+// Where `settings` have a new video calculate `key`, as a
 // run plans it (job_runner.h's gpu_checks_for, with the routes
 // Settings::take_default_routes gives a new video and the perceptual metrics'
-// automatic_perceptual_backends): "gpu" where its plan asks a GPU (VMAF's
-// Vulkan or CUDA, the Vulkan engine, Vship), else "cpu". Where a pass really
+// automatic_perceptual_backends): the GPU where its plan asks a GPU (VMAF's
+// Vulkan or CUDA, the Vulkan engine, Vship), else the CPU. Where a pass really
 // ran is its PassTiming's `on`.
-std::string metric_device(const Settings& settings, std::string_view key);
+Device metric_device(const Settings& settings, std::string_view key);
 
 }  // namespace vml

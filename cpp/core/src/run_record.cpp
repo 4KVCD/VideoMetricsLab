@@ -250,9 +250,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
     // share its subsampling; XPSNR and CVVDP score every frame)
     Json every = Json::object();
     try {
-        const AnalysisRequest request = analysis_request(options, settings.metrics,
-                                                         {settings.perceptual_backends.begin(),
-                                                          settings.perceptual_backends.end()},
+        const AnalysisRequest request = analysis_request(options, settings.metrics, settings.perceptual_backends,
                                                          settings.cvvdp, settings.source, settings.test);
         for (const MetricRequestSpec& spec : request.metrics) {
             every[spec.key] = spec.coverage ? spec.coverage->step : 1;
@@ -292,7 +290,7 @@ Json settings_json(const VideoSettings& settings, const ComparisonResult* result
         Json{{"gpu_decode", options.gpu_decode}, {"gpu_maker", gpu_maker}, {"vvc", options.vvc_on_gpu ? "gpu" : "cpu"}};
     Json perceptual = Json::object();
     for (const auto& [key, backend] : settings.perceptual_backends) {
-        perceptual[key] = backend;
+        perceptual[key] = device_text(backend);
     }
     json["calculated_on"] = Json{{"vmaf", options.vmaf_on_gpu ? "gpu" : "cpu"},
                                  {"cambi", options.cambi_on_gpu ? "gpu" : "cpu"},
@@ -309,7 +307,7 @@ Json pass_json(const PassTiming& pass) {
     return Json{{"task", task_kind_text(pass.task)},
                 {"metrics", pass.metric_keys},
                 {"together", pass.metric_keys.size() > 1},
-                {"on", pass.on},
+                {"on", device_text(pass.on)},
                 {"seconds", pass.seconds},
                 {"paused_seconds", pass.paused_seconds},
                 {"setup_seconds", pass.setup_seconds ? Json(*pass.setup_seconds) : Json(nullptr)},

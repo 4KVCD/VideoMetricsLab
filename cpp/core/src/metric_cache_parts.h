@@ -127,7 +127,7 @@ void with_profiles_read_now(nlohmann::json& context, const ComparisonRecipe& rec
 // score known to be wrong is passed over. `context` is the comparison's
 // context.json.
 std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
-                                        const std::string& backend, const nlohmann::json& context);
+                                        Device backend, const nlohmann::json& context);
 
 // A result's FramesShort as context.json keeps it (null without one), and
 // read back (nothing from null, a missing key or anything malformed): a run

@@ -6,6 +6,8 @@
 
 #include <string_view>
 
+#include "vml/device.h"  // a task's queue, where its run line shows it, what it waits for
+
 namespace vml {
 
 // What calculates a task's metrics: FFmpeg (the Vulkan engine's CPU-route
@@ -27,10 +29,6 @@ constexpr std::string_view task_kind_text(TaskKind kind) {
     }
     return "ffmpeg";
 }
-
-// The CPU or the GPU: a task's queue, where its run line shows it, what it
-// waits for. Never written as text.
-enum class Place { cpu, gpu };
 
 // How far a task is. `queued` is a later pass of a task, on its run line only
 // (run_line.cpp's MetricUnit); a task itself is never queued.

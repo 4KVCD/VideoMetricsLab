@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "vml/bitrate_stats.h"
+#include "vml/device.h"
 #include "vml/options.h"
 #include "vml/video.h"
 
@@ -24,7 +25,9 @@ namespace vml {
 struct MetricProvenance {
     std::string implementation;            // "ffmpeg/libvmaf"
     std::string implementation_version;    // "ffmpeg 9.0.1"
-    std::string compute_backend;           // "cpu" or "gpu"
+    // "cpu" or "gpu" (device_text); "unknown" in a run file of an old version. Kept as text: it is saved
+    // and shown as it is, and an unknown value is told apart from both (made_on_gpu, made_on_cpu).
+    std::string compute_backend;
     std::string implementation_compatibility_id;
     // Text, as JSON, of the parameters the value depends on ({"model": ...}).
     std::map<std::string, std::string> parameters;
@@ -40,6 +43,12 @@ struct MetricProvenance {
     // kept. History only: no lookup reads it.
     std::string implementation_build{};
 };
+
+// Whether a score was made on the GPU, or on the CPU: its compute_backend
+// is exactly "gpu", or exactly "cpu". A score made on neither ("unknown")
+// is false for both, and each caller's rule says what that means for it.
+inline bool made_on_gpu(const MetricProvenance& made) { return made.compute_backend == device_text(Device::gpu); }
+inline bool made_on_cpu(const MetricProvenance& made) { return made.compute_backend == device_text(Device::cpu); }
 
 // Who made a score, for the user: "ffmpeg/libvmaf ffmpeg 9.1", with
 // FFmpeg's build after it where it was kept

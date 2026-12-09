@@ -45,7 +45,7 @@ std::string_view place_name(std::string_view place) { return place == "CPU" ? N_
 // queue, and for a task in the GPU's queue whose metrics the CPU has taken
 // over; "GPU" otherwise.
 std::string place_of(const TaskSnapshot& task) {
-    return task.lane == Place::cpu || !task.cpu_keys.empty() ? "CPU" : "GPU";
+    return task.lane == Device::cpu || !task.cpu_keys.empty() ? "CPU" : "GPU";
 }
 
 // `english` with its {fields} filled from `values`, as Python's str.format
@@ -229,7 +229,7 @@ std::vector<MetricUnit> last_unit_of_each_metric(const std::vector<MetricUnit>& 
 // The units of one of a video's task snapshots.
 std::vector<MetricUnit> task_units(const TaskSnapshot& task) {
     std::vector<MetricUnit> units;
-    if (task.lane == Place::cpu || !task.cpu_keys.empty()) {
+    if (task.lane == Device::cpu || !task.cpu_keys.empty()) {
         add_cpu_units(units, task);
     } else {
         add_gpu_units(units, task);
@@ -411,7 +411,7 @@ std::string unit_text(const std::string& head, const MetricUnit& unit, bool paus
                       const std::optional<StepProgress>& step_progress, const Wording& wording) {
     const auto& say = wording.text;
     if (unit.state == TaskStatus::waiting) {
-        if (unit.task->waiting_for == Place::cpu) {
+        if (unit.task->waiting_for == Device::cpu) {
             return say("{kind} queued (waiting for a free CPU slot)", {{"kind", head}});
         }
         if (!holder.empty()) {

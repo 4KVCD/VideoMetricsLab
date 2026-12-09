@@ -530,7 +530,7 @@ std::variant<VmafJob, QString> MainWindow::job_for(const RowData& row_data) cons
     }
     const VideoInfo& info = *row_data.video_info;
     const std::vector<std::string> metric_keys = requested_metrics(row_data);
-    const PerceptualBackends backends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
+    const PerceptualBackends& backends = automatic_perceptual_backends;
     VmafOptions options = row_data.options;
     options.vvc_on_gpu = settings_.vvc_decode_on_gpu;  // Settings' VVC decoder, as the run starts
     try {
@@ -822,7 +822,7 @@ bool MainWindow::wait_for_gpu_checks(const std::vector<int>& checked) {
     // of VMAF's check a minute old is checked again (stale_failure): it may
     // have passed, and kept, the plan would send VMAF to the CPU for as long
     // as the window stays open.
-    const PerceptualBackends backends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end());
+    const PerceptualBackends& backends = automatic_perceptual_backends;
     GpuChecks checks;
     for (const int row : checked) {
         const RowData& row_data = *rows_[static_cast<std::size_t>(row)];

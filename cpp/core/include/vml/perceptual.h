@@ -15,6 +15,7 @@
 
 #include "vml/cancel.h"
 #include "vml/cvvdp.h"
+#include "vml/device.h"
 #include "vml/ffmpeg_run.h"
 #include "vml/results.h"
 #include "vml/video.h"
@@ -30,14 +31,14 @@ struct PerceptualRequest {
     VideoInfo source;
     VideoInfo distorted;
     VmafOptions options;
-    // "gpu" or "cpu" for SSIMULACRA2 and Butteraugli; "gpu" where not given.
-    std::map<std::string, std::string, std::less<>> backends;
+    // Where SSIMULACRA2 and Butteraugli run; the GPU where not given.
+    PerceptualBackends backends;
     CvvdpSettings cvvdp;
 
     // Where `key` is set to run: CVVDP on the GPU only (its official CPU
     // implementation needs PyTorch, almost 1 GB, and takes seconds per 4K
     // frame); the others as set.
-    std::string backend_of(std::string_view key) const;
+    Device device_of(std::string_view key) const;
 
     // Every how many frames `key` is scored (perceptual_step).
     int step_of(std::string_view key) const;

@@ -9,12 +9,12 @@
 
 namespace vml {
 
-std::string PerceptualRequest::backend_of(std::string_view key) const {
+Device PerceptualRequest::device_of(std::string_view key) const {
     if (key == "cvvdp") {
-        return "gpu";
+        return Device::gpu;
     }
     const auto found = backends.find(key);
-    return found != backends.end() ? found->second : "gpu";
+    return found != backends.end() ? found->second : Device::gpu;
 }
 
 int PerceptualRequest::step_of(std::string_view key) const { return perceptual_step(key, options.n_subsample); }

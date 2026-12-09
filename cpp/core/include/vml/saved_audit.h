@@ -25,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "vml/device.h"
 #include "vml/saved_results.h"
 #include "vml/speed_history.h"
 #include "vml/weak_frames.h"
@@ -120,7 +121,7 @@ struct AuditOptions {
     // This PC as it is now (run_record.h's this_machine): only speeds timed
     // on its CPU and GPU estimate (speed_history.h's speed_machine).
     MachineFacts machine;
-    std::function<std::string(const std::string&)> device_of;  // where a metric would run ("gpu"/"cpu")
+    std::function<Device(const std::string&)> device_of;  // where a metric would run
 };
 
 // The reports of `list` (list_saved_comparisons'). `stopped`, asked before

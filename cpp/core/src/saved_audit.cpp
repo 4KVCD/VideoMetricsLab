@@ -125,7 +125,7 @@ AuditEstimate estimate(const std::vector<std::string>& keys, const AuditOptions&
         if (is_plane(key)) {
             continue;  // calculated with its metric
         }
-        const std::string on = options.device_of ? options.device_of(key) : std::string("gpu");
+        const Device on = options.device_of ? options.device_of(key) : Device::gpu;
         const std::optional<double> each =
             options.speeds != nullptr && frames > 0
                 ? options.speeds->seconds_per_frame(key, on, pixels, options.machine)

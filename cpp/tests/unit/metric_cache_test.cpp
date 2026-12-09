@@ -84,7 +84,7 @@ VmafOptions options_from(const nlohmann::json& fields) {
 
 AnalysisRequest request_from(const nlohmann::json& item) {
     std::vector<std::string> keys = item.at("metrics");
-    std::map<std::string, std::string> backends = item.at("backends");
+    PerceptualBackends backends = item.at("backends");
     const CvvdpSettings cvvdp =
         item.at("cvvdp").is_null() ? CvvdpSettings{} : CvvdpSettings::from_parameters(item.at("cvvdp"));
     return analysis_request(options_from(item.at("options")), keys, backends, cvvdp, VideoInfo{}, VideoInfo{});
@@ -97,11 +97,12 @@ AnalysisRequest one_metric(AnalysisRequest request) {
     return request;
 }
 
-std::optional<std::string> text_or_none(const nlohmann::json& data) {
+// The fixture's "gpu" or "cpu", or nothing (null).
+std::optional<Device> device_or_none(const nlohmann::json& data) {
     if (data.is_null()) {
         return std::nullopt;
     }
-    return data.get<std::string>();
+    return data.get<Device>();
 }
 
 void touch(const std::filesystem::path& path, const std::string& text) { std::ofstream(path, std::ios::binary) << text; }
@@ -322,8 +323,8 @@ TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
     VmafOptions options;
     options.resample_test = target;
     const std::vector<std::string> keys{"psnr", "ssimulacra2", "butteraugli"};
-    const std::map<std::string, std::string> cpu{{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}};
-    const auto request_of = [&](const VmafOptions& asked, const std::map<std::string, std::string>& backends) {
+    const PerceptualBackends cpu{{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
+    const auto request_of = [&](const VmafOptions& asked, const PerceptualBackends& backends) {
         return analysis_request(asked, keys, backends, CvvdpSettings{}, VideoInfo{}, VideoInfo{});
     };
     const AnalysisRequest test_request = request_of(options, cpu);
@@ -402,7 +403,7 @@ TEST(MetricCache, AResolutionTestsCpuScoresSavedUnscaledAreCalculatedAgain) {
     // Butteraugli made since, beside a GPU SSIMULACRA2 of the test.
     const ComparisonResult since = made(gpu_made, cpu_made("butteraugli", engines, true), true);
     const MetricResultSet from_since =
-        loaded("test", since, request_of(options, {{"ssimulacra2", "gpu"}, {"butteraugli", "cpu"}}));
+        loaded("test", since, request_of(options, {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}}));
     EXPECT_TRUE(from_since.has("ssimulacra2"));
     EXPECT_TRUE(from_since.has("butteraugli"));
     const std::optional<SavedScore> scaled = saved_butteraugli();
@@ -3918,7 +3919,9 @@ TEST(MetricCache, AnswersAsThePythonApp) {
     }
     for (const nlohmann::json& item : reference.at("made_as_chosen")) {
         const bool can = item.at("gpu_can_score");
-        EXPECT_EQ(made_as_chosen(item.at("key"), text_or_none(item.at("choice")), item.at("produced"),
+        MetricProvenance made;
+        made.compute_backend = item.at("produced");
+        EXPECT_EQ(made_as_chosen(item.at("key"), device_or_none(item.at("choice")), made,
                                  [can](const std::string&) { return can; }),
                   item.at("counts").get<bool>())
             << item.dump();
@@ -4254,8 +4257,9 @@ TEST(MetricCache, ARunTakesAPerceptualScoreFromItsImplementationsFile) {
     const auto takes = [&](const MetricProvenance& made, const MetricProvenance& filed, bool gpu_can) {
         MetricRequestSpec file = asked;  // as a score made by `filed` is saved
         file.implementation_compatibility_id = filed.implementation_compatibility_id;
-        return run_takes(folder, asked, metric_path(folder, file), made, std::string("gpu"),
-                         [gpu_can](const std::string&) { return gpu_can; }, {}, false);
+        return run_takes(
+            folder, asked, metric_path(folder, file), made, Device::gpu,
+            [gpu_can](const std::string&) { return gpu_can; }, {}, false);
     };
     EXPECT_TRUE(takes(gpu, gpu, true));
     EXPECT_FALSE(takes(cpu, cpu, true));
@@ -4324,7 +4328,9 @@ TEST(MetricCache, ASavedScoreIsPickedByTheRule) {
         {"mid_cpu_app", now - hours(24), made("cpu", "libvmaf", "2.9 (cccccccccccc)")}};
     const auto pick = [&choices](const char* rule, const char* device, const char* engine,
                                  std::function<bool(const SavedScoreChoice&)> videos = {}) {
-        return pick_saved_score(choices, SavedScoreRule{rule, device, engine}, videos).value_or("none").string();
+        return pick_saved_score(choices, SavedScoreRule{rule, device_rule_named(device), engine}, videos)
+            .value_or("none")
+            .string();
     };
     EXPECT_EQ(pick("newest", "any", "any"), "new_cpu_ffmpeg");          // the unreadable one never
     EXPECT_EQ(pick("newest", "gpu", "any"), "old_gpu_app");             // the GPU's first
@@ -4362,7 +4368,7 @@ TEST(SavedResults, PicksAComparisonsScoreByTheRule) {
         const auto found = scores.find(file);
         return found == scores.end() ? nullptr : &found->second;
     };
-    EXPECT_EQ(saved_score_by_rule(saved, "vmaf", SavedScoreRule{"newest", "gpu", "any"}, score_of),
+    EXPECT_EQ(saved_score_by_rule(saved, "vmaf", SavedScoreRule{"newest", DeviceRule::gpu, "any"}, score_of),
               "vmaf_old_gpu");
     EXPECT_EQ(saved_score_by_rule(saved, "vmaf", SavedScoreRule{}, score_of), "vmaf_new");
     read.clear();
@@ -4674,12 +4680,12 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     pc.cpu = "Ryzen 5 7500X3D";
     pc.scoring_gpu = "GeForce RTX 3060 Ti";
     SpeedHistory speeds;
-    speeds.add("vmaf", SpeedSample{"gpu", 1920LL * 1080, 0.01, speed_machine(pc, "gpu")});
+    speeds.add("vmaf", SpeedSample{Device::gpu, 1920LL * 1080, 0.01, speed_machine(pc, Device::gpu)});
     AuditOptions options;
     options.machine = pc;
     options.wanted = {"vmaf", "psnr", "ssim"};
     options.speeds = &speeds;
-    options.device_of = [](const std::string& key) { return key == "vmaf" ? "gpu" : "cpu"; };
+    options.device_of = [](const std::string& key) { return key == "vmaf" ? Device::gpu : Device::cpu; };
     const SavedAudit audit = audit_saved(list_saved_comparisons(cache), options);
     ASSERT_EQ(audit.health.size(), 5U);
     std::map<std::string, const HealthRow*> health;
@@ -4722,7 +4728,7 @@ TEST(MetricCache, ReportsTellEachSavedComparisonsHealthAndGaps) {
     EXPECT_EQ(estimate_text(scored.fill), "unknown");
 
     // A speed of PSNR's on the CPU, at a quarter of the pixels: scaled up to the reference's.
-    speeds.add("psnr", SpeedSample{"cpu", 960LL * 540, 0.001, speed_machine(pc, "cpu")});
+    speeds.add("psnr", SpeedSample{Device::cpu, 960LL * 540, 0.001, speed_machine(pc, Device::cpu)});
     SavedAudit again = audit;
     audit_gaps(again, options);
     const CardRow& filled = again.card[static_cast<std::size_t>(&scored - audit.card.data())];
@@ -4755,7 +4761,7 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     facts.settings.source.height = 1080;
     PassTiming done{TaskKind::gpu_vmaf,
                     {"vmaf", "psnr_yuv", "psnr_yuv_y"},
-                    "gpu",
+                    Device::gpu,
                     12.0,
                     2.0,
                     std::nullopt,
@@ -4773,10 +4779,10 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     SpeedHistory speeds;
     speeds.add_run(facts, pc);
     constexpr long long hd = 1920LL * 1080;
-    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("vmaf", "gpu", hd, pc), 10.0 / 250 / 2);
-    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("psnr_yuv", "cpu", hd, pc), 10.0 / 250 / 2);  // no CPU sample
-    EXPECT_FALSE(speeds.seconds_per_frame("psnr_yuv_y", "gpu", hd, pc));
-    EXPECT_FALSE(speeds.seconds_per_frame("ssim", "gpu", hd, pc));
+    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("vmaf", Device::gpu, hd, pc), 10.0 / 250 / 2);
+    EXPECT_DOUBLE_EQ(*speeds.seconds_per_frame("psnr_yuv", Device::cpu, hd, pc), 10.0 / 250 / 2);  // no CPU sample
+    EXPECT_FALSE(speeds.seconds_per_frame("psnr_yuv_y", Device::gpu, hd, pc));
+    EXPECT_FALSE(speeds.seconds_per_frame("ssim", Device::gpu, hd, pc));
     MachineFacts new_cpu = pc;
     new_cpu.cpu = "Ryzen 9 9950X3D";
     MachineFacts new_gpu = pc;
@@ -4784,7 +4790,8 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     MachineFacts no_gpu = pc;
     no_gpu.scoring_gpu.clear();
     for (const MachineFacts* other : {&new_cpu, &new_gpu, &no_gpu}) {
-        EXPECT_FALSE(speeds.seconds_per_frame("vmaf", "gpu", hd, *other)) << other->cpu << " " << other->scoring_gpu;
+        EXPECT_FALSE(speeds.seconds_per_frame("vmaf", Device::gpu, hd, *other))
+            << other->cpu << " " << other->scoring_gpu;
     }
     SpeedHistory unnamed;
     unnamed.add_run(facts, no_gpu);
@@ -4797,37 +4804,39 @@ TEST(MetricCache, SpeedsAreKeptFromRunsAndScaledToTheVideo) {
     EXPECT_EQ(scoring_gpu("Apple M4", {}), "Apple M4");
     Settings routes;
     routes.default_cambi_on_gpu = false;
-    for (const auto& [key, on] : {std::pair("vmaf", "gpu"), std::pair("vmaf_v1", "gpu"), std::pair("cambi", "cpu"),
-                                  std::pair("ms_ssim", "gpu"), std::pair("ssimulacra2", "gpu"),
-                                  std::pair("cvvdp", "gpu"), std::pair("psnr", "cpu")}) {
+    for (const auto& [key, on] :
+         {std::pair("vmaf", Device::gpu), std::pair("vmaf_v1", Device::gpu), std::pair("cambi", Device::cpu),
+          std::pair("ms_ssim", Device::gpu), std::pair("ssimulacra2", Device::gpu), std::pair("cvvdp", Device::gpu),
+          std::pair("psnr", Device::cpu)}) {
         EXPECT_EQ(metric_device(routes, key), on) << key;
     }
     routes.default_vmaf_on_gpu = false;
-    EXPECT_EQ(metric_device(routes, "vmaf"), "cpu");
+    EXPECT_EQ(metric_device(routes, "vmaf"), Device::cpu);
 
     SpeedHistory sized;
-    const std::string gpu = speed_machine(pc, "gpu");
-    const std::string cpu = speed_machine(pc, "cpu");
+    const std::string gpu = speed_machine(pc, Device::gpu);
+    const std::string cpu = speed_machine(pc, Device::cpu);
     for (const double each : {0.01, 0.03, 0.02}) {
-        sized.add("cvvdp", SpeedSample{"gpu", hd, each, gpu});
+        sized.add("cvvdp", SpeedSample{Device::gpu, hd, each, gpu});
     }
-    sized.add("cvvdp", SpeedSample{"gpu", 4 * hd, 1.0, gpu});
-    sized.add("cvvdp", SpeedSample{"cpu", hd, 9.0, cpu});
-    sized.add("cvvdp", SpeedSample{"gpu", hd, 0.001, speed_machine(new_gpu, "gpu")});  // the 5090's, apart
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd, pc), 0.02);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd / 2, pc), 0.01);  // 1080p's, halved
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", 3 * hd, pc), 0.75);  // 4K's, at 3/4 of its pixels
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "cpu", hd, pc), 9.0);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "gpu", hd, new_gpu), 0.001);
-    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", "cpu", hd, new_gpu), 9.0);  // the same CPU's
-    EXPECT_FALSE(sized.seconds_per_frame("cvvdp", "cpu", hd, new_cpu));
+    sized.add("cvvdp", SpeedSample{Device::gpu, 4 * hd, 1.0, gpu});
+    sized.add("cvvdp", SpeedSample{Device::cpu, hd, 9.0, cpu});
+    sized.add("cvvdp", SpeedSample{Device::gpu, hd, 0.001, speed_machine(new_gpu, Device::gpu)});  // the 5090's, apart
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd, pc), 0.02);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd / 2, pc), 0.01);  // 1080p's, halved
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, 3 * hd, pc), 0.75);  // 4K's, at 3/4 of its pixels
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::cpu, hd, pc), 9.0);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::gpu, hd, new_gpu), 0.001);
+    EXPECT_DOUBLE_EQ(*sized.seconds_per_frame("cvvdp", Device::cpu, hd, new_gpu), 9.0);  // the same CPU's
+    EXPECT_FALSE(sized.seconds_per_frame("cvvdp", Device::cpu, hd, new_cpu));
     for (int i = 0; i < 60; ++i) {
-        sized.add("cvvdp", SpeedSample{"cpu", hd, 1.0 + i, cpu});
+        sized.add("cvvdp", SpeedSample{Device::cpu, hd, 1.0 + i, cpu});
     }
     const SpeedHistory read = SpeedHistory::from_json(nlohmann::json::parse(sized.to_json().dump()));
     EXPECT_EQ(read.to_json(), sized.to_json());
     EXPECT_EQ(read.to_json()["samples"]["cvvdp"]["cpu"].size(), SpeedHistory::samples_kept);
-    EXPECT_DOUBLE_EQ(*read.seconds_per_frame("cvvdp", "cpu", hd, pc), 35.5);  // the median of the newest 50: 11 to 60
+    EXPECT_DOUBLE_EQ(*read.seconds_per_frame("cvvdp", Device::cpu, hd, pc),
+                     35.5);  // the median of the newest 50: 11 to 60
 
     const test::Folder folder;
     const std::filesystem::path file = folder / "speeds.json";

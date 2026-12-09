@@ -75,7 +75,7 @@ MetricLine metric_line(const std::vector<TaskSnapshot>& tasks, bool paused, cons
 struct TaskShape {
     TaskStatus state = TaskStatus::starting;
     std::optional<std::array<long long, 3>> phase;
-    std::optional<Place> waiting_for;
+    std::optional<Device> waiting_for;
     std::vector<std::string> cpu_keys;
     std::vector<std::string> done_keys;
     bool operator==(const TaskShape&) const = default;

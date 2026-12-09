@@ -25,6 +25,7 @@
 
 #include "vml/analysis_request.h"
 #include "vml/cancel.h"
+#include "vml/device.h"
 #include "vml/results.h"
 
 namespace vml {
@@ -178,13 +179,13 @@ std::vector<ColourTags> colour_tags(const VideoInfo& source, const VideoInfo& di
 bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, const std::vector<ColourTags>& infos,
              bool resolution_test);
 
-// Whether a score of `key` made on `produced` ("gpu" or "cpu") counts for
-// the metric set to `choice` ("gpu" or "cpu"; nothing for a metric with no
-// such choice, where any counts). SSIMULACRA2 and Butteraugli give
+// Whether a score of `key` made as `made` says (made_on_cpu) counts for
+// the metric set to `choice` (nothing for a metric with no such choice,
+// where any counts). SSIMULACRA2 and Butteraugli give
 // different scores on the GPU and on the CPU, so set to CPU, only a CPU
 // score counts, and set to GPU, a CPU score counts only where the GPU
 // cannot calculate the metric (`gpu_can_score`).
-bool made_as_chosen(const std::string& key, const std::optional<std::string>& choice, const std::string& produced,
+bool made_as_chosen(const std::string& key, std::optional<Device> choice, const MetricProvenance& made,
                     const std::function<bool(const std::string&)>& gpu_can_score);
 
 // The file of a comparison's `folder` that holds the score of `spec`: its
@@ -201,7 +202,7 @@ std::filesystem::path metric_path(const std::filesystem::path& directory, const 
 // (`resolution_test`) or not. Saved Results' "the one the Videos tab would
 // use".
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
-               const MetricProvenance& made, const std::optional<std::string>& choice,
+               const MetricProvenance& made, std::optional<Device> choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
                bool resolution_test);
 
@@ -209,7 +210,7 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
 // calculating them again: those that exist, were made where their metric
 // is set to be calculated (`backends`), and answer the request.
 MetricResultSet reusable(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                         const std::map<std::string, std::string>& backends,
+                         const PerceptualBackends& backends,
                          const std::function<bool(const std::string&)>& gpu_can_score,
                          const std::vector<ColourTags>& infos);
 
@@ -217,7 +218,7 @@ MetricResultSet reusable(const ComparisonResult& result, const std::vector<Metri
 // copying the scores: for the window, which asks for each row whenever the
 // row is drawn.
 std::vector<std::string> reusable_keys(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                                       const std::map<std::string, std::string>& backends,
+                                       const PerceptualBackends& backends,
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos);
 
@@ -245,9 +246,8 @@ std::filesystem::path store_result(const std::filesystem::path& base, const std:
 // calculate again, whose scores under this recipe are not saved yet.
 std::optional<std::pair<ComparisonResult, std::string>> load_result(
     const std::filesystem::path& base, const std::filesystem::path& source, const std::filesystem::path& distorted,
-    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs,
-    const std::map<std::string, std::string>& backends, const std::vector<MetricRequestSpec>& supplemental = {},
-    const std::set<std::string>& not_from_other_recipes = {});
+    const ComparisonRecipe& recipe, const std::vector<MetricRequestSpec>& specs, const PerceptualBackends& backends,
+    const std::vector<MetricRequestSpec>& supplemental = {}, const std::set<std::string>& not_from_other_recipes = {});
 
 // A comparison saved before its files were recorded (identity.json, which
 // an older version did not write): records them now, so that its scores are

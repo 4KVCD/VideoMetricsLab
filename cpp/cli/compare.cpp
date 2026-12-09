@@ -371,9 +371,9 @@ VmafOptions row_options(const CompareArguments& arguments, const Settings& setti
 // from the CPU is calculated again where the GPU can); on the CPU with --cpu.
 PerceptualBackends perceptual_backends(const CompareArguments& arguments) {
     if (!arguments.cpu) {
-        return {automatic_perceptual_backends.begin(), automatic_perceptual_backends.end()};
+        return automatic_perceptual_backends;
     }
-    return {{"ssimulacra2", "cpu"}, {"butteraugli", "cpu"}};
+    return {{"ssimulacra2", Device::cpu}, {"butteraugli", Device::cpu}};
 }
 
 namespace {
@@ -893,13 +893,12 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
                                  bool save, const std::filesystem::path& cache_folder, std::vector<VmafJob>& jobs) {
     // The request the window makes for a row: what the saved scores are
     // looked up and saved under, so that the window and vml-cli find each other's.
-    const std::map<std::string, std::string> chosen(backends.begin(), backends.end());
     const auto asks = [&video](std::string_view key) {
         return std::find(video.metrics.begin(), video.metrics.end(), key) != video.metrics.end();
     };
-    const auto on_gpu = [&asks, &chosen](const char* key) {
-        const auto backend = chosen.find(key);
-        return asks(key) && (backend == chosen.end() || backend->second == "gpu");
+    const auto on_gpu = [&asks, &backends](const char* key) {
+        const auto chosen = backends.find(key);
+        return asks(key) && (chosen == backends.end() || chosen->second == Device::gpu);
     };
     if (video.options.vship_build == VshipBuild::fast && vship_build_bundled(VshipBuild::stock) &&
         (asks("cvvdp") || on_gpu("ssimulacra2") || on_gpu("butteraugli"))) {
@@ -908,9 +907,9 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
         // 5.1.2's scores (vship_build_in_use), which is what is calculated.
         detect_vship_device(VshipBuild::fast, gpu_probes_token());
     }
-    video.request = analysis_request(video.options, video.metrics, chosen, cvvdp, source, *video.info);
+    video.request = analysis_request(video.options, video.metrics, backends, cvvdp, source, *video.info);
     video.saved_metrics =
-        analysis_request(video.options, with_planes(video.metrics), chosen, cvvdp, source, *video.info).metrics;
+        analysis_request(video.options, with_planes(video.metrics), backends, cvvdp, source, *video.info).metrics;
     std::optional<ComparisonResult> saved;
     if (use_saved) {
         // With PSNR YUV's and SSIM YUV's Y, which let them calculate their U and V alone (keep_exact_lumas).
@@ -942,7 +941,7 @@ std::optional<std::string> queue(TestVideo& video, const VideoInfo& source, Pair
         // that answer.
         const VshipBuild build = video.options.vship_build;
         kept = kept_scores(
-            *saved, video.request.metrics, video.metrics, chosen,
+            *saved, video.request.metrics, video.metrics, backends,
             [build](const std::string&) { return detect_vship_device(build, gpu_probes_token()).first.has_value(); },
             colour_tags(source, *video.info));
     }

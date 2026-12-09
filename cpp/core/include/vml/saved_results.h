@@ -129,10 +129,18 @@ private:
     std::string folded_;  // the text without its surrounding space, case-folded
 };
 
+// The device whose scores a rule takes first (Settings::saved_score_device).
+enum class DeviceRule { any, gpu, cpu };
+
+// The rule Settings::saved_score_device's text names: "gpu", "cpu", and
+// any for "any" or other text (Settings > Saved Results writes only those
+// three).
+DeviceRule device_rule_named(std::string_view text);
+
 // The rule that picks one (Settings::saved_score_pick, _device, _engine).
 struct SavedScoreRule {
     std::string pick = "videos";  // "videos", "newest" or "newest_app"
-    std::string device = "any";   // "any", "gpu" or "cpu": first, with "newest" and "newest_app"
+    DeviceRule device = DeviceRule::any;  // first, with "newest" and "newest_app"
     std::string engine = "any";   // "any", "app" or "ffmpeg": first, likewise
 };
 

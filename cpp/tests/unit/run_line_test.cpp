@@ -42,16 +42,16 @@ TaskStatus status_named(const std::string& text) {
 }
 
 // The fixture's "GPU" or "CPU", or nothing ("").
-std::optional<Place> place_named(const std::string& text) {
-    return text.empty() ? std::nullopt : std::optional(text == "GPU" ? Place::gpu : Place::cpu);
+std::optional<Device> place_named(const std::string& text) {
+    return text.empty() ? std::nullopt : std::optional(text == "GPU" ? Device::gpu : Device::cpu);
 }
 
 // A task as the Python app's fixture gives it. Its "backend" is not read: the line does not show a task's kind.
 TaskSnapshot snapshot_from(const Json& item) {
     TaskSnapshot snapshot;
     snapshot.metric_keys = item["metric_keys"].get<std::vector<std::string>>();
-    snapshot.lane = item["lane"].get<std::string>() == "gpu" ? Place::gpu : Place::cpu;
-    snapshot.gpu_queue = snapshot.lane == Place::gpu;  // the Python app's GPU queue held only these
+    snapshot.lane = item["lane"].get<std::string>() == "gpu" ? Device::gpu : Device::cpu;
+    snapshot.gpu_queue = snapshot.lane == Device::gpu;  // the Python app's GPU queue held only these
     snapshot.cpu_keys = item["cpu_keys"].get<std::vector<std::string>>();
     snapshot.done_keys = item["done_keys"].get<std::vector<std::string>>();
     snapshot.passes = item["passes"].get<std::vector<std::vector<std::string>>>();
@@ -105,7 +105,7 @@ TEST(RunLine, IsThePythonAppsLine) {
 TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
     TaskSnapshot task;
     task.kind = TaskKind::ffmpeg;
-    task.lane = Place::cpu;
+    task.lane = Device::cpu;
     task.metric_keys = {"psnr", "cambi", "ciede2000"};
     task.passes = {task.metric_keys};
     task.state = TaskStatus::running;
@@ -134,13 +134,13 @@ TEST(RunLine, MetricsTheGpuTakesFromTheCpusTaskAreGpuMetrics) {
 TEST(RunLine, MetricsTheGpuScoresBesideAPassAreInThatPassesPart) {
     TaskSnapshot beside;
     beside.kind = TaskKind::ffmpeg;
-    beside.lane = Place::cpu;
+    beside.lane = Device::cpu;
     beside.beside = true;
     beside.metric_keys = {"psnr", "vmaf_yuv_u", "vmaf_yuv_v"};
     beside.gpu_keys = {"vmaf_yuv_u", "vmaf_yuv_v"};
     TaskSnapshot own;
     own.kind = TaskKind::gpu_vmaf;
-    own.lane = Place::gpu;
+    own.lane = Device::gpu;
     own.metric_keys = {"vmaf", "vmaf_neg"};
     for (TaskSnapshot* task : {&beside, &own}) {
         task->passes = {task->metric_keys};
@@ -161,7 +161,7 @@ TEST(RunLine, MetricsTheGpuScoresBesideAPassAreInThatPassesPart) {
 TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
     TaskSnapshot task;
     task.kind = TaskKind::ffmpeg;
-    task.lane = Place::cpu;
+    task.lane = Device::cpu;
     task.metric_keys = {"psnr_yuv", "psnr_yuv_y", "psnr_yuv_u", "psnr_yuv_v", "ssim"};
     task.passes = {task.metric_keys};
     task.state = TaskStatus::running;
@@ -183,26 +183,26 @@ TEST(RunLine, AYuvMetricsPlanesAreNotNamedBesideIt) {
 TEST(RunLine, AWaitingGpuTaskNamesEveryTaskHoldingTheGpu) {
     TaskSnapshot cpu;
     cpu.kind = TaskKind::ffmpeg;
-    cpu.lane = Place::cpu;
+    cpu.lane = Device::cpu;
     cpu.metric_keys = {"psnr"};
     TaskSnapshot engine;
     engine.kind = TaskKind::ffmpeg;
-    engine.lane = Place::cpu;
+    engine.lane = Device::cpu;
     engine.gpu_queue = true;
     engine.metric_keys = {"ms_ssim"};
     TaskSnapshot taken_over;
     taken_over.kind = TaskKind::gpu_vmaf;
-    taken_over.lane = Place::gpu;
+    taken_over.lane = Device::gpu;
     taken_over.gpu_queue = true;
     taken_over.metric_keys = {"vmaf"};
     taken_over.cpu_keys = {"vmaf"};
     TaskSnapshot waiting;
     waiting.kind = TaskKind::perceptual;
-    waiting.lane = Place::gpu;
+    waiting.lane = Device::gpu;
     waiting.gpu_queue = true;
     waiting.metric_keys = {"butteraugli"};
     waiting.state = TaskStatus::waiting;
-    waiting.waiting_for = Place::gpu;
+    waiting.waiting_for = Device::gpu;
     for (TaskSnapshot* task : {&cpu, &engine, &taken_over, &waiting}) {
         task->passes = {task->metric_keys};
     }
@@ -236,7 +236,7 @@ TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
     vship.kind = TaskKind::perceptual;
     vship.metric_keys = {"ssimulacra2", "butteraugli"};
     for (TaskSnapshot* task : {&vmaf, &vship}) {
-        task->lane = Place::gpu;
+        task->lane = Device::gpu;
         task->gpu_queue = true;
         task->passes = {task->metric_keys};
         task->state = TaskStatus::running;
@@ -261,11 +261,11 @@ TEST(RunLine, GpuTasksRunningSideBySideAreOnePart) {
 TEST(RunLine, AStepsProgressIsShown) {
     TaskSnapshot cpu;
     cpu.kind = TaskKind::ffmpeg;
-    cpu.lane = Place::cpu;
+    cpu.lane = Device::cpu;
     cpu.metric_keys = {"psnr"};
     TaskSnapshot gpu;
     gpu.kind = TaskKind::gpu_vmaf;
-    gpu.lane = Place::gpu;
+    gpu.lane = Device::gpu;
     gpu.metric_keys = {"vmaf"};
     for (TaskSnapshot* task : {&cpu, &gpu}) {
         task->passes = {task->metric_keys};

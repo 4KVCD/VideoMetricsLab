@@ -33,11 +33,11 @@ double median(std::vector<double> values) {
 
 }  // namespace
 
-std::string speed_machine(const MachineFacts& machine, const std::string& on) {
+std::string speed_machine(const MachineFacts& machine, Device on) {
     if (machine.cpu.empty()) {
         return {};
     }
-    if (on != "gpu") {
+    if (on != Device::gpu) {
         return "cpu:" + machine.cpu;
     }
     return machine.scoring_gpu.empty() ? std::string() : "gpu:" + machine.cpu + " + " + machine.scoring_gpu;
@@ -78,10 +78,10 @@ void SpeedHistory::add_run(const RunFacts& facts, const MachineFacts& machine) {
     }
 }
 
-std::optional<double> SpeedHistory::seconds_per_frame(const std::string& key, const std::string& on,
-                                                      long long pixels, const MachineFacts& machine) const {
+std::optional<double> SpeedHistory::seconds_per_frame(const std::string& key, Device on, long long pixels,
+                                                      const MachineFacts& machine) const {
     // Only this machine's samples: its device first, else its other device.
-    const std::string other = on == "gpu" ? "cpu" : "gpu";
+    const Device other = on == Device::gpu ? Device::cpu : Device::gpu;
     const std::string here = speed_machine(machine, on);
     const std::string there = speed_machine(machine, other);
     auto found = here.empty() ? samples_.end() : samples_.find({key, on, here});
@@ -114,7 +114,7 @@ nlohmann::json SpeedHistory::to_json() const {
     nlohmann::json samples = nlohmann::json::object();
     for (const auto& [which, kept] : samples_) {
         // A metric and device's machines, one after another in one list.
-        nlohmann::json& list = samples[std::get<0>(which)][std::get<1>(which)];
+        nlohmann::json& list = samples[std::get<0>(which)][std::string(device_text(std::get<1>(which)))];
         if (!list.is_array()) {
             list = nlohmann::json::array();
         }
@@ -138,15 +138,16 @@ SpeedHistory SpeedHistory::from_json(const nlohmann::json& data) {
         if (!devices.is_object()) {
             continue;
         }
-        for (const auto& [on, list] : devices.items()) {
-            if ((on != "gpu" && on != "cpu") || !list.is_array()) {
+        for (const auto& [name, list] : devices.items()) {
+            const std::optional<Device> on = device_named(name);
+            if (!on || !list.is_array()) {
                 continue;
             }
             for (const nlohmann::json& item : list) {
                 if (item.is_array() && item.size() == 3 && item[0].is_number_integer() && item[1].is_number() &&
                     item[2].is_string() && item[0].get<long long>() > 0 && item[1].get<double>() > 0 &&
                     !item[2].get<std::string>().empty()) {
-                    history.add(key, SpeedSample{on, item[0].get<long long>(), item[1].get<double>(),
+                    history.add(key, SpeedSample{*on, item[0].get<long long>(), item[1].get<double>(),
                                                  item[2].get<std::string>()});
                 }
             }
@@ -185,13 +186,11 @@ bool record_run_speeds(const RunFacts& facts, const MachineFacts& machine, const
     return true;
 }
 
-std::string metric_device(const Settings& settings, std::string_view key) {
+Device metric_device(const Settings& settings, std::string_view key) {
     VmafOptions options;
     settings.take_default_routes(options);
-    const GpuChecks checks =
-        gpu_checks_for(options, {std::string(key)},
-                       PerceptualBackends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end()));
-    return checks.vmaf || checks.v1 || !checks.vship.empty() ? "gpu" : "cpu";
+    const GpuChecks checks = gpu_checks_for(options, {std::string(key)}, automatic_perceptual_backends);
+    return checks.vmaf || checks.v1 || !checks.vship.empty() ? Device::gpu : Device::cpu;
 }
 
 }  // namespace vml

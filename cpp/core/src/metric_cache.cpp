@@ -195,7 +195,7 @@ bool matrix_read_otherwise(const std::vector<ColourTags>& infos) {
 // the pair was read with one colour matrix only where that changes what is
 // read.
 bool stale_cpu_score(const MetricProvenance& provenance, const std::vector<ColourTags>& infos) {
-    if (provenance.compute_backend != "cpu" ||
+    if (!made_on_cpu(provenance) ||
         (provenance.implementation != "ssimulacra2" && provenance.implementation != "butteraugli")) {
         return false;
     }
@@ -252,7 +252,7 @@ bool unsure_ffmpeg_xpsnr(const MetricProvenance& provenance, const std::vector<C
 // source against itself (100 and 0 on every frame). libjxl's tools' scores
 // (before the engines) were made in the app's own process, scaled: kept.
 bool unscaled_resolution_test_score(const MetricProvenance& provenance, bool resolution_test) {
-    return resolution_test && provenance.compute_backend == "cpu" &&
+    return resolution_test && made_on_cpu(provenance) &&
            (provenance.implementation == "ssimulacra2" || provenance.implementation == "butteraugli") &&
            provenance.implementation_version == in_app_scoring_version &&
            !provenance.parameters.contains(std::string(score_identity::cpu_resample_via));
@@ -287,13 +287,11 @@ bool stale_score(const MetricProvenance& provenance, const std::vector<ColourTag
         unscaled_resolution_test_score(provenance, resolution_test)) {
         return true;
     }
-    if (provenance.compute_backend == "gpu" &&
-        score_identity::is_vship_fast_id(provenance.implementation_compatibility_id)) {
+    if (made_on_gpu(provenance) && score_identity::is_vship_fast_id(provenance.implementation_compatibility_id)) {
         return parameter(provenance, "color_tags") != nlohmann::json(score_identity::vship_colour_tags) &&
                colours_read_otherwise(infos);
     }
-    if (provenance.compute_backend != "gpu" ||
-        !score_identity::is_vship51_id(provenance.implementation_compatibility_id)) {
+    if (!made_on_gpu(provenance) || !score_identity::is_vship51_id(provenance.implementation_compatibility_id)) {
         return false;
     }
     const nlohmann::json mapping = parameter(provenance, "color_tags");
@@ -1230,7 +1228,7 @@ std::vector<std::pair<nlohmann::json, double>> other_parameters(const std::files
 }
 
 std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, const MetricRequestSpec& spec,
-                                        const std::string& backend, const nlohmann::json& context) {
+                                        Device backend, const nlohmann::json& context) {
     const std::vector<ColourTags> infos = context_colour_tags(context);
     const DecodingMarks marks = decoding_marks(context);
     const bool resolution_test = context_resolution_test(context);
@@ -1250,7 +1248,7 @@ std::optional<LoadedMetric> load_metric(const std::filesystem::path& directory, 
     }
     if (is_auto_perceptual(spec)) {
         for (const auto& [path, concrete] : auto_perceptual_candidates(directory, spec)) {
-            if (backend == "cpu" && is_vship_id(concrete.implementation_compatibility_id)) {
+            if (backend == Device::cpu && is_vship_id(concrete.implementation_compatibility_id)) {
                 continue;
             }
             std::optional<LoadedMetric> result = load_metric_file(path, concrete, marks);
@@ -1319,12 +1317,12 @@ bool answers(const MetricRequestSpec& spec, const MetricProvenance& provenance, 
     return compatible(spec, provenance) && !stale_score(provenance, infos, resolution_test);
 }
 
-bool made_as_chosen(const std::string& key, const std::optional<std::string>& choice, const std::string& produced,
+bool made_as_chosen(const std::string& key, std::optional<Device> choice, const MetricProvenance& made,
                     const std::function<bool(const std::string&)>& gpu_can_score) {
-    if (choice == "cpu") {
-        return produced == "cpu";
+    if (choice == Device::cpu) {
+        return made_on_cpu(made);
     }
-    if (choice == "gpu" && produced == "cpu") {
+    if (choice == Device::gpu && made_on_cpu(made)) {
         return !gpu_can_score(key);
     }
     return true;
@@ -1335,7 +1333,7 @@ std::filesystem::path metric_path(const std::filesystem::path& directory, const 
 }
 
 bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spec, const std::filesystem::path& file,
-               const MetricProvenance& made, const std::optional<std::string>& choice,
+               const MetricProvenance& made, std::optional<Device> choice,
                const std::function<bool(const std::string&)>& gpu_can_score, const std::vector<ColourTags>& infos,
                bool resolution_test) {
     // A SSIMULACRA2 or Butteraugli request that leaves the device open reads
@@ -1343,12 +1341,11 @@ bool run_takes(const std::filesystem::path& folder, const MetricRequestSpec& spe
     // score's implementation is saved in (stored_spec).
     const MetricRequestSpec read = is_auto_perceptual(spec) ? stored_spec(spec, made) : spec;
     return file.filename() == metric_path(folder, read).filename() &&
-           made_as_chosen(spec.key, choice, made.compute_backend, gpu_can_score) &&
-           answers(spec, made, infos, resolution_test);
+           made_as_chosen(spec.key, choice, made, gpu_can_score) && answers(spec, made, infos, resolution_test);
 }
 
 std::vector<std::string> reusable_keys(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                                       const std::map<std::string, std::string>& backends,
+                                       const PerceptualBackends& backends,
                                        const std::function<bool(const std::string&)>& gpu_can_score,
                                        const std::vector<ColourTags>& infos) {
     std::vector<std::string> kept;
@@ -1378,11 +1375,11 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
             std::all_of(metric->values.begin(), metric->values.end(), [](float value) { return std::isnan(value); })) {
             continue;
         }
-        std::optional<std::string> choice;
+        std::optional<Device> choice;
         if (const auto found = backends.find(spec.key); found != backends.end()) {
             choice = found->second;
         }
-        if (made_as_chosen(spec.key, choice, metric->provenance.compute_backend, gpu_can_score) &&
+        if (made_as_chosen(spec.key, choice, metric->provenance, gpu_can_score) &&
             answers(spec, metric->provenance, infos, resolution_test)) {
             kept.push_back(spec.key);
         }
@@ -1391,7 +1388,7 @@ std::vector<std::string> reusable_keys(const ComparisonResult& result, const std
 }
 
 MetricResultSet reusable(const ComparisonResult& result, const std::vector<MetricRequestSpec>& specs,
-                         const std::map<std::string, std::string>& backends,
+                         const PerceptualBackends& backends,
                          const std::function<bool(const std::string&)>& gpu_can_score,
                          const std::vector<ColourTags>& infos) {
     MetricResultSet kept;

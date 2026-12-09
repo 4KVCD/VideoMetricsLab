@@ -368,7 +368,7 @@ bool MainWindow::backend_matches(const RowData& row_data, const std::string& key
     const VshipBuild build = row_data.options.vship_build;
     return made_as_chosen(key,
                           choice == automatic_perceptual_backends.end() ? std::nullopt : std::optional(choice->second),
-                          provenance.compute_backend, [build](const std::string&) { return vship_available(build); });
+                          provenance, [build](const std::string&) { return vship_available(build); });
 }
 
 std::optional<VshipBuild> MainWindow::other_vship_build(const RowData& row_data, const MetricProvenance& provenance) {

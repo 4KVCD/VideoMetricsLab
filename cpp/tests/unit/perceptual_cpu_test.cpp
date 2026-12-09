@@ -479,7 +479,7 @@ TEST(PerceptualRouting, EachMetricRunsWhereItIsSet) {
             return scored("butteraugli", 0.2f, "cpu");
         });
     PerceptualRequest request = routed_request();
-    request.backends = {{"ssimulacra2", "gpu"}, {"butteraugli", "cpu"}};
+    request.backends = {{"ssimulacra2", Device::gpu}, {"butteraugli", Device::cpu}};
     const PerceptualTaskOutput output = run_perceptual_task(request, {"ssimulacra2", "butteraugli"}, false,
                                                             recording_hooks(routed), CancelToken(), routes);
     EXPECT_EQ(routed.gpu, (std::vector<std::string>{"ssimulacra2"}));
@@ -632,7 +632,7 @@ TEST(PerceptualRouting, AFilmGrainRefusalIsFinal) {
 
     Routed by_cpu;
     PerceptualRequest request = routed_request();
-    request.backends = {{"ssimulacra2", "cpu"}};
+    request.backends = {{"ssimulacra2", Device::cpu}};
     output = run_perceptual_task(
         request, {"ssimulacra2", "cvvdp"}, false, recording_hooks(by_cpu), CancelToken(),
         stand_in_routes(by_cpu, test_gpu, [](const auto&, const auto&) { return scored("cvvdp", 9.4f, "gpu"); },

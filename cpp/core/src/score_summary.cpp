@@ -160,7 +160,7 @@ std::vector<ScoreSummaryRow> score_summary(const ComparisonResult& result, const
             const std::vector<double> scores(values.begin(), values.end());
             detail.stats = compute_stats(scores, metric.thresholds, metric.aggregation, metric.direction);
         }
-        detail.device = provenance.compute_backend == "gpu" ? "gpu" : "cpu";
+        detail.device = std::string(device_text(made_on_gpu(provenance) ? Device::gpu : Device::cpu));
         detail.made = made_text(provenance);
         if (const auto model = provenance.parameters.find("model"); model != provenance.parameters.end()) {
             std::string value = model->second;

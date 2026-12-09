@@ -199,9 +199,7 @@ void MainWindow::open_comparison(const std::filesystem::path& file) {
     // (threads, GPUs, decoders) is this computer's, not the file's.
     ComparisonList list;
     try {
-        list = read_comparison_list(
-            file, default_options_,
-            PerceptualBackends(automatic_perceptual_backends.begin(), automatic_perceptual_backends.end()));
+        list = read_comparison_list(file, default_options_, automatic_perceptual_backends);
     } catch (const ComparisonListError& error) {
         notify_failed(app::tr("Not opened: {file}", {{"file", name_of(file)}}),
                       tr_message(QString::fromStdString(error.what())));

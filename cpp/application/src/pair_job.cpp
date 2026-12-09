@@ -28,8 +28,7 @@ VmafOptions options_for_metrics(VmafOptions options, const std::vector<std::stri
 }
 
 MetricResultSet kept_scores(const ComparisonResult& saved, const std::vector<MetricRequestSpec>& specs,
-                            const std::vector<std::string>& metric_keys,
-                            const std::map<std::string, std::string>& backends,
+                            const std::vector<std::string>& metric_keys, const PerceptualBackends& backends,
                             const std::function<bool(const std::string&)>& gpu_can_score,
                             const std::vector<ColourTags>& infos) {
     MetricResultSet kept = reusable(saved, specs, backends, gpu_can_score, infos);

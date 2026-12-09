@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "vml/cvvdp.h"
+#include "vml/device.h"
 #include "vml/hardware_decoding.h"
 #include "vml/options.h"
 #include "vml/results.h"
@@ -30,9 +31,9 @@ namespace vml {
 struct PassTiming {
     TaskKind task = TaskKind::ffmpeg;  // its task's (MetricTask::kind)
     std::vector<std::string> metric_keys;
-    // "gpu" or "cpu": the task's, the CPU when the GPU's VMAF fell back to it, the GPU when it calculated all
-    // the pass's metrics
-    std::string on;
+    // The task's device, the CPU when the GPU's VMAF fell back to it, the GPU when it calculated all the
+    // pass's metrics. Written "gpu" or "cpu" (device_text).
+    Device on = Device::cpu;
     double seconds = 0.0;  // start to end, pauses included
     double paused_seconds = 0.0;
     // From its start to its first frame: black-bar detection it waited for,
@@ -84,8 +85,8 @@ struct VideoSettings {
     VideoInfo test;
     VmafOptions options;
     std::vector<std::string> metrics;  // asked for, in order
-    // Where SSIMULACRA2 and Butteraugli run ("gpu" or "cpu" per key).
-    std::map<std::string, std::string, std::less<>> perceptual_backends;
+    // Where SSIMULACRA2 and Butteraugli run.
+    PerceptualBackends perceptual_backends;
     CvvdpSettings cvvdp;
 };
 

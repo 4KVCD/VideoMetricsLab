@@ -109,8 +109,8 @@ const MetricRequestSpec* AnalysisRequest::metric(const std::string& key) const {
 }
 
 AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<std::string>& metric_keys,
-                                 const std::map<std::string, std::string>& perceptual_backends,
-                                 const CvvdpSettings& cvvdp, const VideoInfo& source, const VideoInfo& distorted) {
+                                 const PerceptualBackends& perceptual_backends, const CvvdpSettings& cvvdp,
+                                 const VideoInfo& source, const VideoInfo& distorted) {
     AnalysisRequest request;
     // Leads by hand and no range: the shared frames after them are what the run scores (pair_setup), so they
     // are what its saved scores are found by.
@@ -157,9 +157,6 @@ AnalysisRequest analysis_request(const VmafOptions& options, const std::vector<s
     for (const auto& [key, backend] : perceptual_backends) {
         if (!request.perceptual_backends.contains(key)) {
             throw std::invalid_argument("Unknown perceptual metric backend setting: '" + key + "'");
-        }
-        if (backend != "gpu" && backend != "cpu") {
-            throw std::invalid_argument("Unsupported " + key + " compute backend: '" + backend + "'");
         }
         request.perceptual_backends[key] = backend;
     }
