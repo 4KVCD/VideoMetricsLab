@@ -83,17 +83,38 @@ bool PlannedRelocation::verified() const {
     return (reference.moves || test.moves) && ok(reference) && ok(test);
 }
 
-std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
-                                               const std::filesystem::path& from_folder,
-                                               const std::filesystem::path& to_folder,
-                                               const std::function<void(int, int)>& progress,
-                                               const CancelToken& cancel) {
-    const auto absolute = [](const std::filesystem::path& folder) {
+namespace {
+
+// Where a saved path is under the folder TO, for the folder FROM: as
+// relocated_path, both folders absolute.
+class RelocationPaths {
+public:
+    RelocationPaths(const std::filesystem::path& from_folder, const std::filesystem::path& to_folder)
+        : from_(absolute(from_folder)), to_(absolute(to_folder)) {}
+
+    std::optional<std::filesystem::path> moved_to(const std::filesystem::path& path) {
+        std::optional<std::filesystem::path> moved = relocated_path(path, from_, to_);
+#ifndef _WIN32
+        if (!moved && !resolved_from_.empty() && path.has_parent_path()) {
+            const std::string folder = path_text_of(path.parent_path());
+            auto found = resolved_folders_.find(folder);
+            if (found == resolved_folders_.end()) {
+                found = resolved_folders_.emplace(folder, identity_path(path.parent_path())).first;
+            }
+            moved = relocated_path(found->second / path.filename(), resolved_from_, to_);
+        }
+#endif
+        return moved;
+    }
+
+private:
+    static std::filesystem::path absolute(const std::filesystem::path& folder) {
         std::error_code ignored;
         return folder.empty() ? folder : std::filesystem::absolute(folder, ignored);
-    };
-    const std::filesystem::path from = absolute(from_folder);
-    const std::filesystem::path to = absolute(to_folder);
+    }
+
+    std::filesystem::path from_;
+    std::filesystem::path to_;
 #ifndef _WIN32
     // On macOS and Linux the current folder is read with its links resolved
     // (getcwd gives /private/var for macOS's /var), so a relative FROM, or one
@@ -102,23 +123,16 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     // match is tried again with both sides resolved (identity_path), once for
     // each saved folder. Not on Windows, whose absolute() keeps the text as
     // typed, and where resolving a share that is gone can block for seconds.
-    const std::filesystem::path resolved_from = from.empty() ? from : identity_path(from);
-    std::map<std::string, std::filesystem::path> resolved_folders;
+    // Declared after from_, so made from it.
+    std::filesystem::path resolved_from_ = from_.empty() ? from_ : identity_path(from_);
+    std::map<std::string, std::filesystem::path> resolved_folders_;
 #endif
-    const auto moved_to = [&](const std::filesystem::path& path) {
-        std::optional<std::filesystem::path> moved = relocated_path(path, from, to);
-#ifndef _WIN32
-        if (!moved && !resolved_from.empty() && path.has_parent_path()) {
-            const std::string folder = path_text_of(path.parent_path());
-            auto found = resolved_folders.find(folder);
-            if (found == resolved_folders.end()) {
-                found = resolved_folders.emplace(folder, identity_path(path.parent_path())).first;
-            }
-            moved = relocated_path(found->second / path.filename(), resolved_from, to);
-        }
-#endif
-        return moved;
-    };
+};
+
+// The saved comparisons with a file that moves to TO, each side's new path
+// (not checked yet). Nothing where `cancel` stopped it.
+std::vector<PlannedRelocation> plan_moves(const std::vector<SavedComparison>& saved, RelocationPaths& paths,
+                                          const CancelToken& cancel) {
     std::vector<PlannedRelocation> plan;
     for (const SavedComparison& comparison : saved) {
         if (cancel.cancelled()) {
@@ -144,7 +158,7 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
                     continue;
                 }
             }
-            if (std::optional<std::filesystem::path> moved = moved_to(*path);
+            if (std::optional<std::filesystem::path> moved = paths.moved_to(*path);
                 moved && path_text_of(*moved) != path_text_of(*path)) {
                 side->moves = true;
                 side->from = *path;
@@ -155,33 +169,43 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
             plan.push_back(std::move(planned));
         }
     }
-    // Each new file read once (a reference is often shared by many), with
-    // its identity as it was read.
-    struct Read {
-        std::optional<std::string> hash;
-        std::string identity;
-    };
-    std::map<std::string, Read> hashes;
-    for (const PlannedRelocation& planned : plan) {
-        for (const RelocationSide* side : {&planned.reference, &planned.test}) {
-            if (side->moves && side->check != RelocationCheck::follows_reference) {
-                hashes.emplace(path_text_of(side->to), Read{});
-            }
-        }
-    }
-    // Each file hashed, then each moving side checked (its size and time, or
-    // its whole stream read: as long as the file takes).
-    int sides = 0;
-    for (const PlannedRelocation& planned : plan) {
-        for (const RelocationSide* side : {&planned.reference, &planned.test}) {
-            sides += side->moves && side->check != RelocationCheck::follows_reference ? 1 : 0;
-        }
-    }
-    const int total = static_cast<int>(hashes.size()) + sides;
+    return plan;
+}
+
+// Whether a side is checked against its file at the new path: it moves, and
+// not only as its reference does.
+bool checked(const RelocationSide& side) {
+    return side.moves && side.check != RelocationCheck::follows_reference;
+}
+
+// A new file as it was read, with its identity then.
+struct NewFile {
+    std::optional<std::string> hash;
+    std::string identity;
+};
+
+// The new files of the sides checked, by path text: each read once (a
+// reference is often shared by many).
+using NewFiles = std::map<std::string, NewFile>;
+
+// What a relocation's plan has done of its work (each new file hashed, each
+// side checked), told to `report` as it goes.
+struct RelocationProgress {
+    const std::function<void(int, int)>& report;
+    int total = 0;
     int done = 0;
-    for (auto& [text, read] : hashes) {
+    void step() {
+        if (report) {
+            report(++done, total);
+        }
+    }
+};
+
+// Each new file hashed. Whether it got to the end (not cancelled).
+bool hash_new_files(NewFiles& files, const CancelToken& cancel, RelocationProgress& progress) {
+    for (auto& [text, read] : files) {
         if (cancel.cancelled()) {
-            return {};
+            return false;
         }
         std::error_code error;
         const std::filesystem::path file = platform::path_from_text(text);
@@ -194,16 +218,22 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
                 read.hash.reset();
             }
         }
-        if (progress) {
-            progress(++done, total);
-        }
+        progress.step();
     }
+    return true;
+}
+
+// Each side checked against its new file (its size and time, or its whole
+// stream read: as long as the file takes). Whether it got to the end (not
+// cancelled).
+bool check_sides(std::vector<PlannedRelocation>& plan, const NewFiles& files, const CancelToken& cancel,
+                 RelocationProgress& progress) {
     for (PlannedRelocation& planned : plan) {
         for (auto [side, reference] : {std::pair(&planned.reference, true), std::pair(&planned.test, false)}) {
-            if (!side->moves || side->check == RelocationCheck::follows_reference) {
+            if (!checked(*side)) {
                 continue;
             }
-            const Read& read = hashes.at(path_text_of(side->to));
+            const NewFile& read = files.at(path_text_of(side->to));
             const std::optional<std::string>& found = read.hash;
             side->identity = read.identity;
             const std::string recorded = saved_content_hash(planned.folder, reference);
@@ -218,16 +248,40 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
             if (side->check == RelocationCheck::same_file) {
                 const std::optional<bool> same = saved_file_confirmed(planned.folder, reference, side->to, cancel);
                 if (cancel.cancelled()) {
-                    return {};
+                    return false;
                 }
                 side->check = !same   ? RelocationCheck::written_since
                               : *same ? RelocationCheck::same_file
                                       : RelocationCheck::different_file;
             }
-            if (progress) {
-                progress(++done, total);
+            progress.step();
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison>& saved,
+                                               const std::filesystem::path& from_folder,
+                                               const std::filesystem::path& to_folder,
+                                               const std::function<void(int, int)>& progress,
+                                               const CancelToken& cancel) {
+    RelocationPaths paths(from_folder, to_folder);
+    std::vector<PlannedRelocation> plan = plan_moves(saved, paths, cancel);
+    NewFiles files;
+    int sides = 0;
+    for (const PlannedRelocation& planned : plan) {
+        for (const RelocationSide* side : {&planned.reference, &planned.test}) {
+            if (checked(*side)) {
+                files.emplace(path_text_of(side->to), NewFile{});
+                ++sides;
             }
         }
+    }
+    RelocationProgress done{progress, static_cast<int>(files.size()) + sides};
+    if (!hash_new_files(files, cancel, done) || !check_sides(plan, files, cancel, done)) {
+        return {};
     }
     return plan;
 }
