@@ -44,27 +44,35 @@ struct FfmpegMetricBinding {
     std::string_view libvmaf_feature;
 };
 
+// The default of a field every entry of the registry must give. The registry is constexpr and this conversion is not, so
+// an entry that leaves such a field out does not compile, where 0 or false would pass unseen.
+struct MustBeGiven {
+    template <typename T>
+    operator T() const;  // never defined
+};
+
+// One metric, an entry of the registry in metrics.cpp.
 struct MetricDefinition {
-    std::string_view key;           // as saved in results, settings and exports
-    std::string_view label;
-    std::string_view short_label;
-    std::string_view table_header;
-    std::string_view axis_label;
-    int decimals;                   // the precision scores are shown at
-    std::string_view value_suffix;  // such as " dB"
-    MetricKind kind;
-    MetricDirection direction;
-    MetricAggregation aggregation;
-    std::optional<double> fixed_y_max;  // the graph's fixed top, if it has one
-    std::span<const Threshold> thresholds;
-    std::optional<FfmpegMetricBinding> ffmpeg_binding;
-    // The backend that calculates a metric that is not FFmpeg's.
-    std::string_view backend_id;
+    std::string_view key = MustBeGiven();  // as saved in results, settings and exports
+    std::string_view label = MustBeGiven();
+    std::string_view short_label = MustBeGiven();
+    std::string_view table_header = MustBeGiven();
+    std::string_view axis_label = MustBeGiven();
+    int decimals = MustBeGiven();        // the precision scores are shown at
+    std::string_view value_suffix = {};  // such as " dB"
+    MetricKind kind = MustBeGiven();
+    MetricDirection direction = MustBeGiven();
+    MetricAggregation aggregation = MustBeGiven();
+    std::optional<double> fixed_y_max = {};  // the graph's fixed top, if it has one
+    std::span<const Threshold> thresholds = {};
     // The smallest width and height the metric gives a real score at (0:
     // any); smaller pictures are refused (too_small_problem). SSIM's 11x11
     // window, SSIMULACRA2's and Butteraugli's 8x8 (libjxl's own tool refuses
     // less; its library and Vship give a perfect score there).
-    int smallest_side;
+    int smallest_side = MustBeGiven();
+    std::optional<FfmpegMetricBinding> ffmpeg_binding = {};
+    // The backend that calculates a metric that is not FFmpeg's.
+    std::string_view backend_id = {};
     // One plane of a metric of the three planes (PSNR YUV, SSIM YUV, MS-SSIM
     // YUV, PSNR-HVS-M, VMAF YUV): that metric's key; empty for every other metric. A
     // plane is scored in its metric's pass, and is shown, saved and exported
