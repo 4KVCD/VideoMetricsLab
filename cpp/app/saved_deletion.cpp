@@ -36,6 +36,11 @@ QString saved_date_text(std::chrono::system_clock::time_point when) {
     return QLocale().toString(QDateTime::fromSecsSinceEpoch(seconds).date(), QLocale::ShortFormat);
 }
 
+QString not_deleted_text(int count) {
+    return ntr("{count} saved result could not be deleted: one of its files may be open.",
+               "{count} saved results could not be deleted: a file of theirs may be open.", count);
+}
+
 Message saved_deletion_message(const SavedDeletion& deletion) {
     Message message;
     message.kind = MessageKind::danger;

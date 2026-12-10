@@ -430,14 +430,17 @@ bool reference_where_saved(const std::filesystem::path& folder);
 bool reference_still_there(const std::filesystem::path& source, const std::string& recorded,
                            const std::string& sampled);
 
-// What clear_saved_results did: how many comparisons it deleted (0 when not
-// all could be, as the Python app counted them).
+// What a delete of saved comparisons did: how many it deleted, and the
+// folders of those it could not (one of their files open, say), each whole.
 struct ClearedResults {
     int removed = 0;
+    std::vector<std::filesystem::path> failed;
 };
 
-// Deletes every comparison saved under `base` (its v2 folder) and the saved
-// bitrate (its bitrate folder); nothing else there.
+// Deletes every comparison saved under `base` (its v2 folder), each whole or
+// not at all (saved_results.h's delete_saved_comparisons), and the saved
+// bitrate (its bitrate folder) but that of the files of one that stays (all
+// of it, where which ones stay could not be told); nothing else there.
 ClearedResults clear_saved_results(const std::filesystem::path& base);
 
 }  // namespace vml

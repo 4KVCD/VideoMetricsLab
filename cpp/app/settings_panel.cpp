@@ -722,6 +722,7 @@ QGroupBox* SettingsPanel::build_saved_results_box() {
     saved_form->addRow(app::tr("Delete:"), delete_row);
     delete_preview = new QLabel;
     delete_preview->setObjectName("deleteSavedPreview");
+    delete_preview->setWordWrap(true);  // what was deleted and what could not be, in a longer language
     theme::style(delete_preview, "color: {muted};");
     saved_form->addRow("", delete_preview);
     delete_scope->setProperty("daysLabel", QVariant::fromValue<QObject*>(days_label));
@@ -1731,11 +1732,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
         // Exactly those the question counted: not those saved since, nor
         // any whose time changed meanwhile.
         file_writes_.submit(app::tr("delete saved results"), [directory, chosen, cleared = cleared_] {
-            ClearedResults done;
-            for (const bool gone : vml::delete_saved_comparisons(directory, chosen)) {
-                done.removed += gone ? 1 : 0;
-            }
-            *cleared = done;
+            *cleared = vml::delete_and_count(directory, chosen);
         });
     }
     delete_preview->setText(app::tr("Deleting saved results..."));
@@ -1813,8 +1810,14 @@ void SettingsPanel::on_file_writes_idle() {
     // Said beside Delete..., where it was asked for (docs/ARCHITECTURE.md,
     // "Asking and telling the user"), until the count shown again replaces
     // it with what the row would delete now.
-    deleted_note_ = ntr("Deleted {count} saved result.",
-                        "Deleted {count} saved results.", cleared.removed);
+    QStringList said;
+    if (cleared.removed > 0 || cleared.failed.empty()) {
+        said << ntr("Deleted {count} saved result.", "Deleted {count} saved results.", cleared.removed);
+    }
+    if (!cleared.failed.empty()) {
+        said << not_deleted_text(static_cast<int>(cleared.failed.size()));
+    }
+    deleted_note_ = said.join(QStringLiteral(" "));
     delete_preview->setText(deleted_note_);
     pulse_delete_preview();
     refresh_status();

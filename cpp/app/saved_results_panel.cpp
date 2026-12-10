@@ -1448,9 +1448,7 @@ void SavedResultsPanel::delete_selected() {
     update_buttons();
     file_writes_.submit(app::tr("delete saved results"),
                         [folder = base(), chosen = std::move(chosen), deleting = deleting_] {
-                            for (const bool gone : delete_saved_comparisons(folder, chosen)) {
-                                deleting->failed += gone ? 0 : 1;
-                            }
+                            deleting->failed = static_cast<int>(delete_and_count(folder, chosen).failed.size());
                             deleting->done = true;
                         });
 }
@@ -1467,10 +1465,7 @@ void SavedResultsPanel::on_writes_idle() {
     if (failed > 0) {
         // In the tab, beside Delete..., not a window: kept until the next
         // Delete, as the rows not deleted stay in the list.
-        delete_note_->setText(
-            QString::fromUtf8("\xE2\x9C\x95 ") +
-            ntr("{count} saved result could not be deleted: one of its files may be open.",
-                "{count} saved results could not be deleted: a file of theirs may be open.", failed));
+        delete_note_->setText(QString::fromUtf8("\xE2\x9C\x95 ") + not_deleted_text(failed));
     }
     emit deleted();
     refresh();

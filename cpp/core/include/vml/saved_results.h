@@ -221,8 +221,15 @@ std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedCom
 bool delete_saved_comparison(const std::filesystem::path& base, const SavedComparison& comparison);
 
 // Deletes each, as delete_saved_comparison does, the index brought up to
-// date once for them all: whether each is gone, in the list's order.
+// date once for them all: whether each is gone, in the list's order. One
+// that could not be deleted is tried once more after the others.
 std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
                                            const std::vector<SavedComparison>& comparisons);
+
+// The same, counted. One that was gone already (deleted by another
+// VideoMetricsLab since it was listed) is neither removed nor failed; where
+// the saved results' folder no longer answers (an unplugged drive), each is
+// failed.
+ClearedResults delete_and_count(const std::filesystem::path& base, const std::vector<SavedComparison>& comparisons);
 
 }  // namespace vml

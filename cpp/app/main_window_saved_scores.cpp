@@ -504,14 +504,15 @@ void MainWindow::recompute_rows(const std::vector<int>& rows, bool forget_saved)
 }
 
 void MainWindow::on_saved_results_cleared() {
-    // Settings' Clear saved results has deleted every saved score: the rows
-    // showing scores have their ticked metrics calculated again by the next
-    // run, as its question said, rather than skipped for the scores on show.
+    // Settings' Delete... has deleted saved scores, those of its dates or all
+    // (but any in use): the rows showing scores have their ticked metrics
+    // calculated again by the next run, as its question said, rather than
+    // skipped for the scores on show.
     // Not during a run (Settings is locked then; a clear asked for just
     // before it started): the run's rows are being calculated afresh.
     for (std::size_t row = 0; row < rows_.size(); ++row) {
         if (!rows_[row]->cvvdp_elsewhere.empty()) {
-            rows_[row]->cvvdp_elsewhere.clear();  // the other displays' saved scores went too
+            rows_[row]->cvvdp_elsewhere.clear();  // the other displays' saved scores may have gone too
             set_row_metrics(static_cast<int>(row));
         }
     }

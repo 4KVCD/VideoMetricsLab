@@ -28,6 +28,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -1089,7 +1090,10 @@ TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
     const std::filesystem::path stray = cache / "v2" / "no comparison";
     std::filesystem::create_directories(stray);
     touch(stray / "psnr_1.npz", "scores of no comparison");
-    EXPECT_EQ(clear_saved_results(cache).removed, 4);
+    touch(cache / "v2" / ".deleted", "no folder to move them to, until it is gone");
+    const ClearedResults cleared = clear_saved_results(cache);
+    EXPECT_EQ(cleared.removed, 4);
+    EXPECT_TRUE(cleared.failed.empty());
     EXPECT_FALSE(std::filesystem::exists(stray));
     EXPECT_TRUE(list_saved_comparisons(cache).empty());
 }
@@ -1714,7 +1718,11 @@ TEST(MetricCache, AListingThatCannotOpenTheFolderKeepsTheIndex) {
     std::error_code unlisted;
     std::filesystem::directory_iterator{v2, unlisted};
     const std::optional<std::vector<IndexedComparison>> while_denied = saved_index::comparisons(cache);
+    // Settings' Delete of them all: none could be listed, so none's bitrate goes.
+    std::filesystem::create_directories(bitrate_store_folder(cache));
+    clear_saved_results(cache);
     ASSERT_TRUE(set_access(L"D:P(A;OICI;FA;;;WD)"));
+    EXPECT_TRUE(std::filesystem::exists(bitrate_store_folder(cache)));
     EXPECT_TRUE(unlisted);
     ASSERT_TRUE(while_denied.has_value());
     EXPECT_EQ(while_denied->size(), 2U);
@@ -1960,11 +1968,12 @@ TEST(MetricCache, AChangeTheIndexCannotTakeIsReadLater) {
 #endif
 
 #ifdef _WIN32
-// The independent pass: Settings' Delete all (clear_saved_results) removed
-// the folders without telling the index, so one cut short (a file held
-// open, the process ended) left a comparison listed that was no longer there
-// and could not be deleted. It marks and tells the index as Delete does.
-TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
+// Settings' Delete of every saved result (clear_saved_results) deletes each
+// whole or not at all: one with a file held open stays, listed, with its
+// files' bitrate (#134), and is counted. Deleted file by file, its
+// context.json went and what was left was listed by nothing; and the index
+// told nothing listed one that was gone. One gone already is not counted.
+TEST(MetricCache, ADeleteAllLeavesOneInUseWholeAndSaysSo) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
     const AnalysisRequest request = request_from(stored);
@@ -1980,27 +1989,49 @@ TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
             store_result(cache, result.source, result.distorted, request.recipe, result, name, request.metrics));
     }
     ASSERT_EQ(list_saved_comparisons(cache).size(), 2U);
-    std::filesystem::path last;  // the last of a's files by name: removed after its context.json
+    SavedBitrate bitrate;
+    bitrate.data = bitrate_data(folder / "a.mp4", {0.0}, {1 / 24.0}, {1000}, {true});
+    const std::string hash_a = saved_content_hash(saved[0], false);
+    const std::string hash_b = saved_content_hash(saved[1], false);
+    for (const auto& [hash, name] : {std::pair(hash_a, "a.mp4"), std::pair(hash_b, "b.mp4")}) {
+        bitrate.info.path = folder / name;
+        save_bitrate(cache, hash, bitrate);
+    }
+    std::filesystem::path last;  // the last of a's files by name, after its context.json
+    std::ptrdiff_t files = 0;
     for (const auto& file : std::filesystem::directory_iterator(saved[0])) {
         last = (std::max)(last, file.path());
+        ++files;
     }
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, last.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
-    clear_saved_results(cache);
+    const ClearedResults cleared = clear_saved_results(cache);
     _close(held);
-    // What is still there is listed (Delete all stops at a file it cannot
-    // remove); what is gone is not.
-    int there = 0;
-    for (const std::filesystem::path& comparison : saved) {
-        there += std::filesystem::exists(comparison / "context.json") ? 1 : 0;
-    }
+    EXPECT_EQ(cleared.removed, 1);
+    EXPECT_EQ(cleared.failed.size(), 1U);
+    EXPECT_FALSE(std::filesystem::exists(saved[1]));
+    EXPECT_EQ(std::distance(std::filesystem::directory_iterator(saved[0]), {}), files);
+    EXPECT_TRUE(saved_bitrate_of_file(cache, hash_a, folder / "a.mp4"));
+    EXPECT_FALSE(saved_bitrate_of_file(cache, hash_b, folder / "b.mp4"));
     const std::vector<SavedComparison> listed = list_saved_comparisons(cache);
-    for (const SavedComparison& comparison : listed) {
-        EXPECT_TRUE(std::filesystem::exists(comparison.folder / "context.json"))
-            << comparison.label << " listed after Delete all, its context.json gone";
-    }
-    EXPECT_EQ(static_cast<int>(listed.size()), there);
-    EXPECT_EQ(cache_summary(cache).comparisons, there);
+    ASSERT_EQ(listed.size(), 1U);
+    EXPECT_EQ(listed.front().folder.filename(), saved[0].filename());
+
+    // Its identity.json held: which bitrate is its files' cannot be told, so none goes.
+    ASSERT_EQ(_wsopen_s(&held, (saved[0] / "identity.json").c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
+    EXPECT_EQ(clear_saved_results(cache).failed.size(), 1U);
+    _close(held);
+    EXPECT_TRUE(saved_bitrate_of_file(cache, hash_a, folder / "a.mp4"));
+
+    SavedComparison gone;
+    gone.folder = saved[1];
+    const ClearedResults again = delete_and_count(cache, {listed.front(), gone});
+    EXPECT_EQ(again.removed, 1);
+    EXPECT_TRUE(again.failed.empty());
+    // On a drive that went away, nothing is known to be gone.
+    const std::filesystem::path unplugged = folder / "unplugged";
+    gone.folder = unplugged / "v2" / saved[1].filename();
+    EXPECT_EQ(delete_and_count(unplugged, {gone}).failed.size(), 1U);
 }
 #endif
 

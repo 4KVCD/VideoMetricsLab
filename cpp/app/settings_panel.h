@@ -358,8 +358,8 @@ signals:
     void decoded_videos_changed(int count);
     // The FFmpeg folder changed and was saved: the window checks the tools.
     void ffmpeg_folder_changed();
-    // Clear saved results has deleted them: the window's rows are to be
-    // calculated again.
+    // Delete... has deleted saved results, those of its dates or all (but
+    // any in use): the window's rows are to be calculated again.
     void saved_results_cleared();
     // A setting saved shows only once the app starts again (the language):
     // `what` says so; the window offers to restart. Empty: the

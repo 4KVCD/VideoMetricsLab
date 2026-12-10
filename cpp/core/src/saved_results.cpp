@@ -511,59 +511,71 @@ std::map<std::string, std::filesystem::path> saved_scores_by_rule(const SavedCom
 
 namespace {
 
-// delete_saved_comparison's work, the index left to the caller: the folder
-// gone from v2 (nothing where it was not).
-std::optional<std::filesystem::path> delete_one(const std::filesystem::path& base, const SavedComparison& comparison) {
-    // Only a comparison's own folder, directly under v2: never more.
-    std::error_code error;
-    const std::filesystem::path v2 = std::filesystem::weakly_canonical(base / cache_parts::format_folder, error);
-    const std::filesystem::path folder = std::filesystem::weakly_canonical(comparison.folder, error);
-    if (error || folder.parent_path() != v2 || !std::filesystem::exists(folder / "context.json", error)) {
-        return std::nullopt;
-    }
-    // Moved aside first, whole or not at all, then deleted: deleted where it
-    // is, file by file, a file open without leave to delete it (a details
-    // reader, a lookup, an antivirus) stopped it half-way, its context.json
-    // already gone, and what was left was listed by nothing and deletable by
-    // nothing. Moved, it is no comparison of v2's any more (none is listed
-    // two folders down); whatever of it cannot be deleted now is at the next
-    // delete.
-    //
-    // Each delete moves its folder under a name of its own: a leftover of the
-    // same comparison (one of its files still open then) does not block it,
-    // and a delete from vml-cli and one from the app at once do not take
-    // each other's .deleted folder away (#221's review). Only what is in it
-    // is cleared, never the folder itself, which another delete may be
-    // moving into.
+// The folder a delete moves comparisons into, under `v2` (its canonical path),
+// emptied of what deletes before left; none where it cannot be used.
+//
+// Each comparison moves there under a name of its own (delete_one): a
+// leftover of the same one (one of its files still open then) does not block
+// it, and a delete from vml-cli and one from the app at once do not take each
+// other's .deleted folder away (#221's review). Only what is in it is
+// cleared, never the folder itself, which another delete may be moving into.
+std::optional<std::filesystem::path> emptied_aside(const std::filesystem::path& v2) {
     const std::filesystem::path aside = v2 / ".deleted";
     // Only a folder of v2's own, or none yet: were it a link (a junction or
     // symlink someone made), clearing it would empty the folder it points to,
-    // and the comparison would be moved there.
+    // and the comparisons would be moved there.
     std::error_code ignored;
-    const std::filesystem::file_type aside_type = std::filesystem::symlink_status(aside, ignored).type();
-    if (aside_type != std::filesystem::file_type::directory && aside_type != std::filesystem::file_type::not_found) {
+    const std::filesystem::file_type type = std::filesystem::symlink_status(aside, ignored).type();
+    if (type != std::filesystem::file_type::directory && type != std::filesystem::file_type::not_found) {
         return std::nullopt;
     }
     ignored.clear();
     std::filesystem::directory_iterator left(aside, ignored);
     for (; !ignored && left != std::filesystem::directory_iterator(); left.increment(ignored)) {
         std::error_code still_open;
-        std::filesystem::remove_all(left->path(), still_open);  // what deletes before left
+        std::filesystem::remove_all(left->path(), still_open);
     }
-    ignored.clear();
-    std::filesystem::create_directories(aside, error);
+    std::error_code error;
+    std::filesystem::create_directory(aside, error);  // never v2 too: one that went away is not made empty
+    return error ? std::nullopt : std::optional(aside);
+}
+
+// delete_saved_comparison's work, the index left to the caller, with `v2`'s
+// canonical path and its `aside` (emptied_aside): whether it deleted it.
+//
+// Moved aside first, whole or not at all, then deleted: deleted where it is,
+// file by file, a file open without leave to delete it (a details reader, a
+// lookup, an antivirus) stopped it half-way, its context.json already gone,
+// and what was left was listed by nothing and deletable by nothing. Moved, it
+// is no comparison of v2's any more (none is listed two folders down);
+// whatever of it cannot be deleted now is at the next delete.
+bool delete_one(const std::filesystem::path& v2, const std::filesystem::path& aside,
+                const SavedComparison& comparison) {
+    // Only a comparison's own folder, directly under v2: never more.
+    std::error_code error;
+    const std::filesystem::path folder = std::filesystem::weakly_canonical(comparison.folder, error);
+    if (error || folder.parent_path() != v2 || !std::filesystem::exists(folder / "context.json", error)) {
+        return false;
+    }
     std::random_device random;
     const std::filesystem::path moved =
         aside / platform::path_from_text(platform::path_text(folder.filename()) + "." + std::to_string(random()));
-    if (!error) {
-        std::filesystem::rename(folder, moved, error);
-    }
+    std::filesystem::rename(folder, moved, error);
     if (error) {
-        return std::nullopt;  // refused (one of its files in use): nothing of it deleted
+        return false;  // refused (one of its files in use): nothing of it deleted
     }
     saved_comparison_deleted(folder);  // gone from v2: the kept listing reads it again
-    std::filesystem::remove_all(moved, ignored);
-    return folder;
+    std::filesystem::remove_all(moved, error);
+    return true;
+}
+
+// Whether the comparison in `folder` is no longer there, deleted by another
+// VideoMetricsLab, say: only where `base`'s v2 folder still answers. On a
+// share or drive that went away everything reads as not found.
+bool gone_already(const std::filesystem::path& base, const std::filesystem::path& folder) {
+    std::error_code error;
+    const bool there = std::filesystem::exists(folder / "context.json", error);
+    return !there && !error && std::filesystem::is_directory(base / cache_parts::format_folder, error);
 }
 
 }  // namespace
@@ -586,11 +598,35 @@ std::vector<bool> delete_saved_comparisons(const std::filesystem::path& base,
         }
     }
     const saved_index::Change change(std::move(folders));
-    std::vector<bool> gone;
-    for (const SavedComparison& comparison : comparisons) {
-        gone.push_back(delete_one(base, comparison).has_value());
+    std::vector<bool> gone(comparisons.size(), false);
+    // Those refused tried once more after the rest: Windows moves no folder
+    // while any file in it is open, even for the moment an antivirus or the
+    // search index reads it.
+    for (int attempt = 0; attempt < 2 && std::find(gone.begin(), gone.end(), false) != gone.end(); ++attempt) {
+        std::error_code error;
+        const std::filesystem::path v2 = std::filesystem::weakly_canonical(base / cache_parts::format_folder, error);
+        const std::optional<std::filesystem::path> aside = error ? std::nullopt : emptied_aside(v2);
+        if (!aside) {
+            continue;
+        }
+        for (std::size_t i = 0; i < comparisons.size(); ++i) {
+            gone[i] = gone[i] || delete_one(v2, *aside, comparisons[i]);
+        }
     }
     return gone;
+}
+
+ClearedResults delete_and_count(const std::filesystem::path& base, const std::vector<SavedComparison>& comparisons) {
+    const std::vector<bool> gone = delete_saved_comparisons(base, comparisons);
+    ClearedResults cleared;
+    for (std::size_t i = 0; i < comparisons.size(); ++i) {
+        if (gone[i]) {
+            ++cleared.removed;
+        } else if (!gone_already(base, comparisons[i].folder)) {
+            cleared.failed.push_back(comparisons[i].folder);
+        }
+    }
+    return cleared;
 }
 
 }  // namespace vml

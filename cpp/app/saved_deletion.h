@@ -38,6 +38,9 @@ SavedDeletion saved_deletion(const std::vector<SavedComparison>& comparisons, co
 // The question, its first button deleting.
 Message saved_deletion_message(const SavedDeletion& deletion);
 
+// What a deletion says of the `count` saved results it could not delete.
+QString not_deleted_text(int count);
+
 // A size as Saved Results says it ("512 KB", "212.4 MB"), and a date in the
 // system's short format.
 QString saved_size_text(std::uintmax_t bytes);

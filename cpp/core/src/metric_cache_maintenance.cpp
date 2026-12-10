@@ -22,6 +22,7 @@
 #include "vml/python_json.h"
 #include "vml/result_json.h"
 #include "vml/saved_index.h"
+#include "vml/saved_results.h"
 namespace vml {
 
 using namespace cache_parts;
@@ -140,7 +141,9 @@ namespace {
 // Deletes the bitrate saved beside the scores (bitrate_store.h), but that of
 // the files of the comparisons in `kept` (by their identity.json's sampled
 // hashes). The rest is read again from a file still there; a kept
-// comparison's graphs have nothing else to draw it from (issue #134).
+// comparison whose file is gone has nothing else to draw its bitrate from
+// (issue #134). None is deleted where the hashes of a kept one cannot be
+// read now (its identity.json held open).
 void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<std::filesystem::path>& kept) {
     const std::filesystem::path folder = bitrate_store_folder(base);
     std::error_code error;
@@ -150,6 +153,11 @@ void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<st
     }
     std::set<std::string> wanted;
     for (const std::filesystem::path& comparison : kept) {
+        bool unread = false;
+        (void)read_json(comparison / "identity.json", unread);
+        if (unread) {
+            return;
+        }
         for (const bool reference : {true, false}) {
             if (std::string hash = saved_content_hash(comparison, reference); !hash.empty()) {
                 wanted.insert(std::move(hash));
@@ -172,33 +180,45 @@ void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<st
 }  // namespace
 
 ClearedResults clear_saved_results(const std::filesystem::path& base) {
+    std::vector<SavedComparison> comparisons;
+    // What is no comparison: a folder half-written, or left by a delete cut
+    // short. No list shows it and nothing else deletes it.
+    std::vector<std::filesystem::path> strays;
+    std::vector<std::filesystem::path> stray_rows;  // those the index may have a row of: never .deleted
     const std::filesystem::path root = base / format_folder;
-    ClearedResults cleared;
     std::error_code error;
-    clear_saved_bitrate(base, {});
-    if (!std::filesystem::exists(root, error)) {
-        return cleared;
-    }
-    int comparisons = 0;
-    std::vector<std::filesystem::path> removing;
     // increment(error), not a range-for: its ++ throws if reading fails.
     for (std::filesystem::directory_iterator entry(root, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
-        // What is no comparison (a folder half-written, or left by a delete
-        // cut short) goes too: no list shows it, nothing else deletes it.
+        const std::filesystem::path& path = entry->path();
         std::error_code ignored;
-        comparisons += std::filesystem::is_regular_file(entry->path() / "context.json", ignored) ? 1 : 0;
-        if (!platform::path_text(entry->path().filename()).starts_with('.')) {  // .deleted: never a row
-            removing.push_back(entry->path());
+        if (std::filesystem::is_regular_file(path / "context.json", ignored)) {
+            comparisons.emplace_back().folder = path;
+            continue;
+        }
+        strays.push_back(path);
+        if (!platform::path_text(path.filename()).starts_with('.')) {
+            stray_rows.push_back(path);
         }
     }
-    // The index marked before and told after, as Delete does: one cut short
-    // (a file held open, the process ended) left the rows of folders it had
-    // half-removed, listed and undeletable.
-    const saved_index::Change change(std::move(removing));
-    std::filesystem::remove_all(root, error);
+    // Cut short, the listing misses comparisons that stay (not where there
+    // is no v2 at all: nothing is saved).
+    std::error_code ignored;
+    const bool all_listed =
+        !error || std::filesystem::symlink_status(root, ignored).type() == std::filesystem::file_type::not_found;
+    // The strays first: a .deleted that is no folder would stop every
+    // comparison's delete, which moves it there.
+    {
+        const saved_index::Change change(std::move(stray_rows));
+        for (const std::filesystem::path& stray : strays) {
+            std::filesystem::remove_all(stray, ignored);
+        }
+    }
+    ClearedResults cleared = delete_and_count(base, comparisons);
     recorded_forgotten(base);
-    cleared.removed = error ? 0 : comparisons;
+    if (all_listed) {
+        clear_saved_bitrate(base, cleared.failed);
+    }
     return cleared;
 }
 

@@ -30,7 +30,12 @@
 
 #include <gtest/gtest.h>
 
+#ifdef _WIN32
+#include <share.h>
+#endif
+
 #include <algorithm>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <string>
@@ -218,6 +223,22 @@ TEST(SettingsPanel, DeleteSaysWhatItDeletesAndDeletesIt) {
     panel.wait_for_count();
     EXPECT_EQ(panel.delete_preview->text(), "Deleted 1 saved result.");
     EXPECT_TRUE(panel.delete_preview->styleSheet().contains("font-weight: 700"));  // at first; then it fades to muted
+#ifdef _WIN32
+    // One of the other's files held open, all of them to be deleted: it stays, and the line says so.
+    const std::filesystem::path context = saved["new"] / "context.json";
+    std::FILE* held = _wfsopen(context.c_str(), L"rb", _SH_DENYNO);
+    ASSERT_NE(held, nullptr);
+    panel.delete_scope->setCurrentIndex(panel.delete_scope->findData("all"));
+    idle.clear();
+    panel.delete_button->click();
+    panel.wait_for_deletion_count();
+    EXPECT_TRUE(idle.count() > 0 || idle.wait(30000));
+    QCoreApplication::processEvents();
+    std::fclose(held);
+    panel.wait_for_count();
+    EXPECT_EQ(panel.delete_preview->text(), "1 saved result could not be deleted: one of its files may be open.");
+    EXPECT_TRUE(std::filesystem::exists(context));
+#endif
 }
 
 // Settings is in sub-tabs: General, Shortcuts, Appearance, Metrics, Weak
