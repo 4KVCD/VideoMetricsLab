@@ -17,8 +17,10 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
+#include "bitstream.h"
 #include "packet_reader.h"
 #include "reference.h"
 #include "test_scopes.h"
@@ -43,6 +45,45 @@ public:
     explicit SoftwareDecode(const std::string& value)
         : test::ScopedVariable(std::string(software_decode_variable), value) {}
 };
+
+// The units of a damaged or cut packet: one counts when two of its bytes are left before the zeros that end it. Read by
+// the two bytes after its start code alone, the zeros of the next start code would be a VVC slice of type 0.
+TEST(Bitstream, AUnitIsReadOnlyWhereTwoBytesOfItAreLeft) {
+    using namespace bitstream;
+    struct Case {
+        std::vector<std::uint8_t> packet;
+        std::vector<std::pair<std::size_t, int>> units;  // where each one's header is, and its type
+        std::size_t last_size;                           // of the last one, without the zeros after it
+    };
+    constexpr std::uint8_t cra = 9 << 3 | 1;
+    const std::vector<Case> cases{
+        {{}, {}, 0},
+        {{0, 0, 1}, {}, 0},
+        {{0, 0, 1, 0}, {}, 0},
+        {{0, 0, 1, 0, cra}, {{3, 9}}, 2},
+        {{0xFF, 0, 0, 0, 1, 0, cra, 0x80, 0, 0}, {{5, 9}}, 3},
+        {{0, 0, 1, 0, cra, 0, 0, 1, 1, cra, 5}, {{3, 9}, {8, 9}}, 3},
+        {{0, 0, 1, 0, 0, 1, 0, cra}, {{6, 9}}, 2},           // a start code right after another
+        {{0, 0, 1, 0, 0, 0, 1, 0, cra, 5}, {{7, 9}}, 3},     // a 4-byte one
+        {{0, 0, 1, 7, 0, 0, 1, 0, cra}, {{7, 9}}, 2},        // one byte, then the next
+        {{0, 0, 1, 0, cra, 0, 0, 1, 0, 0, 0}, {{3, 9}}, 2},  // only zeros to the end
+        {{0, 0, 1, 0, 0, 5}, {{3, 0}}, 3},
+    };
+    for (const Case& one : cases) {
+        std::vector<std::pair<std::size_t, int>> units;
+        std::size_t size = 0;
+        for_each_nal_unit(one.packet, NalCodec::vvc, [&](const NalUnit& unit) {
+            units.emplace_back(unit.at, unit.type);
+            size = unit_bytes(one.packet, unit).size();
+            return true;
+        });
+        EXPECT_EQ(units, one.units) << ::testing::PrintToString(one.packet);
+        EXPECT_EQ(size, one.last_size) << ::testing::PrintToString(one.packet);
+    }
+    int seen = 0;
+    for_each_nal_unit(cases[5].packet, NalCodec::vvc, [&](const NalUnit&) { return ++seen < 1; });
+    EXPECT_EQ(seen, 1);  // no more once told to stop
+}
 
 // vml-cli inspect's keyframe kinds, by each codec's NAL types: the first slice's, past parameter sets and SEI.
 TEST(GpuFrames, KeyframesAreToldByTheirCodecsNalTypes) {
@@ -384,6 +425,23 @@ TEST(GpuFrames, FindsTheConfigurationTheFilterInserted) {
     // Not where the checksum differs (the stream's own, newer parameter sets),
     // nor in a packet whose first slice is another picture's.
     EXPECT_FALSE(find_inserted_configuration(packet, "hevc", configuration.size(), adler32(configuration) + 1));
+    // A start code with nothing after it ends the copy too: the copy would stay in otherwise.
+    std::vector<std::uint8_t> then_nothing = configuration;
+    append(then_nothing, std::vector<std::uint8_t>{0, 0, 1});
+    append(then_nothing, cra);
+    const auto before_nothing =
+        find_inserted_configuration(then_nothing, "hevc", configuration.size(), adler32(configuration));
+    ASSERT_TRUE(before_nothing);
+    EXPECT_EQ(before_nothing->second, configuration.size());
+    // So does one after a copy whose last byte is a zero.
+    std::vector<std::uint8_t> ends_in_zero = configuration;
+    ends_in_zero.push_back(0);
+    const std::uint32_t its_adler = adler32(ends_in_zero);
+    const std::size_t its_size = ends_in_zero.size();
+    append(ends_in_zero, cra);
+    const auto after_zero = find_inserted_configuration(ends_in_zero, "hevc", its_size, its_adler);
+    ASSERT_TRUE(after_zero);
+    EXPECT_EQ(after_zero->second, its_size);
     std::vector<std::uint8_t> no_irap = configuration;
     append(no_irap, trailing);
     EXPECT_FALSE(find_inserted_configuration(no_irap, "hevc", configuration.size(), adler32(configuration)));

@@ -11,6 +11,7 @@
 #include "vml/append.h"
 #include "vml/platform/system.h"
 
+#include "bitstream.h"
 #include "matroska_ebml.h"
 
 namespace vml::av2 {
@@ -29,18 +30,7 @@ std::uint32_t le32(const std::uint8_t* bytes) {
     return bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (static_cast<std::uint32_t>(bytes[3]) << 24);
 }
 
-// A LEB128 number at `bytes` (at most 8 bytes of it, as AV2 allows): its
-// value and its length, or nothing where it runs past `size` or is too long.
-std::optional<std::pair<std::uint64_t, std::size_t>> leb128(const std::uint8_t* bytes, std::size_t size) {
-    std::uint64_t value = 0;
-    for (std::size_t i = 0; i < size && i < 8; i++) {
-        value |= static_cast<std::uint64_t>(bytes[i] & 0x7f) << (7 * i);
-        if (!(bytes[i] & 0x80)) {
-            return std::pair{value, i + 1};
-        }
-    }
-    return std::nullopt;
-}
+using bitstream::leb128;
 
 ObuType type_of(std::uint8_t header) { return static_cast<ObuType>((header >> 2) & 0x1f); }
 
@@ -157,7 +147,7 @@ template <typename Visit>
 void each_obu(std::span<const std::uint8_t> unit, Visit&& visit) {
     std::size_t at = 0;
     while (at < unit.size()) {
-        const auto size = leb128(unit.data() + at, unit.size() - at);
+        const auto size = leb128(unit.subspan(at));
         if (!size || size->first == 0 || size->first > unit.size() - at - size->second) {
             return;
         }
@@ -365,7 +355,7 @@ std::optional<Container> container_of(const std::filesystem::path& path) {
     // OBU of its header alone (and its extension byte, where its flag is
     // set), then the sequence header: a raw YUV file can start with any one
     // byte of that, hardly with all of it.
-    const auto delimiter = leb128(start.data(), got);
+    const auto delimiter = leb128(std::span(start).first(got));
     if (!delimiter || delimiter->second >= got) {
         return std::nullopt;
     }
@@ -375,7 +365,7 @@ std::optional<Container> container_of(const std::filesystem::path& path) {
     if (type_of(header) != ObuType::temporal_delimiter || delimiter->first != header_bytes || next >= got) {
         return std::nullopt;
     }
-    const auto sequence = leb128(start.data() + next, got - next);
+    const auto sequence = leb128(std::span(start).first(got).subspan(next));
     if (sequence && sequence->first > 0 && next + sequence->second < got &&
         type_of(start[next + sequence->second]) == ObuType::sequence_header) {
         return Container::section5;
@@ -444,7 +434,7 @@ namespace {
 std::size_t unit_end(const std::vector<std::uint8_t>& bytes, std::size_t from) {
     std::size_t at = from;
     while (at < bytes.size()) {
-        const auto size = leb128(bytes.data() + at, bytes.size() - at);
+        const auto size = leb128(std::span(bytes).subspan(at));
         if (!size || size->first == 0 || size->first > bytes.size() - at - size->second) {
             return bytes.size();  // damaged: the rest is one unit
         }
@@ -503,7 +493,7 @@ bool Reader::read_payload(std::uint64_t size, std::vector<std::uint8_t>& into) {
                 break;
             }
         }
-        const auto obu_size = leb128(field.data(), length);
+        const auto obu_size = leb128(std::span(field).first(length));
         const std::int64_t payload = position(file_);
         if (!obu_size || obu_size->first == 0 || payload + static_cast<std::int64_t>(obu_size->first) > end) {
             break;
@@ -671,7 +661,7 @@ bool Reader::read_obu(std::vector<std::uint8_t>& obu) {
             break;
         }
     }
-    const auto size = leb128(obu.data(), obu.size());
+    const auto size = leb128(obu);
     if (!size || size->first == 0 || size->first > largest_unit) {
         return false;
     }
@@ -709,7 +699,7 @@ std::optional<TemporalUnit> Reader::next_section5() {
             ended_ = true;
             break;
         }
-        const std::size_t header = leb128(obu.data(), obu.size())->second;
+        const std::size_t header = leb128(obu)->second;
         if (type_of(obu[header]) == ObuType::temporal_delimiter) {
             pending_ = std::move(obu);
             pending_offset_ = at;

@@ -72,14 +72,6 @@ bool reads_from_a_byte(const VideoInfo& info) {
 // file's end.
 using ByteRange = std::pair<std::uintmax_t, std::uintmax_t>;
 
-// Whether an HEVC unit that holds no picture ends the access unit before it
-// rather than starting the next (H.265 7.4.2.4.4): end of sequence or of
-// bitstream, filler data, suffix SEI, and the reserved and unspecified types
-// allowed only after a picture's slices (Dolby Vision's 62 and 63 among them).
-bool ends_access_unit(int type) {
-    return (type >= 36 && type <= 38) || type == 40 || (type >= 45 && type <= 47) || type >= 56;
-}
-
 // One unit of an HEVC stream: where its start code begins in the file, its
 // type and layer, and for a slice, whether it is its picture's first.
 struct HevcUnit {
@@ -172,7 +164,7 @@ std::optional<std::uintmax_t> hevc_random_access(const std::filesystem::path& pa
                 return false;
             }
             access_unit.reset();
-        } else if (ends_access_unit(unit.type)) {
+        } else if (!hevc_unit::starts_access_unit(unit.type)) {
             access_unit.reset();
         } else if (!access_unit) {
             access_unit = unit.position;

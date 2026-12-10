@@ -12,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "bitstream.h"
 #include "decode_plan_parts.h"
 #include "vml/annex_b.h"
 #include "vml/append.h"
@@ -19,7 +20,6 @@
 #include "vml/decode_errors.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/ffprobe.h"
-#include "vml/hevc.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"
 
@@ -39,21 +39,21 @@ bool is_annex_b(const std::vector<unsigned char>& extradata) {
 // Whether an H.264, HEVC or VVC packet in Annex B form holds both an SPS and
 // a PPS.
 bool has_parameter_sets(std::string_view codec, const std::vector<std::uint8_t>& packet) {
-    const auto [sps_type, pps_type] = codec == "h264" ? std::pair{7, 8} : codec == "hevc" ? std::pair{33, 34}
-                                                                                          : std::pair{15, 16};
+    using namespace bitstream;
+    const std::optional<NalCodec> units = nal_codec(codec);
+    if (!units) {
+        return false;
+    }
+    const auto [sps_type, pps_type] = *units == NalCodec::h264   ? std::pair{h264_unit::sps, h264_unit::pps}
+                                      : *units == NalCodec::hevc ? std::pair{hevc_unit::sps, hevc_unit::pps}
+                                                                 : std::pair{vvc_unit::sps, vvc_unit::pps};
     bool sps = false;
     bool pps = false;
-    // Each unit starts after a 00 00 01 start code (a 4-byte one ends the same way).
-    for (std::size_t at = 0; at + 4 < packet.size(); ++at) {
-        if (packet[at] == 0 && packet[at + 1] == 0 && packet[at + 2] == 1) {
-            const int type = codec == "h264"   ? packet[at + 3] & 0x1F
-                             : codec == "hevc" ? hevc_unit::type_of(packet[at + 3])
-                                               : packet[at + 4] >> 3;
-            sps = sps || type == sps_type;
-            pps = pps || type == pps_type;
-            at += 2;
-        }
-    }
+    for_each_nal_unit(packet, *units, [&](const NalUnit& unit) {
+        sps = sps || unit.type == sps_type;
+        pps = pps || unit.type == pps_type;
+        return !(sps && pps);
+    });
     return sps && pps;
 }
 

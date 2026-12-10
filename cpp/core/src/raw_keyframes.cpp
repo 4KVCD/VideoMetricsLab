@@ -6,10 +6,9 @@
 #include <string>
 #include <utility>
 
-#include "vml/gpu_frames.h"
-#include "vml/hevc.h"
+#include "bitstream.h"
+#include "vml/annex_b.h"
 #include "vml/platform/system.h"
-#include "vml/vvc.h"
 
 namespace vml {
 
@@ -20,28 +19,30 @@ namespace {
 // disk).
 constexpr std::size_t block_size = 4 << 20;
 
-// A start code (00 00 01), then the NAL header (two bytes in VVC and HEVC)
-// and the first byte of the payload: what is read of each NAL unit.
-constexpr std::size_t nal_bytes_read = 6;
+// What is read of each NAL unit after its start code: its header (two bytes
+// in VVC and HEVC) and the first byte of its payload.
+constexpr std::size_t unit_bytes_read = 3;
+// The most a block leaves to be read again with the next: fewer bytes than a
+// start code and those.
+constexpr std::size_t most_carried = 3 + unit_bytes_read;
 
 enum class Kind { keyframe, rasl, radl, other };
 
 Kind vvc_kind(int type) {
-    // VVC's NAL unit types (H.266 table 5): RADL 2, RASL 3, IDR_W_RADL 7,
-    // IDR_N_LP 8, CRA 9.
-    if (type == 7 || type == 8 || type == 9) {
+    // Not a GDR picture: it is no place to start at.
+    if (type >= vvc_unit::idr_w_radl && type <= vvc_unit::cra) {
         return Kind::keyframe;
     }
-    return type == 3 ? Kind::rasl : type == 2 ? Kind::radl : Kind::other;
+    return type == vvc_unit::rasl ? Kind::rasl : type == vvc_unit::radl ? Kind::radl : Kind::other;
 }
 
 Kind hevc_kind(int type) {
-    // HEVC's (H.265 table 7-1): RADL 6-7, RASL 8-9, IRAP 16-23 (BLA, IDR, CRA
-    // and two reserved IRAP types).
-    if (type >= 16 && type <= 23) {
+    if (type >= hevc_unit::first_random_access && type <= hevc_unit::last_random_access) {
         return Kind::keyframe;
     }
-    return type == 8 || type == 9 ? Kind::rasl : type == 6 || type == 7 ? Kind::radl : Kind::other;
+    return type == hevc_unit::rasl_n || type == hevc_unit::rasl_r   ? Kind::rasl
+           : type == hevc_unit::radl_n || type == hevc_unit::radl_r ? Kind::radl
+                                                                    : Kind::other;
 }
 
 }  // namespace
@@ -50,7 +51,7 @@ RawKeyframes::RawKeyframes(std::filesystem::path path, RawCodec codec)
     : path_(std::move(path)), codec_(codec) {}
 
 void RawKeyframes::scan(const std::uint8_t* bytes, std::size_t size) {
-    buffer_.resize(nal_bytes_read + block_size);
+    buffer_.resize(most_carried + block_size);
     while (size > 0) {
         const std::size_t piece = std::min(size, block_size);
         std::memcpy(buffer_.data() + carried_, bytes, piece);
@@ -71,31 +72,22 @@ bool RawKeyframes::read_block(std::FILE* file) {
 }
 
 void RawKeyframes::scan_buffer(std::size_t added) {
-    const std::uint8_t* bytes = buffer_.data();
-    const std::size_t size = carried_ + added;
+    const bitstream::Bytes bytes(buffer_.data(), carried_ + added);
     const std::int64_t base = scanned_to_ - static_cast<std::int64_t>(carried_);
-    // Annex B's start code search, a byte in three looked at where none is
-    // near: a third byte above 1 rules out a start code at any of the three
-    // places that would need it to be 00 or 01; a nonzero second byte, at the
-    // first two.
-    std::size_t at = 0;
-    while (at + nal_bytes_read <= size) {
-        if (bytes[at + 2] > 1) {
-            at += 3;
-        } else if (bytes[at + 1] != 0) {
-            at += 2;
-        } else if (bytes[at] != 0 || bytes[at + 2] != 1) {
-            at += 1;
-        } else {
-            on_header(base + static_cast<std::int64_t>(at), bytes + at + 3, bytes[at + 5]);
-            at += 3;
+    bitstream::StartCode code = bitstream::find_start_code(bytes, 0, unit_bytes_read);
+    for (; code.found; code = bitstream::find_start_code(bytes, code.at + 3, unit_bytes_read)) {
+        const std::uint8_t* unit = bytes.data() + code.at + 3;
+        // A header's second byte is never 0 (nuh_temporal_id_plus1): here it is the next start code's, after an
+        // empty unit in a damaged file, and would count as a slice (VVC's type 0).
+        if (unit[1] != 0) {
+            on_header(base + static_cast<std::int64_t>(code.at), unit, unit[2]);
         }
     }
     scanned_to_ += static_cast<std::int64_t>(added);
     // Where the search stopped, a start code may straddle this block and the
     // next: the bytes from there go first in the next.
-    carried_ = size - at;
-    std::memmove(buffer_.data(), bytes + at, carried_);
+    carried_ = bytes.size() - code.at;
+    std::memmove(buffer_.data(), bytes.data() + code.at, carried_);
 }
 
 void RawKeyframes::add_packet(std::int64_t offset, const std::uint8_t* packet, std::size_t size, int length_size) {
@@ -126,41 +118,37 @@ void RawKeyframes::on_header(std::int64_t offset, const std::uint8_t* header, st
 
 void RawKeyframes::on_nal(std::int64_t offset, int type, std::uint8_t first_payload_byte) {
     if (codec_ == RawCodec::vvc) {
-        if (type == 19) {  // a picture header: a picture starts, its type comes with its first slice
+        if (type == vvc_unit::picture_header) {  // a picture header: a picture starts, its type comes with its first slice
             unit_ = unit_.value_or(offset);
             picture_header_ = true;
             return;
         }
-        if (type <= 11) {  // a slice: a picture starts where it has the picture header in it
+        if (type <= vvc_unit::last_picture) {  // a slice: a picture starts where it has the picture header in it
             if (picture_header_ || (first_payload_byte & 0x80) != 0) {
                 on_picture(unit_.value_or(offset), type);
             }
             return;
         }
-        if (type == 21 || type == 22) {  // end of sequence, end of bitstream
+        if (type == vvc_unit::end_of_sequence || type == vvc_unit::end_of_bitstream) {
             after_end_of_sequence_ = true;
             return;
         }
-        // What comes before a picture in its access unit: OPI, DCI, VPS,
-        // SPS, PPS, prefix APS, the delimiter and prefix SEI.
-        if ((type >= 12 && type <= 17) || type == 20 || type == 23) {
+        if (vvc_unit::starts_access_unit(type)) {
             unit_ = unit_.value_or(offset);
         }
         return;
     }
-    if (type <= 31) {  // a slice segment: the first of its picture starts it
+    if (type <= hevc_unit::last_picture) {  // a slice segment: the first of its picture starts it
         if ((first_payload_byte & 0x80) != 0) {
             on_picture(unit_.value_or(offset), type);
         }
         return;
     }
-    if (type == 36 || type == 37) {  // end of sequence, end of bitstream
+    if (type == hevc_unit::end_of_sequence || type == hevc_unit::end_of_bitstream) {
         after_end_of_sequence_ = true;
         return;
     }
-    // VPS, SPS, PPS, the delimiter, prefix SEI and the types that may start
-    // an access unit (H.265 7.4.2.4.4).
-    if ((type >= 32 && type <= 35) || type == 39 || (type >= 41 && type <= 44) || (type >= 48 && type <= 55)) {
+    if (hevc_unit::starts_access_unit(type)) {
         unit_ = unit_.value_or(offset);
     }
 }
@@ -177,7 +165,8 @@ void RawKeyframes::on_picture(std::int64_t offset, int type) {
         // Where a decoder drops the RASL pictures even from the start (the
         // standards' NoRaslOutputFlag): the pictures they refer to before
         // the keyframe are not there to decode them.
-        const bool hevc_bla = codec_ == RawCodec::hevc && type >= 16 && type <= 18;
+        const bool hevc_bla = codec_ == RawCodec::hevc && type >= hevc_unit::first_random_access &&
+                              type < hevc_unit::first_idr;
         open_drops_rasl_ = !seen_keyframe_ || after_end_of_sequence_ || hevc_bla;
         after_end_of_sequence_ = false;
         seen_keyframe_ = true;
@@ -226,7 +215,7 @@ std::optional<RawKeyframe> RawKeyframes::start_for(std::int64_t frame, const std
             return std::nullopt;
         }
         std::setvbuf(file.get(), nullptr, _IONBF, 0);
-        buffer_.resize(nal_bytes_read + block_size);
+        buffer_.resize(most_carried + block_size);
         bool stopped = false;
         while (usable_ && !known()) {
             if (stop()) {
@@ -260,14 +249,11 @@ void H264Keyframes::add_packet(std::int64_t offset, std::int64_t time, const std
     // Whether it holds a slice (a picture), and an IDR one.
     bool slice = false;
     bool idr = false;
-    for (std::size_t at = 0; at + 3 < annex_b.size(); ++at) {
-        if (annex_b[at] == 0 && annex_b[at + 1] == 0 && annex_b[at + 2] == 1) {
-            const int type = annex_b[at + 3] & 0x1f;
-            slice = slice || type == 1 || type == 5;
-            idr = idr || type == 5;
-            at += 2;
-        }
-    }
+    bitstream::for_each_nal_unit(annex_b, bitstream::NalCodec::h264, [&](const bitstream::NalUnit& unit) {
+        idr = unit.type == h264_unit::idr_slice;
+        slice = slice || idr || unit.type == h264_unit::slice;
+        return !idr;
+    });
     if (!slice) {
         return;
     }

@@ -13,46 +13,60 @@
 
 #include <miniz.h>
 
+#include "bitstream.h"
 #include "vml/decode_errors.h"
-#include "vml/hevc.h"
-#include "vml/vvc.h"
 
 namespace vml {
+
+using namespace bitstream;
+
+namespace {
+
+// Whether a start code begins at `at`: a 4-byte one (00 00 00 01), or a 3-byte one that is not the rest of such.
+bool start_code_begins(Bytes packet, std::size_t at) {
+    const StartCode code = find_start_code(packet.first(std::min(packet.size(), at + 4)), at, 0);
+    return code.found && (code.at == at + 1 || at == 0 || packet[at - 1] != 0);
+}
+
+}  // namespace
 
 std::optional<std::pair<std::size_t, std::size_t>> find_inserted_configuration(const std::vector<std::uint8_t>& packet,
                                                                                std::string_view codec,
                                                                                std::size_t size, std::uint32_t adler) {
-    constexpr int vvc_first_irap = 7, vvc_last_irap = 11;  // IDR_W_RADL to RSV_IRAP_11, as the filters count them
+    const std::optional<NalCodec> kind = nal_codec(codec);
+    if (kind != NalCodec::hevc && kind != NalCodec::vvc) {
+        return std::nullopt;
+    }
+    const bool vvc = *kind == NalCodec::vvc;
+    // The random access pictures as the filters count them
+    const int first_irap = vvc ? vvc_unit::idr_w_radl : hevc_unit::first_random_access;
+    const int last_irap = vvc ? vvc_unit::last_random_access : hevc_unit::last_random_access;
     // Where each unit starts, its start code included: the filters write 4-byte ones (00 00 00 01), the copy's
     // included; a packet passed through as it was may have 3-byte ones.
     std::vector<std::size_t> units;
     std::optional<std::size_t> irap;
-    for (std::size_t at = 0; at + 4 < packet.size(); ++at) {
-        if (packet[at] != 0 || packet[at + 1] != 0 || packet[at + 2] != 1) {
-            continue;
-        }
-        const std::size_t start = at > 0 && packet[at - 1] == 0 ? at - 1 : at;
-        const int type = codec == "vvc" ? vvc_unit::type_of(packet[at + 4]) : hevc_unit::type_of(packet[at + 3]);
-        if (codec == "vvc" ? type >= vvc_first_irap && type <= vvc_last_irap
-                           : type >= hevc_unit::first_random_access && type <= hevc_unit::last_random_access) {
+    for_each_nal_unit(packet, *kind, [&](const NalUnit& unit) {
+        const std::size_t code = unit.at - 3;
+        const std::size_t start = code > 0 && packet[code - 1] == 0 ? code - 1 : code;
+        if (unit.type >= first_irap && unit.type <= last_irap) {
             irap = start;
-            break;
+            return false;
         }
         // Any other picture's slice: no copy, and the rest of a large packet is not read. (A VVC picture whose
         // subpictures mix types is taken by its first slice.)
-        if (type <= (codec == "vvc" ? vvc_unit::last_picture : hevc_unit::last_picture)) {
-            return std::nullopt;
+        if (is_slice(*kind, unit.type)) {
+            return false;
         }
         units.push_back(start);
-        at += 2;
-    }
+        return true;
+    });
     if (!irap || size == 0) {
         return std::nullopt;  // the filters add it only before a random access picture's slices
     }
     for (const std::size_t start : units) {
         const std::size_t end = start + size;
-        // A run of whole units: the copy ends where a unit starts.
-        if (end > *irap || (end != *irap && !std::binary_search(units.begin(), units.end(), end))) {
+        // A run of whole units: the copy ends where another start code begins.
+        if (end > *irap || (end != *irap && !start_code_begins(packet, end))) {
             continue;
         }
         if (mz_adler32(0, packet.data() + start, size) == adler) {  // framecrc's, which starts from 0, not 1
@@ -67,7 +81,7 @@ LeadingPictures::Verdict LeadingPictures::take(const std::vector<std::uint8_t>& 
         return Verdict::feed;  // past the leading pictures: nothing more is read of the packets
     }
     if (vvc_) {
-        const std::optional<int> picture = vvc_picture(packet);
+        const std::optional<int> picture = base_layer_picture(packet, NalCodec::vvc);
         if (!picture) {
             return Verdict::feed;  // no picture in it: nothing to decide yet
         }
@@ -88,22 +102,17 @@ LeadingPictures::Verdict LeadingPictures::take(const std::vector<std::uint8_t>& 
     }
     // The packet's picture (its first slice on the base layer, after the
     // parameter sets, delimiter and SEI that may come first), and whether it
-    // carries parameter sets. Each unit follows a 00 00 01 start code.
+    // carries parameter sets.
     std::optional<int> picture;
     bool parameter_sets = false;
-    for (std::size_t at = 0; at + 4 < packet.size(); ++at) {
-        if (packet[at] != 0 || packet[at + 1] != 0 || packet[at + 2] != 1) {
-            continue;
-        }
-        const int type = hevc_unit::type_of(packet[at + 3]);
-        if (type >= hevc_unit::first_parameter_set && type <= hevc_unit::last_parameter_set) {
+    for_each_nal_unit(packet, NalCodec::hevc, [&](const NalUnit& unit) {
+        if (unit.type >= hevc_unit::first_parameter_set && unit.type <= hevc_unit::last_parameter_set) {
             parameter_sets = true;
-        } else if (type <= hevc_unit::last_picture && !picture &&
-                   hevc_unit::layer_of(packet[at + 3], packet[at + 4]) == 0) {
-            picture = type;
+        } else if (unit.type <= hevc_unit::last_picture && unit.layer == 0 && !picture) {
+            picture = unit.type;
         }
-        at += 2;
-    }
+        return true;
+    });
     if (!picture) {
         return Verdict::feed;  // no picture in it: nothing to decide yet
     }

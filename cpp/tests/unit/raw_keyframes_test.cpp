@@ -69,8 +69,26 @@ TEST(RawKeyframesTest, KeyframesAreNumberedAsADecoderStartingAtThemGivesFrames) 
     add_nal(vvc, RawCodec::vvc, 0);
     const std::vector<std::pair<std::int64_t, std::int64_t>> expected{{0, 0}, {second_unit, 8}, {third_unit, 11}};
     // Whole, and in pieces that split start codes and headers.
-    for (const std::size_t piece : {vvc.size(), std::size_t{1}, std::size_t{4}, std::size_t{7}}) {
+    for (const std::size_t piece : {vvc.size(), vvc.size() - 1, std::size_t{1}, std::size_t{4}, std::size_t{7}}) {
         EXPECT_EQ(keyframes_of(vvc, RawCodec::vvc, piece), expected) << "pieces of " << piece;
+    }
+    // Damaged: start codes with nothing or one byte before the next, after a picture header. No slice is there.
+    const std::vector<std::uint8_t> empty_units{0, 0, 1, 0, 0, 1, 0x40, 0, 0, 1, 0x40, 0, 0, 0, 1, 0, 0, 0};
+    const auto picture_header = static_cast<std::size_t>(third_unit) + 10;
+    Bytes damaged = vvc;
+    damaged.insert(damaged.begin() + static_cast<std::ptrdiff_t>(picture_header), empty_units.begin(),
+                   empty_units.end());
+    for (const std::size_t piece : {damaged.size(), std::size_t{5}}) {
+        EXPECT_EQ(keyframes_of(damaged, RawCodec::vvc, piece), expected) << "damaged, pieces of " << piece;
+    }
+    // A file too short for a start code and a header has none.
+    const Bytes idr{0, 0, 1, 0, 7 << 3 | 1, 0x80};
+    for (std::size_t size = 0; size <= idr.size(); ++size) {
+        const Bytes cut(idr.begin(), idr.begin() + static_cast<std::ptrdiff_t>(size));
+        RawKeyframes map("", RawCodec::vvc);
+        map.scan(cut.data(), cut.size());
+        map.finish();
+        EXPECT_EQ(map.keyframes().size(), size == idr.size() ? 1u : 0u) << size;
     }
 
     // HEVC: a stream starting at a CRA, whose RASL pictures no decoder shows,

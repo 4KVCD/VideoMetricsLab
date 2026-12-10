@@ -17,6 +17,7 @@
 #include <system_error>
 #include <tuple>
 
+#include "bitstream.h"
 #include "packet_reader.h"
 #include "vml/annex_b.h"
 #include "vml/app_log.h"
@@ -26,11 +27,9 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/grain_feed.h"
 #include "vml/frame_sync.h"
-#include "vml/hevc.h"
 #include "vml/number_format.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
-#include "vml/vvc.h"
 
 namespace vml {
 
@@ -292,24 +291,14 @@ bool opens_without_earlier_pictures(std::string_view codec, const std::vector<st
         return av1_opens_with_shown_key_frame(
             std::string_view(reinterpret_cast<const char*>(packet.data()), packet.size()));
     }
-    constexpr int vvc_first_idr = 7;
-    if (codec == "vvc") {
-        const std::optional<int> picture = vvc_picture(packet);
-        return picture && *picture >= vvc_first_idr && *picture <= vvc_unit::cra;
+    const std::optional<bitstream::NalCodec> units = bitstream::nal_codec(codec);
+    const std::optional<int> picture = units ? bitstream::base_layer_picture(packet, *units) : std::nullopt;
+    if (!picture) {
+        return false;
     }
-    for (std::size_t at = 0; at + 4 < packet.size(); ++at) {
-        if (packet[at] != 0 || packet[at + 1] != 0 || packet[at + 2] != 1) {
-            continue;
-        }
-        {
-            const int type = hevc_unit::type_of(packet[at + 3]);
-            if (type <= hevc_unit::last_picture && hevc_unit::layer_of(packet[at + 3], packet[at + 4]) == 0) {
-                return type >= hevc_unit::first_random_access && type <= hevc_unit::cra;
-            }
-        }
-        at += 2;
-    }
-    return false;
+    return *units == bitstream::NalCodec::vvc
+               ? *picture >= vvc_unit::idr_w_radl && *picture <= vvc_unit::cra
+               : *picture >= hevc_unit::first_random_access && *picture <= hevc_unit::cra;
 }
 
 // Where a seek aimed at `seconds` lands, if at or before the range on a picture that needs none before it: the
