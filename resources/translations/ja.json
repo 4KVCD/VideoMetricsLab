@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "参照動画に従う（解像度テストで、専用のファイルはありません）",
   "the same file": "同じファイル",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done} 件を書き換えました。{failed} 件は書き込めませんでした（使用中のファイル?）。",
+  "{count} left alone: a file at the new path changed since the preview.": "{count} 件はそのまま残しました（新しいパスのファイルがプレビュー後に変更されました）。",
+  "{count} left alone: a run saves its scores there.": "{count} 件はそのまま残しました（実行中の計算がここにスコアを保存します）。",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "そのパスには、スコアを付けたものとは別のファイルがあります (その後に置き換えられたか、書き直されました)。",

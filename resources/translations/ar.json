@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "يتبع المرجع (اختبار دقة، بلا ملف خاص به)",
   "the same file": "الملف نفسه",
   "{done} rewritten; {failed} could not be written (a file in use?).": "أُعيدت كتابة {done}؛ وتعذّرت كتابة {failed} (ملف قيد الاستخدام؟).",
+  "{count} left alone: a file at the new path changed since the preview.": "بلا تغيير: {count} (تغيّر ملف في المسار الجديد منذ المعاينة).",
+  "{count} left alone: a run saves its scores there.": "بلا تغيير: {count} (يحفظ تشغيل درجاته هناك).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "يوجد الآن في مساره ملف آخر غير الذي قُيِّم (استُبدل أو أُعيدت كتابته منذ ذلك الحين).",

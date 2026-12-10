@@ -4556,9 +4556,10 @@ TEST(MetricCache, RelocatedResultsFollowTheirFilesWhereTheyAreTheSame) {
     EXPECT_EQ(by_label.at("b.mp4")->reference.check, RelocationCheck::same_file);
     EXPECT_EQ(by_label.at("b.mp4")->test.check, RelocationCheck::different_file);
     EXPECT_FALSE(by_label.at("b.mp4")->verified());
-    const std::vector<bool> done = relocate_saved(plan);
+    const std::vector<RelocationResult> done = relocate_saved(plan);
     for (std::size_t i = 0; i < plan.size(); ++i) {
-        EXPECT_EQ(done[i], plan[i].label == "a.mp4") << plan[i].label;
+        EXPECT_EQ(done[i], plan[i].label == "a.mp4" ? RelocationResult::rewritten : RelocationResult::not_verified)
+            << plan[i].label;
     }
 
     for (const SavedComparison& listed : list_saved_comparisons(cache)) {
@@ -4613,9 +4614,10 @@ TEST(MetricCache, ARelocationWritesAbsolutePathsOfTheFilesItChecked) {
         EXPECT_TRUE(planned.test.to.is_absolute()) << planned.label;
     }
     touch(folder / "new" / "b.mp4", "written again since the preview");
-    const std::vector<bool> done = relocate_saved(plan);
+    const std::vector<RelocationResult> done = relocate_saved(plan);
     for (std::size_t i = 0; i < plan.size(); ++i) {
-        EXPECT_EQ(done[i], plan[i].label == "a.mp4") << plan[i].label;
+        EXPECT_EQ(done[i], plan[i].label == "a.mp4" ? RelocationResult::rewritten : RelocationResult::changed_since)
+            << plan[i].label;
     }
     for (const SavedComparison& listed : list_saved_comparisons(cache)) {
         // As resolved: on macOS the relative "new" is written as /private/var/..., the test folder's /var/... resolved.
@@ -4680,7 +4682,8 @@ TEST(MetricCache, RelocateVouchesOnlyForAFileAsScored) {
     EXPECT_EQ(test_check(), RelocationCheck::same_file);
     std::filesystem::last_write_time(new_folder / "a.mp4", scored + std::chrono::hours(1));
     EXPECT_EQ(test_check(), RelocationCheck::written_since);
-    EXPECT_FALSE(relocate_saved(plan_relocation(list_saved_comparisons(cache), old_folder, new_folder)).front());
+    EXPECT_EQ(relocate_saved(plan_relocation(list_saved_comparisons(cache), old_folder, new_folder)).front(),
+              RelocationResult::not_verified);
 
     // Its stream recorded, and streams read: the stream decides, another
     // stream being another file.
@@ -4738,7 +4741,7 @@ TEST(MetricCache, ARelocatedResolutionTestFollowsItsReference) {
     EXPECT_EQ(plan[0].test.check, RelocationCheck::follows_reference);
     EXPECT_EQ(plan[0].test.to, test_path);
     EXPECT_TRUE(plan[0].verified());
-    EXPECT_EQ(relocate_saved(plan), std::vector<bool>{true});
+    EXPECT_EQ(relocate_saved(plan), std::vector<RelocationResult>{RelocationResult::rewritten});
 
     const std::vector<SavedComparison> after = list_saved_comparisons(cache);
     ASSERT_EQ(after.size(), 1u);

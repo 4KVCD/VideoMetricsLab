@@ -78,6 +78,28 @@ QString found_text(const PlannedRelocation& planned) {
     return why.join(QStringLiteral("; "));
 }
 
+// What Rewrite paths did with the ticked results: how many it rewrote, and
+// why it did not the others. `locked`: how many a run had taken since the
+// preview.
+QString rewritten_text(const std::vector<RelocationResult>& results, int locked) {
+    const auto count = [&results](RelocationResult result) {
+        return static_cast<int>(std::count(results.begin(), results.end(), result));
+    };
+    const int rewritten = count(RelocationResult::rewritten);
+    const int failed = count(RelocationResult::not_written);
+    QStringList said;
+    said << (failed == 0 ? ntr("Rewrote {count} saved result.", "Rewrote {count} saved results.", rewritten)
+                         : app::tr("{done} rewritten; {failed} could not be written (a file in use?).",
+                                   {{"done", rewritten}, {"failed", failed}}));
+    if (const int changed = count(RelocationResult::changed_since); changed > 0) {
+        said << app::tr("{count} left alone: a file at the new path changed since the preview.", {{"count", changed}});
+    }
+    if (locked > 0) {
+        said << app::tr("{count} left alone: a run saves its scores there.", {{"count", locked}});
+    }
+    return said.join(QStringLiteral(" "));
+}
+
 }  // namespace
 
 RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, const QStringList& suggested,
@@ -179,25 +201,13 @@ RelocateDialog::RelocateDialog(QWidget* parent, std::filesystem::path base, cons
         plan_ = planning_->result();
         show_plan();
     });
-    writing_ = new QFutureWatcher<std::vector<bool>>(this);
-    connect(writing_, &QFutureWatcher<std::vector<bool>>::finished, this, [this] {
-        const std::vector<bool> done = writing_->result();
-        int count = 0;
-        int failed = 0;
-        for (const bool rewrote : done) {
-            count += rewrote ? 1 : 0;
-        }
-        const std::vector<bool> chosen = ticked();
-        for (std::size_t i = 0; i < done.size() && i < chosen.size(); ++i) {
-            failed += chosen[i] && !done[i] ? 1 : 0;
-        }
-        rewritten_ += count;
+    writing_ = new QFutureWatcher<std::vector<RelocationResult>>(this);
+    connect(writing_, &QFutureWatcher<std::vector<RelocationResult>>::finished, this, [this] {
+        const std::vector<RelocationResult> done = writing_->result();
+        rewritten_ += static_cast<int>(std::count(done.begin(), done.end(), RelocationResult::rewritten));
         plan_.clear();
         table_->setRowCount(0);
-        status_->setText(failed == 0
-                             ? ntr("Rewrote {count} saved result.", "Rewrote {count} saved results.", count)
-                             : app::tr("{done} rewritten; {failed} could not be written (a file in use?).",
-                                       {{"done", count}, {"failed", failed}}));
+        status_->setText(rewritten_text(done, locked_out_));
         update_buttons();
     });
     auto* ticker = new QTimer(this);
@@ -316,11 +326,14 @@ std::vector<bool> RelocateDialog::ticked() const {
 
 void RelocateDialog::rewrite() {
     std::vector<PlannedRelocation> chosen;
+    locked_out_ = 0;
     const std::vector<bool> ticks = ticked();
     for (std::size_t i = 0; i < plan_.size(); ++i) {
         PlannedRelocation planned = plan_[i];
         // Asked again: a run waiting for its videos can start by itself while the dialog is open.
-        if (!ticks[i] || (locked_ && locked_(planned.folder))) {
+        const bool locked = ticks[i] && locked_ && locked_(planned.folder);
+        locked_out_ += locked ? 1 : 0;
+        if (!ticks[i] || locked) {
             planned.reference.moves = false;  // not verified(): left as it is
             planned.test.moves = false;
         }

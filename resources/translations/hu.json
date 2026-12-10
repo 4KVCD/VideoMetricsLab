@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "a referenciát követi (felbontásteszt, saját fájl nélkül)",
   "the same file": "ugyanaz a fájl",
   "{done} rewritten; {failed} could not be written (a file in use?).": "Átírva: {done}; nem írható: {failed} (használatban lévő fájl?).",
+  "{count} left alone: a file at the new path changed since the preview.": "Változatlanul hagyva: {count} (egy fájl az új elérési úton megváltozott az előnézet óta).",
+  "{count} left alone: a run saves its scores there.": "Változatlanul hagyva: {count} (egy futtatás oda menti a pontszámait).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "Az útvonalán most másik fájl van, mint amelyiket pontozták (azóta lecserélték vagy újraírták).",

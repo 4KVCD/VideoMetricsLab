@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "následuje referenci (test rozlišení, bez vlastního souboru)",
   "the same file": "stejný soubor",
   "{done} rewritten; {failed} could not be written (a file in use?).": "Přepsáno: {done}; nelze zapsat: {failed} (soubor se používá?).",
+  "{count} left alone: a file at the new path changed since the preview.": "Beze změny: {count} (soubor na nové cestě se od náhledu změnil).",
+  "{count} left alone: a run saves its scores there.": "Beze změny: {count} (běh tam ukládá svá skóre).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "Na jeho cestě je teď jiný soubor než ten hodnocený (od té doby nahrazený nebo znovu zapsaný).",

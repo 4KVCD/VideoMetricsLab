@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "跟隨參考影片（解析度測試，沒有自己的檔案）",
   "the same file": "同一檔案",
   "{done} rewritten; {failed} could not be written (a file in use?).": "已改寫 {done} 個；{failed} 個無法寫入（檔案正在使用？）。",
+  "{count} left alone: a file at the new path changed since the preview.": "{count} 個保持原樣（新路徑處的檔案在預覽後已變更）。",
+  "{count} left alone: a run saves its scores there.": "{count} 個保持原樣（執行會將分數儲存在那裡）。",
   "{file}: {found}": "{file}：{found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}：{from}\n  -> {to}（{found}）",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "其路徑上現在是另一個檔案，而不是評分時的那個（之後被取代或重寫）。",

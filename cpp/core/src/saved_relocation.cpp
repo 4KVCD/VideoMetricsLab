@@ -286,8 +286,8 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
     return plan;
 }
 
-std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
-    std::vector<bool> done(chosen.size(), false);
+std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
+    std::vector<RelocationResult> done(chosen.size(), RelocationResult::not_verified);
     std::vector<std::filesystem::path> folders;
     for (const PlannedRelocation& planned : chosen) {
         if (planned.verified()) {
@@ -309,15 +309,16 @@ std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen) {
                    file_identity(side.to) == side.identity;
         };
         if (!unchanged(planned.reference) || !unchanged(planned.test)) {
+            done[i] = RelocationResult::changed_since;
             continue;
         }
         try {
             rewrite_saved_paths(planned.folder,
                                 planned.reference.moves ? std::optional(planned.reference.to) : std::nullopt,
                                 planned.test.moves ? std::optional(planned.test.to) : std::nullopt);
-            done[i] = true;
+            done[i] = RelocationResult::rewritten;
         } catch (const std::exception&) {
-            // Left as it was: its row says so.
+            done[i] = RelocationResult::not_written;
         }
     }
     return done;

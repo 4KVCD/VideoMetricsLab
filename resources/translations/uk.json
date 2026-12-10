@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "слідує за еталоном (тест роздільності без власного файлу)",
   "the same file": "той самий файл",
   "{done} rewritten; {failed} could not be written (a file in use?).": "Переписано: {done}; не вдалося записати: {failed} (файл зайнятий?).",
+  "{count} left alone: a file at the new path changed since the preview.": "Без змін: {count} (файл за новим шляхом змінився після попереднього перегляду).",
+  "{count} left alone: a run saves its scores there.": "Без змін: {count} (запуск зберігає туди свої оцінки).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "За його шляхом тепер інший файл, не той, що оцінювався (відтоді замінений або перезаписаний).",

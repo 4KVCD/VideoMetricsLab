@@ -323,9 +323,9 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
         print_error("No saved comparison has a file in " + platform::path_text(from) + ".");
         return exit_input;
     }
-    std::vector<bool> rewritten(plan.size(), false);
+    std::vector<RelocationResult> results(plan.size(), RelocationResult::not_verified);
     if (!arguments.dry_run) {
-        rewritten = relocate_saved(plan);
+        results = relocate_saved(plan);
     }
     bool failed = false;
     std::string text;
@@ -336,8 +336,9 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
         const PlannedRelocation& planned = plan[i];
         const std::string id = planned.folder.filename().string();
         verified += planned.verified() ? 1 : 0;
-        count += rewritten[i] ? 1 : 0;
-        const bool unwritten = !arguments.dry_run && planned.verified() && !rewritten[i];
+        const bool rewritten = results[i] == RelocationResult::rewritten;
+        count += rewritten ? 1 : 0;
+        const bool unwritten = !arguments.dry_run && planned.verified() && !rewritten;
         failed = failed || unwritten;
         text += id.substr(0, 12) + "  " + planned.label +
                 (unwritten                 ? "  (not rewritten: a file changed since it was read, or is in use)"
@@ -345,7 +346,7 @@ int relocate(const SavedArguments& arguments, const std::vector<SavedComparison>
                  : arguments.dry_run       ? "  (would be rewritten)"
                                            : "  (rewritten)") +
                 "\n";
-        Json item{{"id", id}, {"label", planned.label}, {"verified", planned.verified()}, {"rewritten", rewritten[i]}};
+        Json item{{"id", id}, {"label", planned.label}, {"verified", planned.verified()}, {"rewritten", rewritten}};
         for (const auto& [side, name, key] : {std::tuple(&planned.reference, "reference", "reference"),
                                               std::tuple(&planned.test, "test video", "test")}) {
             if (!side->moves) {

@@ -82,11 +82,17 @@ std::vector<PlannedRelocation> plan_relocation(const std::vector<SavedComparison
                                                const std::function<void(int, int)>& progress = {},
                                                const CancelToken& cancel = {});
 
+// What relocate_saved did with a comparison.
+enum class RelocationResult {
+    rewritten,
+    not_verified,   // left as it is: not one to rewrite
+    changed_since,  // left as it is: a file at its new path changed since it was hashed
+    not_written,    // its saved files could not be written
+};
+
 // Rewrites the paths of each verified one of `chosen` (rewrite_saved_paths),
-// the index told once for them all: whether each was rewritten, in the
-// list's order (false for one not verified, one whose file at a new path
-// changed since it was hashed, or one whose files could not be written).
-std::vector<bool> relocate_saved(const std::vector<PlannedRelocation>& chosen);
+// the index told once for them all: what became of each, in the list's order.
+std::vector<RelocationResult> relocate_saved(const std::vector<PlannedRelocation>& chosen);
 
 // A check said in a few words, for the command line's lines and JSON:
 // "same file", "not found", "another file", "not recorded", "written since",

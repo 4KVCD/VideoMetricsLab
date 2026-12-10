@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "참조 영상을 따름 (해상도 테스트로, 자체 파일이 없음)",
   "the same file": "같은 파일",
   "{done} rewritten; {failed} could not be written (a file in use?).": "{done}개를 다시 썼고 {failed}개는 쓰지 못했습니다(사용 중인 파일?).",
+  "{count} left alone: a file at the new path changed since the preview.": "{count}개는 그대로 두었습니다(미리 보기 이후 새 경로의 파일이 변경됨).",
+  "{count} left alone: a run saves its scores there.": "{count}개는 그대로 두었습니다(실행 중인 계산이 이곳에 점수를 저장함).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "그 경로에 이제 점수를 매긴 파일이 아닌 다른 파일이 있습니다 (그 뒤에 바뀌었거나 다시 쓰였습니다).",

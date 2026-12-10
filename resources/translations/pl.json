@@ -1729,6 +1729,8 @@
   "follows the reference (a resolution test, with no file of its own)": "podąża za referencją (test rozdzielczości, bez własnego pliku)",
   "the same file": "ten sam plik",
   "{done} rewritten; {failed} could not be written (a file in use?).": "Przepisano: {done}; nie udało się zapisać: {failed} (plik w użyciu?).",
+  "{count} left alone: a file at the new path changed since the preview.": "Bez zmian: {count} (plik pod nową ścieżką zmienił się od czasu podglądu).",
+  "{count} left alone: a run saves its scores there.": "Bez zmian: {count} (obliczenia zapisują tam wyniki).",
   "{file}: {found}": "{file}: {found}",
   "{file}: {from}\n  -> {to} ({found})": "{file}: {from}\n  -> {to} ({found})",
   "Another file is at its path now than the one scored (replaced, or written again, since).": "Pod jego ścieżką jest teraz inny plik niż oceniany (od tego czasu zastąpiony lub zapisany ponownie).",
