@@ -28,7 +28,6 @@
 #include "window_helpers.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
-#include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/time_format.h"
 

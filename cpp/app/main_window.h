@@ -66,12 +66,10 @@
 #include "vml/job_runner.h"
 #include "vml/options.h"
 #include "vml/results.h"
-#include "vml/run_line.h"
 #include "vml/run_record.h"
 #include "vml/session.h"
 #include "vml/settings.h"
 #include "vml/video.h"
-#include "vml/weak_frames.h"
 
 class QCheckBox;
 class QGroupBox;

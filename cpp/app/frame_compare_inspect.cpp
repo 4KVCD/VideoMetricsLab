@@ -11,7 +11,6 @@
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabBar>
-#include <QVBoxLayout>
 
 #include <algorithm>
 #include <cmath>

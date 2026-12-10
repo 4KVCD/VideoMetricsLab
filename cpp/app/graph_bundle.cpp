@@ -1,6 +1,5 @@
 #include "graph_bundle.h"
 
-#include <QImage>
 #include <QPixmap>
 
 #include <algorithm>

@@ -4,7 +4,6 @@
 #include "widgets.h"
 
 #include <QAccessible>
-#include <QApplication>
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>

@@ -14,7 +14,6 @@
 #include "run_status.h"
 #include "options_panel.h"
 #include "settings_panel.h"
-#include "table_widgets.h"
 #include "vml/metrics.h"
 
 namespace vml::app {

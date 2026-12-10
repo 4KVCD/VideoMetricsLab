@@ -6,8 +6,6 @@
 
 #include <string_view>
 
-#include "vml/device.h"  // a task's queue, where its run line shows it, what it waits for
-
 namespace vml {
 
 // What calculates a task's metrics: FFmpeg (the Vulkan engine's CPU-route

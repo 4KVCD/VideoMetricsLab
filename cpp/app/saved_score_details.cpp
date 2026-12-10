@@ -5,6 +5,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QScreen>
+#include <QStringList>
 #include <QTableWidget>
 #include <QVBoxLayout>
 

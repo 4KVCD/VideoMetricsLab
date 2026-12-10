@@ -1,5 +1,4 @@
 #include "compare_parts.h"
-#include "compare_parts.h"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +27,6 @@
 #include "vml/comparison_list_file.h"
 #include "vml/metrics.h"
 #include "vml/model_select.h"
-#include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/settings.h"

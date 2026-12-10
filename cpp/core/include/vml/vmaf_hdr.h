@@ -24,15 +24,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <variant>
 
-#include "vml/cancel.h"
-#include "vml/frame_range.h"
 #include "vml/pair_scorer.h"
 #include "vml/video.h"
 

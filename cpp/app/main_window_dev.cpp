@@ -3,7 +3,6 @@
 #include <QApplication>
 #include <QFile>
 #include <QPushButton>
-#include <QTabWidget>
 
 #include <algorithm>
 

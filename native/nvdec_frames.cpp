@@ -34,7 +34,6 @@
 
 #include <algorithm>
 #include <condition_variable>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

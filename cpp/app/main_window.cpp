@@ -15,7 +15,6 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QEvent>
-#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -26,10 +25,8 @@
 #include <QScreen>
 #include <QStyleHints>
 #include <QTimer>
-#include <QUrl>
 #include <QVBoxLayout>
 
-#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <tuple>

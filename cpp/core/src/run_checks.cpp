@@ -10,7 +10,6 @@
 #include "vml/ffprobe.h"
 #include "vml/geometry.h"
 #include "vml/number_format.h"
-#include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/time_format.h"
 

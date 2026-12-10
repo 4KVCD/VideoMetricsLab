@@ -4,8 +4,6 @@
 // vmaf_app/core/perceptual_cpu.py.
 #pragma once
 
-#include <functional>
-#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>

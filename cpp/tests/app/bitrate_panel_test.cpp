@@ -8,7 +8,6 @@
 #include <QDeadlineTimer>
 #include <QImage>
 #include <QLabel>
-#include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>

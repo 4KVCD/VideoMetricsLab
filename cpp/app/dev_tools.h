@@ -7,7 +7,6 @@
 #pragma once
 
 #include <QKeySequence>
-#include <QPointer>
 #include <QString>
 #include <QTimer>
 #include <QWidget>

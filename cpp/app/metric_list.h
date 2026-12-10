@@ -6,7 +6,6 @@
 // the two places list the metrics alike.
 #pragma once
 
-#include <QFrame>
 #include <QPoint>
 #include <QString>
 #include <QWidget>

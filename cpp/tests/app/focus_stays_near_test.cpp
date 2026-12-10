@@ -9,7 +9,6 @@
 #include <QApplication>
 #include <QFile>
 #include <QGroupBox>
-#include <QLineEdit>
 #include <QPushButton>
 #include <QTabBar>
 #include <QTabWidget>

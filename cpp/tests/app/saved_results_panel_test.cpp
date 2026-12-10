@@ -5,12 +5,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QComboBox>
-#include <QGroupBox>
 #include <QHeaderView>
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <QLabel>
-#include <QGridLayout>
 #include <QLayout>
 #include <QLineEdit>
 #include <QMenu>

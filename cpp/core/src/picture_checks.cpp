@@ -14,12 +14,7 @@
 #include <miniz.h>
 
 #include "vml/hevc.h"
-#include "vml/platform/library.h"
-#include "vml/platform/pipe.h"
-#include "vml/platform/process.h"
-#include "vml/platform/system.h"
 #include "vml/vvc.h"
-#include "scale_filter.h"
 
 namespace vml {
 

@@ -22,8 +22,6 @@
 #include "vml/film_grain_scoring.h"
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_frames.h"
-#include "vml/platform/process.h"
-#include "vml/platform/system.h"
 #include "vml/range_seek.h"
 #include "vml/score_identity.h"
 #include "vml/size_changes.h"

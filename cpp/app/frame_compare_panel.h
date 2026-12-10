@@ -8,11 +8,11 @@
 
 #include <QElapsedTimer>
 #include <QImage>
-#include <QLayout>
 #include <QPixmap>
 #include <QPoint>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QWidget>
 

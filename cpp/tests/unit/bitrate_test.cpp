@@ -14,7 +14,6 @@
 #include <vector>
 
 #include "reference.h"
-#include "vml/platform/system.h"
 
 namespace vml {
 namespace {

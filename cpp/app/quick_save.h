@@ -6,7 +6,6 @@
 
 #include <QIcon>
 #include <QString>
-#include <QStringList>
 #include <QPixmap>
 #include <QPushButton>
 #include <QWidget>

@@ -13,7 +13,6 @@
 #include "quick_save.h"
 
 #include <QtConcurrent/QtConcurrentRun>
-#include <QCheckBox>
 #include <QDialog>
 #include <QScopedValueRollback>
 #include <QTimer>
@@ -30,12 +29,10 @@
 #include "i18n.h"
 #include "resample_target_dialog.h"
 #include "theme.h"
-#include "vml/append.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/film_grain_scoring.h"
 #include "vml/geometry.h"
 #include "vml/metric_cache.h"
-#include "vml/metrics.h"
 #include "vml/vship.h"
 #include "window_helpers.h"
 

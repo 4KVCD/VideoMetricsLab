@@ -14,6 +14,7 @@
 #include "keyboard.h"
 #include "vml/time_format.h"
 
+#include <QFrame>
 #include <QHeaderView>
 #include <QPalette>
 #include <QTest>
@@ -33,7 +34,6 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QMouseEvent>
-#include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollBar>

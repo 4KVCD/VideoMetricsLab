@@ -25,7 +25,6 @@
 #include "vml/cancel.h"
 #include "vml/libvmaf_cpu.h"
 #include "vml/threads.h"
-#include "vml/video.h"
 #include "vml/vmaf_hdr.h"
 #include "vml/vmaf_vulkan.h"
 

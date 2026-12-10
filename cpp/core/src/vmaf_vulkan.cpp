@@ -12,7 +12,6 @@
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 #include "vml/sha256.h"
-#include "vml/vship.h"
 
 namespace vml {
 

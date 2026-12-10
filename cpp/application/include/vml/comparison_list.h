@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "vml/cvvdp.h"
-#include "vml/job_runner.h"
+#include "vml/device.h"
 #include "vml/options.h"
 #include "vml/video.h"
 

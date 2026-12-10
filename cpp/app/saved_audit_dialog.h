@@ -13,7 +13,6 @@
 #pragma once
 
 #include <QFutureWatcher>
-#include <QString>
 
 #include <atomic>
 #include <memory>

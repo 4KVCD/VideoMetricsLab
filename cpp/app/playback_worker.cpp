@@ -10,7 +10,6 @@
 
 #include "vml/ffmpeg_tools.h"
 #include "vml/frame_extract.h"
-#include "vml/platform/system.h"
 #include "vml/platform/pipe.h"
 #include "vml/platform/process.h"
 #include "vml/python_text.h"

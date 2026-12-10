@@ -18,12 +18,9 @@
 #include "vml/analysis_request.h"
 #include "vml/ffmpeg_tools.h"
 #include "vml/packet_listing.h"
-#include "vml/platform/library.h"
-#include "vml/platform/pipe.h"
 #include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
-#include "scale_filter.h"
 
 namespace vml {
 

@@ -7,7 +7,6 @@
 #include <QString>
 
 #include <functional>
-#include <optional>
 #include <set>
 #include <string>
 #include <vector>

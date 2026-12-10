@@ -5,7 +5,6 @@
 // the same in every look.
 #pragma once
 
-#include <QColor>
 #include <QString>
 #include <QStringList>
 

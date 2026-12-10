@@ -7,7 +7,6 @@
 // tabs show (the lines ticked, the page, the zoom) is left as it is.
 #pragma once
 
-#include <QColor>
 #include <QSize>
 #include <QString>
 

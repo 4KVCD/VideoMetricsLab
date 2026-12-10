@@ -33,7 +33,6 @@
 #include "stills_at.h"
 #include "vml/app_log.h"
 #include "vml/platform/console.h"
-#include "vml/platform/system.h"
 #include "vml/process_start.h"
 #include "vml/session.h"
 #include "vml/settings.h"

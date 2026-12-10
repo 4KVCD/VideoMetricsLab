@@ -5,8 +5,6 @@
 #include "quick_save.h"
 #include "result_tabs.h"
 
-#include <QTabWidget>
-
 #include <utility>
 
 #include "saved_results_panel.h"

@@ -8,8 +8,6 @@
 
 #include <QApplication>
 #include <QHelpEvent>
-#include <QKeyEvent>
-#include <QMouseEvent>
 #include <QPushButton>
 #include <QScreen>
 #include <QTest>

@@ -12,8 +12,6 @@
 #include "crop_detect_parts.h"
 #include "vml/option_values.h"
 #include "vml/picture_placement.h"
-#include "vml/platform/process.h"
-#include "vml/platform/system.h"
 #include "vml/python_text.h"
 
 namespace vml {

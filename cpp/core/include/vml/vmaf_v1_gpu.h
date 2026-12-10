@@ -23,7 +23,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -39,7 +38,6 @@
 #include "vml/threads.h"
 #include "vml/vmaf_cuda.h"
 #include "vml/vmaf_vulkan.h"
-#include "vml/video.h"
 
 namespace vml {
 

@@ -13,7 +13,6 @@
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QGroupBox>
-#include <QIcon>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelection>
@@ -31,8 +30,6 @@
 #include <QRadioButton>
 #include <QScopedValueRollback>
 #include <QScrollArea>
-#include <QStandardItemModel>
-#include <QResizeEvent>
 #include <QStyle>
 #include <QTableWidget>
 #include <QToolButton>

@@ -1,13 +1,11 @@
 #include "series_colors.h"
 
-#include <QAbstractButton>
 #include <QAction>
 #include <QActionGroup>
 #include <QCursor>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPen>
 #include <QPushButton>
 #include <QStyle>
 #include <QStyleOptionViewItem>

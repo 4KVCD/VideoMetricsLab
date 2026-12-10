@@ -10,7 +10,6 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
-#include <QDeadlineTimer>
 #include <QDoubleSpinBox>
 #include <QFont>
 #include <QFontDatabase>
@@ -34,7 +33,6 @@
 #include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QTest>
-#include <QThread>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWheelEvent>

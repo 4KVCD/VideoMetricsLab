@@ -2,13 +2,11 @@
 // _on_all_finished): the ticked videos' metrics calculated on a ComparisonRun,
 // the status line saying how much is done and for how long, a line for each
 // video in progress, and each video's scores in its row as they arrive.
-#include <QCheckBox>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>

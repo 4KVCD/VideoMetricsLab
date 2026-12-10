@@ -8,7 +8,6 @@
 #include <QColor>
 #include <QFont>
 #include <QFrame>
-#include <QGroupBox>
 #include <QLabel>
 #include <QRegularExpression>
 #include <QSet>

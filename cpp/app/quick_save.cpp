@@ -5,6 +5,7 @@
 #include <QIconEngine>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QStringList>
 #include <QStylePainter>
 #include <QImage>
 #include <QPointer>

@@ -19,7 +19,6 @@
 #include "settings_panel.h"
 #include "theme.h"
 #include "window_helpers.h"
-#include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/settings_transfer.h"
 #include "vml/temp_files.h"

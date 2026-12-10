@@ -4,10 +4,8 @@
 #include "main_window.h"
 #include "result_tabs.h"
 
-#include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPushButton>
 
 #include <algorithm>
 #include <string_view>

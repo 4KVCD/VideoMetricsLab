@@ -1,8 +1,5 @@
 #include "results_export.h"
 
-#include <QAction>
-#include <QMenu>
-
 #include <algorithm>
 #include <map>
 #include <memory>

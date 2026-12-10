@@ -29,8 +29,6 @@
 #include "vml/gpu_decoders.h"
 #include "vml/gpu_vmaf.h"
 #include "vml/keyframe_listing.h"
-#include "vml/platform/process.h"
-#include "vml/platform/system.h"
 #include "vml/temp_files.h"
 
 namespace vml {

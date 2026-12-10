@@ -17,7 +17,6 @@
 #include "vml/crop_detect.h"
 #include "vml/gpu_frames.h"
 #include "vml/metrics.h"
-#include "vml/platform/process.h"
 #include "vml/platform/system.h"
 #include "vml/python_text.h"
 

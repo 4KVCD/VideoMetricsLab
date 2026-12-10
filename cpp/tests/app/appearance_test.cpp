@@ -21,7 +21,6 @@
 #include <QComboBox>
 #include <QDir>
 #include <QBoxLayout>
-#include <QFrame>
 #include <QHelpEvent>
 #include <QAbstractItemView>
 #include <QGroupBox>

@@ -22,7 +22,6 @@
 #include "vml/saved_relocation.h"
 #include "vml/metrics.h"
 #include "vml/number_format.h"
-#include "vml/platform/console.h"
 #include "vml/platform/system.h"
 #include "vml/python_json.h"
 #include "vml/python_text.h"
