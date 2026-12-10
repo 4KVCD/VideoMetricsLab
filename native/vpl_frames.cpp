@@ -19,7 +19,7 @@
 // the scaled picture comes to system memory, into the slot's own buffer.
 // The first pictures are scaled on the CPU as well and compared; if the GPU
 // cannot scale them, or its picture is ever not the CPU's, the CPU scales
-// the rest (deliver_scaled).
+// the rest (gpu_scale::CheckedScaler).
 //
 // libvpl.dll, the oneVPL dispatcher, comes with Intel's graphics driver
 // (System32), and finds the driver's runtime; it is loaded at run time, and
@@ -222,14 +222,7 @@ struct Decoder : KindedFrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
-    // Scaled pictures decoded to video memory: each scaled as it is decoded,
-    // into its slot's buffer (feeding thread only, but for the buffers).
-    bool buffered = false, gpu_scaling = false;
-    int checked = 0;  // pictures the GPU's scaling has been checked on
-    gpu_scale::Scaler gpu;
-    std::vector<std::vector<uint8_t>> buffers;  // slot -> scaled picture
-    std::vector<uint8_t> check;
-    std::string scale_note;  // why the CPU scales, when the GPU was meant to
+    gpu_scale::CheckedScaler scaled;  // the pictures decoded to video memory and scaled (started: there are some)
     mfxSession session = nullptr;
     mfxVideoParam video{};
     bool header = false, initialized = false;
@@ -280,15 +273,42 @@ int take_slot(Decoder *d) {
     }
 }
 
-void scale_on_cpu_from_now(Decoder *d, const std::string &why) {
-    d->gpu_scaling = false;
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->scale_note = why;
+// A picture in video memory, scaled on the GPU into `out`, or why not.
+bool scale_on_gpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out, std::string &why) {
+    mfxHDL resource = nullptr;
+    mfxResourceType type{};
+    if (surface->FrameInterface->GetNativeHandle(surface, &resource, &type) != MFX_ERR_NONE || !resource
+        || type != MFX_RESOURCE_DX11_TEXTURE) {
+        why = "Intel's decoder gave no Direct3D 11 texture";
+        return false;
+    }
+    ID3D11Texture2D *texture = static_cast<ID3D11Texture2D *>(resource);
+    D3D11_TEXTURE2D_DESC desc;
+    texture->GetDesc(&desc);
+    if (desc.ArraySize != 1) {
+        why = "Intel's decoder keeps its pictures in one texture";  // which slice is not said
+        return false;
+    }
+    return d->scaled.scale_texture(texture, 0, 0, 0, out, why);
 }
 
-// A picture in video memory, scaled into a slot's buffer and queued for
-// nvf_pop: on the GPU, and for the session's first pictures on the CPU too,
-// which must give the same picture. False when decoding has stopped.
+// A picture in video memory, scaled on the CPU into `out`. False when it cannot be read.
+bool scale_on_cpu(Decoder *d, mfxFrameSurface1 *surface, uint8_t *out) {
+    const mfxStatus status = surface->FrameInterface->Map(surface, MFX_MAP_READ);
+    if (status != MFX_ERR_NONE) {
+        d->fail("Reading a decoded picture failed (" + status_text(status) + ")");
+        return false;
+    }
+    const mfxFrameData &data = surface->Data;
+    const size_t pitch = (static_cast<size_t>(data.PitchHigh) << 16) | data.PitchLow;
+    const bool msb = d->params.bit_depth > 8 && surface->Info.Shift;
+    scale_frame(d->params, d->scaler, data.Y, data.UV, pitch, msb, out);
+    surface->FrameInterface->Unmap(surface);
+    return true;
+}
+
+// A picture in video memory, scaled into its slot's buffer and queued for
+// nvf_pop. False when decoding has stopped.
 bool deliver_scaled(Decoder *d, mfxFrameSurface1 *surface) {
     const long long pts = static_cast<long long>(surface->Data.TimeStamp) - kPtsOffset;
     int slot = take_slot(d);
@@ -296,53 +316,11 @@ bool deliver_scaled(Decoder *d, mfxFrameSurface1 *surface) {
         surface->FrameInterface->Release(surface);
         return false;
     }
-    uint8_t *out = d->buffers[slot].data();
-    bool on_gpu = false;
-    if (d->gpu_scaling) {
-        std::string why;
-        mfxHDL resource = nullptr;
-        mfxResourceType type{};
-        if (surface->FrameInterface->GetNativeHandle(surface, &resource, &type) != MFX_ERR_NONE || !resource
-            || type != MFX_RESOURCE_DX11_TEXTURE) {
-            why = "Intel's decoder gave no Direct3D 11 texture";
-        } else {
-            ID3D11Texture2D *texture = static_cast<ID3D11Texture2D *>(resource);
-            D3D11_TEXTURE2D_DESC desc;
-            texture->GetDesc(&desc);
-            if (desc.ArraySize != 1) {
-                why = "Intel's decoder keeps its pictures in one texture";  // which slice is not said
-            } else {
-                on_gpu = (d->gpu.started() || d->gpu.start(texture, d->params, why))
-                         && d->gpu.scale(texture, 0, 0, 0, out, why);
-            }
-        }
-        if (!on_gpu) scale_on_cpu_from_now(d, why);
-        // The tests' way to a GPU picture that is not the CPU's.
-        if (on_gpu && d->params.cpu_scaling == 2) out[0] ^= 1;
-    }
-    if (!on_gpu || d->checked < gpu_scale::GPU_SCALE_CHECKED) {
-        mfxStatus status = surface->FrameInterface->Map(surface, MFX_MAP_READ);
-        if (status != MFX_ERR_NONE) {
-            surface->FrameInterface->Release(surface);
-            d->fail("Reading a decoded picture failed (" + status_text(status) + ")");
-            return false;
-        }
-        const mfxFrameData &data = surface->Data;
-        size_t pitch = (static_cast<size_t>(data.PitchHigh) << 16) | data.PitchLow;
-        bool msb = d->params.bit_depth > 8 && surface->Info.Shift;
-        uint8_t *cpu = on_gpu ? d->check.data() : out;
-        scale_frame(d->params, d->scaler, data.Y, data.UV, pitch, msb, cpu);
-        surface->FrameInterface->Unmap(surface);
-        if (on_gpu) {
-            if (memcmp(cpu, out, d->check.size()) == 0) {
-                d->checked++;
-            } else {
-                memcpy(out, cpu, d->check.size());
-                scale_on_cpu_from_now(d, "the GPU's scaled picture is not the CPU's");
-            }
-        }
-    }
+    const bool scaled = d->scaled.scale(
+        slot, [&](uint8_t *out, std::string &why) { return scale_on_gpu(d, surface, out, why); },
+        [&](uint8_t *out) { return scale_on_cpu(d, surface, out); });
     surface->FrameInterface->Release(surface);
+    if (!scaled) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({slot, pts});
     d->changed.notify_all();
@@ -381,7 +359,7 @@ bool deliver_oldest(Decoder *d) {
         d->fail("Intel's GPU decoder lost a picture's timestamp");
         return false;
     }
-    if (d->buffered) return deliver_scaled(d, surface);
+    if (d->scaled.started()) return deliver_scaled(d, surface);
     status = surface->FrameInterface->Map(surface, MFX_MAP_READ);
     if (status != MFX_ERR_NONE) {
         surface->FrameInterface->Release(surface);
@@ -437,22 +415,18 @@ bool start_decoder(Decoder *d) {
     // it; zero leaves it out (the pictures are then the reconstructed ones).
     if (d->params.film_grain == 0) v.mfx.FilmGrain = 0;
     // Scaled pictures stay on the GPU, to be scaled there.
-    d->buffered = is_scaled(d->params) && d->params.cpu_scaling != 1;
-    v.IOPattern = d->buffered ? MFX_IOPATTERN_OUT_VIDEO_MEMORY : MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
+    bool on_gpu = is_scaled(d->params) && d->params.cpu_scaling != 1;
+    v.IOPattern = on_gpu ? MFX_IOPATTERN_OUT_VIDEO_MEMORY : MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     v.AsyncDepth = 4;
     status = g_vpl.Init(d->session, &v);
-    if (status < MFX_ERR_NONE && d->buffered) {  // no video memory: as unscaled pictures are decoded
+    if (status < MFX_ERR_NONE && on_gpu) {  // no video memory: as unscaled pictures are decoded
         g_vpl.DecodeClose(d->session);
-        d->buffered = false;
-        d->scale_note = "Intel's decoder would not keep its pictures on the GPU (" + status_text(status) + ")";
+        on_gpu = false;
+        d->scaled.set_note("Intel's decoder would not keep its pictures on the GPU (" + status_text(status) + ")");
         v.IOPattern = MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
         status = g_vpl.Init(d->session, &v);
     }
-    if (d->buffered) {
-        d->gpu_scaling = true;
-        d->buffers.assign(d->params.pool, std::vector<uint8_t>(frame_bytes(d->params)));
-        d->check.resize(frame_bytes(d->params));
-    }
+    if (on_gpu) d->scaled.start(d->params);
     if (status < MFX_ERR_NONE) {
         d->fail("Starting Intel's GPU decoder failed (" + status_text(status) + ")");
         return false;
@@ -604,8 +578,8 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 // Copies the slot's picture, cropped (and scaled) and planes packed, into `host`.
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
-    if (d->buffered) {  // scaled when it was decoded
-        memcpy(host, d->buffers[slot].data(), d->buffers[slot].size());
+    if (d->scaled.started()) {  // scaled when it was decoded
+        d->scaled.copy(slot, host);
         return 0;
     }
     mfxFrameSurface1 *surface;
@@ -650,10 +624,7 @@ NVF_API int nvf_failure_kind(void *handle) { return static_cast<Decoder *>(handl
 
 // Why the pictures are scaled on the CPU, when the GPU was to scale them.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    copy_text(out, size, d->scale_note);
-    return static_cast<int>(d->scale_note.size());
+    return static_cast<Decoder *>(handle)->scaled.note_text(out, size);
 }
 
 // Whether Intel's GPU decoder decodes `codec` 4:2:0 at `bit_depth` and this

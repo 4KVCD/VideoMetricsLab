@@ -6,9 +6,9 @@
 // The picture is scale_plane's, sample for sample, and so FFmpeg's scale
 // filter's: the same integer weights (made on the CPU by plane_filter and
 // handed to the shader) in the same integer arithmetic, along the rows into
-// swscale's 15-bit intermediate, then down the columns. The decoders check
-// the first pictures against the CPU's and scale on the CPU if a driver's
-// ever differ (GPU_SCALE_CHECKED).
+// swscale's 15-bit intermediate, then down the columns. The first pictures
+// are checked against the CPU's, which scales the rest if a driver's ever
+// differ (CheckedScaler).
 //
 // One picture: the decoded texture is copied on the GPU to a texture of the
 // same format the shader may read (a decoder's own often may not be), two
@@ -24,6 +24,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -32,10 +33,6 @@
 namespace gpu_scale {
 
 using Microsoft::WRL::ComPtr;
-
-// How many of a session's first pictures the decoders also scale on the CPU,
-// to compare.
-constexpr int GPU_SCALE_CHECKED = 3;
 
 // COMPONENTS: 1 for luma, 2 for chroma (U and V at once). FIRST: the pass
 // along the rows, from the picture to swscale's 15-bit intermediate (16-bit
@@ -452,6 +449,91 @@ private:
             context_->Dispatch(static_cast<UINT>((w + 7) / 8), static_cast<UINT>((h + 7) / 8), 1);
         }
     }
+};
+
+// A decoder's scaled pictures, each scaled as it is decoded into a buffer of its slot: on the GPU, and the first
+// kChecked on the CPU too, which must give the same picture. If the GPU cannot scale one, or its picture is not the
+// CPU's, the CPU scales that one and the rest (note says why). Used by the decoding thread, but for `copy` (a slot the
+// caller has) and the note.
+class CheckedScaler {
+public:
+    // Scaling from now on, as `params` say (kept by the decoder, and unchanged).
+    void start(const Params &params) {
+        params_ = &params;
+        on_gpu_ = true;
+        pictures_.assign(static_cast<size_t>(params.pool), std::vector<uint8_t>(frame_bytes(params)));
+        check_.resize(frame_bytes(params));
+    }
+
+    bool started() const { return params_ != nullptr; }
+
+    // A picture into its slot's buffer. `gpu(out, why)` scales it on the GPU with scale_texture, or says why not;
+    // `cpu(out)` on the CPU. False when the CPU could not (cpu has then failed the decoder).
+    template <class Gpu, class Cpu>
+    bool scale(int slot, Gpu gpu, Cpu cpu) {
+        uint8_t *out = pictures_[static_cast<size_t>(slot)].data();
+        bool scaled = false;
+        if (on_gpu_) {
+            std::string why;
+            scaled = gpu(out, why);
+            if (!scaled) on_cpu_from_now(why);
+            // The tests' way to a GPU picture that is not the CPU's.
+            if (scaled && params_->cpu_scaling == 2) out[0] ^= 1;
+        }
+        if (!scaled) return cpu(out);
+        if (checked_ == kChecked) return true;
+        if (!cpu(check_.data())) return false;
+        if (memcmp(check_.data(), out, check_.size()) == 0) {
+            checked_++;
+        } else {
+            memcpy(out, check_.data(), check_.size());
+            on_cpu_from_now("the GPU's scaled picture is not the CPU's");
+        }
+        return true;
+    }
+
+    // Scaler::scale, its shaders made for the first picture.
+    bool scale_texture(ID3D11Texture2D *picture, UINT slice, int offset_x, int offset_y, uint8_t *out,
+                       std::string &why) {
+        return (gpu_.started() || gpu_.start(picture, *params_, why))
+               && gpu_.scale(picture, slice, offset_x, offset_y, out, why);
+    }
+
+    // The slot's picture into `host`.
+    void copy(int slot, void *host) const {
+        const std::vector<uint8_t> &picture = pictures_[static_cast<size_t>(slot)];
+        memcpy(host, picture.data(), picture.size());
+    }
+
+    // Why the CPU scales, when the GPU was meant to.
+    void set_note(const std::string &why) {
+        std::lock_guard<std::mutex> guard(note_lock_);
+        note_ = why;
+    }
+
+    // nvf_scale_note: the note into the caller's buffer, and its length.
+    int note_text(char *out, int size) {
+        std::lock_guard<std::mutex> guard(note_lock_);
+        copy_text(out, size, note_);
+        return static_cast<int>(note_.size());
+    }
+
+private:
+    static constexpr int kChecked = 3;
+
+    void on_cpu_from_now(const std::string &why) {
+        on_gpu_ = false;
+        set_note(why);
+    }
+
+    const Params *params_ = nullptr;
+    bool on_gpu_ = false;
+    int checked_ = 0;  // pictures found the same as the CPU's
+    Scaler gpu_;
+    std::vector<std::vector<uint8_t>> pictures_;  // slot -> scaled picture
+    std::vector<uint8_t> check_;                  // the CPU's, to compare
+    std::mutex note_lock_;
+    std::string note_;
 };
 
 }  // namespace gpu_scale

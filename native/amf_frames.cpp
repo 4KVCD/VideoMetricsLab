@@ -16,7 +16,7 @@
 // only the scaled picture comes to system memory, into the slot's own
 // buffer. The first pictures are scaled on the CPU as well and compared; if
 // the GPU cannot scale them, or its picture is ever not the CPU's, the CPU
-// scales the rest (deliver_scaled).
+// scales the rest (gpu_scale::CheckedScaler).
 //
 // amfrt64.dll comes with AMD's graphics driver (System32) and is loaded at run
 // time; this library links nothing of AMD's. The decoder runs on a Direct3D
@@ -257,14 +257,7 @@ struct Decoder : FrameQueue {
     Params params{};
     std::vector<unsigned char> extradata;
     PlaneScaler scaler;  // when the pictures are scaled (on the CPU)
-    // Scaled pictures: each scaled as it is decoded, into its slot's buffer
-    // (feeding thread only, but for the buffers).
-    bool buffered = false, gpu_scaling = false;
-    int checked = 0;  // pictures the GPU's scaling has been checked on
-    gpu_scale::Scaler gpu;
-    std::vector<std::vector<uint8_t>> buffers;  // slot -> scaled picture
-    std::vector<uint8_t> check;
-    std::string scale_note;  // why the CPU scales, when the GPU was meant to
+    gpu_scale::CheckedScaler scaled;  // the scaled pictures (started: there are some)
     // The hand-over (Params.handover; start_handover); none: the pictures go through system memory.
     std::optional<handover::D3d11HandOver> hand_over;
     ID3D11DeviceContext *immediate = nullptr;  // AMF's device's, used under its LockDX11
@@ -355,12 +348,6 @@ bool host_picture(Decoder *d, amf::AMFSurface *surface, uint8_t *out) {
     return true;
 }
 
-void scale_on_cpu_from_now(Decoder *d, const std::string &why) {
-    d->gpu_scaling = false;
-    std::lock_guard<std::mutex> guard(d->mutex);
-    d->scale_note = why;
-}
-
 // AMF's name for which picture of a texture array a surface is, kept on the
 // texture (AMFTextureArrayIndexGUID in AMF's samples and FFmpeg).
 const GUID kTextureArrayIndex = {0x28115527, 0xe7c3, 0x4b66, {0x99, 0xd3, 0x4f, 0x2a, 0xe6, 0xb4, 0x7f, 0xaf}};
@@ -393,48 +380,29 @@ bool scale_on_gpu(Decoder *d, amf::AMFSurface *surface, uint8_t *out, std::strin
     UINT slice = 0;
     if (!decoder_texture(surface, texture, slice, why)) return false;
     d->session.context->LockDX11();
-    bool scaled = (d->gpu.started() || d->gpu.start(texture, d->params, why))
-                  && d->gpu.scale(texture, slice, luma->GetOffsetX(), luma->GetOffsetY(), out, why);
+    const bool scaled = d->scaled.scale_texture(texture, slice, luma->GetOffsetX(), luma->GetOffsetY(), out, why);
     d->session.context->UnlockDX11();
     return scaled;
 }
 
-// A decoded picture scaled into a slot's buffer and queued for nvf_pop: on
-// the GPU, and for the session's first pictures on the CPU too, which must
-// give the same picture. False when decoding has stopped.
+// A decoded picture scaled into its slot's buffer and queued for nvf_pop.
+// False when decoding has stopped.
 bool deliver_scaled(Decoder *d, amf::AMFSurface *surface, long long pts) {
     int slot = take_slot(d);
     if (slot < 0) {
         surface->Release();
         return false;
     }
-    uint8_t *out = d->buffers[slot].data();
-    bool on_gpu = false;
-    if (d->gpu_scaling) {
-        std::string why;
-        on_gpu = scale_on_gpu(d, surface, out, why);
-        if (!on_gpu) scale_on_cpu_from_now(d, why);
-        // The tests' way to a GPU picture that is not the CPU's.
-        if (on_gpu && d->params.cpu_scaling == 2) out[0] ^= 1;
-    }
-    if (!on_gpu || d->checked < gpu_scale::GPU_SCALE_CHECKED) {
-        AMF_RESULT result = surface->Convert(amf::AMF_MEMORY_HOST);
-        uint8_t *cpu = on_gpu ? d->check.data() : out;
-        if (result != AMF_OK || !host_picture(d, surface, cpu)) {
-            surface->Release();
+    const bool scaled = d->scaled.scale(
+        slot, [&](uint8_t *out, std::string &why) { return scale_on_gpu(d, surface, out, why); },
+        [&](uint8_t *out) {
+            const AMF_RESULT result = surface->Convert(amf::AMF_MEMORY_HOST);
+            if (result == AMF_OK && host_picture(d, surface, out)) return true;
             d->fail("Reading a decoded picture failed (" + result_text(result) + ")");
             return false;
-        }
-        if (on_gpu) {
-            if (memcmp(cpu, out, d->check.size()) == 0) {
-                d->checked++;
-            } else {
-                memcpy(out, cpu, d->check.size());
-                scale_on_cpu_from_now(d, "the GPU's scaled picture is not the CPU's");
-            }
-        }
-    }
+        });
     surface->Release();
+    if (!scaled) return false;
     std::lock_guard<std::mutex> guard(d->mutex);
     d->ready.push_back({slot, pts});
     d->changed.notify_all();
@@ -659,7 +627,7 @@ bool deliver(Decoder *d, amf::AMFData *data) {
         d->fail("the video is interlaced");
         return false;
     }
-    if (d->buffered) return deliver_scaled(d, surface, pts);
+    if (d->scaled.started()) return deliver_scaled(d, surface, pts);
     if (d->hand_over) return deliver_on_gpu(d, surface, pts);
     AMF_RESULT result = surface->Convert(amf::AMF_MEMORY_HOST);
     if (result != AMF_OK) {
@@ -831,14 +799,10 @@ NVF_API void *nvf_open(const Params *params, char *error, int error_size) {
         return nullptr;
     }
     // Scaled pictures stay on the GPU, to be scaled there.
-    d->buffered = d->gpu_scaling = is_scaled(d->params) && d->params.cpu_scaling != 1;
-    if (d->buffered) {
-        d->buffers.assign(params->pool, std::vector<uint8_t>(frame_bytes(d->params)));
-        d->check.resize(frame_bytes(d->params));
-    }
+    if (is_scaled(d->params) && d->params.cpu_scaling != 1) d->scaled.start(d->params);
     std::string text;
     if (!open_session(params->device, params->codec, params->bit_depth, params->width, params->height, d->extradata,
-                      !d->buffered && !params->handover, d->session, text)
+                      !d->scaled.started() && !params->handover, d->session, text)
         || (params->handover && !start_handover(d, text))) {
         copy_text(error, error_size, text);
         destroy(d);
@@ -934,8 +898,8 @@ NVF_API int nvf_pop(void *handle, int timeout_ms, int *slot, long long *pts) {
 NVF_API int nvf_download(void *handle, int slot, void *host) {
     Decoder *d = static_cast<Decoder *>(handle);
     if (d->hand_over) return d->hand_over->result(d->hand_over->slots.download(slot, host));
-    if (d->buffered) {  // scaled when it was decoded
-        memcpy(host, d->buffers[slot].data(), d->buffers[slot].size());
+    if (d->scaled.started()) {  // scaled when it was decoded
+        d->scaled.copy(slot, host);
         return 0;
     }
     amf::AMFSurface *surface;
@@ -966,10 +930,7 @@ NVF_API int nvf_error(void *handle, char *out, int size) {
 
 // Why the pictures are scaled on the CPU, when the GPU was to scale them.
 NVF_API int nvf_scale_note(void *handle, char *out, int size) {
-    Decoder *d = static_cast<Decoder *>(handle);
-    std::lock_guard<std::mutex> guard(d->mutex);
-    copy_text(out, size, d->scale_note);
-    return static_cast<int>(d->scale_note.size());
+    return static_cast<Decoder *>(handle)->scaled.note_text(out, size);
 }
 
 // Whether AMD's GPU decoder decodes `codec` 4:2:0 at `bit_depth` and this size.
