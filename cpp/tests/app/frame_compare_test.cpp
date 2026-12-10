@@ -1004,7 +1004,8 @@ TEST_F(FramePanelTest, NoSoundIsSaidWithWhyWhileAudioIsTicked) {
     const auto panel = make_panel();
     panel->set_runs({scored("encode")});
     playback::Native silent;
-    silent.no_sound = "the reference's audio could not be read: Invalid data found when processing input";
+    silent.no_sound = {playback::NoSound::Kind::other,
+                       "the reference's audio could not be read: Invalid data found when processing input"};
     panel->audio_checkbox->setChecked(true);
     EXPECT_EQ(playback_status(*panel, silent).toStdString(),
               "Paused \xC2\xB7 No sound: the reference's audio could not be read: Invalid data found when processing "

@@ -104,8 +104,8 @@ public:
     }
     std::optional<double> reading_ms() const override { return reading; }
     bool ready() const override { return is_ready; }
-    std::optional<QString> failed() const override { return failure; }
-    void set_failed(const QString& why) override { failure = why; }
+    std::optional<playback::NoSound> failed() const override { return failure; }
+    void set_failed(const playback::NoSound& why) override { failure = why; }
     void clear_failed() override { failure.reset(); }
     int offset_ms() const override { return 0; }
     void set_offset(int /*first_ms*/, int /*position_ms*/) override {}
@@ -120,7 +120,7 @@ public:
     double position = 520;
     std::optional<double> reading;
     bool is_ready = true;
-    std::optional<QString> failure;
+    std::optional<playback::NoSound> failure;
     std::vector<std::pair<std::string, int>> calls;
 };
 
@@ -629,8 +629,8 @@ TEST_F(NativePoolTest, AStalledDecoderStopsTheSoundAndWaitsBeforePlayingOn) {
     EXPECT_FALSE(pool_->status().locked);
     // Without a soundtrack, why (issue #204).
     EXPECT_EQ(pool_->status().no_sound, std::nullopt);
-    sound_->failure = QStringLiteral("no sound device");
-    EXPECT_EQ(pool_->status().no_sound, "no sound device");
+    sound_->failure = {playback::NoSound::Kind::other, QStringLiteral("no sound device")};
+    EXPECT_EQ(pool_->status().no_sound, sound_->failure);
     sound_->failure.reset();
     // A video whose seek is still to be made gives the pool no frames: until
     // then it can still give frames from before the seek.
@@ -653,7 +653,8 @@ TEST_F(NativePoolTest, ASoundWhosePrerollTimedOutIsTriedAgain) {
     ASSERT_FALSE(sound_->is_ready);
     now_ += 16;  // past the preroll's 15 s
     pool.poll();
-    ASSERT_EQ(sound_->failure, QStringLiteral("Audio preroll timed out"));
+    ASSERT_TRUE(sound_->failure);
+    EXPECT_EQ(sound_->failure->kind, playback::NoSound::Kind::preroll_timed_out);
     pool.seek(4000);
     EXPECT_FALSE(sound_->failure);  // tried again from there
     EXPECT_EQ(sound_->calls.back(), (std::pair<std::string, int>{"seek", 4000}));

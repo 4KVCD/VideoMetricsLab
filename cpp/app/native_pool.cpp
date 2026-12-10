@@ -35,9 +35,6 @@ namespace {
 constexpr double catch_up_seconds = 0.2;
 // How long the soundtrack may take to be ready to play.
 constexpr double audio_preroll_seconds = 15.0;
-// The failure a preroll that took longer is (Soundtrack::set_failed): the
-// one tried again (NativePool::retry_audio).
-const QString audio_preroll_timed_out = QStringLiteral("Audio preroll timed out");
 
 // Python's round(): halves to even.
 long long round_even(double value) { return static_cast<long long>(std::nearbyint(value)); }
@@ -492,11 +489,11 @@ void NativePool::seek(int position_ms) {
     }
     audio_->set_playing(false);
     audio_running_ = false;
-    if (std::exchange(audio_timed_out_, false) && audio_->failed() == audio_preroll_timed_out) {
+    if (audio_timed_out()) {
         audio_->clear_failed();  // tried again from here
     }
     audio_->seek(static_cast<int>(round_even(static_cast<double>(target) * 1000 / fps_)));
-    log_sound("sought: prerolling");
+    log_sound("sought: prerolling", true);
     const double now = view_.clock();
     audio_deadline_ = now + audio_preroll_seconds;
     frame_ = target;
@@ -550,23 +547,18 @@ void NativePool::seek_held_back() {
     }
 }
 
-void NativePool::retry_audio() {
-    // A preroll that timed out: the soundtrack sought again where playback
-    // is, given the preroll's time again; not one that failed since for
-    // another reason (its file could not be read), which would not pass.
-    audio_timed_out_ = false;
-    if (audio_->failed() != audio_preroll_timed_out) {
-        return;
-    }
-    audio_->clear_failed();
-    audio_->seek(position_);
-    audio_deadline_ = view_.clock() + audio_preroll_seconds;
-    log_sound("sought again after the preroll timed out: prerolling");
+bool NativePool::audio_timed_out() const {
+    const std::optional<playback::NoSound> failed = audio_->failed();
+    return failed && failed->kind == playback::NoSound::Kind::preroll_timed_out;
 }
 
 void NativePool::set_playing(bool playing) {
-    if (playing && audio_timed_out_) {
-        retry_audio();
+    if (playing && audio_timed_out()) {
+        // Sought again where playback is, given the preroll's time again.
+        audio_->clear_failed();
+        audio_->seek(position_);
+        audio_deadline_ = view_.clock() + audio_preroll_seconds;
+        log_sound("sought again after the preroll timed out: prerolling", true);
     }
     playing_ = playing;
     anchor_ = view_.clock();
@@ -587,10 +579,9 @@ int NativePool::poll() {
     std::optional<double> audio_ms = audio_->poll();
     double polled_at = view_.clock();
     if (!audio_->ready() && !audio_->failed() && view_.clock() > audio_deadline_) {
-        audio_->set_failed(audio_preroll_timed_out);
-        audio_timed_out_ = true;
+        audio_->set_failed({playback::NoSound::Kind::preroll_timed_out, QStringLiteral("Audio preroll timed out")});
         log_sound("preroll timed out: tried again at the next seek or Play");
-    } else if (audio_->ready() && !audio_running_ && logged_sound_.starts_with("sought")) {
+    } else if (audio_->ready() && !audio_running_ && sound_sought_) {
         log_sound("prerolled, ready");
     }
     long long target = frame_;
@@ -721,7 +712,8 @@ void NativePool::keep_up(bool matched, long long target) {
                 audio_deadline_ = view_.clock() + audio_preroll_seconds;
             }
             log_sound(matched ? "sought again for buffering: the frames fell behind the sound"
-                              : "sought again for buffering: the pair due is not there");
+                              : "sought again for buffering: the pair due is not there",
+                      true);
         }
         buffering_ = true;
     } else if (playing_ && (audio_->ready() || audio_->failed())) {
@@ -738,7 +730,8 @@ void NativePool::keep_up(bool matched, long long target) {
     }
 }
 
-void NativePool::log_sound(const std::string& state) {
+void NativePool::log_sound(const std::string& state, bool sought) {
+    sound_sought_ = sought;
     if (state != logged_sound_) {
         logged_sound_ = state;
         app_log::write(app_log::Level::info, "vml.playback", "Video Compare's sound (native): " + state);

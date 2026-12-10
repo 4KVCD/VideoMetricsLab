@@ -1443,11 +1443,11 @@ void VideoCompareView::pool_status() {
         // No soundtrack to play (start_audio), in native playback's words
         // (native_soundtrack.cpp); the frame line says it while Audio is
         // ticked.
-        status.no_sound = qt_text(no_audio_track_reason);
+        status.no_sound = playback::no_audio_track();
     } else if (sound_held_back_ && wanted_playing_) {
         // The frames come slower than real time: the sound would run ahead
         // of them, so it waits until they keep up (fell_behind).
-        status.no_sound = QStringLiteral("the video plays slower than real time");
+        status.no_sound = playback::NoSound{playback::NoSound::Kind::other, QStringLiteral("the video plays slower than real time")};
     }
     say(status);
 }

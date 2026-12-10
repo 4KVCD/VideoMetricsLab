@@ -51,6 +51,23 @@ struct Streams {
     bool operator==(const Streams&) const = default;
 };
 
+// Why there is no sound.
+struct NoSound {
+    enum class Kind {
+        no_track,           // none in the reference, or none FFmpeg decodes
+        preroll_timed_out,  // not ready to play in time: it may be when tried again
+        other,
+    };
+
+    Kind kind = Kind::other;
+    QString why;  // in English
+
+    bool operator==(const NoSound&) const = default;
+};
+inline NoSound no_audio_track() {
+    return {NoSound::Kind::no_track, QStringLiteral("the reference has no audio track VideoMetricsLab plays")};
+}
+
 // Nothing decodes (or not yet).
 struct Idle {
     bool playing = false;
@@ -71,7 +88,7 @@ struct Native {
     bool locked = false;  // the pair due is the one on screen; else it buffers
     QString player;       // "FFmpeg D3D11"
     QString presenter;    // "Direct3D 11"
-    std::optional<QString> no_sound;  // why there is none
+    std::optional<NoSound> no_sound;
     // Once a frame of each came. A decoder stopped and started again keeps
     // what it was until its first frame.
     std::optional<NativeDecoding> source;
@@ -95,7 +112,7 @@ struct Ffmpeg {
     std::optional<FfmpegDecoding> test;  // the test video's; nothing until its first frame
     bool instead_of_native = false;      // an SDR preview then
     bool grain_not_shown = false;        // only the native player adds the grain it is scored with
-    std::optional<QString> no_sound;
+    std::optional<NoSound> no_sound;
 
     bool operator==(const Ffmpeg&) const = default;
 };

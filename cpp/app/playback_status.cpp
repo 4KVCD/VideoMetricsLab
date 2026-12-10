@@ -21,7 +21,7 @@ QString counted(const Streams& streams) {
     return QStringLiteral("%1/%2 streams").arg(streams.running).arg(streams.limit);
 }
 
-QStringList no_sound_parts(const QString& why) { return {QStringLiteral("audio unavailable"), why}; }
+QStringList no_sound_parts(const NoSound& none) { return {QStringLiteral("audio unavailable"), none.why}; }
 
 // `side`: "source" or "test".
 QStringList decoding_parts(const NativeDecoding& decoding, const QString& side) {
@@ -123,9 +123,9 @@ QStringList parts_of(const Ended& /*ended*/) { return {QStringLiteral("Playback 
 
 // The frame line's "No sound: why", or just "No audio track" where the
 // reference has none (its reason in full is in Advanced info).
-QString no_sound_text(const QString& why) {
-    return why == qt_text(no_audio_track_reason) ? app::tr("No audio track")
-                                                 : app::tr("No sound: {reason}", {{"reason", tr_message(why)}});
+QString no_sound_text(const NoSound& none) {
+    return none.kind == NoSound::Kind::no_track ? app::tr("No audio track")
+                                                : app::tr("No sound: {reason}", {{"reason", tr_message(none.why)}});
 }
 
 }  // namespace
@@ -151,7 +151,7 @@ QString playback_line(const PlaybackStatus& status, bool sound_wanted) {
         },
         status);
     QStringList parts{tr_message(doing)};
-    std::optional<QString> no_sound;
+    std::optional<NoSound> no_sound;
     if (const Native* native = std::get_if<Native>(&status)) {
         for (const auto& [shown, decoding] : {std::pair(N_("Source"), &native->source), std::pair(N_("Test"), &native->test)}) {
             if (*decoding) {

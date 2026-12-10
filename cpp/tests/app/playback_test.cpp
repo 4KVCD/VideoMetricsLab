@@ -685,7 +685,10 @@ TEST_F(PlaybackTest, SoundHeldBackForSlowFramesIsSaid) {
     }
     tick(*view);
     ASSERT_EQ(presented(*view), 24);
-    const auto held = [&view] { return ffmpeg_status(*view).no_sound == "the video plays slower than real time"; };
+    const auto held = [&view] {
+        const std::optional<playback::NoSound>& none = ffmpeg_status(*view).no_sound;
+        return none && none->why == "the video plays slower than real time";
+    };
     EXPECT_FALSE(held());
     now = 1.0;
     tick(*view);  // nothing newer: behind
@@ -741,7 +744,7 @@ TEST_F(PlaybackTest, NoSoundIsStartedForAReferenceWithoutAudio) {
         if (has_audio) {
             EXPECT_EQ(logged_sound(view), "not started: the reference has no audio track");
             EXPECT_FALSE(sound_playing(view));
-            EXPECT_EQ(ffmpeg_status(view).no_sound, qt_text(no_audio_track_reason));
+            EXPECT_EQ(ffmpeg_status(view).no_sound, playback::no_audio_track());
         } else {
             // Tried: "could not start ffplay" (Windows refuses the file at once).
             EXPECT_TRUE(logged_sound(view).find("ffplay") != std::string::npos) << logged_sound(view);

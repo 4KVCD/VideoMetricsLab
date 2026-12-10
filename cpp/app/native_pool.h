@@ -208,13 +208,15 @@ private:
     double anchor_ = 0;
     long long anchor_frame_ = 0;
     bool audio_running_ = false;
-    // The soundtrack's preroll timed out: it is tried again at the next seek
-    // or Play (it failed for good before, until the video was opened again).
-    bool audio_timed_out_ = false;
-    void retry_audio();
-    // The soundtrack's state, logged once per change (issue #204).
+    // Whether the soundtrack failed only for its preroll timing out: it is
+    // tried again at the next seek or Play (it failed for good before, until
+    // the video was opened again).
+    bool audio_timed_out() const;
+    // The soundtrack's state, logged once per change (issue #204); whether
+    // it was sought by it, and is not yet said to be ready.
     std::string logged_sound_;
-    void log_sound(const std::string& state);
+    bool sound_sought_ = false;
+    void log_sound(const std::string& state, bool sought = false);
     double audio_deadline_ = 0;
     // How each video is decoded, kept when its decoder goes.
     std::map<std::string, playback::NativeDecoding> decodings_;

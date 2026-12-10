@@ -312,20 +312,25 @@ bool FfmpegSoundtrack::ready() const {
     return ready_;
 }
 
-std::optional<QString> FfmpegSoundtrack::failed() const {
+std::optional<playback::NoSound> FfmpegSoundtrack::failed() const {
     const std::lock_guard lock(mutex_);
     return failed_;
 }
 
-void FfmpegSoundtrack::set_failed(const QString& why) {
+void FfmpegSoundtrack::fail_locked(const playback::NoSound& why) {
+    if (!failed_) {
+        log_failure(path_, why.why);
+    }
+    failed_ = why;
+    ready_ = false;
+    clock_ms_.reset();
+}
+
+void FfmpegSoundtrack::set_failed(const playback::NoSound& why) {
     {
         const std::lock_guard lock(mutex_);
-        if (!failed_) {
-            log_failure(path_, why);
-        }
-        failed_ = why;
+        fail_locked(why);
         want_playing_ = false;
-        clock_ms_.reset();
     }
     changed_.notify_all();
     clock_.set_playing(false);
@@ -410,7 +415,8 @@ public:
     }
     // Plays until stopped, or until the device or the file fails.
     void play();
-    void fail(const QString& why);
+    void fail(const QString& why) { fail(playback::NoSound{playback::NoSound::Kind::other, why}); }
+    void fail(const playback::NoSound& why);
 
 private:
     bool open_file();
@@ -523,16 +529,9 @@ void FfmpegSoundtrack::run() {
 #endif
 }
 
-// It cannot play: its clock goes too, so that the frames follow the wall
-// clock rather than a clock that stopped.
-void FfmpegSoundtrack::Player::fail(const QString& why) {
+void FfmpegSoundtrack::Player::fail(const playback::NoSound& why) {
     const std::lock_guard lock(soundtrack_.mutex_);
-    if (!soundtrack_.failed_) {
-        log_failure(soundtrack_.path_, why);
-    }
-    soundtrack_.failed_ = why;
-    soundtrack_.ready_ = false;
-    soundtrack_.clock_ms_.reset();
+    soundtrack_.fail_locked(why);
 }
 
 bool FfmpegSoundtrack::Player::open_file() {
@@ -556,7 +555,7 @@ bool FfmpegSoundtrack::Player::open_file() {
     const AVCodec* decoder = nullptr;
     reader_.stream = av_find_best_stream(reader_.format, AVMEDIA_TYPE_AUDIO, -1, -1, &decoder, 0);
     if (reader_.stream < 0 || decoder == nullptr) {
-        fail(qt_text(no_audio_track_reason));
+        fail(playback::no_audio_track());
         return false;
     }
     reader_.video = av_find_best_stream(reader_.format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);

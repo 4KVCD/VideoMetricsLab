@@ -14,6 +14,7 @@
 #include <thread>
 #include <vector>  // IWYU pragma: keep (used by the macOS functions below)
 
+#include "playback_status.h"
 #include "vml/soundtrack_clock.h"
 
 struct AVChannelLayout;
@@ -32,9 +33,9 @@ public:
     // Whether it is ready to play from where it was last sought.
     virtual bool ready() const = 0;
     // Why it cannot play, if it cannot.
-    virtual std::optional<QString> failed() const = 0;
+    virtual std::optional<playback::NoSound> failed() const = 0;
     // It cannot play: it stops.
-    virtual void set_failed(const QString& why) = 0;
+    virtual void set_failed(const playback::NoSound& why) = 0;
     // To be tried again after a failure that may pass (its preroll timed
     // out): it plays once sought and ready.
     virtual void clear_failed() = 0;
@@ -60,8 +61,8 @@ public:
     std::optional<double> poll() override;
     std::optional<double> reading_ms() const override { return clock_.reading_ms(); }
     bool ready() const override;
-    std::optional<QString> failed() const override;
-    void set_failed(const QString& why) override;
+    std::optional<playback::NoSound> failed() const override;
+    void set_failed(const playback::NoSound& why) override;
     void clear_failed() override;
     int offset_ms() const override { return clock_.offset_ms(); }
     void set_offset(int first_ms, int position_ms) override;
@@ -74,6 +75,9 @@ private:
     class Player;
 
     void run();
+    // It cannot play: its clock goes too, so that the frames follow the wall
+    // clock rather than a clock that stopped. With the lock held.
+    void fail_locked(const playback::NoSound& why);
     // Whether the thread is to stop (FFmpeg's reading asks it too).
     bool stopping() const;
     static int interrupted(void* self);
@@ -88,7 +92,7 @@ private:
     bool want_playing_ = false;
     bool enabled_ = true;
     bool ready_ = false;
-    std::optional<QString> failed_;
+    std::optional<playback::NoSound> failed_;
     // The clock's last reading on the file's timeline (ms), once it has one.
     std::optional<double> clock_ms_;
 
