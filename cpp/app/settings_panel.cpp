@@ -1725,7 +1725,7 @@ void SettingsPanel::ask_and_delete(const std::vector<SavedComparison>& listed) {
                 app_log::write(app_log::Level::warning, "vml.crop_detect",
                                "Could not delete " + platform::path_text(black_bars) + ": " + error.message());
             }
-            *cleared = vml::clear_saved_results(directory, false);
+            *cleared = vml::clear_saved_results(directory);
         });
     } else {
         // Exactly those the question counted: not those saved since, nor

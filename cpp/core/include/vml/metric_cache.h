@@ -431,18 +431,13 @@ bool reference_still_there(const std::filesystem::path& source, const std::strin
                            const std::string& sampled);
 
 // What clear_saved_results did: how many comparisons it deleted (0 when not
-// all it meant to could be, as the Python app counted them), and how many it
-// kept.
+// all could be, as the Python app counted them).
 struct ClearedResults {
     int removed = 0;
-    int kept = 0;
 };
 
-// Deletes the comparisons saved under `base` (its v2 folder) and the saved
-// bitrate (its bitrate folder; nothing else there): every comparison, or
-// with `keep_without_reference` every one whose reference is still where it
-// was (reference_where_saved), keeping those whose scores could not be
-// calculated again, and the bitrate of their files.
-ClearedResults clear_saved_results(const std::filesystem::path& base, bool keep_without_reference);
+// Deletes every comparison saved under `base` (its v2 folder) and the saved
+// bitrate (its bitrate folder); nothing else there.
+ClearedResults clear_saved_results(const std::filesystem::path& base);
 
 }  // namespace vml

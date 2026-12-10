@@ -1047,10 +1047,9 @@ TEST(MetricCache, StoresAResultAsThePythonApp) {
 // its own under the cache's v2 folder.
 // A comparison whose reference is no longer where its scores were saved from
 // (gone, or another file there now) has the only scores there are: listed as
-// such, and kept by Clear saved results unless it is asked to take them too.
-// One touched since (the same bytes, another time) is still there, known by
-// its sampled hash as the lookup knows it.
-TEST(MetricCache, ClearingKeepsTheComparisonsWhoseReferenceIsGone) {
+// such. One touched since (the same bytes, another time) is still there,
+// known by its sampled hash as the lookup knows it.
+TEST(MetricCache, AComparisonsReferenceIsFoundWhereItWasSavedFrom) {
     const nlohmann::json stored = test::load_reference("metric_cache.json").at("stored");
     const test::Folder folder;
     const AnalysisRequest request = one_metric(request_from(stored));
@@ -1084,40 +1083,15 @@ TEST(MetricCache, ClearingKeepsTheComparisonsWhoseReferenceIsGone) {
         EXPECT_EQ(listed.reference_found, listed.label == "here" || listed.label == "touched") << listed.label;
     }
 
-    // Issue #134: the bitrate of the kept ones' files is kept too, the only
-    // bitrate there is of the reference gone; the rest is deleted.
-    SavedBitrate bitrate;
-    bitrate.data = bitrate_data(folder / "t.mp4", {0.0}, {1 / 24.0}, {1000}, {true});
-    save_bitrate(cache, saved_content_hash(saved["here"], true), bitrate);
-    save_bitrate(cache, saved_content_hash(saved["gone"], true), bitrate);
-    bitrate.info.path = folder / "t.mp4";  // its size and time saved with it
-    save_bitrate(cache, saved_content_hash(saved["gone"], false), bitrate);  // t.mp4, of all four
-    save_bitrate(cache, "of no comparison", bitrate);
-    // A folder that is no comparison (half-written, or left by a delete cut
-    // short): no scores anyone can list or delete, so cleared with the rest,
-    // as everything was when nothing was kept.
+    // Settings' Delete of every saved result: all four, and a folder that is
+    // no comparison (half-written, or left by a delete cut short), with no
+    // scores anyone can list or delete.
     const std::filesystem::path stray = cache / "v2" / "no comparison";
     std::filesystem::create_directories(stray);
     touch(stray / "psnr_1.npz", "scores of no comparison");
-    const ClearedResults cleared = clear_saved_results(cache, true);
+    EXPECT_EQ(clear_saved_results(cache).removed, 4);
     EXPECT_FALSE(std::filesystem::exists(stray));
-    EXPECT_FALSE(saved_bitrate_of_file(cache, saved_content_hash(saved["here"], true), folder / "here.mp4"));
-    EXPECT_TRUE(saved_bitrate_of_file(cache, saved_content_hash(saved["gone"], true), folder / "gone.mp4"));
-    EXPECT_TRUE(saved_bitrate_of_file(cache, saved_content_hash(saved["gone"], false), folder / "t.mp4"));
-    EXPECT_FALSE(saved_bitrate_of_file(cache, "of no comparison", folder / "t.mp4"));
-    EXPECT_EQ(cleared.removed, 2);  // here and touched
-    EXPECT_EQ(cleared.kept, 2);
-    EXPECT_FALSE(std::filesystem::exists(saved["here"]));
-    EXPECT_FALSE(std::filesystem::exists(saved["touched"]));
-    EXPECT_TRUE(std::filesystem::exists(saved["gone"] / "context.json"));
-    EXPECT_TRUE(std::filesystem::exists(saved["replaced"] / "context.json"));
-    EXPECT_EQ(list_saved_comparisons(cache).size(), 2U);
-
-    const ClearedResults everything = clear_saved_results(cache, false);
-    EXPECT_EQ(everything.removed, 2);
-    EXPECT_EQ(everything.kept, 0);
     EXPECT_TRUE(list_saved_comparisons(cache).empty());
-    EXPECT_FALSE(std::filesystem::exists(bitrate_store_folder(cache)));
 }
 
 // Settings > Saved Results' date range: the comparisons last saved in it are
@@ -2012,7 +1986,7 @@ TEST(MetricCache, ADeleteAllCutShortLeavesNoGhost) {
     }
     int held = -1;
     ASSERT_EQ(_wsopen_s(&held, last.c_str(), _O_RDONLY | _O_BINARY, _SH_DENYRW, 0), 0);
-    clear_saved_results(cache, false);
+    clear_saved_results(cache);
     _close(held);
     // What is still there is listed (Delete all stops at a file it cannot
     // remove); what is gone is not.
@@ -2159,7 +2133,7 @@ TEST(MetricCache, TheSavedResultsIndexIsMadeAgain) {
     EXPECT_EQ(cache_summary(cache).comparisons, 1);
 
     // All of it deleted: listed as none.
-    EXPECT_EQ(clear_saved_results(cache, false).removed, 1);
+    EXPECT_EQ(clear_saved_results(cache).removed, 1);
     EXPECT_TRUE(list_saved_comparisons(cache).empty());
     EXPECT_EQ(cache_summary(cache).comparisons, 0);
     EXPECT_FALSE(std::filesystem::exists(saved));
@@ -3609,7 +3583,7 @@ TEST(MetricCache, BitrateIsSavedByContent) {
     EXPECT_FALSE(saved_bitrate_of_file(cache, "earlier", folder / "b.mkv"));
 
     EXPECT_GT(cache_summary(cache).bytes, 0U);
-    clear_saved_results(cache, true);  // as Settings clears: the bitrate too
+    clear_saved_results(cache);  // as Settings clears: the bitrate too
     EXPECT_FALSE(std::filesystem::exists(bitrate_store_folder(cache)));
     EXPECT_EQ(cache_summary(cache).bytes, 0U);
 }

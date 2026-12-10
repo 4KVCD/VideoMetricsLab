@@ -128,11 +128,10 @@ bool reference_still_there(const std::filesystem::path& source, const std::strin
         return true;
     }
     // Touched, or copied back, since (another time, the same samples): still
-    // there for Saved Results (listed as found, kept by Clear), known by its
-    // sampled hash (sampled_of, read once for each of the file's times). The
-    // lookups are stricter (same_by_samples): with another time and no
-    // stream to confirm it, the Videos tab scores it again, into a
-    // comparison of its own.
+    // there for Saved Results (listed as found), known by its sampled hash
+    // (sampled_of, read once for each of the file's times). The lookups are
+    // stricter (same_by_samples): with another time and no stream to confirm
+    // it, the Videos tab scores it again, into a comparison of its own.
     return !sampled.empty() && sampled_of(source) == sampled;
 }
 
@@ -172,66 +171,34 @@ void clear_saved_bitrate(const std::filesystem::path& base, const std::vector<st
 
 }  // namespace
 
-ClearedResults clear_saved_results(const std::filesystem::path& base, bool keep_without_reference) {
+ClearedResults clear_saved_results(const std::filesystem::path& base) {
     const std::filesystem::path root = base / format_folder;
     ClearedResults cleared;
     std::error_code error;
+    clear_saved_bitrate(base, {});
     if (!std::filesystem::exists(root, error)) {
-        clear_saved_bitrate(base, {});
         return cleared;
     }
-    std::vector<std::filesystem::path> kept;
-    std::vector<std::filesystem::path> deleted;
-    // What is no comparison (a folder half-written, or left by a delete cut
-    // short) is deleted too, as it was with everything when nothing is kept:
-    // no list shows it, nothing else deletes it.
-    std::vector<std::filesystem::path> strays;
+    int comparisons = 0;
+    std::vector<std::filesystem::path> removing;
     // increment(error), not a range-for: its ++ throws if reading fails.
     for (std::filesystem::directory_iterator entry(root, error);
          !error && entry != std::filesystem::directory_iterator(); entry.increment(error)) {
+        // What is no comparison (a folder half-written, or left by a delete
+        // cut short) goes too: no list shows it, nothing else deletes it.
         std::error_code ignored;
-        if (!std::filesystem::is_regular_file(entry->path() / "context.json", ignored)) {
-            strays.push_back(entry->path());
-            continue;
-        }
-        if (keep_without_reference && !reference_where_saved(entry->path())) {
-            ++cleared.kept;
-            kept.push_back(entry->path());
-        } else {
-            deleted.push_back(entry->path());
+        comparisons += std::filesystem::is_regular_file(entry->path() / "context.json", ignored) ? 1 : 0;
+        if (!platform::path_text(entry->path().filename()).starts_with('.')) {  // .deleted: never a row
+            removing.push_back(entry->path());
         }
     }
-    clear_saved_bitrate(base, kept);
     // The index marked before and told after, as Delete does: one cut short
     // (a file held open, the process ended) left the rows of folders it had
     // half-removed, listed and undeletable.
-    std::vector<std::filesystem::path> removing = deleted;
-    for (const std::filesystem::path& stray : strays) {
-        if (!platform::path_text(stray.filename()).starts_with('.')) {  // .deleted: never a row
-            removing.push_back(stray);
-        }
-    }
-    saved_index::changing(removing);
-    if (cleared.kept == 0) {
-        std::filesystem::remove_all(root, error);  // everything, as before
-        recorded_forgotten(base);
-        saved_index::changed(removing);
-        cleared.removed = error ? 0 : static_cast<int>(deleted.size());
-        return cleared;
-    }
-    bool all = !error;
-    for (const std::filesystem::path& folder : deleted) {
-        std::error_code not_removed;
-        std::filesystem::remove_all(folder, not_removed);
-        all = all && !not_removed;
-    }
-    for (const std::filesystem::path& stray : strays) {
-        std::error_code not_removed;
-        std::filesystem::remove_all(stray, not_removed);  // counted as no comparison either way
-    }
+    const saved_index::Change change(std::move(removing));
+    std::filesystem::remove_all(root, error);
     recorded_forgotten(base);
-    saved_index::changed(removing);
-    cleared.removed = all ? static_cast<int>(deleted.size()) : 0;
+    cleared.removed = error ? 0 : comparisons;
     return cleared;
 }
 
