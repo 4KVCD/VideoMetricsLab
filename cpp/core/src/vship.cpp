@@ -476,15 +476,21 @@ std::optional<GpuVendor> vendor_from(const std::string& text) {
 // crashed or failed rather than answering. A probe stopped by `cancel` (the
 // run's Cancel, or the app ending: stop_gpu_probes) is no answer: Cancelled
 // goes on.
-// The probe in a process of its own. A crash on one GPU's check (its driver's
-// fault) leaves the others: the probe runs again without the GPU it said it
-// was checking, which the answer's reason then names. A pass found so is
-// saved for the first request too (gpu_check_key), so the next start does
-// not crash on that GPU again.
+// A crash on one GPU's check (its driver's fault) leaves the others: the
+// probe runs again without the GPU it said it was checking, which the
+// answer's reason then names. So it does after a check that failed where the
+// build can check no other GPU in the same process
+// (VshipProbe::others_unchecked_after). A pass found so is saved for the first
+// request too (gpu_check_key), so the next start does not crash or fail on
+// that GPU again.
 std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild build, bool& failed,
                                                                   const CancelToken& cancel) {
     const std::string what = std::string(vship_build_label(build)) + "'s GPU probe";
     SkippedGpus skipped;
+    const auto is_skipped = [&skipped](int gpu_id) {
+        return std::any_of(skipped.begin(), skipped.end(),
+                           [gpu_id](const SkippedGpu& skip) { return skip.first == gpu_id; });
+    };
     while (true) {
         std::optional<std::pair<int, std::string>> checking;
         nlohmann::json request{{"vship_build", std::string(vship_build_value(build))}};
@@ -503,12 +509,19 @@ std::pair<std::optional<VshipDevice>, std::string> probe_isolated(VshipBuild bui
                                              message["checking"].at(1).get<std::string>());
                     }
                 });
+            if (const auto left = result.find("others_unchecked_after"); left != result.end()) {
+                SkippedGpu failed_gpu = left->get<SkippedGpu>();
+                if (!is_skipped(failed_gpu.first)) {  // each round leaves out one more, so they end
+                    app_log::write(app_log::Level::warning, "vml.perceptual_vship",
+                                   std::string(vship_build_label(build)) +
+                                       " checks the other GPUs without one that failed: " + failed_gpu.second);
+                    skipped.push_back(std::move(failed_gpu));
+                    continue;
+                }
+            }
             return {vship_device_from(result.at("device")), result.at("reason").get<std::string>()};
         } catch (const IsolatedCrashError& error) {
-            const bool known = checking && std::none_of(skipped.begin(), skipped.end(), [&](const auto& skip) {
-                                   return skip.first == checking->first;
-                               });
-            if (!known) {
+            if (!checking || is_skipped(checking->first)) {
                 failed = true;
                 return {std::nullopt, error.what()};
             }
@@ -671,8 +684,8 @@ std::string vship_build_name(const VshipDevice& device) {
     }
 }
 
-std::pair<std::optional<VshipDevice>, std::string> probe_vship_device(
-    VshipBuild build, const SkippedGpus& skipped, const std::function<void(int gpu_id, const std::string& name)>& checking) {
+VshipProbe probe_vship_device(VshipBuild build, const SkippedGpus& skipped,
+                              const std::function<void(int gpu_id, const std::string& name)>& checking) {
     // The rest is built on every system all the same, so that it stays
     // ready for the builds of the others.
     if constexpr (!vship_bundled) {
@@ -745,12 +758,14 @@ std::pair<std::optional<VshipDevice>, std::string> probe_vship_device(
             candidates.clear();
         }
     }
-    // A GPU whose check crashed an earlier probe is not checked again (its
-    // reason is among the failures already).
+    // A GPU whose check crashed an earlier probe, or failed in one that could
+    // check no other after it (VshipProbe::others_unchecked_after), is not
+    // checked again (its reason is among the failures already).
     std::erase_if(candidates, [&skipped](const auto& candidate) {
         return std::any_of(skipped.begin(), skipped.end(),
                            [&candidate](const auto& skip) { return skip.first == std::get<1>(candidate); });
     });
+    std::optional<SkippedGpu> others_unchecked_after;
     std::vector<std::tuple<bool, int, std::string>> usable;
     for (const auto& candidate : candidates) {
         const auto& [integrated, gpu_id, name] = candidate;
@@ -759,6 +774,10 @@ std::pair<std::optional<VshipDevice>, std::string> probe_vship_device(
         }
         if (const int error = library->gpu_full_check(gpu_id); error != 0) {
             failures.push_back(api + " GPU " + std::to_string(gpu_id) + " (" + name + "): " + library->message(error));
+            if (build == VshipBuild::stock && &candidate != &candidates.back()) {
+                others_unchecked_after = SkippedGpu(gpu_id, failures.back());
+                break;
+            }
             continue;
         }
         usable.push_back(candidate);
@@ -772,7 +791,7 @@ std::pair<std::optional<VshipDevice>, std::string> probe_vship_device(
         for (const std::string& failure : failures) {
             reasons += (reasons.empty() ? "" : "; ") + failure;
         }
-        return {std::nullopt, reasons};
+        return {std::nullopt, reasons, others_unchecked_after};
     }
     const auto& [integrated, gpu_id, name] = usable.front();
     const vship_api::Version version = library->get_version();
@@ -850,8 +869,13 @@ std::optional<VshipDevice> vship_device_from(const nlohmann::json& text) {
     return device;
 }
 
-nlohmann::json vship_probe_result(const std::pair<std::optional<VshipDevice>, std::string>& probed) {
-    return {{"device", probed.first ? vship_device_json(*probed.first) : nlohmann::json()}, {"reason", probed.second}};
+nlohmann::json vship_probe_result(const VshipProbe& probed) {
+    nlohmann::json result{{"device", probed.device ? vship_device_json(*probed.device) : nlohmann::json()},
+                          {"reason", probed.reason}};
+    if (const std::optional<SkippedGpu>& failed_gpu = probed.others_unchecked_after) {
+        result["others_unchecked_after"] = *failed_gpu;
+    }
+    return result;
 }
 
 std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuild build, const CancelToken& cancel) {
@@ -863,8 +887,13 @@ std::pair<std::optional<VshipDevice>, std::string> detect_vship_device(VshipBuil
         bool failed = false;
         // Kept only once whole: a probe cancelled (Cancelled, 5.1.2's below
         // too) leaves this build unasked, not without a GPU.
-        std::pair<std::optional<VshipDevice>, std::string> probed =
-            isolation_program() ? probe_isolated(build, failed, cancel) : probe_vship_device(build);
+        std::pair<std::optional<VshipDevice>, std::string> probed;
+        if (isolation_program()) {
+            probed = probe_isolated(build, failed, cancel);
+        } else {
+            VshipProbe here = probe_vship_device(build);
+            probed = {std::move(here.device), std::move(here.reason)};
+        }
         if (build == VshipBuild::fast && !probed.first && isolation_program() &&
             vship_build_bundled(VshipBuild::stock)) {
             // Vship-fast compiles every shader as it starts on a GPU: one of

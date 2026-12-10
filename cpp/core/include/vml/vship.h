@@ -328,13 +328,23 @@ std::optional<std::string> size_refusal(const VshipDevice& device, const std::st
 // name before its check, so that a process that crashes on one has said which.
 // HIP's and CUDA's never touch the Vulkan driver, which they may be chosen to
 // stay clear of.
-using SkippedGpus = std::vector<std::pair<int, std::string>>;
-std::pair<std::optional<VshipDevice>, std::string> probe_vship_device(
-    VshipBuild build = VshipBuild::fast, const SkippedGpus& skipped = {},
-    const std::function<void(int gpu_id, const std::string& name)>& checking = {});
+using SkippedGpu = std::pair<int, std::string>;
+using SkippedGpus = std::vector<SkippedGpu>;
+struct VshipProbe {
+    std::optional<VshipDevice> device;
+    std::string reason;  // why there is none
+    // The GPU whose check failed, where the GPUs after it are left to another
+    // process, which skips this one: stock Vship 5.1.2's, whose next check in
+    // this process would never return had this GPU's Vulkan device not been
+    // made (it keeps the lock on its devices then, as Vship-fast did up to its
+    // commit 402a808; HIP's and CUDA's builds have none).
+    std::optional<SkippedGpu> others_unchecked_after = std::nullopt;
+};
+VshipProbe probe_vship_device(VshipBuild build = VshipBuild::fast, const SkippedGpus& skipped = {},
+                              const std::function<void(int gpu_id, const std::string& name)>& checking = {});
 
 // The probe's answer as the isolated "vship-probe" task sends it.
-nlohmann::json vship_probe_result(const std::pair<std::optional<VshipDevice>, std::string>& probed);
+nlohmann::json vship_probe_result(const VshipProbe& probed);
 
 // A device as text for a process of its own, and back (null is none).
 nlohmann::json vship_device_json(const VshipDevice& device);

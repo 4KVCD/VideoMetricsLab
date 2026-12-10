@@ -34,9 +34,10 @@ nlohmann::json run_gpu_check(std::string_view task, std::string_view what, const
 // The key a check's answer is saved under: `pc` (what the answers depend on in
 // this process: the app, its GPU files, the GPUs, their drivers, the
 // environment), the check `task` and its `request`, but for the GPUs the
-// request skips (Vship's probe run again without a GPU whose check crashed).
-// The first request, which crashed, is then answered at the next start by the
-// answer the retry found, rather than crashing a check process at every start.
+// request skips (Vship's probe run again without a GPU whose check crashed, or
+// failed where the build can check no other after it). The first request, which
+// crashed or failed, is then answered at the next start by the answer the retry
+// found, rather than meeting that GPU again at every start.
 nlohmann::json gpu_check_key(nlohmann::json pc, std::string_view task, nlohmann::json request);
 
 // That a GPU check found Vulkan working on the chosen GPU (the Vulkan VMAF probe; Vship's probe of a Vulkan build),

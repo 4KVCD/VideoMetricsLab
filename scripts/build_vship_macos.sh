@@ -41,7 +41,7 @@
 # Needs git, curl, CMake, Ninja and the Command Line Tools' clang.
 set -euo pipefail
 
-vship_commit="402a808ef9f6902dda84ddc965173d3d6ff36e5a"              # Vship-fast perf-metrics, 2026-12-09 (as Windows')
+vship_commit="a184934180b5970d216a026fc626ff348a534e68"              # Vship-fast perf-metrics, 2026-12-10 (as Windows')
 vship51_commit="5a627933274196219f782b3b74e13fad47cd6370"            # stock Vship v5.1.2, 2026-10-06 (as Windows' vship51)
 slang_version="2026.18.3"
 slang_sha256="6c8bf066a4254e8d053f864a52ea18388702d409ed9f20b3d6da66e8d772c906"
