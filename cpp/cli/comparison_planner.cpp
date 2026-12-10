@@ -556,7 +556,7 @@ std::optional<std::string> ComparisonPlanner::plan_entry(const ComparisonEntry& 
     note_argument_use(*video.info);
     test_video_read_ = true;
     add_film_grain_notes(video);
-    video.metrics = entry.metrics;
+    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
     leave_out_unavailable(video, entry.options);
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";
@@ -727,7 +727,7 @@ std::optional<std::string> ComparisonPlanner::plan_resolution_test(const Compari
     // --colour, nor of a raw stream or raw YUV file.
     video.save_scores = !arguments_.colour && !source_.timed_raw && source_.format_name != "rawvideo";
     add_film_grain_notes(video);
-    video.metrics = entry.metrics;
+    video.metrics = with_metric_inputs(entry.metrics);  // VMAF with VMAF YUV, which is made from its score
     leave_out_unavailable(video, entry.options);
     if (video.metrics.empty()) {
         video.error = "none of the metrics asked for can be calculated for it";

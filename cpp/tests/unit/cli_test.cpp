@@ -31,6 +31,7 @@
 #include "report.h"
 #include "saved.h"
 #include "settings_command.h"
+#include "test_data.h"
 #include "test_scopes.h"
 #include "vml/metric_cache.h"
 #include "watch.h"
@@ -523,6 +524,40 @@ TEST(CommandLine, PatternsMatchWholeCharacters) {
 #ifdef _WIN32
     EXPECT_EQ(found("\xC3\x89T*"), Names{"\xC3\xA9t\xC3\xA9.mkv"});  // names ignore case in every language
 #endif
+}
+
+// A comparison file that asks for VMAF YUV alone calculates VMAF too, which it
+// is made from, as the command's own -m and the window do.
+TEST(CommandLine, AListedVmafYuvBringsItsVmaf) {
+    VideoInfo clip = test::video(640, 360, "C:/clips/reference.mkv");
+    clip.fps = clip.nominal_fps = clip.average_fps = 24;
+    clip.duration = 2;
+    clip.pix_fmt = "yuv420p";
+    clip.codec_name = "h264";
+    ComparisonList list;
+    list.reference = clip.path;
+    ComparisonEntry entry;
+    entry.path = "C:/clips/test.mkv";
+    entry.metrics = {"vmaf_yuv"};
+    entry.options.vmaf_on_gpu = false;
+    entry.options.gpu_decode = false;
+    list.entries.push_back(entry);
+    VideoInfo tested = clip;
+    tested.path = entry.path;
+    const CompareArguments arguments;
+    const Settings settings;
+    const std::vector<CvvdpDisplayChoice> displays;
+    ComparisonPlanner planner(arguments, settings, clip, displays, entry.metrics, true,
+                              {.folder = {}, .read = false, .save = false});
+    const std::optional<std::string> missing = planner.plan_list(
+        list, [&tested](std::size_t) { return CommandRead{tested, {}}; }, {entry.path}, "no ffmpeg");
+    EXPECT_EQ(missing, std::nullopt);
+    ASSERT_EQ(planner.videos.size(), 1U);
+    EXPECT_EQ(planner.videos[0].error, "");
+    ASSERT_EQ(planner.jobs.size(), 1U);
+    const std::set<std::string> asked(planner.jobs[0].metric_keys.begin(), planner.jobs[0].metric_keys.end());
+    EXPECT_EQ(asked, (std::set<std::string>{"vmaf", "vmaf_yuv"}));
+    EXPECT_EQ(planner.list.entries[0].metrics, entry.metrics) << "--save-list writes the list as it was given";
 }
 
 // CVVDP on a further display is scored over the part its video is: the range
